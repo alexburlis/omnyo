@@ -9,6 +9,16 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export const MAX_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 
+export const MAX_IMPORT_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
+
+export const DEFAULT_IMPORT_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
+export const DEFAULT_IMPORT_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
+
+export const MIN_IMPORT_DISK_RESERVE_BYTES = 10 * 1024 * 1024 * 1024;
+
+export const MAX_IMPORT_ZIP_BYTES = 4 * 1024 * 1024 * 1024;
+
 export const INLINE_RASTER_MIMES = new Map<string, string>([
   ["png", "image/png"],
   ["jpeg", "image/jpeg"],
@@ -40,6 +50,23 @@ export const teamProfileInputSchema = z.object({
 
 export type TeamProfileInput = z.infer<typeof teamProfileInputSchema>;
 
+export const teamProfileSourceSchema = z.enum([
+  "omnyo",
+  "slack_import",
+  "slack_bot",
+  "slack_external",
+]);
+
+export type TeamProfileSource = z.infer<typeof teamProfileSourceSchema>;
+
+export const slackClaimStateSchema = z.enum([
+  "unclaimed",
+  "public_only",
+  "verified",
+]);
+
+export type SlackClaimState = z.infer<typeof slackClaimStateSchema>;
+
 export const teamProfileSchema = z.object({
   userId: z.string().min(1),
   handle: z.string().min(1),
@@ -47,6 +74,10 @@ export const teamProfileSchema = z.object({
   avatarUrl: z.string().nullable(),
   role: z.enum(["owner", "member"]),
   revokedAt: z.number().int().nullable().optional(),
+  source: teamProfileSourceSchema.optional(),
+  claimState: slackClaimStateSchema.optional(),
+  claimedDisplayName: z.string().nullable().optional(),
+  claimedHandle: z.string().nullable().optional(),
 });
 
 export type TeamProfile = z.infer<typeof teamProfileSchema>;
@@ -117,6 +148,7 @@ export const channelSummarySchema = z.object({
   mentionUnreadCount: z.number().int(),
   dmPeerUserId: z.string().nullable(),
   memberUserIds: z.array(z.string()),
+  audienceLocked: z.boolean().optional(),
 });
 
 export type ChannelSummary = z.infer<typeof channelSummarySchema>;
@@ -143,6 +175,121 @@ export const bootstrapInputSchema = z
   .nullable()
   .optional();
 
+export const slackImportScopeSchema = z.enum([
+  "public_only",
+  "full_with_private_and_dms",
+]);
+
+export type SlackImportScope = z.infer<typeof slackImportScopeSchema>;
+
+export const slackImportStatusSchema = z.enum([
+  "uploaded",
+  "scanned",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+export type SlackImportJobStatus = z.infer<typeof slackImportStatusSchema>;
+
+export const slackPrescanChannelSchema = z.object({
+  slackChannelId: z.string(),
+  name: z.string(),
+  slackKind: z.enum(["public", "private", "dm", "mpim"]),
+  isGeneral: z.boolean(),
+  memberCount: z.number().int(),
+  messageCount: z.number().int(),
+  fileCount: z.number().int(),
+  fileBytes: z.number().int(),
+  oversizedCount: z.number().int(),
+});
+
+export type SlackPrescanChannel = z.infer<typeof slackPrescanChannelSchema>;
+
+export const slackPrescanSummarySchema = z.object({
+  slackTeamId: z.string(),
+  slackTeamName: z.string(),
+  exportScope: slackImportScopeSchema,
+  dateRangeMinMs: z.number().int().nullable(),
+  dateRangeMaxMs: z.number().int().nullable(),
+  publicChannelCount: z.number().int(),
+  privateChannelCount: z.number().int(),
+  dmCount: z.number().int(),
+  mpimCount: z.number().int(),
+  skippedArchivedCount: z.number().int(),
+  skippedEmptyOrSlackbotDmCount: z.number().int(),
+  activeHumanUserCount: z.number().int(),
+  botUserCount: z.number().int(),
+  deletedUserCount: z.number().int(),
+  externalUserCount: z.number().int(),
+  totalMessages: z.number().int(),
+  eligibleFileCount: z.number().int(),
+  eligibleFileBytes: z.number().int(),
+  oversizedFileCount: z.number().int(),
+  unknownSizeFileCount: z.number().int(),
+  freeDiskBytes: z.number().int(),
+  maxAllowedBudgetBytes: z.number().int(),
+  channels: z.array(slackPrescanChannelSchema),
+});
+
+export type SlackPrescanSummary = z.infer<typeof slackPrescanSummarySchema>;
+
+export const slackImportProgressSchema = z.object({
+  phase: z.string(),
+  processedChannels: z.number().int(),
+  totalChannels: z.number().int(),
+  processedMessages: z.number().int(),
+  totalMessages: z.number().int(),
+  downloadedFiles: z.number().int(),
+  downloadedBytes: z.number().int(),
+  skippedFiles: z.number().int(),
+  currentChannelName: z.string().nullable(),
+});
+
+export type SlackImportProgress = z.infer<typeof slackImportProgressSchema>;
+
+export const slackImportJobSchema = z.object({
+  id: z.string(),
+  status: slackImportStatusSchema,
+  uploadId: z.string(),
+  slackTeamId: z.string().nullable(),
+  slackTeamName: z.string().nullable(),
+  exportScope: slackImportScopeSchema.nullable(),
+  perFileCapBytes: z.number().int(),
+  totalBudgetBytes: z.number().int(),
+  summary: slackPrescanSummarySchema.nullable(),
+  progress: slackImportProgressSchema.nullable(),
+  errorMessage: z.string().nullable(),
+  createdAt: z.number().int(),
+  updatedAt: z.number().int(),
+  completedAt: z.number().int().nullable(),
+});
+
+export type SlackImportJob = z.infer<typeof slackImportJobSchema>;
+
+export const slackIdentitySummarySchema = z.object({
+  slackTeamId: z.string(),
+  slackUserId: z.string(),
+  teamChatUserId: z.string(),
+  slackUsername: z.string(),
+  displayName: z.string(),
+  email: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  isBot: z.boolean(),
+  isDeleted: z.boolean(),
+  isExternal: z.boolean(),
+  inviteId: z.string().nullable(),
+  expectedGithubLogin: z.string().nullable(),
+  claimState: slackClaimStateSchema,
+  claimedUserId: z.string().nullable(),
+  channelCount: z.number().int(),
+  privateChannelCount: z.number().int(),
+  dmCount: z.number().int(),
+});
+
+export type SlackIdentitySummary = z.infer<typeof slackIdentitySummarySchema>;
+
 export const bootstrapOutputSchema = z.object({
   currentUserId: z.string(),
   currentUserRole: z.enum(["owner", "member"]),
@@ -152,6 +299,10 @@ export const bootstrapOutputSchema = z.object({
   totalUnreadCount: z.number().int(),
   mentionOrDmUnreadCount: z.number().int(),
   totalThreadUnreadCount: z.number().int(),
+  showSlackImportOffer: z.boolean().optional(),
+  slackImportStatus: z
+    .enum(["idle", "scanned", "running", "completed", "failed", "cancelled"])
+    .optional(),
 });
 
 export type TeamChatBootstrap = z.infer<typeof bootstrapOutputSchema>;
@@ -327,5 +478,97 @@ export const teamChatRpcContract = defineRpcContract({
   "members.prune": {
     input: z.object({ userId: z.string().min(1) }),
     output: z.object({ ok: z.literal(true) }),
+  },
+  "slackImport.getState": {
+    input: z.object({}).nullable().optional(),
+    output: z.object({
+      job: slackImportJobSchema.nullable(),
+      identities: z.array(slackIdentitySummarySchema),
+      skippedFilesCount: z.number().int(),
+      showFirstRunOffer: z.boolean(),
+      freeDiskBytes: z.number().int(),
+      maxAllowedBudgetBytes: z.number().int(),
+    }),
+  },
+  "slackImport.prescan": {
+    input: z.object({ uploadId: z.string().min(1) }),
+    output: z.object({
+      jobId: z.string(),
+      summary: slackPrescanSummarySchema,
+    }),
+  },
+  "slackImport.start": {
+    input: z.object({
+      jobId: z.string().min(1),
+      perFileCapBytes: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_IMPORT_ATTACHMENT_BYTES)
+        .optional(),
+      totalBudgetBytes: z.number().int().min(0).optional(),
+      selectedChannelIds: z.array(z.string().min(1)).optional(),
+    }),
+    output: z.object({
+      job: slackImportJobSchema,
+    }),
+  },
+  "slackImport.cancel": {
+    input: z.object({ jobId: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "slackImport.dismiss": {
+    input: z
+      .object({ jobId: z.string().min(1).optional() })
+      .nullable()
+      .optional(),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "slackImport.recordInvites": {
+    input: z.object({
+      invites: z.array(
+        z.object({
+          slackTeamId: z.string().min(1),
+          slackUserId: z.string().min(1),
+          inviteId: z.string().min(1),
+          expectedGithubLogin: z.string().nullable().optional(),
+        }),
+      ),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "slackImport.claimIdentity": {
+    input: z.object({
+      slackTeamId: z.string().min(1),
+      slackUserId: z.string().min(1),
+      targetUserId: z.string().min(1),
+    }),
+    output: z.object({
+      identity: slackIdentitySummarySchema,
+    }),
+  },
+  "slackImport.reconcileAcceptedInvites": {
+    input: z.object({
+      acceptances: z.array(
+        z.object({
+          inviteId: z.string().min(1),
+          expectedGithubLogin: z.string().nullable(),
+          acceptedByUserId: z.string().min(1),
+          acceptedByGithubLogin: z.string().nullable(),
+          revokedAt: z.number().int().nullable(),
+        }),
+      ),
+    }),
+    output: z.object({
+      reconciledCount: z.number().int(),
+    }),
+  },
+  "slackImport.exportSkippedCsv": {
+    input: z.object({ jobId: z.string().min(1) }),
+    output: z.object({
+      fileName: z.string(),
+      csv: z.string(),
+      count: z.number().int(),
+    }),
   },
 });

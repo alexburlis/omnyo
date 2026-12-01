@@ -309,7 +309,11 @@ function toMemberSummary(row: TeamMemberRow): TeamMemberSummary {
 function syncSnapshotFromRelay(
   deps: ServerAppDeps,
   snapshot: z.infer<typeof relayTeamSnapshotSchema>,
-): { members: TeamMemberSummary[]; invites: TeamInviteSummary[] } {
+): {
+  rows: TeamMemberRow[];
+  members: TeamMemberSummary[];
+  invites: TeamInviteSummary[];
+} {
   const rows = syncRelayTeamRoster(deps.db, snapshot.members);
 
   const handlesByRelayId = new Map(
@@ -335,15 +339,81 @@ function syncSnapshotFromRelay(
   }));
 
   return {
+    rows,
     members: rows.map(toMemberSummary),
     invites,
   };
+}
+
+async function reconcileAcceptedInvitesWithTeamChat(
+  plugins: PluginService,
+  rows: readonly TeamMemberRow[],
+  invites: readonly TeamInviteSummary[],
+  strict: boolean,
+): Promise<void> {
+  const membersByRelayId = new Map<string, TeamMemberRow>();
+
+  for (const row of rows) {
+    if (row.relayUserId) {
+      membersByRelayId.set(row.relayUserId, row);
+    }
+  }
+
+  const acceptances = invites
+    .filter(
+      (invite) => invite.acceptedByUserId !== null && invite.revokedAt === null,
+    )
+    .flatMap((invite) => {
+      const acceptedMember = membersByRelayId.get(invite.acceptedByUserId!);
+
+      if (!acceptedMember) {
+        return [];
+      }
+
+      return [
+        {
+          inviteId: invite.id,
+          expectedGithubLogin: invite.expectedGithubLogin,
+          acceptedByUserId: acceptedMember.userId,
+          acceptedByGithubLogin: acceptedMember.githubLogin,
+          revokedAt: invite.revokedAt,
+        },
+      ];
+    });
+
+  if (acceptances.length === 0) {
+    return;
+  }
+
+  const teamChatEnabled = plugins
+    .list()
+    .some((plugin) => plugin.id === "team-chat" && plugin.enabled);
+
+  if (!teamChatEnabled) {
+    return;
+  }
+
+  const result = await invokeInternalTeamPluginRpc(
+    plugins,
+    "team-chat",
+    "slackImport.reconcileAcceptedInvites",
+    { acceptances },
+  );
+
+  if (strict && !result.ok) {
+    throw new ApiError(
+      502,
+      "slack_reconcile_failed",
+      result.error || "Could not reconcile Slack invite claims",
+    );
+  }
 }
 
 async function trySyncTeamRoster(
   deps: ServerAppDeps,
   plugins: PluginService,
   principal: RequestPrincipal,
+  requireSync = false,
 ): Promise<{
   members: TeamMemberSummary[];
   invites: TeamInviteSummary[];
@@ -354,6 +424,56 @@ async function trySyncTeamRoster(
       ? { relayUserId: principal.relayUserId }
       : {}),
   });
+
+  if (requireSync) {
+    const paired = await isConnectPaired(plugins);
+
+    if (!paired) {
+      throw new ApiError(
+        502,
+        "connect_not_paired",
+        "Connect must be paired to sync team joins from the relay",
+      );
+    }
+
+    const relayResult = await callConnectTeamRelay(
+      plugins,
+      { method: "GET", path: "/api/connect/team/members" },
+      { userId: principal.userId, role: principal.role },
+    );
+
+    if (relayResult.status < 200 || relayResult.status >= 300) {
+      throw new ApiError(
+        502,
+        "relay_sync_failed",
+        `Relay team sync failed (${relayResult.status})`,
+      );
+    }
+
+    const parsed = relayTeamSnapshotSchema.safeParse(relayResult.body);
+
+    if (!parsed.success) {
+      throw new ApiError(
+        502,
+        "relay_sync_invalid",
+        "Relay returned an invalid team snapshot",
+      );
+    }
+
+    const synced = syncSnapshotFromRelay(deps, parsed.data);
+    await reconcileAcceptedInvitesWithTeamChat(
+      plugins,
+      synced.rows,
+      synced.invites,
+      true,
+    );
+
+    return {
+      members: synced.members,
+      invites: principal.role === "owner" ? synced.invites : [],
+      synced: true,
+    };
+  }
 
   try {
     if (await isConnectPaired(plugins)) {
@@ -368,6 +488,12 @@ async function trySyncTeamRoster(
 
         if (parsed.success) {
           const synced = syncSnapshotFromRelay(deps, parsed.data);
+          await reconcileAcceptedInvitesWithTeamChat(
+            plugins,
+            synced.rows,
+            synced.invites,
+            false,
+          );
 
           return {
             members: synced.members,
@@ -444,15 +570,18 @@ async function invokeInternalTeamPluginRpc(
   pluginId: string,
   method: string,
   input: unknown,
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const lookup = plugins.getRpcHandler(pluginId, method);
 
     if (lookup.outcome !== "found") {
-      return;
+      return {
+        ok: false,
+        error: `Plugin "${pluginId}" handler "${method}" is unavailable`,
+      };
     }
 
-    await plugins.invokeRpcHandler(
+    const outcome = await plugins.invokeRpcHandler(
       lookup.owner,
       method,
       lookup.value,
@@ -461,7 +590,23 @@ async function invokeInternalTeamPluginRpc(
       null,
       null,
     );
-  } catch {}
+
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        error:
+          outcome.error.message ||
+          `Plugin "${pluginId}" handler "${method}" failed`,
+      };
+    }
+
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export function registerTeamRoutes(
@@ -627,12 +772,17 @@ export function registerTeamRoutes(
 
   get(routes.members, async (context) => {
     assertNotThreadCaller(context, "read team members");
-    const principal = getRequestPrincipal(context);
+    const requireSync = context.req.query("requireSync") === "1";
+
+    const principal = requireSync
+      ? requireOwnerRole(context, "sync team joins")
+      : getRequestPrincipal(context);
 
     const { members, invites } = await trySyncTeamRoster(
       deps,
       plugins,
       principal,
+      requireSync,
     );
 
     const response: TeamMembersResponse = {

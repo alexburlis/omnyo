@@ -273,6 +273,11 @@ describe("Settings navigation & TeamSettingsPage", () => {
     expect(screen.getByLabelText("Display name")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Set up Connect" })).toBeTruthy();
     expect(
+      screen
+        .getByRole("link", { name: "Import from Slack" })
+        .getAttribute("href"),
+    ).toBe("/plugins/team-chat/chat/import");
+    expect(
       (
         screen.getByRole("button", {
           name: "Create Invite",

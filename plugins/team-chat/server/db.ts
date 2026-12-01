@@ -2,7 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
 import { GENERAL_CHANNEL_ID } from "../contract";
 
-const TEAM_CHAT_MIGRATIONS: string[] = [
+export const TEAM_CHAT_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS team_profiles (
     user_id TEXT PRIMARY KEY,
     handle TEXT NOT NULL,
@@ -89,6 +89,101 @@ const TEAM_CHAT_MIGRATIONS: string[] = [
     ON messages (parent_message_id, deleted_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS attachments_message_status_idx
     ON attachments (message_id, status)`,
+  `ALTER TABLE team_profiles ADD COLUMN source TEXT NOT NULL DEFAULT 'omnyo'`,
+  `CREATE TABLE IF NOT EXISTS slack_import_jobs (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK(status IN ('uploaded', 'scanned', 'running', 'completed', 'failed', 'cancelled')),
+    upload_id TEXT NOT NULL,
+    zip_path TEXT NOT NULL,
+    slack_team_id TEXT,
+    slack_team_name TEXT,
+    export_scope TEXT,
+    per_file_cap_bytes INTEGER NOT NULL,
+    total_budget_bytes INTEGER NOT NULL,
+    summary_json TEXT,
+    progress_json TEXT,
+    error_message TEXT,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    completed_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS slack_identity_map (
+    slack_team_id TEXT NOT NULL,
+    slack_user_id TEXT NOT NULL,
+    team_chat_user_id TEXT NOT NULL,
+    slack_username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    email TEXT,
+    avatar_url TEXT,
+    is_bot INTEGER NOT NULL DEFAULT 0,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    is_external INTEGER NOT NULL DEFAULT 0,
+    invite_id TEXT,
+    expected_github_login TEXT,
+    claim_state TEXT NOT NULL DEFAULT 'unclaimed' CHECK(claim_state IN ('unclaimed', 'public_only', 'verified')),
+    claimed_user_id TEXT,
+    channel_count INTEGER NOT NULL DEFAULT 0,
+    private_channel_count INTEGER NOT NULL DEFAULT 0,
+    dm_count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (slack_team_id, slack_user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS slack_identity_invite_idx
+    ON slack_identity_map (invite_id)`,
+  `CREATE TABLE IF NOT EXISTS slack_channel_map (
+    slack_team_id TEXT NOT NULL,
+    slack_channel_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    slack_kind TEXT NOT NULL CHECK(slack_kind IN ('public', 'private', 'dm', 'mpim')),
+    audience_locked INTEGER NOT NULL DEFAULT 0,
+    last_imported_ts TEXT,
+    history_complete INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (slack_team_id, slack_channel_id)
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS slack_channel_map_channel_idx
+    ON slack_channel_map (channel_id)`,
+  `CREATE TABLE IF NOT EXISTS slack_message_map (
+    slack_team_id TEXT NOT NULL,
+    slack_channel_id TEXT NOT NULL,
+    slack_ts TEXT NOT NULL,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY (slack_team_id, slack_channel_id, slack_ts)
+  )`,
+  `CREATE TABLE IF NOT EXISTS slack_skipped_files (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES slack_import_jobs(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    channel_name TEXT NOT NULL,
+    message_id TEXT,
+    slack_file_id TEXT,
+    file_name TEXT NOT NULL,
+    size_bytes INTEGER,
+    reason TEXT NOT NULL,
+    slack_permalink TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS slack_import_file_stage (
+    att_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES slack_import_jobs(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    uploader_user_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    temp_rel_path TEXT NOT NULL,
+    blob_rel_path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('downloading', 'staged', 'committed')),
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS slack_import_prefs (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

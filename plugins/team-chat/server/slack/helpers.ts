@@ -1,0 +1,222 @@
+import { randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+import type {
+  SlackClaimState,
+  TeamProfile,
+  TeamProfileSource,
+} from "../../contract";
+
+export interface ExtendedProfileRow {
+  user_id: string;
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+  role: "owner" | "member";
+  updated_at: number;
+  revoked_at: number | null;
+  source: TeamProfileSource;
+  claim_state: SlackClaimState | null;
+  claimed_user_id: string | null;
+  claimed_display_name: string | null;
+  claimed_handle: string | null;
+}
+
+export function isChannelAudienceLocked(
+  db: Database.Database,
+  channelId: string,
+): boolean {
+  const row = db
+    .prepare<[string], { audience_locked: number }>(
+      `SELECT audience_locked FROM slack_channel_map WHERE channel_id = ? LIMIT 1`,
+    )
+    .get(channelId);
+
+  return row?.audience_locked === 1;
+}
+
+export function canViewerSeeProfile(
+  db: Database.Database,
+  viewerUserId: string,
+  viewerRole: "owner" | "member",
+  profileUserId: string,
+): boolean {
+  const row = db
+    .prepare<[string], { source: string }>(
+      `SELECT source FROM team_profiles WHERE user_id = ? LIMIT 1`,
+    )
+    .get(profileUserId);
+
+  if (!row) return false;
+
+  if (row.source === "omnyo" || viewerRole === "owner") {
+    return true;
+  }
+
+  const shared = db
+    .prepare<[string, string, string, string], { ok: number }>(
+      `SELECT 1 AS ok
+       FROM channel_members cm_viewer
+       JOIN channels c ON c.id = cm_viewer.channel_id
+       WHERE cm_viewer.user_id = ?
+         AND c.archived_at IS NULL
+         AND (
+           EXISTS (
+             SELECT 1 FROM channel_members cm_target
+             WHERE cm_target.channel_id = c.id AND cm_target.user_id = ?
+           )
+           OR EXISTS (
+             SELECT 1 FROM messages m
+             WHERE m.channel_id = c.id AND m.author_user_id = ?
+           )
+           OR EXISTS (
+             SELECT 1 FROM message_mentions mm
+             JOIN messages m ON m.id = mm.message_id
+             WHERE m.channel_id = c.id AND mm.target_kind = 'user' AND mm.target_id = ?
+           )
+         )
+       LIMIT 1`,
+    )
+    .get(viewerUserId, profileUserId, profileUserId, profileUserId);
+
+  return shared !== undefined;
+}
+
+export function listVisibleProfiles(
+  db: Database.Database,
+  viewerUserId: string,
+  viewerRole: "owner" | "member",
+): TeamProfile[] {
+  const rows = db
+    .prepare<[], ExtendedProfileRow>(
+      `SELECT tp.user_id, tp.handle, tp.display_name, tp.avatar_url, tp.role,
+              tp.updated_at, tp.revoked_at, tp.source,
+              sim.claim_state, sim.claimed_user_id,
+              cp.display_name AS claimed_display_name,
+              cp.handle AS claimed_handle
+       FROM team_profiles tp
+       LEFT JOIN slack_identity_map sim ON sim.team_chat_user_id = tp.user_id
+       LEFT JOIN team_profiles cp ON cp.user_id = sim.claimed_user_id AND sim.claim_state = 'public_only'
+       ORDER BY
+         CASE WHEN tp.source = 'omnyo' AND tp.role = 'owner' THEN 0 WHEN tp.source = 'omnyo' THEN 1 ELSE 2 END,
+         LOWER(tp.display_name) ASC`,
+    )
+    .all();
+
+  const visible: TeamProfile[] = [];
+
+  for (const row of rows) {
+    if (
+      row.source !== "omnyo" &&
+      !canViewerSeeProfile(db, viewerUserId, viewerRole, row.user_id)
+    ) {
+      continue;
+    }
+
+    visible.push({
+      userId: row.user_id,
+      handle: row.handle,
+      displayName: row.display_name,
+      avatarUrl: row.avatar_url,
+      role: row.role,
+      revokedAt: row.revoked_at ?? null,
+      source: row.source,
+      ...(row.claim_state ? { claimState: row.claim_state } : {}),
+      ...(row.claim_state === "public_only"
+        ? {
+            claimedDisplayName: row.claimed_display_name ?? null,
+            claimedHandle: row.claimed_handle ?? null,
+          }
+        : {}),
+    });
+  }
+
+  return visible;
+}
+
+export function computeShowSlackImportOffer(
+  db: Database.Database,
+  callerRole: "owner" | "member",
+): boolean {
+  if (callerRole !== "owner") {
+    return false;
+  }
+
+  const dismissed = db
+    .prepare<[], { value: string }>(
+      `SELECT value FROM slack_import_prefs WHERE key = 'first_run_dismissed' LIMIT 1`,
+    )
+    .get();
+
+  if (dismissed?.value === "1") {
+    return false;
+  }
+
+  const jobCount = db
+    .prepare<[], { cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM slack_import_jobs`,
+    )
+    .get();
+
+  if ((jobCount?.cnt ?? 0) > 0) {
+    return false;
+  }
+
+  const channelCount = db
+    .prepare<[], { cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM channels WHERE archived_at IS NULL`,
+    )
+    .get();
+
+  if ((channelCount?.cnt ?? 0) > 1) {
+    return false;
+  }
+
+  const messageCount = db
+    .prepare<[], { cnt: number }>(`SELECT COUNT(*) AS cnt FROM messages`)
+    .get();
+
+  return (messageCount?.cnt ?? 0) === 0;
+}
+
+export function getLatestSlackImportStatus(
+  db: Database.Database,
+): "idle" | "scanned" | "running" | "completed" | "failed" | "cancelled" {
+  const row = db
+    .prepare<
+      [],
+      {
+        status:
+          | "uploaded"
+          | "scanned"
+          | "running"
+          | "completed"
+          | "failed"
+          | "cancelled";
+      }
+    >(`SELECT status FROM slack_import_jobs ORDER BY created_at DESC LIMIT 1`)
+    .get();
+
+  if (!row || row.status === "uploaded") {
+    return "idle";
+  }
+
+  return row.status;
+}
+
+export function buildSlackImportAvatarUrl(avatarId: string): string {
+  return `/api/v1/plugins/team-chat/http/slack-import/avatar?id=${encodeURIComponent(avatarId)}`;
+}
+
+export function createPrefixedId(prefix: string): string {
+  return `${prefix}_${randomUUID().replace(/-/gu, "")}`;
+}
+
+export function sanitizePathSegment(raw: string): string {
+  const cleaned = raw.trim();
+
+  if (!/^[a-zA-Z0-9_-]{4,80}$/u.test(cleaned)) {
+    throw new Error("Invalid identifier");
+  }
+
+  return cleaned;
+}

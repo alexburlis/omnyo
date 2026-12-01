@@ -75,7 +75,10 @@ export function ChatSidebar({
   const dmChannels = channels.filter((c) => c.kind === "dm");
 
   const teammates = (bootstrap?.profiles ?? []).filter(
-    (p) => p.userId !== bootstrap?.currentUserId && !p.revokedAt,
+    (p) =>
+      p.userId !== bootstrap?.currentUserId &&
+      !p.revokedAt &&
+      (p.source ?? "omnyo") === "omnyo",
   );
 
   const openRoute = (nextSubPath: string) => {
@@ -168,6 +171,28 @@ export function ChatSidebar({
           </span>
         ) : null}
       </button>
+
+      {bootstrap?.currentUserRole === "owner" ? (
+        <button
+          type="button"
+          onClick={() => openRoute("import")}
+          className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+            route.kind === "import"
+              ? "bg-state-active font-medium text-foreground"
+              : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Icon name="ExternalLink" className="size-4 shrink-0" />
+            <span>Import from Slack</span>
+          </span>
+          {bootstrap.slackImportStatus === "running" ? (
+            <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary">
+              Running
+            </span>
+          ) : null}
+        </button>
+      ) : null}
 
       <div>
         <div className="mb-1 flex items-center justify-between px-2">

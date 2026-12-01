@@ -28,7 +28,7 @@ export default function registerTeamChatPlugin(api: PluginApi): void {
   const publishPresence = () => {
     const userIds = db
       .prepare<[], { user_id: string }>(
-        `SELECT user_id FROM team_profiles WHERE revoked_at IS NULL`,
+        `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
       )
       .all()
       .map((row) => row.user_id);

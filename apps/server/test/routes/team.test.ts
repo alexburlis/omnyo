@@ -1,8 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
+import { listServerOwnedEntries } from "@omnyo/server-archive";
 import { bootResponseSchema, type BootResponse } from "@omnyo/server-contract";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { NotificationHub } from "../../src/ws/hub.js";
@@ -795,6 +798,278 @@ describe("team routes & Milestone A default-deny", () => {
         expect(json.displayName).toBe("Alex Synced");
         expect(json.githubLogin).toBe("alex");
       });
+    });
+  });
+
+  it("enforces interactive-owner dispatch boundary for Slack importer RPC/upload routes and executes ?requireSync=1 invite reconciliation", async () => {
+    const archiveTempDir = await mkdtemp(
+      join(tmpdir(), "omnyo-archive-slack-"),
+    );
+
+    try {
+      const pluginHostDataDir = join(
+        archiveTempDir,
+        "plugins",
+        "team-chat",
+        "host-data",
+        "slack-imports",
+      );
+
+      await mkdir(pluginHostDataDir, { recursive: true });
+      await writeFile(join(pluginHostDataDir, "transient.zip"), "zip-data");
+      const inventory = await listServerOwnedEntries(archiveTempDir);
+
+      const archivedPaths = inventory.entries.flatMap((entry) =>
+        entry.files.map((file) => file.path),
+      );
+
+      expect(
+        archivedPaths.some((filePath) => filePath.includes("transient.zip")),
+      ).toBe(false);
+    } finally {
+      await rm(archiveTempDir, { recursive: true, force: true });
+    }
+
+    await withTestHarness(async (harness) => {
+      await harness.pluginService.setEnabled("team-chat", true);
+
+      const memberHeadersReq = memberHeaders(harness.tunnelProofToken);
+
+      const memberRpcRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackImport.getState",
+        {
+          method: "POST",
+          headers: {
+            ...memberHeadersReq,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+
+      expect(memberRpcRes.status).toBe(403);
+
+      const threadOwnerRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackImport.getState",
+        {
+          method: "POST",
+          headers: {
+            [INBOX_CALLER_THREAD_HEADER]: "thr_subagent_1",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+
+      expect(threadOwnerRes.status).toBe(403);
+
+      const machineOwnerRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackImport.getState",
+        {
+          method: "POST",
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-gate-machine-id": "host_1",
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+
+      expect(machineOwnerRes.status).toBe(403);
+
+      const threadUploadRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/http/slack-import/upload-init",
+        {
+          method: "POST",
+          headers: {
+            [INBOX_CALLER_THREAD_HEADER]: "thr_subagent_1",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ fileName: "slack.zip", sizeBytes: 100 }),
+        },
+      );
+
+      expect(threadUploadRes.status).toBe(403);
+
+      const interactiveOwnerRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackImport.getState",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+
+      expect(interactiveOwnerRes.status).toBe(200);
+
+      const memberRequireSyncRes = await harness.app.request(
+        "/api/v1/team/members?requireSync=1",
+        { headers: memberHeadersReq },
+      );
+
+      expect(memberRequireSyncRes.status).toBe(403);
+
+      const unpairedRequireSyncRes = await harness.app.request(
+        "/api/v1/team/members?requireSync=1",
+      );
+
+      expect(unpairedRequireSyncRes.status).toBe(502);
+
+      const originalGetRpc = harness.pluginService.getRpcHandler.bind(
+        harness.pluginService,
+      );
+
+      const originalInvokeRpc = harness.pluginService.invokeRpcHandler.bind(
+        harness.pluginService,
+      );
+
+      const reconcileCalls: Array<{
+        acceptances: Array<{ inviteId: string }>;
+      }> = [];
+
+      let failReconcile = false;
+
+      vi.spyOn(harness.pluginService, "getRpcHandler").mockImplementation(
+        (pluginId, method) => {
+          if (
+            pluginId === "connect" &&
+            (method === "pairingStatus" || method === "teamRelay")
+          ) {
+            return {
+              outcome: "found",
+              owner: "connect" as never,
+              value: (() => null) as never,
+            };
+          }
+
+          return originalGetRpc(pluginId, method);
+        },
+      );
+
+      vi.spyOn(harness.pluginService, "invokeRpcHandler").mockImplementation(
+        (async (
+          owner: unknown,
+          method: string,
+          handler: unknown,
+          input: unknown,
+          caller: unknown,
+          callerUser: unknown,
+          signal: unknown,
+        ) => {
+          if (method === "pairingStatus") {
+            return { ok: true, result: { paired: true } };
+          }
+
+          if (method === "teamRelay") {
+            return {
+              ok: true,
+              result: {
+                status: 200,
+                body: {
+                  serverId: "srv_1",
+                  subdomain: "acme",
+                  members: [
+                    {
+                      userId: "usr_relay_owner",
+                      role: "owner",
+                      githubLogin: "alex",
+                      displayName: "Alex",
+                      handle: "alex",
+                      avatarUrl: null,
+                      joinedAt: 1000,
+                    },
+                    {
+                      userId: "usr_alice_joined",
+                      role: "member",
+                      githubLogin: "alice",
+                      displayName: "Alice",
+                      handle: "alice",
+                      avatarUrl: null,
+                      joinedAt: 2000,
+                    },
+                  ],
+                  invites: [
+                    {
+                      id: "inv_accepted_1",
+                      expectedGithubLogin: "alice",
+                      note: "Slack: Alice",
+                      createdAt: 1000,
+                      expiresAt: 9999999999999,
+                      acceptedAt: 2000,
+                      acceptedByUserId: "usr_alice_joined",
+                      revokedAt: null,
+                    },
+                    {
+                      id: "inv_revoked_1",
+                      expectedGithubLogin: "alice",
+                      note: "Slack: Revoked",
+                      createdAt: 1000,
+                      expiresAt: 9999999999999,
+                      acceptedAt: 2000,
+                      acceptedByUserId: "usr_alice_joined",
+                      revokedAt: 3000,
+                    },
+                  ],
+                },
+              },
+            };
+          }
+
+          if (method === "slackImport.reconcileAcceptedInvites") {
+            if (failReconcile) {
+              return {
+                ok: false,
+                error: { code: "internal_error", message: "reconcile_failed" },
+              };
+            }
+
+            reconcileCalls.push(
+              input as { acceptances: Array<{ inviteId: string }> },
+            );
+          }
+
+          return originalInvokeRpc(
+            owner as never,
+            method,
+            handler as never,
+            input,
+            caller as never,
+            callerUser as never,
+            signal as never,
+          );
+        }) as never,
+      );
+
+      const syncOkRes = await harness.app.request(
+        "/api/v1/team/members?requireSync=1",
+      );
+
+      expect(syncOkRes.status).toBe(200);
+      expect(reconcileCalls).toHaveLength(1);
+      expect(reconcileCalls[0].acceptances).toHaveLength(1);
+      expect(reconcileCalls[0]).toMatchObject({
+        acceptances: [
+          {
+            inviteId: "inv_accepted_1",
+            expectedGithubLogin: "alice",
+            acceptedByUserId: "usr_alice_joined",
+            acceptedByGithubLogin: "alice",
+            revokedAt: null,
+          },
+        ],
+      });
+
+      failReconcile = true;
+
+      const syncFailRes = await harness.app.request(
+        "/api/v1/team/members?requireSync=1",
+      );
+
+      expect(syncFailRes.status).toBe(502);
     });
   });
 });

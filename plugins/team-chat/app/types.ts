@@ -6,6 +6,7 @@ import {
 
 export type TeamChatRoute =
   | { kind: "threads" }
+  | { kind: "import" }
   | { kind: "channel"; channelId: string; rootMessageId: string | null };
 
 export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
@@ -13,6 +14,10 @@ export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
 
   if (cleaned === "threads") {
     return { kind: "threads" };
+  }
+
+  if (cleaned === "import") {
+    return { kind: "import" };
   }
 
   const parts = cleaned.split("/").filter(Boolean);

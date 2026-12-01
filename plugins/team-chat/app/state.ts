@@ -34,6 +34,17 @@ export interface ChatRealtimeEvent {
   parentMessageId?: string | null;
   messageId?: string;
   onlineUserIds?: string[];
+  jobId?: string;
+  status?: string;
+  phase?: string;
+  processedChannels?: number;
+  totalChannels?: number;
+  processedMessages?: number;
+  totalMessages?: number;
+  downloadedFiles?: number;
+  downloadedBytes?: number;
+  skippedFiles?: number;
+  currentChannelName?: string | null;
 }
 
 export function setOnlineUserIds(ids: readonly string[]) {

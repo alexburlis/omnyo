@@ -18,6 +18,7 @@ import type { ServerRuntimeConfig } from "../types.js";
 import { ApiError } from "../errors.js";
 import {
   assertNotMachineGate,
+  assertNotThreadCaller,
   getGateAuthKind,
   getRequestPrincipal,
   requireOwnerRole,
@@ -310,7 +311,29 @@ const MACHINE_FORBIDDEN_PLUGIN_RPCS: ReadonlyMap<
   ],
   ["memory", new Set(["updateMemory", "deleteMemory"])],
   ["monaco-editor", new Set(["write"])],
+  [
+    "team-chat",
+    new Set([
+      "slackImport.getState",
+      "slackImport.prescan",
+      "slackImport.start",
+      "slackImport.cancel",
+      "slackImport.dismiss",
+      "slackImport.recordInvites",
+      "slackImport.claimIdentity",
+      "slackImport.exportSkippedCsv",
+    ]),
+  ],
 ]);
+
+function assertInteractiveOwnerForSlackImport(
+  context: Context,
+  action: string,
+): void {
+  assertNotMachineGate(context, action);
+  assertNotThreadCaller(context, action);
+  requireOwnerRole(context, action);
+}
 
 function localAuthProblem(
   context: Context,
@@ -1367,6 +1390,13 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: problem.error }, problem.status);
     }
 
+    if (id === "team-chat" && subPath.startsWith("/slack-import/upload-")) {
+      assertInteractiveOwnerForSlackImport(
+        context,
+        "upload Slack import archives",
+      );
+    }
+
     const fresh = plugins.getHttpRoute(id, context.req.method, subPath);
 
     if (fresh.outcome !== "found" || fresh.value.auth !== auth) {
@@ -1401,6 +1431,13 @@ export function registerPluginRoutes(
         "machine_host_management_forbidden",
         `Machine credentials cannot invoke ${id}/${method}`,
       );
+    }
+
+    if (
+      id === "team-chat" &&
+      MACHINE_FORBIDDEN_PLUGIN_RPCS.get("team-chat")?.has(method) === true
+    ) {
+      assertInteractiveOwnerForSlackImport(context, `invoke ${id}/${method}`);
     }
 
     const problem = localAuthProblem(context, deps);

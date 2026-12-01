@@ -9,6 +9,7 @@ import { SearchModal } from "../app/SearchModal.js";
 import { ThreadPane } from "../app/ThreadPane.js";
 import { TeamChatPanel } from "../app.js";
 import { TeamChatRealtimeOverlay } from "../app/state.js";
+import { SlackImportView } from "../app/SlackImportView.js";
 
 function makeBootstrap(
   overrides?: Partial<TeamChatBootstrap>,
@@ -621,5 +622,187 @@ describe("plugins/team-chat app", () => {
 
       expect(afterMsgCount).toBe(beforeCount + 1);
     });
+  });
+
+  it("registers slack-import settingsSection, shows owner first-run offer with dismiss, and renders SlackImportView + author badges", async () => {
+    const loaded = await loadPluginApp(() => import("../app.js"));
+    expect(loaded.settingsSections.some((s) => s.id === "slack-import")).toBe(
+      true,
+    );
+
+    const offerBootstrap = makeBootstrap({
+      showSlackImportOffer: true,
+      slackImportStatus: "idle",
+      channels: [
+        {
+          ...makeBootstrap().channels[0]!,
+          latestSeq: 0,
+          unreadCount: 0,
+        },
+      ],
+    });
+
+    const dismissedCalls: string[] = [];
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: `c/${GENERAL_CHANNEL_ID}` },
+      {
+        rpc: {
+          bootstrap: () => offerBootstrap,
+          "messages.list": () => ({
+            channel: offerBootstrap.channels[0],
+            messages: [],
+            hasMore: false,
+          }),
+          "slackImport.dismiss": () => {
+            dismissedCalls.push("dismissed");
+
+            return { ok: true };
+          },
+        },
+      },
+    );
+
+    expect(await screen.findByTestId("slack-first-run-offer")).toBeTruthy();
+    expect(screen.getByText("Migrating from Slack?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip — start fresh" }));
+    await waitFor(() => expect(dismissedCalls).toHaveLength(1));
+
+    cleanup();
+
+    const importedBootstrap = makeBootstrap({
+      profiles: [
+        ...makeBootstrap().profiles,
+        {
+          userId: "slack:T1:U_BOT",
+          handle: "deploybot",
+          displayName: "Deploy Bot",
+          avatarUrl: null,
+          role: "member",
+          source: "slack_bot",
+        },
+      ],
+    });
+
+    renderSlot(
+      { component: ChannelTimeline },
+      {
+        messages: [
+          {
+            id: "msg_bot",
+            channelId: GENERAL_CHANNEL_ID,
+            seq: 2,
+            parentMessageId: null,
+            broadcastToChannel: false,
+            authorUserId: "slack:T1:U_BOT",
+            body: "Deployed release",
+            createdAt: 1_700_000_000_000,
+            editedAt: null,
+            deletedAt: null,
+            reactions: [],
+            attachments: [],
+            replyCount: 0,
+            latestReplyAt: null,
+            replyParticipantUserIds: [],
+            mentionUserIds: [],
+            mentionsChannel: false,
+          },
+        ],
+        profilesById: new Map(
+          importedBootstrap.profiles.map((p) => [p.userId, p]),
+        ),
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        lastReadSeq: 2,
+        highlightMessageId: null,
+        hasMore: false,
+        loadingMore: false,
+        onLoadMore: vi.fn(),
+        onReplyThread: vi.fn(),
+        onToggleReaction: vi.fn(),
+        onEditMessage: vi.fn(async () => undefined),
+        onDeleteMessage: vi.fn(async () => undefined),
+        onCopyLink: vi.fn(),
+      },
+      {},
+    );
+
+    expect(await screen.findByText("Bot")).toBeTruthy();
+    cleanup();
+
+    renderSlot(
+      { component: SlackImportView },
+      {},
+      {
+        rpc: {
+          bootstrap: () => makeBootstrap(),
+          "slackImport.getState": () => ({
+            job: {
+              id: "imp_1",
+              status: "scanned",
+              uploadId: "slk_1",
+              slackTeamId: "T1",
+              slackTeamName: "Acme Slack",
+              exportScope: "full_with_private_and_dms",
+              perFileCapBytes: 100 * 1024 * 1024,
+              totalBudgetBytes: 1024 * 1024 * 1024,
+              summary: {
+                slackTeamId: "T1",
+                slackTeamName: "Acme Slack",
+                exportScope: "full_with_private_and_dms",
+                dateRangeMinMs: 1_700_000_000_000,
+                dateRangeMaxMs: 1_700_100_000_000,
+                publicChannelCount: 3,
+                privateChannelCount: 2,
+                dmCount: 4,
+                mpimCount: 1,
+                skippedArchivedCount: 2,
+                skippedEmptyOrSlackbotDmCount: 1,
+                activeHumanUserCount: 5,
+                botUserCount: 1,
+                deletedUserCount: 0,
+                externalUserCount: 0,
+                totalMessages: 420,
+                eligibleFileCount: 12,
+                eligibleFileBytes: 10_485_760,
+                oversizedFileCount: 0,
+                unknownSizeFileCount: 0,
+                freeDiskBytes: 50_000_000_000,
+                maxAllowedBudgetBytes: 30_000_000_000,
+                channels: [
+                  {
+                    slackChannelId: "C1",
+                    name: "general",
+                    slackKind: "public",
+                    isGeneral: true,
+                    memberCount: 5,
+                    messageCount: 200,
+                    fileCount: 4,
+                    fileBytes: 2_000_000,
+                    oversizedCount: 0,
+                  },
+                ],
+              },
+              progress: null,
+              errorMessage: null,
+              createdAt: 1_700_000_000_000,
+              updatedAt: 1_700_000_000_000,
+              completedAt: null,
+            },
+            identities: [],
+            skippedFilesCount: 0,
+            showFirstRunOffer: false,
+            freeDiskBytes: 50_000_000_000,
+            maxAllowedBudgetBytes: 30_000_000_000,
+          }),
+        },
+      },
+    );
+
+    expect(await screen.findByText("Ready to import: Acme Slack")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Import Workspace" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Customize import limits & channels")).toBeTruthy();
   });
 });

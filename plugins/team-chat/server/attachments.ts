@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -273,7 +273,7 @@ export function isInlineRasterMime(mime: string): boolean {
   return false;
 }
 
-function safeDownloadMime(claimedMime: string | undefined): string {
+export function safeDownloadMime(claimedMime: string | undefined): string {
   const normalized = claimedMime?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
   if (
@@ -303,7 +303,7 @@ function isChannelMember(
   return row !== undefined;
 }
 
-async function readHeadBytes(
+export async function readHeadBytes(
   filePath: string,
   maxBytes = 65_536,
 ): Promise<Uint8Array> {
@@ -351,7 +351,89 @@ export async function sweepExpiredUploads(args: {
       .run(row.id);
   }
 
-  return expired.length;
+  let removedCount = expired.length;
+
+  const runningJobsExist = (() => {
+    try {
+      const row = args.db
+        .prepare<[], { ok: number }>(
+          `SELECT 1 AS ok FROM slack_import_jobs WHERE status = 'running' LIMIT 1`,
+        )
+        .get();
+
+      return row !== undefined;
+    } catch {
+      return false;
+    }
+  })();
+
+  const runningUploadIds = new Set<string>();
+  const runningJobIds = new Set<string>();
+
+  if (runningJobsExist) {
+    try {
+      const activeRows = args.db
+        .prepare<[], { id: string; upload_id: string }>(
+          `SELECT id, upload_id FROM slack_import_jobs WHERE status = 'running'`,
+        )
+        .all();
+
+      for (const r of activeRows) {
+        runningJobIds.add(r.id);
+        runningUploadIds.add(r.upload_id);
+      }
+    } catch {}
+  }
+
+  const slackImportsDir = pathInside(
+    args.dataDir,
+    join("host-data", "slack-imports"),
+  );
+
+  const slackTmpDir = pathInside(
+    args.dataDir,
+    join("host-data", "slack-imports", "tmp"),
+  );
+
+  try {
+    const entries = await readdir(slackImportsDir, { withFileTypes: true });
+
+    for (const entry of entries) {
+      if (entry.name === "tmp") continue;
+      const fullPath = join(slackImportsDir, entry.name);
+      const baseId = entry.name.replace(/\.zip$/u, "");
+
+      if (runningUploadIds.has(baseId)) continue;
+
+      const info = await stat(fullPath).catch(() => null);
+
+      if (info && info.mtimeMs < cutoff) {
+        await rm(fullPath, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        removedCount += 1;
+      }
+    }
+  } catch {}
+
+  try {
+    const tmpEntries = await readdir(slackTmpDir, { withFileTypes: true });
+
+    for (const entry of tmpEntries) {
+      if (runningJobIds.has(entry.name)) continue;
+      const fullPath = join(slackTmpDir, entry.name);
+      const info = await stat(fullPath).catch(() => null);
+
+      if (!info || info.mtimeMs < cutoff) {
+        await rm(fullPath, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        removedCount += 1;
+      }
+    }
+  } catch {}
+
+  return removedCount;
 }
 
 export async function removeAttachmentBlob(args: {

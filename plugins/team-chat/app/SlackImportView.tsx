@@ -1,0 +1,1372 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  DEFAULT_IMPORT_ATTACHMENT_BYTES,
+  MAX_IMPORT_ATTACHMENT_BYTES,
+  MAX_UPLOAD_CHUNK_BYTES,
+  teamChatRpcContract,
+  type SlackIdentitySummary,
+  type SlackImportJob,
+  type SlackImportProgress,
+} from "../contract";
+import { subscribeChatRealtimeEvent, useTeamChatBootstrap } from "./state";
+import { formatBytes } from "./types";
+
+interface TeamMemberRosterItem {
+  userId: string;
+  role: "owner" | "member";
+  displayName: string;
+  handle: string;
+  githubLogin: string | null;
+}
+
+interface TeamInviteRosterItem {
+  id: string;
+  expectedGithubLogin: string | null;
+  acceptedAt: number | null;
+  revokedAt: number | null;
+}
+
+const CAP_OPTIONS = [
+  { label: "25 MB", value: 25 * 1024 * 1024 },
+  { label: "100 MB (Recommended)", value: DEFAULT_IMPORT_ATTACHMENT_BYTES },
+  { label: "250 MB", value: 250 * 1024 * 1024 },
+  { label: "1 GB (Slack max)", value: MAX_IMPORT_ATTACHMENT_BYTES },
+] as const;
+
+export function SlackImportView() {
+  const rpc = useRpc<typeof teamChatRpcContract>();
+  const bootstrapState = useTeamChatBootstrap();
+  const bootstrap = bootstrapState.data;
+  const isOwner = bootstrap?.currentUserRole === "owner";
+
+  const [job, setJob] = useState<SlackImportJob | null>(null);
+  const [identities, setIdentities] = useState<SlackIdentitySummary[]>([]);
+  const [skippedFilesCount, setSkippedFilesCount] = useState(0);
+  const [freeDiskBytes, setFreeDiskBytes] = useState(0);
+  const [maxAllowedBudgetBytes, setMaxAllowedBudgetBytes] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [subdomain, setSubdomain] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const [uploadProgress, setUploadProgress] = useState<{
+    sent: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
+
+  const [perFileCapBytes, setPerFileCapBytes] = useState(
+    DEFAULT_IMPORT_ATTACHMENT_BYTES,
+  );
+
+  const [totalBudgetGb, setTotalBudgetGb] = useState("5");
+
+  const [selectedChannelIds, setSelectedChannelIds] =
+    useState<ReadonlySet<string> | null>(null);
+
+  const [liveProgress, setLiveProgress] = useState<SlackImportProgress | null>(
+    null,
+  );
+
+  const [selectedInviteKeys, setSelectedInviteKeys] = useState<Set<string>>(
+    new Set(),
+  );
+
+  const [githubByKey, setGithubByKey] = useState<Record<string, string>>({});
+
+  const [joinUrlsByInviteId, setJoinUrlsByInviteId] = useState<
+    Record<string, string>
+  >({});
+
+  const [linkTargetByKey, setLinkTargetByKey] = useState<
+    Record<string, string>
+  >({});
+
+  const [teamMembers, setTeamMembers] = useState<TeamMemberRosterItem[]>([]);
+  const [teamInvites, setTeamInvites] = useState<TeamInviteRosterItem[]>([]);
+  const [busyAction, setBusyAction] = useState(false);
+  const [forceNewUpload, setForceNewUpload] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshState = useCallback(async () => {
+    if (!isOwner) {
+      setLoading(false);
+
+      return;
+    }
+
+    try {
+      const state = await rpc.call("slackImport.getState", {});
+      setJob(state.job);
+      setIdentities(state.identities);
+      setSkippedFilesCount(state.skippedFilesCount);
+      setFreeDiskBytes(state.freeDiskBytes);
+      setMaxAllowedBudgetBytes(state.maxAllowedBudgetBytes);
+      setLiveProgress(state.job?.progress ?? null);
+
+      const defaultSelected = new Set<string>();
+
+      for (const id of state.identities) {
+        if (
+          !id.isBot &&
+          !id.isDeleted &&
+          !id.isExternal &&
+          id.claimState === "unclaimed" &&
+          !id.inviteId
+        ) {
+          defaultSelected.add(`${id.slackTeamId}:${id.slackUserId}`);
+        }
+      }
+
+      setSelectedInviteKeys((prev) => (prev.size > 0 ? prev : defaultSelected));
+
+      if (state.job?.summary) {
+        const capGb = Math.max(
+          0.1,
+          Math.min(5, state.maxAllowedBudgetBytes / (1024 * 1024 * 1024) || 5),
+        );
+
+        setTotalBudgetGb(capGb.toFixed(1).replace(/\.0$/u, ""));
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load Slack import state",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [isOwner, rpc]);
+
+  const loadTeamRoster = useCallback(async (requireSync: boolean) => {
+    const endpoint = requireSync
+      ? "/api/v1/team/members?requireSync=1"
+      : "/api/v1/team/members";
+
+    const res = await fetch(endpoint);
+
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => null)) as {
+        error?: { message?: string };
+        message?: string;
+      } | null;
+
+      throw new Error(
+        payload?.error?.message ??
+          payload?.message ??
+          `Team sync failed (${res.status})`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      members?: TeamMemberRosterItem[];
+      invites?: TeamInviteRosterItem[];
+    };
+
+    setTeamMembers(data.members ?? []);
+    setTeamInvites(data.invites ?? []);
+  }, []);
+
+  useEffect(() => {
+    void refreshState();
+
+    if (isOwner) {
+      void loadTeamRoster(false).catch(() => undefined);
+    }
+  }, [isOwner, loadTeamRoster, refreshState]);
+
+  useEffect(
+    () =>
+      subscribeChatRealtimeEvent((event) => {
+        if (event.type === "import.progress") {
+          setLiveProgress({
+            phase: event.phase ?? "Importing",
+            processedChannels: event.processedChannels ?? 0,
+            totalChannels: event.totalChannels ?? 0,
+            processedMessages: event.processedMessages ?? 0,
+            totalMessages: event.totalMessages ?? 0,
+            downloadedFiles: event.downloadedFiles ?? 0,
+            downloadedBytes: event.downloadedBytes ?? 0,
+            skippedFiles: event.skippedFiles ?? 0,
+            currentChannelName: event.currentChannelName ?? null,
+          });
+
+          if (
+            event.status === "completed" ||
+            event.status === "failed" ||
+            event.status === "cancelled"
+          ) {
+            void refreshState();
+            bootstrapState.invalidate();
+          }
+        } else if (event.type === "channel.updated") {
+          void refreshState();
+        }
+      }),
+    [bootstrapState, refreshState],
+  );
+
+  const exportUrl = useMemo(() => {
+    const clean = subdomain
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/gu, "");
+
+    return clean
+      ? `https://${clean}.slack.com/services/export`
+      : "https://my.slack.com/services/export";
+  }, [subdomain]);
+
+  const humanIdentities = useMemo(
+    () =>
+      identities.filter((id) => !id.isBot && !id.isDeleted && !id.isExternal),
+    [identities],
+  );
+
+  const secondaryIdentities = useMemo(
+    () => identities.filter((id) => id.isBot || id.isDeleted || id.isExternal),
+    [identities],
+  );
+
+  const inviteStatusById = useMemo(
+    () => new Map(teamInvites.map((inv) => [inv.id, inv])),
+    [teamInvites],
+  );
+
+  const handleZipFile = async (file: File) => {
+    setError(null);
+    setNotice(null);
+    setUploading(true);
+    setForceNewUpload(false);
+    setUploadProgress({ sent: 0, total: file.size, fileName: file.name });
+
+    try {
+      const initRes = await fetch(
+        "/api/v1/plugins/team-chat/http/slack-import/upload-init",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            fileName: file.name || "slack-export.zip",
+            sizeBytes: file.size,
+          }),
+        },
+      );
+
+      if (!initRes.ok) {
+        const body = (await initRes.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+
+        throw new Error(
+          body?.error ?? `Upload init failed (${initRes.status})`,
+        );
+      }
+
+      const { uploadId, maxChunkBytes } = (await initRes.json()) as {
+        uploadId: string;
+        maxChunkBytes: number;
+      };
+
+      const chunkSize = Math.min(maxChunkBytes, MAX_UPLOAD_CHUNK_BYTES);
+      let offset = 0;
+
+      while (offset < file.size) {
+        const slice = file.slice(
+          offset,
+          Math.min(offset + chunkSize, file.size),
+        );
+
+        const chunkRes = await fetch(
+          `/api/v1/plugins/team-chat/http/slack-import/upload-chunk?uploadId=${encodeURIComponent(uploadId)}`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-omnyo-upload": "1",
+              "x-chunk-offset": String(offset),
+            },
+            body: slice,
+          },
+        );
+
+        if (!chunkRes.ok) {
+          const body = (await chunkRes.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+
+          throw new Error(
+            body?.error ?? `Upload chunk failed (${chunkRes.status})`,
+          );
+        }
+
+        offset += slice.size;
+        setUploadProgress({
+          sent: offset,
+          total: file.size,
+          fileName: file.name,
+        });
+      }
+
+      const completeRes = await fetch(
+        "/api/v1/plugins/team-chat/http/slack-import/upload-complete",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ uploadId }),
+        },
+      );
+
+      if (!completeRes.ok) {
+        const body = (await completeRes.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+
+        throw new Error(
+          body?.error ?? `ZIP scan failed (${completeRes.status})`,
+        );
+      }
+
+      setSelectedChannelIds(null);
+      await refreshState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload ZIP");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleStartImport = async () => {
+    if (!job) return;
+    setError(null);
+    setNotice(null);
+    setBusyAction(true);
+
+    try {
+      const parsedGb = Number.parseFloat(totalBudgetGb);
+
+      const requestedBudgetBytes =
+        Number.isFinite(parsedGb) && parsedGb >= 0
+          ? Math.round(parsedGb * 1024 * 1024 * 1024)
+          : undefined;
+
+      await rpc.call("slackImport.start", {
+        jobId: job.id,
+        perFileCapBytes,
+        totalBudgetBytes: requestedBudgetBytes,
+        ...(selectedChannelIds
+          ? { selectedChannelIds: [...selectedChannelIds] }
+          : {}),
+      });
+      await refreshState();
+      bootstrapState.invalidate();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not start Slack import",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCancelImport = async () => {
+    if (!job) return;
+    setBusyAction(true);
+
+    try {
+      await rpc.call("slackImport.cancel", { jobId: job.id });
+      await refreshState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel import");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDownloadSkippedCsv = async () => {
+    if (!job) return;
+    setBusyAction(true);
+
+    try {
+      const res = await rpc.call("slackImport.exportSkippedCsv", {
+        jobId: job.id,
+      });
+
+      const blob = new Blob([res.csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = res.fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export CSV");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreateSelectedInvites = async () => {
+    const targets = humanIdentities.filter((id) =>
+      selectedInviteKeys.has(`${id.slackTeamId}:${id.slackUserId}`),
+    );
+
+    if (targets.length === 0) return;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+
+    const createdRecords: Array<{
+      slackTeamId: string;
+      slackUserId: string;
+      inviteId: string;
+      expectedGithubLogin: string | null;
+    }> = [];
+
+    const nextUrls: Record<string, string> = { ...joinUrlsByInviteId };
+
+    try {
+      for (const person of targets) {
+        const key = `${person.slackTeamId}:${person.slackUserId}`;
+        const gh = (githubByKey[key] ?? "").trim() || null;
+
+        const res = await fetch("/api/v1/team/invites", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedGithubLogin: gh,
+            note: `Slack: ${person.displayName} (@${person.slackUsername})`,
+          }),
+        });
+
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => null)) as {
+            error?: { message?: string };
+            message?: string;
+          } | null;
+
+          throw new Error(
+            payload?.error?.message ??
+              payload?.message ??
+              `Could not create invite for @${person.slackUsername}`,
+          );
+        }
+
+        const data = (await res.json()) as {
+          invite: { id: string };
+          joinUrl: string;
+        };
+
+        nextUrls[data.invite.id] = data.joinUrl;
+        createdRecords.push({
+          slackTeamId: person.slackTeamId,
+          slackUserId: person.slackUserId,
+          inviteId: data.invite.id,
+          expectedGithubLogin: gh,
+        });
+      }
+
+      await rpc.call("slackImport.recordInvites", { invites: createdRecords });
+      setJoinUrlsByInviteId(nextUrls);
+      await Promise.all([refreshState(), loadTeamRoster(false)]);
+      setNotice(
+        `Created ${createdRecords.length} invite link${createdRecords.length === 1 ? "" : "s"}.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed creating invite links",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRegenerateInvite = async (person: SlackIdentitySummary) => {
+    setBusyAction(true);
+    setError(null);
+
+    try {
+      const key = `${person.slackTeamId}:${person.slackUserId}`;
+
+      const gh =
+        (githubByKey[key] ?? person.expectedGithubLogin ?? "").trim() || null;
+
+      const res = await fetch("/api/v1/team/invites", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedGithubLogin: gh,
+          note: `Slack: ${person.displayName} (@${person.slackUsername})`,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Could not regenerate invite (${res.status})`);
+      }
+
+      const data = (await res.json()) as {
+        invite: { id: string };
+        joinUrl: string;
+      };
+
+      await rpc.call("slackImport.recordInvites", {
+        invites: [
+          {
+            slackTeamId: person.slackTeamId,
+            slackUserId: person.slackUserId,
+            inviteId: data.invite.id,
+            expectedGithubLogin: gh,
+          },
+        ],
+      });
+      setJoinUrlsByInviteId((prev) => ({
+        ...prev,
+        [data.invite.id]: data.joinUrl,
+      }));
+      await Promise.all([refreshState(), loadTeamRoster(false)]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not regenerate invite",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleLinkOrConfirm = async (
+    person: SlackIdentitySummary,
+    targetUserId: string,
+  ) => {
+    if (!targetUserId) return;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await rpc.call("slackImport.claimIdentity", {
+        slackTeamId: person.slackTeamId,
+        slackUserId: person.slackUserId,
+        targetUserId,
+      });
+      await refreshState();
+      bootstrapState.invalidate();
+      setNotice(`Linked @${person.slackUsername} to workspace member.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not confirm teammate link",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRecheckJoins = async () => {
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await loadTeamRoster(true);
+      await refreshState();
+      bootstrapState.invalidate();
+      setNotice("Synced latest joins from relay.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed syncing joins");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCopyAllLinks = () => {
+    const lines: string[] = [];
+
+    for (const person of humanIdentities) {
+      if (!person.inviteId) continue;
+      const url = joinUrlsByInviteId[person.inviteId];
+
+      if (url) {
+        lines.push(`${person.displayName} (@${person.slackUsername}): ${url}`);
+      }
+    }
+
+    if (lines.length === 0) return;
+
+    void navigator.clipboard?.writeText(lines.join("\n")).then(() => {
+      setNotice(`Copied ${lines.length} invite link(s) to clipboard.`);
+    });
+  };
+
+  if (!isOwner) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6">
+        <div className="max-w-md rounded-xl border border-border bg-card p-6 text-center">
+          <p className="text-sm font-semibold text-foreground">
+            Workspace owner required
+          </p>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            Only the workspace owner can import Slack workspace exports or send
+            team invite links.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+        Loading Slack importer…
+      </div>
+    );
+  }
+
+  const showUploadStep =
+    forceNewUpload ||
+    !job ||
+    job.status === "uploaded" ||
+    job.status === "cancelled" ||
+    (job.status === "failed" && !job.summary);
+
+  const summary = job?.summary ?? null;
+
+  const totalCreatedInviteUrls = humanIdentities.filter(
+    (p) => p.inviteId && joinUrlsByInviteId[p.inviteId],
+  ).length;
+
+  return (
+    <div data-testid="slack-import-view" className="flex-1 overflow-y-auto p-6">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-foreground">
+              Import workspace from Slack
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Bring active Slack channels, threads, files, and teammate
+              permissions into Omnyo using Slack&apos;s official Export ZIP.
+              Archived chats are automatically skipped.
+            </p>
+          </div>
+          {job && !showUploadStep ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={job.status === "running"}
+              onClick={() => setForceNewUpload(true)}
+            >
+              Import another export
+            </Button>
+          ) : null}
+        </div>
+
+        {error ? (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+          >
+            <div className="flex items-start gap-2">
+              <Icon name="AlertCircle" className="mt-0.5 size-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setError(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
+            <Icon name="Check" className="size-4 shrink-0 text-success" />
+            <span>{notice}</span>
+          </div>
+        ) : null}
+
+        {showUploadStep ? (
+          <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="min-w-48 flex-1 space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Slack workspace subdomain (optional)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={subdomain}
+                      onChange={(e) => setSubdomain(e.target.value)}
+                      placeholder="acme"
+                      aria-label="Slack workspace subdomain"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      .slack.com
+                    </span>
+                  </div>
+                </label>
+                <a
+                  href={exportUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                >
+                  <span>Open Slack Export Page</span>
+                  <Icon name="ExternalLink" className="size-3.5" />
+                </a>
+              </div>
+
+              <ol className="list-inside list-decimal space-y-1 text-xs text-muted-foreground">
+                <li>
+                  Sign in as a Slack Workspace Owner or Admin on Slack&apos;s
+                  Export page.
+                </li>
+                <li>
+                  Choose{" "}
+                  <span className="font-medium text-foreground">
+                    Entire history
+                  </span>{" "}
+                  (Business+ / Enterprise exports include private channels and
+                  DMs) and click{" "}
+                  <span className="font-medium text-foreground">
+                    Start Export
+                  </span>
+                  .
+                </li>
+                <li>
+                  Download the finished <span className="font-mono">.zip</span>{" "}
+                  archive and drop it below.
+                </li>
+              </ol>
+            </div>
+
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                const dropped = event.dataTransfer.files[0];
+
+                if (dropped) {
+                  void handleZipFile(dropped);
+                }
+              }}
+              className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
+                dragging
+                  ? "border-primary bg-state-hover"
+                  : "border-border bg-background/50"
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                aria-label="Choose Slack export ZIP"
+                onChange={(event) => {
+                  const chosen = event.target.files?.[0];
+
+                  if (chosen) {
+                    void handleZipFile(chosen);
+                  }
+                }}
+              />
+              {uploading && uploadProgress ? (
+                <div className="mx-auto max-w-sm space-y-2">
+                  <p className="text-sm font-medium text-foreground">
+                    Uploading and scanning {uploadProgress.fileName}…
+                  </p>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full bg-primary transition-all"
+                      style={{
+                        width: `${
+                          uploadProgress.total > 0
+                            ? Math.min(
+                                100,
+                                Math.round(
+                                  (uploadProgress.sent / uploadProgress.total) *
+                                    100,
+                                ),
+                              )
+                            : 100
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {formatBytes(uploadProgress.sent)} of{" "}
+                    {formatBytes(uploadProgress.total)}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-foreground">
+                    Drop your Slack export .zip here
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Files stay strictly local on your server. Nothing is posted
+                    to Slack.
+                  </p>
+                  <div className="pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Choose .zip file
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {!showUploadStep && job && job.status === "scanned" && summary ? (
+          <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold text-foreground">
+                  Ready to import: {summary.slackTeamName}
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Scope:{" "}
+                  <span className="font-medium text-foreground">
+                    {summary.exportScope === "full_with_private_and_dms"
+                      ? "Full workspace export (with Private channels & DMs)"
+                      : "Public channels only (Standard Slack export)"}
+                  </span>
+                </p>
+              </div>
+              <Button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  void handleStartImport();
+                }}
+              >
+                Import Workspace
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-border bg-background p-3">
+                <p className="text-xs text-muted-foreground">Active channels</p>
+                <p className="mt-1 text-base font-semibold text-foreground">
+                  {summary.publicChannelCount + summary.privateChannelCount}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {summary.publicChannelCount} public ·{" "}
+                  {summary.privateChannelCount} private
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-background p-3">
+                <p className="text-xs text-muted-foreground">Direct messages</p>
+                <p className="mt-1 text-base font-semibold text-foreground">
+                  {summary.dmCount + summary.mpimCount}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {summary.skippedArchivedCount +
+                    summary.skippedEmptyOrSlackbotDmCount}{" "}
+                  archived/empty skipped
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-background p-3">
+                <p className="text-xs text-muted-foreground">Messages</p>
+                <p className="mt-1 text-base font-semibold text-foreground">
+                  {summary.totalMessages.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {summary.activeHumanUserCount} active teammates
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-background p-3">
+                <p className="text-xs text-muted-foreground">Attachments</p>
+                <p className="mt-1 text-base font-semibold text-foreground">
+                  {formatBytes(summary.eligibleFileBytes)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {formatBytes(freeDiskBytes)} disk free
+                </p>
+              </div>
+            </div>
+
+            <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
+              <summary className="cursor-pointer font-medium text-foreground">
+                Customize import limits & channels
+              </summary>
+              <div className="mt-3 space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="font-medium text-muted-foreground">
+                      Max attachment size per file
+                    </span>
+                    <select
+                      value={perFileCapBytes}
+                      onChange={(e) =>
+                        setPerFileCapBytes(Number.parseInt(e.target.value, 10))
+                      }
+                      className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                    >
+                      {CAP_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-muted-foreground">
+                      Total workspace attachment budget (GB, max{" "}
+                      {(maxAllowedBudgetBytes / (1024 * 1024 * 1024)).toFixed(
+                        1,
+                      )}{" "}
+                      GB)
+                    </span>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={totalBudgetGb}
+                      onChange={(e) => setTotalBudgetGb(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-muted-foreground">
+                      Channels to import ({summary.channels.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-primary hover:underline"
+                      onClick={() => setSelectedChannelIds(null)}
+                    >
+                      Select all
+                    </button>
+                  </div>
+                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+                    {summary.channels.map((ch) => {
+                      const checked =
+                        selectedChannelIds === null ||
+                        selectedChannelIds.has(ch.slackChannelId);
+
+                      return (
+                        <label
+                          key={ch.slackChannelId}
+                          className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-state-hover"
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(event) => {
+                                const current =
+                                  selectedChannelIds ??
+                                  new Set(
+                                    summary.channels.map(
+                                      (c) => c.slackChannelId,
+                                    ),
+                                  );
+
+                                const next = new Set(current);
+
+                                if (event.target.checked) {
+                                  next.add(ch.slackChannelId);
+                                } else {
+                                  next.delete(ch.slackChannelId);
+                                }
+
+                                setSelectedChannelIds(next);
+                              }}
+                            />
+                            <span className="font-medium text-foreground">
+                              {ch.slackKind === "public" ? "#" : ""}
+                              {ch.name}
+                            </span>
+                            <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">
+                              {ch.slackKind}
+                            </span>
+                          </span>
+                          <span className="text-muted-foreground">
+                            {ch.messageCount} msgs
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+        ) : null}
+
+        {!showUploadStep && job && job.status === "running" ? (
+          <div className="space-y-3 rounded-xl border border-border bg-card p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Icon name="Spinner" className="size-4 text-primary" />
+                <span className="text-sm font-semibold text-foreground">
+                  {liveProgress?.phase ?? "Importing workspace…"}
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busyAction}
+                onClick={() => {
+                  void handleCancelImport();
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full bg-primary transition-all"
+                style={{
+                  width: `${
+                    liveProgress && liveProgress.totalChannels > 0
+                      ? Math.min(
+                          100,
+                          Math.round(
+                            (liveProgress.processedChannels /
+                              liveProgress.totalChannels) *
+                              100,
+                          ),
+                        )
+                      : 15
+                  }%`,
+                }}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {liveProgress?.processedChannels ?? 0}/
+              {liveProgress?.totalChannels ?? 0} channels ·{" "}
+              {liveProgress?.processedMessages ?? 0} messages ·{" "}
+              {liveProgress?.downloadedFiles ?? 0} files downloaded (
+              {liveProgress?.skippedFiles ?? 0} skipped)
+            </p>
+          </div>
+        ) : null}
+
+        {!showUploadStep &&
+        job &&
+        (job.status === "completed" ||
+          (job.status === "failed" && job.summary !== null)) ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
+              <div>
+                <h3 className="text-base font-semibold text-foreground">
+                  {job.status === "completed"
+                    ? "Slack workspace imported"
+                    : "Import interrupted"}
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {liveProgress?.processedChannels ?? 0} channels ·{" "}
+                  {liveProgress?.processedMessages ?? 0} messages ·{" "}
+                  {liveProgress?.downloadedFiles ?? 0} files imported
+                  {skippedFilesCount > 0
+                    ? ` · ${skippedFilesCount} skipped/oversized files`
+                    : ""}
+                </p>
+              </div>
+              {skippedFilesCount > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busyAction}
+                  onClick={() => {
+                    void handleDownloadSkippedCsv();
+                  }}
+                >
+                  Download Skipped Files CSV ({skippedFilesCount})
+                </Button>
+              ) : null}
+            </div>
+
+            {humanIdentities.length > 0 ? (
+              <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      Invite your Slack team ({humanIdentities.length})
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Create invite links or link existing Omnyo members so
+                      teammates automatically step into their historical
+                      channels and DMs.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busyAction}
+                      onClick={() => {
+                        void handleRecheckJoins();
+                      }}
+                    >
+                      Re-check Joins
+                    </Button>
+                    {totalCreatedInviteUrls > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleCopyAllLinks}
+                      >
+                        Copy All Invite Links ({totalCreatedInviteUrls})
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busyAction || selectedInviteKeys.size === 0}
+                      onClick={() => {
+                        void handleCreateSelectedInvites();
+                      }}
+                    >
+                      Create Invite Links ({selectedInviteKeys.size})
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {humanIdentities.map((person) => {
+                    const key = `${person.slackTeamId}:${person.slackUserId}`;
+                    const checked = selectedInviteKeys.has(key);
+
+                    const invite = person.inviteId
+                      ? inviteStatusById.get(person.inviteId)
+                      : undefined;
+
+                    const createdUrl = person.inviteId
+                      ? joinUrlsByInviteId[person.inviteId]
+                      : undefined;
+
+                    return (
+                      <div
+                        key={key}
+                        className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
+                      >
+                        <label className="flex min-w-44 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            disabled={
+                              person.claimState === "verified" ||
+                              Boolean(person.inviteId && !invite?.revokedAt)
+                            }
+                            checked={checked}
+                            onChange={(event) => {
+                              setSelectedInviteKeys((prev) => {
+                                const next = new Set(prev);
+
+                                if (event.target.checked) {
+                                  next.add(key);
+                                } else {
+                                  next.delete(key);
+                                }
+
+                                return next;
+                              });
+                            }}
+                          />
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-foreground">
+                                {person.displayName}
+                              </span>
+                              <span className="text-muted-foreground">
+                                @{person.slackUsername}
+                              </span>
+                              {person.claimState === "verified" ? (
+                                <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                                  Joined & Verified
+                                </span>
+                              ) : person.claimState === "public_only" ? (
+                                <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                                  Pending Confirmation
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              {person.channelCount} channels ·{" "}
+                              {person.privateChannelCount} private ·{" "}
+                              {person.dmCount} DMs
+                            </p>
+                          </div>
+                        </label>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {person.claimState === "public_only" &&
+                          person.claimedUserId ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={busyAction}
+                              onClick={() => {
+                                void handleLinkOrConfirm(
+                                  person,
+                                  person.claimedUserId!,
+                                );
+                              }}
+                            >
+                              Confirm private/DM access
+                            </Button>
+                          ) : null}
+
+                          {person.claimState !== "verified" ? (
+                            <>
+                              {!person.inviteId || invite?.revokedAt ? (
+                                <Input
+                                  value={githubByKey[key] ?? ""}
+                                  onChange={(e) =>
+                                    setGithubByKey((prev) => ({
+                                      ...prev,
+                                      [key]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="GitHub username (optional)"
+                                  aria-label={`GitHub username for ${person.displayName}`}
+                                  className="h-8 w-44 text-xs"
+                                />
+                              ) : null}
+
+                              {createdUrl ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    void navigator.clipboard
+                                      ?.writeText(createdUrl)
+                                      .then(() =>
+                                        setNotice(
+                                          `Copied invite link for @${person.slackUsername}.`,
+                                        ),
+                                      );
+                                  }}
+                                >
+                                  Copy link
+                                </Button>
+                              ) : person.inviteId ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busyAction}
+                                  onClick={() => {
+                                    void handleRegenerateInvite(person);
+                                  }}
+                                >
+                                  Regenerate link
+                                </Button>
+                              ) : null}
+
+                              {teamMembers.length > 0 ? (
+                                <div className="flex items-center gap-1">
+                                  <select
+                                    value={linkTargetByKey[key] ?? ""}
+                                    aria-label={`Link ${person.displayName} to existing member`}
+                                    onChange={(e) =>
+                                      setLinkTargetByKey((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.value,
+                                      }))
+                                    }
+                                    className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                                  >
+                                    <option value="">Link to member…</option>
+                                    {teamMembers.map((member) => (
+                                      <option
+                                        key={member.userId}
+                                        value={member.userId}
+                                      >
+                                        {member.displayName} (@{member.handle})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {linkTargetByKey[key] ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busyAction}
+                                      onClick={() => {
+                                        void handleLinkOrConfirm(
+                                          person,
+                                          linkTargetByKey[key]!,
+                                        );
+                                      }}
+                                    >
+                                      Link
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {secondaryIdentities.length > 0 ? (
+                  <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
+                    <summary className="cursor-pointer font-medium text-muted-foreground">
+                      Bots, deactivated, and external Slack accounts (
+                      {secondaryIdentities.length})
+                    </summary>
+                    <ul className="mt-2 space-y-1 text-muted-foreground">
+                      {secondaryIdentities.map((sec) => (
+                        <li
+                          key={`${sec.slackTeamId}:${sec.slackUserId}`}
+                          className="flex items-center justify-between"
+                        >
+                          <span>
+                            {sec.displayName} (@{sec.slackUsername})
+                          </span>
+                          <span>
+                            {sec.isBot
+                              ? "Bot"
+                              : sec.isExternal
+                                ? "External"
+                                : "Deactivated"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -128,6 +128,8 @@ export function TeamSettingsPage() {
   const [latestJoinUrl, setLatestJoinUrl] = useState<string | null>(null);
   const [teamChatBusy, setTeamChatBusy] = useState(false);
 
+  const [justEnabledTeamChat, setJustEnabledTeamChat] = useState(false);
+
   const [memberToRemove, setMemberToRemove] =
     useState<TeamMemberSummary | null>(null);
 
@@ -232,6 +234,7 @@ export function TeamSettingsPage() {
     try {
       await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, enabled);
       await pluginsQuery.refetch();
+      setJustEnabledTeamChat(enabled);
       appToast.success(enabled ? "Team Chat enabled" : "Team Chat disabled");
     } catch (error) {
       setErrorMessage(
@@ -327,22 +330,48 @@ export function TeamSettingsPage() {
             </form>
 
             {teamChatPlugin !== undefined ? (
-              <div className="flex items-center justify-between gap-4 border-t border-border-hairline pt-3">
-                <div>
-                  <p className="text-sm font-medium">Team Chat</p>
-                  <p className="text-xs text-muted-foreground">
-                    Built-in channels, direct messages, threads, and file
-                    sharing for your team.
-                  </p>
+              <div className="space-y-3 border-t border-border-hairline pt-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium">Team Chat</p>
+                    <p className="text-xs text-muted-foreground">
+                      Built-in channels, direct messages, threads, and file
+                      sharing for your team.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {teamChatPlugin.enabled ? (
+                      <Link
+                        to="/plugins/team-chat/chat/import"
+                        className="text-xs font-medium text-accent-ink hover:underline"
+                      >
+                        Import from Slack
+                      </Link>
+                    ) : null}
+                    <Switch
+                      aria-label="Enable Team Chat"
+                      checked={teamChatPlugin.enabled}
+                      disabled={teamChatBusy}
+                      onCheckedChange={(checked) => {
+                        void handleToggleTeamChat(checked);
+                      }}
+                    />
+                  </div>
                 </div>
-                <Switch
-                  aria-label="Enable Team Chat"
-                  checked={teamChatPlugin.enabled}
-                  disabled={teamChatBusy}
-                  onCheckedChange={(checked) => {
-                    void handleToggleTeamChat(checked);
-                  }}
-                />
+                {teamChatPlugin.enabled && justEnabledTeamChat ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-recessed px-3 py-2 text-xs">
+                    <span className="text-subtle-foreground">
+                      Team Chat is ready. Migrating from Slack? Import active
+                      channels and teammates now.
+                    </span>
+                    <Link
+                      to="/plugins/team-chat/chat/import"
+                      className="font-medium text-accent-ink hover:underline"
+                    >
+                      Import from Slack →
+                    </Link>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

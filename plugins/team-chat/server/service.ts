@@ -14,7 +14,6 @@ import {
   type ReactionSummary,
   type SearchResultItem,
   type TeamChatBootstrap,
-  type TeamProfile,
   type TeamProfileInput,
   type ThreadEntry,
 } from "../contract";
@@ -23,6 +22,13 @@ import {
   isInlineRasterMime,
   removeAttachmentBlob,
 } from "./attachments";
+import {
+  computeShowSlackImportOffer,
+  getLatestSlackImportStatus,
+  isChannelAudienceLocked,
+  listVisibleProfiles,
+} from "./slack/helpers";
+import { createSlackImportModule } from "./slack/routes";
 
 interface ChannelRow {
   id: string;
@@ -129,7 +135,7 @@ function extractMentions(
 
   const profiles = db
     .prepare<[], { user_id: string; handle: string }>(
-      `SELECT user_id, LOWER(handle) AS handle FROM team_profiles`,
+      `SELECT user_id, LOWER(handle) AS handle FROM team_profiles WHERE source = 'omnyo'`,
     )
     .all();
 
@@ -214,15 +220,16 @@ export function registerTeamChatService(args: {
     const activeIds = new Set(teamMembers.map((member) => member.userId));
 
     const upsertStmt = db.prepare(
-      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)
+      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
        ON CONFLICT(user_id) DO UPDATE SET
          handle = excluded.handle,
          display_name = excluded.display_name,
          avatar_url = excluded.avatar_url,
          role = excluded.role,
          updated_at = excluded.updated_at,
-         revoked_at = NULL`,
+         revoked_at = NULL,
+         source = 'omnyo'`,
     );
 
     const joinGeneralStmt = db.prepare(
@@ -246,7 +253,7 @@ export function registerTeamChatService(args: {
 
       const existingRows = db
         .prepare<[], { user_id: string; revoked_at: number | null }>(
-          `SELECT user_id, revoked_at FROM team_profiles`,
+          `SELECT user_id, revoked_at FROM team_profiles WHERE source = 'omnyo'`,
         )
         .all();
 
@@ -349,15 +356,16 @@ export function registerTeamChatService(args: {
     const now = Date.now();
 
     const upsertProfileStmt = db.prepare(
-      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)
+      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
        ON CONFLICT(user_id) DO UPDATE SET
          handle = excluded.handle,
          display_name = excluded.display_name,
          avatar_url = excluded.avatar_url,
          role = excluded.role,
          updated_at = excluded.updated_at,
-         revoked_at = NULL`,
+         revoked_at = NULL,
+         source = 'omnyo'`,
     );
 
     const joinGeneralStmt = db.prepare(
@@ -383,22 +391,6 @@ export function registerTeamChatService(args: {
     tx();
   }
 
-  function listProfiles(): TeamProfile[] {
-    return db
-      .prepare<[], ProfileRow>(
-        `SELECT * FROM team_profiles ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, LOWER(display_name) ASC`,
-      )
-      .all()
-      .map((row) => ({
-        userId: row.user_id,
-        handle: row.handle,
-        displayName: row.display_name,
-        avatarUrl: row.avatar_url,
-        role: row.role,
-        revokedAt: row.revoked_at ?? null,
-      }));
-  }
-
   function getChannelMemberIds(channelId: string): string[] {
     return db
       .prepare<[string], { user_id: string }>(
@@ -411,7 +403,7 @@ export function registerTeamChatService(args: {
   function getAllProfileUserIds(): string[] {
     return db
       .prepare<[], { user_id: string }>(
-        `SELECT user_id FROM team_profiles WHERE revoked_at IS NULL`,
+        `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
       )
       .all()
       .map((r) => r.user_id);
@@ -539,6 +531,7 @@ export function registerTeamChatService(args: {
       mentionUnreadCount,
       dmPeerUserId,
       memberUserIds: members.map((m) => m.user_id),
+      audienceLocked: isChannelAudienceLocked(db, channel.id),
     };
   }
 
@@ -885,6 +878,17 @@ export function registerTeamChatService(args: {
     } catch {}
   }
 
+  const slackImportModule = createSlackImportModule({
+    api,
+    db,
+    dataDir,
+    syncAuthoritativeProfiles,
+    invalidateProfileCache: () => {
+      lastSyncedRosterFingerprint = null;
+      ensuredUserIds.clear();
+    },
+  });
+
   api.rpc.register(teamChatRpcContract, {
     bootstrap: async (input, context): Promise<TeamChatBootstrap> => {
       const caller = requireCaller(context.experimental_callerUser);
@@ -903,7 +907,7 @@ export function registerTeamChatService(args: {
       }
 
       const channels = listVisibleChannels(caller.userId);
-      const profiles = listProfiles();
+      const profiles = listVisibleProfiles(db, caller.userId, caller.role);
       const onlineUserIds = presence.listOnlineUserIds();
 
       const totalUnreadCount = channels.reduce(
@@ -927,6 +931,9 @@ export function registerTeamChatService(args: {
         totalUnreadCount,
         mentionOrDmUnreadCount,
         totalThreadUnreadCount,
+        showSlackImportOffer: computeShowSlackImportOffer(db, caller.role),
+        slackImportStatus:
+          caller.role === "owner" ? getLatestSlackImportStatus(db) : "idle",
       };
     },
 
@@ -958,10 +965,23 @@ export function registerTeamChatService(args: {
 
       const slug = conflict ? `${baseSlug}-${id.slice(3, 7)}` : baseSlug;
 
-      const memberIds = new Set<string>([
-        caller.userId,
-        ...(input.memberUserIds ?? []),
-      ]);
+      const requestedMembers = input.memberUserIds ?? [];
+
+      for (const uid of requestedMembers) {
+        const valid = db
+          .prepare<[string], { user_id: string }>(
+            `SELECT user_id FROM team_profiles
+             WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL
+             LIMIT 1`,
+          )
+          .get(uid);
+
+        if (!valid) {
+          throw new Error("Channels can only include active Omnyo teammates");
+        }
+      }
+
+      const memberIds = new Set<string>([caller.userId, ...requestedMembers]);
 
       const tx = db.transaction(() => {
         db.prepare(
@@ -1020,6 +1040,13 @@ export function registerTeamChatService(args: {
       if (input.name !== undefined || input.topic !== undefined) {
         if (existing.kind === "dm") {
           throw new Error("Cannot rename direct messages");
+        }
+
+        if (
+          input.name !== undefined &&
+          isChannelAudienceLocked(db, existing.id)
+        ) {
+          throw new Error("Cannot rename an imported Slack group DM");
         }
 
         db.prepare(
@@ -1164,10 +1191,16 @@ export function registerTeamChatService(args: {
       }
 
       const peerProfile = db
-        .prepare<[string], { revoked_at: number | null }>(
-          `SELECT revoked_at FROM team_profiles WHERE user_id = ? LIMIT 1`,
+        .prepare<[string], { revoked_at: number | null; source: string }>(
+          `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
         )
         .get(input.peerUserId);
+
+      if (peerProfile && peerProfile.source !== "omnyo") {
+        throw new Error(
+          "Cannot open a direct message with an imported Slack placeholder before they join Omnyo",
+        );
+      }
 
       if (
         peerProfile?.revoked_at !== null &&
@@ -1236,10 +1269,16 @@ export function registerTeamChatService(args: {
       }
 
       const targetProfile = db
-        .prepare<[string], { revoked_at: number | null }>(
-          `SELECT revoked_at FROM team_profiles WHERE user_id = ? LIMIT 1`,
+        .prepare<[string], { revoked_at: number | null; source: string }>(
+          `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
         )
         .get(input.userId);
+
+      if (targetProfile && targetProfile.source !== "omnyo") {
+        throw new Error(
+          "Cannot invite an imported Slack placeholder before they join Omnyo",
+        );
+      }
 
       if (
         targetProfile?.revoked_at !== null &&
@@ -1252,6 +1291,10 @@ export function registerTeamChatService(args: {
 
       if (channel.kind === "dm") {
         throw new Error("Cannot invite third members to a 1:1 DM");
+      }
+
+      if (isChannelAudienceLocked(db, channel.id)) {
+        throw new Error("Cannot add members to an imported Slack group DM");
       }
 
       if (
@@ -2053,5 +2096,7 @@ export function registerTeamChatService(args: {
 
       return { ok: true as const };
     },
+
+    ...slackImportModule.rpcHandlers,
   });
 }

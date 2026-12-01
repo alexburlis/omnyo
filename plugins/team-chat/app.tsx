@@ -25,6 +25,7 @@ import { ChannelTimeline } from "./app/ChannelTimeline";
 import { ChatSidebar } from "./app/ChatSidebar";
 import { MessageComposer } from "./app/MessageComposer";
 import { SearchModal } from "./app/SearchModal";
+import { SlackImportView } from "./app/SlackImportView";
 import {
   TeamChatRealtimeOverlay,
   scheduleBootstrapInvalidate,
@@ -304,13 +305,15 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       ? initialLastReadSeqByChannel.seq
       : (activeChannel?.lastReadSeq ?? 0);
 
-  const invitableMembers = activeChannel
-    ? profiles.filter(
-        (profile) =>
-          !profile.revokedAt &&
-          !activeChannel.memberUserIds.includes(profile.userId),
-      )
-    : [];
+  const invitableMembers =
+    activeChannel && !activeChannel.audienceLocked
+      ? profiles.filter(
+          (profile) =>
+            (profile.source ?? "omnyo") === "omnyo" &&
+            !profile.revokedAt &&
+            !activeChannel.memberUserIds.includes(profile.userId),
+        )
+      : [];
 
   return (
     <div
@@ -324,9 +327,11 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             <h1 className="truncate text-sm font-semibold text-foreground">
               {route.kind === "threads"
                 ? "Threads"
-                : activeChannel
-                  ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById)}`
-                  : "#general"}
+                : route.kind === "import"
+                  ? "Import from Slack"
+                  : activeChannel
+                    ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById)}`
+                    : "#general"}
             </h1>
             {route.kind === "channel" && activeChannel?.topic ? (
               <p className="truncate text-xs text-muted-foreground">
@@ -375,8 +380,53 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               });
             }}
           />
+        ) : route.kind === "import" ? (
+          <SlackImportView />
         ) : (
           <>
+            {route.kind === "channel" &&
+            activeChannelId === GENERAL_CHANNEL_ID &&
+            bootstrap?.showSlackImportOffer ? (
+              <div
+                data-testid="slack-first-run-offer"
+                className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-sm font-semibold text-foreground">
+                    Migrating from Slack?
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Import your active Slack channels, threads, files, and
+                    teammate directory in a few clicks. Archived chats stay
+                    behind.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void rpc
+                        .call("slackImport.dismiss", {})
+                        .then(() => bootstrapState.invalidate());
+                    }}
+                  >
+                    Skip — start fresh
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      navigate.toPluginPanel("chat", { subPath: "import" });
+                    }}
+                  >
+                    Import from Slack
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             {loadingMessages && messages.length === 0 ? (
               <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
                 Loading messages…
@@ -559,7 +609,11 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                       );
                     })}
                   </div>
-                  {invitableMembers.length > 0 ? (
+                  {activeChannel.audienceLocked ? (
+                    <p className="text-xs text-muted-foreground">
+                      Audience locked — imported Slack group DM.
+                    </p>
+                  ) : invitableMembers.length > 0 ? (
                     <div className="space-y-1.5 pt-2">
                       <p className="text-xs font-medium text-muted-foreground">
                         Add teammates
@@ -668,6 +722,8 @@ function useTeamChatPaletteItems(
     for (const member of bootstrap.profiles) {
       if (member.userId === bootstrap.currentUserId) continue;
 
+      if ((member.source ?? "omnyo") !== "omnyo" || member.revokedAt) continue;
+
       if (
         q &&
         !member.displayName.toLowerCase().includes(q) &&
@@ -696,8 +752,57 @@ function useTeamChatPaletteItems(
       });
     }
 
+    if (
+      bootstrap.currentUserRole === "owner" &&
+      (!q || "import from slack migrate".includes(q))
+    ) {
+      items.push({
+        id: "team-chat:slack-import",
+        title: "Import from Slack",
+        subtitle: "Migrate active channels, history, and team invites",
+        section: "Team Chat",
+        icon: "ExternalLink",
+        run: () => {
+          navigate.toPluginPanel("chat", { subPath: "import" });
+        },
+      });
+    }
+
     return items;
   }, [bootstrap, bootstrapState, navigate, query, rpc]);
+}
+
+function TeamChatSlackImportSettingsSection() {
+  const navigate = experimental_useAppNavigate();
+  const bootstrapState = useTeamChatBootstrap();
+  const bootstrap = bootstrapState.data;
+
+  if (bootstrap && bootstrap.currentUserRole !== "owner") {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Only the workspace owner can import Slack workspace exports.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-xs text-muted-foreground">
+        Upload a Slack Workspace Export .zip to import active channels, threads,
+        files, and team invite links.
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          navigate.toPluginPanel("chat", { subPath: "import" });
+        }}
+      >
+        Open Slack Importer
+      </Button>
+    </div>
+  );
 }
 
 export default definePluginApp((app) => {
@@ -710,6 +815,14 @@ export default definePluginApp((app) => {
     experimental_useBadge: useTeamChatBadge,
     experimental_sidebar: ChatSidebar,
     component: TeamChatPanel,
+  });
+
+  app.slots.settingsSection({
+    id: "slack-import",
+    title: "Import from Slack",
+    description:
+      "Migrate active Slack channels, threads, attachments, and teammates into Team Chat.",
+    component: TeamChatSlackImportSettingsSection,
   });
 
   app.slots.experimental_appOverlay({

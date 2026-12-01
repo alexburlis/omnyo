@@ -175,7 +175,23 @@ export function MessageRow({
             <span className="text-xs text-muted-foreground">
               @{author?.handle ?? message.authorUserId}
             </span>
-            {author?.revokedAt ? (
+            {author?.source === "slack_bot" ? (
+              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+                Bot
+              </span>
+            ) : author?.source === "slack_external" ? (
+              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+                External
+              </span>
+            ) : author?.source === "slack_import" ? (
+              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+                Imported
+                {author.claimState === "public_only" &&
+                author.claimedDisplayName
+                  ? ` · ${author.claimedDisplayName} (unverified)`
+                  : ""}
+              </span>
+            ) : author?.revokedAt ? (
               <span className="text-xs text-muted-foreground">
                 (former member)
               </span>

@@ -141,6 +141,7 @@ export function MessageComposer({
         ...profiles
           .filter(
             (p) =>
+              (p.source ?? "omnyo") === "omnyo" &&
               !p.revokedAt &&
               (p.handle.toLowerCase().includes(q) ||
                 p.displayName.toLowerCase().includes(q)),
