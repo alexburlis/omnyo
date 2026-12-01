@@ -34,7 +34,7 @@
   "dependencies": {
     "@omnyo/config": "workspace:*",
     "@omnyo/domain": "workspace:*",
-    "tar": "7.5.22",
+    "tar": "8.0.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {

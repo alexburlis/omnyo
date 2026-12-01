@@ -13,8 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { Header } from "tar/header";
-import type { EntryTypeName } from "tar/types";
+import { Header, type HeaderData } from "tar";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   extractServerArchive,
@@ -166,13 +165,13 @@ function sha256(body: Buffer): string {
 interface CraftedEntry {
   path: string;
   body?: Buffer;
-  type?: EntryTypeName;
+  type?: HeaderData["type"];
   linkpath?: string;
   size?: number;
 }
 
 function craftArchive(entries: CraftedEntry[]): Buffer {
-  const chunks: Buffer[] = [];
+  const chunks: Uint8Array[] = [];
 
   for (const entry of entries) {
     const body = entry.body ?? Buffer.alloc(0);
