@@ -61,11 +61,36 @@ if (!FILES.has("/index.html"))
 
 const sockets = new Set();
 
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+  "frame-src 'self' blob:",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss: https://o4510702759706624.ingest.de.sentry.io",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+].join("; ");
+
+const SECURITY_HEADERS = {
+  "strict-transport-security": "max-age=31536000",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "SAMEORIGIN",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "content-security-policy": CONTENT_SECURITY_POLICY,
+};
+
 function sendJson(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json",
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
+    ...SECURITY_HEADERS,
   });
   res.end(JSON.stringify(body));
 }
@@ -87,7 +112,7 @@ function sendFile(req, res, urlPath) {
     "cache-control": urlPath.startsWith("/assets/")
       ? "public, max-age=31536000, immutable"
       : "no-cache",
-    "x-content-type-options": "nosniff",
+    ...SECURITY_HEADERS,
     vary: "Accept-Encoding",
   };
 
@@ -150,7 +175,10 @@ async function handle(req, res) {
       : "/index.html";
 
   if (!urlPath) {
-    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.writeHead(404, {
+      "content-type": "text/plain; charset=utf-8",
+      ...SECURITY_HEADERS,
+    });
     res.end("Not found");
 
     return;

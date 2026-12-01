@@ -52,10 +52,29 @@ const compressibleTypes =
 
 const MIN_COMPRESSED_BYTES = 1024;
 
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "frame-src 'none'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://o4510702759706624.ingest.de.sentry.io",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+].join("; ");
+
 const securityHeaders = {
+  "strict-transport-security": "max-age=31536000",
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "x-frame-options": "DENY",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "content-security-policy": contentSecurityPolicy,
 };
 
 const compressBrotli = promisify(brotliCompress);
