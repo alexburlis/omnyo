@@ -1962,6 +1962,19 @@ try {
 
     assert.equal(track.height, track.rowsHeight, "one track spans all waiting groups");
 
+    const tip = page.locator(".ct-tip");
+    await waiting
+      .locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ctf-title')
+      .hover();
+    await tip.waitFor({ timeout: 2000 });
+    assert.match(
+      await tip.textContent(),
+      /^Deploy result/u,
+      "hovering a waiting chat names what it waits for",
+    );
+    await page.mouse.move(1200, 700);
+    await tip.waitFor({ state: "detached", timeout: 2000 });
+
     for (const element of await timeline.locator("[data-wait-in]").all()) {
       const geometry = await element.evaluate((row) => {
         const surface = row.querySelector(".ctf-row-surface");

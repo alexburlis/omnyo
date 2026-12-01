@@ -661,6 +661,20 @@ export function waitingChip(row: InboxWaitingRow): WaitingChip | null {
 }
 
 /**
+ * What a waiting chat waits for, in full: its wait row, or the server's wait
+ * reason when the chat waits without one. Shown when the row is hovered.
+ */
+export function waitingLabel(entry: InboxEntry, now: number): string | null {
+  const row = entry.waiting;
+
+  if (row === null) return entry.reason.kind === "wait" ? entry.reason.text || null : null;
+
+  return [row.reason, row.behind === null ? null : `Behind ${row.behind}`, waitingDetail(row, now)]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/**
  * The one line under a waiting row, kept only for waits on a condition: what a
  * check looks for, the chat that reports back or the outside event. Dates and
  * retries say everything in the gutter and chip, so they get no second line.

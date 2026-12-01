@@ -18,6 +18,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk/app";
 import { useChatSelected } from "./chat-selection.tsx";
+import { useHint } from "./hint.tsx";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import {
@@ -66,7 +67,7 @@ import {
   waitRequest,
   waitingChip,
   waitingCondition,
-  waitingDetail,
+  waitingLabel,
   waitingIn,
   waitingLane,
   waitingNextAt,
@@ -1055,6 +1056,8 @@ function FeedRow({
   const rename = context.touch ? undefined : titleEdit.start;
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
   const menuItems = reportEventMenuItems(item, context);
+  const waitingFor = wait?.label ?? null;
+  const waitHint = useHint<HTMLSpanElement>(waitingFor ?? "");
 
   return (
     <ThreadMenu
@@ -1097,7 +1100,15 @@ function FeedRow({
               context={context}
             >
               <RowProject projectId={entry.projectId} mark={rowMark(dot, entry)} />
-              {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
+              {titleEdit.editor ??
+                (waitingFor === null ? (
+                  <span className="ctf-title">{title}</span>
+                ) : (
+                  <span ref={waitHint.ref} {...waitHint.trigger} className="ctf-title">
+                    {title}
+                  </span>
+                ))}
+              {waitHint.hint}
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
@@ -1242,18 +1253,11 @@ function WaitChip({ chip, title }: { chip: WaitingChip; title: string | null }) 
 
 function waitingLook(entry: InboxEntry, now: number): WaitingLook {
   const row = entry.waiting;
+  const label = waitingLabel(entry, now);
 
-  if (row === null) return { lane: "event", label: null, in: null, chip: null, icon: null };
+  if (row === null) return { lane: "event", label, in: null, chip: null, icon: null };
   const lane = waitingLane(row);
   const at = waitingNextAt(row, now);
-
-  const label = [
-    row.reason,
-    row.behind === null ? null : `Behind ${row.behind}`,
-    waitingDetail(row, now),
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
 
   return {
     lane,

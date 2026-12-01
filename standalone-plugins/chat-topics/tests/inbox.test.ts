@@ -28,6 +28,7 @@ import {
   waitRequest,
   waitingChip,
   waitingCondition,
+  waitingLabel,
   waitingDetail,
   waitingIn,
   waitingKind,
@@ -494,6 +495,29 @@ describe("Waiting rows", () => {
       waitingChip(row({ kind: "retry", retry: { at: TOMORROW_NINE, attempt: 2, maxAttempts: 3 } })),
       { icon: "RotateCcw", text: "2/3", warning: true },
     );
+  });
+
+  it("names what a waiting chat waits for, from its wait row or the server's wait reason", () => {
+    assert.equal(
+      waitingLabel(
+        waiting("w", { kind: "chat", reason: "Draft ready", behind: "Refund letter" }),
+        NOW,
+      ),
+      "Draft ready · Behind Refund letter",
+    );
+    assert.equal(waitingLabel(waiting("w", { checking: true }), NOW), "Deploy result · Checking…");
+    assert.equal(
+      waitingLabel(
+        entry("w", {
+          state: "waiting",
+          waiting: null,
+          reason: { kind: "wait", text: "Porter-Antwort zu Fall #3746599", threadId: "w" },
+        }),
+        NOW,
+      ),
+      "Porter-Antwort zu Fall #3746599",
+    );
+    assert.equal(waitingLabel(entry("w", { state: "waiting", waiting: null }), NOW), null);
   });
 
   it("gives a second line only to waits on a condition", () => {
