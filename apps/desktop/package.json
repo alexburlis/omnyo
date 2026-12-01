@@ -1,6 +1,6 @@
 {
   "name": "@omnyo/desktop",
-  "version": "1.0.212",
+  "version": "1.0.213",
   "private": true,
   "description": "macOS, Linux, and Windows Electron shell for Omnyo",
   "main": "dist/main.js",
