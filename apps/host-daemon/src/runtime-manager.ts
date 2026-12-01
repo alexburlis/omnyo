@@ -1498,6 +1498,18 @@ export class RuntimeManager {
   }
 
   async shutdownAll(): Promise<void> {
+    for (const pending of this.pendingEnvironmentProvisions.values()) {
+      pending.abortController.abort();
+    }
+
+    await Promise.allSettled([
+      ...[...this.pendingEnvironmentProvisions.values()].map(
+        (pending) => pending.done,
+      ),
+      ...this.pendingEnvironmentEnsures.values(),
+      ...this.pendingWorkspaceRefreshes.values(),
+    ]);
+
     const entries = [...this.entries.values()];
 
     for (const pending of this.pendingEntries.values()) {

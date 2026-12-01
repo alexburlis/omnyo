@@ -44,7 +44,13 @@ export function createDynamicToolBridgeManager(deps: {
   resolveBridgeProcessArgsForMcpServer: () => string[];
   resolveBridgeProcessEnvForMcpServer: () => AcpMcpServerConfig["env"];
 }) {
-  let dynamicToolBridgePromise: Promise<AcpDynamicToolBridge> | null = null;
+  type DynamicToolBridgeState =
+    | { kind: "idle" }
+    | { kind: "starting"; promise: Promise<AcpDynamicToolBridge> }
+    | { kind: "ready"; bridge: AcpDynamicToolBridge }
+    | { kind: "closed" };
+
+  let bridgeState: DynamicToolBridgeState = { kind: "idle" };
 
   function dynamicToolTokensMatch(
     candidate: string,
@@ -150,42 +156,81 @@ export function createDynamicToolBridgeManager(deps: {
   }
 
   async function ensureDynamicToolBridge(): Promise<AcpDynamicToolBridge> {
-    if (dynamicToolBridgePromise) {
-      return dynamicToolBridgePromise;
+    if (bridgeState.kind === "ready") {
+      return bridgeState.bridge;
     }
 
-    dynamicToolBridgePromise = new Promise((resolveBridge, rejectBridge) => {
-      const host = "127.0.0.1";
+    if (bridgeState.kind === "starting") {
+      return bridgeState.promise;
+    }
 
-      const server = createServer((socket) => {
-        socket.on("error", () => {});
-        void dynamicToolBridgePromise?.then((bridge) => {
-          handleDynamicToolBridgeSocket(bridge, socket);
+    if (bridgeState.kind === "closed") {
+      throw new Error("ACP dynamic tool bridge is closed");
+    }
+
+    const startingPromise = new Promise<AcpDynamicToolBridge>(
+      (resolveBridge, rejectBridge) => {
+        const host = "127.0.0.1";
+
+        const server = createServer((socket) => {
+          socket.on("error", () => {});
+
+          if (bridgeState.kind === "ready") {
+            handleDynamicToolBridgeSocket(bridgeState.bridge, socket);
+          } else if (bridgeState.kind === "starting") {
+            void bridgeState.promise.then((bridge) => {
+              handleDynamicToolBridgeSocket(bridge, socket);
+            });
+          } else {
+            socket.destroy();
+          }
         });
-      });
 
-      server.once("error", rejectBridge);
-      server.listen(0, host, () => {
-        const address = server.address();
+        server.once("error", rejectBridge);
+        server.listen(0, host, () => {
+          const address = server.address();
 
-        if (!address || typeof address === "string") {
-          rejectBridge(
-            new Error("ACP dynamic tool bridge did not bind a TCP port"),
-          );
+          if (!address || typeof address === "string") {
+            rejectBridge(
+              new Error("ACP dynamic tool bridge did not bind a TCP port"),
+            );
 
-          return;
-        }
+            return;
+          }
 
-        resolveBridge({
-          host,
-          port: address.port,
-          server,
-          token: randomBytes(32).toString("hex"),
+          const bridge: AcpDynamicToolBridge = {
+            host,
+            port: address.port,
+            server,
+            token: randomBytes(32).toString("hex"),
+          };
+
+          if (
+            bridgeState.kind === "starting" &&
+            bridgeState.promise === startingPromise
+          ) {
+            bridgeState = { kind: "ready", bridge };
+          }
+
+          resolveBridge(bridge);
         });
-      });
+      },
+    ).catch((error: unknown) => {
+      if (
+        bridgeState.kind === "starting" &&
+        bridgeState.promise === startingPromise
+      ) {
+        bridgeState = { kind: "idle" };
+      }
+
+      throw error;
     });
 
-    return dynamicToolBridgePromise;
+    if ((bridgeState as DynamicToolBridgeState).kind === "idle") {
+      bridgeState = { kind: "starting", promise: startingPromise };
+    }
+
+    return startingPromise;
   }
 
   async function buildSessionMcpServers(
@@ -218,9 +263,15 @@ export function createDynamicToolBridgeManager(deps: {
   }
 
   async function close(): Promise<void> {
-    const dynamicToolBridge = dynamicToolBridgePromise
-      ? await dynamicToolBridgePromise.catch(() => null)
-      : null;
+    const previous = bridgeState;
+    bridgeState = { kind: "closed" };
+
+    const dynamicToolBridge =
+      previous.kind === "ready"
+        ? previous.bridge
+        : previous.kind === "starting"
+          ? await previous.promise.catch(() => null)
+          : null;
 
     await new Promise<void>((resolveClose) => {
       if (!dynamicToolBridge) {

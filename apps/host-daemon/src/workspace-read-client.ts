@@ -86,15 +86,15 @@ const READER_ENTRY_CANDIDATES = [
   "./workspace-read-child.ts",
 ];
 
+type ReadProcessPhase = "idle" | "starting" | "ready" | "draining" | "stopped";
+
 class WorkspaceReadProcess {
   private child: ChildProcess | null = null;
-  private ready = false;
+  private phase: ReadProcessPhase = "idle";
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pending = new Map<number, PendingRead>();
   private readonly unsent = new Map<number, ReadRequest>();
   private nextId = 0;
-  private stopped = false;
-  private draining = false;
   private timedOut = false;
 
   constructor(
@@ -115,7 +115,7 @@ class WorkspaceReadProcess {
       | Omit<Extract<ReadRequest, { kind: "mutate" }>, "id">,
     signal?: AbortSignal,
   ): Promise<ReadResponse> {
-    if (this.stopped)
+    if (this.phase === "draining" || this.phase === "stopped")
       return Promise.reject(new Error("Workspace reader stopped"));
 
     if (signal?.aborted) {
@@ -193,7 +193,7 @@ class WorkspaceReadProcess {
   }
 
   isStopped(): boolean {
-    return this.stopped;
+    return this.phase === "draining" || this.phase === "stopped";
   }
 
   startIdle(): void {
@@ -207,7 +207,7 @@ class WorkspaceReadProcess {
 
   canReadChunk(): boolean {
     return (
-      !this.stopped &&
+      !this.isStopped() &&
       !this.timedOut &&
       this.pending.size < MAX_SHARED_CHUNK_READS
     );
@@ -215,9 +215,8 @@ class WorkspaceReadProcess {
 
   isReusable(): boolean {
     return (
-      !this.stopped &&
+      this.phase === "ready" &&
       !this.timedOut &&
-      this.ready &&
       this.child?.connected === true &&
       this.pending.size === 0
     );
@@ -238,10 +237,11 @@ class WorkspaceReadProcess {
 
   async dispose(): Promise<void> {
     if (this.options.mutating) {
-      this.stopped = true;
-      this.draining = true;
+      const wasReady = this.phase === "ready";
+      this.clearStartupTimer();
+      this.phase = "draining";
 
-      if (this.ready) this.send({ kind: "shutdown" });
+      if (wasReady) this.send({ kind: "shutdown" });
       this.child?.unref();
       this.child?.channel?.unref();
       this.child?.stderr?.destroy();
@@ -249,12 +249,11 @@ class WorkspaceReadProcess {
       return;
     }
 
-    if (this.stopped && this.child === null) return;
-    this.stopped = true;
+    if (this.phase === "stopped" && this.child === null) return;
+    this.phase = "stopped";
     this.rejectPending(new Error("Workspace reader stopped"));
     const child = this.child;
     this.child = null;
-    this.ready = false;
 
     if (child === null) return;
 
@@ -275,6 +274,7 @@ class WorkspaceReadProcess {
     });
 
     this.child = child;
+    this.phase = "starting";
     child.stderr?.resume();
     this.startupTimer = setTimeout(() => {
       this.fail(new Error("Workspace reader did not become ready"));
@@ -293,16 +293,21 @@ class WorkspaceReadProcess {
       const response = parsed.data;
 
       switch (response.kind) {
-        case "ready":
-          this.ready = true;
+        case "ready": {
+          const draining = this.phase === "draining";
 
-          if (this.startupTimer !== null) clearTimeout(this.startupTimer);
-          this.startupTimer = null;
+          if (!draining) {
+            this.phase = "ready";
+          }
+
+          this.clearStartupTimer();
           this.flush();
 
-          if (this.draining) this.send({ kind: "shutdown" });
+          if (draining) this.send({ kind: "shutdown" });
 
           return;
+        }
+
         case "changed":
           this.onChange();
 
@@ -347,9 +352,9 @@ class WorkspaceReadProcess {
     });
     child.on("exit", (code, signal) => {
       if (this.child === child) {
-        if (this.draining && this.pending.size === 0) {
+        if (this.phase === "draining" && this.pending.size === 0) {
           this.child = null;
-          this.ready = false;
+          this.phase = "stopped";
 
           return;
         }
@@ -360,7 +365,7 @@ class WorkspaceReadProcess {
   }
 
   private flush(): void {
-    if (!this.ready) return;
+    if (this.phase !== "ready") return;
 
     for (const [id, request] of this.unsent) {
       this.unsent.delete(id);
@@ -383,7 +388,7 @@ class WorkspaceReadProcess {
   }
 
   private fail(error: Error): void {
-    this.stopped = true;
+    this.phase = "stopped";
     this.rejectPending(
       error,
       this.options.mutating
@@ -395,7 +400,6 @@ class WorkspaceReadProcess {
     );
     const child = this.child;
     this.child = null;
-    this.ready = false;
 
     if (child !== null) {
       if (this.options.mutating) {
@@ -408,9 +412,13 @@ class WorkspaceReadProcess {
     this.onChange();
   }
 
-  private rejectPending(unsentError: Error, sentError = unsentError): void {
+  private clearStartupTimer(): void {
     if (this.startupTimer !== null) clearTimeout(this.startupTimer);
     this.startupTimer = null;
+  }
+
+  private rejectPending(unsentError: Error, sentError = unsentError): void {
+    this.clearStartupTimer();
 
     for (const [id, pending] of this.pending) {
       if (pending.timer !== null) clearTimeout(pending.timer);
@@ -622,6 +630,7 @@ class FilesystemReaderPool {
   private standby: WorkspaceReadProcess | null = null;
   private standbyIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly chunkReaders = new Set<WorkspaceReadProcess>();
+  private drainEpoch = 0;
 
   constructor(private readonly idleLimit: number) {}
 
@@ -636,6 +645,7 @@ class FilesystemReaderPool {
     perform: (reader: WorkspaceReadProcess) => Promise<T>,
   ): Promise<T> {
     if (!this.standby || this.standby.isStopped()) this.start();
+    const epoch = this.drainEpoch;
     let reader = this.standby?.canReadChunk() ? this.standby : undefined;
 
     if (!reader) {
@@ -657,7 +667,9 @@ class FilesystemReaderPool {
       return await perform(reader);
     } finally {
       if (reader.pendingCount === 0 && this.chunkReaders.delete(reader)) {
-        if (reader === this.standby && reader.isReusable()) {
+        if (epoch !== this.drainEpoch) {
+          void reader.dispose();
+        } else if (reader === this.standby && reader.isReusable()) {
           reader.setReferenced(false);
           this.scheduleStandbyIdleTimer(reader);
         } else {
@@ -670,16 +682,22 @@ class FilesystemReaderPool {
   async run<T>(
     perform: (reader: WorkspaceReadProcess) => Promise<T>,
   ): Promise<T> {
+    const epoch = this.drainEpoch;
     const reader = this.acquire();
 
     try {
       return await perform(reader);
     } finally {
-      this.release(reader);
+      if (epoch !== this.drainEpoch) {
+        void reader.dispose();
+      } else {
+        this.release(reader);
+      }
     }
   }
 
   async drain(): Promise<void> {
+    this.drainEpoch += 1;
     this.clearStandbyIdleTimer();
     const readers = this.idle.splice(0);
     const chunkReaders = new Set(this.chunkReaders);

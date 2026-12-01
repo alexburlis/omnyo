@@ -374,28 +374,45 @@ export class RuntimeProviderProcessManager {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
-    const shutdownPromises: Promise<void>[] = [];
 
-    for (const [processKey, providerProcess] of this.processes) {
-      shutdownPromises.push(this.terminateProviderProcess({ providerProcess }));
+    const drainLiveProcesses = (): Promise<void>[] => {
+      const promises: Promise<void>[] = [];
 
-      for (const [, pending] of providerProcess.pending) {
-        pending.reject(new Error("Runtime shutting down"));
+      for (const [processKey, providerProcess] of this.processes) {
+        promises.push(this.terminateProviderProcess({ providerProcess }));
+
+        for (const [, pending] of providerProcess.pending) {
+          pending.reject(new Error("Runtime shutting down"));
+        }
+
+        providerProcess.pending.clear();
+
+        for (const threadId of providerProcess.identity.threadIds) {
+          this.args.onProviderThreadDetached({
+            reason: "runtime-shutdown",
+            threadId,
+          });
+        }
+
+        this.processes.delete(processKey);
       }
 
-      providerProcess.pending.clear();
+      return promises;
+    };
 
-      for (const threadId of providerProcess.identity.threadIds) {
-        this.args.onProviderThreadDetached({
-          reason: "runtime-shutdown",
-          threadId,
-        });
-      }
+    const shutdownPromises = drainLiveProcesses();
 
-      this.processes.delete(processKey);
+    await Promise.allSettled([
+      ...this.providerStarting.values(),
+      ...this.providerRetiring.values(),
+      ...shutdownPromises,
+    ]);
+
+    const residualPromises = drainLiveProcesses();
+
+    if (residualPromises.length > 0) {
+      await Promise.allSettled(residualPromises);
     }
-
-    await Promise.all(shutdownPromises);
   }
 
   private getAdapter(

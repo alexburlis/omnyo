@@ -482,6 +482,40 @@ describe("ServerConnection", () => {
     await connection.shutdown();
   });
 
+  it("stops heartbeat timers on server.moved", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const onServerMoved = vi.fn(async () => undefined);
+
+      const { connection, webSocket } = createConnectionFixture({
+        onServerMoved,
+      });
+
+      const startPromise = connection.start();
+      await vi.advanceTimersByTimeAsync(1);
+      await startPromise;
+      const socket = webSocket.sockets[0];
+
+      if (!socket) throw new Error("Expected test socket");
+
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "server.moved",
+          serverUrl: "https://new-server.example.test",
+          headers: null,
+        }),
+      });
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(socket.send).not.toHaveBeenCalled();
+      expect(socket.reconnect).not.toHaveBeenCalled();
+      await connection.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("switches servers instead of failing startup when session open answers 410 server_moved", async () => {
     const onServerMoved = vi.fn(async () => undefined);
 

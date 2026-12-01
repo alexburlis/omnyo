@@ -133,9 +133,11 @@ export class ServerConnection {
   private diagnosticsPolicyRevision = -1;
   private connectionGeneration = 0;
   private websocket: ReconnectingWebSocketLike | null = null;
-  private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
-  private lastHeartbeatAcknowledgedAt: number | null = null;
-  private lastHeartbeatTickAt: number | null = null;
+  private heartbeat: {
+    interval: ReturnType<typeof setInterval>;
+    lastAcknowledgedAt: number;
+    lastTickAt: number;
+  } | null = null;
   private privateUpdateInterval: ReturnType<typeof setInterval> | null = null;
   private privateUpdateCheck: Promise<void> | null = null;
   private stopped = false;
@@ -164,6 +166,10 @@ export class ServerConnection {
   }
 
   async start(): Promise<HostDaemonSessionOpenResponse> {
+    if (this.websocket !== null && !this.stopped) {
+      await this.shutdown();
+    }
+
     this.stopped = false;
     this.startPrivateUpdateChecks();
 
@@ -768,6 +774,7 @@ export class ServerConnection {
     }
 
     if (message.data.type === "server.moved") {
+      this.clearHeartbeat();
       this.clearSession();
       const move = message.data;
       void Promise.resolve(
@@ -807,8 +814,8 @@ export class ServerConnection {
     }
 
     if (message.data.type === "heartbeat-ack") {
-      if (this.session !== null) {
-        this.lastHeartbeatAcknowledgedAt = Date.now();
+      if (this.session !== null && this.heartbeat !== null) {
+        this.heartbeat.lastAcknowledgedAt = Date.now();
       }
 
       return;
@@ -968,24 +975,21 @@ export class ServerConnection {
     }
 
     const startedAt = Date.now();
-    this.lastHeartbeatAcknowledgedAt = startedAt;
-    this.lastHeartbeatTickAt = startedAt;
-    this.heartbeatInterval = setInterval(() => {
-      const session = this.session;
 
-      if (!session) {
-        return;
-      }
+    const heartbeat = {
+      interval: setInterval(() => {
+        const session = this.session;
 
-      const now = Date.now();
-      const lastTickAt = this.lastHeartbeatTickAt;
+        if (!session || this.heartbeat !== heartbeat) {
+          return;
+        }
 
-      if (lastTickAt !== null) {
-        const gapMs = now - lastTickAt;
+        const now = Date.now();
+        const gapMs = now - heartbeat.lastTickAt;
         const thresholdMs = session.leaseTimeoutMs / 2;
 
         if (gapMs > session.leaseTimeoutMs) {
-          this.lastHeartbeatAcknowledgedAt = now;
+          heartbeat.lastAcknowledgedAt = now;
         }
 
         const resumedAfterSuspension = isLikelySystemSuspensionDelay({
@@ -1016,36 +1020,35 @@ export class ServerConnection {
             "Host daemon heartbeat timer delayed",
           );
         }
-      }
 
-      this.lastHeartbeatTickAt = now;
+        heartbeat.lastTickAt = now;
 
-      if (!this.websocket || this.websocket.readyState !== OPEN_READY_STATE) {
-        return;
-      }
+        if (!this.websocket || this.websocket.readyState !== OPEN_READY_STATE) {
+          return;
+        }
 
-      const lastAcknowledgedAt = this.lastHeartbeatAcknowledgedAt;
+        if (now - heartbeat.lastAcknowledgedAt > session.leaseTimeoutMs) {
+          this.options.logger.warn(
+            {
+              lastAcknowledgedAt: heartbeat.lastAcknowledgedAt,
+              leaseTimeoutMs: session.leaseTimeoutMs,
+              sessionId: session.sessionId,
+            },
+            "Server heartbeat acknowledgements stopped; reconnecting",
+          );
+          this.clearHeartbeat();
+          this.websocket.reconnect(1013, "heartbeat-ack-timeout");
 
-      if (
-        lastAcknowledgedAt !== null &&
-        now - lastAcknowledgedAt > session.leaseTimeoutMs
-      ) {
-        this.options.logger.warn(
-          {
-            lastAcknowledgedAt,
-            leaseTimeoutMs: session.leaseTimeoutMs,
-            sessionId: session.sessionId,
-          },
-          "Server heartbeat acknowledgements stopped; reconnecting",
-        );
-        this.clearHeartbeat();
-        this.websocket.reconnect(1013, "heartbeat-ack-timeout");
+          return;
+        }
 
-        return;
-      }
+        this.sendMessage({ type: "heartbeat" });
+      }, this.session.heartbeatIntervalMs),
+      lastAcknowledgedAt: startedAt,
+      lastTickAt: startedAt,
+    };
 
-      this.sendMessage({ type: "heartbeat" });
-    }, this.session.heartbeatIntervalMs);
+    this.heartbeat = heartbeat;
   }
 
   private startPrivateUpdateChecks(): void {
@@ -1087,13 +1090,10 @@ export class ServerConnection {
   }
 
   private clearHeartbeat(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
+    if (this.heartbeat !== null) {
+      clearInterval(this.heartbeat.interval);
+      this.heartbeat = null;
     }
-
-    this.lastHeartbeatAcknowledgedAt = null;
-    this.lastHeartbeatTickAt = null;
   }
 
   private clearSession(): void {

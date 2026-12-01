@@ -138,14 +138,26 @@ export function createAcpAgentConnection(
     threadId: options.recordThreadId,
   });
 
+  type ConnectionPhase =
+    | { kind: "running" }
+    | { kind: "stopping"; stopPromise: Promise<void> }
+    | { kind: "exited"; stopPromise?: Promise<void> };
+
   const stderr = createStderrTailCollector(child.stderr);
   let client: AcpClient | undefined;
-  let exited = false;
-  let stopping = false;
-  let stopPromise: Promise<void> | undefined;
+  let phase: ConnectionPhase = { kind: "running" };
 
   function stopAgent(gracePeriodMs = 1_000): Promise<void> {
-    stopPromise ??= managed.stop({ gracePeriodMs }).then((result) => {
+    const existingPromise =
+      phase.kind === "stopping" || phase.kind === "exited"
+        ? phase.stopPromise
+        : undefined;
+
+    if (existingPromise !== undefined) {
+      return existingPromise;
+    }
+
+    const stopPromise = managed.stop({ gracePeriodMs }).then((result) => {
       if (result.treeTermination === "unverified") {
         stderr.append(
           "ACP agent exited, but descendant cleanup could not be confirmed",
@@ -153,7 +165,17 @@ export function createAcpAgentConnection(
       }
     });
 
+    if (phase.kind === "running") {
+      phase = { kind: "stopping", stopPromise };
+    } else {
+      phase = { kind: "exited", stopPromise };
+    }
+
     return stopPromise;
+  }
+
+  function isExited(): boolean {
+    return phase.kind !== "running";
   }
 
   function rejectAllPending(error: Error): void {
@@ -173,11 +195,11 @@ export function createAcpAgentConnection(
   }
 
   function closeForAgentStdin(error: Error): void {
-    if (exited) {
+    if (isExited()) {
       return;
     }
 
-    exited = true;
+    phase = { kind: "exited" };
 
     const code =
       "code" in error && typeof error.code === "string"
@@ -210,7 +232,7 @@ export function createAcpAgentConnection(
       throw error;
     }
 
-    if (stopping) {
+    if (phase.kind === "stopping") {
       return;
     }
 
@@ -224,7 +246,7 @@ export function createAcpAgentConnection(
       ACP_CORE_CLIENT_REQUEST_METHODS) {
       requests[method] = (params) =>
         new Promise((resolveResult, rejectResult) => {
-          if (stopping) {
+          if (phase.kind === "stopping") {
             return;
           }
 
@@ -252,7 +274,7 @@ export function createAcpAgentConnection(
       handlers: {
         sessionUpdate: () => {},
         anyNotification: (method, params) => {
-          if (stopping) {
+          if (phase.kind === "stopping") {
             return;
           }
 
@@ -264,11 +286,11 @@ export function createAcpAgentConnection(
   }
 
   child.on("error", (error) => {
-    if (exited) {
+    if (isExited()) {
       return;
     }
 
-    exited = true;
+    phase = { kind: "exited" };
     rejectAllPending(
       new AcpAgentExitedError(
         `Failed to launch ACP agent "${options.command}": ${error.message}`,
@@ -278,11 +300,14 @@ export function createAcpAgentConnection(
   });
 
   child.on("exit", (code, signal) => {
-    if (exited) {
+    if (phase.kind === "exited") {
       return;
     }
 
-    exited = true;
+    phase =
+      phase.kind === "stopping"
+        ? { kind: "exited", stopPromise: phase.stopPromise }
+        : { kind: "exited" };
     const stderrTail = stderr.formatTail();
     rejectAllPending(
       new AcpAgentExitedError(
@@ -310,11 +335,11 @@ export function createAcpAgentConnection(
 
   return {
     get exited() {
-      return stopping || exited;
+      return isExited();
     },
 
     request({ method, params, resultSchema, timeoutMs }) {
-      if (stopping || exited || !client) {
+      if (isExited() || !client) {
         return Promise.reject(notRunningError());
       }
 
@@ -354,7 +379,7 @@ export function createAcpAgentConnection(
     },
 
     notify(method, params) {
-      if (stopping || exited || !client) {
+      if (isExited() || !client) {
         return;
       }
 
@@ -368,11 +393,11 @@ export function createAcpAgentConnection(
     },
 
     kill() {
-      if (stopping || exited) return stopAgent();
-      stopping = true;
+      if (isExited()) return stopAgent();
+      const promise = stopAgent();
       rejectAllPending(notRunningError());
 
-      return stopAgent();
+      return promise;
     },
   };
 }

@@ -209,7 +209,7 @@ interface AcpThreadSession {
   supportsLoadSession: boolean;
   policy: AcpSessionPolicy;
   pendingInstructions: string | undefined;
-  activePromptKind: "turn" | "compaction" | "agent" | null;
+  activePromptKind: "starting" | "turn" | "compaction" | "agent" | null;
   compactionAgentMessage: string;
   queuedInputs: AcpPendingTurnInput[];
   promptRequestPending: boolean;
@@ -1453,7 +1453,11 @@ async function stopSession(session: AcpThreadSession): Promise<void> {
   );
   cancelPendingPermissions(session);
 
-  if (session.activePromptKind !== null && !session.connection.exited) {
+  if (
+    session.activePromptKind !== null &&
+    session.activePromptKind !== "starting" &&
+    !session.connection.exited
+  ) {
     session.connection.notify("session/cancel", {
       sessionId: session.providerThreadId,
     });
@@ -1487,6 +1491,10 @@ function settleInterruptedPrompt(session: AcpThreadSession): void {
       return;
     case "compaction":
       finishCompaction(session, { status: "interrupted" });
+
+      return;
+    case "starting":
+      session.activePromptKind = null;
 
       return;
     case null:
@@ -2978,9 +2986,27 @@ async function handleRequest(
         return;
       }
 
+      let claimedSession = session;
+      claimedSession.activePromptKind = "starting";
+
       try {
         const reconciled = reconcileExecutionSettings(session, params.options);
         session = reconciled instanceof Promise ? await reconciled : reconciled;
+
+        if (session !== claimedSession) {
+          if (claimedSession.activePromptKind === "starting") {
+            claimedSession.activePromptKind = null;
+          }
+
+          if (session.activePromptKind !== null) {
+            sendError(request.id, -32000, "A turn is already active");
+
+            return;
+          }
+
+          claimedSession = session;
+          claimedSession.activePromptKind = "starting";
+        }
 
         if (params.options.sessionOptions !== undefined) {
           await applySessionOptionSelections(
@@ -2989,8 +3015,26 @@ async function handleRequest(
           );
         }
       } catch (error) {
+        if (claimedSession.activePromptKind === "starting") {
+          claimedSession.activePromptKind = null;
+        }
+
         scheduleRebuildIfSessionLost(session, error);
         throw error;
+      }
+
+      if (session.stopping || session.connection.exited) {
+        if (claimedSession.activePromptKind === "starting") {
+          claimedSession.activePromptKind = null;
+        }
+
+        sendError(request.id, -32000, "No active ACP session");
+
+        return;
+      }
+
+      if (claimedSession.activePromptKind === "starting") {
+        claimedSession.activePromptKind = null;
       }
 
       const pending: AcpPendingTurnInput = {

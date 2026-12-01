@@ -29,11 +29,15 @@ interface RootSubscriptionArgs {
   onWatchError: (message: string) => void;
 }
 
+type SubscriptionState =
+  | { kind: "idle" }
+  | { kind: "retrying"; timer: ReturnType<typeof setTimeout> }
+  | { kind: "subscribed"; subscription: ParcelAsyncSubscription }
+  | { kind: "disposed" };
+
 export class RootSubscription {
-  private disposed = false;
-  private subscription: ParcelAsyncSubscription | null = null;
+  private state: SubscriptionState = { kind: "idle" };
   private retryAttempt = 0;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private warned = false;
   private recoveryPending = false;
   private readonly pendingStarts = new Map<Promise<void>, AbortController>();
@@ -42,6 +46,10 @@ export class RootSubscription {
   constructor(private readonly args: RootSubscriptionArgs) {}
 
   start(): void {
+    if (this.state.kind === "disposed") {
+      return;
+    }
+
     const controller = new AbortController();
 
     const pendingStart = this.startAsync(controller.signal).finally(() => {
@@ -52,25 +60,27 @@ export class RootSubscription {
   }
 
   async dispose(): Promise<void> {
-    this.disposed = true;
+    const previous = this.state;
+    this.state = { kind: "disposed" };
 
-    if (this.retryTimer !== null) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = null;
+    if (previous.kind === "retrying") {
+      clearTimeout(previous.timer);
     }
 
     for (const controller of this.pendingStarts.values()) {
       controller.abort();
     }
 
-    if (this.subscription !== null) {
-      const subscription = this.subscription;
-      this.subscription = null;
-      this.stopSubscription(subscription);
+    if (previous.kind === "subscribed") {
+      this.stopSubscription(previous.subscription);
     }
 
     await Promise.all([...this.pendingStarts.keys()]);
     await this.awaitPendingStops();
+  }
+
+  private isDisposed(): boolean {
+    return this.state.kind === "disposed";
   }
 
   private async awaitPendingStops(): Promise<void> {
@@ -100,18 +110,19 @@ export class RootSubscription {
   }
 
   private scheduleRetry(): void {
-    if (
-      this.disposed ||
-      this.retryTimer !== null ||
-      this.subscription !== null
-    ) {
+    if (this.state.kind !== "idle") {
       return;
     }
 
     this.retryAttempt += 1;
-    this.retryTimer = setTimeout(
+
+    const timer = setTimeout(
       () => {
-        this.retryTimer = null;
+        if (this.state.kind !== "retrying" || this.state.timer !== timer) {
+          return;
+        }
+
+        this.state = { kind: "idle" };
         this.start();
       },
       calculateExponentialBackoffDelay({
@@ -120,12 +131,14 @@ export class RootSubscription {
         maxDelayMs: this.args.maxRetryDelayMs,
       }),
     );
+
+    this.state = { kind: "retrying", timer };
   }
 
   private handleRecoverableSubscriptionFailure(): void {
-    if (this.subscription !== null) {
-      const subscription = this.subscription;
-      this.subscription = null;
+    if (this.state.kind === "subscribed") {
+      const subscription = this.state.subscription;
+      this.state = { kind: "idle" };
       this.stopSubscription(subscription);
     }
 
@@ -133,7 +146,7 @@ export class RootSubscription {
   }
 
   private async startAsync(signal: AbortSignal): Promise<void> {
-    if (this.disposed || this.subscription !== null) {
+    if (this.state.kind === "disposed" || this.state.kind === "subscribed") {
       return;
     }
 
@@ -146,7 +159,7 @@ export class RootSubscription {
       return;
     }
 
-    if (this.disposed) {
+    if (this.isDisposed()) {
       return;
     }
 
@@ -157,7 +170,7 @@ export class RootSubscription {
       const subscription = await getParcelWatcherBackend().subscribe(
         this.args.rootPath,
         (error: ParcelWatcherError, events: ParcelWatcherEventBatch) => {
-          if (this.disposed) {
+          if (this.isDisposed()) {
             return;
           }
 
@@ -181,7 +194,10 @@ export class RootSubscription {
 
             terminalFailureObserved = true;
             this.reportWatchError(message);
-            this.subscription = null;
+
+            if (this.state.kind === "subscribed") {
+              this.state = { kind: "idle" };
+            }
 
             return;
           }
@@ -192,7 +208,7 @@ export class RootSubscription {
         signal,
       );
 
-      if (this.disposed) {
+      if (this.isDisposed()) {
         if (!terminalFailureObserved) {
           this.stopSubscription(subscription);
         }
@@ -210,9 +226,13 @@ export class RootSubscription {
         return;
       }
 
+      if (this.state.kind === "retrying") {
+        clearTimeout(this.state.timer);
+      }
+
       this.warned = false;
       this.retryAttempt = 0;
-      this.subscription = subscription;
+      this.state = { kind: "subscribed", subscription };
 
       if (this.recoveryPending) {
         this.recoveryPending = false;
@@ -221,7 +241,7 @@ export class RootSubscription {
         this.args.onReady?.();
       }
     } catch (error) {
-      if (this.disposed) {
+      if (this.isDisposed()) {
         return;
       }
 

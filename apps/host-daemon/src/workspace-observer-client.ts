@@ -84,24 +84,53 @@ const OBSERVER_ENTRY_CANDIDATES = [
   "./workspace-observer-child.ts",
 ];
 
+type ObserverLifecycle =
+  | { kind: "idle"; recoveryAvailable: boolean }
+  | {
+      kind: "starting";
+      state: ChildState;
+      promise: Promise<ChildState>;
+      recoveryAvailable: boolean;
+    }
+  | { kind: "running"; state: ChildState; recoveryAvailable: boolean }
+  | { kind: "recovering"; timer: ReturnType<typeof setTimeout> }
+  | { kind: "recycling"; state: ChildState; promise: Promise<boolean> }
+  | { kind: "disposing"; state: ChildState }
+  | { kind: "disposed" };
+
 export function createIsolatedWatchManager(
   options: Options,
 ): WatchManagerClient & {
   hostWatcher: HostWatcher;
   recycleIfOversized(maxRssBytes?: number): Promise<boolean>;
 } {
-  let owner: ChildState | null = null;
-  let starting: Promise<ChildState> | null = null;
-  let disposed = false;
+  let lifecycle: ObserverLifecycle = { kind: "idle", recoveryAvailable: true };
   let nextId = 0;
   let workspaceWatches = 0;
   let threadStorageTargets = 0;
   let latestWatchSet: HostDaemonWatchSet | null = null;
-  let recoveryAvailable = true;
-  let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
-  let recyclingState: ChildState | null = null;
-  let recyclingPromise: Promise<boolean> | null = null;
   const rawWatches = new Map<number, RawWatch>();
+
+  function currentLifecycle(): ObserverLifecycle {
+    return lifecycle;
+  }
+
+  function isClosedLifecycle(current: ObserverLifecycle): boolean {
+    return current.kind === "disposed" || current.kind === "disposing";
+  }
+
+  function activeOwner(): ChildState | null {
+    switch (lifecycle.kind) {
+      case "starting":
+      case "running":
+      case "recycling":
+      case "disposing":
+        return lifecycle.state;
+
+      default:
+        return null;
+    }
+  }
 
   function rawError(watch: RawWatch, message: string): void {
     switch (watch.kind) {
@@ -137,10 +166,7 @@ export function createIsolatedWatchManager(
     }
   }
 
-  function retire(state: ChildState, error: Error): void {
-    if (owner !== state) return;
-    owner = null;
-    starting = null;
+  function cleanupChildState(state: ChildState, error: Error): void {
     workspaceWatches = 0;
     threadStorageTargets = 0;
     clearTimeout(state.readyTimer);
@@ -159,8 +185,33 @@ export function createIsolatedWatchManager(
         "Workspace observer IPC did not disconnect",
       );
     });
+  }
 
-    if (disposed || state === recyclingState) return;
+  function retire(state: ChildState, error: Error): void {
+    if (activeOwner() !== state) return;
+
+    const current = lifecycle;
+
+    if (current.kind === "disposing") {
+      cleanupChildState(state, error);
+
+      return;
+    }
+
+    if (current.kind === "recycling") {
+      lifecycle = { kind: "idle", recoveryAvailable: true };
+      cleanupChildState(state, error);
+
+      return;
+    }
+
+    const canRecover =
+      current.kind === "running" || current.kind === "starting"
+        ? current.recoveryAvailable
+        : false;
+
+    lifecycle = { kind: "idle", recoveryAvailable: false };
+    cleanupChildState(state, error);
     options.logger.warn(
       { err: error },
       "Workspace observer stopped; filesystem updates require recovery",
@@ -178,14 +229,18 @@ export function createIsolatedWatchManager(
 
     for (const watch of rawWatches.values()) rawError(watch, error.message);
 
-    if (recoveryAvailable && (latestWatchSet !== null || rawWatches.size > 0)) {
-      recoveryAvailable = false;
+    if (canRecover && (latestWatchSet !== null || rawWatches.size > 0)) {
       options.logger.warn(
         {},
         "Workspace observer will restart once and restore its watches",
       );
-      recoveryTimer = setTimeout(() => {
-        recoveryTimer = null;
+
+      const timer = setTimeout(() => {
+        if (lifecycle.kind !== "recovering" || lifecycle.timer !== timer) {
+          return;
+        }
+
+        lifecycle = { kind: "idle", recoveryAvailable: false };
         void ensure().catch((cause: unknown) => {
           options.logger.warn(
             { err: cause },
@@ -193,12 +248,14 @@ export function createIsolatedWatchManager(
           );
         });
       }, 250);
-      recoveryTimer.unref?.();
+
+      timer.unref?.();
+      lifecycle = { kind: "recovering", timer };
     }
   }
 
   function handle(state: ChildState, input: unknown): void {
-    if (owner !== state) return;
+    if (activeOwner() !== state) return;
     const parsed = workspaceObserverResponseSchema.safeParse(input);
 
     if (!parsed.success) {
@@ -373,7 +430,7 @@ export function createIsolatedWatchManager(
     command: WorkspaceObserverCommand,
     timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<Result> {
-    if (owner !== state)
+    if (activeOwner() !== state)
       return Promise.reject(new Error("Workspace observer is unavailable"));
     const id = ++nextId;
 
@@ -469,10 +526,25 @@ export function createIsolatedWatchManager(
   }
 
   function ensure(): Promise<ChildState> {
-    if (disposed)
+    if (isClosedLifecycle(lifecycle))
       return Promise.reject(new Error("Workspace observer is closed"));
 
-    if (starting) return starting;
+    if (lifecycle.kind === "starting") return lifecycle.promise;
+
+    if (lifecycle.kind === "running") return Promise.resolve(lifecycle.state);
+
+    if (lifecycle.kind === "recycling") {
+      return Promise.reject(new Error("Workspace observer is unavailable"));
+    }
+
+    let recoveryAvailable = true;
+
+    if (lifecycle.kind === "recovering") {
+      clearTimeout(lifecycle.timer);
+      recoveryAvailable = false;
+    } else if (lifecycle.kind === "idle") {
+      recoveryAvailable = lifecycle.recoveryAvailable;
+    }
 
     const { child, entry } = forkManagedIpcChild({
       baseUrl: import.meta.url,
@@ -503,7 +575,6 @@ export function createIsolatedWatchManager(
     };
 
     state.readyTimer.unref?.();
-    owner = state;
     child.on("message", (input: unknown) => handle(state, input));
     child.on("error", (error) => retire(state, error));
     child.on("exit", (code, signal) =>
@@ -529,7 +600,14 @@ export function createIsolatedWatchManager(
           shellPath: options.shellEnv?.().PATH,
         });
 
-      recoveryAvailable = true;
+      const settledLifecycle = currentLifecycle();
+
+      if (
+        settledLifecycle.kind === "starting" &&
+        settledLifecycle.state === state
+      ) {
+        lifecycle = { kind: "running", state, recoveryAvailable: true };
+      }
 
       return state;
     })().catch((error: unknown) => {
@@ -542,7 +620,12 @@ export function createIsolatedWatchManager(
       throw failure;
     });
 
-    starting = pending;
+    lifecycle = {
+      kind: "starting",
+      state,
+      promise: pending,
+      recoveryAvailable,
+    };
 
     return pending;
   }
@@ -564,7 +647,7 @@ export function createIsolatedWatchManager(
 
     return async () => {
       if (!rawWatches.delete(id)) return;
-      const state = owner;
+      const state = activeOwner();
 
       if (state && state.rawWatches.delete(id))
         await send(
@@ -608,50 +691,60 @@ export function createIsolatedWatchManager(
     threadStorageWatchTargetCount: () => threadStorageTargets,
     recycleIfOversized(maxRssBytes = DEFAULT_WORKSPACE_OBSERVER_MAX_RSS_BYTES) {
       if (
-        disposed ||
-        recyclingPromise !== null ||
-        owner === null ||
-        !owner.readySettled ||
-        owner.pending.size > 0
+        lifecycle.kind !== "running" ||
+        !lifecycle.state.readySettled ||
+        lifecycle.state.pending.size > 0
       ) {
         return Promise.resolve(false);
       }
 
-      const pid = owner.child.pid;
+      const state = lifecycle.state;
+      const priorRecovery = lifecycle.recoveryAvailable;
+      const pid = state.child.pid;
 
       if (pid === undefined) {
         return Promise.resolve(false);
       }
 
-      const state = owner;
       const readMemory = options.readProcessMemory ?? readProviderProcessMemory;
 
-      recyclingPromise = (async () => {
+      const promise = (async () => {
         const memory = await readMemory([pid]);
         const rssBytes = memory.get(pid);
+        const recyclingCheck = currentLifecycle();
 
         if (
           rssBytes === undefined ||
           rssBytes < maxRssBytes ||
-          disposed ||
-          owner !== state ||
+          recyclingCheck.kind !== "recycling" ||
+          recyclingCheck.state !== state ||
           state.pending.size > 0
         ) {
+          if (
+            recyclingCheck.kind === "recycling" &&
+            recyclingCheck.state === state
+          ) {
+            lifecycle = {
+              kind: "running",
+              state,
+              recoveryAvailable: priorRecovery,
+            };
+          }
+
           return false;
         }
-
-        recyclingState = state;
 
         try {
           await send(state, { kind: "shutdown" }, SHUTDOWN_TIMEOUT_MS);
         } catch {
         } finally {
           retire(state, new Error("Workspace observer recycled for memory"));
-          recyclingState = null;
-          recoveryAvailable = true;
         }
 
-        if (!disposed && (latestWatchSet !== null || rawWatches.size > 0)) {
+        if (
+          !isClosedLifecycle(currentLifecycle()) &&
+          (latestWatchSet !== null || rawWatches.size > 0)
+        ) {
           await ensure();
         }
 
@@ -661,25 +754,29 @@ export function createIsolatedWatchManager(
         );
 
         return true;
-      })().finally(() => {
-        recyclingPromise = null;
-      });
+      })();
 
-      return recyclingPromise;
+      lifecycle = { kind: "recycling", state, promise };
+
+      return promise;
     },
     async shutdown() {
-      if (disposed) return;
-      disposed = true;
+      if (isClosedLifecycle(lifecycle)) return;
 
-      if (recoveryTimer !== null) {
-        clearTimeout(recoveryTimer);
-        recoveryTimer = null;
+      if (lifecycle.kind === "recovering") {
+        clearTimeout(lifecycle.timer);
       }
 
+      const state = activeOwner();
       rawWatches.clear();
-      const state = owner;
 
-      if (!state) return;
+      if (!state) {
+        lifecycle = { kind: "disposed" };
+
+        return;
+      }
+
+      lifecycle = { kind: "disposing", state };
 
       try {
         await send(state, { kind: "shutdown" }, SHUTDOWN_TIMEOUT_MS);
@@ -689,7 +786,8 @@ export function createIsolatedWatchManager(
           "Workspace observer shutdown required termination",
         );
       } finally {
-        retire(state, new Error("Workspace observer is closed"));
+        lifecycle = { kind: "disposed" };
+        cleanupChildState(state, new Error("Workspace observer is closed"));
       }
     },
   };

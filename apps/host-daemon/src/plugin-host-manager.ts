@@ -761,6 +761,7 @@ export class PluginHostManager {
       details: Record<string, unknown> = {},
     ): void => {
       this.cancelWorkerIdleTimer(worker);
+      this.cancelWorkerSupersededTimer(worker);
 
       if (!worker.disposing && !unexpectedExitReported) {
         unexpectedExitReported = true;
@@ -1301,11 +1302,7 @@ export class PluginHostManager {
     if (worker.disposing) return worker.cleanup;
     worker.disposing = true;
     this.cancelWorkerIdleTimer(worker);
-
-    if (worker.supersededTimer !== null) {
-      clearTimeout(worker.supersededTimer);
-      worker.supersededTimer = null;
-    }
+    this.cancelWorkerSupersededTimer(worker);
 
     if (this.workers.get(worker.pluginId) === worker) {
       this.workers.delete(worker.pluginId);
@@ -1346,6 +1343,12 @@ export class PluginHostManager {
     if (worker.idleTimer === null) return;
     clearTimeout(worker.idleTimer);
     worker.idleTimer = null;
+  }
+
+  private cancelWorkerSupersededTimer(worker: WorkerState): void {
+    if (worker.supersededTimer === null) return;
+    clearTimeout(worker.supersededTimer);
+    worker.supersededTimer = null;
   }
 
   private supersede(worker: WorkerState, generation: string): void {
