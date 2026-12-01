@@ -6,7 +6,7 @@ import {
   parseReasoningFinalText,
 } from "./assistant-buffering.js";
 import {
-  projectBufferedTextEvent,
+  projectAssistantTextEvent,
   projectReasoningTextEvent,
 } from "./buffered-text-projection.js";
 import {
@@ -18,6 +18,7 @@ import type { EventProjectionAssistantTextMessage } from "./event-projection-typ
 import { messageId } from "./format-helpers.js";
 import {
   finalizeReasoningLifecycle,
+  getOpenReasoningDeltaText,
   upsertReasoningLifecycle,
 } from "./reasoning-lifecycle-projection.js";
 import type { ProjectionState } from "./event-projection-state.js";
@@ -86,7 +87,7 @@ export function projectAssistantAndReasoningEvent(
   }
 
   if (
-    projectBufferedTextEvent({
+    projectAssistantTextEvent({
       createMessage: (messageKey) =>
         createAssistantTextMessage({
           decoded: args.decoded,
@@ -97,12 +98,6 @@ export function projectAssistantAndReasoningEvent(
       identity: assistantIdentity,
       meta: args.meta,
       mode: "delta",
-      refs: {
-        finalizedKeys: args.state.finalizedAssistantMessageKeys,
-        openMessages: args.state.openAssistantMessagesByKey,
-        textBuffers: args.state.assistantTextBuffersByKey,
-        visibleKeys: args.state.visibleAssistantMessageKeys,
-      },
       state: args.state,
       text: parseAssistantDeltaText(args.decoded),
     })
@@ -111,7 +106,7 @@ export function projectAssistantAndReasoningEvent(
   }
 
   if (
-    projectBufferedTextEvent({
+    projectAssistantTextEvent({
       createMessage: (messageKey) =>
         createAssistantTextMessage({
           decoded: args.decoded,
@@ -122,12 +117,6 @@ export function projectAssistantAndReasoningEvent(
       identity: assistantIdentity,
       meta: args.meta,
       mode: "final",
-      refs: {
-        finalizedKeys: args.state.finalizedAssistantMessageKeys,
-        openMessages: args.state.openAssistantMessagesByKey,
-        textBuffers: args.state.assistantTextBuffersByKey,
-        visibleKeys: args.state.visibleAssistantMessageKeys,
-      },
       state: args.state,
       text: parseAssistantFinalText(args.decoded),
     })
@@ -157,7 +146,8 @@ export function projectAssistantAndReasoningEvent(
     args.decoded.type === "item/completed" &&
     args.decoded.item.type === "reasoning"
   ) {
-    const deltas = args.state.reasoningDeltaTextByKey.get(
+    const deltas = getOpenReasoningDeltaText(
+      args.state,
       createBufferedTextInstanceKey(reasoningIdentity),
     );
 

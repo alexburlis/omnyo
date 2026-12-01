@@ -30,6 +30,8 @@ export * from "./debounced-callback-scheduler.js";
 
 export * from "./environment-lifecycle.js";
 
+export * from "./daemon-session-lifecycle.js";
+
 export * from "./environment.js";
 
 export * from "./experiments.js";

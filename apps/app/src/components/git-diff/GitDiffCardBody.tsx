@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -247,6 +248,128 @@ interface GitDiffCardBodyState {
   patchText: string | undefined;
 }
 
+type GitDiffCardMachineState = {
+  deletedDiffLoaded: boolean;
+  enrichment: DiffFileEnrichmentState;
+  requestedByUser: boolean;
+  autoRequested: boolean;
+  fetchEpoch: number;
+};
+
+type GitDiffCardMachineAction =
+  | { type: "reset" }
+  | { type: "load-deleted-diff" }
+  | { type: "prefetch-requested"; needsContentsToRender: boolean }
+  | { type: "user-requested"; needsContentsToRender: boolean }
+  | { type: "fetch-started" }
+  | { type: "fetch-resolved"; enrichment: DiffFileEnrichmentState }
+  | { type: "fetch-failed" }
+  | { type: "fetch-cancelled" };
+
+const INITIAL_GIT_DIFF_CARD_STATE: GitDiffCardMachineState = {
+  deletedDiffLoaded: false,
+  enrichment: { status: "idle" },
+  requestedByUser: false,
+  autoRequested: false,
+  fetchEpoch: 0,
+};
+
+function gitDiffCardReducer(
+  state: GitDiffCardMachineState,
+  action: GitDiffCardMachineAction,
+): GitDiffCardMachineState {
+  switch (action.type) {
+    case "reset":
+      if (
+        !state.deletedDiffLoaded &&
+        state.enrichment.status === "idle" &&
+        !state.requestedByUser &&
+        !state.autoRequested &&
+        state.fetchEpoch === 0
+      ) {
+        return state;
+      }
+
+      return INITIAL_GIT_DIFF_CARD_STATE;
+
+    case "load-deleted-diff":
+      if (state.deletedDiffLoaded) {
+        return state;
+      }
+
+      return { ...state, deletedDiffLoaded: true };
+
+    case "prefetch-requested":
+      if (
+        state.enrichment.status !== "idle" ||
+        state.autoRequested ||
+        state.fetchEpoch > 0
+      ) {
+        return state;
+      }
+
+      return {
+        ...state,
+        autoRequested: true,
+        fetchEpoch: action.needsContentsToRender ? state.fetchEpoch : 1,
+      };
+
+    case "user-requested":
+      switch (state.enrichment.status) {
+        case "ready":
+        case "ready-image":
+        case "ready-svg":
+        case "unavailable":
+          return state;
+        case "loading":
+          return state.requestedByUser
+            ? state
+            : { ...state, requestedByUser: true };
+        case "error":
+          return {
+            ...state,
+            enrichment: { status: "idle" },
+            requestedByUser: true,
+            fetchEpoch: state.fetchEpoch + 1,
+          };
+        case "idle":
+          return {
+            ...state,
+            requestedByUser: true,
+            fetchEpoch: state.fetchEpoch > 0 ? state.fetchEpoch : 1,
+          };
+      }
+
+    case "fetch-started":
+      if (state.enrichment.status !== "idle") {
+        return state;
+      }
+
+      return { ...state, enrichment: { status: "loading" } };
+
+    case "fetch-resolved":
+      if (state.enrichment.status !== "loading") {
+        return state;
+      }
+
+      return { ...state, enrichment: action.enrichment };
+
+    case "fetch-failed":
+      if (state.enrichment.status !== "loading") {
+        return state;
+      }
+
+      return { ...state, enrichment: { status: "error" } };
+
+    case "fetch-cancelled":
+      if (state.enrichment.status !== "loading") {
+        return state;
+      }
+
+      return { ...state, enrichment: { status: "idle" } };
+  }
+}
+
 export function useGitDiffCardBody({
   fileDiff,
   changeKind,
@@ -272,29 +395,20 @@ export function useGitDiffCardBody({
     fetcherRef.current = onRequestFileContents;
   });
 
-  const [enrichment, setEnrichment] = useState<DiffFileEnrichmentState>({
-    status: "idle",
-  });
+  const [state, dispatch] = useReducer(
+    gitDiffCardReducer,
+    INITIAL_GIT_DIFF_CARD_STATE,
+  );
 
-  const enrichmentStatusRef = useRef<DiffFileEnrichmentState["status"]>("idle");
-
-  const [hasLoadedDeletedDiff, setHasLoadedDeletedDiff] = useState(false);
-  const [contextRequestVersion, setContextRequestVersion] = useState(0);
-
-  const [isContextRequestedByUser, setIsContextRequestedByUser] =
-    useState(false);
-
+  const completedOrActiveFetchKeyRef = useRef<string | null>(null);
   const isPointerCoarse = usePointerCoarse();
   useEffect(() => {
-    enrichmentStatusRef.current = "idle";
-    setEnrichment({ status: "idle" });
-    setHasLoadedDeletedDiff(false);
-    setContextRequestVersion(0);
-    setIsContextRequestedByUser(false);
+    completedOrActiveFetchKeyRef.current = null;
+    dispatch({ type: "reset" });
   }, [fileContentPlan.identity, isImageCard, isSvgCard]);
 
   const shouldGateDeletedDiff =
-    isDeletedFile && !isImageCard && !isSvgCard && !hasLoadedDeletedDiff;
+    isDeletedFile && !isImageCard && !isSvgCard && !state.deletedDiffLoaded;
 
   const needsContentsToRender = isImageCard || isSvgCard;
 
@@ -307,29 +421,39 @@ export function useGitDiffCardBody({
 
   const shouldFetchContents =
     !shouldGateDeletedDiff &&
-    (needsContentsToRender || (canExpandContext && contextRequestVersion > 0));
+    (needsContentsToRender || (canExpandContext && state.fetchEpoch > 0));
 
   useEffect(() => {
     if (
       isPointerCoarse ||
       shouldGateDeletedDiff ||
       !canExpandContext ||
-      contextRequestVersion > 0
+      state.fetchEpoch > 0
     ) {
       return;
     }
 
     return scheduleIdleWork(() => {
-      setContextRequestVersion((version) => (version === 0 ? 1 : version));
+      dispatch({ type: "prefetch-requested", needsContentsToRender });
     });
   }, [
     canExpandContext,
-    contextRequestVersion,
     isPointerCoarse,
+    needsContentsToRender,
     shouldGateDeletedDiff,
+    state.fetchEpoch,
   ]);
+
+  const activeFetchEpoch =
+    needsContentsToRender && state.fetchEpoch === 0 ? 0 : state.fetchEpoch;
+
+  const fetchKey = `${fileContentPlan.identity}\0${String(isImageCard)}\0${String(isSvgCard)}\0${activeFetchEpoch}`;
+
   useEffect(() => {
-    if (!shouldFetchContents || enrichmentStatusRef.current !== "idle") {
+    if (
+      !shouldFetchContents ||
+      completedOrActiveFetchKeyRef.current === fetchKey
+    ) {
       return;
     }
 
@@ -338,8 +462,9 @@ export function useGitDiffCardBody({
     if (!fetcher) return;
 
     let cancelled = false;
-    enrichmentStatusRef.current = "loading";
-    setEnrichment({ status: "loading" });
+    let settled = false;
+    completedOrActiveFetchKeyRef.current = fetchKey;
+    dispatch({ type: "fetch-started" });
 
     void Promise.all([
       resolveDiffFileContentSource(fileContentPlan.old, fetcher),
@@ -347,25 +472,30 @@ export function useGitDiffCardBody({
     ])
       .then(([oldResult, newResult]) => {
         if (cancelled) return;
+        settled = true;
         const oldImage = oldResult?.kind === "image" ? oldResult : null;
         const newImage = newResult?.kind === "image" ? newResult : null;
 
         if (oldImage !== null || newImage !== null) {
-          enrichmentStatusRef.current = "ready-image";
-          setEnrichment({
-            status: "ready-image",
-            oldImageUrl: oldImage?.dataUrl ?? null,
-            newImageUrl: newImage?.dataUrl ?? null,
-            oldSizeBytes: oldImage?.sizeBytes ?? null,
-            newSizeBytes: newImage?.sizeBytes ?? null,
+          dispatch({
+            type: "fetch-resolved",
+            enrichment: {
+              status: "ready-image",
+              oldImageUrl: oldImage?.dataUrl ?? null,
+              newImageUrl: newImage?.dataUrl ?? null,
+              oldSizeBytes: oldImage?.sizeBytes ?? null,
+              newSizeBytes: newImage?.sizeBytes ?? null,
+            },
           });
 
           return;
         }
 
         if (oldResult?.kind !== "text" || newResult?.kind !== "text") {
-          enrichmentStatusRef.current = "unavailable";
-          setEnrichment({ status: "unavailable" });
+          dispatch({
+            type: "fetch-resolved",
+            enrichment: { status: "unavailable" },
+          });
 
           return;
         }
@@ -376,61 +506,53 @@ export function useGitDiffCardBody({
         );
 
         if (isSvgCard) {
-          enrichmentStatusRef.current = "ready-svg";
-          setEnrichment({
-            status: "ready-svg",
-            fullFileContents,
-            oldImageUrl: svgTextToDataUrl(oldResult.file.contents),
-            newImageUrl: svgTextToDataUrl(newResult.file.contents),
+          dispatch({
+            type: "fetch-resolved",
+            enrichment: {
+              status: "ready-svg",
+              fullFileContents,
+              oldImageUrl: svgTextToDataUrl(oldResult.file.contents),
+              newImageUrl: svgTextToDataUrl(newResult.file.contents),
+            },
           });
 
           return;
         }
 
-        enrichmentStatusRef.current = "ready";
-        setEnrichment({
-          status: "ready",
-          fullFileContents,
+        dispatch({
+          type: "fetch-resolved",
+          enrichment: {
+            status: "ready",
+            fullFileContents,
+          },
         });
       })
       .catch(() => {
         if (cancelled) return;
-        enrichmentStatusRef.current = "error";
-        setEnrichment({ status: "error" });
+        settled = true;
+        dispatch({ type: "fetch-failed" });
       });
 
     return () => {
       cancelled = true;
 
-      if (enrichmentStatusRef.current === "loading") {
-        enrichmentStatusRef.current = "idle";
+      if (!settled && completedOrActiveFetchKeyRef.current === fetchKey) {
+        completedOrActiveFetchKeyRef.current = null;
+        dispatch({ type: "fetch-cancelled" });
       }
     };
-  }, [
-    contextRequestVersion,
-    fileContentPlan,
-    fileDiff,
-    isSvgCard,
-    patchText,
-    shouldFetchContents,
-  ]);
+  }, [fetchKey, fileContentPlan, isSvgCard, shouldFetchContents]);
 
   const requestContextExpansion = useCallback(() => {
-    if (enrichmentStatusRef.current === "error") {
-      enrichmentStatusRef.current = "idle";
-      setEnrichment({ status: "idle" });
-    }
-
-    setIsContextRequestedByUser(true);
-    setContextRequestVersion((version) => version + 1);
-  }, []);
+    dispatch({ type: "user-requested", needsContentsToRender });
+  }, [needsContentsToRender]);
 
   const contextExpansionStatus = getDiffContextExpansionStatus({
     canExpandContext,
-    contextRequested: contextRequestVersion > 0,
-    enrichmentStatus: enrichment.status,
+    contextRequested: state.fetchEpoch > 0,
+    enrichmentStatus: state.enrichment.status,
     isPrefetchedAutomatically: !isPointerCoarse,
-    isRequestedByUser: isContextRequestedByUser,
+    isRequestedByUser: state.requestedByUser,
   });
 
   const contextExpansion = useMemo<DiffContextExpansionState>(
@@ -442,21 +564,22 @@ export function useGitDiffCardBody({
   );
 
   const fullFileContents =
-    enrichment.status === "ready" || enrichment.status === "ready-svg"
-      ? enrichment.fullFileContents
+    state.enrichment.status === "ready" ||
+    state.enrichment.status === "ready-svg"
+      ? state.enrichment.fullFileContents
       : null;
 
   const loadDeletedDiff = useCallback(() => {
-    setHasLoadedDeletedDiff(true);
+    dispatch({ type: "load-deleted-diff" });
   }, []);
 
   const imageSizeStat =
-    isImageCard && enrichment.status === "ready-image"
-      ? getGitDiffCardImageSizeStat(enrichment, changeKind)
+    isImageCard && state.enrichment.status === "ready-image"
+      ? getGitDiffCardImageSizeStat(state.enrichment, changeKind)
       : null;
 
   return {
-    enrichment,
+    enrichment: state.enrichment,
     fileDiff,
     fileDiffLabel,
     isImageCard,

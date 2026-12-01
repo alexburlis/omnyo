@@ -1049,6 +1049,19 @@ function finalizeOpenCompaction(
   message.detail = detail ?? message.detail;
 }
 
+function settleOpenCompaction(
+  state: OperationProjectionState,
+  key: string,
+  message: EventProjectionOperationMessage,
+  meta: EventMeta,
+  status: CompactionTurnFinalizationStatus,
+  detail: string | undefined,
+): void {
+  finalizeOpenCompaction(message, meta, status, detail);
+  state.openCompactionsByKey.delete(key);
+  state.finalizedCompactionKeys.add(key);
+}
+
 export function finalizeOpenCompactionsForTurn(
   args: FinalizeOpenCompactionsForTurnArgs,
 ): boolean {
@@ -1056,7 +1069,7 @@ export function finalizeOpenCompactionsForTurn(
 
   let settledPending = false;
 
-  for (const message of args.state.openCompactionsByKey.values()) {
+  for (const [key, message] of Array.from(args.state.openCompactionsByKey)) {
     if (
       message.threadId !== args.threadId ||
       message.scope.kind !== "turn" ||
@@ -1069,7 +1082,14 @@ export function finalizeOpenCompactionsForTurn(
       settledPending = true;
     }
 
-    finalizeOpenCompaction(message, args.meta, args.status, args.detail);
+    settleOpenCompaction(
+      args.state,
+      key,
+      message,
+      args.meta,
+      args.status,
+      args.detail,
+    );
   }
 
   return settledPending;
@@ -1078,7 +1098,7 @@ export function finalizeOpenCompactionsForTurn(
 export function interruptOpenCompactions(
   args: InterruptOpenCompactionsArgs,
 ): void {
-  for (const message of args.state.openCompactionsByKey.values()) {
+  for (const [key, message] of Array.from(args.state.openCompactionsByKey)) {
     if (
       message.threadId !== args.threadId ||
       message.status !== "pending" ||
@@ -1087,6 +1107,13 @@ export function interruptOpenCompactions(
       continue;
     }
 
-    finalizeOpenCompaction(message, args.meta, "interrupted", undefined);
+    settleOpenCompaction(
+      args.state,
+      key,
+      message,
+      args.meta,
+      "interrupted",
+      undefined,
+    );
   }
 }

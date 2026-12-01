@@ -11,6 +11,8 @@ import {
   createVisibleTextBuffer,
   getVisibleTextBufferFullText,
   getVisibleTextBufferText,
+  setVisibleTextBuffer,
+  appendVisibleTextBuffer,
   type VisibleTextBuffer,
 } from "./visible-text-buffer.js";
 import {
@@ -29,20 +31,27 @@ interface ActiveThinkingLifecycle {
   updatedSeq: number;
 }
 
+export interface OpenReasoningEntry {
+  lifecycle: ActiveThinkingLifecycle;
+  textBuffer: VisibleTextBuffer;
+  deltaText: { content: string; summary: string };
+}
+
+export type SettledReasoningState =
+  | {
+      kind: "awaiting-completion";
+      message: EventProjectionOperationMessage;
+    }
+  | { kind: "finalized" };
+
 interface ReasoningTurnLifecycleState {
   closedTurnIds: Set<string>;
   openTurnIds: Set<string>;
 }
 
 export interface ReasoningProjectionState {
-  finalizedReasoningKeys: Set<string>;
-  reasoningDeltaTextByKey: Map<string, { content: string; summary: string }>;
-  reasoningMessagesAwaitingCompletion: Map<
-    string,
-    EventProjectionOperationMessage
-  >;
-  openReasoningLifecyclesByKey: Map<string, ActiveThinkingLifecycle>;
-  reasoningTextBuffersByKey: Map<string, VisibleTextBuffer>;
+  openReasoningByKey: Map<string, OpenReasoningEntry>;
+  settledReasoningByKey: Map<string, SettledReasoningState>;
 }
 
 interface ReasoningLifecycleHostState
@@ -99,11 +108,8 @@ interface FinalizeOpenReasoningLifecyclesForTurnArgs extends FinalizeOpenReasoni
 
 export function createReasoningProjectionState(): ReasoningProjectionState {
   return {
-    openReasoningLifecyclesByKey: new Map(),
-    reasoningDeltaTextByKey: new Map(),
-    reasoningTextBuffersByKey: new Map(),
-    finalizedReasoningKeys: new Set(),
-    reasoningMessagesAwaitingCompletion: new Map(),
+    openReasoningByKey: new Map(),
+    settledReasoningByKey: new Map(),
   };
 }
 
@@ -118,30 +124,25 @@ function isNewerActiveThinkingLifecycle(
   return candidate.updatedAt > current.updatedAt;
 }
 
-function findLatestActiveThinkingLifecycle(
-  openLifecycles: ReadonlyMap<string, ActiveThinkingLifecycle>,
-): ActiveThinkingLifecycle | null {
-  let latestLifecycle: ActiveThinkingLifecycle | null = null;
+function findLatestOpenReasoningEntry(
+  openReasoningByKey: ReadonlyMap<string, OpenReasoningEntry>,
+): OpenReasoningEntry | null {
+  let latestEntry: OpenReasoningEntry | null = null;
 
-  for (const lifecycle of openLifecycles.values()) {
+  for (const entry of openReasoningByKey.values()) {
     if (
-      latestLifecycle === null ||
-      isNewerActiveThinkingLifecycle(lifecycle, latestLifecycle)
+      latestEntry === null ||
+      isNewerActiveThinkingLifecycle(entry.lifecycle, latestEntry.lifecycle)
     ) {
-      latestLifecycle = lifecycle;
+      latestEntry = entry;
     }
   }
 
-  return latestLifecycle;
+  return latestEntry;
 }
 
-function getActiveThinkingText(
-  state: ReasoningProjectionState,
-  messageKey: string,
-): string {
-  const buffer = state.reasoningTextBuffersByKey.get(messageKey);
-
-  return (buffer ? getVisibleTextBufferText(buffer) : undefined)?.trim() ?? "";
+function getOpenEntryActiveThinkingText(entry: OpenReasoningEntry): string {
+  return getVisibleTextBufferText(entry.textBuffer)?.trim() ?? "";
 }
 
 export function buildProjectionActiveThinking(
@@ -152,23 +153,21 @@ export function buildProjectionActiveThinking(
     return null;
   }
 
-  const latestLifecycle = findLatestActiveThinkingLifecycle(
-    state.openReasoningLifecyclesByKey,
-  );
+  const latestEntry = findLatestOpenReasoningEntry(state.openReasoningByKey);
 
-  if (!latestLifecycle) {
+  if (!latestEntry) {
     return null;
   }
 
   return {
     id: messageId(
-      latestLifecycle.threadId,
+      latestEntry.lifecycle.threadId,
       "op",
-      `reasoning:${latestLifecycle.messageKey}`,
+      `reasoning:${latestEntry.lifecycle.messageKey}`,
     ),
-    text: getActiveThinkingText(state, latestLifecycle.messageKey),
-    startedAt: latestLifecycle.startedAt,
-    updatedAt: latestLifecycle.updatedAt,
+    text: getOpenEntryActiveThinkingText(latestEntry),
+    startedAt: latestEntry.lifecycle.startedAt,
+    updatedAt: latestEntry.lifecycle.updatedAt,
   };
 }
 
@@ -185,75 +184,85 @@ export function upsertReasoningLifecycle(
     return;
   }
 
-  if (args.state.finalizedReasoningKeys.has(messageKey)) {
+  if (args.state.settledReasoningByKey.has(messageKey)) {
     return;
   }
 
   args.state.openTurnIds.add(args.identity.turnId);
 
-  const existingLifecycle =
-    args.state.openReasoningLifecyclesByKey.get(messageKey);
+  const existingEntry = args.state.openReasoningByKey.get(messageKey);
 
-  if (existingLifecycle) {
-    existingLifecycle.updatedAt = args.meta.createdAt;
-    existingLifecycle.updatedSeq = args.meta.seq;
+  if (existingEntry) {
+    existingEntry.lifecycle.updatedAt = args.meta.createdAt;
+    existingEntry.lifecycle.updatedSeq = args.meta.seq;
 
     return;
   }
 
-  args.state.openReasoningLifecyclesByKey.set(messageKey, {
-    messageKey,
-    parentToolCallId: args.parentToolCallId ?? null,
-    sourceSeqStart: args.meta.seq,
-    startedAt: args.meta.createdAt,
-    threadId: args.threadId,
-    turnId: args.identity.turnId,
-    updatedAt: args.meta.createdAt,
-    updatedSeq: args.meta.seq,
+  args.state.openReasoningByKey.set(messageKey, {
+    lifecycle: {
+      messageKey,
+      parentToolCallId: args.parentToolCallId ?? null,
+      sourceSeqStart: args.meta.seq,
+      startedAt: args.meta.createdAt,
+      threadId: args.threadId,
+      turnId: args.identity.turnId,
+      updatedAt: args.meta.createdAt,
+      updatedSeq: args.meta.seq,
+    },
+    textBuffer: createVisibleTextBuffer(),
+    deltaText: { content: "", summary: "" },
   });
 }
 
-function finalizeReasoningLifecycleByKey(
-  args: FinalizeOpenReasoningLifecyclesArgs & { messageKey: string },
+function takeAndSettleReasoningEntry(
+  args: FinalizeOpenReasoningLifecyclesArgs & {
+    messageKey: string;
+    awaitingCompletion: boolean;
+  },
 ): EventProjectionOperationMessage | null {
-  const lifecycle = args.state.openReasoningLifecyclesByKey.get(
-    args.messageKey,
-  );
+  const entry = args.state.openReasoningByKey.get(args.messageKey);
+  args.state.openReasoningByKey.delete(args.messageKey);
 
-  const buffer = args.state.reasoningTextBuffersByKey.get(args.messageKey);
-  args.state.openReasoningLifecyclesByKey.delete(args.messageKey);
-  args.state.reasoningTextBuffersByKey.delete(args.messageKey);
-  args.state.finalizedReasoningKeys.add(args.messageKey);
+  if (!entry) {
+    if (!args.state.settledReasoningByKey.has(args.messageKey)) {
+      args.state.settledReasoningByKey.set(args.messageKey, {
+        kind: "finalized",
+      });
+    }
 
-  if (!lifecycle || !buffer) {
     return null;
   }
 
-  const detail = getVisibleTextBufferFullText(buffer);
+  const detail = getVisibleTextBufferFullText(entry.textBuffer);
 
   if (detail.trim().length === 0) {
+    args.state.settledReasoningByKey.set(args.messageKey, {
+      kind: "finalized",
+    });
+
     return null;
   }
 
-  const durationMs = args.meta.createdAt - lifecycle.startedAt;
+  const durationMs = args.meta.createdAt - entry.lifecycle.startedAt;
 
   const message: EventProjectionOperationMessage = {
     kind: "operation",
     id: messageId(
-      lifecycle.threadId,
+      entry.lifecycle.threadId,
       "op",
-      `reasoning:${lifecycle.messageKey}`,
+      `reasoning:${entry.lifecycle.messageKey}`,
     ),
-    threadId: lifecycle.threadId,
-    sourceEvent: { seq: lifecycle.sourceSeqStart, part: 0 },
-    sourceSeqStart: lifecycle.sourceSeqStart,
+    threadId: entry.lifecycle.threadId,
+    sourceEvent: { seq: entry.lifecycle.sourceSeqStart, part: 0 },
+    sourceSeqStart: entry.lifecycle.sourceSeqStart,
     sourceSeqEnd: args.meta.seq,
     createdAt: args.meta.createdAt,
-    startedAt: lifecycle.startedAt,
+    startedAt: entry.lifecycle.startedAt,
     completedAt: args.meta.createdAt,
-    ...eventProjectionMessageTurnScopeFields(lifecycle.turnId),
-    ...(lifecycle.parentToolCallId
-      ? { parentToolCallId: lifecycle.parentToolCallId }
+    ...eventProjectionMessageTurnScopeFields(entry.lifecycle.turnId),
+    ...(entry.lifecycle.parentToolCallId
+      ? { parentToolCallId: entry.lifecycle.parentToolCallId }
       : {}),
     opType: "reasoning",
     title:
@@ -265,6 +274,12 @@ function finalizeReasoningLifecycleByKey(
   };
 
   args.state.messages.push(message);
+  args.state.settledReasoningByKey.set(
+    args.messageKey,
+    args.awaitingCompletion
+      ? { kind: "awaiting-completion", message }
+      : { kind: "finalized" },
+  );
 
   return message;
 }
@@ -277,80 +292,99 @@ export function finalizeReasoningLifecycle(
   }
 
   const messageKey = createBufferedTextInstanceKey(args.identity);
-  args.state.reasoningDeltaTextByKey.delete(messageKey);
+  const settled = args.state.settledReasoningByKey.get(messageKey);
 
-  const message =
-    args.state.reasoningMessagesAwaitingCompletion.get(messageKey);
+  if (settled) {
+    if (settled.kind === "awaiting-completion") {
+      settled.message.sourceSeqEnd = args.meta.seq;
 
-  if (message) {
-    args.state.reasoningMessagesAwaitingCompletion.delete(messageKey);
-    message.sourceSeqEnd = args.meta.seq;
+      if (args.text?.trim()) {
+        settled.message.detail = normalizeReasoningDetail(args.text);
+      }
 
-    if (args.text?.trim()) {
-      message.detail = normalizeReasoningDetail(args.text);
+      args.state.settledReasoningByKey.set(messageKey, { kind: "finalized" });
     }
 
     return;
   }
 
-  finalizeReasoningLifecycleByKey({
+  takeAndSettleReasoningEntry({
     meta: args.meta,
     state: args.state,
     status: args.status,
     messageKey,
+    awaitingCompletion: false,
   });
-}
-
-function finalizeReasoningWithoutCompletion(
-  args: FinalizeOpenReasoningLifecyclesArgs & { messageKey: string },
-): void {
-  const message = finalizeReasoningLifecycleByKey(args);
-
-  if (message) {
-    args.state.reasoningMessagesAwaitingCompletion.set(
-      args.messageKey,
-      message,
-    );
-  }
 }
 
 export function finalizeOpenReasoningLifecycles(
   args: FinalizeOpenReasoningLifecyclesArgs,
 ): void {
-  for (const messageKey of args.state.openReasoningLifecyclesByKey.keys()) {
-    finalizeReasoningWithoutCompletion({ ...args, messageKey });
+  for (const messageKey of Array.from(args.state.openReasoningByKey.keys())) {
+    takeAndSettleReasoningEntry({
+      ...args,
+      messageKey,
+      awaitingCompletion: true,
+    });
   }
 }
 
 export function finalizeOpenReasoningLifecyclesForTurn(
   args: FinalizeOpenReasoningLifecyclesForTurnArgs,
 ): void {
-  for (const [messageKey, lifecycle] of args.state
-    .openReasoningLifecyclesByKey) {
-    if (lifecycle.turnId !== args.turnId) {
+  for (const [messageKey, entry] of Array.from(args.state.openReasoningByKey)) {
+    if (entry.lifecycle.turnId !== args.turnId) {
       continue;
     }
 
-    finalizeReasoningWithoutCompletion({ ...args, messageKey });
+    takeAndSettleReasoningEntry({
+      ...args,
+      messageKey,
+      awaitingCompletion: true,
+    });
   }
 }
 
-export function getReasoningTextBuffer(
+export function appendOpenReasoningDelta(
   state: ReasoningProjectionState,
   messageKey: string,
-): VisibleTextBuffer {
-  const buffer =
-    state.reasoningTextBuffersByKey.get(messageKey) ??
-    createVisibleTextBuffer();
+  deltaKind: "content" | "summary",
+  text: string,
+): void {
+  const entry = state.openReasoningByKey.get(messageKey);
 
-  state.reasoningTextBuffersByKey.set(messageKey, buffer);
+  if (!entry) {
+    return;
+  }
 
-  return buffer;
+  entry.deltaText[deltaKind] += text;
+  appendVisibleTextBuffer(entry.textBuffer, text);
+}
+
+export function setOpenReasoningFinalText(
+  state: ReasoningProjectionState,
+  messageKey: string,
+  text: string,
+): void {
+  const entry = state.openReasoningByKey.get(messageKey);
+
+  if (!entry) {
+    return;
+  }
+
+  setVisibleTextBuffer(entry.textBuffer, text, true);
+}
+
+export function getOpenReasoningDeltaText(
+  state: ReasoningProjectionState,
+  messageKey: string,
+): { content: string; summary: string } | undefined {
+  return state.openReasoningByKey.get(messageKey)?.deltaText;
 }
 
 export function isReasoningProjectionKeyFinalized(
   state: ReasoningProjectionState,
   messageKey: string,
 ): boolean {
-  return state.finalizedReasoningKeys.has(messageKey);
+  return state.settledReasoningByKey.has(messageKey);
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { noopNotifier } from "../../src/notifier.js";
 import {
@@ -233,6 +233,11 @@ describe("sessions", () => {
   it("does not overwrite an already closed session", () => {
     const { db, host } = setup();
 
+    const notifier = {
+      ...noopNotifier,
+      notifyHost: vi.fn(),
+    };
+
     const session = openSession(db, {
       hostId: host.id,
       instanceId: "inst-1",
@@ -243,15 +248,58 @@ describe("sessions", () => {
       leaseTimeoutMs: 30_000,
     });
 
-    closeSession(db, noopNotifier, session.id, "replaced");
+    closeSession(db, notifier, session.id, "replaced");
 
     const closedAgain = closeSession(
       db,
-      noopNotifier,
+      notifier,
       session.id,
       "daemon-disconnect",
     );
 
     expect(closedAgain?.closeReason).toBe("replaced");
+    expect(notifier.notifyHost).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores heartbeats for a closed session without skewing getLatestSessionForHost", () => {
+    const { db, host } = setup();
+
+    const closed = openSession(db, {
+      hostId: host.id,
+      instanceId: "inst-1",
+      hostName: "test-host",
+      dataDir: "/tmp/test-host-data",
+      protocolVersion: 1,
+      heartbeatIntervalMs: 10_000,
+      leaseTimeoutMs: 30_000,
+    });
+
+    closeSession(db, noopNotifier, closed.id, "replaced");
+
+    const replacement = openSession(db, {
+      hostId: host.id,
+      instanceId: "inst-2",
+      hostName: "test-host",
+      dataDir: "/tmp/test-host-data",
+      protocolVersion: 1,
+      heartbeatIntervalMs: 10_000,
+      leaseTimeoutMs: 30_000,
+    });
+
+    db.update(hostDaemonSessions)
+      .set({ updatedAt: 100 })
+      .where(eq(hostDaemonSessions.id, closed.id))
+      .run();
+
+    db.update(hostDaemonSessions)
+      .set({ updatedAt: 200 })
+      .where(eq(hostDaemonSessions.id, replacement.id))
+      .run();
+
+    expect(heartbeatSession(db, closed.id, Date.now() + 60_000)).toBeNull();
+    expect(getSessionById(db, { sessionId: closed.id })?.updatedAt).toBe(100);
+    expect(getLatestSessionForHost(db, { hostId: host.id })?.id).toBe(
+      replacement.id,
+    );
   });
 });

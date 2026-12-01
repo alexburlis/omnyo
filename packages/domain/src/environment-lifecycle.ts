@@ -5,6 +5,7 @@ export type EnvironmentLifecycleEvent =
   | { type: "provision.succeeded" }
   | { type: "provision.failed" }
   | { type: "provision.cancelled" }
+  | { type: "teardown.started" }
   | { type: "destroy.recorded" };
 
 export type EnvironmentLifecycleEventType = EnvironmentLifecycleEvent["type"];
@@ -26,6 +27,7 @@ export const ENVIRONMENT_LIFECYCLE: Record<
     "provision.requested": "provisioning",
     "provision.failed": "error",
     "provision.cancelled": "error",
+    "teardown.started": "error",
     "destroy.recorded": "destroyed",
   },
   provisioning: {
@@ -35,13 +37,17 @@ export const ENVIRONMENT_LIFECYCLE: Record<
       withWorkspacePath: "ready",
       withoutWorkspacePath: "destroyed",
     },
+    "teardown.started": "error",
+    "destroy.recorded": "destroyed",
   },
   ready: {
     "provision.requested": "provisioning",
+    "teardown.started": "error",
     "destroy.recorded": "destroyed",
   },
   error: {
     "provision.requested": "provisioning",
+    "teardown.started": "error",
     "destroy.recorded": "destroyed",
   },
   destroyed: {},

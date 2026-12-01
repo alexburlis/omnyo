@@ -93,3 +93,47 @@ it("does not fetch inactive snapshots for urgent membership invalidations", asyn
   invalidator.dispose(client);
   client.clear();
 });
+
+it("queues one trailing refetch when invalidated while a background read is active", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  client.setQueryData(key, "primed");
+  const invalidator = createSnapshotInvalidator(key);
+  let resolveFirst!: (value: string) => void;
+
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    )
+    .mockResolvedValue("trailing");
+
+  const stop = new QueryObserver(client, {
+    queryKey: key,
+    queryFn: read,
+    staleTime: Infinity,
+  }).subscribe(() => {});
+
+  void client.refetchQueries({ queryKey: key });
+
+  try {
+    invalidator.invalidate(client);
+    invalidator.invalidate(client);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    resolveFirst("stale");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(key)).toBe("trailing");
+  } finally {
+    invalidator.dispose(client);
+    stop();
+    client.clear();
+    resolveFirst("stale");
+  }
+});

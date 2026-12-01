@@ -22,20 +22,39 @@ export interface TerminalOutputFlowClientState {
   visible: boolean;
 }
 
-interface TerminalOutputFlowClient {
-  acknowledgedNextSeq: number;
-  acknowledgesOutput: boolean;
-  lastProgressAt: number;
-  stalled: boolean;
-  visible: boolean;
-}
+type TerminalFlowClientState =
+  | {
+      kind: "non-acking";
+      acknowledgedNextSeq: number;
+      lastProgressAt: number;
+      visible: boolean;
+    }
+  | {
+      kind: "hidden";
+      acknowledgedNextSeq: number;
+      lastProgressAt: number;
+    }
+  | {
+      kind: "governing";
+      acknowledgedNextSeq: number;
+      lastProgressAt: number;
+    }
+  | {
+      kind: "stalled";
+      acknowledgedNextSeq: number;
+      lastProgressAt: number;
+    };
+
+type StallTimerState =
+  | { kind: "idle" }
+  | { kind: "armed"; fireAt: number; timeout: ReturnType<typeof setTimeout> };
 
 interface TerminalOutputFlow {
-  clients: Map<object, TerminalOutputFlowClient>;
+  clients: Map<object, TerminalFlowClientState>;
   daemonSessionId: string | null;
   receivedNextSeq: number;
   sentAckNextSeq: number;
-  stallTimeout: ReturnType<typeof setTimeout> | null;
+  stallTimer: StallTimerState;
 }
 
 export class TerminalOutputFlowControl {
@@ -58,17 +77,16 @@ export class TerminalOutputFlowControl {
       daemonSessionId: null,
       receivedNextSeq: 0,
       sentAckNextSeq: 0,
-      stallTimeout: null,
+      stallTimer: { kind: "idle" },
     };
 
     this.flows.set(terminalId, flow);
 
     if (!flow.clients.has(client)) {
       flow.clients.set(client, {
+        kind: "non-acking",
         acknowledgedNextSeq: 0,
-        acknowledgesOutput: false,
         lastProgressAt: this.now(),
-        stalled: false,
         visible: false,
       });
     }
@@ -91,14 +109,29 @@ export class TerminalOutputFlowControl {
       return;
     }
 
+    const now = this.now();
     flow.receivedNextSeq = Math.max(flow.receivedNextSeq, state.nextSeq);
-    flow.clients.set(client, {
-      acknowledgedNextSeq: state.nextSeq,
-      acknowledgesOutput: state.acknowledgesOutput,
-      lastProgressAt: this.now(),
-      stalled: false,
-      visible: state.visible,
-    });
+    flow.clients.set(
+      client,
+      !state.acknowledgesOutput
+        ? {
+            kind: "non-acking",
+            acknowledgedNextSeq: state.nextSeq,
+            lastProgressAt: now,
+            visible: state.visible,
+          }
+        : state.visible
+          ? {
+              kind: "governing",
+              acknowledgedNextSeq: state.nextSeq,
+              lastProgressAt: now,
+            }
+          : {
+              kind: "hidden",
+              acknowledgedNextSeq: state.nextSeq,
+              lastProgressAt: now,
+            },
+    );
     this.update(terminalId, flow);
   }
 
@@ -145,11 +178,17 @@ export class TerminalOutputFlowControl {
       return;
     }
 
-    flowClient.acknowledgedNextSeq = nextSeq;
-    flowClient.lastProgressAt = this.now();
+    const now = this.now();
 
-    if (flowClient.stalled && nextSeq >= flow.receivedNextSeq) {
-      flowClient.stalled = false;
+    if (flowClient.kind === "stalled" && nextSeq >= flow.receivedNextSeq) {
+      flow.clients.set(client, {
+        kind: "governing",
+        acknowledgedNextSeq: nextSeq,
+        lastProgressAt: now,
+      });
+    } else {
+      flowClient.acknowledgedNextSeq = nextSeq;
+      flowClient.lastProgressAt = now;
     }
 
     this.update(terminalId, flow);
@@ -159,12 +198,46 @@ export class TerminalOutputFlowControl {
     const flow = this.flows.get(terminalId);
     const flowClient = flow?.clients.get(client);
 
-    if (!flow || !flowClient || flowClient.visible === visible) {
+    if (!flow || !flowClient) {
       return;
     }
 
-    flowClient.visible = visible;
-    flowClient.lastProgressAt = this.now();
+    const now = this.now();
+
+    switch (flowClient.kind) {
+      case "non-acking":
+        if (flowClient.visible === visible) {
+          return;
+        }
+
+        flowClient.visible = visible;
+        flowClient.lastProgressAt = now;
+        break;
+      case "hidden":
+        if (!visible) {
+          return;
+        }
+
+        flow.clients.set(client, {
+          kind: "governing",
+          acknowledgedNextSeq: flowClient.acknowledgedNextSeq,
+          lastProgressAt: now,
+        });
+        break;
+      case "governing":
+      case "stalled":
+        if (visible) {
+          return;
+        }
+
+        flow.clients.set(client, {
+          kind: "hidden",
+          acknowledgedNextSeq: flowClient.acknowledgedNextSeq,
+          lastProgressAt: now,
+        });
+        break;
+    }
+
     this.update(terminalId, flow);
   }
 
@@ -195,10 +268,7 @@ export class TerminalOutputFlowControl {
       return;
     }
 
-    if (flow.stallTimeout !== null) {
-      clearTimeout(flow.stallTimeout);
-    }
-
+    this.clearStallTimeout(flow);
     this.flows.delete(terminalId);
   }
 
@@ -232,7 +302,7 @@ export class TerminalOutputFlowControl {
     let target: number | null = null;
 
     for (const flowClient of flow.clients.values()) {
-      if (isGoverning(flowClient)) {
+      if (flowClient.kind === "governing") {
         target = Math.max(
           target ?? flowClient.acknowledgedNextSeq,
           flowClient.acknowledgedNextSeq,
@@ -264,7 +334,7 @@ export class TerminalOutputFlowControl {
 
     for (const flowClient of flow.clients.values()) {
       if (
-        isGoverning(flowClient) &&
+        flowClient.kind === "governing" &&
         flowClient.acknowledgedNextSeq < flow.receivedNextSeq
       ) {
         const stallAt = flowClient.lastProgressAt + this.stallMs;
@@ -272,19 +342,34 @@ export class TerminalOutputFlowControl {
       }
     }
 
-    this.clearStallTimeout(flow);
-
     if (earliestStallAt === null) {
+      this.clearStallTimeout(flow);
+
       return;
     }
 
-    flow.stallTimeout = setTimeout(
+    if (
+      flow.stallTimer.kind === "armed" &&
+      flow.stallTimer.fireAt === earliestStallAt
+    ) {
+      return;
+    }
+
+    this.clearStallTimeout(flow);
+
+    const timeout = setTimeout(
       () => {
-        flow.stallTimeout = null;
+        flow.stallTimer = { kind: "idle" };
         this.markStalledClients(terminalId, flow);
       },
       Math.max(0, earliestStallAt - this.now()),
     );
+
+    flow.stallTimer = {
+      kind: "armed",
+      fireAt: earliestStallAt,
+      timeout,
+    };
   }
 
   private markStalledClients(
@@ -293,12 +378,17 @@ export class TerminalOutputFlowControl {
   ): void {
     const now = this.now();
 
-    for (const flowClient of flow.clients.values()) {
+    for (const [client, flowClient] of flow.clients.entries()) {
       if (
+        flowClient.kind === "governing" &&
         flowClient.acknowledgedNextSeq < flow.receivedNextSeq &&
         now - flowClient.lastProgressAt >= this.stallMs
       ) {
-        flowClient.stalled = true;
+        flow.clients.set(client, {
+          kind: "stalled",
+          acknowledgedNextSeq: flowClient.acknowledgedNextSeq,
+          lastProgressAt: flowClient.lastProgressAt,
+        });
       }
     }
 
@@ -306,17 +396,11 @@ export class TerminalOutputFlowControl {
   }
 
   private clearStallTimeout(flow: TerminalOutputFlow): void {
-    if (flow.stallTimeout === null) {
+    if (flow.stallTimer.kind === "idle") {
       return;
     }
 
-    clearTimeout(flow.stallTimeout);
-    flow.stallTimeout = null;
+    clearTimeout(flow.stallTimer.timeout);
+    flow.stallTimer = { kind: "idle" };
   }
-}
-
-function isGoverning(flowClient: TerminalOutputFlowClient): boolean {
-  return (
-    flowClient.acknowledgesOutput && flowClient.visible && !flowClient.stalled
-  );
 }

@@ -88,4 +88,46 @@ describe("tunnel session disposal", () => {
       }
     },
   );
+
+  it("ignores duplicate start() calls and prevents start() after dispose()", async () => {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(server, "listening");
+    const address = server.address();
+
+    if (address === null || typeof address === "string") {
+      throw new Error("expected a TCP address");
+    }
+
+    const connected = new Promise<WebSocket>((resolve) => {
+      server.once("connection", resolve);
+    });
+
+    const tunnel = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    await once(tunnel, "open");
+    const peer = await connected;
+
+    const session = new TunnelSession({
+      tunnel,
+      log: { warn: () => {} },
+      resolveOrigin: () => ({ kind: "unregistered" }),
+    });
+
+    try {
+      session.start();
+      const messageListenersAfterStart = tunnel.listenerCount("message");
+      session.start();
+      expect(tunnel.listenerCount("message")).toBe(messageListenersAfterStart);
+
+      session.dispose();
+      expect(tunnel.listenerCount("message")).toBe(0);
+
+      session.start();
+      expect(tunnel.listenerCount("message")).toBe(0);
+    } finally {
+      session.dispose();
+      tunnel.terminate();
+      peer.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

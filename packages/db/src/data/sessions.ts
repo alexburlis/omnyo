@@ -1,5 +1,9 @@
 import { and, desc, eq, inArray, placeholder, sql } from "drizzle-orm";
 import {
+  evaluateDaemonSessionLifecycleEvent,
+  parseDaemonSessionStatus,
+} from "@omnyo/domain";
+import {
   prepareCachedQuery,
   type DbConnection,
   type DbTransaction,
@@ -37,48 +41,53 @@ export interface OpenSessionInput {
 }
 
 export function openSession(db: DbConnection, input: OpenSessionInput) {
-  const now = Date.now();
-  const id = createHostDaemonSessionId();
+  return db.transaction(
+    (tx) => {
+      const now = Date.now();
+      const id = createHostDaemonSessionId();
 
-  db.update(hostDaemonSessions)
-    .set({
-      status: "closed",
-      closedAt: now,
-      closeReason: "replaced",
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(hostDaemonSessions.hostId, input.hostId),
-        eq(hostDaemonSessions.status, "active"),
-      ),
-    )
-    .run();
+      tx.update(hostDaemonSessions)
+        .set({
+          status: "closed",
+          closedAt: now,
+          closeReason: "replaced",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(hostDaemonSessions.hostId, input.hostId),
+            eq(hostDaemonSessions.status, "active"),
+          ),
+        )
+        .run();
 
-  const leaseExpiresAt = now + input.leaseTimeoutMs;
+      const leaseExpiresAt = now + input.leaseTimeoutMs;
 
-  const row = db
-    .insert(hostDaemonSessions)
-    .values({
-      id,
-      hostId: input.hostId,
-      instanceId: input.instanceId,
-      hostName: input.hostName,
-      dataDir: input.dataDir,
-      protocolVersion: input.protocolVersion,
-      heartbeatIntervalMs: input.heartbeatIntervalMs,
-      leaseTimeoutMs: input.leaseTimeoutMs,
-      status: "active",
-      leaseExpiresAt,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning()
-    .get();
+      const row = tx
+        .insert(hostDaemonSessions)
+        .values({
+          id,
+          hostId: input.hostId,
+          instanceId: input.instanceId,
+          hostName: input.hostName,
+          dataDir: input.dataDir,
+          protocolVersion: input.protocolVersion,
+          heartbeatIntervalMs: input.heartbeatIntervalMs,
+          leaseTimeoutMs: input.leaseTimeoutMs,
+          status: "active",
+          leaseExpiresAt,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+        .get();
 
-  markHostSeen(db, input.hostId, now);
+      markHostSeen(tx, input.hostId, now);
 
-  return row;
+      return row;
+    },
+    { behavior: "immediate" },
+  );
 }
 
 export function closeSession(
@@ -87,41 +96,74 @@ export function closeSession(
   sessionId: string,
   closeReason: string,
 ) {
-  const existing = db
-    .select()
-    .from(hostDaemonSessions)
-    .where(eq(hostDaemonSessions.id, sessionId))
-    .get();
+  const result = db.transaction(
+    (tx) => {
+      const existing = tx
+        .select()
+        .from(hostDaemonSessions)
+        .where(eq(hostDaemonSessions.id, sessionId))
+        .get();
 
-  if (!existing) {
-    return null;
-  }
+      if (!existing) {
+        return { row: null, transitioned: false };
+      }
 
-  if (existing.status !== "active") {
-    return existing;
-  }
+      const status = parseDaemonSessionStatus(existing.status);
 
-  const now = Date.now();
+      if (status === null) {
+        return { row: existing, transitioned: false };
+      }
 
-  const updated = db
-    .update(hostDaemonSessions)
-    .set({
-      status: "closed",
-      closedAt: now,
-      closeReason,
-      updatedAt: now,
-    })
-    .where(eq(hostDaemonSessions.id, sessionId))
-    .returning()
-    .get();
+      const evaluation = evaluateDaemonSessionLifecycleEvent({
+        session: { status },
+        event: { type: "session.closed", reason: closeReason },
+      });
 
-  notifier.notifyHost(
-    existing.hostId,
-    ["host-disconnected"],
-    audienceForHost(db, existing.hostId),
+      if ("noop" in evaluation) {
+        return { row: existing, transitioned: false };
+      }
+
+      const now = Date.now();
+
+      const updated =
+        tx
+          .update(hostDaemonSessions)
+          .set({
+            status: evaluation.to,
+            closedAt: now,
+            closeReason,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(hostDaemonSessions.id, sessionId),
+              eq(hostDaemonSessions.status, existing.status),
+            ),
+          )
+          .returning()
+          .get() ?? null;
+
+      if (updated === null) {
+        return {
+          row: getSessionById(tx, { sessionId }),
+          transitioned: false,
+        };
+      }
+
+      return { row: updated, transitioned: true };
+    },
+    { behavior: "immediate" },
   );
 
-  return updated ?? null;
+  if (result.transitioned && result.row !== null) {
+    notifier.notifyHost(
+      result.row.hostId,
+      ["host-disconnected"],
+      audienceForHost(db, result.row.hostId),
+    );
+  }
+
+  return result.row;
 }
 
 export function getLatestSessionForHost(
@@ -198,24 +240,53 @@ export function heartbeatSession(
   sessionId: string,
   leaseExpiresAt: number,
 ) {
-  return db.transaction((tx) => {
-    const now = Date.now();
+  return db.transaction(
+    (tx) => {
+      const existing = getSessionById(tx, { sessionId });
 
-    const updated =
-      tx
-        .update(hostDaemonSessions)
-        .set({
-          leaseExpiresAt,
-          updatedAt: now,
-        })
-        .where(eq(hostDaemonSessions.id, sessionId))
-        .returning()
-        .get() ?? null;
+      if (!existing) {
+        return null;
+      }
 
-    if (updated) {
-      markHostSeen(tx, updated.hostId, now);
-    }
+      const status = parseDaemonSessionStatus(existing.status);
 
-    return updated;
-  });
+      if (status === null) {
+        return null;
+      }
+
+      const evaluation = evaluateDaemonSessionLifecycleEvent({
+        session: { status },
+        event: { type: "session.heartbeat" },
+      });
+
+      if ("noop" in evaluation) {
+        return null;
+      }
+
+      const now = Date.now();
+
+      const updated =
+        tx
+          .update(hostDaemonSessions)
+          .set({
+            leaseExpiresAt,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(hostDaemonSessions.id, sessionId),
+              eq(hostDaemonSessions.status, existing.status),
+            ),
+          )
+          .returning()
+          .get() ?? null;
+
+      if (updated) {
+        markHostSeen(tx, updated.hostId, now);
+      }
+
+      return updated;
+    },
+    { behavior: "immediate" },
+  );
 }

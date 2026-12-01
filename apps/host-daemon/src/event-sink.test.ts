@@ -1150,4 +1150,112 @@ describe("event sink retained delivery", () => {
     ]);
     await sink.dispose();
   });
+
+  it("aborts an in-flight upload on dispose and keeps resume() a no-op afterward", async () => {
+    vi.useFakeTimers();
+
+    try {
+      let abortedObserved = false;
+
+      const postEvents = vi.fn<CreateEventSinkOptions["postEvents"]>(
+        (_batch, signal) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => {
+                abortedObserved = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          }),
+      );
+
+      const sink = createEventSink({
+        instanceId: "current",
+        isSessionOpen: () => true,
+        logger: createLogger(),
+        postEvents,
+      });
+
+      sink.emit({
+        threadId: "thr_1",
+        event: systemErrorEvent("thr_1"),
+      });
+
+      const flushPromise = sink.flush();
+      expect(postEvents).toHaveBeenCalledTimes(1);
+
+      await sink.dispose();
+      await flushPromise;
+      expect(abortedObserved).toBe(true);
+
+      sink.resume();
+      vi.advanceTimersByTime(60_000);
+      expect(postEvents).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets backpressure logging when deliverable events drain even if blocked checkpoints remain", async () => {
+    vi.useFakeTimers();
+
+    try {
+      let currentNow = 0;
+      const logger = createLogger();
+
+      const sink = createEventSink({
+        instanceId: "current",
+        initialEvents: [
+          {
+            instanceId: "old",
+            index: 1,
+            envelope: {
+              threadId: "thr_blocked",
+              event: systemErrorEvent("thr_blocked"),
+            },
+            blockedReason: "invalid_request",
+          },
+        ],
+        isSessionOpen: () => true,
+        logger,
+        now: () => currentNow,
+        postEvents: async () => ({ acceptedEvents: [], rejectedEvents: [] }),
+      });
+
+      currentNow = 10_000;
+      sink.emit({
+        threadId: "thr_live",
+        event: systemErrorEvent("thr_live"),
+      });
+      await sink.flush();
+
+      currentNow = 70_000;
+      sink.emit({
+        threadId: "thr_live_2",
+        event: systemErrorEvent("thr_live_2"),
+      });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        "Daemon event queue is backing up; delivery may be stalled",
+      );
+
+      currentNow = 130_000;
+      sink.emit({
+        threadId: "thr_live_3",
+        event: systemErrorEvent("thr_live_3"),
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ queueDepth: 3 }),
+        "Daemon event queue is backing up; delivery may be stalled",
+      );
+
+      await sink.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

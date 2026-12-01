@@ -53,10 +53,13 @@ import {
 } from "@omnyo/db";
 import {
   canonicalizeHostPath,
+  evaluateEnvironmentLifecycleEvent,
   isAbsoluteHostPath,
   jsonValueSchema,
   type Environment,
+  type EnvironmentLifecycleEvent,
   type EnvironmentMachineSelection,
+  type EnvironmentStatus,
   type Host,
   type JsonValue,
   type Project,
@@ -178,10 +181,22 @@ const environmentOperations = new WeakMap<
   Map<string, ActiveOperation>
 >();
 
+function resolveEnvironmentStatusTransition(
+  row: Pick<EnvironmentRow, "path" | "status">,
+  event: EnvironmentLifecycleEvent,
+): EnvironmentStatus {
+  const evaluation = evaluateEnvironmentLifecycleEvent({
+    environment: row,
+    event,
+  });
+
+  return "to" in evaluation ? evaluation.to : row.status;
+}
+
 function writeEnvironment(
   deps: Pick<Deps, "db" | "hub">,
   environmentId: string,
-  change: Partial<EnvironmentRow>,
+  change: Omit<Partial<EnvironmentRow>, "status">,
 ): void {
   deps.db
     .update(environments)
@@ -637,9 +652,16 @@ async function runCreate(
       ["creating", "ready"],
       (row) => {
         if (result.status === "created") {
-          row.status = row.status === "ready" ? "ready" : "provisioning";
+          if (row.status !== "ready") {
+            row.status = resolveEnvironmentStatusTransition(row, {
+              type: "provision.requested",
+            });
+          }
         } else {
-          row.status = "error";
+          row.status = resolveEnvironmentStatusTransition(row, {
+            type:
+              row.status === "ready" ? "teardown.started" : "provision.failed",
+          });
           row.statusMessage = result.message;
         }
       },
@@ -654,7 +676,9 @@ async function runCreate(
     )
       return;
     changed = mutateProvisioning(deps, provisioning, ["creating"], (row) => {
-      row.status = "error";
+      row.status = resolveEnvironmentStatusTransition(row, {
+        type: "provision.failed",
+      });
       row.statusMessage = `The "${record.provider.id}" environment provider (plugin "${record.pluginId}") failed: ${errorMessage(error)}`;
     });
   } finally {
@@ -733,8 +757,12 @@ export async function cancelProviderEnvironmentCreation(
   if (row === null) return;
 
   if (row.teardownStatus === "removed") {
-    if (row.status !== "destroyed")
-      writeEnvironment(deps, row.id, { status: "destroyed" });
+    if (row.status !== "destroyed") {
+      applyLoggedEnvironmentLifecycleEvent(deps, {
+        environmentId: row.id,
+        event: { type: "destroy.recorded" },
+      });
+    }
 
     return;
   }
@@ -1112,8 +1140,11 @@ async function sweepProviderEnvironmentInSlot(
       ? row.teardownAttempt
       : row.teardownAttempt + 1;
 
+  applyLoggedEnvironmentLifecycleEvent(deps, {
+    environmentId,
+    event: { type: "teardown.started" },
+  });
   writeEnvironment(deps, environmentId, {
-    status: row.status === "destroyed" ? "destroyed" : "error",
     teardownStatus: "running",
     teardownAttempt: attempt,
     teardownMessage: null,

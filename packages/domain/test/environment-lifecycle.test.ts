@@ -16,6 +16,7 @@ const allEventTypes: readonly EnvironmentLifecycleEventType[] = [
   "provision.succeeded",
   "provision.failed",
   "provision.cancelled",
+  "teardown.started",
   "destroy.recorded",
 ];
 
@@ -65,6 +66,7 @@ describe("ENVIRONMENT_LIFECYCLE table", () => {
         "provision.requested": "provisioning",
         "provision.failed": "error",
         "provision.cancelled": "error",
+        "teardown.started": "error",
         "destroy.recorded": "destroyed",
       },
       provisioning: {
@@ -74,13 +76,17 @@ describe("ENVIRONMENT_LIFECYCLE table", () => {
           withWorkspacePath: "ready",
           withoutWorkspacePath: "destroyed",
         },
+        "teardown.started": "error",
+        "destroy.recorded": "destroyed",
       },
       ready: {
         "provision.requested": "provisioning",
+        "teardown.started": "error",
         "destroy.recorded": "destroyed",
       },
       error: {
         "provision.requested": "provisioning",
+        "teardown.started": "error",
         "destroy.recorded": "destroyed",
       },
       destroyed: {},

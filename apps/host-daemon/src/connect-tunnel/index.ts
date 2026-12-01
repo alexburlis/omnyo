@@ -116,6 +116,93 @@ export function buildMachineSharePublicOrigin(
   return `${connectPublicProtocol(identity.baseDomain)}//${identity.label}--${port}.${identity.baseDomain}`;
 }
 
+type ConnectTunnelMachineState =
+  | { kind: "offline"; lastError: string | null }
+  | { kind: "credential-rejected"; lastError: string }
+  | { kind: "stopped"; credentialRejected: boolean }
+  | {
+      kind: "resolving-identity";
+      epoch: number;
+      attempt: Promise<void>;
+      lastError: string | null;
+    }
+  | {
+      kind: "connecting";
+      epoch: number;
+      socket: NodeWebSocket;
+      handshakeDeadline: ReturnType<typeof setTimeout>;
+      lastError: string | null;
+    }
+  | {
+      kind: "connected";
+      epoch: number;
+      socket: NodeWebSocket;
+      session: TunnelSession;
+      connectedAt: number;
+    }
+  | {
+      kind: "backoff";
+      epoch: number;
+      timer: ReturnType<typeof setTimeout>;
+      lastError: string | null;
+    };
+
+function deriveConnectTunnelState(
+  machine: ConnectTunnelMachineState,
+): ConnectTunnelState {
+  switch (machine.kind) {
+    case "connected":
+      return "connected";
+    case "resolving-identity":
+    case "connecting":
+    case "backoff":
+      return "reconnecting";
+    case "offline":
+    case "credential-rejected":
+    case "stopped":
+      return "offline";
+  }
+}
+
+function deriveConnectTunnelLastError(
+  machine: ConnectTunnelMachineState,
+): string | null {
+  switch (machine.kind) {
+    case "connected":
+    case "stopped":
+      return null;
+    case "offline":
+    case "credential-rejected":
+    case "resolving-identity":
+    case "connecting":
+    case "backoff":
+      return machine.lastError;
+  }
+}
+
+function areConnectTunnelStatusesEqual(
+  left: ConnectTunnelStatus,
+  right: ConnectTunnelStatus,
+): boolean {
+  if (
+    left.state !== right.state ||
+    left.lastError !== right.lastError ||
+    left.credentialRejected !== right.credentialRejected ||
+    left.generation !== right.generation ||
+    left.ports.length !== right.ports.length
+  ) {
+    return false;
+  }
+
+  for (let index = 0; index < left.ports.length; index += 1) {
+    if (left.ports[index] !== right.ports[index]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export class ConnectTunnelClient {
   private readonly createWebSocket: CreateTunnelWebSocket;
   private readonly fetchFn: ConnectTunnelFetch;
@@ -126,15 +213,12 @@ export class ConnectTunnelClient {
   private ports = new Set<number>();
   private identity: HostDaemonConnectTunnelIdentity | undefined;
   private identityPromise: Promise<HostDaemonConnectTunnelIdentity> | undefined;
-  private connectAttempt: Promise<void> | undefined;
   private connectionEpoch = 0;
-  private socket: NodeWebSocket | undefined;
-  private session: TunnelSession | undefined;
-  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-  private state: ConnectTunnelState = "offline";
-  private lastError: string | null = null;
-  private credentialRejected = false;
-  private stopped = false;
+  private machine: ConnectTunnelMachineState = {
+    kind: "offline",
+    lastError: null,
+  };
+  private lastPublishedStatus: ConnectTunnelStatus | undefined;
 
   constructor(private readonly options: ConnectTunnelClientOptions) {
     this.createWebSocket =
@@ -153,9 +237,11 @@ export class ConnectTunnelClient {
 
   status(): ConnectTunnelStatus {
     return {
-      state: this.state,
-      lastError: this.lastError,
-      credentialRejected: this.credentialRejected,
+      state: deriveConnectTunnelState(this.machine),
+      lastError: deriveConnectTunnelLastError(this.machine),
+      credentialRejected:
+        this.machine.kind === "credential-rejected" ||
+        (this.machine.kind === "stopped" && this.machine.credentialRejected),
       generation: Math.max(this.generation, 0),
       ports: [...this.ports].sort((a, b) => a - b),
     };
@@ -203,7 +289,7 @@ export class ConnectTunnelClient {
       return Promise.reject(error);
     }
 
-    if (this.credentialRejected) {
+    if (this.machine.kind === "credential-rejected") {
       return Promise.reject(
         new ConnectTunnelCredentialRejectedError(
           "the Omnyo connect gate rejected this machine credential; re-add the machine from Settings > Machines",
@@ -269,8 +355,14 @@ export class ConnectTunnelClient {
   }
 
   shutdown(): void {
-    this.stopped = true;
-    this.goOffline();
+    if (this.machine.kind === "stopped") {
+      return;
+    }
+
+    this.transitionToTerminalState({
+      kind: "stopped",
+      credentialRejected: this.machine.kind === "credential-rejected",
+    });
   }
 
   private applyShareSet(shares: HostDaemonConnectShares): void {
@@ -289,45 +381,62 @@ export class ConnectTunnelClient {
     );
 
     if (removedPort) {
-      this.stopCurrentConnection();
+      this.transitionToOffline(null);
     }
 
-    this.state = "reconnecting";
     this.ensureConnected();
     this.publish();
   }
 
   private hasConnectIntent(): boolean {
     return (
-      !this.stopped &&
+      this.machine.kind !== "stopped" &&
+      this.machine.kind !== "credential-rejected" &&
       this.ports.size > 0 &&
-      this.machineCredential !== undefined &&
-      !this.credentialRejected
+      this.machineCredential !== undefined
+    );
+  }
+
+  private isActiveConnectionMachine(): boolean {
+    return (
+      this.machine.kind === "resolving-identity" ||
+      this.machine.kind === "connecting" ||
+      this.machine.kind === "connected" ||
+      this.machine.kind === "backoff"
     );
   }
 
   private ensureConnected(): void {
-    if (
-      !this.hasConnectIntent() ||
-      this.socket ||
-      this.reconnectTimer ||
-      this.connectAttempt
-    ) {
+    if (!this.hasConnectIntent() || this.isActiveConnectionMachine()) {
       return;
     }
 
-    const epoch = this.connectionEpoch;
+    const previousError =
+      this.machine.kind === "offline" ? this.machine.lastError : null;
+
+    const epoch = ++this.connectionEpoch;
     let attempt: Promise<void>;
-    attempt = this.ensureTunnelIdentity()
+
+    const resolveAttempt = this.ensureTunnelIdentity();
+
+    attempt = resolveAttempt
       .then((identity) => {
-        if (epoch !== this.connectionEpoch || !this.hasConnectIntent()) {
+        if (
+          this.machine.kind !== "resolving-identity" ||
+          this.machine.epoch !== epoch ||
+          !this.hasConnectIntent()
+        ) {
           return;
         }
 
-        this.openTunnel(identity);
+        this.openTunnel(identity, this.machine.lastError);
       })
       .catch((error: unknown) => {
-        if (epoch !== this.connectionEpoch || !this.hasConnectIntent()) {
+        if (
+          this.machine.kind !== "resolving-identity" ||
+          this.machine.epoch !== epoch ||
+          !this.hasConnectIntent()
+        ) {
           return;
         }
 
@@ -335,33 +444,34 @@ export class ConnectTunnelClient {
           return;
         }
 
-        this.lastError = error instanceof Error ? error.message : String(error);
-        this.state = "reconnecting";
-        this.options.logger.warn({ err: error }, this.lastError);
-        this.scheduleReconnect(0);
-        this.publish();
-      })
-      .finally(() => {
-        if (this.connectAttempt === attempt) {
-          this.connectAttempt = undefined;
-        }
+        const lastError =
+          error instanceof Error ? error.message : String(error);
 
-        if (this.hasConnectIntent() && !this.socket && !this.reconnectTimer) {
-          this.ensureConnected();
-        }
+        this.options.logger.warn({ err: error }, lastError);
+        this.scheduleReconnect(0, epoch, lastError);
+        this.publish();
       });
-    this.connectAttempt = attempt;
+
+    this.machine = {
+      kind: "resolving-identity",
+      epoch,
+      attempt,
+      lastError: previousError,
+    };
   }
 
-  private openTunnel(identity: HostDaemonConnectTunnelIdentity): void {
+  private openTunnel(
+    identity: HostDaemonConnectTunnelIdentity,
+    previousLastError: string | null,
+  ): void {
     const credential = this.machineCredential;
 
     if (!this.hasConnectIntent() || !credential) {
       return;
     }
 
+    const epoch = ++this.connectionEpoch;
     const tunnelUrl = buildMachineTunnelUrl(identity);
-    this.state = "reconnecting";
     this.options.logger.info(
       { label: identity.label, ports: [...this.ports], tunnelUrl },
       "Machine tunnel connecting",
@@ -374,49 +484,63 @@ export class ConnectTunnelClient {
         headers: { authorization: `Bearer ${credential}` },
       });
     } catch (error) {
-      this.lastError = `cannot dial ${tunnelUrl}: ${
+      const lastError = `cannot dial ${tunnelUrl}: ${
         error instanceof Error ? error.message : String(error)
       }`;
-      this.options.logger.warn({ err: error, tunnelUrl }, this.lastError);
-      this.scheduleReconnect(0);
+
+      this.options.logger.warn({ err: error, tunnelUrl }, lastError);
+      this.scheduleReconnect(0, epoch, lastError);
       this.publish();
 
       return;
     }
 
-    this.socket = socket;
-    let connectedAt = 0;
     let socketSession: TunnelSession | undefined;
     let rejectedStatus: number | undefined;
     let handshakeTimedOut = false;
 
     const handshakeDeadline = setTimeout(() => {
-      if (this.socket !== socket || connectedAt !== 0) {
+      if (
+        this.machine.kind !== "connecting" ||
+        this.machine.socket !== socket ||
+        this.machine.epoch !== epoch
+      ) {
         return;
       }
 
       handshakeTimedOut = true;
-      this.lastError = `machine tunnel handshake timed out after ${this.handshakeTimeoutMs}ms`;
+      const timeoutError = `machine tunnel handshake timed out after ${this.handshakeTimeoutMs}ms`;
+      this.machine.lastError = timeoutError;
       this.options.logger.warn(
         { label: identity.label, tunnelUrl },
-        this.lastError,
+        timeoutError,
       );
       socket.terminate();
     }, this.handshakeTimeoutMs);
 
     handshakeDeadline.unref?.();
+    this.machine = {
+      kind: "connecting",
+      epoch,
+      socket,
+      handshakeDeadline,
+      lastError: previousLastError,
+    };
     socket.on("open", () => {
       clearTimeout(handshakeDeadline);
 
-      if (this.socket !== socket || !this.hasConnectIntent()) {
+      if (
+        this.machine.kind !== "connecting" ||
+        this.machine.socket !== socket ||
+        this.machine.epoch !== epoch ||
+        !this.hasConnectIntent()
+      ) {
         socket.terminate();
 
         return;
       }
 
-      connectedAt = Date.now();
-      this.state = "connected";
-      this.lastError = null;
+      const connectedAt = Date.now();
       socketSession = new TunnelSession({
         tunnel: socket,
         log: {
@@ -425,7 +549,13 @@ export class ConnectTunnelClient {
         },
         resolveOrigin: (target) => this.resolveOrigin(target),
       });
-      this.session = socketSession;
+      this.machine = {
+        kind: "connected",
+        epoch,
+        socket,
+        session: socketSession,
+        connectedAt,
+      };
       socketSession.start();
       this.options.logger.info(
         { label: identity.label, ports: [...this.ports] },
@@ -434,86 +564,124 @@ export class ConnectTunnelClient {
       this.publish();
     });
     socket.on("unexpected-response", (_request, response) => {
-      if (this.socket !== socket) {
+      if (
+        (this.machine.kind !== "connecting" &&
+          this.machine.kind !== "connected") ||
+        this.machine.socket !== socket ||
+        this.machine.epoch !== epoch
+      ) {
         return;
       }
 
       rejectedStatus = response.statusCode ?? 0;
-      this.lastError = `machine tunnel rejected: HTTP ${rejectedStatus}`;
+      const rejectionError = `machine tunnel rejected: HTTP ${rejectedStatus}`;
       this.options.logger.warn(
         { label: identity.label, statusCode: rejectedStatus },
-        this.lastError,
+        rejectionError,
       );
+      response.resume();
 
       if (rejectedStatus === 401 || rejectedStatus === 403) {
-        this.credentialRejected = true;
+        clearTimeout(handshakeDeadline);
+        this.markCredentialRejected(rejectionError);
+
+        return;
       }
 
-      response.resume();
+      if (this.machine.kind === "connecting") {
+        this.machine.lastError = rejectionError;
+      }
+
       socket.terminate();
       this.publish();
     });
     socket.on("error", (error: Error) => {
       if (
-        this.socket !== socket ||
+        (this.machine.kind !== "connecting" &&
+          this.machine.kind !== "connected") ||
+        this.machine.socket !== socket ||
+        this.machine.epoch !== epoch ||
         rejectedStatus !== undefined ||
         handshakeTimedOut
       ) {
         return;
       }
 
-      this.lastError = humanizeTransportError(
+      const humanized = humanizeTransportError(
         error,
         `${identity.label}.${identity.baseDomain}`,
       );
+
+      if (this.machine.kind === "connecting") {
+        this.machine.lastError = humanized;
+      }
+
       this.publish();
     });
     socket.on("close", (code: number, reason: Buffer) => {
       clearTimeout(handshakeDeadline);
       socketSession?.dispose();
 
-      if (this.session === socketSession) {
-        this.session = undefined;
-      }
-
-      if (this.socket !== socket) {
+      if (
+        (this.machine.kind !== "connecting" &&
+          this.machine.kind !== "connected") ||
+        this.machine.socket !== socket ||
+        this.machine.epoch !== epoch
+      ) {
         return;
       }
 
-      this.socket = undefined;
+      const connectedForMs =
+        this.machine.kind === "connected"
+          ? Date.now() - this.machine.connectedAt
+          : 0;
+
+      const existingError =
+        this.machine.kind === "connecting" ? this.machine.lastError : null;
+
+      const closeError =
+        existingError ??
+        `machine tunnel closed (code ${code}${
+          reason.length > 0 ? `, ${reason.toString()}` : ""
+        })`;
 
       if (!this.hasConnectIntent()) {
-        this.state = "offline";
+        this.machine = { kind: "offline", lastError: closeError };
         this.backoff.reset();
         this.publish();
 
         return;
       }
 
-      if (this.lastError === null) {
-        this.lastError = `machine tunnel closed (code ${code}${
-          reason.length > 0 ? `, ${reason.toString()}` : ""
-        })`;
-      }
-
-      this.state = "reconnecting";
-      this.scheduleReconnect(connectedAt === 0 ? 0 : Date.now() - connectedAt);
+      this.scheduleReconnect(connectedForMs, epoch, closeError);
       this.publish();
     });
     this.publish();
   }
 
-  private scheduleReconnect(connectedForMs: number): void {
-    if (!this.hasConnectIntent() || this.reconnectTimer) {
+  private scheduleReconnect(
+    connectedForMs: number,
+    epoch: number,
+    lastError: string | null,
+  ): void {
+    if (!this.hasConnectIntent() || this.machine.kind === "backoff") {
       return;
     }
 
     const delay = this.backoff.nextDelayAfterClose(connectedForMs);
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
+
+    const timer = setTimeout(() => {
+      if (this.machine.kind !== "backoff" || this.machine.epoch !== epoch) {
+        return;
+      }
+
+      this.machine = { kind: "offline", lastError: this.machine.lastError };
       this.ensureConnected();
+      this.publish();
     }, delay);
-    this.reconnectTimer.unref?.();
+
+    timer.unref?.();
+    this.machine = { kind: "backoff", epoch, timer, lastError };
   }
 
   private resolveOrigin(target: string | undefined): StreamOriginResult {
@@ -539,12 +707,10 @@ export class ConnectTunnelClient {
   }
 
   private markCredentialRejected(message: string): void {
-    this.credentialRejected = true;
-    this.lastError = message;
-    this.state = "offline";
-    this.stopCurrentConnection();
-    this.backoff.reset();
-    this.publish();
+    this.transitionToTerminalState({
+      kind: "credential-rejected",
+      lastError: message,
+    });
   }
 
   private reportCurrentIdentity(): void {
@@ -554,29 +720,79 @@ export class ConnectTunnelClient {
   }
 
   private goOffline(): void {
-    this.stopCurrentConnection();
-    this.state = "offline";
-    this.lastError = null;
+    const previous = this.machine;
+
+    if (
+      previous.kind === "stopped" ||
+      previous.kind === "credential-rejected"
+    ) {
+      this.cleanupCurrentResources(previous);
+      this.backoff.reset();
+      this.publish();
+
+      return;
+    }
+
+    this.transitionToOffline(null);
+  }
+
+  private transitionToOffline(lastError: string | null): void {
+    const previous = this.machine;
+    this.machine = { kind: "offline", lastError };
+    this.cleanupCurrentResources(previous);
     this.backoff.reset();
     this.publish();
   }
 
-  private stopCurrentConnection(): void {
+  private transitionToTerminalState(
+    nextState:
+      | { kind: "credential-rejected"; lastError: string }
+      | { kind: "stopped"; credentialRejected: boolean },
+  ): void {
+    const previous = this.machine;
+    this.machine = nextState;
+    this.cleanupCurrentResources(previous);
+    this.backoff.reset();
+    this.publish();
+  }
+
+  private cleanupCurrentResources(previous: ConnectTunnelMachineState): void {
     this.connectionEpoch += 1;
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
+    switch (previous.kind) {
+      case "backoff":
+        clearTimeout(previous.timer);
+        break;
+      case "connecting":
+        clearTimeout(previous.handshakeDeadline);
+        previous.socket.terminate();
+        break;
+      case "connected":
+        previous.session.dispose();
+        previous.socket.terminate();
+        break;
+      case "offline":
+      case "credential-rejected":
+      case "stopped":
+      case "resolving-identity":
+        break;
     }
-
-    this.session?.dispose();
-    this.session = undefined;
-    const socket = this.socket;
-    this.socket = undefined;
-    socket?.terminate();
   }
 
   private publish(): void {
-    this.options.onStatusChange?.(this.status());
+    const next = this.status();
+
+    if (
+      this.lastPublishedStatus &&
+      areConnectTunnelStatusesEqual(this.lastPublishedStatus, next)
+    ) {
+      return;
+    }
+
+    this.lastPublishedStatus = {
+      ...next,
+      ports: [...next.ports],
+    };
+    this.options.onStatusChange?.(next);
   }
 }

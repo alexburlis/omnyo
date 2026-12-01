@@ -261,66 +261,121 @@ interface SendOutboxDrainerDeps extends SendOutboxDrainDeps {
   ) => Promise<TResult | null>;
 }
 
+type SendOutboxDrainState =
+  | { kind: "idle"; retryAttempt: number }
+  | { kind: "draining"; rerunRequested: boolean; retryAttempt: number }
+  | {
+      kind: "retry-scheduled";
+      timer: ReturnType<typeof setTimeout>;
+      retryAttempt: number;
+    }
+  | { kind: "stopped" };
+
 export function createSendOutboxDrainer(
   deps: SendOutboxDrainerDeps,
 ): SendOutboxDrainer {
-  let disposed = false;
-  let running = false;
-  let wakeRequested = false;
-  let retryAttempt = 0;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let state: SendOutboxDrainState = { kind: "idle", retryAttempt: 0 };
 
-  const clearRetry = (): void => {
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
+  const readState = (): SendOutboxDrainState => state;
+
+  const clearScheduledRetry = (): void => {
+    if (state.kind === "retry-scheduled") {
+      clearTimeout(state.timer);
+      state = { kind: "idle", retryAttempt: state.retryAttempt };
     }
   };
 
   const run = async (): Promise<void> => {
-    if (disposed || running) {
-      wakeRequested = !disposed;
+    if (state.kind === "stopped") {
+      return;
+    }
+
+    if (state.kind === "draining") {
+      state.rerunRequested = true;
 
       return;
     }
 
-    running = true;
-    wakeRequested = false;
+    clearScheduledRetry();
+    const retryAttempt = state.kind === "idle" ? state.retryAttempt : 0;
 
-    try {
-      const result = await deps.withDrainLock(() => drainSendOutbox(deps));
+    state = {
+      kind: "draining",
+      rerunRequested: false,
+      retryAttempt,
+    };
 
-      if (result?.outcome === "retry") {
-        const delay = RETRY_DELAYS_MS[retryAttempt];
+    const result = await deps.withDrainLock(() => drainSendOutbox(deps));
+    const currentState = readState();
 
-        if (delay !== undefined && !disposed) {
-          retryAttempt += 1;
-          clearRetry();
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            void run();
-          }, delay);
-        }
-      } else {
-        retryAttempt = 0;
-      }
-    } finally {
-      running = false;
+    if (currentState.kind !== "draining") {
+      return;
     }
 
-    if (wakeRequested) {
+    const rerunRequested = currentState.rerunRequested;
+    const currentRetryAttempt = currentState.retryAttempt;
+
+    if (result?.outcome === "retry") {
+      if (rerunRequested) {
+        state = { kind: "idle", retryAttempt: 0 };
+        await run();
+
+        return;
+      }
+
+      const delay = RETRY_DELAYS_MS[currentRetryAttempt];
+
+      if (delay !== undefined) {
+        const nextRetryAttempt = currentRetryAttempt + 1;
+
+        const timer = setTimeout(() => {
+          if (state.kind !== "retry-scheduled" || state.timer !== timer) {
+            return;
+          }
+
+          state = { kind: "idle", retryAttempt: nextRetryAttempt };
+          void run();
+        }, delay);
+
+        state = {
+          kind: "retry-scheduled",
+          timer,
+          retryAttempt: nextRetryAttempt,
+        };
+
+        return;
+      }
+
+      state = { kind: "idle", retryAttempt: currentRetryAttempt };
+
+      return;
+    }
+
+    state = { kind: "idle", retryAttempt: 0 };
+
+    if (rerunRequested) {
       await run();
     }
   };
 
   return {
     dispose() {
-      disposed = true;
-      clearRetry();
+      clearScheduledRetry();
+      state = { kind: "stopped" };
     },
     wake() {
-      retryAttempt = 0;
-      clearRetry();
+      if (state.kind === "stopped") {
+        return;
+      }
+
+      if (state.kind === "draining") {
+        state.rerunRequested = true;
+
+        return;
+      }
+
+      clearScheduledRetry();
+      state = { kind: "idle", retryAttempt: 0 };
       void run();
     },
   };

@@ -84,6 +84,30 @@ interface ShellToken {
   readonly quoted: boolean;
 }
 
+const LEX_UNQUOTED = 0;
+
+const LEX_SINGLE_QUOTED = 1;
+
+const LEX_DOUBLE_QUOTED = 2;
+
+const LEX_UNQUOTED_ESCAPE = 3;
+
+const LEX_DOUBLE_QUOTED_ESCAPE = 4;
+
+type ShellLexerState = 0 | 1 | 2 | 3 | 4;
+
+const TOKEN_EMPTY = 0;
+
+const TOKEN_UNQUOTED = 1;
+
+const TOKEN_QUOTED = 2;
+
+type ShellTokenQuoteMask = 0 | 1 | 2 | 3;
+
+function assertNeverLexerState(state: never): never {
+  throw new Error(`Unexpected shell lexer state: ${String(state)}`);
+}
+
 function visitShellCommandSegments(
   command: string,
   visit: (segment: ShellToken[]) => boolean,
@@ -104,226 +128,287 @@ function visitShellCommandSegments(
   };
 
   let current = "";
-  let currentHasQuoted = false;
-  let currentHasUnquoted = false;
-  let quote: "'" | '"' | null = null;
-  let escaping = false;
-
-  const recordQuoted = (): void => {
-    currentHasQuoted = true;
-  };
-
-  const recordUnquoted = (): void => {
-    currentHasUnquoted = true;
-  };
+  let tokenQuoteMask: ShellTokenQuoteMask = TOKEN_EMPTY;
+  let lexerState: ShellLexerState = LEX_UNQUOTED;
 
   const flushCurrent = (): boolean => {
-    const fullyQuoted = currentHasQuoted && !currentHasUnquoted;
+    const fullyQuoted = tokenQuoteMask === TOKEN_QUOTED;
     const hasContent = current.length > 0;
 
     if (!hasContent && !fullyQuoted) {
-      currentHasQuoted = false;
-      currentHasUnquoted = false;
+      tokenQuoteMask = TOKEN_EMPTY;
 
       return true;
     }
 
     const keepGoing = appendToken({ value: current, quoted: fullyQuoted });
     current = "";
-    currentHasQuoted = false;
-    currentHasUnquoted = false;
+    tokenQuoteMask = TOKEN_EMPTY;
 
     return keepGoing;
   };
 
   for (let index = 0; index < command.length; index += 1) {
-    if (!escaping) {
-      const pattern =
-        quote === "'"
-          ? SHELL_SINGLE_QUOTED_RUN
-          : quote === '"'
-            ? SHELL_DOUBLE_QUOTED_RUN
-            : SHELL_UNQUOTED_RUN;
+    switch (lexerState) {
+      case LEX_SINGLE_QUOTED: {
+        SHELL_SINGLE_QUOTED_RUN.lastIndex = index;
+        const run = SHELL_SINGLE_QUOTED_RUN.exec(command);
 
-      pattern.lastIndex = index;
-      const run = pattern.exec(command);
-
-      if (run !== null) {
-        current += run[0];
-
-        if (quote !== null) recordQuoted();
-        else recordUnquoted();
-        index = pattern.lastIndex - 1;
-        continue;
-      }
-    }
-
-    const character = command[index];
-
-    if (!character) continue;
-
-    if (escaping) {
-      current += character;
-
-      if (quote !== null) recordQuoted();
-      else recordUnquoted();
-      escaping = false;
-      continue;
-    }
-
-    if (character === "\\") {
-      if (quote === "'") {
-        current += character;
-        recordQuoted();
-        continue;
-      }
-
-      if (quote === '"') {
-        const next = command[index + 1];
-
-        if (next === undefined || !DOUBLE_QUOTE_ESCAPABLE.has(next)) {
-          current += character;
-          recordQuoted();
+        if (run !== null) {
+          current += run[0];
+          tokenQuoteMask = (tokenQuoteMask |
+            TOKEN_QUOTED) as ShellTokenQuoteMask;
+          index = SHELL_SINGLE_QUOTED_RUN.lastIndex - 1;
           continue;
         }
-      }
 
-      escaping = true;
-      continue;
-    }
+        const character = command[index];
 
-    if (quote) {
-      if (character === quote) {
-        quote = null;
+        if (!character) continue;
 
-        if (current.length === 0) recordQuoted();
+        if (character === "'") {
+          lexerState = LEX_UNQUOTED;
+
+          if (current.length === 0) {
+            tokenQuoteMask = (tokenQuoteMask |
+              TOKEN_QUOTED) as ShellTokenQuoteMask;
+          }
+
+          continue;
+        }
+
+        current += character;
+        tokenQuoteMask = (tokenQuoteMask | TOKEN_QUOTED) as ShellTokenQuoteMask;
         continue;
       }
 
-      current += character;
-      recordQuoted();
-      continue;
-    }
+      case LEX_DOUBLE_QUOTED: {
+        SHELL_DOUBLE_QUOTED_RUN.lastIndex = index;
+        const run = SHELL_DOUBLE_QUOTED_RUN.exec(command);
 
-    if (character === "'" || character === '"') {
-      quote = character;
-      continue;
-    }
-
-    if (character === "\n") {
-      if (!flushCurrent()) return;
-
-      if (!appendToken({ value: "\n", quoted: false })) return;
-      continue;
-    }
-
-    if (/\s/u.test(character)) {
-      if (!flushCurrent()) return;
-      continue;
-    }
-
-    if (character === "|" || character === "&" || character === ";") {
-      if (character === "&" && command[index + 1] === ">") {
-        if (!flushCurrent()) return;
-
-        if (command[index + 2] === ">") {
-          if (!appendToken({ value: "&>>", quoted: false })) return;
-          index += 2;
-        } else {
-          if (!appendToken({ value: "&>", quoted: false })) return;
-          index += 1;
+        if (run !== null) {
+          current += run[0];
+          tokenQuoteMask = (tokenQuoteMask |
+            TOKEN_QUOTED) as ShellTokenQuoteMask;
+          index = SHELL_DOUBLE_QUOTED_RUN.lastIndex - 1;
+          continue;
         }
 
+        const character = command[index];
+
+        if (!character) continue;
+
+        if (character === "\\") {
+          const next = command[index + 1];
+
+          if (next === undefined || !DOUBLE_QUOTE_ESCAPABLE.has(next)) {
+            current += character;
+            tokenQuoteMask = (tokenQuoteMask |
+              TOKEN_QUOTED) as ShellTokenQuoteMask;
+            continue;
+          }
+
+          lexerState = LEX_DOUBLE_QUOTED_ESCAPE;
+          continue;
+        }
+
+        if (character === '"') {
+          lexerState = LEX_UNQUOTED;
+
+          if (current.length === 0) {
+            tokenQuoteMask = (tokenQuoteMask |
+              TOKEN_QUOTED) as ShellTokenQuoteMask;
+          }
+
+          continue;
+        }
+
+        current += character;
+        tokenQuoteMask = (tokenQuoteMask | TOKEN_QUOTED) as ShellTokenQuoteMask;
         continue;
       }
 
-      if (!flushCurrent()) return;
+      case LEX_UNQUOTED_ESCAPE: {
+        const character = command[index];
 
-      const nextCharacter = command[index + 1];
+        if (!character) continue;
 
-      if (
-        nextCharacter &&
-        ((character === "|" && nextCharacter === "|") ||
-          (character === "&" && nextCharacter === "&"))
-      ) {
-        if (
-          !appendToken({
-            value: `${character}${nextCharacter}`,
-            quoted: false,
-          })
-        )
-          return;
-        index += 1;
+        current += character;
+        tokenQuoteMask = (tokenQuoteMask |
+          TOKEN_UNQUOTED) as ShellTokenQuoteMask;
+        lexerState = LEX_UNQUOTED;
         continue;
       }
 
-      if (!appendToken({ value: character, quoted: false })) return;
-      continue;
-    }
+      case LEX_DOUBLE_QUOTED_ESCAPE: {
+        const character = command[index];
 
-    if (character === "<" || character === ">") {
-      let prefix = "";
-      const currentIsUnquoted = currentHasUnquoted && !currentHasQuoted;
+        if (!character) continue;
 
-      if (currentIsUnquoted && (current === "&" || /^\d+$/u.test(current))) {
-        prefix = current;
-        current = "";
-        currentHasUnquoted = false;
-      } else if (current.length > 0 || currentHasQuoted) {
-        if (!flushCurrent()) return;
+        current += character;
+        tokenQuoteMask = (tokenQuoteMask | TOKEN_QUOTED) as ShellTokenQuoteMask;
+        lexerState = LEX_DOUBLE_QUOTED;
+        continue;
       }
 
-      const next1 = command[index + 1];
-      const next2 = command[index + 2];
+      case LEX_UNQUOTED: {
+        SHELL_UNQUOTED_RUN.lastIndex = index;
+        const run = SHELL_UNQUOTED_RUN.exec(command);
 
-      let op = character;
-      let consumed = 1;
+        if (run !== null) {
+          current += run[0];
+          tokenQuoteMask = (tokenQuoteMask |
+            TOKEN_UNQUOTED) as ShellTokenQuoteMask;
+          index = SHELL_UNQUOTED_RUN.lastIndex - 1;
+          continue;
+        }
 
-      if (character === ">") {
-        if (next1 === ">") {
-          op = ">>";
-          consumed = 2;
-        } else if (next1 === "|") {
-          op = ">|";
-          consumed = 2;
-        } else if (next1 === "(") {
-          op = ">(";
-          consumed = 2;
-        } else if (next1 === "&") {
-          op = ">&";
-          consumed = 2;
+        const character = command[index];
+
+        if (!character) continue;
+
+        if (character === "\\") {
+          lexerState = LEX_UNQUOTED_ESCAPE;
+          continue;
         }
-      } else {
-        if (next1 === "<" && next2 === "<") {
-          op = "<<<";
-          consumed = 3;
-        } else if (next1 === "<" && next2 === "-") {
-          op = "<<-";
-          consumed = 3;
-        } else if (next1 === "<") {
-          op = "<<";
-          consumed = 2;
-        } else if (next1 === "(") {
-          op = "<(";
-          consumed = 2;
-        } else if (next1 === ">") {
-          op = "<>";
-          consumed = 2;
+
+        if (character === "'") {
+          lexerState = LEX_SINGLE_QUOTED;
+          continue;
         }
+
+        if (character === '"') {
+          lexerState = LEX_DOUBLE_QUOTED;
+          continue;
+        }
+
+        if (character === "\n") {
+          if (!flushCurrent()) return;
+
+          if (!appendToken({ value: "\n", quoted: false })) return;
+          continue;
+        }
+
+        if (/\s/u.test(character)) {
+          if (!flushCurrent()) return;
+          continue;
+        }
+
+        if (character === "|" || character === "&" || character === ";") {
+          if (character === "&" && command[index + 1] === ">") {
+            if (!flushCurrent()) return;
+
+            if (command[index + 2] === ">") {
+              if (!appendToken({ value: "&>>", quoted: false })) return;
+              index += 2;
+            } else {
+              if (!appendToken({ value: "&>", quoted: false })) return;
+              index += 1;
+            }
+
+            continue;
+          }
+
+          if (!flushCurrent()) return;
+
+          const nextCharacter = command[index + 1];
+
+          if (
+            nextCharacter &&
+            ((character === "|" && nextCharacter === "|") ||
+              (character === "&" && nextCharacter === "&"))
+          ) {
+            if (
+              !appendToken({
+                value: `${character}${nextCharacter}`,
+                quoted: false,
+              })
+            )
+              return;
+            index += 1;
+            continue;
+          }
+
+          if (!appendToken({ value: character, quoted: false })) return;
+          continue;
+        }
+
+        if (character === "<" || character === ">") {
+          let prefix = "";
+          const currentIsUnquoted = tokenQuoteMask === TOKEN_UNQUOTED;
+
+          if (
+            currentIsUnquoted &&
+            (current === "&" || /^\d+$/u.test(current))
+          ) {
+            prefix = current;
+            current = "";
+            tokenQuoteMask = TOKEN_EMPTY;
+          } else if (
+            current.length > 0 ||
+            (tokenQuoteMask & TOKEN_QUOTED) !== 0
+          ) {
+            if (!flushCurrent()) return;
+          }
+
+          const next1 = command[index + 1];
+          const next2 = command[index + 2];
+
+          let op = character;
+          let consumed = 1;
+
+          if (character === ">") {
+            if (next1 === ">") {
+              op = ">>";
+              consumed = 2;
+            } else if (next1 === "|") {
+              op = ">|";
+              consumed = 2;
+            } else if (next1 === "(") {
+              op = ">(";
+              consumed = 2;
+            } else if (next1 === "&") {
+              op = ">&";
+              consumed = 2;
+            }
+          } else {
+            if (next1 === "<" && next2 === "<") {
+              op = "<<<";
+              consumed = 3;
+            } else if (next1 === "<" && next2 === "-") {
+              op = "<<-";
+              consumed = 3;
+            } else if (next1 === "<") {
+              op = "<<";
+              consumed = 2;
+            } else if (next1 === "(") {
+              op = "<(";
+              consumed = 2;
+            } else if (next1 === ">") {
+              op = "<>";
+              consumed = 2;
+            }
+          }
+
+          if (!appendToken({ value: `${prefix}${op}`, quoted: false })) return;
+          index += consumed - 1;
+          continue;
+        }
+
+        current += character;
+        tokenQuoteMask = (tokenQuoteMask |
+          TOKEN_UNQUOTED) as ShellTokenQuoteMask;
+        continue;
       }
 
-      if (!appendToken({ value: `${prefix}${op}`, quoted: false })) return;
-      index += consumed - 1;
-      continue;
+      default:
+        assertNeverLexerState(lexerState);
     }
-
-    current += character;
-    recordUnquoted();
   }
 
-  if (escaping) {
+  if (lexerState === LEX_UNQUOTED_ESCAPE) {
     current += "\\";
-    recordUnquoted();
+    tokenQuoteMask = (tokenQuoteMask | TOKEN_UNQUOTED) as ShellTokenQuoteMask;
   }
 
   if (!flushCurrent()) return;

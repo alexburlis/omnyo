@@ -379,4 +379,27 @@ describe("TerminalWebSocketTransport", () => {
     });
     harness.transport.dispose();
   });
+
+  it("ignores duplicate start() calls during backoff and deduplicates repeated reconnecting emissions", () => {
+    vi.useFakeTimers();
+
+    try {
+      const harness = createHarness({ reconnectDelaysMs: [100] });
+      harness.transport.start();
+      expect(harness.sockets).toHaveLength(1);
+
+      harness.sockets[0]!.close();
+      expect(harness.states).toEqual(["connecting", "reconnecting"]);
+
+      harness.transport.start();
+      expect(harness.sockets).toHaveLength(1);
+
+      vi.advanceTimersByTime(100);
+      expect(harness.sockets).toHaveLength(2);
+      expect(harness.states).toEqual(["connecting", "reconnecting"]);
+      harness.transport.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -262,20 +262,42 @@ export function markHostEnvironmentsDestroyed(
   notifier: DbNotifier,
   hostId: string,
 ): EnvironmentRow[] {
-  const updated = db
-    .update(environments)
-    .set({
-      path: null,
-      resource: null,
-      retireAt: null,
-      status: "destroyed",
-      teardownMessage: null,
-      teardownStatus: "removed",
-      updatedAt: Date.now(),
-    })
+  const existing = db
+    .select()
+    .from(environments)
     .where(eq(environments.hostId, hostId))
-    .returning()
     .all();
+
+  const updated = existing.flatMap((environment) => {
+    const evaluation = evaluateEnvironmentLifecycleEvent({
+      environment,
+      event: { type: "destroy.recorded" },
+    });
+
+    const nextStatus = "to" in evaluation ? evaluation.to : environment.status;
+
+    const row = db
+      .update(environments)
+      .set({
+        path: null,
+        resource: null,
+        retireAt: null,
+        status: nextStatus,
+        teardownMessage: null,
+        teardownStatus: "removed",
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          eq(environments.id, environment.id),
+          eq(environments.status, environment.status),
+        ),
+      )
+      .returning()
+      .get();
+
+    return row === undefined ? [] : [row];
+  });
 
   const hostAudience = audienceForHost(db, hostId);
 
@@ -300,6 +322,7 @@ export function markHostEnvironmentsLeftOnMachine(
       id: environments.id,
       path: environments.path,
       providerOwnsPath: environments.providerOwnsPath,
+      status: environments.status,
       teardownStatus: environments.teardownStatus,
     })
     .from(environments)
@@ -315,6 +338,13 @@ export function markHostEnvironmentsLeftOnMachine(
     .all();
 
   const updated = pending.flatMap((environment) => {
+    const evaluation = evaluateEnvironmentLifecycleEvent({
+      environment,
+      event: { type: "destroy.recorded" },
+    });
+
+    const nextStatus = "to" in evaluation ? evaluation.to : environment.status;
+
     const row = db
       .update(environments)
       .set({
@@ -322,7 +352,7 @@ export function markHostEnvironmentsLeftOnMachine(
         path: null,
         resource: null,
         retireAt: null,
-        status: "destroyed",
+        status: nextStatus,
         teardownMessage:
           environment.providerOwnsPath &&
           environment.path !== null &&
@@ -332,7 +362,12 @@ export function markHostEnvironmentsLeftOnMachine(
         teardownStatus: "removed",
         updatedAt: Date.now(),
       })
-      .where(eq(environments.id, environment.id))
+      .where(
+        and(
+          eq(environments.id, environment.id),
+          eq(environments.status, environment.status),
+        ),
+      )
       .returning()
       .get();
 
@@ -881,11 +916,19 @@ export function bindEnvironmentPath(
 
       if (existing === undefined || existing.id === current.id) return current;
 
+      const discardEvaluation = evaluateEnvironmentLifecycleEvent({
+        environment: current,
+        event: { type: "destroy.recorded" },
+      });
+
+      const discardedStatus =
+        "to" in discardEvaluation ? discardEvaluation.to : current.status;
+
       const discardedReservation = tx
         .update(environments)
         .set({
           ownerThreadId: null,
-          status: "destroyed",
+          status: discardedStatus,
           teardownStatus: "removed",
           claimPath: null,
           resource: null,

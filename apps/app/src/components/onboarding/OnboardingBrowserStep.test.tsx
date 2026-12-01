@@ -149,6 +149,42 @@ describe("OnboardingBrowserStep", () => {
     expect(onContinue).toHaveBeenCalledOnce();
     expect(api.configureCookieSync).not.toHaveBeenCalled();
   });
+
+  it("deduplicates double-clicks while connecting and ignores late completion after unmount", async () => {
+    let resolveSync!: (status: DesktopBrowserCookieSyncStatus) => void;
+
+    const configureCookieSync = vi.fn(
+      () =>
+        new Promise<DesktopBrowserCookieSyncStatus>((resolve) => {
+          resolveSync = resolve;
+        }),
+    );
+
+    const api = browser({ configureCookieSync });
+    const onContinue = vi.fn();
+
+    const { unmount } = render(
+      <OnboardingBrowserStep
+        chrome={chrome}
+        browser={api}
+        permissionNote={null}
+        onBack={() => undefined}
+        onContinue={onContinue}
+        onSkip={() => undefined}
+        onConnectedChange={() => undefined}
+      />,
+    );
+
+    const button = await screen.findByRole("button", { name: "Connect Dia" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(configureCookieSync).toHaveBeenCalledTimes(1);
+
+    unmount();
+    resolveSync({ ...off, source: dia });
+    await Promise.resolve();
+    expect(onContinue).not.toHaveBeenCalled();
+  });
 });
 
 describe("browserLoginApi", () => {

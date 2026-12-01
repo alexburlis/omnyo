@@ -556,4 +556,47 @@ describe("send outbox drain", () => {
       vi.useRealTimers();
     }
   });
+
+  it("ignores wake calls and skips scheduling retries after dispose", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const store = createMemoryStore();
+      const transport = createFakeServer();
+      await store.stage(message("thr-a", "retry-after-dispose"));
+      transport.failNextSubmit = new RetryableFailure("offline");
+
+      let releaseLock!: () => void;
+
+      const lockPromise = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+
+      let drainCalls = 0;
+
+      const drainer = createSendOutboxDrainer({
+        classify,
+        onDelivered: () => {},
+        store,
+        transport,
+        withDrainLock: async (work) => {
+          drainCalls += 1;
+          await lockPromise;
+
+          return await work();
+        },
+      });
+
+      drainer.wake();
+      expect(drainCalls).toBe(1);
+
+      drainer.dispose();
+      drainer.wake();
+      releaseLock();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(drainCalls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

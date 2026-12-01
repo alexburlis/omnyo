@@ -75,13 +75,26 @@ interface Job {
   subscribers: Set<Subscriber>;
 }
 
+type WorkerSlotState =
+  | { kind: "cold" }
+  | { kind: "warm-ready"; worker: Worker }
+  | {
+      kind: "warm-idle";
+      worker: Worker;
+      idleTimer: ReturnType<typeof setTimeout>;
+    }
+  | {
+      kind: "busy";
+      worker: Worker;
+      active: Job;
+      activeTimer: ReturnType<typeof setTimeout>;
+    }
+  | { kind: "retiring"; promise: Promise<number> }
+  | { kind: "closed" };
+
 interface WorkerSlot {
   lane: LaneName;
-  worker: Worker | null;
-  active: Job | null;
-  activeTimer: ReturnType<typeof setTimeout> | null;
-  idleTimer: ReturnType<typeof setTimeout> | null;
-  retiring: Promise<number> | null;
+  state: WorkerSlotState;
 }
 
 interface Lane {
@@ -226,11 +239,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   const lane = (name: LaneName, capacity: number): Lane => ({
     slots: Array.from({ length: capacity }, () => ({
       lane: name,
-      worker: null,
-      active: null,
-      activeTimer: null,
-      idleTimer: null,
-      retiring: null,
+      state: { kind: "cold" },
     })),
     queue: [],
   });
@@ -244,7 +253,25 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   let closed = false;
 
   function activeSlot(job: Job) {
-    return lanes[job.lane].slots.find((slot) => slot.active === job);
+    return lanes[job.lane].slots.find(
+      (slot) => slot.state.kind === "busy" && slot.state.active === job,
+    );
+  }
+
+  function slotHasWorker(slot: WorkerSlot, worker: Worker): boolean {
+    return (
+      (slot.state.kind === "warm-ready" ||
+        slot.state.kind === "warm-idle" ||
+        slot.state.kind === "busy") &&
+      slot.state.worker === worker
+    );
+  }
+
+  function slotActiveRequest(slot: WorkerSlot, threadId: string): boolean {
+    return (
+      slot.state.kind === "busy" &&
+      requestThreadId(slot.state.active.request) === threadId
+    );
   }
 
   function finish(job: Job, result: BuildResult | Error) {
@@ -271,29 +298,45 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   }
 
   function retire(owner: WorkerSlot) {
-    if (owner.activeTimer !== null) clearTimeout(owner.activeTimer);
-    owner.activeTimer = null;
+    let worker: Worker | null = null;
 
-    if (owner.idleTimer !== null) clearTimeout(owner.idleTimer);
-    owner.idleTimer = null;
-    const worker = owner.worker;
-    owner.worker = null;
+    switch (owner.state.kind) {
+      case "cold":
+        break;
+      case "warm-ready":
+        worker = owner.state.worker;
+        break;
+      case "warm-idle":
+        clearTimeout(owner.state.idleTimer);
+        worker = owner.state.worker;
+        break;
+      case "busy":
+        clearTimeout(owner.state.activeTimer);
+        worker = owner.state.worker;
+        break;
+      case "retiring":
+      case "closed":
+        return;
+    }
 
-    if (worker === null && owner.retiring !== null) return;
-    owner.retiring = worker?.terminate() ?? Promise.resolve(0);
-    void owner.retiring.finally(() => {
-      owner.retiring = null;
-      drain(lanes[owner.lane]);
+    const promise = worker?.terminate() ?? Promise.resolve(0);
+    owner.state = { kind: "retiring", promise };
+    void promise.finally(() => {
+      if (owner.state.kind === "retiring" && owner.state.promise === promise) {
+        owner.state = closed ? { kind: "closed" } : { kind: "cold" };
+      }
+
+      if (!closed) {
+        drain(lanes[owner.lane]);
+      }
     });
   }
 
   function fail(owner: WorkerSlot) {
-    const active = owner.active;
-    owner.active = null;
+    const active = owner.state.kind === "busy" ? owner.state.active : null;
+    retire(owner);
 
     if (active !== null) finish(active, unavailable());
-
-    retire(owner);
   }
 
   function drain(queue: Lane) {
@@ -301,62 +344,68 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   }
 
   function drainSlot(owner: WorkerSlot, queue: Lane) {
-    if (closed || owner.active !== null || owner.retiring !== null) return;
+    if (
+      closed ||
+      owner.state.kind === "busy" ||
+      owner.state.kind === "retiring" ||
+      owner.state.kind === "closed"
+    )
+      return;
 
-    if (owner.idleTimer !== null) clearTimeout(owner.idleTimer);
-    owner.idleTimer = null;
+    if (owner.state.kind === "warm-idle") {
+      clearTimeout(owner.state.idleTimer);
+      owner.state = { kind: "warm-ready", worker: owner.state.worker };
+    }
 
     const next = queue.queue.findIndex((job) => {
       const threadId = requestThreadId(job.request);
 
       return (
         threadId === null ||
-        queue.slots.every(
-          (slot) =>
-            slot.active === null ||
-            requestThreadId(slot.active.request) !== threadId,
-        )
+        queue.slots.every((slot) => !slotActiveRequest(slot, threadId))
       );
     });
 
     const job = next < 0 ? undefined : queue.queue.splice(next, 1)[0];
 
     if (job === undefined) {
-      owner.worker?.unref();
-
-      if (owner.worker !== null) {
-        owner.idleTimer = setTimeout(() => retire(owner), IDLE_MS);
-        owner.idleTimer.unref();
+      if (owner.state.kind === "warm-ready") {
+        const { worker } = owner.state;
+        worker.unref();
+        const idleTimer = setTimeout(() => retire(owner), IDLE_MS);
+        idleTimer.unref();
+        owner.state = { kind: "warm-idle", worker, idleTimer };
       }
 
       return;
     }
 
-    owner.active = job;
     job.startedAt = performance.now();
+    let worker: Worker;
 
-    if (owner.worker === null) {
-      let worker: Worker;
-
+    if (owner.state.kind === "warm-ready") {
+      worker = owner.state.worker;
+    } else {
       try {
         worker = startTimelineWorker(db.$client.name, "read");
       } catch {
-        fail(owner);
+        finish(job, unavailable());
+        retire(owner);
 
         return;
       }
 
-      owner.worker = worker;
+      owner.state = { kind: "warm-ready", worker };
       worker.on("error", () => {
-        if (owner.worker === worker) fail(owner);
+        if (slotHasWorker(owner, worker)) fail(owner);
       });
       worker.on("exit", () => {
-        if (owner.worker === worker) fail(owner);
+        if (slotHasWorker(owner, worker)) fail(owner);
       });
       worker.on("message", async (message) => {
-        if (owner.worker !== worker) return;
+        if (!slotHasWorker(owner, worker)) return;
         const parsed = timelineWorkerMessageSchema.safeParse(message);
-        const current = owner.active;
+        const current = owner.state.kind === "busy" ? owner.state.active : null;
 
         if (
           !parsed.success ||
@@ -392,10 +441,15 @@ function createPageBuilder(db: DbConnection): PageBuilder {
                     return [];
                   })();
 
-          if (owner.active !== current) return;
+          if (
+            owner.state.kind !== "busy" ||
+            owner.state.worker !== worker ||
+            owner.state.active !== current
+          )
+            return;
 
-          if (owner.activeTimer !== null) clearTimeout(owner.activeTimer);
-          owner.activeTimer = null;
+          clearTimeout(owner.state.activeTimer);
+          owner.state = { kind: "warm-ready", worker };
 
           if (
             parsed.data.type === "error" &&
@@ -414,7 +468,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
             });
           }
 
-          owner.active = null;
           finish(
             current,
             parsed.data.type === "error"
@@ -441,18 +494,28 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           );
           drain(queue);
         } catch {
-          if (owner.active === current) fail(owner);
+          if (
+            owner.state.kind === "busy" &&
+            owner.state.worker === worker &&
+            owner.state.active === current
+          )
+            fail(owner);
         }
       });
     }
 
-    const worker = owner.worker;
-
-    owner.activeTimer = setTimeout(() => {
-      if (owner.worker === worker && owner.active === job) fail(owner);
+    const activeTimer = setTimeout(() => {
+      if (
+        owner.state.kind === "busy" &&
+        owner.state.worker === worker &&
+        owner.state.active === job
+      )
+        fail(owner);
     }, ACTIVE_JOB_MS);
-    owner.activeTimer.unref();
+
+    activeTimer.unref();
     worker.ref();
+    owner.state = { kind: "busy", worker, active: job, activeTimer };
 
     try {
       worker.postMessage(job.request);
@@ -473,7 +536,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
 
     if (owner !== undefined) {
       if (job.request.kind === "search") return;
-      owner.active = null;
       retire(owner);
     } else {
       queue.queue = queue.queue.filter((queued) => queued !== job);
@@ -510,7 +572,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         const owner = activeSlot(job);
 
         if (owner !== undefined) {
-          owner.active = null;
           retire(owner);
         } else queue.queue = queue.queue.filter((queued) => queued !== job);
         finish(job, unavailable());
@@ -689,14 +750,15 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         queue.queue = [];
 
         for (const owner of queue.slots) {
-          owner.active = null;
           retire(owner);
         }
       }
 
       await Promise.all(
         Object.values(lanes).flatMap((queue) =>
-          queue.slots.map((owner) => owner.retiring),
+          queue.slots.map((owner) =>
+            owner.state.kind === "retiring" ? owner.state.promise : null,
+          ),
         ),
       );
     },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import type {
   OmnyoDesktopApi,
   OmnyoDesktopBrowserApi,
@@ -48,15 +48,143 @@ export function browserLoginApi(
   };
 }
 
-type BrowserStepData =
-  | { status: "loading" }
-  | { status: "error" }
+type OnboardingBrowserActivity =
+  | { kind: "idle"; error: string | null; failedConnect: boolean }
+  | { kind: "connecting"; failedConnect: boolean }
+  | { kind: "skipping"; failedConnect: boolean };
+
+type OnboardingBrowserStepState =
+  | { kind: "loading" }
+  | { kind: "error" }
   | {
-      status: "ready";
+      kind: "ready";
       candidates: SyncCandidate[];
       recommended: SyncCandidate | null;
       syncing: DesktopBrowserCookieSyncStatus["source"];
+      chosenKey: string | null;
+      activity: OnboardingBrowserActivity;
     };
+
+type OnboardingBrowserStepAction =
+  | {
+      type: "loaded";
+      candidates: SyncCandidate[];
+      recommended: SyncCandidate | null;
+      syncing: DesktopBrowserCookieSyncStatus["source"];
+    }
+  | { type: "load-failed" }
+  | { type: "select-source"; key: string }
+  | { type: "connect-started" }
+  | { type: "connect-failed"; message: string }
+  | { type: "connect-settled" }
+  | { type: "skip-started" }
+  | { type: "skip-failed"; message: string };
+
+const INITIAL_ONBOARDING_BROWSER_STATE: OnboardingBrowserStepState = {
+  kind: "loading",
+};
+
+function onboardingBrowserReducer(
+  state: OnboardingBrowserStepState,
+  action: OnboardingBrowserStepAction,
+): OnboardingBrowserStepState {
+  switch (action.type) {
+    case "loaded":
+      return {
+        kind: "ready",
+        candidates: action.candidates,
+        recommended: action.recommended,
+        syncing: action.syncing,
+        chosenKey: null,
+        activity: { kind: "idle", error: null, failedConnect: false },
+      };
+
+    case "load-failed":
+      return { kind: "error" };
+
+    case "select-source":
+      if (state.kind !== "ready") {
+        return state;
+      }
+
+      return {
+        ...state,
+        chosenKey: action.key,
+        activity:
+          state.activity.kind === "idle"
+            ? { ...state.activity, error: null }
+            : state.activity,
+      };
+
+    case "connect-started":
+      if (state.kind !== "ready" || state.activity.kind !== "idle") {
+        return state;
+      }
+
+      return {
+        ...state,
+        activity: {
+          kind: "connecting",
+          failedConnect: state.activity.failedConnect,
+        },
+      };
+
+    case "connect-failed":
+      if (state.kind !== "ready") {
+        return state;
+      }
+
+      return {
+        ...state,
+        activity: {
+          kind: "idle",
+          error: action.message,
+          failedConnect: true,
+        },
+      };
+
+    case "connect-settled":
+      if (state.kind !== "ready" || state.activity.kind !== "connecting") {
+        return state;
+      }
+
+      return {
+        ...state,
+        activity: {
+          kind: "idle",
+          error: null,
+          failedConnect: state.activity.failedConnect,
+        },
+      };
+
+    case "skip-started":
+      if (state.kind !== "ready" || state.activity.kind !== "idle") {
+        return state;
+      }
+
+      return {
+        ...state,
+        activity: {
+          kind: "skipping",
+          failedConnect: state.activity.failedConnect,
+        },
+      };
+
+    case "skip-failed":
+      if (state.kind !== "ready") {
+        return state;
+      }
+
+      return {
+        ...state,
+        activity: {
+          kind: "idle",
+          error: action.message,
+          failedConnect: state.activity.failedConnect,
+        },
+      };
+  }
+}
 
 export function OnboardingBrowserStep({
   chrome,
@@ -75,11 +203,10 @@ export function OnboardingBrowserStep({
   onSkip: () => void;
   onConnectedChange: (connected: boolean) => void;
 }) {
-  const [data, setData] = useState<BrowserStepData>({ status: "loading" });
-  const [chosenKey, setChosenKey] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [failedConnect, setFailedConnect] = useState(false);
+  const [state, dispatch] = useReducer(
+    onboardingBrowserReducer,
+    INITIAL_ONBOARDING_BROWSER_STATE,
+  );
 
   useEffect(() => {
     let active = true;
@@ -87,8 +214,8 @@ export function OnboardingBrowserStep({
       .then(([listing, status]) => {
         if (!active) return;
         const candidates = syncCandidates(listing.sources);
-        setData({
-          status: "ready",
+        dispatch({
+          type: "loaded",
           candidates,
           recommended: recommendedCandidate(
             candidates,
@@ -98,7 +225,7 @@ export function OnboardingBrowserStep({
         });
       })
       .catch(() => {
-        if (active) setData({ status: "error" });
+        if (active) dispatch({ type: "load-failed" });
       });
 
     return () => {
@@ -106,7 +233,27 @@ export function OnboardingBrowserStep({
     };
   }, [browser]);
 
-  const ready = data.status === "ready" ? data : null;
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const ready = state.kind === "ready" ? state : null;
+  const chosenKey = ready?.chosenKey ?? null;
+  const pending = ready !== null && ready.activity.kind !== "idle";
+
+  const failedConnect = ready !== null && ready.activity.failedConnect;
+
+  const error =
+    ready !== null && ready.activity.kind === "idle"
+      ? ready.activity.error
+      : null;
+
   const syncingKey = ready?.syncing ? sourceKey(ready.syncing) : null;
   const selectedKey = chosenKey ?? syncingKey ?? ready?.recommended?.key;
 
@@ -123,26 +270,33 @@ export function OnboardingBrowserStep({
   useEffect(() => onConnectedChange(connected), [connected, onConnectedChange]);
 
   const connect = () => {
-    if (selected === null) return;
-    setPending(true);
-    setError(null);
+    if (selected === null || state.kind !== "ready" || pending) return;
+    dispatch({ type: "connect-started" });
     browser
       .configureCookieSync(selected.source)
       .then((status) => {
+        if (!isMountedRef.current) return;
+
         if (status.lastRun?.ok === false) {
-          setFailedConnect(true);
-          setError(DESKTOP_BROWSER_IMPORT_FAILURE_COPY[status.lastRun.reason]);
+          dispatch({
+            type: "connect-failed",
+            message: DESKTOP_BROWSER_IMPORT_FAILURE_COPY[status.lastRun.reason],
+          });
 
           return;
         }
 
+        dispatch({ type: "connect-settled" });
         onContinue();
       })
       .catch(() => {
-        setFailedConnect(true);
-        setError(`Could not connect ${selected.browserName}.`);
-      })
-      .finally(() => setPending(false));
+        if (!isMountedRef.current) return;
+
+        dispatch({
+          type: "connect-failed",
+          message: `Could not connect ${selected.browserName}.`,
+        });
+      });
   };
 
   const skip = () => {
@@ -152,12 +306,21 @@ export function OnboardingBrowserStep({
       return;
     }
 
-    setPending(true);
+    if (state.kind !== "ready" || pending) return;
+    dispatch({ type: "skip-started" });
     browser
       .configureCookieSync(null)
-      .then(onSkip)
-      .catch(() => setError("Could not turn off login sync."))
-      .finally(() => setPending(false));
+      .then(() => {
+        if (isMountedRef.current) onSkip();
+      })
+      .catch(() => {
+        if (isMountedRef.current) {
+          dispatch({
+            type: "skip-failed",
+            message: "Could not turn off login sync.",
+          });
+        }
+      });
   };
 
   const primaryLabel =
@@ -176,14 +339,14 @@ export function OnboardingBrowserStep({
       footerNote={selected !== null && !connected ? permissionNote : null}
       primaryLabel={primaryLabel}
       primaryBusy={pending}
-      primaryDisabled={data.status === "loading" || pending}
+      primaryDisabled={state.kind === "loading" || pending}
       {...(selected === null || connected
         ? {}
         : { secondaryLabel: "Not now", onSecondary: skip })}
       onPrimary={selected === null || connected ? onContinue : connect}
       onBack={onBack}
     >
-      {data.status === "loading" ? null : (
+      {state.kind === "loading" ? null : (
         <BrowserStep
           selected={selected}
           choices={ready?.candidates ?? []}
@@ -192,14 +355,13 @@ export function OnboardingBrowserStep({
           }
           connected={connected}
           error={
-            data.status === "error"
+            state.kind === "error"
               ? "Could not check the browsers on this computer."
               : error
           }
           disabled={pending}
           onSelect={(key) => {
-            setChosenKey(key);
-            setError(null);
+            dispatch({ type: "select-source", key });
           }}
         />
       )}

@@ -165,4 +165,44 @@ describe("TerminalOutputFlowControl", () => {
       },
     ]);
   });
+
+  it("reuses the armed stall timer across output bursts when earliest deadline is unchanged", () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+    const { flow } = createFlowControl();
+    const client = {};
+    attachClient(flow, client, true);
+
+    for (let seq = 0; seq < 50; seq += 1) {
+      flow.recordOutput("term-1", "session-1", seq);
+    }
+
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it("does not mark hidden or non-acking clients stalled when a governing client stalls", () => {
+    vi.useFakeTimers();
+    const { flow, sent } = createFlowControl();
+    const governing = {};
+    const hidden = {};
+    const nonAcking = {};
+
+    attachClient(flow, governing, true);
+    attachClient(flow, hidden, false);
+    flow.subscribe("term-1", nonAcking, "session-1");
+
+    flow.recordOutput("term-1", "session-1", 0);
+    vi.advanceTimersByTime(1_000);
+
+    flow.setVisible("term-1", hidden, true);
+    flow.recordOutput("term-1", "session-1", 1);
+
+    expect(sent.at(-1)?.message).toEqual({
+      type: "terminal.ack",
+      terminalId: "term-1",
+      nextSeq: 1,
+    });
+  });
 });

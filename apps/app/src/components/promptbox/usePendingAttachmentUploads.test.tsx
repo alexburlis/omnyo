@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, renderHook } from "@testing-library/react";
+import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { OmnyoHttpError } from "@/lib/sdk";
 import { usePendingAttachmentUploads } from "./usePendingAttachmentUploads";
@@ -80,4 +81,56 @@ it("reports a file the server received empty", async () => {
   expect(result.current.pendingUploads).toMatchObject([
     { status: "failed", error: emptyMessage },
   ]);
+});
+
+it("ignores late upload completions after cancellation without extra emissions", async () => {
+  const key = `project\0${crypto.randomUUID()}`;
+  let renderCount = 0;
+
+  const { result } = renderHook(() => {
+    renderCount += 1;
+
+    return usePendingAttachmentUploads(key);
+  });
+
+  const file = new File(["png"], "late.png", { type: "image/png" });
+  let resolveUpload!: (attachment: PromptDraftAttachment) => void;
+  const onUploaded = vi.fn();
+
+  let uploadPromise!: Promise<unknown>;
+
+  act(() => {
+    uploadPromise = result.current.startUploads([file], {
+      upload: () =>
+        new Promise<PromptDraftAttachment>((resolve) => {
+          resolveUpload = resolve;
+        }),
+      onUploaded,
+      rejectionReason: () => "failed",
+    });
+  });
+
+  expect(result.current.pendingUploads).toHaveLength(1);
+
+  act(() => {
+    result.current.pendingUploads[0]?.cancel?.();
+  });
+
+  expect(result.current.pendingUploads).toHaveLength(0);
+  const rendersAfterCancel = renderCount;
+
+  await act(async () => {
+    resolveUpload({
+      type: "localImage",
+      path: "/tmp/late.png",
+      name: "late.png",
+      hostId: "host-1",
+    });
+    await uploadPromise;
+  });
+
+  expect(onUploaded).not.toHaveBeenCalled();
+  expect(mocks.toastError).not.toHaveBeenCalled();
+  expect(result.current.pendingUploads).toHaveLength(0);
+  expect(renderCount).toBe(rendersAfterCancel);
 });

@@ -270,4 +270,39 @@ describe("DiffFileCard context expansion", () => {
     expect(onRequestFileContents).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Expand context" })).toBeNull();
   });
+
+  it("ignores rapid repeated expand clicks while loading without duplicate fetches", async () => {
+    stubPointer("coarse");
+    let resolveFetch!: (value: DiffFileContentsResult) => void;
+
+    const onRequestFileContents = vi.fn<RequestDiffFileContents>(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    renderModifiedCard(onRequestFileContents);
+
+    const expandButton = await screen.findByRole("button", {
+      name: "Expand context",
+    });
+
+    fireEvent.click(expandButton);
+    fireEvent.click(expandButton);
+    fireEvent.click(expandButton);
+
+    await waitFor(() => {
+      expect(onRequestFileContents).toHaveBeenCalledTimes(2);
+    });
+
+    resolveFetch(textResult(NEW_FILE_CONTENTS, "src/file.ts"));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "Expand context" }),
+      ).toBeNull();
+    });
+    expect(onRequestFileContents).toHaveBeenCalledTimes(2);
+  });
 });

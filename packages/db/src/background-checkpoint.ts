@@ -62,16 +62,30 @@ export function startBackgroundCheckpoint(
     throw new Error("Invalid SQLite auto-checkpoint threshold");
   }
 
-  let stopped = false;
-  let failed = false;
+  type CheckpointControllerState =
+    | { kind: "starting" }
+    | { kind: "running" }
+    | { kind: "failed" }
+    | { kind: "stopped" };
+
+  let state: CheckpointControllerState = { kind: "starting" };
 
   const restoreAutoCheckpoint = () => {
     if (sqlite.open) sqlite.pragma(`wal_autocheckpoint = ${autoCheckpoint}`);
   };
 
+  const lifecycle = new Int32Array(new SharedArrayBuffer(4));
+  let worker: Worker;
+
+  const requestWorkerClose = () => {
+    if (Atomics.compareExchange(lifecycle, 0, PENDING, CLOSED) === RUNNING) {
+      worker.postMessage("close");
+    }
+  };
+
   const fail = (error: Error) => {
-    if (stopped || failed) return;
-    failed = true;
+    if (state.kind !== "starting" && state.kind !== "running") return;
+    state = { kind: "failed" };
     let failure = error;
 
     try {
@@ -85,9 +99,6 @@ export function startBackgroundCheckpoint(
 
     onError(failure);
   };
-
-  const lifecycle = new Int32Array(new SharedArrayBuffer(4));
-  let worker: Worker;
 
   try {
     worker = new Worker(workerSource, {
@@ -106,12 +117,16 @@ export function startBackgroundCheckpoint(
   }
 
   worker.once("message", (message: unknown) => {
-    if (message === "ready" && !stopped && !failed && sqlite.open) {
-      try {
-        sqlite.pragma("wal_autocheckpoint = 0");
-      } catch (error) {
-        fail(error instanceof Error ? error : new Error(String(error)));
-      }
+    if (message !== "ready" || state.kind !== "starting" || !sqlite.open) {
+      return;
+    }
+
+    try {
+      sqlite.pragma("wal_autocheckpoint = 0");
+      state = { kind: "running" };
+    } catch (error) {
+      requestWorkerClose();
+      fail(error instanceof Error ? error : new Error(String(error)));
     }
   });
   worker.once("error", fail);
@@ -123,11 +138,13 @@ export function startBackgroundCheckpoint(
   worker.unref();
 
   return () => {
-    stopped = true;
+    if (state.kind === "stopped") return;
+    state = { kind: "stopped" };
 
     try {
-      if (Atomics.compareExchange(lifecycle, 0, PENDING, CLOSED) === RUNNING) {
-        worker.postMessage("close");
+      requestWorkerClose();
+
+      if (Atomics.load(lifecycle, 0) === RUNNING) {
         Atomics.wait(lifecycle, 0, RUNNING, CLOSE_TIMEOUT_MS);
 
         if (Atomics.load(lifecycle, 0) !== CLOSED) {

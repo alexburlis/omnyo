@@ -1,58 +1,33 @@
 import type { EventMeta } from "./event-decode.js";
 import type { EventProjectionAssistantTextMessage } from "./event-projection-types.js";
 import {
-  finalizeProjectionKey,
-  syncBufferedTextMessage,
+  syncAssistantStreamMessage,
+  type OpenAssistantStreamState,
 } from "./assistant-stream-projection.js";
 import type { ProjectionState } from "./event-projection-state.js";
 import {
-  getReasoningTextBuffer,
+  appendOpenReasoningDelta,
   isReasoningProjectionKeyFinalized,
+  setOpenReasoningFinalText,
 } from "./reasoning-lifecycle-projection.js";
 import {
   appendVisibleTextBuffer,
   createVisibleTextBuffer,
   setVisibleTextBuffer,
-  type VisibleTextBuffer,
 } from "./visible-text-buffer.js";
 import {
   createBufferedTextInstanceKey,
   type BufferedTextInstanceIdentity,
 } from "./buffered-text-identity.js";
 
-type BufferedTextEventProjectionMessage = EventProjectionAssistantTextMessage;
-
-interface BufferedTextProjectionRefs<
-  TMessage extends BufferedTextEventProjectionMessage,
-> {
-  finalizedKeys: Set<string>;
-  openMessages: Map<string, TMessage>;
-  textBuffers: Map<string, VisibleTextBuffer>;
-  visibleKeys: Set<string>;
-}
-
-interface ProjectBufferedTextEventArgs<
-  TMessage extends BufferedTextEventProjectionMessage,
-> {
-  createMessage: (messageKey: string) => TMessage;
+interface ProjectAssistantTextEventArgs {
+  createMessage: (messageKey: string) => EventProjectionAssistantTextMessage;
   identity: BufferedTextInstanceIdentity | null;
   meta: EventMeta;
   mode: "delta" | "final";
-  refs: BufferedTextProjectionRefs<TMessage>;
   state: ProjectionState;
   text: string | null;
 }
-
-type ResolveBufferedTextMessageKeyArgs<
-  TMessage extends BufferedTextEventProjectionMessage,
-> = Omit<ProjectBufferedTextEventArgs<TMessage>, "createMessage" | "text">;
-
-type UpsertBufferedTextMessageArgs<
-  TMessage extends BufferedTextEventProjectionMessage,
-> = Pick<
-  ProjectBufferedTextEventArgs<TMessage>,
-  "createMessage" | "meta" | "refs"
-> & { messageKey: string };
 
 interface ProjectReasoningTextEventArgs {
   identity: BufferedTextInstanceIdentity | null;
@@ -61,9 +36,9 @@ interface ProjectReasoningTextEventArgs {
   text: string | null;
 }
 
-function resolveBufferedTextMessageKey<
-  TMessage extends BufferedTextEventProjectionMessage,
->(args: ResolveBufferedTextMessageKeyArgs<TMessage>): string | null {
+function resolveAssistantStreamKey(
+  args: Pick<ProjectAssistantTextEventArgs, "identity" | "mode" | "state">,
+): string | null {
   if (!args.identity) {
     return null;
   }
@@ -76,7 +51,7 @@ function resolveBufferedTextMessageKey<
     return null;
   }
 
-  if (args.refs.finalizedKeys.has(messageKey)) {
+  if (args.state.finalizedAssistantMessageKeys.has(messageKey)) {
     return null;
   }
 
@@ -87,76 +62,73 @@ function resolveBufferedTextMessageKey<
   return messageKey;
 }
 
-function upsertBufferedTextMessage<
-  TMessage extends BufferedTextEventProjectionMessage,
->(args: UpsertBufferedTextMessageArgs<TMessage>): TMessage {
-  let existing = args.refs.openMessages.get(args.messageKey);
+function upsertOpenAssistantStream(args: {
+  createMessage: (messageKey: string) => EventProjectionAssistantTextMessage;
+  messageKey: string;
+  meta: EventMeta;
+  state: ProjectionState;
+}): OpenAssistantStreamState {
+  const existing = args.state.openAssistantStreamsByKey.get(args.messageKey);
 
   if (!existing) {
-    existing = args.createMessage(args.messageKey);
-    args.refs.openMessages.set(args.messageKey, existing);
+    const created: OpenAssistantStreamState = {
+      kind: "open-hidden",
+      message: args.createMessage(args.messageKey),
+      buffer: createVisibleTextBuffer(),
+    };
 
-    return existing;
+    args.state.openAssistantStreamsByKey.set(args.messageKey, created);
+
+    return created;
   }
 
-  existing.sourceSeqEnd = args.meta.seq;
-  existing.createdAt = args.meta.createdAt;
+  existing.message.sourceSeqEnd = args.meta.seq;
+  existing.message.createdAt = args.meta.createdAt;
 
   return existing;
 }
 
-export function projectBufferedTextEvent<
-  TMessage extends BufferedTextEventProjectionMessage,
->(args: ProjectBufferedTextEventArgs<TMessage>): boolean {
+export function projectAssistantTextEvent(
+  args: ProjectAssistantTextEventArgs,
+): boolean {
   if (!args.text) {
     return false;
   }
 
-  const messageKey = resolveBufferedTextMessageKey(args);
+  const messageKey = resolveAssistantStreamKey(args);
 
   if (!messageKey) {
     return true;
   }
 
-  const message = upsertBufferedTextMessage({
+  const stream = upsertOpenAssistantStream({
     createMessage: args.createMessage,
-    meta: args.meta,
-    refs: args.refs,
     messageKey,
+    meta: args.meta,
+    state: args.state,
   });
 
-  const buffer =
-    args.refs.textBuffers.get(messageKey) ?? createVisibleTextBuffer();
-
-  args.refs.textBuffers.set(messageKey, buffer);
-
   if (args.mode === "delta") {
-    appendVisibleTextBuffer(buffer, args.text);
-    syncBufferedTextMessage({
-      buffer,
+    appendVisibleTextBuffer(stream.buffer, args.text);
+    syncAssistantStreamMessage({
       messageKey,
-      message,
       state: args.state,
       status: "streaming",
-      visibleKeys: args.refs.visibleKeys,
+      stream,
     });
 
     return true;
   }
 
-  setVisibleTextBuffer(buffer, args.text, true);
-  syncBufferedTextMessage({
-    buffer,
+  setVisibleTextBuffer(stream.buffer, args.text, true);
+  syncAssistantStreamMessage({
     messageKey,
-    message,
     state: args.state,
     status: "completed",
-    visibleKeys: args.refs.visibleKeys,
+    stream,
   });
-  args.refs.openMessages.delete(messageKey);
-  args.refs.textBuffers.delete(messageKey);
-  args.refs.visibleKeys.delete(messageKey);
-  finalizeProjectionKey(args.refs.finalizedKeys, messageKey);
+  args.state.openAssistantStreamsByKey.delete(messageKey);
+  args.state.finalizedAssistantMessageKeys.add(messageKey);
 
   return true;
 }
@@ -184,22 +156,18 @@ export function projectReasoningTextEvent(
 
   args.state.openTurnIds.add(args.identity.turnId);
 
-  const buffer = getReasoningTextBuffer(args.state, messageKey);
-
   if (args.mode !== "final") {
-    const deltas = args.state.reasoningDeltaTextByKey.get(messageKey) ?? {
-      content: "",
-      summary: "",
-    };
-
-    deltas[args.mode === "summary-delta" ? "summary" : "content"] += args.text;
-    args.state.reasoningDeltaTextByKey.set(messageKey, deltas);
-    appendVisibleTextBuffer(buffer, args.text);
+    appendOpenReasoningDelta(
+      args.state,
+      messageKey,
+      args.mode === "summary-delta" ? "summary" : "content",
+      args.text,
+    );
 
     return true;
   }
 
-  setVisibleTextBuffer(buffer, args.text, true);
+  setOpenReasoningFinalText(args.state, messageKey, args.text);
 
   return true;
 }

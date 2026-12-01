@@ -317,3 +317,43 @@ it("leaves readonly and memory connections outside checkpoint ownership", async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("terminates the checkpoint worker if disabling wal_autocheckpoint fails on ready", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+
+  const connection = createConnection(path, {
+    backgroundCheckpoint: { onError: (error) => errors.push(error) },
+  });
+
+  const sqlite = connection.$client;
+  const originalPragma = sqlite.pragma.bind(sqlite);
+
+  vi.spyOn(sqlite, "pragma").mockImplementation(((
+    source: string,
+    options?: unknown,
+  ) => {
+    if (source === "wal_autocheckpoint = 0") {
+      throw new Error("simulated pragma failure");
+    }
+
+    return originalPragma(
+      source,
+      options as Parameters<typeof originalPragma>[1],
+    );
+  }) as typeof sqlite.pragma);
+
+  try {
+    await until(() => errors.length > 0);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain("simulated pragma failure");
+    const worker = workerControl.workers.at(-1);
+    expect(worker).toBeDefined();
+    await until(() => worker!.threadId === -1);
+  } finally {
+    vi.restoreAllMocks();
+
+    if (sqlite.open) sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

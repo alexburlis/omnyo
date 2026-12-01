@@ -759,4 +759,25 @@ describe("WebSocketManager connection status", () => {
       disconnectedAt: openedAt,
     });
   });
+
+  it("resolves pending initialRealtimeSeq waiters on disconnect and ignores late closes from replaced sockets", async () => {
+    const manager = new WebSocketManager(createFakeBrowserEvents());
+    manager.connect();
+    const firstSocket = getSocketAt(0);
+
+    const waiter = manager.waitForInitialRealtimeSeq(5_000);
+    manager.reconnectNow();
+    await expect(waiter).resolves.toBeNull();
+
+    const secondSocket = getSocketAt(1);
+    secondSocket.open();
+    expect(manager.getConnectionState()).toBe("connected");
+
+    firstSocket.close();
+    expect(manager.getConnectionState()).toBe("connected");
+
+    const postOpenWaiter = manager.waitForInitialRealtimeSeq(5_000);
+    manager.disconnect();
+    await expect(postOpenWaiter).resolves.toBeNull();
+  });
 });

@@ -370,4 +370,27 @@ describe("timeline interruption projection", () => {
       }),
     ]);
   });
+
+  it("keeps an interrupted compaction settled even when a late completion arrives", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+
+    const timeline = renderIdleTimeline([
+      event.turnStarted({ createdAt: 0 }),
+      event.contextCompactionStarted({ createdAt: 1_000 }),
+      event.systemThreadInterrupted({ createdAt: 2_000 }),
+      event.contextCompactionCompleted({ createdAt: 3_000 }),
+    ]);
+
+    const compactionMessages = timeline.messages.filter(
+      (message) =>
+        message.kind === "operation" && message.opType === "compaction",
+    );
+
+    expect(compactionMessages).toHaveLength(1);
+    expect(compactionMessages[0]).toMatchObject({
+      status: "interrupted",
+      title: "Context compaction interrupted",
+      completedAt: 2_000,
+    });
+  });
 });

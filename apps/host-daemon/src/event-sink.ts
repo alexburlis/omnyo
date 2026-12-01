@@ -182,6 +182,19 @@ function parseEventServerTiming(header: string | undefined) {
     : { event_lock: eventLock, event_tx: eventTx, event_after: eventAfter };
 }
 
+type SinkDeliveryState =
+  | { kind: "idle" }
+  | {
+      kind: "scheduled";
+      timer: ReturnType<typeof setTimeout>;
+      delayMs: number;
+    }
+  | { kind: "flushing"; promise: Promise<void>; abort: AbortController }
+  | { kind: "pausing"; promise: Promise<void> }
+  | { kind: "paused" }
+  | { kind: "resuming"; promise: Promise<void> }
+  | { kind: "disposed" };
+
 export function createEventSink(options: CreateEventSinkOptions): EventSink {
   const now = options.now ?? (() => Date.now());
 
@@ -199,15 +212,26 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     0,
   );
 
-  let paused = false;
-  let deliveryAbort: AbortController | null = null;
-  let flushTimer: ReturnType<typeof setTimeout> | null = null;
-  let flushPromise: Promise<void> | null = null;
-  let disposed = false;
-  let backedUpSinceMs: number | null = queue.length === 0 ? null : now();
+  let deliverableCount = queue.reduce(
+    (count, entry) => count + (entry.blockedReason === null ? 1 : 0),
+    0,
+  );
+
+  let state: SinkDeliveryState = { kind: "idle" };
+  let backedUpSinceMs: number | null = deliverableCount === 0 ? null : now();
   let backpressureLogged = false;
   let retryDelayMs = INITIAL_RETRY_DELAY_MS;
   let nextSlowUploadWarningAt = -Infinity;
+
+  function clearQueuePressureAndBackoffIfCaughtUp(): void {
+    if (deliverableCount > 0) {
+      return;
+    }
+
+    backedUpSinceMs = null;
+    backpressureLogged = false;
+    retryDelayMs = INITIAL_RETRY_DELAY_MS;
+  }
 
   function maybeLogQueuePressure(): void {
     if (backpressureLogged || backedUpSinceMs === null) {
@@ -240,25 +264,20 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
   }
 
   function clearScheduledFlush(): void {
-    if (flushTimer === null) {
+    if (state.kind !== "scheduled") {
       return;
     }
 
-    clearTimeout(flushTimer);
-    flushTimer = null;
+    clearTimeout(state.timer);
+    state = { kind: "idle" };
   }
 
   function scheduleFlush(delayMs: number): void {
-    if (
-      disposed ||
-      paused ||
-      flushPromise !== null ||
-      !queue.some((entry) => entry.blockedReason === null)
-    ) {
+    if (deliverableCount === 0) {
       return;
     }
 
-    if (flushTimer !== null) {
+    if (state.kind === "scheduled") {
       if (delayMs > 0 || retryDelayMs > INITIAL_RETRY_DELAY_MS) {
         return;
       }
@@ -266,8 +285,16 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       clearScheduledFlush();
     }
 
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
+    if (state.kind !== "idle") {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (state.kind !== "scheduled" || state.timer !== timer) {
+        return;
+      }
+
+      state = { kind: "idle" };
       void flush().catch((error) => {
         options.logger.error(
           runtimeErrorLogFields(normalizeCaughtError(error)),
@@ -275,6 +302,8 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
         );
       });
     }, delayMs);
+
+    state = { kind: "scheduled", timer, delayMs };
   }
 
   async function retainRejected(
@@ -296,6 +325,10 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
 
     for (const entry of entries) {
       if (retainedKeys.has(JSON.stringify([entry.instanceId, entry.index]))) {
+        if (entry.blockedReason === null) {
+          deliverableCount = Math.max(0, deliverableCount - 1);
+        }
+
         entry.blockedReason = reason;
       } else {
         dropped.push(entry);
@@ -303,6 +336,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     }
 
     await acknowledge(dropped);
+    clearQueuePressureAndBackoffIfCaughtUp();
 
     return entries.length - dropped.length;
   }
@@ -317,13 +351,21 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     for (let index = queue.length - 1; index >= 0; index -= 1) {
       const entry = queue[index];
 
-      if (entry !== undefined && acknowledged.has(entry))
+      if (entry !== undefined && acknowledged.has(entry)) {
+        if (entry.blockedReason === null) {
+          deliverableCount = Math.max(0, deliverableCount - 1);
+        }
+
         queue.splice(index, 1);
+      }
     }
+
+    clearQueuePressureAndBackoffIfCaughtUp();
   }
 
   async function deliverBatch(
     batch: readonly PendingDeliveryEvent[],
+    abortSignal: AbortSignal,
   ): Promise<number> {
     const [first] = batch;
 
@@ -346,7 +388,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
             ? {}
             : { sourceInstanceId: first.instanceId }),
         },
-        deliveryAbort?.signal,
+        abortSignal,
       );
     } catch (error) {
       const normalized = normalizeCaughtError(error);
@@ -381,11 +423,17 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       }
 
       const midpoint = Math.floor(batch.length / 2);
-      const processed = await deliverBatch(batch.slice(0, midpoint));
 
-      if (processed < midpoint || paused) return processed;
+      const processed = await deliverBatch(
+        batch.slice(0, midpoint),
+        abortSignal,
+      );
 
-      return midpoint + (await deliverBatch(batch.slice(midpoint)));
+      if (processed < midpoint || abortSignal.aborted) return processed;
+
+      return (
+        midpoint + (await deliverBatch(batch.slice(midpoint), abortSignal))
+      );
     }
 
     const postedAt = performance.now();
@@ -442,72 +490,107 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     return batch.length;
   }
 
-  async function drainQueue(): Promise<void> {
-    while (!disposed && !paused && options.isSessionOpen()) {
-      const first = queue.find((entry) => entry.blockedReason === null);
+  async function drainQueue(abort: AbortController): Promise<void> {
+    while (
+      state.kind === "flushing" &&
+      state.abort === abort &&
+      !abort.signal.aborted &&
+      options.isSessionOpen()
+    ) {
+      const firstIndex = queue.findIndex(
+        (entry) => entry.blockedReason === null,
+      );
 
-      if (first === undefined) return;
+      if (firstIndex === -1) return;
+
+      const first = queue[firstIndex]!;
       const batch: PendingDeliveryEvent[] = [];
 
-      for (const entry of queue.slice(queue.indexOf(first))) {
+      for (let index = firstIndex; index < queue.length; index += 1) {
+        const entry = queue[index]!;
+
         if (
           entry.blockedReason !== null ||
           entry.instanceId !== first.instanceId ||
           entry.index !== first.index + batch.length ||
           batch.length === MAX_EVENTS_PER_POST
-        )
+        ) {
           break;
+        }
+
         batch.push(entry);
       }
 
-      const processed = await deliverBatch(batch);
-
-      if (queue.length === 0) {
-        backedUpSinceMs = null;
-        backpressureLogged = false;
-        retryDelayMs = INITIAL_RETRY_DELAY_MS;
-      }
+      const processed = await deliverBatch(batch, abort.signal);
+      clearQueuePressureAndBackoffIfCaughtUp();
 
       if (processed < batch.length) return;
+    }
+  }
+
+  async function runFlushCycle(abort: AbortController): Promise<void> {
+    try {
+      await drainQueue(abort);
+    } finally {
+      if (state.kind !== "disposed") {
+        if (state.kind === "pausing") {
+          state = { kind: "paused" };
+        } else {
+          const resumeNow = state.kind === "resuming";
+          state = { kind: "idle" };
+
+          if (deliverableCount > 0 && options.isSessionOpen()) {
+            if (resumeNow) {
+              scheduleFlush(0);
+            } else {
+              const delayMs = Math.floor(
+                retryDelayMs * (0.5 + Math.random() * 0.5),
+              );
+
+              retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
+              scheduleFlush(delayMs);
+            }
+          }
+        }
+      }
     }
   }
 
   async function flush(): Promise<void> {
     clearScheduledFlush();
 
-    if (paused || disposed) return;
+    switch (state.kind) {
+      case "disposed":
+      case "paused":
+      case "pausing":
+      case "resuming":
+      case "scheduled":
+        return;
+      case "flushing":
+        await state.promise;
 
-    if (flushPromise !== null) {
-      await flushPromise;
-
-      return;
+        return;
+      case "idle":
+        break;
     }
 
-    deliveryAbort = new AbortController();
-    flushPromise = drainQueue();
+    const abort = new AbortController();
 
-    try {
-      await flushPromise;
-    } finally {
-      flushPromise = null;
-      deliveryAbort = null;
+    const flushingState: Extract<SinkDeliveryState, { kind: "flushing" }> = {
+      kind: "flushing",
+      promise: Promise.resolve(),
+      abort,
+    };
 
-      if (
-        !disposed &&
-        !paused &&
-        queue.some((entry) => entry.blockedReason === null) &&
-        options.isSessionOpen()
-      ) {
-        const delayMs = Math.floor(retryDelayMs * (0.5 + Math.random() * 0.5));
-        retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
-        scheduleFlush(delayMs);
-      }
-    }
+    state = flushingState;
+    const promise = runFlushCycle(abort);
+    flushingState.promise = promise;
+    await promise;
   }
 
   return {
     emit(input): void {
-      if (disposed) {
+      if (state.kind === "disposed") {
         throw new EventSinkDisposedError();
       }
 
@@ -526,6 +609,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
 
       enqueuedAt.set(pending, now());
       queue.push(pending);
+      deliverableCount += 1;
       maybeLogQueuePressure();
       scheduleFlush(
         shouldFlushThreadEventImmediately(input.event)
@@ -535,7 +619,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     },
     flush,
     markThrough(): number {
-      if (!disposed && queue.length > 0) {
+      if (state.kind !== "disposed" && deliverableCount > 0) {
         void flush().catch((error) => {
           options.logger.error(
             runtimeErrorLogFields(normalizeCaughtError(error)),
@@ -553,27 +637,82 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       }));
     },
     async pauseForUpdate(signal): Promise<void> {
-      paused = true;
-      clearScheduledFlush();
-      deliveryAbort?.abort();
-      await waitForUpdateCheckpoint(flushPromise ?? Promise.resolve(), signal);
+      switch (state.kind) {
+        case "disposed":
+        case "paused":
+          return;
+        case "scheduled":
+          clearScheduledFlush();
+          state = { kind: "paused" };
+
+          return;
+        case "idle":
+          state = { kind: "paused" };
+
+          return;
+        case "pausing":
+          await waitForUpdateCheckpoint(state.promise, signal);
+
+          return;
+        case "flushing": {
+          state.abort.abort();
+          const inFlight = state.promise;
+          state = { kind: "pausing", promise: inFlight };
+          await waitForUpdateCheckpoint(inFlight, signal);
+
+          return;
+        }
+
+        case "resuming": {
+          const inFlight = state.promise;
+          state = { kind: "pausing", promise: inFlight };
+          await waitForUpdateCheckpoint(inFlight, signal);
+
+          return;
+        }
+      }
     },
     resume(): void {
-      paused = false;
-      scheduleFlush(0);
+      switch (state.kind) {
+        case "disposed":
+        case "idle":
+        case "scheduled":
+        case "flushing":
+        case "resuming":
+          return;
+        case "pausing":
+          state = { kind: "resuming", promise: state.promise };
+
+          return;
+        case "paused":
+          state = { kind: "idle" };
+          scheduleFlush(0);
+
+          return;
+      }
     },
     listUndeliveredThreadIds(): string[] {
       return [...new Set(queue.map((entry) => entry.envelope.threadId))];
     },
     async dispose(): Promise<void> {
-      disposed = true;
-      clearScheduledFlush();
+      if (state.kind === "disposed") {
+        return;
+      }
 
-      if (flushPromise !== null) {
-        await flushPromise.catch(() => undefined);
+      const previous = state;
+      state = { kind: "disposed" };
+
+      if (previous.kind === "scheduled") {
+        clearTimeout(previous.timer);
+      } else if (previous.kind === "flushing") {
+        previous.abort.abort();
+        await previous.promise.catch(() => undefined);
+      } else if (previous.kind === "pausing" || previous.kind === "resuming") {
+        await previous.promise.catch(() => undefined);
       }
 
       queue.length = 0;
+      deliverableCount = 0;
     },
   };
 }

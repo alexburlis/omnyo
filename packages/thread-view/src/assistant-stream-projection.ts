@@ -12,122 +12,109 @@ import {
   type VisibleTextBuffer,
 } from "./visible-text-buffer.js";
 
+export type OpenAssistantStreamState =
+  | {
+      kind: "open-hidden";
+      message: EventProjectionAssistantTextMessage;
+      buffer: VisibleTextBuffer;
+    }
+  | {
+      kind: "open-visible";
+      message: EventProjectionAssistantTextMessage;
+      buffer: VisibleTextBuffer;
+    };
+
 export interface AssistantStreamProjectionState extends ToolActivityProjectionState {
   messages: EventProjectionMessage[];
-  openAssistantMessagesByKey: Map<string, EventProjectionAssistantTextMessage>;
-  assistantTextBuffersByKey: Map<string, VisibleTextBuffer>;
-  visibleAssistantMessageKeys: Set<string>;
+  openAssistantStreamsByKey: Map<string, OpenAssistantStreamState>;
   finalizedAssistantMessageKeys: Set<string>;
 }
 
-interface SyncBufferedTextMessageArgs {
-  buffer: VisibleTextBuffer;
+export function createAssistantStreamProjectionState(): Pick<
+  AssistantStreamProjectionState,
+  "openAssistantStreamsByKey" | "finalizedAssistantMessageKeys"
+> {
+  return {
+    openAssistantStreamsByKey: new Map(),
+    finalizedAssistantMessageKeys: new Set(),
+  };
+}
+
+interface SyncAssistantStreamMessageArgs {
   messageKey: string;
-  message: EventProjectionAssistantTextMessage;
   state: AssistantStreamProjectionState;
   status: EventProjectionAssistantTextMessage["status"];
-  visibleKeys: Set<string>;
+  stream: OpenAssistantStreamState;
 }
 
-interface FlushBufferedTextMessagesArgs {
-  buffers: Map<string, VisibleTextBuffer>;
-  finalizedKeys: Set<string>;
-  openMessages: Map<string, EventProjectionAssistantTextMessage>;
-  shouldFlush: (message: EventProjectionAssistantTextMessage) => boolean;
-  state: AssistantStreamProjectionState;
-  visibleKeys: Set<string>;
-}
-
-export function finalizeProjectionKey(
-  finalizedKeys: Set<string>,
-  messageKey: string,
+export function syncAssistantStreamMessage(
+  args: SyncAssistantStreamMessageArgs,
 ): void {
-  finalizedKeys.add(messageKey);
-}
-
-export function syncBufferedTextMessage(
-  args: SyncBufferedTextMessageArgs,
-): void {
-  const text = getVisibleTextBufferText(args.buffer);
+  const text = getVisibleTextBufferText(args.stream.buffer);
 
   if (!text) {
     if (args.status === "completed") {
-      args.message.status = "completed";
+      args.stream.message.status = "completed";
     }
 
     return;
   }
 
-  args.message.text = text;
-  args.message.status = args.status;
+  args.stream.message.text = text;
+  args.stream.message.status = args.status;
 
-  if (args.visibleKeys.has(args.messageKey)) {
+  if (args.stream.kind === "open-visible") {
     return;
   }
 
   flushToolActivityBeforeNonToolMessage(args.state);
-  args.state.messages.push(args.message);
-  args.visibleKeys.add(args.messageKey);
+  args.state.messages.push(args.stream.message);
+  args.state.openAssistantStreamsByKey.set(args.messageKey, {
+    kind: "open-visible",
+    message: args.stream.message,
+    buffer: args.stream.buffer,
+  });
 }
 
-function flushBufferedTextMessages(args: FlushBufferedTextMessagesArgs): void {
-  const pendingMessages = Array.from(args.openMessages.entries())
-    .filter(([, message]) => args.shouldFlush(message))
+function flushAssistantStreams(
+  state: AssistantStreamProjectionState,
+  shouldFlush: (message: EventProjectionAssistantTextMessage) => boolean,
+): void {
+  const pendingStreams = Array.from(state.openAssistantStreamsByKey.entries())
+    .filter(([, stream]) => shouldFlush(stream.message))
     .sort(
       (left, right) =>
-        left[1].sourceSeqStart - right[1].sourceSeqStart ||
-        left[1].sourceSeqEnd - right[1].sourceSeqEnd ||
-        left[1].createdAt - right[1].createdAt,
+        left[1].message.sourceSeqStart - right[1].message.sourceSeqStart ||
+        left[1].message.sourceSeqEnd - right[1].message.sourceSeqEnd ||
+        left[1].message.createdAt - right[1].message.createdAt,
     );
 
-  for (const [messageKey, message] of pendingMessages) {
-    const buffer = args.buffers.get(messageKey);
-
-    if (buffer) {
-      flushVisibleTextBuffer(buffer);
-      syncBufferedTextMessage({
-        buffer,
-        messageKey,
-        message,
-        state: args.state,
-        status: "completed",
-        visibleKeys: args.visibleKeys,
-      });
-    } else {
-      message.status = "completed";
-    }
-
-    args.finalizedKeys.add(messageKey);
-    args.openMessages.delete(messageKey);
-    args.buffers.delete(messageKey);
-    args.visibleKeys.delete(messageKey);
+  for (const [messageKey, stream] of pendingStreams) {
+    flushVisibleTextBuffer(stream.buffer);
+    syncAssistantStreamMessage({
+      messageKey,
+      state,
+      status: "completed",
+      stream,
+    });
+    state.finalizedAssistantMessageKeys.add(messageKey);
+    state.openAssistantStreamsByKey.delete(messageKey);
   }
 }
 
 export function flushBufferedAssistantMessages(
   state: AssistantStreamProjectionState,
 ): void {
-  flushBufferedTextMessages({
-    buffers: state.assistantTextBuffersByKey,
-    finalizedKeys: state.finalizedAssistantMessageKeys,
-    openMessages: state.openAssistantMessagesByKey,
-    shouldFlush: () => true,
-    state,
-    visibleKeys: state.visibleAssistantMessageKeys,
-  });
+  flushAssistantStreams(state, () => true);
 }
 
 export function flushBufferedAssistantMessagesForTurn(
   state: AssistantStreamProjectionState,
   turnId: string,
 ): void {
-  flushBufferedTextMessages({
-    buffers: state.assistantTextBuffersByKey,
-    finalizedKeys: state.finalizedAssistantMessageKeys,
-    openMessages: state.openAssistantMessagesByKey,
-    shouldFlush: (message) =>
-      message.scope.kind === "turn" && message.scope.turnId === turnId,
+  flushAssistantStreams(
     state,
-    visibleKeys: state.visibleAssistantMessageKeys,
-  });
+    (message) =>
+      message.scope.kind === "turn" && message.scope.turnId === turnId,
+  );
 }

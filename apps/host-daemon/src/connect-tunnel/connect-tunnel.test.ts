@@ -1,4 +1,5 @@
-import { createServer, type Server } from "node:http";
+import { EventEmitter } from "node:events";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import {
@@ -577,5 +578,142 @@ describe("ConnectTunnelClient", () => {
     expect(dialCount).toBe(0);
     expect(client.status()).toMatchObject({ state: "offline", ports: [3000] });
     client.shutdown();
+  });
+
+  it("stays connected when adding a port and deduplicates repeated status publishes", async () => {
+    const gateServer = createServer();
+    const gatePort = await listen(gateServer);
+    attachGate(gateServer);
+    const statuses: ReturnType<ConnectTunnelClient["status"]>[] = [];
+
+    const client = new ConnectTunnelClient({
+      serverUrl: "https://owner.example.test",
+      hostName: "Machine A",
+      machineCredential: "bbcm_machine-secret",
+      fetchFn: labelFetch([], "machine-a"),
+      logger,
+      createWebSocket: tunnelFactory({ gatePort, requestedUrls: [] }),
+      onStatusChange: (status) => statuses.push(status),
+    });
+
+    client.replaceShareSet({ generation: 1, ports: [3001] });
+    await waitFor(
+      () => client.status().state === "connected",
+      "initial connection",
+    );
+
+    client.replaceShareSet({ generation: 2, ports: [3001, 3002] });
+    expect(client.status()).toMatchObject({
+      state: "connected",
+      ports: [3001, 3002],
+      generation: 2,
+    });
+
+    const beforeDuplicate = statuses.length;
+    client.replaceAuthoritativeShareSet({ generation: 2, ports: [3001, 3002] });
+    expect(statuses.length).toBe(beforeDuplicate);
+    client.shutdown();
+  });
+
+  it("transitions directly to offline on HTTP 401 tunnel rejection without emitting reconnecting", async () => {
+    const gateServer = createServer();
+    gateServer.on("upgrade", (_req, socket) => {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+    });
+    const gatePort = await listen(gateServer);
+    const seenAfterReject: string[] = [];
+    let rejectedSeen = false;
+
+    const client = new ConnectTunnelClient({
+      serverUrl: "https://owner.example.test",
+      hostName: "Machine A",
+      machineCredential: "bbcm_machine-secret",
+      fetchFn: labelFetch([], "machine-a"),
+      logger,
+      createWebSocket: tunnelFactory({ gatePort, requestedUrls: [] }),
+      onStatusChange: (status) => {
+        if (status.credentialRejected) {
+          rejectedSeen = true;
+          seenAfterReject.push(status.state);
+        } else if (rejectedSeen) {
+          seenAfterReject.push(status.state);
+        }
+      },
+    });
+
+    client.replaceShareSet({ generation: 1, ports: [3001] });
+    await waitFor(
+      () => client.status().credentialRejected,
+      "credential rejection",
+    );
+
+    expect(client.status()).toMatchObject({
+      state: "offline",
+      credentialRejected: true,
+    });
+    expect(seenAfterReject).toEqual(["offline"]);
+    client.shutdown();
+  });
+
+  it("does not emit intermediate reconnecting when 401 terminate fires close synchronously", async () => {
+    const statuses: string[] = [];
+
+    class SyncTerminateSocket extends EventEmitter {
+      terminate(): void {
+        this.emit("close", 1006, Buffer.alloc(0));
+      }
+
+      close(): void {}
+
+      send(): void {}
+
+      ping(): void {}
+    }
+
+    let createdSocket: SyncTerminateSocket | null = null;
+
+    const client = new ConnectTunnelClient({
+      serverUrl: "https://owner.example.test",
+      hostName: "Machine A",
+      machineCredential: "bbcm_machine-secret",
+      fetchFn: labelFetch([], "machine-a"),
+      logger,
+      createWebSocket: () => {
+        createdSocket = new SyncTerminateSocket();
+
+        return createdSocket as unknown as WebSocket;
+      },
+      onStatusChange: (status) => {
+        statuses.push(status.state);
+      },
+    });
+
+    client.replaceShareSet({ generation: 1, ports: [3001] });
+    await waitFor(() => createdSocket !== null, "socket created");
+
+    const countBeforeReject = statuses.length;
+
+    const response = Object.assign(new EventEmitter(), {
+      statusCode: 401,
+      resume() {},
+    }) as unknown as IncomingMessage;
+
+    (createdSocket as unknown as EventEmitter).emit(
+      "unexpected-response",
+      {} as never,
+      response,
+    );
+
+    expect(client.status()).toMatchObject({
+      state: "offline",
+      credentialRejected: true,
+    });
+    expect(statuses.slice(countBeforeReject)).toEqual(["offline"]);
+    client.shutdown();
+    expect(client.status()).toMatchObject({
+      state: "offline",
+      credentialRejected: true,
+    });
   });
 });

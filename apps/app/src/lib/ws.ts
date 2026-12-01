@@ -91,8 +91,34 @@ function createDefaultBrowserEvents(): WebSocketManagerBrowserEvents {
   };
 }
 
+type RealtimeConnectionLifecycle =
+  | { kind: "idle" }
+  | {
+      kind: "connecting";
+      socket: ReconnectingWebSocket;
+      host: string;
+      since: number;
+      failedAttempts: number;
+    }
+  | {
+      kind: "reconnecting";
+      socket: ReconnectingWebSocket;
+      host: string;
+      since: number;
+      disconnectedAt: number;
+      failedAttempts: number;
+    }
+  | {
+      kind: "open";
+      socket: ReconnectingWebSocket;
+      host: string;
+      pingTimer: ReturnType<typeof setInterval> | null;
+      pongTimer: ReturnType<typeof setTimeout> | null;
+      pongDeadline: number;
+    };
+
 export class WebSocketManager {
-  private socket: ReconnectingWebSocket | null = null;
+  private lifecycle: RealtimeConnectionLifecycle = { kind: "idle" };
   private subscriptions = new RealtimeTargetRetention();
   private callbacks = new Set<ChangeCallback>();
   private threadOpenCallbacks = new Set<ThreadOpenCallback>();
@@ -103,24 +129,17 @@ export class WebSocketManager {
   private connectionStateCallbacks = new Set<ConnectionStateCallback>();
   private resumedCallbacks = new Set<ResumedCallback>();
   private hasConnected = false;
-  private connectionState: WebSocketConnectionState = "connecting";
   private connectionStatus: WebSocketConnectionStatus = {
     state: "connecting",
     host: null,
     since: null,
     failedAttempts: 0,
   };
-  private host: string | null = null;
   private initialConnectStartedAt: number | null = null;
-  private lostAt: number | null = null;
-  private failedAttempts = 0;
+  private disconnectedAt: number | null = null;
   private readonly browserEvents: WebSocketManagerBrowserEvents;
   private unsubscribeBrowserEvents: (() => void) | null = null;
   private lastServerActivityAt = 0;
-  private disconnectedAt: number | null = null;
-  private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private pongTimer: ReturnType<typeof setTimeout> | null = null;
-  private pongDeadline = 0;
   private hiddenAt: number | null = null;
   private serverRealtimeSeq: number | null = null;
   private initialRealtimeSeqWaiters = new Set<(seq: number | null) => void>();
@@ -132,14 +151,19 @@ export class WebSocketManager {
     this.browserEvents = browserEvents ?? createDefaultBrowserEvents();
   }
 
+  private currentSocket(): ReconnectingWebSocket | null {
+    return this.lifecycle.kind === "idle" ? null : this.lifecycle.socket;
+  }
+
   connect(): void {
-    if (this.socket) return;
+    if (this.lifecycle.kind !== "idle") return;
 
     const url = buildBrowserWebSocketUrl("/ws");
-    this.host = new URL(url).host;
+    const host = new URL(url).host;
+    const now = Date.now();
 
     if (!this.hasConnected) {
-      this.initialConnectStartedAt ??= Date.now();
+      this.initialConnectStartedAt ??= now;
     }
 
     const socket = new ReconnectingWebSocket(url, undefined, {
@@ -150,14 +174,35 @@ export class WebSocketManager {
       maxRetries: Infinity,
     });
 
-    this.socket = socket;
+    this.lifecycle = this.hasConnected
+      ? {
+          kind: "reconnecting",
+          socket,
+          host,
+          since: now,
+          disconnectedAt: this.disconnectedAt ?? now,
+          failedAttempts: 0,
+        }
+      : {
+          kind: "connecting",
+          socket,
+          host,
+          since: this.initialConnectStartedAt ?? now,
+          failedAttempts: 0,
+        };
 
     socket.onopen = () => {
-      const disconnectedAt = this.disconnectedAt;
+      if (this.lifecycle.kind === "idle" || this.lifecycle.socket !== socket) {
+        return;
+      }
+
+      const disconnectedAt =
+        this.lifecycle.kind === "reconnecting"
+          ? this.lifecycle.disconnectedAt
+          : this.disconnectedAt;
+
       this.disconnectedAt = null;
       this.initialConnectStartedAt = null;
-      this.lostAt = null;
-      this.failedAttempts = 0;
       this.lastServerActivityAt = Date.now();
       const reconnected = this.hasConnected;
       this.hasConnected = true;
@@ -167,7 +212,15 @@ export class WebSocketManager {
         this.resolveInitialRealtimeSeqWaiters(null);
       }
 
-      this.setConnectionState("connected");
+      this.lifecycle = {
+        kind: "open",
+        socket,
+        host: this.lifecycle.host,
+        pingTimer: null,
+        pongTimer: null,
+        pongDeadline: 0,
+      };
+      this.publishConnectionStatus();
       this.startPingLoop();
 
       for (const target of this.subscriptions.values()) {
@@ -184,22 +237,36 @@ export class WebSocketManager {
     };
 
     socket.onmessage = (event: MessageEvent) => {
-      if (typeof event.data !== "string") return;
+      if (
+        this.lifecycle.kind === "idle" ||
+        this.lifecycle.socket !== socket ||
+        typeof event.data !== "string"
+      ) {
+        return;
+      }
+
       this.noteServerActivity();
       this.handleIncomingMessage(event.data);
     };
 
     socket.onclose = () => {
+      if (this.lifecycle.kind === "idle" || this.lifecycle.socket !== socket) {
+        return;
+      }
+
       this.resolveInitialRealtimeSeqWaiters(null);
 
-      if (this.pongTimer !== null) {
+      if (this.lifecycle.kind === "open" && this.lifecycle.pongTimer !== null) {
         this.replaceSocket(this.lastServerActivityAt);
 
         return;
       }
 
-      if (this.connectionState !== "connected") {
-        this.failedAttempts += 1;
+      if (
+        this.lifecycle.kind === "connecting" ||
+        this.lifecycle.kind === "reconnecting"
+      ) {
+        this.lifecycle.failedAttempts += 1;
       }
 
       this.markSocketLost(Date.now());
@@ -210,7 +277,7 @@ export class WebSocketManager {
   }
 
   reconnectNow(): void {
-    const socket = this.socket;
+    const socket = this.currentSocket();
 
     if (!socket) {
       return;
@@ -224,18 +291,18 @@ export class WebSocketManager {
   }
 
   private replaceSocket(disconnectedAt: number): void {
-    const socket = this.socket;
-
-    if (!socket) {
+    if (this.lifecycle.kind === "idle") {
       return;
     }
 
+    this.resolveInitialRealtimeSeqWaiters(null);
+    const socket = this.lifecycle.socket;
     this.markSocketLost(disconnectedAt);
     socket.onopen = null;
     socket.onmessage = null;
     socket.onclose = null;
     socket.close();
-    this.socket = null;
+    this.lifecycle = { kind: "idle" };
     this.connect();
   }
 
@@ -296,7 +363,7 @@ export class WebSocketManager {
   }
 
   private notifyResumed(): void {
-    if (!this.socket) {
+    if (this.lifecycle.kind === "idle") {
       return;
     }
 
@@ -306,11 +373,13 @@ export class WebSocketManager {
   }
 
   private probeOrReconnect(): void {
-    if (!this.socket || !this.browserEvents.isDocumentVisible()) {
+    const socket = this.currentSocket();
+
+    if (!socket || !this.browserEvents.isDocumentVisible()) {
       return;
     }
 
-    switch (this.socket.readyState) {
+    switch (socket.readyState) {
       case WebSocket.OPEN:
         this.sendPing({
           ignoreRecentActivity: true,
@@ -326,15 +395,21 @@ export class WebSocketManager {
   }
 
   private startPingLoop(): void {
-    if (this.pingTimer !== null || !this.browserEvents.isDocumentVisible()) {
+    if (
+      this.lifecycle.kind !== "open" ||
+      this.lifecycle.pingTimer !== null ||
+      !this.browserEvents.isDocumentVisible()
+    ) {
       return;
     }
 
-    if (this.socket?.readyState !== WebSocket.OPEN) {
+    if (this.lifecycle.socket.readyState !== WebSocket.OPEN) {
       return;
     }
 
-    this.pingTimer = setInterval(() => {
+    const openState = this.lifecycle;
+
+    openState.pingTimer = setInterval(() => {
       this.sendPing({
         ignoreRecentActivity: false,
         timeoutMs: REALTIME_PONG_TIMEOUT_MS,
@@ -343,9 +418,13 @@ export class WebSocketManager {
   }
 
   private stopPingLoop(): void {
-    if (this.pingTimer !== null) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
+    if (this.lifecycle.kind !== "open") {
+      return;
+    }
+
+    if (this.lifecycle.pingTimer !== null) {
+      clearInterval(this.lifecycle.pingTimer);
+      this.lifecycle.pingTimer = null;
     }
 
     this.clearPongTimer();
@@ -358,7 +437,10 @@ export class WebSocketManager {
     ignoreRecentActivity: boolean;
     timeoutMs: number;
   }): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) {
+    if (
+      this.lifecycle.kind !== "open" ||
+      this.lifecycle.socket.readyState !== WebSocket.OPEN
+    ) {
       return;
     }
 
@@ -371,28 +453,33 @@ export class WebSocketManager {
       return;
     }
 
+    const openState = this.lifecycle;
     this.sendMessage({ type: "ping" });
     const deadline = now + timeoutMs;
 
-    if (this.pongTimer !== null) {
-      if (this.pongDeadline <= deadline) {
+    if (openState.pongTimer !== null) {
+      if (openState.pongDeadline <= deadline) {
         return;
       }
 
-      clearTimeout(this.pongTimer);
+      clearTimeout(openState.pongTimer);
     }
 
-    this.pongDeadline = deadline;
-    this.pongTimer = setTimeout(() => {
-      this.pongTimer = null;
+    openState.pongDeadline = deadline;
+    openState.pongTimer = setTimeout(() => {
+      if (this.lifecycle !== openState) {
+        return;
+      }
+
+      openState.pongTimer = null;
       this.reconnectNow();
     }, timeoutMs);
   }
 
   private clearPongTimer(): void {
-    if (this.pongTimer !== null) {
-      clearTimeout(this.pongTimer);
-      this.pongTimer = null;
+    if (this.lifecycle.kind === "open" && this.lifecycle.pongTimer !== null) {
+      clearTimeout(this.lifecycle.pongTimer);
+      this.lifecycle.pongTimer = null;
     }
   }
 
@@ -403,12 +490,21 @@ export class WebSocketManager {
   private markSocketLost(at: number): void {
     this.stopPingLoop();
 
-    if (this.hasConnected) {
+    if (this.lifecycle.kind === "open") {
+      const now = Date.now();
       this.disconnectedAt ??= at;
-      this.lostAt ??= Date.now();
+
+      this.lifecycle = {
+        kind: "reconnecting",
+        socket: this.lifecycle.socket,
+        host: this.lifecycle.host,
+        disconnectedAt: this.disconnectedAt,
+        since: now,
+        failedAttempts: 0,
+      };
     }
 
-    this.setConnectionState(this.hasConnected ? "reconnecting" : "connecting");
+    this.publishConnectionStatus();
   }
 
   handleIncomingMessage(data: string): void {
@@ -502,7 +598,9 @@ export class WebSocketManager {
       return Promise.resolve(this.serverRealtimeSeq);
     }
 
-    if (this.socket === null || this.socket.readyState === WebSocket.CLOSED) {
+    const socket = this.currentSocket();
+
+    if (socket === null || socket.readyState === WebSocket.CLOSED) {
       return Promise.resolve(null);
     }
 
@@ -539,19 +637,25 @@ export class WebSocketManager {
     }
 
     this.hiddenAt = null;
+    const socket = this.currentSocket();
+    this.lifecycle = { kind: "idle" };
 
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.close();
     }
 
-    this.setConnectionState("connecting");
+    this.publishConnectionStatus();
   }
 
   subscribe(target: RealtimeSubscriptionTarget): void {
     if (!this.subscriptions.retain(target)) return;
 
-    if (this.socket?.readyState === WebSocket.OPEN) {
+    const socket = this.currentSocket();
+
+    if (socket?.readyState === WebSocket.OPEN) {
       this.sendMessage({ type: "subscribe", target });
     }
   }
@@ -559,7 +663,9 @@ export class WebSocketManager {
   unsubscribe(target: RealtimeSubscriptionTarget): void {
     if (!this.subscriptions.release(target)) return;
 
-    if (this.socket?.readyState === WebSocket.OPEN) {
+    const socket = this.currentSocket();
+
+    if (socket?.readyState === WebSocket.OPEN) {
       this.sendMessage({ type: "unsubscribe", target });
     }
   }
@@ -633,7 +739,15 @@ export class WebSocketManager {
   }
 
   getConnectionState(): WebSocketConnectionState {
-    return this.connectionState;
+    switch (this.lifecycle.kind) {
+      case "idle":
+      case "connecting":
+        return "connecting";
+      case "reconnecting":
+        return "reconnecting";
+      case "open":
+        return "connected";
+    }
   }
 
   getConnectionStatus(): WebSocketConnectionStatus {
@@ -641,40 +755,62 @@ export class WebSocketManager {
   }
 
   private sendMessage(msg: ClientMessage): void {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(msg));
+    const socket = this.currentSocket();
+
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(msg));
     }
   }
 
-  private setConnectionState(nextState: WebSocketConnectionState): void {
-    this.connectionState = nextState;
-    this.publishConnectionStatus();
-  }
-
   private publishConnectionStatus(): void {
-    const state = this.connectionState;
+    let state: WebSocketConnectionState;
+    let host: string | null;
+    let since: number | null;
+    let failedAttempts: number;
 
-    const since =
-      state === "connected"
-        ? null
-        : (this.lostAt ?? this.initialConnectStartedAt);
+    switch (this.lifecycle.kind) {
+      case "idle":
+        state = this.hasConnected ? "reconnecting" : "connecting";
+        host = this.connectionStatus.host;
+        since = this.initialConnectStartedAt;
+        failedAttempts = 0;
+        break;
+      case "connecting":
+        state = "connecting";
+        host = this.lifecycle.host;
+        since = this.lifecycle.since;
+        failedAttempts = this.lifecycle.failedAttempts;
+        break;
+      case "reconnecting":
+        state = "reconnecting";
+        host = this.lifecycle.host;
+        since = this.lifecycle.since;
+        failedAttempts = this.lifecycle.failedAttempts;
+        break;
+      case "open":
+        state = "connected";
+        host = this.lifecycle.host;
+        since = null;
+        failedAttempts = 0;
+        break;
+    }
 
     const current = this.connectionStatus;
 
     if (
       current.state === state &&
-      current.host === this.host &&
+      current.host === host &&
       current.since === since &&
-      current.failedAttempts === this.failedAttempts
+      current.failedAttempts === failedAttempts
     ) {
       return;
     }
 
     this.connectionStatus = {
       state,
-      host: this.host,
+      host,
       since,
-      failedAttempts: this.failedAttempts,
+      failedAttempts,
     };
 
     for (const callback of this.connectionStateCallbacks) {

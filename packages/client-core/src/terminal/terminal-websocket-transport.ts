@@ -74,6 +74,32 @@ export interface TerminalWebSocketTransportOptions {
   url: string;
 }
 
+type TerminalTransportState =
+  | { kind: "idle" }
+  | {
+      kind: "connecting";
+      socket: TerminalBrowserSocket;
+      attempt: number;
+      mode: "connecting" | "reconnecting";
+    }
+  | {
+      kind: "open";
+      socket: TerminalBrowserSocket;
+      attempt: number;
+      attached: boolean;
+      ended: boolean;
+      heartbeatInterval: ReturnType<typeof setInterval>;
+      lastPongAt: number;
+      drainTimeout: ReturnType<typeof setTimeout> | null;
+    }
+  | {
+      kind: "backoff";
+      timer: ReturnType<typeof setTimeout>;
+      attempt: number;
+    }
+  | { kind: "closed" }
+  | { kind: "disposed" };
+
 export class TerminalWebSocketTransport {
   private readonly createSocket: CreateTerminalBrowserSocket;
   private readonly drainPollMs: number;
@@ -83,19 +109,13 @@ export class TerminalWebSocketTransport {
   private readonly now: () => number;
   private readonly reconnectDelaysMs: readonly number[];
   private readonly socketHighWaterBytes: number;
-  private drainTimeout: ReturnType<typeof setTimeout> | null = null;
-  private disposed = false;
-  private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
-  private lastPongAt = 0;
+  private lastEmittedState: TerminalSocketConnectionState | null = null;
   private lastResize: { cols: number; rows: number } | null = null;
   private nextOutputSeq = 0;
   private pendingOutputAckNextSeq: number | null = null;
   private pendingInputBytes = 0;
   private readonly pendingInputs: PendingTerminalInput[] = [];
-  private reconnectAttempt = 0;
-  private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-  private socket: TerminalBrowserSocket | null = null;
-  private terminalEnded = false;
+  private state: TerminalTransportState = { kind: "idle" };
   private visible = true;
 
   constructor(private readonly options: TerminalWebSocketTransportOptions) {
@@ -114,25 +134,38 @@ export class TerminalWebSocketTransport {
       options.socketHighWaterBytes ?? DEFAULT_SOCKET_HIGH_WATER_BYTES;
   }
 
-  start(): void {
-    if (this.disposed || this.socket !== null) {
+  private emitState(next: TerminalSocketConnectionState): void {
+    if (this.lastEmittedState === next) {
       return;
     }
 
-    this.connect("connecting");
+    this.lastEmittedState = next;
+    this.options.onConnectionState?.(next);
+  }
+
+  private activeSocket(): TerminalBrowserSocket | null {
+    if (this.state.kind === "connecting" || this.state.kind === "open") {
+      return this.state.socket;
+    }
+
+    return null;
+  }
+
+  start(): void {
+    if (this.state.kind !== "idle") {
+      return;
+    }
+
+    this.connect("connecting", 0);
   }
 
   dispose(): void {
-    if (this.disposed) {
+    if (this.state.kind === "disposed") {
       return;
     }
 
-    this.disposed = true;
-    this.clearReconnectTimeout();
-    this.clearDrainTimeout();
-    this.stopHeartbeat();
-    const socket = this.socket;
-    this.socket = null;
+    const socket = this.detachStateResources();
+    this.state = { kind: "disposed" };
 
     if (socket !== null) {
       socket.onclose = null;
@@ -142,7 +175,30 @@ export class TerminalWebSocketTransport {
       socket.close();
     }
 
-    this.options.onConnectionState?.("closed");
+    this.emitState("closed");
+  }
+
+  private detachStateResources(): TerminalBrowserSocket | null {
+    switch (this.state.kind) {
+      case "backoff":
+        clearTimeout(this.state.timer);
+
+        return null;
+      case "connecting":
+        return this.state.socket;
+      case "open":
+        clearInterval(this.state.heartbeatInterval);
+
+        if (this.state.drainTimeout !== null) {
+          clearTimeout(this.state.drainTimeout);
+        }
+
+        return this.state.socket;
+      case "idle":
+      case "closed":
+      case "disposed":
+        return null;
+    }
   }
 
   sendInput(dataBase64: string): boolean {
@@ -154,7 +210,7 @@ export class TerminalWebSocketTransport {
       }),
     };
 
-    const socket = this.socket;
+    const socket = this.activeSocket();
 
     if (
       socket !== null &&
@@ -188,9 +244,10 @@ export class TerminalWebSocketTransport {
     queueMicrotask(() => {
       const ackNextSeq = this.pendingOutputAckNextSeq;
       this.pendingOutputAckNextSeq = null;
-      const socket = this.socket;
+      const socket = this.activeSocket();
 
       if (
+        this.state.kind === "disposed" ||
         ackNextSeq === null ||
         socket === null ||
         socket.readyState !== SOCKET_OPEN
@@ -211,7 +268,7 @@ export class TerminalWebSocketTransport {
     }
 
     this.visible = visible;
-    const socket = this.socket;
+    const socket = this.activeSocket();
 
     if (socket !== null && socket.readyState === SOCKET_OPEN) {
       this.trySend(socket, JSON.stringify({ type: "visibility", visible }));
@@ -224,7 +281,7 @@ export class TerminalWebSocketTransport {
     }
 
     this.lastResize = { cols, rows };
-    const socket = this.socket;
+    const socket = this.activeSocket();
 
     if (socket === null || socket.readyState !== SOCKET_OPEN) {
       return;
@@ -240,12 +297,12 @@ export class TerminalWebSocketTransport {
     );
   }
 
-  private connect(state: "connecting" | "reconnecting"): void {
-    if (this.disposed || this.terminalEnded) {
+  private connect(mode: "connecting" | "reconnecting", attempt: number): void {
+    if (this.state.kind === "disposed" || this.state.kind === "closed") {
       return;
     }
 
-    this.options.onConnectionState?.(state);
+    this.emitState(mode);
     let socket: TerminalBrowserSocket;
 
     try {
@@ -253,12 +310,12 @@ export class TerminalWebSocketTransport {
         terminalSocketUrl(this.options.url, this.nextOutputSeq),
       );
     } catch {
-      this.scheduleReconnect();
+      this.scheduleReconnect(attempt);
 
       return;
     }
 
-    this.socket = socket;
+    this.state = { kind: "connecting", socket, attempt, mode };
     socket.onopen = () => this.handleOpen(socket);
     socket.onmessage = (event) => this.handleMessage(socket, event.data);
     socket.onerror = () => undefined;
@@ -266,12 +323,38 @@ export class TerminalWebSocketTransport {
   }
 
   private handleOpen(socket: TerminalBrowserSocket): void {
-    if (this.disposed || this.socket !== socket) {
+    if (this.state.kind !== "connecting" || this.state.socket !== socket) {
       return;
     }
 
-    this.lastPongAt = this.now();
-    this.startHeartbeat(socket);
+    const heartbeatInterval = setInterval(() => {
+      if (
+        this.state.kind !== "open" ||
+        this.state.socket !== socket ||
+        socket.readyState !== SOCKET_OPEN
+      ) {
+        return;
+      }
+
+      if (this.now() - this.state.lastPongAt > this.heartbeatTimeoutMs) {
+        socket.close(4000, "heartbeat-timeout");
+
+        return;
+      }
+
+      this.trySend(socket, JSON.stringify({ type: "ping" }));
+    }, this.heartbeatIntervalMs);
+
+    this.state = {
+      kind: "open",
+      socket,
+      attempt: this.state.attempt,
+      attached: false,
+      ended: false,
+      heartbeatInterval,
+      lastPongAt: this.now(),
+      drainTimeout: null,
+    };
 
     if (this.lastResize !== null) {
       this.trySend(
@@ -291,7 +374,11 @@ export class TerminalWebSocketTransport {
   }
 
   private handleMessage(socket: TerminalBrowserSocket, raw: unknown): void {
-    if (this.disposed || this.socket !== socket || typeof raw !== "string") {
+    if (
+      (this.state.kind !== "open" && this.state.kind !== "connecting") ||
+      this.state.socket !== socket ||
+      typeof raw !== "string"
+    ) {
       return;
     }
 
@@ -315,13 +402,19 @@ export class TerminalWebSocketTransport {
 
     const message = parsed.data;
 
-    if (message.type === "pong") {
-      this.lastPongAt = this.now();
+    if (message.type === "pong" && this.state.kind === "open") {
+      this.state.lastPongAt = this.now();
     }
 
     if (message.type === "attached") {
-      this.reconnectAttempt = 0;
-      this.options.onConnectionState?.("attached");
+      if (this.state.kind === "open") {
+        this.state.attached = true;
+        this.state.attempt = 0;
+      } else {
+        this.state.attempt = 0;
+      }
+
+      this.emitState("attached");
     }
 
     if (
@@ -345,8 +438,9 @@ export class TerminalWebSocketTransport {
     }
 
     if (message.type === "exited") {
-      this.terminalEnded = true;
-      this.clearReconnectTimeout();
+      if (this.state.kind === "open") {
+        this.state.ended = true;
+      }
     }
 
     if (
@@ -357,58 +451,63 @@ export class TerminalWebSocketTransport {
         "terminal_not_running",
       ].includes(message.code)
     ) {
-      this.terminalEnded = true;
-      this.clearReconnectTimeout();
+      if (this.state.kind === "open") {
+        this.state.ended = true;
+      }
     }
 
     this.options.onMessage(message);
   }
 
   private handleClose(socket: TerminalBrowserSocket): void {
-    if (this.socket !== socket) {
-      return;
-    }
-
-    this.socket = null;
-    this.stopHeartbeat();
-    this.clearDrainTimeout();
-
     if (
-      this.disposed ||
-      this.terminalEnded ||
-      !this.options.shouldReconnect()
+      (this.state.kind !== "connecting" && this.state.kind !== "open") ||
+      this.state.socket !== socket
     ) {
-      this.options.onConnectionState?.("closed");
+      return;
+    }
+
+    const wasEnded = this.state.kind === "open" && this.state.ended;
+    const nextAttempt = this.state.attempt;
+
+    this.detachStateResources();
+
+    if (wasEnded || !this.options.shouldReconnect()) {
+      this.state = { kind: "closed" };
+      this.emitState("closed");
 
       return;
     }
 
-    this.scheduleReconnect();
+    this.state = { kind: "idle" };
+    this.scheduleReconnect(nextAttempt);
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(attempt: number): void {
     if (
-      this.disposed ||
-      this.terminalEnded ||
-      this.reconnectTimeout !== null ||
+      this.state.kind === "disposed" ||
+      this.state.kind === "closed" ||
+      this.state.kind === "backoff" ||
       !this.options.shouldReconnect()
     ) {
       return;
     }
 
-    this.options.onConnectionState?.("reconnecting");
+    this.emitState("reconnecting");
 
-    const delayIndex = Math.min(
-      this.reconnectAttempt,
-      this.reconnectDelaysMs.length - 1,
-    );
-
+    const delayIndex = Math.min(attempt, this.reconnectDelaysMs.length - 1);
     const delay = this.reconnectDelaysMs[delayIndex] ?? 0;
-    this.reconnectAttempt += 1;
-    this.reconnectTimeout = setTimeout(() => {
-      this.reconnectTimeout = null;
-      this.connect("reconnecting");
+
+    const timer = setTimeout(() => {
+      if (this.state.kind !== "backoff" || this.state.timer !== timer) {
+        return;
+      }
+
+      this.state = { kind: "idle" };
+      this.connect("reconnecting", attempt + 1);
     }, delay);
+
+    this.state = { kind: "backoff", timer, attempt: attempt + 1 };
   }
 
   private enqueueInput(pending: PendingTerminalInput): boolean {
@@ -426,8 +525,12 @@ export class TerminalWebSocketTransport {
   }
 
   private flushInputs(): void {
-    this.clearDrainTimeout();
-    const socket = this.socket;
+    if (this.state.kind === "open" && this.state.drainTimeout !== null) {
+      clearTimeout(this.state.drainTimeout);
+      this.state.drainTimeout = null;
+    }
+
+    const socket = this.activeSocket();
 
     if (socket === null || socket.readyState !== SOCKET_OPEN) {
       return;
@@ -473,57 +576,25 @@ export class TerminalWebSocketTransport {
   }
 
   private scheduleDrain(): void {
-    if (this.drainTimeout !== null || this.socket?.readyState !== SOCKET_OPEN) {
+    if (
+      this.state.kind !== "open" ||
+      this.state.drainTimeout !== null ||
+      this.state.socket.readyState !== SOCKET_OPEN
+    ) {
       return;
     }
 
-    this.drainTimeout = setTimeout(() => {
-      this.drainTimeout = null;
+    const openState = this.state;
+
+    const timer = setTimeout(() => {
+      if (this.state !== openState || openState.drainTimeout !== timer) {
+        return;
+      }
+
+      openState.drainTimeout = null;
       this.flushInputs();
     }, this.drainPollMs);
-  }
 
-  private clearDrainTimeout(): void {
-    if (this.drainTimeout === null) {
-      return;
-    }
-
-    clearTimeout(this.drainTimeout);
-    this.drainTimeout = null;
-  }
-
-  private clearReconnectTimeout(): void {
-    if (this.reconnectTimeout === null) {
-      return;
-    }
-
-    clearTimeout(this.reconnectTimeout);
-    this.reconnectTimeout = null;
-  }
-
-  private startHeartbeat(socket: TerminalBrowserSocket): void {
-    this.stopHeartbeat();
-    this.heartbeatInterval = setInterval(() => {
-      if (this.socket !== socket || socket.readyState !== SOCKET_OPEN) {
-        return;
-      }
-
-      if (this.now() - this.lastPongAt > this.heartbeatTimeoutMs) {
-        socket.close(4000, "heartbeat-timeout");
-
-        return;
-      }
-
-      this.trySend(socket, JSON.stringify({ type: "ping" }));
-    }, this.heartbeatIntervalMs);
-  }
-
-  private stopHeartbeat(): void {
-    if (this.heartbeatInterval === null) {
-      return;
-    }
-
-    clearInterval(this.heartbeatInterval);
-    this.heartbeatInterval = null;
+    openState.drainTimeout = timer;
   }
 }

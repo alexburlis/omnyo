@@ -192,23 +192,42 @@ export function isBareOmnyoRealtimeWs(
   return path === "/ws" || path.startsWith("/ws?") || path.startsWith("/ws/");
 }
 
+type HttpStreamPhase =
+  | {
+      kind: "buffering-request";
+      chunks: Buffer[];
+      bufferedBytes: number;
+    }
+  | { kind: "executing" };
+
 interface HttpStream {
   meta: OpenHttpFrame;
-  chunks: Buffer[];
-  bufferedBytes: number;
+  phase: HttpStreamPhase;
   abort: AbortController;
-  started: boolean;
 }
+
+type WsStreamPhase =
+  | {
+      kind: "connecting";
+      buffered: Frame[];
+      bufferedBytes: number;
+    }
+  | { kind: "open" }
+  | {
+      kind: "paused";
+      backpressureTimer: ReturnType<typeof setTimeout> | undefined;
+    };
 
 interface WsStream {
   socket: NodeWebSocket;
-  buffered: Frame[];
-  bufferedBytes: number;
-  open: boolean;
-  paused: boolean;
-  backpressureTimer: ReturnType<typeof setTimeout> | undefined;
+  phase: WsStreamPhase;
   countsAsRemoteClient: boolean;
 }
+
+type TunnelSessionLifecycle =
+  | { kind: "idle" }
+  | { kind: "started"; heartbeat: ReturnType<typeof setInterval> }
+  | { kind: "disposed" };
 
 interface ResolvedStreamOrigin {
   origin: string;
@@ -262,7 +281,7 @@ export class TunnelSession {
   private lastReceivedAckAt: number | null = null;
   private lastHeartbeatTickAt = 0;
   private stallGraceSinceAck = false;
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private lifecycle: TunnelSessionLifecycle = { kind: "idle" };
   private remoteClientCount = 0;
   private bytesReceived = 0;
   private bytesSent = 0;
@@ -271,6 +290,8 @@ export class TunnelSession {
   lastRemoteActivityAt: number | null = null;
 
   private readonly onMessage = (data: Buffer, isBinary: boolean): void => {
+    if (this.lifecycle.kind === "disposed") return;
+
     this.bytesReceived += data.byteLength;
     this.lastReceivedAt = Date.now();
 
@@ -332,12 +353,17 @@ export class TunnelSession {
   }
 
   start(): void {
+    if (this.lifecycle.kind !== "idle") return;
+
     const { tunnel } = this.options;
     const monotonicNow = this.options.monotonicNow ?? (() => performance.now());
     this.lastAck = Date.now();
     this.lastReceivedAckAt = null;
     this.lastHeartbeatTickAt = monotonicNow();
-    this.heartbeat = setInterval(() => {
+
+    const heartbeat = setInterval(() => {
+      if (this.lifecycle.kind !== "started") return;
+
       const tickAt = monotonicNow();
       const tickGapMs = tickAt - this.lastHeartbeatTickAt;
       this.lastHeartbeatTickAt = tickAt;
@@ -361,15 +387,22 @@ export class TunnelSession {
       }
     }, HEARTBEAT_INTERVAL_MS);
 
+    this.lifecycle = { kind: "started", heartbeat };
     tunnel.on("message", this.onMessage);
     tunnel.on("close", this.onClose);
   }
 
   dispose(): void {
+    if (this.lifecycle.kind === "disposed") return;
+
+    const previousLifecycle = this.lifecycle;
+    this.lifecycle = { kind: "disposed" };
     this.options.tunnel.off("message", this.onMessage);
     this.options.tunnel.off("close", this.onClose);
 
-    if (this.heartbeat) clearInterval(this.heartbeat);
+    if (previousLifecycle.kind === "started") {
+      clearInterval(previousLifecycle.heartbeat);
+    }
 
     for (const s of this.httpStreams.values()) {
       this.releaseHttpBuffered(s);
@@ -389,43 +422,62 @@ export class TunnelSession {
   }
 
   private releaseHttpBuffered(stream: HttpStream): void {
-    if (stream.bufferedBytes > 0) {
+    if (stream.phase.kind !== "buffering-request") return;
+
+    if (stream.phase.bufferedBytes > 0) {
       this.totalBufferedBytes = Math.max(
         0,
-        this.totalBufferedBytes - stream.bufferedBytes,
+        this.totalBufferedBytes - stream.phase.bufferedBytes,
       );
-      stream.bufferedBytes = 0;
+      stream.phase.bufferedBytes = 0;
     }
 
-    stream.chunks = [];
+    stream.phase.chunks = [];
   }
 
   private releaseWsBuffered(stream: WsStream): void {
-    if (stream.bufferedBytes > 0) {
+    if (stream.phase.kind !== "connecting") return;
+
+    if (stream.phase.bufferedBytes > 0) {
       this.totalBufferedBytes = Math.max(
         0,
-        this.totalBufferedBytes - stream.bufferedBytes,
+        this.totalBufferedBytes - stream.phase.bufferedBytes,
       );
-      stream.bufferedBytes = 0;
+      stream.phase.bufferedBytes = 0;
     }
 
-    stream.buffered = [];
+    stream.phase.buffered = [];
   }
 
   private clearWsBackpressure(stream: WsStream): void {
-    if (stream.backpressureTimer !== undefined) {
-      clearTimeout(stream.backpressureTimer);
-      stream.backpressureTimer = undefined;
+    if (stream.phase.kind !== "paused") return;
+
+    if (stream.phase.backpressureTimer !== undefined) {
+      clearTimeout(stream.phase.backpressureTimer);
+      stream.phase.backpressureTimer = undefined;
     }
   }
 
   private scheduleWsResume(streamId: number, stream: WsStream): void {
-    if (stream.backpressureTimer !== undefined) return;
+    if (
+      this.lifecycle.kind === "disposed" ||
+      stream.phase.kind !== "paused" ||
+      stream.phase.backpressureTimer !== undefined
+    ) {
+      return;
+    }
+
+    const phase = stream.phase;
 
     const check = (): void => {
-      stream.backpressureTimer = undefined;
+      phase.backpressureTimer = undefined;
 
-      if (!this.wsStreams.has(streamId)) return;
+      if (
+        this.lifecycle.kind === "disposed" ||
+        this.wsStreams.get(streamId) !== stream
+      ) {
+        return;
+      }
 
       const { tunnel } = this.options;
 
@@ -433,8 +485,8 @@ export class TunnelSession {
         tunnel.readyState !== NodeWebSocket.OPEN ||
         tunnel.bufferedAmount <= this.sendBufferHighWaterBytes
       ) {
-        if (stream.paused) {
-          stream.paused = false;
+        if (stream.phase.kind === "paused") {
+          stream.phase = { kind: "open" };
 
           if (stream.socket.readyState === NodeWebSocket.OPEN) {
             stream.socket.resume();
@@ -444,10 +496,10 @@ export class TunnelSession {
         return;
       }
 
-      stream.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
+      phase.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
     };
 
-    stream.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
+    phase.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
   }
 
   private hasActiveStream(streamId: number): boolean {
@@ -494,6 +546,8 @@ export class TunnelSession {
   }
 
   private send(frame: Frame): void {
+    if (this.lifecycle.kind === "disposed") return;
+
     if (this.options.tunnel.readyState === NodeWebSocket.OPEN) {
       const encoded = encodeFrame(frame);
       this.sendRaw(encoded, encoded.byteLength);
@@ -504,6 +558,7 @@ export class TunnelSession {
     const { tunnel } = this.options;
 
     while (
+      this.lifecycle.kind !== "disposed" &&
       !signal.aborted &&
       tunnel.readyState === NodeWebSocket.OPEN &&
       tunnel.bufferedAmount > this.sendBufferHighWaterBytes
@@ -513,12 +568,16 @@ export class TunnelSession {
   }
 
   private sendRaw(data: string | Uint8Array, byteLength: number): void {
+    if (this.lifecycle.kind === "disposed") return;
+
     this.options.tunnel.send(data);
     this.bytesSent += byteLength;
     this.lastSentAt = Date.now();
   }
 
   private onFrame(frame: Frame): void {
+    if (this.lifecycle.kind === "disposed") return;
+
     this.noteActivity();
 
     switch (frame.type) {
@@ -546,10 +605,12 @@ export class TunnelSession {
 
         const stream: HttpStream = {
           meta: frame,
-          chunks: [],
-          bufferedBytes: 0,
+          phase: {
+            kind: "buffering-request",
+            chunks: [],
+            bufferedBytes: 0,
+          },
           abort: new AbortController(),
-          started: false,
         };
 
         this.httpStreams.set(frame.streamId, stream);
@@ -562,11 +623,12 @@ export class TunnelSession {
       case "body-chunk": {
         const s = this.httpStreams.get(frame.streamId);
 
-        if (!s || s.started) return;
+        if (!s || s.phase.kind !== "buffering-request") return;
+
         const size = frame.data.byteLength;
 
         if (
-          s.bufferedBytes + size > this.maxHttpStreamBodyBytes ||
+          s.phase.bufferedBytes + size > this.maxHttpStreamBodyBytes ||
           this.totalBufferedBytes + size > this.maxTotalBufferedBytes
         ) {
           this.closeStream(
@@ -578,8 +640,8 @@ export class TunnelSession {
           return;
         }
 
-        s.chunks.push(Buffer.from(frame.data));
-        s.bufferedBytes += size;
+        s.phase.chunks.push(Buffer.from(frame.data));
+        s.phase.bufferedBytes += size;
         this.totalBufferedBytes += size;
 
         return;
@@ -588,7 +650,13 @@ export class TunnelSession {
       case "body-end": {
         const s = this.httpStreams.get(frame.streamId);
 
-        if (s && !s.abort.signal.aborted) this.startHttp(frame.streamId, s);
+        if (
+          s &&
+          s.phase.kind === "buffering-request" &&
+          !s.abort.signal.aborted
+        ) {
+          this.startHttp(frame.streamId, s);
+        }
 
         return;
       }
@@ -623,11 +691,11 @@ export class TunnelSession {
 
         if (!s) return;
 
-        if (!s.open) {
+        if (s.phase.kind === "connecting") {
           const size = frame.data.byteLength;
 
           if (
-            s.bufferedBytes + size > this.maxWsStreamBufferedBytes ||
+            s.phase.bufferedBytes + size > this.maxWsStreamBufferedBytes ||
             this.totalBufferedBytes + size > this.maxTotalBufferedBytes
           ) {
             this.closeStream(
@@ -639,8 +707,8 @@ export class TunnelSession {
             return;
           }
 
-          s.buffered.push(frame);
-          s.bufferedBytes += size;
+          s.phase.buffered.push(frame);
+          s.phase.bufferedBytes += size;
           this.totalBufferedBytes += size;
 
           return;
@@ -704,10 +772,18 @@ export class TunnelSession {
   }
 
   private startHttp(streamId: number, stream: HttpStream): void {
-    if (stream.started) return;
+    if (
+      this.lifecycle.kind === "disposed" ||
+      stream.phase.kind !== "buffering-request"
+    ) {
+      return;
+    }
 
-    stream.started = true;
-    this.executeHttp(streamId, stream).catch((e: unknown) => {
+    const requestChunks = stream.phase.chunks;
+    this.releaseHttpBuffered(stream);
+    stream.phase = { kind: "executing" };
+
+    this.executeHttp(streamId, stream, requestChunks).catch((e: unknown) => {
       this.options.log.warn(
         `origin http stream ${streamId} failed: ${String(e)}`,
       );
@@ -717,6 +793,7 @@ export class TunnelSession {
   private async executeHttp(
     streamId: number,
     stream: HttpStream,
+    requestChunks: Buffer[],
   ): Promise<void> {
     const { meta } = stream;
 
@@ -738,8 +815,8 @@ export class TunnelSession {
       );
 
       const startedAt = performance.now();
-      const body = meta.hasBody ? Buffer.concat(stream.chunks) : undefined;
-      this.releaseHttpBuffered(stream);
+      const body = meta.hasBody ? Buffer.concat(requestChunks) : undefined;
+      requestChunks.length = 0;
 
       const res = await requestOriginHttp({
         url: new URL(`${resolved.origin.replace(/\/$/u, "")}${meta.path}`),
@@ -895,11 +972,11 @@ export class TunnelSession {
 
     const stream: WsStream = {
       socket,
-      buffered: [],
-      bufferedBytes: 0,
-      open: false,
-      paused: false,
-      backpressureTimer: undefined,
+      phase: {
+        kind: "connecting",
+        buffered: [],
+        bufferedBytes: 0,
+      },
       countsAsRemoteClient,
     };
 
@@ -908,26 +985,34 @@ export class TunnelSession {
     if (countsAsRemoteClient) this.adjustRemoteClients(1);
 
     socket.on("open", () => {
-      if (this.wsStreams.get(frame.streamId) !== stream) {
+      if (
+        this.lifecycle.kind === "disposed" ||
+        this.wsStreams.get(frame.streamId) !== stream ||
+        stream.phase.kind !== "connecting"
+      ) {
         safeCloseWs(socket, 1000, "stream closed");
 
         return;
       }
 
-      stream.open = true;
+      const queued = stream.phase.buffered;
+      this.releaseWsBuffered(stream);
+      stream.phase = { kind: "open" };
       this.send({
         type: "ws-open-ack",
         streamId: frame.streamId,
         protocol: socket.protocol || null,
       });
 
-      const queued = stream.buffered;
-      this.releaseWsBuffered(stream);
-
       for (const b of queued) this.onFrame(b);
     });
     socket.on("message", (data: Buffer, isBinary: boolean) => {
-      if (this.wsStreams.get(frame.streamId) !== stream) return;
+      if (
+        this.lifecycle.kind === "disposed" ||
+        this.wsStreams.get(frame.streamId) !== stream
+      ) {
+        return;
+      }
 
       const payload = isBinary
         ? new Uint8Array(data)
@@ -955,16 +1040,19 @@ export class TunnelSession {
 
       if (
         this.options.tunnel.bufferedAmount > this.sendBufferHighWaterBytes &&
-        !stream.paused &&
+        stream.phase.kind === "open" &&
         socket.readyState === NodeWebSocket.OPEN
       ) {
-        stream.paused = true;
+        stream.phase = { kind: "paused", backpressureTimer: undefined };
         socket.pause();
         this.scheduleWsResume(frame.streamId, stream);
       }
     });
     socket.on("close", (code: number, reason: Buffer) => {
-      if (this.wsStreams.get(frame.streamId) === stream) {
+      if (
+        this.lifecycle.kind !== "disposed" &&
+        this.wsStreams.get(frame.streamId) === stream
+      ) {
         this.forgetWsStream(frame.streamId, stream);
         this.send({
           type: "close-stream",
@@ -978,6 +1066,8 @@ export class TunnelSession {
       this.options.log.warn(
         `origin ws error on ${pathnameForLog(frame.path)}: ${e.message}`,
       );
+
+      if (this.lifecycle.kind === "disposed") return;
 
       const errorCode =
         "code" in e && typeof e.code === "string" ? e.code : null;

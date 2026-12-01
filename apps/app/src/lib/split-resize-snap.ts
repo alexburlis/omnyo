@@ -135,16 +135,26 @@ function equalGridCoordinate(
   );
 }
 
+type SplitResizeSnapPhase =
+  | { kind: "free"; lastPointer: number | null }
+  | {
+      kind: "snapped";
+      lastPointer: number;
+      fastCrossingAnchor: number | null;
+    }
+  | {
+      kind: "releasing";
+      lastPointer: number;
+      fastCrossingAnchor: number | null;
+    };
+
 export function createSplitResizeSnapSession(
   divider: HTMLElement,
   axis: SplitResizeAxis,
   target: SplitResizeGridTarget,
 ): SplitResizeSnapSession {
   let guide: HTMLElement | null = null;
-  let fastCrossingAnchor: number | null = null;
-  let lastPointer: number | null = null;
-  let releasePending = false;
-  let snapped = false;
+  let phase: SplitResizeSnapPhase = { kind: "free", lastPointer: null };
   const grid = divider.closest<HTMLElement>("[data-split-resize-grid-root]");
   const gridRect = grid?.getBoundingClientRect() ?? null;
   const extent = axisExtent(divider.getBoundingClientRect(), axis);
@@ -160,10 +170,7 @@ export function createSplitResizeSnapSession(
   const clear = () => {
     guide?.remove();
     guide = null;
-    fastCrossingAnchor = null;
-    lastPointer = null;
-    releasePending = false;
-    snapped = false;
+    phase = { kind: "free", lastPointer: null };
   };
 
   const showGuide = (coordinate: number) => {
@@ -198,12 +205,15 @@ export function createSplitResizeSnapSession(
         contentSpan > 0 ? (pointer - start - extent / 2) / contentSpan : 0.5,
       );
 
-      const previousPointer = lastPointer;
-      lastPointer = pointer;
+      const previousPointer = phase.lastPointer;
 
       if (gridCoordinate === null || contentSpan <= 0) {
-        releasePending = false;
-        snapped = false;
+        if (phase.kind === "free") {
+          phase.lastPointer = pointer;
+        } else {
+          phase = { kind: "free", lastPointer: pointer };
+        }
+
         hideGuide();
 
         return {
@@ -232,41 +242,81 @@ export function createSplitResizeSnapSession(
         ((previousDelta < 0 && pointerDelta >= 0) ||
           (previousDelta > 0 && pointerDelta <= 0));
 
-      let shouldSnap = false;
+      let nextPhase: SplitResizeSnapPhase | null = null;
 
       if (reachable) {
         if (distance <= SPLIT_RESIZE_SNAP_CAPTURE_PX) {
-          fastCrossingAnchor = null;
-          releasePending = false;
-          shouldSnap = true;
+          if (phase.kind === "snapped") {
+            phase.lastPointer = pointer;
+            phase.fastCrossingAnchor = null;
+            nextPhase = phase;
+          } else {
+            nextPhase = {
+              kind: "snapped",
+              lastPointer: pointer,
+              fastCrossingAnchor: null,
+            };
+          }
         } else if (crossedGrid) {
-          fastCrossingAnchor =
+          const anchor =
             distance > SPLIT_RESIZE_SNAP_RELEASE_PX ? pointer : null;
-          releasePending = false;
-          shouldSnap = true;
-        } else if (snapped) {
+
+          if (phase.kind === "snapped") {
+            phase.lastPointer = pointer;
+            phase.fastCrossingAnchor = anchor;
+            nextPhase = phase;
+          } else {
+            nextPhase = {
+              kind: "snapped",
+              lastPointer: pointer,
+              fastCrossingAnchor: anchor,
+            };
+          }
+        } else if (phase.kind !== "free") {
           if (distance <= SPLIT_RESIZE_SNAP_RELEASE_PX) {
-            fastCrossingAnchor = null;
-            releasePending = false;
-            shouldSnap = true;
+            if (phase.kind === "snapped") {
+              phase.lastPointer = pointer;
+              phase.fastCrossingAnchor = null;
+              nextPhase = phase;
+            } else {
+              nextPhase = {
+                kind: "snapped",
+                lastPointer: pointer,
+                fastCrossingAnchor: null,
+              };
+            }
           } else if (
-            fastCrossingAnchor !== null &&
-            Math.abs(pointer - fastCrossingAnchor) <=
+            phase.fastCrossingAnchor !== null &&
+            Math.abs(pointer - phase.fastCrossingAnchor) <=
               SPLIT_RESIZE_SNAP_RELEASE_PX
           ) {
-            releasePending = false;
-            shouldSnap = true;
-          } else if (!releasePending) {
-            releasePending = true;
-            shouldSnap = true;
+            if (phase.kind === "snapped") {
+              phase.lastPointer = pointer;
+              nextPhase = phase;
+            } else {
+              nextPhase = {
+                kind: "snapped",
+                lastPointer: pointer,
+                fastCrossingAnchor: phase.fastCrossingAnchor,
+              };
+            }
+          } else if (phase.kind === "snapped") {
+            nextPhase = {
+              kind: "releasing",
+              lastPointer: pointer,
+              fastCrossingAnchor: phase.fastCrossingAnchor,
+            };
           }
         }
       }
 
-      if (!shouldSnap) {
-        fastCrossingAnchor = null;
-        releasePending = false;
-        snapped = false;
+      if (nextPhase === null) {
+        if (phase.kind === "free") {
+          phase.lastPointer = pointer;
+        } else {
+          phase = { kind: "free", lastPointer: pointer };
+        }
+
         hideGuide();
 
         return {
@@ -277,7 +327,7 @@ export function createSplitResizeSnapSession(
         };
       }
 
-      snapped = true;
+      phase = nextPhase;
       showGuide(coordinate);
 
       return { coordinate, fraction, snapped: true };

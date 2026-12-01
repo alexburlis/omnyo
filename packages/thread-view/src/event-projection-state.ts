@@ -5,6 +5,7 @@ import type {
   EventProjectionTurnStatus,
 } from "./event-projection-types.js";
 import {
+  createAssistantStreamProjectionState,
   flushBufferedAssistantMessages,
   flushBufferedAssistantMessagesForTurn,
   type AssistantStreamProjectionState,
@@ -115,10 +116,7 @@ export function createProjectionState(): ProjectionState {
     closedTurnIds: new Set(),
     pendingFinalizationByTurnId: new Map(),
     threadInterruptedAt: null,
-    openAssistantMessagesByKey: new Map(),
-    assistantTextBuffersByKey: new Map(),
-    visibleAssistantMessageKeys: new Set(),
-    finalizedAssistantMessageKeys: new Set(),
+    ...createAssistantStreamProjectionState(),
     ...createReasoningProjectionState(),
     delegationParentToolCallIdsByProviderThreadId: new Map(),
     delegationParentToolCallIdsByTurnId: new Map(),
@@ -143,14 +141,16 @@ function compactProjectionTextBuffer(buffer: VisibleTextBuffer): void {
 export function copyProjectionStateForSnapshot(
   state: ProjectionState,
 ): ProjectionState {
-  for (const buffers of [
-    state.assistantTextBuffersByKey,
-    state.reasoningTextBuffersByKey,
-    state.fileEditStdoutBuffersByScopedCallKey,
-  ]) {
-    for (const buffer of buffers.values()) {
-      compactProjectionTextBuffer(buffer);
-    }
+  for (const stream of state.openAssistantStreamsByKey.values()) {
+    compactProjectionTextBuffer(stream.buffer);
+  }
+
+  for (const entry of state.openReasoningByKey.values()) {
+    compactProjectionTextBuffer(entry.textBuffer);
+  }
+
+  for (const buffer of state.fileEditStdoutBuffersByScopedCallKey.values()) {
+    compactProjectionTextBuffer(buffer);
   }
 
   for (const calls of [

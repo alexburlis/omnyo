@@ -33,12 +33,20 @@ interface UploadOutcome {
   reason: string | null;
 }
 
+type UploadJobPhase =
+  | { kind: "uploading"; controller: AbortController }
+  | { kind: "failed"; controller: AbortController; reason: string | null }
+  | {
+      kind: "complete";
+      controller: AbortController;
+      attachment: PromptDraftAttachment;
+    }
+  | { kind: "cancelled"; controller: AbortController };
+
 interface UploadJob {
   id: string;
   file: File;
-  controller: AbortController;
-  status: "uploading" | "failed" | "complete" | "cancelled";
-  reason: string | null;
+  phase: UploadJobPhase;
   claimed: boolean;
   added: boolean;
   attempt: Promise<UploadOutcome>;
@@ -156,39 +164,81 @@ function storeFor(key: string): UploadStore {
   return store;
 }
 
+function snapshotsMatch(
+  left: readonly PendingAttachmentUpload[],
+  right: readonly PendingAttachmentUpload[],
+): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+
+    if (
+      a.id !== b.id ||
+      a.file !== b.file ||
+      a.signal !== b.signal ||
+      a.status !== b.status ||
+      a.error !== b.error
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function publish(store: UploadStore): void {
-  store.snapshot = store.jobs.flatMap((job) => {
-    if (job.claimed || job.status === "complete" || job.status === "cancelled")
+  const nextSnapshot = store.jobs.flatMap((job): PendingAttachmentUpload[] => {
+    if (
+      job.claimed ||
+      job.phase.kind === "complete" ||
+      job.phase.kind === "cancelled"
+    ) {
       return [];
+    }
+
+    const phase = job.phase;
 
     return [
       {
         id: job.id,
         file: job.file,
-        signal: job.controller.signal,
-        status: job.status,
-        error: job.reason,
+        signal: phase.controller.signal,
+        status: phase.kind,
+        error: phase.kind === "failed" ? phase.reason : null,
         cancel: () => {
-          job.status = "cancelled";
-          job.controller.abort();
+          if (job.phase.kind === "cancelled" || job.phase.kind === "complete") {
+            return;
+          }
+
+          const controller = job.phase.controller;
+          job.phase = { kind: "cancelled", controller };
+          controller.abort();
           job.store.jobs = job.store.jobs.filter(
             (existing) => existing !== job,
           );
           publish(job.store);
         },
-        ...(job.status === "failed" ? { retry: () => startJob(job) } : {}),
+        ...(phase.kind === "failed" ? { retry: () => startJob(job) } : {}),
       },
     ];
   });
+
+  if (snapshotsMatch(store.snapshot, nextSnapshot)) {
+    return;
+  }
+
+  store.snapshot = nextSnapshot.length === 0 ? EMPTY_UPLOADS : nextSnapshot;
 
   for (const listener of store.listeners) listener();
 }
 
 function startJob(job: UploadJob): void {
   const controller = new AbortController();
-  job.controller = controller;
-  job.status = "uploading";
-  job.reason = null;
+  job.phase = { kind: "uploading", controller };
   job.outcome = null;
   job.attempt = scheduleUpload(async () => {
     let outcome: UploadOutcome;
@@ -210,14 +260,18 @@ function startJob(job: UploadJob): void {
       } else {
         const attachment = await job.upload(job.file, controller.signal);
 
-        if (controller.signal.aborted) {
+        if (
+          controller.signal.aborted ||
+          job.phase.kind === "cancelled" ||
+          job.phase.controller !== controller
+        ) {
           outcome = {
             attachment: null,
             failed: true,
             reason: "Upload cancelled",
           };
         } else {
-          job.status = "complete";
+          job.phase = { kind: "complete", controller, attachment };
 
           if (!job.claimed) {
             job.onUploaded(attachment);
@@ -244,13 +298,13 @@ function startJob(job: UploadJob): void {
       };
     }
 
-    if (job.controller !== controller) return outcome;
+    if (job.phase.controller !== controller) return outcome;
     job.outcome = outcome;
 
-    if (controller.signal.aborted) job.status = "cancelled";
-    else if (outcome.failed) {
-      job.status = "failed";
-      job.reason = outcome.reason;
+    if (controller.signal.aborted || job.phase.kind === "cancelled") {
+      job.phase = { kind: "cancelled", controller };
+    } else if (outcome.failed) {
+      job.phase = { kind: "failed", controller, reason: outcome.reason };
 
       if (!job.claimed)
         appToast.error("Attachment upload failed", {
@@ -258,7 +312,7 @@ function startJob(job: UploadJob): void {
         });
     }
 
-    if (job.status === "complete" || job.status === "cancelled") {
+    if (job.phase.kind === "complete" || job.phase.kind === "cancelled") {
       job.store.jobs = job.store.jobs.filter((existing) => existing !== job);
     }
 
@@ -315,9 +369,7 @@ export function usePendingAttachmentUploads(targetKey: string | null) {
       const jobs = files.map((file): UploadJob => ({
         id: nanoid(),
         file,
-        controller: new AbortController(),
-        status: "uploading",
-        reason: null,
+        phase: { kind: "uploading", controller: new AbortController() },
         claimed: false,
         added: false,
         attempt: Promise.resolve({
@@ -349,7 +401,7 @@ export function usePendingAttachmentUploads(targetKey: string | null) {
       const jobs = store.jobs.filter(
         (job) =>
           !job.claimed &&
-          (job.status === "uploading" || job.status === "failed"),
+          (job.phase.kind === "uploading" || job.phase.kind === "failed"),
       );
 
       if (jobs.length === 0) return null;
@@ -386,16 +438,27 @@ export function usePendingAttachmentUploads(targetKey: string | null) {
           for (const job of jobs) {
             job.claimed = false;
 
-            if (job.outcome?.attachment && !job.added) {
-              job.onUploaded(job.outcome.attachment);
-              job.added = true;
-            } else if (job.status !== "complete") {
-              if (job.status === "cancelled") {
-                job.status = "failed";
-                job.reason = "Upload cancelled";
-              }
+            switch (job.phase.kind) {
+              case "complete":
+                if (!job.added) {
+                  job.onUploaded(job.phase.attachment);
+                  job.added = true;
+                }
 
-              if (!job.store.jobs.includes(job)) job.store.jobs.push(job);
+                break;
+              case "cancelled":
+                job.phase = {
+                  kind: "failed",
+                  controller: job.phase.controller,
+                  reason: "Upload cancelled",
+                };
+
+                if (!job.store.jobs.includes(job)) job.store.jobs.push(job);
+                break;
+              case "uploading":
+              case "failed":
+                if (!job.store.jobs.includes(job)) job.store.jobs.push(job);
+                break;
             }
 
             publish(job.store);

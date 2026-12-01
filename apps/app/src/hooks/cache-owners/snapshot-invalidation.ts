@@ -1,81 +1,128 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-interface RefreshState {
-  timer: ReturnType<typeof setTimeout> | null;
-  unsubscribe: (() => void) | null;
-  supersedeActive: boolean;
-  canceling: boolean;
-}
+type SnapshotInvalidationState =
+  | {
+      kind: "debouncing";
+      timer: ReturnType<typeof setTimeout>;
+      supersedeActive: boolean;
+    }
+  | { kind: "waiting-for-active"; unsubscribe: () => void }
+  | { kind: "canceling-active" };
 
 export function createSnapshotInvalidator(queryKey: QueryKey) {
-  const refreshStates = new WeakMap<QueryClient, RefreshState>();
+  const refreshStates = new WeakMap<QueryClient, SnapshotInvalidationState>();
   const filters = { queryKey, exact: true };
+
+  function scheduleDebouncedRefetch(
+    queryClient: QueryClient,
+    supersedeActive: boolean,
+  ): void {
+    const entry: Extract<SnapshotInvalidationState, { kind: "debouncing" }> = {
+      kind: "debouncing",
+      timer: setTimeout(() => {
+        if (refreshStates.get(queryClient) !== entry) {
+          return;
+        }
+
+        if (entry.supersedeActive) {
+          const cancelingState: SnapshotInvalidationState = {
+            kind: "canceling-active",
+          };
+
+          refreshStates.set(queryClient, cancelingState);
+          void queryClient
+            .cancelQueries(
+              { ...filters, type: "active" },
+              { revert: false, silent: true },
+            )
+            .then(() => {
+              if (refreshStates.get(queryClient) !== cancelingState) {
+                return;
+              }
+
+              refreshStates.delete(queryClient);
+              void queryClient.refetchQueries(
+                { ...filters, type: "active" },
+                { cancelRefetch: false },
+              );
+            });
+
+          return;
+        }
+
+        if (queryClient.isFetching(filters) > 0) {
+          let active = true;
+
+          const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+            if (!active || queryClient.isFetching(filters) > 0) {
+              return;
+            }
+
+            active = false;
+            unsubscribe();
+
+            if (refreshStates.get(queryClient) === waitingState) {
+              refreshStates.delete(queryClient);
+              invalidate(queryClient);
+            }
+          });
+
+          const waitingState: SnapshotInvalidationState = {
+            kind: "waiting-for-active",
+            unsubscribe: () => {
+              active = false;
+              unsubscribe();
+            },
+          };
+
+          refreshStates.set(queryClient, waitingState);
+
+          return;
+        }
+
+        refreshStates.delete(queryClient);
+        void queryClient.refetchQueries(
+          { ...filters, type: "active" },
+          { cancelRefetch: false },
+        );
+      }, 0),
+      supersedeActive,
+    };
+
+    refreshStates.set(queryClient, entry);
+  }
 
   function invalidate(
     queryClient: QueryClient,
     options: { supersedeActive?: boolean } = {},
   ): void {
     void queryClient.invalidateQueries({ ...filters, refetchType: "none" });
-    let state = refreshStates.get(queryClient);
+    const current = refreshStates.get(queryClient);
+    const supersedeActive = Boolean(options.supersedeActive);
 
-    if (!state) {
-      state = {
-        timer: null,
-        unsubscribe: null,
-        supersedeActive: false,
-        canceling: false,
-      };
-      refreshStates.set(queryClient, state);
-    }
+    if (!current) {
+      scheduleDebouncedRefetch(queryClient, supersedeActive);
 
-    if (options.supersedeActive) {
-      state.supersedeActive = true;
-      state.unsubscribe?.();
-      state.unsubscribe = null;
-    }
-
-    if (state.timer !== null || state.unsubscribe !== null || state.canceling)
       return;
-    const pending = state;
-    pending.timer = setTimeout(() => {
-      pending.timer = null;
+    }
 
-      if (pending.supersedeActive) {
-        pending.canceling = true;
-        void queryClient
-          .cancelQueries(
-            { ...filters, type: "active" },
-            { revert: false, silent: true },
-          )
-          .then(() => {
-            if (refreshStates.get(queryClient) !== pending) return;
-            pending.canceling = false;
-            pending.supersedeActive = false;
-            void queryClient.refetchQueries(
-              { ...filters, type: "active" },
-              { cancelRefetch: false },
-            );
-          });
+    switch (current.kind) {
+      case "debouncing":
+        if (supersedeActive) {
+          current.supersedeActive = true;
+        }
 
         return;
-      }
-
-      if (queryClient.isFetching(filters) > 0) {
-        pending.unsubscribe = queryClient.getQueryCache().subscribe(() => {
-          if (queryClient.isFetching(filters) > 0) return;
-          pending.unsubscribe?.();
-          pending.unsubscribe = null;
-          invalidate(queryClient);
-        });
+      case "waiting-for-active":
+        if (supersedeActive) {
+          current.unsubscribe();
+          scheduleDebouncedRefetch(queryClient, true);
+        }
 
         return;
-      }
-
-      void queryClient.refetchQueries(
-        { ...filters, type: "active" },
-        { cancelRefetch: false },
-      );
-    }, 0);
+      case "canceling-active":
+        return;
+    }
   }
 
   function dispose(queryClient: QueryClient): void {
@@ -83,8 +130,12 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
 
     if (!state) return;
 
-    if (state.timer !== null) clearTimeout(state.timer);
-    state.unsubscribe?.();
+    if (state.kind === "debouncing") {
+      clearTimeout(state.timer);
+    } else if (state.kind === "waiting-for-active") {
+      state.unsubscribe();
+    }
+
     refreshStates.delete(queryClient);
   }
 

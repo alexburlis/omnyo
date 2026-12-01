@@ -59,13 +59,15 @@ flowchart LR
     destroyed["destroyed"]
     __start --> creating
     creating -->|"provision.requested"| provisioning
-    creating -->|"provision.failed<br/>provision.cancelled"| error
+    creating -->|"provision.failed<br/>provision.cancelled<br/>teardown.started"| error
     creating -->|"destroy.recorded"| destroyed
     provisioning -->|"provision.succeeded<br/>provision.cancelled (workspace on disk)"| ready
-    provisioning -->|"provision.failed"| error
-    provisioning -->|"provision.cancelled (no workspace)"| destroyed
+    provisioning -->|"provision.failed<br/>teardown.started"| error
+    provisioning -->|"provision.cancelled (no workspace)<br/>destroy.recorded"| destroyed
     ready -->|"provision.requested"| provisioning
+    ready -->|"teardown.started"| error
     ready -->|"destroy.recorded"| destroyed
     error -->|"provision.requested"| provisioning
+    error -->|"teardown.started"| error
     error -->|"destroy.recorded"| destroyed
 ```
