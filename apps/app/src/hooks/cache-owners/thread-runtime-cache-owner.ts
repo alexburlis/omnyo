@@ -3,14 +3,12 @@ import { nanoid } from "nanoid";
 import type {
   ClientTurnRequestId,
   Environment,
-  Host,
   PromptHistoryEntry,
   ResolvedThreadExecutionOptions,
   ThreadListEntry,
   ThreadQueuedMessage,
   ThreadRuntimeState,
   ThreadStatus,
-  ThreadWithRuntime,
 } from "@omnyo/domain";
 import type {
   CreateQueuedMessageRequest,
@@ -22,7 +20,6 @@ import type {
   ThreadResponse,
   ThreadSearchResponse,
   ThreadTimelineResponse,
-  SystemAppUpdateStatus,
   TimelineRow,
   TimelineUserConversationRow,
   UpdateQueuedMessageRequest,
@@ -50,7 +47,10 @@ import {
   removePendingSentMessage,
 } from "./pending-sent-messages";
 import { prependPromptHistoryEntry } from "@/lib/prompt-history";
-import { readCachedThreadDispatchWait } from "./dispatch-readiness-cache-owner";
+import {
+  optimisticSendWait,
+  predictCachedThreadSendWait,
+} from "./dispatch-readiness-cache-owner";
 import {
   localQueuedMessageWork,
   withLocalThreadWork,
@@ -82,12 +82,10 @@ import {
 } from "@/lib/inbox-predictions";
 import {
   environmentQueryKey,
-  hostsQueryKey,
   projectPromptHistoryQueryKey,
   projectSourceBranchesQueryKeyPrefix,
   threadPromptHistoryQueryKey,
   threadQueryKey,
-  systemAppUpdateQueryKey,
   threadQueuedMessagesQueryKey,
   threadSearchQueryKeyPrefix,
   threadsQueryKey,
@@ -805,111 +803,7 @@ function hasUnmanagedCheckoutIntent(request: AppCreateThreadRequest): boolean {
   );
 }
 
-export function predictCachedThreadSendWait(
-  queryClient: QueryClient,
-  request: Pick<SendThreadMessageMutationRequest, "id" | "mode" | "sendAt">,
-): NonNullable<ThreadQueuedMessage["waitingOn"]> | undefined {
-  return optimisticSendWait(
-    queryClient,
-    request,
-    queryClient.getQueryData<ThreadResponse>(threadQueryKey(request.id)),
-  );
-}
-
-function cachedThreadHost(
-  queryClient: QueryClient,
-  thread: ThreadWithRuntime | undefined,
-): Host | undefined {
-  if (thread?.environmentId == null) return undefined;
-
-  const hostId = queryClient.getQueryData<Pick<Environment, "hostId">>(
-    environmentQueryKey(thread.environmentId),
-  )?.hostId;
-
-  if (hostId === undefined) return undefined;
-
-  return queryClient
-    .getQueryData<Host[]>(hostsQueryKey())
-    ?.find((host) => host.id === hostId);
-}
-
-function isMachineWaitingForExecution(host: Host): boolean {
-  return (
-    host.lifecycle.suspendedAt !== null ||
-    host.lifecycle.phase === "suspending" ||
-    host.lifecycle.phase === "suspended" ||
-    host.lifecycle.phase === "resuming"
-  );
-}
-
-function hasCachedAutomaticRetry(
-  queryClient: QueryClient,
-  threadId: string,
-): boolean {
-  return (
-    getQueuedMessages(queryClient, threadId)?.some(
-      (message) => message.payload.kind === "retry",
-    ) ?? false
-  );
-}
-
-function optimisticSendWait(
-  queryClient: QueryClient,
-  request: Pick<
-    SendThreadMessageMutationRequest,
-    "id" | "mode" | "sendAt" | "sendNow" | "expectedPluginWait"
-  >,
-  thread: ThreadWithRuntime | undefined,
-): NonNullable<ThreadQueuedMessage["waitingOn"]> | undefined {
-  const sendNow = request.sendNow === true;
-
-  if (!sendNow && request.expectedPluginWait !== undefined)
-    return request.expectedPluginWait;
-
-  const resting =
-    thread === undefined ||
-    thread.status === "idle" ||
-    thread.status === "pending" ||
-    thread.status === "error";
-
-  if (
-    resting &&
-    queryClient.getQueryData<SystemAppUpdateStatus>(systemAppUpdateQueryKey())
-      ?.newTurnsPausedForUpdate === true
-  )
-    return { kind: "server-update" };
-
-  if (!sendNow && request.sendAt !== undefined && request.sendAt > Date.now())
-    return { kind: "time" };
-
-  if (thread?.status === "stopping") return { kind: "stopping" };
-
-  if (!sendNow && resting && hasCachedAutomaticRetry(queryClient, request.id))
-    return { kind: "thread-busy" };
-
-  const host = cachedThreadHost(queryClient, thread);
-
-  if (host !== undefined && isMachineWaitingForExecution(host))
-    return { kind: "host-offline", hostName: host.name };
-
-  if (resting && host?.availability === "away")
-    return { kind: "host-away", hostName: host.name };
-
-  if (
-    host?.status === "disconnected" &&
-    (resting || request.mode === "queue-if-active")
-  )
-    return { kind: "host-offline", hostName: host.name };
-
-  if (thread?.status === "active" || thread?.status === "starting")
-    return request.mode === "queue-if-active"
-      ? { kind: "thread-busy" }
-      : undefined;
-
-  if (sendNow) return undefined;
-
-  return readCachedThreadDispatchWait({ queryClient, threadId: request.id });
-}
+export { predictCachedThreadSendWait };
 
 function applyOptimisticAcceptedTurnThreadState(
   queryClient: QueryClient,

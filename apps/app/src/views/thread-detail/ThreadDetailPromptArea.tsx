@@ -3,6 +3,10 @@ import {
   outboxEntryPlacement,
   queuedMessageShowsInChat,
 } from "@/lib/send-outbox/timeline-submissions";
+import {
+  readTurnStartSubmissions,
+  subscribeTurnStartSubmissions,
+} from "@/lib/send-outbox/turn-start-submissions";
 import { usePendingQueueFollowUps } from "@/hooks/usePendingQueueFollowUps";
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
 import { ThreadInboxReason } from "@/components/thread/ThreadInboxReason";
@@ -47,6 +51,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -2290,12 +2295,23 @@ export function ThreadDetailPromptArea({
   const composerWorking =
     queuedMessagesAwaitingCompaction.length === 0 ? working : null;
 
+  const turnStartSubmissionIds = useSyncExternalStore(
+    subscribeTurnStartSubmissions,
+    readTurnStartSubmissions,
+    readTurnStartSubmissions,
+  );
+
   const actionableQueuedMessages = useMemo(
     () =>
       queuedMessages.filter(
-        (message) => !queuedMessageShowsInChat(message, runtimeDisplayStatus),
+        (message) =>
+          !queuedMessageShowsInChat(
+            message,
+            runtimeDisplayStatus,
+            turnStartSubmissionIds,
+          ),
       ),
-    [queuedMessages, runtimeDisplayStatus],
+    [queuedMessages, runtimeDisplayStatus, turnStartSubmissionIds],
   );
 
   const pendingQueueFollowUps = usePendingQueueFollowUps(
@@ -2498,6 +2514,7 @@ export function ThreadDetailPromptArea({
                     entry,
                     thread.id,
                     runtimeDisplayStatus,
+                    turnStartSubmissionIds,
                   ) === "card",
               )}
             />

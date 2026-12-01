@@ -22,8 +22,56 @@ import {
   stopTypeAheadCapture,
   takeTypeAhead,
 } from "@/lib/typed-ahead";
+import type { OutboxEntry } from "@/lib/send-outbox/send-outbox-entry";
 import { DefaultPaneContextProvider, PaneContext } from "./PaneContext";
 import { PendingThreadChat } from "./PendingThreadChat";
+
+const wsState = vi.hoisted(() => ({
+  connectionState: "connected" as "connected" | "reconnecting" | "disconnected",
+}));
+
+const outboxState = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+
+  return {
+    entries: [] as OutboxEntry[],
+    listeners,
+    setEntries(next: OutboxEntry[]) {
+      this.entries = next;
+
+      for (const listener of listeners) listener();
+    },
+  };
+});
+
+vi.mock("@/lib/ws", () => ({
+  wsManager: {
+    getConnectionState: () => wsState.connectionState,
+    getConnectionStatus: () => ({
+      state: wsState.connectionState,
+      reconnectAttempt: 0,
+      lastError: null,
+    }),
+    onConnectionStateChange: () => () => undefined,
+  },
+}));
+
+vi.mock("@/lib/send-outbox/send-outbox", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("@/lib/send-outbox/send-outbox")>();
+
+  return {
+    ...original,
+    readSendOutboxSnapshot: () => outboxState.entries,
+    subscribeSendOutbox: (listener: () => void) => {
+      outboxState.listeners.add(listener);
+
+      return () => {
+        outboxState.listeners.delete(listener);
+      };
+    },
+  };
+});
 
 const titleBar = vi.hoisted(() => ({ hostsRightPanelToggle: false }));
 
@@ -67,6 +115,8 @@ afterEach(() => {
   stopTypeAheadCapture();
   takeTypeAhead();
   titleBar.hostsRightPanelToggle = false;
+  wsState.connectionState = "connected";
+  outboxState.entries = [];
   window.sessionStorage.clear();
   window.localStorage.clear();
 });
@@ -262,5 +312,54 @@ describe("PendingThreadChat", () => {
     fireEvent.focus(pendingEditor);
 
     expect(editor.insertTypedText).not.toHaveBeenCalled();
+  });
+
+  it("shows Starting... while connected even if an outbox entry is waiting, and Waiting for connection... when disconnected", () => {
+    const waitingEntryFor = (pendingChatId: string): OutboxEntry => ({
+      schema: 1,
+      submissionId: "sub_00000000000000000000000000000001",
+      storeId: "store-test",
+      sequence: 1,
+      createdAt: 1,
+      state: { kind: "waiting" },
+      attachments: [],
+      action: {
+        kind: "new-thread",
+        pendingChatId,
+        thread: {
+          projectId: "project-pending-thread-chat",
+          providerId: "codex",
+          origin: "app",
+          startedOnBehalfOf: null,
+          originKind: null,
+          model: "model",
+          reasoningLevel: "high",
+          permissionMode: "full",
+          environment: {
+            type: "reuse",
+            environmentId: "environment-pending",
+          },
+          input: [{ type: "text", text: "first prompt", mentions: [] }],
+        },
+      },
+    });
+
+    const connected = startPendingChat("first prompt");
+    act(() => {
+      outboxState.setEntries([waitingEntryFor(connected.pending.id)]);
+    });
+
+    expect(screen.getByRole("status").textContent).toBe("Starting...");
+
+    cleanup();
+    wsState.connectionState = "reconnecting";
+    const offline = startPendingChat("first prompt");
+    act(() => {
+      outboxState.setEntries([waitingEntryFor(offline.pending.id)]);
+    });
+
+    expect(screen.getByRole("status").textContent).toBe(
+      "Waiting for connection...",
+    );
   });
 });

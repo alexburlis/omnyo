@@ -175,21 +175,25 @@ function fixture() {
   return { queryClient, sidebar, args };
 }
 
-it("keeps staged input pending until a real delivery receipt", async () => {
+it("keeps staged input running when connected until a real delivery receipt", async () => {
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { readTurnStartSubmissions } = await import("./turn-start-submissions");
   const { queryClient, sidebar, args } = fixture();
   await outbox.startSendOutbox(queryClient);
   expect(await stageTimelineFollowUp(args)).toBe(true);
   expect(sidebar()).toMatchObject({
-    status: "idle",
-    queuedWork: "waiting",
+    status: "active",
+    runtime: { displayStatus: "active" },
+    queuedWork: "none",
     work: {
-      primary: { label: "waiting", reason: { text: "Sending message" } },
+      primary: { label: "working" },
+      waits: [],
     },
   });
   expect(state.entries).toHaveLength(1);
   const entry = state.entries[0]!;
+  expect(readTurnStartSubmissions().has(entry.submissionId)).toBe(true);
   const delivered = state.onDelivered;
 
   if (delivered === null) throw new Error("No delivery callback");
@@ -206,6 +210,7 @@ it("keeps staged input pending until a real delivery receipt", async () => {
       replayed: false,
     },
   });
+  expect(readTurnStartSubmissions().has(entry.submissionId)).toBe(true);
   expect(
     queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
   ).toBe(true);
@@ -246,7 +251,8 @@ it("restores offline outbox state and clears a discard from another tab without 
   expect(sidebar()?.work?.waits ?? []).toEqual([]);
 });
 
-it("clears a failed durable entry while preserving another pending send", async () => {
+it("clears a failed durable entry while preserving another pending send (offline)", async () => {
+  state.connection = "reconnecting";
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
   const { queryClient, sidebar, args } = fixture();
@@ -270,4 +276,34 @@ it("clears a failed durable entry while preserving another pending send", async 
   await outbox.discardOutboxEntry(second.submissionId);
   expect(sidebar()?.queuedWork).toBe("none");
   expect(sidebar()?.work?.waits ?? []).toEqual([]);
+});
+
+it("starts running on first connected send, keeps follow-up clean, and clears turn-start on failure", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { readTurnStartSubmissions } = await import("./turn-start-submissions");
+  const { queryClient, sidebar, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  expect(await stageTimelineFollowUp(args)).toBe(true);
+  expect(await stageTimelineFollowUp(args)).toBe(true);
+
+  const first = state.entries[0]!;
+  const second = state.entries[1]!;
+
+  expect(sidebar()).toMatchObject({
+    status: "active",
+    queuedWork: "none",
+    work: { primary: { label: "working" }, waits: [] },
+  });
+  expect(readTurnStartSubmissions().has(first.submissionId)).toBe(true);
+  expect(readTurnStartSubmissions().has(second.submissionId)).toBe(false);
+
+  await state.store.setState(first.submissionId, {
+    kind: "paused",
+    code: "denied",
+    message: "Denied",
+  });
+  await vi.waitFor(() => expect(sidebar()?.status).toBe("idle"));
+  expect(readTurnStartSubmissions().has(first.submissionId)).toBe(false);
+  await outbox.discardOutboxEntry(second.submissionId);
 });

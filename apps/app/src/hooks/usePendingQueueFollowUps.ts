@@ -11,6 +11,10 @@ import {
   readStagingFollowUps,
   subscribeStagingFollowUps,
 } from "@/lib/send-outbox/staging-follow-ups";
+import {
+  readTurnStartSubmissions,
+  subscribeTurnStartSubmissions,
+} from "@/lib/send-outbox/turn-start-submissions";
 import { pendingQueueFollowUps } from "@/lib/send-outbox/timeline-submissions";
 
 export function usePendingQueueFollowUps(
@@ -30,8 +34,22 @@ export function usePendingQueueFollowUps(
     readSendOutboxSnapshot,
   );
 
+  const turnStartSubmissionIds = useSyncExternalStore(
+    subscribeTurnStartSubmissions,
+    readTurnStartSubmissions,
+    readTurnStartSubmissions,
+  );
+
   return useMemo(
-    () => pendingQueueFollowUps(threadId, status, staging, entries, queue),
-    [threadId, status, staging, entries, queue],
+    () =>
+      pendingQueueFollowUps(
+        threadId,
+        status,
+        staging,
+        entries,
+        queue,
+        turnStartSubmissionIds,
+      ),
+    [threadId, status, staging, entries, queue, turnStartSubmissionIds],
   );
 }

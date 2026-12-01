@@ -17,6 +17,7 @@ import {
   threadsQueryKey,
 } from "../queries/query-keys";
 import { patchCachedQueryData } from "./cache-effect-utils";
+import { isPagedThreadListQueryKey } from "./query-cache";
 import {
   localQueuedMessageWork,
   projectLocalThreadWork,
@@ -50,6 +51,7 @@ interface ComposerInput {
   kind: "active" | "queued";
   accepted: boolean;
   acceptedAfter: number | null;
+  awaitsQueueDispatch: boolean;
   queuedMessage: LocalQueuedMessage | null;
   localWork: QueuedMessageWork | null;
 }
@@ -109,6 +111,7 @@ export function retainPendingComposerThreadState(
   previous: ThreadStatusFields | undefined,
   queuedMessage: LocalQueuedMessage | null = null,
   localWork: QueuedMessageWork | null = null,
+  awaitsQueueDispatch = false,
 ): void {
   const state = composerThreadState(queryClient, threadId);
   state.authoritative ??= previous ? threadStatusSnapshot(previous) : null;
@@ -116,6 +119,7 @@ export function retainPendingComposerThreadState(
     kind,
     accepted: false,
     acceptedAfter: null,
+    awaitsQueueDispatch,
     queuedMessage,
     localWork,
   });
@@ -160,9 +164,18 @@ export function cancelPendingComposerThreadStatusReads(
   queryClient: QueryClient,
   threadId: string,
 ): Promise<void[]> {
+  const threadsPrefix = threadsQueryKey()[0];
+
   return Promise.all(
     pendingComposerThreadStatusQueryKeys(threadId).map((queryKey) =>
-      queryClient.cancelQueries({ queryKey }),
+      queryClient.cancelQueries({
+        queryKey,
+        ...(queryKey[0] === threadsPrefix
+          ? {
+              predicate: (query) => !isPagedThreadListQueryKey(query.queryKey),
+            }
+          : {}),
+      }),
     ),
   );
 }
@@ -310,6 +323,31 @@ export function hasPendingComposerThreadState(
   ].some((input) => !input.accepted);
 }
 
+function isDispatchingAcceptedQueue(incoming: ThreadStatusFields): boolean {
+  if (incoming.status !== "idle") return false;
+
+  if (carriesWork(incoming) && incoming.work !== null)
+    return (
+      incoming.work.primary.label === "working" &&
+      incoming.work.activity.some((item) => item.kind === "queue") &&
+      incoming.work.requiredInput.length === 0 &&
+      incoming.work.failures.length === 0 &&
+      incoming.work.waits.length === 0
+    );
+
+  if ("queuedWork" in incoming && incoming.queuedWork === "waiting")
+    return true;
+
+  if (
+    "queuedMessageCount" in incoming &&
+    typeof incoming.queuedMessageCount === "number" &&
+    incoming.queuedMessageCount > 0
+  )
+    return true;
+
+  return false;
+}
+
 export function reconcileComposerThreadState<T extends ThreadStatusFields>(
   queryClient: QueryClient,
   threadId: string,
@@ -343,11 +381,21 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
     if (!input.accepted) continue;
 
     if (
-      source === "fresh-read" ||
+      (source === "fresh-read" &&
+        !(
+          input.kind === "active" &&
+          input.awaitsQueueDispatch &&
+          isDispatchingAcceptedQueue(incoming)
+        )) ||
       (stoppedAfterAcceptance &&
         input.kind === "active" &&
         input.acceptedAfter !== null &&
-        incoming.updatedAt > input.acceptedAfter)
+        incoming.updatedAt > input.acceptedAfter) ||
+      (source === "realtime" &&
+        input.kind === "active" &&
+        input.acceptedAfter !== null &&
+        incoming.updatedAt > input.acceptedAfter &&
+        incoming.status === "error")
     )
       state.inputs.delete(token);
   }
@@ -357,13 +405,16 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
       ? { ...incoming, ...previous }
       : incoming;
 
+  let clearInterimQueuedWork = false;
+  let hasQueuedInput = false;
+
   for (const input of state.inputs.values()) {
     if (
       input.kind === "active" &&
       incoming.status !== "active" &&
       incoming.status !== "starting" &&
       incoming.status !== "stopping"
-    )
+    ) {
       projected = {
         ...projected,
         status: current?.status === "stopping" ? "stopping" : "active",
@@ -378,15 +429,42 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
         },
       };
 
-    if (input.kind === "queued" && "queuedWork" in incoming)
-      projected = { ...projected, queuedWork: "waiting" };
+      if (
+        input.accepted &&
+        input.awaitsQueueDispatch &&
+        isDispatchingAcceptedQueue(incoming)
+      )
+        clearInterimQueuedWork = true;
+    }
+
+    if (input.kind === "queued") {
+      hasQueuedInput = true;
+
+      if ("queuedWork" in incoming)
+        projected = { ...projected, queuedWork: "waiting" };
+    }
   }
+
+  if (
+    clearInterimQueuedWork &&
+    !hasQueuedInput &&
+    "queuedWork" in projected &&
+    projected.queuedWork === "waiting"
+  )
+    projected = { ...projected, queuedWork: "none" };
 
   const unaccepted = [...state.inputs.values()].filter(
     (input) => !input.accepted,
   );
 
-  if (unaccepted.length === 0 || !carriesWork(projected)) return projected;
+  const promotedToActive =
+    projected.status !== incoming.status &&
+    projected.status === "active" &&
+    carriesWork(projected) &&
+    projected.work?.primary.label !== "working";
+
+  if ((unaccepted.length === 0 && !promotedToActive) || !carriesWork(projected))
+    return projected;
 
   const thread = {
     id: threadId,

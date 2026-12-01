@@ -203,6 +203,70 @@ describe("inbox predictions", () => {
     ]);
     expect(startInboxTurn(base, "thr_c")).toBe(base);
     expect(startInboxTurn(base, "thr_q")).toBe(base);
+
+    const added = startInboxTurn(snapshot({}), "thr_missing", {
+      fallback: {
+        projectId: "proj_1",
+        title: "Missing chat",
+        shelved: false,
+        sortAt: 100,
+      },
+    });
+
+    expect(added.running).toMatchObject([
+      {
+        threadId: "thr_missing",
+        title: "Missing chat",
+        view: "running",
+        state: "working",
+        running: { label: "Working", progress: null },
+      },
+    ]);
+
+    const shelved = entry("thr_shelf", {
+      shelved: true,
+      view: "resting",
+      state: "resting",
+      card: null,
+    });
+
+    const fromShelf = startInboxTurn(
+      snapshot({ shelf: [shelved] }),
+      "thr_shelf",
+    );
+
+    expect(fromShelf.running).toMatchObject([
+      {
+        threadId: "thr_shelf",
+        shelved: true,
+        view: "running",
+        state: "working",
+      },
+    ]);
+    expect(fromShelf.shelf).toMatchObject([
+      {
+        threadId: "thr_shelf",
+        shelved: true,
+        view: "running",
+        state: "working",
+      },
+    ]);
+
+    const waitingWithoutRow = entry("thr_wait_null", {
+      view: "waiting",
+      state: "waiting",
+      card: null,
+      waiting: null,
+    });
+
+    expect(
+      ids(
+        startInboxTurn(
+          snapshot({ waiting: [waitingWithoutRow] }),
+          "thr_wait_null",
+        ).running,
+      ),
+    ).toEqual(["thr_wait_null"]);
   });
 
   it("starts a retry only for the failed chat's card, including a failed child chat", () => {
@@ -448,7 +512,9 @@ it.each(["question", "problem"] as const)(
       inbox: [entry("thr_a", { card: card({ kind }) })],
     });
 
-    expect(queueInboxSend(before, "thr_a", "Sending message")).toBe(before);
+    expect(queueInboxSend(before, "thr_a", "Waiting for a connection")).toBe(
+      before,
+    );
   },
 );
 

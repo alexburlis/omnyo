@@ -213,4 +213,62 @@ describe("follow-up placement", () => {
       ).toEqual([]);
     }
   });
+
+  it("keeps a turn-starting submission in the chat timeline while a second follow-up queues", () => {
+    const turnStarts = new Set(["sub_outbox", "sub_follow_up"]);
+
+    const secondStaging: StagingFollowUp = {
+      ...stagingFollowUp,
+      submissionId: "sub_second",
+      input: [{ type: "text", text: "second message", mentions: [] }],
+    };
+
+    expect(
+      pendingTimelineSubmissions(
+        threadId,
+        "active",
+        [secondStaging],
+        [waitingOutboxEntry],
+        [],
+        turnStarts,
+      ).map((item) => item.row.text),
+    ).toEqual(["still in the outbox"]);
+    expect(
+      outboxEntryPlacement(waitingOutboxEntry, threadId, "active", turnStarts),
+    ).toBe("chat");
+    expect(
+      pendingQueueFollowUps(
+        threadId,
+        "active",
+        [secondStaging],
+        [waitingOutboxEntry],
+        [],
+        turnStarts,
+      ).map(textOf),
+    ).toEqual(["second message"]);
+
+    expect(queuedMessageShowsInChat(queuedFollowUp, "active", turnStarts)).toBe(
+      true,
+    );
+    expect(
+      pendingTimelineSubmissions(
+        threadId,
+        "active",
+        [],
+        [],
+        [queuedFollowUp],
+        turnStarts,
+      ).map((item) => item.row.text),
+    ).toEqual(["also explain this"]);
+    expect(
+      queuedSubmissionIds(
+        threadId,
+        "active",
+        [secondStaging],
+        [],
+        [queuedFollowUp],
+        turnStarts,
+      ),
+    ).toEqual(new Set(["sub_second"]));
+  });
 });

@@ -1,4 +1,5 @@
 import { useWaitingToSendEntries } from "@/components/promptbox/banner/WaitingToSendCard";
+import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import {
   useLayoutEffect,
   useRef,
@@ -51,10 +52,12 @@ function insertTypeAheadOnEditorFocus(
 
 export function PendingThreadChat({ pendingId }: { pendingId: string }) {
   const pending = usePendingChat(pendingId);
+  const connectionState = useServerConnectionState();
+  const waitingToSendEntries = useWaitingToSendEntries(pendingId);
 
-  const waitingToSend = useWaitingToSendEntries(pendingId).some(
-    (entry) => entry.state.kind === "waiting",
-  );
+  const waitingForConnection =
+    connectionState !== "connected" &&
+    waitingToSendEntries.some((entry) => entry.state.kind === "waiting");
 
   const { isBoundedPane } = usePaneContext();
   const promptBoxRef = useRef<PromptBoxHandle | null>(null);
@@ -141,7 +144,11 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
               />
             ) : (
               <TimelineWorkingStatus
-                label={waitingToSend ? "Waiting to send" : "Starting..."}
+                label={
+                  waitingForConnection
+                    ? "Waiting for connection..."
+                    : "Starting..."
+                }
               />
             )}
           </div>

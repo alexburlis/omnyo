@@ -12,6 +12,7 @@ import {
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import {
   sidebarNavigationQueryKey,
+  systemAppUpdateQueryKey,
   threadQueryKey,
 } from "../queries/query-keys";
 import { beginOutboxThreadMessageTransaction } from "./outbox-thread-state-cache-owner";
@@ -96,38 +97,217 @@ function fixture() {
 }
 
 describe("durable outbox thread state", () => {
-  it.each([true, false])(
-    "shows a staged send immediately without claiming a run (connected=%s)",
-    (connected) => {
-      const { queryClient, sidebar, begin } = fixture();
-      const transaction = begin(connected);
-      expect(sidebar()).toMatchObject({
-        status: "idle",
-        runtime: { displayStatus: "idle" },
-        queuedWork: "waiting",
-      });
-      expect(sidebar()?.work?.archive.recommended).toBe(false);
-      expect(sidebar()?.work?.primary.label).toBe("waiting");
-      const inbox = readPredictedInboxSnapshot(queryClient);
-      expect(inbox?.running).toEqual([]);
-      expect(inbox?.waiting).toMatchObject([
-        {
-          threadId: "thr_outbox",
-          title: "Saved chat",
-          waiting: {
-            reason: connected
-              ? "Sending message"
-              : "Waiting for a connection to send your message.",
-            guaranteed: false,
+  it("shows a staged send as running immediately when connected", () => {
+    const { queryClient, idle, sidebar, begin } = fixture();
+    const transaction = begin(true);
+
+    expect(transaction.startsTurn).toBe(true);
+    expect(sidebar()).toMatchObject({
+      status: "active",
+      runtime: { displayStatus: "active" },
+      queuedWork: "none",
+    });
+    expect(sidebar()?.work?.archive.recommended).toBe(false);
+    expect(sidebar()?.work?.primary.label).toBe("working");
+    expect(sidebar()?.work?.waits).toEqual([]);
+    expect(queryClient.getQueryData(threadQueryKey(idle.id))).toMatchObject({
+      status: "active",
+      runtime: { displayStatus: "active" },
+      work: { primary: { label: "working" } },
+    });
+
+    const inbox = readPredictedInboxSnapshot(queryClient);
+
+    expect(inbox?.waiting).toEqual([]);
+    expect(inbox?.running).toMatchObject([
+      {
+        threadId: "thr_outbox",
+        title: "Saved chat",
+        view: "running",
+        state: "working",
+        running: { label: "Working", progress: null },
+      },
+    ]);
+    expect(inbox?.counts).toMatchObject({ running: 1, waiting: 0 });
+
+    transaction.discard();
+
+    expect(sidebar()).toMatchObject({
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+      work: { primary: { label: "ready-to-archive" } },
+    });
+    expect(queryClient.getQueryData(threadQueryKey(idle.id))).toMatchObject({
+      status: "idle",
+      work: { primary: { label: "ready-to-archive" } },
+    });
+    expect(readPredictedInboxSnapshot(queryClient)?.running).toEqual([]);
+  });
+
+  it("shows an offline send as waiting for connection until discarded", () => {
+    const { queryClient, sidebar, begin } = fixture();
+    const transaction = begin(false);
+
+    expect(transaction.startsTurn).toBe(false);
+    expect(sidebar()).toMatchObject({
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+      queuedWork: "waiting",
+    });
+    expect(sidebar()?.work?.archive.recommended).toBe(false);
+    expect(sidebar()?.work?.primary.label).toBe("waiting");
+
+    const inbox = readPredictedInboxSnapshot(queryClient);
+
+    expect(inbox?.running).toEqual([]);
+    expect(inbox?.waiting).toMatchObject([
+      {
+        threadId: "thr_outbox",
+        title: "Saved chat",
+        waiting: {
+          reason: "Waiting for a connection to send your message.",
+          guaranteed: false,
+        },
+      },
+    ]);
+    expect(inbox?.counts).toMatchObject({ running: 0, waiting: 1 });
+
+    transaction.discard();
+    expect(sidebar()?.work?.primary.label).toBe("ready-to-archive");
+    expect(readPredictedInboxSnapshot(queryClient)?.waiting).toEqual([]);
+  });
+
+  it("keeps running through interim queue-dispatch reads after settle and retires on turn start or error", async () => {
+    const { queryClient, idle, navigation, sidebar, begin } = fixture();
+    const transaction = begin(true);
+
+    transaction.settle();
+
+    const interim = {
+      ...idle,
+      status: "idle" as const,
+      runtime: { displayStatus: "idle" as const },
+      queuedWork: "waiting" as const,
+      updatedAt: 101,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "working",
+          reason: {
+            code: "owned-work",
+            text: "A message is queued to continue the work.",
           },
         },
-      ]);
-      expect(inbox?.counts).toMatchObject({ running: 0, waiting: 1 });
-      transaction.discard();
-      expect(sidebar()?.work?.primary.label).toBe("ready-to-archive");
-      expect(readPredictedInboxSnapshot(queryClient)?.waiting).toEqual([]);
-    },
-  );
+        activity: [
+          {
+            id: "qmsg_1",
+            kind: "queue" as const,
+            label: "A message is queued to continue the work.",
+            phase: "queued" as const,
+            actor: {
+              kind: "agent" as const,
+              id: idle.id,
+              label: "Agent queue",
+            },
+          },
+        ],
+      }),
+    };
+
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      await readSidebarNavigation(queryClient, async () => ({
+        ...navigation,
+        projects: [{ ...navigation.projects[0]!, threads: [interim] }],
+      })),
+    );
+
+    expect(sidebar()).toMatchObject({
+      status: "active",
+      runtime: { displayStatus: "active" },
+      queuedWork: "none",
+      work: { primary: { label: "working" } },
+    });
+
+    const errored = {
+      ...idle,
+      status: "error" as const,
+      runtime: { displayStatus: "error" as const },
+      queuedWork: "none" as const,
+      updatedAt: 102,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "failed",
+          reason: { code: "run-failed", text: "Run failed." },
+        },
+      }),
+    };
+
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      await readSidebarNavigation(queryClient, async () => ({
+        ...navigation,
+        projects: [{ ...navigation.projects[0]!, threads: [errored] }],
+      })),
+    );
+
+    expect(sidebar()).toMatchObject({
+      status: "error",
+      work: { primary: { label: "failed" } },
+    });
+  });
+
+  it("shows a real wait when connected and new turns are paused for a server update", () => {
+    const { queryClient, sidebar, begin } = fixture();
+
+    queryClient.setQueryData(systemAppUpdateQueryKey(), {
+      newTurnsPausedForUpdate: true,
+    });
+
+    const transaction = begin(true);
+
+    expect(transaction.startsTurn).toBe(false);
+    expect(sidebar()).toMatchObject({
+      status: "idle",
+      queuedWork: "waiting",
+      work: { primary: { label: "waiting" } },
+    });
+    expect(readPredictedInboxSnapshot(queryClient)?.running).toEqual([]);
+    expect(readPredictedInboxSnapshot(queryClient)?.waiting).toHaveLength(1);
+    transaction.discard();
+  });
+
+  it("preserves an already-running chat without marking queuedWork waiting when connected", () => {
+    const { queryClient, idle, sidebar, begin } = fixture();
+
+    const active = {
+      ...idle,
+      status: "active" as const,
+      runtime: { displayStatus: "active" as const },
+      queuedWork: "none" as const,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "working",
+          reason: { code: "runtime", text: "Working" },
+        },
+      }),
+    };
+
+    replaceCachedThreadListEntry(queryClient, active);
+    queryClient.setQueryData(
+      threadQueryKey(idle.id),
+      makeThreadResponse(active),
+    );
+
+    const transaction = begin(true);
+
+    expect(transaction.startsTurn).toBe(false);
+    expect(sidebar()).toMatchObject({
+      status: "active",
+      queuedWork: "none",
+      work: { primary: { label: "working" }, waits: [] },
+    });
+    transaction.discard();
+  });
 
   it("keeps the queued state through stale reads until real server acceptance", async () => {
     const { queryClient, navigation, sidebar, begin } = fixture();
@@ -214,7 +394,7 @@ describe("durable outbox thread state", () => {
     expect(sidebar()?.work?.waits).toEqual([]);
   });
   it.each(["question", "failure"] as const)(
-    "preserves a required %s through staging, realtime and discard",
+    "preserves a required %s through staging, realtime and discard (connected and offline)",
     (kind) => {
       const { queryClient, idle, sidebar, begin } = fixture();
 
@@ -245,13 +425,33 @@ describe("durable outbox thread state", () => {
             : [],
       });
 
-      replaceCachedThreadListEntry(queryClient, { ...idle, work });
+      const base =
+        kind === "failure"
+          ? {
+              ...idle,
+              status: "error" as const,
+              runtime: { displayStatus: "error" as const },
+              work,
+            }
+          : { ...idle, hasPendingInteraction: true, work };
+
+      replaceCachedThreadListEntry(queryClient, base);
       queryClient.setQueryData(
         threadQueryKey(idle.id),
-        makeThreadResponse({ ...idle, work }),
+        makeThreadResponse(base),
       );
+
+      const connectedTx = begin(true, "connected");
+
+      expect(connectedTx.startsTurn).toBe(false);
+      expect(sidebar()?.work?.primary.label).toBe(
+        kind === "question" ? "needs-you" : "failed",
+      );
+      expect(sidebar()?.work?.waits).toEqual([]);
+      connectedTx.discard();
+
       const transaction = begin(false);
-      const updated = { ...idle, title: "New title", updatedAt: 101, work };
+      const updated = { ...base, title: "New title", updatedAt: 101, work };
       replaceCachedThreadListEntry(queryClient, updated);
       expect(sidebar()?.work?.primary.label).toBe(
         kind === "question" ? "needs-you" : "failed",
@@ -267,7 +467,7 @@ describe("durable outbox thread state", () => {
     },
   );
 
-  it("retires local queue work after realtime arrives before the receipt, with no later event", async () => {
+  it("retires local active state cleanly after realtime arrives before the receipt, with no later event", async () => {
     const { queryClient, idle, navigation, sidebar, begin } = fixture();
     const transaction = begin(true);
 
@@ -286,7 +486,7 @@ describe("durable outbox thread state", () => {
     };
 
     replaceCachedThreadListEntry(queryClient, active);
-    expect(sidebar()?.queuedWork).toBe("waiting");
+    expect(sidebar()).toMatchObject({ status: "active", queuedWork: "none" });
 
     const read = vi.fn(() =>
       readSidebarNavigation(queryClient, async () => ({
@@ -304,8 +504,7 @@ describe("durable outbox thread state", () => {
     try {
       expect(read).not.toHaveBeenCalled();
       transaction.settle();
-      await vi.waitFor(() => expect(sidebar()?.queuedWork).toBe("none"));
-      expect(read).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
     } finally {
       stop();
     }

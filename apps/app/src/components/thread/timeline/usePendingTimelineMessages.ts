@@ -33,6 +33,10 @@ import {
   readStagingFollowUps,
   subscribeStagingFollowUps,
 } from "@/lib/send-outbox/staging-follow-ups";
+import {
+  readTurnStartSubmissions,
+  subscribeTurnStartSubmissions,
+} from "@/lib/send-outbox/turn-start-submissions";
 
 export function usePendingTimelineMessages(threadId: string) {
   const queryClient = useQueryClient();
@@ -49,6 +53,12 @@ export function usePendingTimelineMessages(threadId: string) {
   const entries = useSyncExternalStore(
     subscribeSendOutbox,
     readSendOutboxSnapshot,
+  );
+
+  const turnStartSubmissionIds = useSyncExternalStore(
+    subscribeTurnStartSubmissions,
+    readTurnStartSubmissions,
+    readTurnStartSubmissions,
   );
 
   const { data: queue } = useQuery<ThreadQueuedMessage[]>({
@@ -72,14 +82,29 @@ export function usePendingTimelineMessages(threadId: string) {
   );
 
   const stagingRows = useMemo(
-    () => pendingTimelineSubmissions(threadId, status, staging, [], []),
-    [threadId, status, staging],
+    () =>
+      pendingTimelineSubmissions(
+        threadId,
+        status,
+        staging,
+        [],
+        [],
+        turnStartSubmissionIds,
+      ),
+    [threadId, status, staging, turnStartSubmissionIds],
   );
 
   const submissions = useMemo(
     () =>
-      pendingTimelineSubmissions(threadId, status, [], entries, queue ?? []),
-    [threadId, status, entries, queue],
+      pendingTimelineSubmissions(
+        threadId,
+        status,
+        [],
+        entries,
+        queue ?? [],
+        turnStartSubmissionIds,
+      ),
+    [threadId, status, entries, queue, turnStartSubmissionIds],
   );
 
   const [retained, setRetained] =
@@ -115,8 +140,16 @@ export function usePendingTimelineMessages(threadId: string) {
   }, [queryClient, retained, submissions, threadId]);
 
   const inQueue = useMemo(
-    () => queuedSubmissionIds(threadId, status, staging, entries, queue ?? []),
-    [threadId, status, staging, entries, queue],
+    () =>
+      queuedSubmissionIds(
+        threadId,
+        status,
+        staging,
+        entries,
+        queue ?? [],
+        turnStartSubmissionIds,
+      ),
+    [threadId, status, staging, entries, queue, turnStartSubmissionIds],
   );
 
   return useMemo(() => {

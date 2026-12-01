@@ -31,20 +31,34 @@ interface PendingFollowUp {
 
 export function followUpShowsInChat(
   status: ThreadRuntimeDisplayStatus | undefined,
+  submissionId?: string,
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): boolean {
+  if (
+    submissionId !== undefined &&
+    turnStartSubmissionIds?.has(submissionId) === true
+  )
+    return true;
+
   return status === undefined || !shouldQueueFollowUpMessage(status);
 }
 
 export function queuedMessageShowsInChat(
   message: ThreadQueuedMessage,
   status: ThreadRuntimeDisplayStatus | undefined,
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): boolean {
+  const submissionId = submissionIdOf(message);
+
+  if (!submissionId) return false;
+
+  const startsTurn = turnStartSubmissionIds?.has(submissionId) === true;
+
   return (
-    status === "idle" &&
+    (status === "idle" || startsTurn) &&
     message.failureReason === null &&
     message.sendAt === null &&
-    (message.waitingOn === null || message.waitingOn.kind === "thread-busy") &&
-    message.content.some((part) => part.submissionId !== undefined)
+    (message.waitingOn === null || message.waitingOn.kind === "thread-busy")
   );
 }
 
@@ -67,10 +81,13 @@ export function outboxEntryPlacement(
   entry: OutboxEntry,
   threadId: string,
   status: ThreadRuntimeDisplayStatus | undefined,
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): "chat" | "queue" | "card" {
   if (!isWaitingFollowUp(entry, threadId)) return "card";
 
-  return followUpShowsInChat(status) ? "chat" : "queue";
+  return followUpShowsInChat(status, entry.submissionId, turnStartSubmissionIds)
+    ? "chat"
+    : "queue";
 }
 
 function pendingFollowUps(
@@ -123,6 +140,7 @@ export function pendingTimelineSubmissions(
   staging: readonly StagingFollowUp[],
   entries: readonly OutboxEntry[],
   queue: readonly ThreadQueuedMessage[],
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): readonly PendingSentMessage[] {
   if (!staging.length && !entries.length && !queue.length) return EMPTY;
   const rows = new Map<string, PendingSentMessage>();
@@ -145,8 +163,10 @@ export function pendingTimelineSubmissions(
     rows.set(row.id, { row, accepted: false, supersededAtSeq: null });
   }
 
-  if (followUpShowsInChat(status))
-    for (const followUp of pendingFollowUps(threadId, staging, entries))
+  for (const followUp of pendingFollowUps(threadId, staging, entries))
+    if (
+      followUpShowsInChat(status, followUp.submissionId, turnStartSubmissionIds)
+    )
       add(followUp.submissionId, followUp.createdAt, followUp.input);
 
   for (const message of queue) {
@@ -155,7 +175,7 @@ export function pendingTimelineSubmissions(
     if (
       id &&
       message.threadId === threadId &&
-      queuedMessageShowsInChat(message, status)
+      queuedMessageShowsInChat(message, status, turnStartSubmissionIds)
     )
       add(id, message.createdAt, message.content);
   }
@@ -171,13 +191,20 @@ export function pendingQueueFollowUps(
   staging: readonly StagingFollowUp[],
   entries: readonly OutboxEntry[],
   queue: readonly ThreadQueuedMessage[],
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): readonly ThreadQueuedMessage[] {
-  if (followUpShowsInChat(status) || (!staging.length && !entries.length))
-    return NO_QUEUED_MESSAGES;
+  if (!staging.length && !entries.length) return NO_QUEUED_MESSAGES;
   const queued = new Set(queue.map(submissionIdOf));
 
   const messages = pendingFollowUps(threadId, staging, entries)
-    .filter((followUp) => !queued.has(followUp.submissionId))
+    .filter(
+      (followUp) =>
+        !followUpShowsInChat(
+          status,
+          followUp.submissionId,
+          turnStartSubmissionIds,
+        ) && !queued.has(followUp.submissionId),
+    )
     .map((followUp): ThreadQueuedMessage => ({
       id: `optimistic-queued-${followUp.submissionId}`,
       origin: null,
@@ -212,6 +239,7 @@ export function queuedSubmissionIds(
   staging: readonly StagingFollowUp[],
   entries: readonly OutboxEntry[],
   queue: readonly ThreadQueuedMessage[],
+  turnStartSubmissionIds?: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
@@ -219,9 +247,16 @@ export function queuedSubmissionIds(
     ...queue.filter(
       (message) =>
         message.threadId === threadId &&
-        !queuedMessageShowsInChat(message, status),
+        !queuedMessageShowsInChat(message, status, turnStartSubmissionIds),
     ),
-    ...pendingQueueFollowUps(threadId, status, staging, entries, queue),
+    ...pendingQueueFollowUps(
+      threadId,
+      status,
+      staging,
+      entries,
+      queue,
+      turnStartSubmissionIds,
+    ),
   ]) {
     const id = submissionIdOf(message);
 

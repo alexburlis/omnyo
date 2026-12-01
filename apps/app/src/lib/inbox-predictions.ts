@@ -354,10 +354,10 @@ function canStartTurn(entry: InboxEntry, clearsFailure: boolean): boolean {
 
   if (entry.view === "waiting")
     return (
-      entry.waiting !== null &&
-      !entry.waiting.checking &&
-      entry.waiting.questionId === null &&
-      entry.waiting.retry === null
+      entry.waiting === null ||
+      (!entry.waiting.checking &&
+        entry.waiting.questionId === null &&
+        entry.waiting.retry === null)
     );
 
   const card = entry.card;
@@ -370,6 +370,35 @@ function canStartTurn(entry: InboxEntry, clearsFailure: boolean): boolean {
   if (card.kind === "problem" || card.failure !== null) return clearsFailure;
 
   return card.causes.every((cause) => WORK_REPORT_CAUSES.has(cause.cause));
+}
+
+export type InboxFallback = Pick<
+  InboxEntry,
+  "projectId" | "title" | "shelved" | "sortAt"
+>;
+
+function fallbackInboxEntry(
+  threadId: string,
+  fallback: InboxFallback,
+): InboxEntry {
+  return {
+    ...fallback,
+    threadId,
+    automationId: null,
+    state: "finished",
+    reason: { kind: "none", text: "", threadId },
+    recap: null,
+    archiveReady: false,
+    optionalQuestion: null,
+    pendingResults: 0,
+    view: "inbox",
+    card: null,
+    waiting: null,
+    running: null,
+    runs: null,
+    incident: null,
+    latch: "inbox",
+  };
 }
 
 function runningEntry(entry: InboxEntry, label: string): InboxEntry {
@@ -390,19 +419,33 @@ function runningEntry(entry: InboxEntry, label: string): InboxEntry {
 export function startInboxTurn(
   snapshot: InboxSnapshot,
   threadId: string,
-  options: { label?: string; clearsFailure?: boolean } = {},
+  options: {
+    label?: string;
+    clearsFailure?: boolean;
+    fallback?: InboxFallback;
+  } = {},
 ): InboxSnapshot {
   const label = options.label ?? "Working";
 
   const source =
     findEntry(snapshot, threadId) ??
-    snapshot.inbox.find((entry) => entry.card?.failure?.threadId === threadId);
+    snapshot.inbox.find(
+      (entry) => entry.card?.failure?.threadId === threadId,
+    ) ??
+    (options.fallback === undefined
+      ? undefined
+      : fallbackInboxEntry(threadId, options.fallback));
 
   if (source === undefined || source.view === "running") return snapshot;
 
   if (!canStartTurn(source, options.clearsFailure ?? false)) return snapshot;
 
-  if (source.view !== "inbox" && source.view !== "waiting") return snapshot;
+  if (
+    source.view !== "inbox" &&
+    source.view !== "waiting" &&
+    source.view !== "resting"
+  )
+    return snapshot;
 
   return recountInbox(placed(snapshot, runningEntry(source, label)));
 }
@@ -411,30 +454,13 @@ export function queueInboxSend(
   snapshot: InboxSnapshot,
   threadId: string,
   reason: string,
-  fallback?: Pick<InboxEntry, "projectId" | "title" | "shelved" | "sortAt">,
+  fallback?: InboxFallback,
 ): InboxSnapshot {
   const source =
     findEntry(snapshot, threadId) ??
     (fallback === undefined
       ? undefined
-      : {
-          ...fallback,
-          threadId,
-          automationId: null,
-          state: "finished" as const,
-          reason: { kind: "none" as const, text: "", threadId },
-          recap: null,
-          archiveReady: false,
-          optionalQuestion: null,
-          pendingResults: 0,
-          view: "inbox" as const,
-          card: null,
-          waiting: null,
-          running: null,
-          runs: null,
-          incident: null,
-          latch: "inbox" as const,
-        });
+      : fallbackInboxEntry(threadId, fallback));
 
   if (
     source === undefined ||

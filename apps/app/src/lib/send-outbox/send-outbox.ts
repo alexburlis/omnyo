@@ -27,6 +27,10 @@ import {
   createIndexedDbSendOutboxStore,
   type SendOutboxStore,
 } from "./send-outbox-store";
+import {
+  clearTurnStartSubmission,
+  markTurnStartSubmission,
+} from "./turn-start-submissions";
 
 const DRAIN_LOCK = "omnyo-send-outbox-drain-v1";
 
@@ -71,12 +75,20 @@ export function trackOutboxThreadMessage(args: {
   threadId: string;
   submissionId: string;
 }): { discard: () => void } {
+  const tx = beginOutboxThreadMessageTransaction({
+    ...args,
+    connected: wsManager.getConnectionState() === "connected",
+  });
+
+  if (tx.startsTurn) markTurnStartSubmission(args.submissionId);
+
   const prediction = {
-    ...beginOutboxThreadMessageTransaction({
-      ...args,
-      connected: wsManager.getConnectionState() === "connected",
-    }),
     persisted: false,
+    settle: tx.settle,
+    discard() {
+      clearTurnStartSubmission(args.submissionId);
+      tx.discard();
+    },
   };
 
   threadMessagePredictions.set(args.submissionId, prediction);
