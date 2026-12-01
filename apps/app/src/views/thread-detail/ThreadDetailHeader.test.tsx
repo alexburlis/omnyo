@@ -1025,6 +1025,32 @@ describe("ThreadDetailHeader", () => {
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
     });
 
+    it("allows native window dragging from the Mac title until Rename opens the editor", async () => {
+      window.omnyoDesktop = createOmnyoDesktopApi({
+        lastCheckedAt: null,
+        latestVersion: null,
+        pendingVersion: null,
+        platform: "macos",
+        updateAvailable: false,
+        updateDownloaded: false,
+        version: "0.0.0-test",
+      });
+
+      const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
+        current: null,
+      };
+
+      const { pageTitle } = renderInTitleBar({ menuArgs });
+      const title = within(pageTitle).getByTestId("thread-title-bar-title");
+      expect(title.className).toContain("[-webkit-app-region:drag]");
+      menuArgs.current?.requestRename(THREAD_ID);
+      menuArgs.current?.onCloseAutoFocus(
+        new Event("focusout", { cancelable: true }),
+      );
+      await within(title).findByRole("textbox", { name: "Thread name" });
+      expect(title.className).toContain("[-webkit-app-region:no-drag]");
+    });
+
     it("renames inline from a double click on the title bar title, which stays out of the drag region", async () => {
       mocks.renameThreadAsync.mockResolvedValue(undefined);
       const { pageTitle } = renderInTitleBar();

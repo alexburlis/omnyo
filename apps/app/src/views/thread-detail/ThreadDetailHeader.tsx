@@ -30,6 +30,7 @@ import {
 } from "@/components/layout/AppPageHeader";
 import {
   getOmnyoDesktopInfo,
+  MACOS_WINDOW_DRAG_CLASS,
   MACOS_WINDOW_NO_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
@@ -288,9 +289,13 @@ export function ThreadDetailHeader({
                 className={cn(
                   "min-w-0 text-sm font-semibold text-sidebar-foreground",
                   isEditing ? "flex flex-1 overflow-visible" : "truncate",
-                  MACOS_WINDOW_NO_DRAG_CLASS,
+                  usesDesktopChrome && !isEditing
+                    ? MACOS_WINDOW_DRAG_CLASS
+                    : MACOS_WINDOW_NO_DRAG_CLASS,
                 )}
-                onDoubleClick={handleTitleDoubleClick}
+                onDoubleClick={
+                  usesDesktopChrome ? undefined : handleTitleDoubleClick
+                }
               >
                 {isEditing ? editor : <ThreadTitle title={threadTitle} />}
               </p>
