@@ -40,17 +40,35 @@ import type { HostSharedPortCoordinator } from "../../ws/host-shared-ports.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import type { PluginHostArtifactRegistry } from "./plugin-host-artifact-registry.js";
 
-type PluginServiceState = "running" | "backoff" | "stopped";
+export type PluginServiceState = "running" | "backoff" | "stopped";
+
+export type ServiceRuntimePhase =
+  | { kind: "stopped" }
+  | {
+      kind: "running";
+      controller: AbortController;
+      current: Promise<void>;
+      startedAt: number;
+    }
+  | {
+      kind: "backoff";
+      timer: NodeJS.Timeout;
+    }
+  | {
+      kind: "disposed";
+      stopping: Promise<void> | null;
+    };
 
 export interface ServiceRuntime {
   record: PluginBackgroundServiceRecord;
-  state: PluginServiceState;
-  controller: AbortController | null;
-  current: Promise<void> | null;
-  restartTimer: NodeJS.Timeout | null;
+  phase: ServiceRuntimePhase;
   consecutiveCrashes: number;
-  startedAt: number;
-  disposed: boolean;
+}
+
+export function servicePublicState(
+  service: ServiceRuntime,
+): PluginServiceState {
+  return service.phase.kind === "disposed" ? "stopped" : service.phase.kind;
 }
 
 export interface LoadedPlugin {

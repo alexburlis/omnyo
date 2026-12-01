@@ -1723,3 +1723,47 @@ describe("unpublished Omnyo ready-status admission", () => {
     },
   );
 });
+
+describe("source update confirmation reset", () => {
+  it("resets confirmedInterruptingThreads after a rejected source apply() so a later ready update still cancels when threads run", async () => {
+    const launcher = new FakeLauncher();
+    launcher.respond = async (request) => {
+      if (request.type === "check-source") return sourceCheck();
+
+      if (request.type === "apply") {
+        throw new Error("launcher apply failed");
+      }
+
+      return null;
+    };
+
+    const { service } = createService({
+      launcher,
+      mode: "source",
+      runningThreads: 1,
+    });
+
+    try {
+      await expect(
+        service.apply({ confirmInterruptingThreads: true }),
+      ).rejects.toMatchObject({ body: { code: "app_update_rejected" } });
+
+      launcher.push({
+        mode: "source",
+        activity: {
+          phase: "ready",
+          startedAt: "2026-11-04T00:01:00.000Z",
+          target: { kind: "source", commit: COMMIT_B },
+          targetVersion: "1.0.0",
+        },
+      });
+      await Promise.resolve();
+
+      expect(launcher.requests.at(-1)).toMatchObject({
+        type: "cancel",
+      });
+    } finally {
+      service.dispose();
+    }
+  });
+});

@@ -108,12 +108,42 @@ interface CatalogGood {
   fetchedAt: number;
 }
 
-interface CatalogFailure {
-  fingerprint: string;
-  code: ProviderModelCatalogFailureCode;
-  detail: string | null;
-  failedAt: number;
-}
+type CatalogLastError =
+  | {
+      kind: "failure";
+      fingerprint: string;
+      code: ProviderModelCatalogFailureCode;
+      detail: string | null;
+      failedAt: number;
+    }
+  | {
+      kind: "unavailable";
+      detail: string | null;
+    };
+
+type SelectedModelDiscovery =
+  | {
+      kind: "discovering";
+      fingerprint: string;
+      sessionId: string | null;
+      markedStale: boolean;
+      promise: Promise<void>;
+    }
+  | {
+      kind: "confirmed";
+      fingerprint: string;
+    }
+  | {
+      kind: "unknown";
+      fingerprint: string;
+      expiresAt: number;
+    }
+  | {
+      kind: "failed";
+      fingerprint: string;
+      detail: string | null;
+      expiresAt: number;
+    };
 
 interface CatalogRefresh {
   fingerprint: string;
@@ -128,16 +158,9 @@ interface CatalogEntry {
   cwd: string | null;
   claudeProfileId: string | null;
   good: CatalogGood | null;
-  failure: CatalogFailure | null;
-  unavailableDetail: string | null;
+  lastError: CatalogLastError | null;
   refresh: CatalogRefresh | null;
-  selectedModels: Map<
-    string,
-    CatalogRefresh & {
-      expiresAt: number;
-      failure: { detail: string | null } | null;
-    }
-  >;
+  selectedModels: Map<string, SelectedModelDiscovery>;
 }
 
 type RefreshSettlement =
@@ -279,14 +302,20 @@ function currentState(entry: CatalogEntry, fingerprint: string) {
   const good = entry.good?.fingerprint === fingerprint ? entry.good : null;
 
   const failure =
-    entry.failure?.fingerprint === fingerprint ? entry.failure : null;
+    entry.lastError?.kind === "failure" &&
+    entry.lastError.fingerprint === fingerprint
+      ? entry.lastError
+      : null;
+
+  const unavailableDetail =
+    entry.lastError?.kind === "unavailable" ? entry.lastError.detail : null;
 
   const servable =
     failure === null || failure.code === "timeout" || failure.code === "failed"
       ? good
       : null;
 
-  return { good, failure, servable };
+  return { good, failure, unavailableDetail, servable };
 }
 
 function pickerView(entry: CatalogEntry, fingerprint: string): string {
@@ -321,7 +350,11 @@ function evaluate(
   now: number,
   refreshed: boolean,
 ): CatalogDecision {
-  const { failure, servable } = currentState(entry, fingerprint);
+  const { failure, unavailableDetail, servable } = currentState(
+    entry,
+    fingerprint,
+  );
+
   const active = failure !== null && now - failure.failedAt < FAILURE_TTL_MS;
 
   if (servable !== null) {
@@ -353,7 +386,7 @@ function evaluate(
       kind: "serve",
       result:
         failure === null
-          ? { kind: "error", code: "failed", detail: entry.unavailableDetail }
+          ? { kind: "error", code: "failed", detail: unavailableDetail }
           : { kind: "error", code: failure.code, detail: failure.detail },
       backgroundRefresh: false,
     };
@@ -434,8 +467,7 @@ export function createProviderModelCatalogStore(options: {
       cwd: meta.cwd,
       claudeProfileId: meta.claudeProfileId,
       good: loadStoredGood(deps, key),
-      failure: null,
-      unavailableDetail: null,
+      lastError: null,
       refresh: null,
       selectedModels: new Map(),
     };
@@ -562,8 +594,7 @@ export function createProviderModelCatalogStore(options: {
         selectedOnlyModels: settlement.selectedOnlyModels,
         fetchedAt: refresh.markedStale ? 0 : now,
       });
-      entry.failure = null;
-      entry.unavailableDetail = null;
+      entry.lastError = null;
       persistGood(deps, entry.key, entry.good);
       fields = {
         outcome: "success",
@@ -582,7 +613,10 @@ export function createProviderModelCatalogStore(options: {
         isHostUnavailableApiError(error) ||
         refresh.sessionId !== deps.hub.getDaemonSessionIdForHost(hostId)
       ) {
-        entry.unavailableDetail = toProviderModelCatalogFailureDetail(error);
+        entry.lastError = {
+          kind: "unavailable",
+          detail: toProviderModelCatalogFailureDetail(error),
+        };
         log("info", {
           outcome: "host_unavailable",
           changed: false,
@@ -598,13 +632,13 @@ export function createProviderModelCatalogStore(options: {
           ? toProviderModelCatalogFailureCode(error)
           : null;
 
-      entry.failure = {
+      entry.lastError = {
+        kind: "failure",
         fingerprint: refresh.fingerprint,
         code: code ?? "failed",
         detail: toProviderModelCatalogFailureDetail(error),
         failedAt: now,
       };
-      entry.unavailableDetail = null;
       level = code === null ? "error" : "warn";
       fields = { outcome: code ?? "failed", ...errorFields };
     }
@@ -700,30 +734,25 @@ export function createProviderModelCatalogStore(options: {
     if (model === undefined || model.reasoningDiscovery !== "unknown") return;
     const existing = entry.selectedModels.get(selectedModel);
 
-    if (
-      existing?.fingerprint === fingerprint &&
-      options.now() < existing.expiresAt
-    ) {
-      return existing.promise;
+    if (existing?.fingerprint === fingerprint) {
+      if (existing.kind === "discovering") return existing.promise;
+
+      if (existing.kind === "confirmed") return;
+
+      if (options.now() < existing.expiresAt) return;
     }
 
-    const refresh: CatalogRefresh & {
-      expiresAt: number;
-      failure: { detail: string | null } | null;
-    } = {
-      expiresAt: Infinity,
-      failure: null,
-      fingerprint,
-      sessionId: deps.hub.getDaemonSessionIdForHost(entry.key.hostId),
-      startedAt: options.now(),
-      markedStale: false,
-      promise: Promise.resolve(),
-    };
+    const discovery: Extract<SelectedModelDiscovery, { kind: "discovering" }> =
+      {
+        kind: "discovering",
+        fingerprint,
+        sessionId: deps.hub.getDaemonSessionIdForHost(entry.key.hostId),
+        markedStale: false,
+        promise: Promise.resolve(),
+      };
 
-    entry.selectedModels.set(selectedModel, refresh);
-    refresh.promise = (async () => {
-      let confirmed = false;
-
+    entry.selectedModels.set(selectedModel, discovery);
+    discovery.promise = (async () => {
       try {
         const contributedEnv =
           entry.claudeProfileId !== null
@@ -750,13 +779,22 @@ export function createProviderModelCatalogStore(options: {
         });
 
         if (
-          entry.selectedModels.get(selectedModel) !== refresh ||
-          refresh.markedStale ||
-          refresh.sessionId !==
+          entry.selectedModels.get(selectedModel) !== discovery ||
+          discovery.markedStale ||
+          discovery.sessionId !==
             deps.hub.getDaemonSessionIdForHost(entry.key.hostId) ||
           entry.good?.fingerprint !== fingerprint
-        )
+        ) {
+          if (entry.selectedModels.get(selectedModel) === discovery) {
+            entry.selectedModels.set(selectedModel, {
+              kind: "unknown",
+              fingerprint,
+              expiresAt: options.now() + FAILURE_TTL_MS,
+            });
+          }
+
           return;
+        }
 
         const discovered = [
           ...result.models,
@@ -775,9 +813,16 @@ export function createProviderModelCatalogStore(options: {
         if (
           discovered.length === 0 ||
           current?.reasoningDiscovery !== "unknown"
-        )
+        ) {
+          entry.selectedModels.set(selectedModel, {
+            kind: "unknown",
+            fingerprint,
+            expiresAt: options.now() + FAILURE_TTL_MS,
+          });
+
           return;
-        confirmed = true;
+        }
+
         const models = keepDiscoveredReasoning(discovered, entry.good.models);
 
         const selectedOnlyModels = keepDiscoveredReasoning(
@@ -792,12 +837,22 @@ export function createProviderModelCatalogStore(options: {
           modelsJson: JSON.stringify(models),
           selectedOnlyModelsJson: JSON.stringify(selectedOnlyModels),
         };
+        entry.selectedModels.set(selectedModel, {
+          kind: "confirmed",
+          fingerprint,
+        });
         persistGood(deps, entry.key, entry.good);
         schedulePush(deps, entry.key.hostId);
       } catch (error) {
-        refresh.failure = {
-          detail: toProviderModelCatalogFailureDetail(error),
-        };
+        if (entry.selectedModels.get(selectedModel) === discovery) {
+          entry.selectedModels.set(selectedModel, {
+            kind: "failed",
+            fingerprint,
+            detail: toProviderModelCatalogFailureDetail(error),
+            expiresAt: options.now() + FAILURE_TTL_MS,
+          });
+        }
+
         deps.logger.warn(
           {
             providerId: entry.key.providerId,
@@ -806,14 +861,10 @@ export function createProviderModelCatalogStore(options: {
           },
           "Selected model reasoning discovery failed",
         );
-      } finally {
-        refresh.expiresAt = confirmed
-          ? Infinity
-          : options.now() + FAILURE_TTL_MS;
       }
     })();
 
-    return refresh.promise;
+    return discovery.promise;
   }
 
   return {
@@ -883,7 +934,12 @@ export function createProviderModelCatalogStore(options: {
             const latest = currentState(entry, fingerprint).servable;
 
             if (latest !== null) {
-              const failure = entry.selectedModels.get(selectedModel)?.failure;
+              const selectedDiscovery = entry.selectedModels.get(selectedModel);
+
+              const discoveryDetail =
+                selectedDiscovery?.kind === "failed"
+                  ? selectedDiscovery.detail
+                  : undefined;
 
               const selected = [
                 ...latest.models,
@@ -894,11 +950,12 @@ export function createProviderModelCatalogStore(options: {
                 kind: "catalog",
                 models: latest.models,
                 selectedOnlyModels: latest.selectedOnlyModels,
-                ...(failure && selected?.reasoningDiscovery === "unknown"
+                ...(selectedDiscovery?.kind === "failed" &&
+                selected?.reasoningDiscovery === "unknown"
                   ? {
                       discoveryFailure: {
                         model: selectedModel,
-                        detail: failure.detail,
+                        detail: discoveryDetail ?? null,
                       },
                     }
                   : {}),
@@ -955,8 +1012,7 @@ export function createProviderModelCatalogStore(options: {
           entry.key.hostId === hostId &&
           entry.key.providerId === providerId
         ) {
-          entry.failure = null;
-          entry.unavailableDetail = null;
+          entry.lastError = null;
         }
       }
     },
@@ -964,8 +1020,7 @@ export function createProviderModelCatalogStore(options: {
     clearFailuresForHost(hostId) {
       for (const entry of entries.values()) {
         if (entry.key.hostId === hostId) {
-          entry.failure = null;
-          entry.unavailableDetail = null;
+          entry.lastError = null;
         }
       }
     },
@@ -990,8 +1045,7 @@ export function createProviderModelCatalogStore(options: {
 
     markAllStale() {
       for (const entry of entries.values()) {
-        entry.failure = null;
-        entry.unavailableDetail = null;
+        entry.lastError = null;
         entry.selectedModels.clear();
 
         if (entry.good !== null) {

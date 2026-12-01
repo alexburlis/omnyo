@@ -110,7 +110,12 @@ function closeObservers(job: UpdateJob): void {
 }
 
 function resumeChats(deps: AppDeps, job: UpdateJob): void {
-  if (job.state.kind !== "running" && job.state.kind !== "uncertain") return;
+  if (
+    job.state.kind !== "running" &&
+    job.state.kind !== "reconciling" &&
+    job.state.kind !== "uncertain"
+  )
+    return;
   progress(job, "resuming", "Resuming chats on this machine.");
   job.state.releaseDrain();
   job.state = { kind: "finished" };

@@ -696,8 +696,7 @@ export function createPluginApi(options: {
     assertProviderRegistrable,
   } = options;
 
-  let invalidated = false;
-  let activated = false;
+  let lifecyclePhase: "pending" | "active" | "invalidated" = "pending";
   let wrappedSdk: PluginSdk | undefined;
   let pendingNeedsConfiguration: string | null = null;
   const pendingAgentToolProblems: string[] = [];
@@ -778,7 +777,11 @@ export function createPluginApi(options: {
   }
 
   function assertLive(): void {
-    if (invalidated) throw stale();
+    if (lifecyclePhase === "invalidated") throw stale();
+  }
+
+  function isActive(): boolean {
+    return lifecyclePhase === "active";
   }
 
   const prefix = `[plugin:${pluginId}]`;
@@ -992,7 +995,7 @@ export function createPluginApi(options: {
               }
             }
 
-            if (activated) settingsChanged();
+            if (isActive()) settingsChanged();
           }
 
           return (await readPluginSettingsValues({
@@ -1118,7 +1121,7 @@ export function createPluginApi(options: {
     registerLive: registerProvider,
     alreadyRegisteredMessage: providerAlreadyRegisteredMessage,
     assertLive,
-    isActivated: () => activated,
+    isActivated: isActive,
     disposeHooks,
   });
 
@@ -1194,7 +1197,7 @@ export function createPluginApi(options: {
       if (owner !== undefined) {
         const problem = `tool "${record.name}" is already registered by plugin "${owner}" — not registered`;
 
-        if (activated) reportAgentToolProblem(problem);
+        if (isActive()) reportAgentToolProblem(problem);
         else pendingAgentToolProblems.push(problem);
 
         return;
@@ -1248,7 +1251,7 @@ export function createPluginApi(options: {
           ? message
           : "needs configuration";
 
-      if (activated) reportNeedsConfiguration(normalized);
+      if (isActive()) reportNeedsConfiguration(normalized);
       else pendingNeedsConfiguration = normalized;
     },
   };
@@ -1287,7 +1290,7 @@ export function createPluginApi(options: {
         async call(method, input, callOptions) {
           assertLive();
 
-          if (!activated) {
+          if (!isActive()) {
             throw new Error(
               "host plugin calls are unavailable during factory registration; call from a handler, service, or timer",
             );
@@ -1387,7 +1390,7 @@ export function createPluginApi(options: {
     declareSharedPorts(hostId, ports) {
       assertLive();
 
-      if (activated) declareSharedPorts(hostId, ports);
+      if (isActive()) declareSharedPorts(hostId, ports);
       else {
         pendingSharedPorts.set(
           hostId,
@@ -1647,7 +1650,7 @@ export function createPluginApi(options: {
     registerLive: (declaration) => registerAiService(declaration),
     alreadyRegisteredMessage: aiServiceAlreadyRegisteredMessage,
     assertLive,
-    isActivated: () => activated,
+    isActivated: isActive,
     disposeHooks,
   });
 
@@ -1802,14 +1805,15 @@ export function createPluginApi(options: {
     },
     mentionProviders,
     activate() {
-      if (activated) return;
       assertLive();
+
+      if (lifecyclePhase === "active") return;
       replaceDeclaredSharedPorts(
         [...pendingSharedPorts].map(([hostId, ports]) => ({ hostId, ports })),
       );
       providerRegistrations.flush();
       aiServiceRegistrations.flush();
-      activated = true;
+      lifecyclePhase = "active";
 
       const cliWarning = cliRecord.registration
         ? pluginCliCollisionWarning(pluginId, cliRecord.registration.name)
@@ -1846,7 +1850,10 @@ export function createPluginApi(options: {
       }
     },
     invalidate() {
-      invalidated = true;
+      lifecyclePhase = "invalidated";
+      pendingNeedsConfiguration = null;
+      pendingAgentToolProblems.length = 0;
+      pendingSharedPorts.clear();
       rpcCaller.revoke();
     },
   };

@@ -2,13 +2,16 @@ import { randomUUID } from "node:crypto";
 
 const DEFAULT_FINISHED_JOB_RETENTION_MS = 10 * 60_000;
 
+type JobLifecycle<TJob> =
+  | { kind: "active"; settle: (job: TJob) => void }
+  | { kind: "finished"; finishedAt: number };
+
 export interface SingleRunnerJobEntry<TJob extends { id: string }, TExtra> {
   job: TJob;
   key: string;
   extra: TExtra;
-  finishedAt: number | null;
   settled: Promise<TJob>;
-  settle: (job: TJob) => void;
+  lifecycle: JobLifecycle<TJob>;
 }
 
 export interface SingleRunnerJobQueueOptions<
@@ -58,7 +61,10 @@ export function createSingleRunnerJobQueue<TJob extends { id: string }, TExtra>(
     const cutoff = now() - retentionMs;
 
     for (const [id, entry] of entries) {
-      if (entry.finishedAt !== null && entry.finishedAt <= cutoff) {
+      if (
+        entry.lifecycle.kind === "finished" &&
+        entry.lifecycle.finishedAt <= cutoff
+      ) {
         entries.delete(id);
       }
     }
@@ -70,9 +76,10 @@ export function createSingleRunnerJobQueue<TJob extends { id: string }, TExtra>(
   ): void {
     entry.job = job;
 
-    if (!options.isActive(job)) {
-      entry.finishedAt = now();
-      entry.settle(job);
+    if (!options.isActive(job) && entry.lifecycle.kind === "active") {
+      const { settle } = entry.lifecycle;
+      entry.lifecycle = { kind: "finished", finishedAt: now() };
+      settle(job);
     }
 
     options.notifyChanged();
@@ -118,9 +125,8 @@ export function createSingleRunnerJobQueue<TJob extends { id: string }, TExtra>(
         job: createJob(randomUUID()),
         key,
         extra,
-        finishedAt: null,
         settled,
-        settle,
+        lifecycle: { kind: "active", settle },
       };
 
       entries.set(entry.job.id, entry);

@@ -14,6 +14,7 @@ import {
   directAccessCoordinatorStatus,
   directAccessState,
   getDirectRetirement,
+  isDirectProofPrimary,
   withServerAccessLane,
 } from "./direct-access-state.js";
 import {
@@ -514,10 +515,10 @@ async function drainRetirement(
 
   if (row === null) return;
   const state = directAccessState(deps);
-  const heldChallenge = state.holds.get(hostId);
+  const hold = state.holds.get(hostId);
 
   const heldProof =
-    heldChallenge === undefined ? undefined : state.proofs.get(heldChallenge);
+    hold?.kind === "challenge" ? state.proofs.get(hold.challenge) : undefined;
 
   if (!isOwnedRetirementHold(state, hostId, row))
     throw new Error("Retiring server access handoff belongs to another owner");
@@ -545,9 +546,9 @@ async function drainRetirement(
 
   if (
     !sameRetirement(getDirectRetirement(deps, hostId), row) ||
-    state.holds.get(hostId) !== heldChallenge ||
-    (heldChallenge !== undefined &&
-      state.proofs.get(heldChallenge) !== heldProof) ||
+    state.holds.get(hostId) !== hold ||
+    (hold?.kind === "challenge" &&
+      state.proofs.get(hold.challenge) !== heldProof) ||
     !isOwnedRetirementHold(state, hostId, row)
   )
     throw new Error("Retiring server access owner changed during release");
@@ -557,9 +558,9 @@ async function drainRetirement(
     .where(eq(serverAccessRetirements.hostId, hostId))
     .run();
 
-  if (heldChallenge !== undefined) {
+  if (hold?.kind === "challenge") {
     state.holds.delete(hostId);
-    state.proofs.delete(heldChallenge);
+    state.proofs.delete(hold.challenge);
   }
 }
 
@@ -568,16 +569,18 @@ function isOwnedRetirementHold(
   hostId: string,
   row: ReturnType<typeof getDirectRetirement>,
 ): boolean {
-  const challenge = state.holds.get(hostId);
+  const hold = state.holds.get(hostId);
 
-  if (challenge === undefined) return true;
-  const proof = state.proofs.get(challenge);
+  if (hold === undefined) return true;
+
+  if (hold.kind !== "challenge") return false;
+  const proof = state.proofs.get(hold.challenge);
 
   return (
     row !== null &&
-    challenge === row.challenge &&
+    hold.challenge === row.challenge &&
     proof?.kind === "handoff" &&
-    proof.committed &&
+    (proof.stage.kind === "committed" || proof.stage.kind === "primary") &&
     proof.hostId === hostId &&
     proof.serverUrl === row.serverUrl
   );
@@ -609,10 +612,10 @@ async function confirmCurrentPrimaryAndDrain(
 }> {
   const state = directAccessState(deps);
   const row = getDirectRetirement(deps, hostId);
-  const heldChallenge = state.holds.get(hostId);
+  const hold = state.holds.get(hostId);
 
   const heldProof =
-    heldChallenge === undefined ? undefined : state.proofs.get(heldChallenge);
+    hold?.kind === "challenge" ? state.proofs.get(hold.challenge) : undefined;
 
   const host = getHost(deps.db, hostId);
   const session = getLatestSessionForHost(deps.db, { hostId });
@@ -668,14 +671,15 @@ async function confirmCurrentPrimaryAndDrain(
     const currentHost = getHost(deps.db, hostId);
 
     if (
-      !proof.http ||
-      !proof.ws ||
+      proof.stage.kind !== "probing" ||
+      !proof.stage.http ||
+      !proof.stage.ws ||
       proof.expiresAt < Date.now() ||
       directAccessState(deps) !== state ||
       state.proofs.get(proof.challenge) !== proof ||
-      state.holds.get(hostId) !== heldChallenge ||
-      (heldChallenge !== undefined &&
-        state.proofs.get(heldChallenge) !== heldProof) ||
+      state.holds.get(hostId) !== hold ||
+      (hold?.kind === "challenge" &&
+        state.proofs.get(hold.challenge) !== heldProof) ||
       !isOwnedRetirementHold(state, hostId, row) ||
       deps.hub.getDaemonSessionIdForHost(hostId) !== sessionId ||
       !sameRetirement(current, row) ||
@@ -740,8 +744,8 @@ export async function convertToDirect(
       "direct_access_conflict",
       "A direct access handoff is already pending",
     );
-  const reserved = "reserving";
-  state.holds.set(hostId, reserved);
+  const reservedHold = { kind: "reserving" as const };
+  state.holds.set(hostId, reservedHold);
   let committed = false;
   let challenge: string | null = null;
   let probeSent = false;
@@ -856,7 +860,11 @@ export async function convertToDirect(
           },
         });
 
-        if (!proof.http || !proof.ws)
+        if (
+          proof.stage.kind !== "probing" ||
+          !proof.stage.http ||
+          !proof.stage.ws
+        )
           throw refusal("Direct HTTP and WebSocket proof was not observed");
         const final = inspectIdle();
 
@@ -901,7 +909,7 @@ export async function convertToDirect(
             .run();
         });
         committed = true;
-        proof.committed = true;
+        proof.stage = { kind: "committed" };
         deps.hub.sendDaemonMessage(hostId, {
           type: "server.moved",
           serverUrl: proof.serverUrl,
@@ -909,7 +917,7 @@ export async function convertToDirect(
         });
         await Promise.race([proof.primaryReady, sleep(2_000)]);
 
-        if (proof.primary) await drainRetirement(deps, hostId);
+        if (isDirectProofPrimary(proof)) await drainRetirement(deps, hostId);
       } catch (error) {
         if (!committed) {
           let cleanupError: { code: string; message: string } | undefined;
@@ -926,7 +934,7 @@ export async function convertToDirect(
               });
             } catch (releaseError) {
               releaseUncertain = true;
-              proof.releaseUncertain = true;
+              proof.stage = { kind: "release-uncertain" };
               cleanupError = {
                 code:
                   releaseError instanceof ApiError
@@ -965,11 +973,14 @@ export async function convertToDirect(
       };
     });
   } finally {
+    const activeHold = state.holds.get(hostId);
+
     if (
       !committed &&
       !releaseUncertain &&
-      (state.holds.get(hostId) === reserved ||
-        state.holds.get(hostId) === challenge)
+      (activeHold === reservedHold ||
+        (activeHold?.kind === "challenge" &&
+          activeHold.challenge === challenge))
     )
       state.holds.delete(hostId);
 

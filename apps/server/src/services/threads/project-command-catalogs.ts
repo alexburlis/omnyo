@@ -41,13 +41,20 @@ interface CatalogScope {
   registration: ProviderRegistration;
 }
 
+type CatalogDiscovery =
+  | { kind: "idle" }
+  | {
+      kind: "pending";
+      promise: Promise<CommandListResponse>;
+      refreshRequested: boolean;
+    };
+
 interface CatalogEntry {
   scope: CatalogScope;
   snapshot: CommandCatalogResponse;
   bindingVersion: number;
-  refreshRequested: boolean;
   bytes: number;
-  pending: Promise<CommandListResponse> | null;
+  discovery: CatalogDiscovery;
 }
 
 interface CatalogJob {
@@ -262,7 +269,10 @@ export class ProjectCommandCatalogs {
     this.entries.delete(entry.scope.key);
     this.bytes -= entry.bytes;
     entry.bindingVersion++;
-    entry.refreshRequested = false;
+
+    if (entry.discovery.kind === "pending") {
+      entry.discovery = { ...entry.discovery, refreshRequested: false };
+    }
 
     for (const [key, binding] of this.bindings)
       if (binding.entry === entry) this.bindings.delete(key);
@@ -369,9 +379,8 @@ export class ProjectCommandCatalogs {
         scope,
         snapshot,
         bindingVersion: 0,
-        refreshRequested: false,
         bytes: Buffer.byteLength(JSON.stringify(snapshot)),
-        pending: null,
+        discovery: { kind: "idle" },
       };
       this.entries.set(scope.key, entry);
       this.bytes += entry.bytes;
@@ -397,7 +406,11 @@ export class ProjectCommandCatalogs {
     entry.snapshot = this.defaults(scope);
     entry.bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
     entry.bindingVersion++;
-    entry.refreshRequested = true;
+
+    if (entry.discovery.kind === "pending") {
+      entry.discovery = { ...entry.discovery, refreshRequested: true };
+    }
+
     this.bytes += entry.bytes;
     this.entries.set(scope.key, entry);
 
@@ -456,8 +469,8 @@ export class ProjectCommandCatalogs {
 
       if (reason === "binding" && binding === "current") entry.bindingVersion++;
 
-      if (entry.pending) {
-        entry.refreshRequested = true;
+      if (entry.discovery.kind === "pending") {
+        entry.discovery = { ...entry.discovery, refreshRequested: true };
 
         return;
       }
@@ -469,7 +482,7 @@ export class ProjectCommandCatalogs {
   }
 
   private schedule(entry: CatalogEntry): Promise<CommandListResponse> {
-    if (entry.pending) return entry.pending;
+    if (entry.discovery.kind === "pending") return entry.discovery.promise;
 
     if (this.pending.size >= 64) {
       const error = new ApiError(
@@ -486,19 +499,33 @@ export class ProjectCommandCatalogs {
       this.queue.push({ entry, resolve, reject });
     });
 
-    entry.pending = work;
+    entry.discovery = {
+      kind: "pending",
+      promise: work,
+      refreshRequested: false,
+    };
     this.pending.add(work);
 
     const settled = () => {
-      if (entry.pending === work) entry.pending = null;
+      const refreshRequested =
+        entry.discovery.kind === "pending" &&
+        entry.discovery.promise === work &&
+        entry.discovery.refreshRequested;
+
+      if (
+        entry.discovery.kind === "pending" &&
+        entry.discovery.promise === work
+      ) {
+        entry.discovery = { kind: "idle" };
+      }
+
       this.pending.delete(work);
 
       if (
         !this.disposed &&
-        entry.refreshRequested &&
+        refreshRequested &&
         this.entries.get(entry.scope.key) === entry
       ) {
-        entry.refreshRequested = false;
         this.maintain(entry);
       }
     };
@@ -542,7 +569,10 @@ export class ProjectCommandCatalogs {
           );
         const bindingVersion = entry.bindingVersion;
         const scope = entry.scope;
-        entry.refreshRequested = false;
+
+        if (entry.discovery.kind === "pending") {
+          entry.discovery = { ...entry.discovery, refreshRequested: false };
+        }
 
         const { limit, maxFileBytes, excludeNames } =
           workspaceProjectSkillReadPolicy();
@@ -678,7 +708,7 @@ export class ProjectCommandCatalogs {
 
   private evict(retain?: CatalogEntry): void {
     const candidate = [...this.entries.values()].find(
-      (entry) => entry !== retain && entry.pending === null,
+      (entry) => entry !== retain && entry.discovery.kind === "idle",
     );
 
     if (!candidate)

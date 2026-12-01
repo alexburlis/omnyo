@@ -196,6 +196,7 @@ import { createPluginUpdates } from "./plugin-updates.js";
 
 import {
   formatWireLookupFailure,
+  servicePublicState,
   type LoadedPlugin,
   type PluginAgentToolContribution,
   type PluginApplyUpdateOutcome,
@@ -1243,7 +1244,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             : { count: 0, totalMs: 0, maxMs: 0, errorCount: 0 },
           services: (loadedPlugin?.services ?? []).map((service) => ({
             name: service.record.name,
-            state: service.state,
+            state: servicePublicState(service),
           })),
           schedules: scheduleRows
             .filter((schedule) => schedule.pluginId === row.id)

@@ -48,6 +48,10 @@ interface LifecycleControl {
   candidateDisposeGate: Promise<void>;
   afterRelease: (api: {
     realtime: { publish(channel: string, payload: unknown): void };
+    status: { needsConfiguration(message?: string): void };
+    hosts: {
+      declareSharedPorts(hostId: string, ports: readonly number[]): void;
+    };
   }) => void;
   coreWork: () => void;
 }
@@ -828,5 +832,33 @@ describe("plugin instance lifecycle without cooperation", () => {
 
     await expect.poll(() => results).toEqual([false]);
     expect(status()).toMatchObject({ status: "running", statusDetail: null });
+  });
+
+  it("rejects status and shared-port mutations after invalidate()", async () => {
+    const uncaught = withUncaughtExceptions((error) =>
+      service.handleUncaughtException(error),
+    );
+
+    control().afterRelease = (api) => {
+      api.status.needsConfiguration("stale configuration");
+      api.hosts.declareSharedPorts("host-1", [3000]);
+    };
+
+    try {
+      const command = service.runCliCommand("lifecycle", [], {});
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      await service.reload("lifecycle");
+
+      expect(await command).toMatchObject({ exitCode: 1 });
+      releaseGate();
+      await expect.poll(() => uncaught.claimed).toHaveLength(1);
+      expect(uncaught.claimed[0]).toMatchObject({
+        name: "PluginContextStaleError",
+      });
+      expect(status()).toMatchObject({ status: "running", statusDetail: null });
+    } finally {
+      uncaught.restore();
+    }
   });
 });

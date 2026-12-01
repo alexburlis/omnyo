@@ -164,6 +164,12 @@ interface MoveHost {
   name: string;
 }
 
+type MoveExecution =
+  | { kind: "active" }
+  | { kind: "recovering"; controller: AbortController }
+  | { kind: "recovery_fenced" }
+  | { kind: "finished"; retireTimer: ReturnType<typeof setTimeout> | null };
+
 interface MoveRun {
   abort: AbortController;
   activationConfirmedAt: number | null;
@@ -177,11 +183,10 @@ interface MoveRun {
   appRuntime: FullOmnyoAppArtifact | null;
   configBackup: OldServerDaemonConfigBackup | null;
   connectHandle: string | null;
-  finished: boolean;
+  execution: MoveExecution;
   frozen: boolean;
   grant: ServerMoveGrant | null;
   movedAt: number | null;
-  recovery: AbortController | null;
   sourceServerHost: MoveHost;
   status: ServerMoveStatus;
   workDir: string;
@@ -320,11 +325,10 @@ function moveFromRunFile(run: ServerMoveRunFile): MoveRun {
     appRuntime: null,
     configBackup: run.configBackup,
     connectHandle: run.connectHandle,
-    finished: true,
+    execution: { kind: "finished", retireTimer: null },
     frozen: false,
     grant: run.grant,
     movedAt: run.movedAt,
-    recovery: null,
     sourceServerHost: { ...run.sourceServerHost },
     status: structuredClone(run.status),
     workDir: run.workDir,
@@ -349,6 +353,7 @@ export function createServerMoveCoordinator(
   };
 
   let current: MoveRun | null = null;
+  let disposed = false;
   let pendingStart: PendingStart | null = null;
   let runFileWork: Promise<void> = Promise.resolve();
   let pluginWork: Promise<void> = Promise.resolve();
@@ -1029,8 +1034,6 @@ export function createServerMoveCoordinator(
       throw new Error(activation.message);
     }
 
-    move.finished = true;
-
     if (activation.outcome === "unconfirmed") {
       enterRecovery(move, grant, activation.message);
 
@@ -1059,6 +1062,20 @@ export function createServerMoveCoordinator(
     }
   }
 
+  function scheduleProcessRetire(move: MoveRun): void {
+    if (disposed) {
+      move.execution = { kind: "finished", retireTimer: null };
+
+      return;
+    }
+
+    const retireTimer = setTimeout(() => {
+      if (!disposed) environment.retireProcess();
+    }, timings.retireDelayMs);
+
+    move.execution = { kind: "finished", retireTimer };
+  }
+
   async function completeSwitch(
     move: MoveRun,
     grant: ServerMoveGrant,
@@ -1079,9 +1096,7 @@ export function createServerMoveCoordinator(
     step.message = `The server now runs on ${move.status.targetHostName}`;
     notify();
     await persistRun(move).catch(() => undefined);
-    setTimeout(() => {
-      environment.retireProcess();
-    }, timings.retireDelayMs);
+    scheduleProcessRetire(move);
   }
 
   function enterRecovery(
@@ -1112,7 +1127,7 @@ export function createServerMoveCoordinator(
 
   function startRecovery(move: MoveRun, grant: ServerMoveGrant): void {
     const recovery = new AbortController();
-    move.recovery = recovery;
+    move.execution = { kind: "recovering", controller: recovery };
     void runRecovery(move, grant, recovery.signal).catch((error: unknown) => {
       deps.logger.error(
         { err: error, moveId: move.status.moveId },
@@ -1125,6 +1140,7 @@ export function createServerMoveCoordinator(
     return (
       !signal.aborted &&
       current === move &&
+      move.execution.kind === "recovering" &&
       move.status.state === "recovery_required"
     );
   }
@@ -1142,7 +1158,7 @@ export function createServerMoveCoordinator(
       }
 
       if (confirmed) {
-        move.recovery = null;
+        move.execution = { kind: "finished", retireTimer: null };
         deps.logger.info(
           {
             moveId: move.status.moveId,
@@ -1264,13 +1280,19 @@ export function createServerMoveCoordinator(
   function failMove(move: MoveRun, error: unknown): Promise<void> {
     if (move.finishing !== undefined) return move.finishing;
 
-    if (move.finished && move.status.state !== "recovery_required")
+    if (
+      move.execution.kind === "finished" &&
+      move.status.state !== "recovery_required"
+    )
       return Promise.resolve();
-    move.finished = true;
+
+    if (move.execution.kind === "recovering") {
+      move.execution.controller.abort();
+    }
+
+    move.execution = { kind: "recovery_fenced" };
 
     const work = (async () => {
-      move.recovery?.abort();
-      move.recovery = null;
       const cancelled = error instanceof ServerMoveCancelledError;
       const message = describeServerMoveError(error);
 
@@ -1325,6 +1347,7 @@ export function createServerMoveCoordinator(
         return;
       }
 
+      move.execution = { kind: "finished", retireTimer: null };
       move.status.state = cancelled ? "cancelled" : "failed";
       move.status.error = { step: stepId, message };
       move.status.cancellable = false;
@@ -1415,7 +1438,17 @@ export function createServerMoveCoordinator(
     },
 
     dispose() {
-      current?.recovery?.abort();
+      disposed = true;
+
+      if (current?.execution.kind === "recovering") {
+        current.execution.controller.abort();
+      } else if (
+        current?.execution.kind === "finished" &&
+        current.execution.retireTimer !== null
+      ) {
+        clearTimeout(current.execution.retireTimer);
+        current.execution.retireTimer = null;
+      }
     },
 
     getStatus() {
@@ -1639,11 +1672,10 @@ export function createServerMoveCoordinator(
             appRuntime: null,
             configBackup: null,
             connectHandle: mode.mode === "connect" ? mode.connectHandle : null,
-            finished: false,
+            execution: { kind: "active" },
             frozen: false,
             grant: null,
             movedAt: null,
-            recovery: null,
             sourceServerHost: {
               id: sourceServerHost.id,
               name: sourceServerHost.name,
@@ -1722,9 +1754,7 @@ export function createServerMoveCoordinator(
             ? Promise.resolve()
             : pointOldServerDaemonAtTarget(move, grant)
         ).finally(() => {
-          setTimeout(() => {
-            environment.retireProcess();
-          }, timings.retireDelayMs);
+          scheduleProcessRetire(move);
         });
 
         return;

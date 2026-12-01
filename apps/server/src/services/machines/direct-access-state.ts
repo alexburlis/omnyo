@@ -7,6 +7,16 @@ import { ApiError } from "../../errors.js";
 
 type Deps = Pick<WorkSessionDeps, "db">;
 
+export type DirectAccessHold =
+  | { kind: "reserving" }
+  | { kind: "challenge"; challenge: string };
+
+export type DirectProofStage =
+  | { kind: "probing"; http: boolean; ws: boolean }
+  | { kind: "committed" }
+  | { kind: "primary" }
+  | { kind: "release-uncertain" };
+
 type Proof = {
   kind: "handoff" | "current-primary";
   hostId: string;
@@ -14,23 +24,23 @@ type Proof = {
   serverUrl: string;
   expectedSessionId: string;
   expiresAt: number;
-  http: boolean;
-  ws: boolean;
-  primary: boolean;
-  committed: boolean;
-  releaseUncertain: boolean;
+  stage: DirectProofStage;
   resolvePrimary: () => void;
   primaryReady: Promise<void>;
 };
 
 type State = {
   instanceId: string;
-  holds: Map<string, string>;
+  holds: Map<string, DirectAccessHold>;
   proofs: Map<string, Proof>;
   lanes: Map<string, Promise<void>>;
 };
 
 const states = new WeakMap<Deps["db"], State>();
+
+export function isDirectProofPrimary(proof: Proof): boolean {
+  return proof.stage.kind === "primary";
+}
 
 export function directAccessState(deps: Deps): State {
   let state = states.get(deps.db);
@@ -72,26 +82,30 @@ export function directAccessCoordinatorStatus(
   hostId: string,
 ): HostDirectAccessCoordinatorStatus {
   const state = directAccessState(deps);
-  const owner = state.holds.get(hostId);
+  const hold = state.holds.get(hostId);
   const row = getDirectRetirement(deps, hostId);
 
   const challenge =
-    owner === "reserving" ? null : (owner ?? row?.challenge ?? null);
+    hold?.kind === "challenge"
+      ? hold.challenge
+      : hold?.kind === "reserving"
+        ? null
+        : (row?.challenge ?? null);
 
   const proof = challenge === null ? undefined : state.proofs.get(challenge);
 
   return {
     held: isDirectAccessHeld(deps, hostId),
     phase:
-      owner === "reserving"
+      hold?.kind === "reserving"
         ? "reserving"
-        : proof?.releaseUncertain
+        : proof?.stage.kind === "release-uncertain"
           ? "release-uncertain"
           : row !== null
             ? row.primaryProofRuntimeId === state.instanceId
               ? "retirement-pending"
               : "awaiting-primary"
-            : owner !== undefined
+            : hold !== undefined
               ? "probing"
               : "idle",
     instanceId: state.instanceId,
@@ -170,23 +184,22 @@ function createProof(
     resolvePrimary = resolve;
   });
 
-  const proof = {
+  const proof: Proof = {
     kind,
     hostId,
     challenge,
     serverUrl,
     expectedSessionId,
     expiresAt: Date.now() + 30_000,
-    http: false,
-    ws: false,
-    primary: false,
-    committed: false,
-    releaseUncertain: false,
+    stage: { kind: "probing", http: false, ws: false },
     resolvePrimary,
     primaryReady,
   };
 
-  if (kind === "handoff") state.holds.set(hostId, challenge);
+  if (kind === "handoff") {
+    state.holds.set(hostId, { kind: "challenge", challenge });
+  }
+
   state.proofs.set(challenge, proof);
 
   return proof;
@@ -205,7 +218,7 @@ export function observeDirectProof(
     !proof ||
     proof.hostId !== input.hostId ||
     proof.expiresAt < Date.now() ||
-    proof.committed ||
+    proof.stage.kind !== "probing" ||
     (proof.kind === "current-primary" &&
       deps.hub.getDaemonSessionIdForHost(input.hostId) !==
         proof.expectedSessionId)
@@ -215,7 +228,12 @@ export function observeDirectProof(
       "direct_access_proof_refused",
       "Direct route challenge is invalid",
     );
-  proof[kind] = true;
+
+  proof.stage = {
+    kind: "probing",
+    http: kind === "http" ? true : proof.stage.http,
+    ws: kind === "ws" ? true : proof.stage.ws,
+  };
 
   return {
     ok: true as const,
@@ -234,16 +252,16 @@ export function confirmDirectPrimary(
 
   const state = directAccessState(deps),
     proof = state.proofs.get(challenge),
-    row = getDirectRetirement(deps, hostId);
+    row = getDirectRetirement(deps, hostId),
+    hold = state.holds.get(hostId);
 
   if (
     proof?.kind !== "handoff" ||
-    !proof.committed ||
+    proof.stage.kind !== "committed" ||
     proof.expiresAt < Date.now() ||
-    !proof.http ||
-    !proof.ws ||
     proof.hostId !== hostId ||
-    state.holds.get(hostId) !== challenge ||
+    hold?.kind !== "challenge" ||
+    hold.challenge !== challenge ||
     proof.expectedSessionId === sessionId ||
     row?.challenge !== challenge ||
     row.serverUrl !== proof.serverUrl
@@ -254,7 +272,7 @@ export function confirmDirectPrimary(
     .set({ primaryProofRuntimeId: state.instanceId })
     .where(eq(serverAccessRetirements.hostId, hostId))
     .run();
-  proof.primary = true;
+  proof.stage = { kind: "primary" };
   state.holds.delete(hostId);
   proof.resolvePrimary();
 }

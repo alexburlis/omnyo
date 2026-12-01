@@ -64,10 +64,13 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
   let startDeferred: (() => void) | null = null;
   let suspendFramework: (() => Promise<void>) | null = null;
 
+  type ManualPreparationPhase =
+    | { kind: "preparing"; waitingCreation: boolean; waitingPrepare: boolean }
+    | { kind: "ready" };
+
   let manualPreparation: {
     hostId: string;
-    creationDone: boolean;
-    preparationDone: boolean;
+    phase: ManualPreparationPhase;
     enrollments: number;
     release: () => void;
   } | null = null;
@@ -139,10 +142,35 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
     if (host !== expectedHost) throw ownershipError();
   }
 
+  function completeManualPreparationStep(
+    hostId: string,
+    step: "creation" | "preparation",
+  ) {
+    if (manualPreparation?.hostId !== hostId) return;
+
+    if (manualPreparation.phase.kind === "preparing") {
+      const nextWaitingCreation =
+        step === "creation" ? false : manualPreparation.phase.waitingCreation;
+
+      const nextWaitingPrepare =
+        step === "preparation" ? false : manualPreparation.phase.waitingPrepare;
+
+      manualPreparation.phase =
+        !nextWaitingCreation && !nextWaitingPrepare
+          ? { kind: "ready" }
+          : {
+              kind: "preparing",
+              waitingCreation: nextWaitingCreation,
+              waitingPrepare: nextWaitingPrepare,
+            };
+    }
+
+    settleManualPreparation();
+  }
+
   function settleManualPreparation() {
     if (
-      manualPreparation?.creationDone &&
-      manualPreparation.preparationDone &&
+      manualPreparation?.phase.kind === "ready" &&
       manualPreparation.enrollments === 0
     ) {
       manualPreparation.release();
@@ -363,18 +391,18 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
             if (host.lifecycle.phase === "creating") {
               manualPreparation = {
                 hostId: host.id,
-                creationDone: false,
-                preparationDone: false,
+                phase: {
+                  kind: "preparing",
+                  waitingCreation: true,
+                  waitingPrepare: true,
+                },
                 enrollments: 0,
                 release: releaseAdmission,
               };
               transferred = true;
               void waitForMachineCreation(deps, host.id)
                 .finally(() => {
-                  if (manualPreparation?.hostId === host.id) {
-                    manualPreparation.creationDone = true;
-                    settleManualPreparation();
-                  }
+                  completeManualPreparationStep(host.id, "creation");
                 })
                 .catch((error) =>
                   deps.logger.error(
@@ -451,8 +479,10 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
         return { prepared: true, id: input.id, result };
       } finally {
         if (transferred && manualPreparation !== null) {
-          manualPreparation.preparationDone = true;
-          settleManualPreparation();
+          completeManualPreparationStep(
+            manualPreparation.hostId,
+            "preparation",
+          );
         } else releaseAdmission();
       }
     },

@@ -654,9 +654,6 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
   function runService(id: string, service: ServiceRuntime): void {
     const controller = new AbortController();
-    service.controller = controller;
-    service.state = "running";
-    service.startedAt = Date.now();
 
     const instance: ServiceInstance = {
       id,
@@ -669,17 +666,25 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       await service.record.start(controller.signal);
     });
 
-    service.current = current;
+    const startedAt = Date.now();
+    service.phase = {
+      kind: "running",
+      controller,
+      current,
+      startedAt,
+    };
     current.then(
       () =>
         instance.uncaughtError === undefined
-          ? onServiceSettled(id, service, { crashed: false })
-          : onServiceSettled(id, service, {
+          ? onServiceSettled(id, service, controller, startedAt, {
+              crashed: false,
+            })
+          : onServiceSettled(id, service, controller, startedAt, {
               crashed: true,
               error: instance.uncaughtError.error,
             }),
       (error: unknown) =>
-        onServiceSettled(id, service, {
+        onServiceSettled(id, service, controller, startedAt, {
           crashed: true,
           error: instance.uncaughtError?.error ?? error,
         }),
@@ -733,6 +738,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return true;
   }
 
+  function currentServicePhase(service: ServiceRuntime) {
+    return service.phase;
+  }
+
   function handleUncaughtException(error: unknown): boolean {
     const instance = serviceContext.getStore();
 
@@ -740,8 +749,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     const { id, service, controller } = instance;
     const name = service.record.name;
     const message = error instanceof Error ? error.message : String(error);
+    const phase = currentServicePhase(service);
 
-    if (service.controller !== controller || service.disposed) {
+    if (phase.kind !== "running" || phase.controller !== controller) {
       logger.warn(
         `[plugin:${id}] service ${name} raised an uncaught exception from a stopped run: ${message}`,
       );
@@ -755,16 +765,20 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       { err: error },
       `[plugin:${id}] service ${name} raised an uncaught exception outside start(): ${message} — aborting it`,
     );
-    const current = service.current;
+    const current = phase.current;
     controller.abort();
-
-    if (current === null) return true;
 
     const stopTimeoutMs =
       service.record.experimental_stopTimeoutMs ?? serviceStopTimeoutMs;
 
     void settledWithin(current, stopTimeoutMs).then((settled) => {
-      if (settled || service.controller !== controller || service.disposed) {
+      const latestPhase = currentServicePhase(service);
+
+      if (
+        settled ||
+        latestPhase.kind !== "running" ||
+        latestPhase.controller !== controller
+      ) {
         return;
       }
 
@@ -784,23 +798,35 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function onServiceSettled(
     id: string,
     service: ServiceRuntime,
+    controller: AbortController,
+    startedAt: number,
     outcome: { crashed: false } | { crashed: true; error: unknown },
   ): void {
-    service.current = null;
-    service.controller = null;
+    const phase = currentServicePhase(service);
 
-    if (service.disposed) return;
+    if (phase.kind === "disposed") {
+      if (phase.stopping !== null) {
+        service.phase = { kind: "disposed", stopping: null };
+      }
+
+      return;
+    }
+
+    if (phase.kind !== "running" || phase.controller !== controller) {
+      return;
+    }
+
     const name = service.record.name;
 
     if (!outcome.crashed) {
-      service.state = "stopped";
+      service.phase = { kind: "stopped" };
       logger.info(`[plugin:${id}] service ${name} stopped`);
 
       return;
     }
 
     if (isNeedsConfigurationError(outcome.error)) {
-      service.state = "stopped";
+      service.phase = { kind: "stopped" };
       reportNeedsConfiguration(
         id,
         outcome.error.message || `service ${name} needs configuration`,
@@ -818,7 +844,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         : String(outcome.error);
 
     if (stabilizingPluginIds.has(id)) {
-      service.state = "stopped";
+      service.phase = { kind: "stopped" };
       setStatus(id, "error", `service ${name} crashed: ${message}`);
       logger.warn(
         `[plugin:${id}] service ${name} crashed during activation: ${message}`,
@@ -827,7 +853,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       return;
     }
 
-    if (Date.now() - service.startedAt >= SERVICE_HEALTHY_RESET_MS) {
+    if (Date.now() - startedAt >= SERVICE_HEALTHY_RESET_MS) {
       service.consecutiveCrashes = 0;
     }
 
@@ -838,42 +864,47 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     });
 
     service.consecutiveCrashes += 1;
-    service.state = "backoff";
     logger.warn(
       `[plugin:${id}] service ${name} crashed: ${message} — restarting in ${delayMs}ms`,
     );
 
     const timer = setTimeout(() => {
-      service.restartTimer = null;
+      const latest = currentServicePhase(service);
 
-      if (!service.disposed) runService(id, service);
+      if (latest.kind === "backoff" && latest.timer === timer) {
+        runService(id, service);
+      }
     }, delayMs);
 
     timer.unref?.();
-    service.restartTimer = timer;
+    service.phase = { kind: "backoff", timer };
   }
 
   async function stopServices(id: string, plugin: LoadedPlugin): Promise<void> {
     for (const service of plugin.services) {
-      service.disposed = true;
+      const phase = currentServicePhase(service);
 
-      if (service.restartTimer !== null) {
-        clearTimeout(service.restartTimer);
-        service.restartTimer = null;
+      if (phase.kind === "backoff") {
+        clearTimeout(phase.timer);
+        service.phase = { kind: "disposed", stopping: null };
+      } else if (phase.kind === "running") {
+        service.phase = { kind: "disposed", stopping: phase.current };
+        phase.controller.abort();
+      } else if (phase.kind === "stopped") {
+        service.phase = { kind: "disposed", stopping: null };
       }
-
-      service.controller?.abort();
     }
 
     for (const service of plugin.services) {
-      const current = service.current;
+      const phase = currentServicePhase(service);
+      const stopping = phase.kind === "disposed" ? phase.stopping : null;
       const name = service.record.name;
 
-      if (current !== null) {
+      if (stopping !== null) {
         const stopTimeoutMs =
           service.record.experimental_stopTimeoutMs ?? serviceStopTimeoutMs;
 
-        const stopped = await settledWithin(current, stopTimeoutMs);
+        const stopped = await settledWithin(stopping, stopTimeoutMs);
 
         if (!stopped) {
           let hung = hungServices.get(id);
@@ -888,14 +919,16 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
           logger.warn(
             `[plugin:${id}] service ${name} did not stop within ${stopTimeoutMs}ms — plugin degraded until it does`,
           );
-          void current.then(
+          void stopping.then(
             () => onHungServiceSettled(id, name),
             () => onHungServiceSettled(id, name),
           );
         }
       }
 
-      service.state = "stopped";
+      if (currentServicePhase(service).kind !== "disposed") {
+        service.phase = { kind: "disposed", stopping: null };
+      }
     }
   }
 
@@ -2675,13 +2708,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     plugin.services = handle.backgroundServices.map((record) => ({
       record,
-      state: "stopped" as const,
-      controller: null,
-      current: null,
-      restartTimer: null,
+      phase: { kind: "stopped" } as const,
       consecutiveCrashes: 0,
-      startedAt: 0,
-      disposed: false,
     }));
 
     if (previous !== undefined) {

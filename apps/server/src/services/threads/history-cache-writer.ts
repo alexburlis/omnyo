@@ -127,13 +127,16 @@ function createWriter(db: DbConnection): CacheWriter {
     bytes: number;
   }
 
+  type WorkerState =
+    | { kind: "idle"; idleTimer: ReturnType<typeof setTimeout> | null }
+    | { kind: "busy"; job: Job }
+    | { kind: "closed" };
+
   const worker = startTimelineWorker(db.$client.name, "write");
   const queue: Job[] = [];
-  let active: Job | null = null;
+  let workerState: WorkerState = { kind: "idle", idleTimer: null };
   let queuedBytes = 0;
-  let closed = false;
   let pendingRequests = 0;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let readyResolve: () => void;
   let readyReject: (error: Error) => void;
 
@@ -142,21 +145,31 @@ function createWriter(db: DbConnection): CacheWriter {
     readyReject = reject;
   });
 
+  function currentState(): WorkerState {
+    return workerState;
+  }
+
   function clearIdleTimer() {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
+    if (workerState.kind === "idle" && workerState.idleTimer !== null) {
+      clearTimeout(workerState.idleTimer);
+      workerState = { kind: "idle", idleTimer: null };
     }
   }
 
   function retireIdle() {
-    idleTimer = null;
+    if (
+      workerState.kind !== "idle" ||
+      queue.length > 0 ||
+      pendingRequests > 0
+    ) {
+      if (workerState.kind === "idle") {
+        workerState = { kind: "idle", idleTimer: null };
+      }
 
-    if (closed || active !== null || queue.length > 0 || pendingRequests > 0) {
       return;
     }
 
-    closed = true;
+    workerState = { kind: "closed" };
 
     if (writers.get(db) === handle) writers.delete(db);
 
@@ -166,12 +179,17 @@ function createWriter(db: DbConnection): CacheWriter {
   function scheduleIdleTimer() {
     clearIdleTimer();
 
-    if (closed || active !== null || queue.length > 0 || pendingRequests > 0) {
+    if (
+      workerState.kind !== "idle" ||
+      queue.length > 0 ||
+      pendingRequests > 0
+    ) {
       return;
     }
 
-    idleTimer = setTimeout(retireIdle, HISTORY_CACHE_WRITER_IDLE_MS);
+    const idleTimer = setTimeout(retireIdle, HISTORY_CACHE_WRITER_IDLE_MS);
     idleTimer.unref();
+    workerState = { kind: "idle", idleTimer };
   }
 
   function settle(
@@ -186,15 +204,17 @@ function createWriter(db: DbConnection): CacheWriter {
   }
 
   function fail() {
-    if (closed) return;
-    closed = true;
+    const state = currentState();
+
+    if (state.kind === "closed") return;
+
     clearIdleTimer();
+    workerState = { kind: "closed" };
 
     if (writers.get(db) === handle) writers.delete(db);
     readyReject(unavailable());
 
-    if (active !== null) settle(active, unavailable());
-    active = null;
+    if (state.kind === "busy") settle(state.job, unavailable());
 
     for (const job of queue.splice(0)) settle(job, unavailable());
     queuedBytes = 0;
@@ -202,7 +222,7 @@ function createWriter(db: DbConnection): CacheWriter {
   }
 
   function drain() {
-    if (closed || active !== null) return;
+    if (workerState.kind !== "idle") return;
     const job = queue.shift();
 
     if (job === undefined) {
@@ -214,7 +234,7 @@ function createWriter(db: DbConnection): CacheWriter {
 
     clearIdleTimer();
     queuedBytes -= job.bytes;
-    active = job;
+    workerState = { kind: "busy", job };
     worker.ref();
     worker.postMessage({ id: job.id, ...job.command });
   }
@@ -233,10 +253,12 @@ function createWriter(db: DbConnection): CacheWriter {
       return;
     }
 
-    const job = active;
+    if (workerState.kind !== "busy" || workerState.job.id !== parsed.data.id) {
+      return fail();
+    }
 
-    if (job === null || job.id !== parsed.data.id) return fail();
-    active = null;
+    const { job } = workerState;
+    workerState = { kind: "idle", idleTimer: null };
     settle(
       job,
       parsed.data.ok ? undefined : unavailable(),
@@ -252,7 +274,7 @@ function createWriter(db: DbConnection): CacheWriter {
     try {
       await ready;
 
-      if (closed) throw unavailable();
+      if (currentState().kind === "closed") throw unavailable();
 
       if (command.kind === "purge") {
         const ids = new Set(command.threadIds);

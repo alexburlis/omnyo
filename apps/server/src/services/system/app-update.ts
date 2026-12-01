@@ -85,21 +85,46 @@ interface UpdateIssue {
   message: string;
 }
 
+type PrivateUpdatePhase =
+  | { kind: "waiting"; idleWaitReason: string | null }
+  | { kind: "stopping-threads" }
+  | { kind: "restarting" }
+  | {
+      kind: "cancelling";
+      cancelAcknowledged: boolean;
+      restartRequested: boolean;
+    }
+  | {
+      kind: "recovery";
+      message: string;
+      cancelled: boolean;
+      cancelAcknowledged: boolean;
+      restartRequested: boolean;
+    };
+
 interface PendingPrivateUpdate {
   waitsIndefinitely: boolean;
   deliveryApproval: PrivateDeliveryApproval;
-  readyRestartRequested: boolean;
   startedAt: string;
   stopsRunningChatsAt: number;
   targetVersion: string;
   holdOwnerId: string | null;
-  idleWaitReason: string | null;
-  recoveryMessage: string | null;
-  cancelled: boolean;
-  cancelAcknowledged: boolean;
-  stoppingThreads: boolean;
+  phase: PrivateUpdatePhase;
   restartDeadline: number | null;
   cancelling: Promise<void> | null;
+}
+
+function currentPendingPhase(
+  current: PendingPrivateUpdate,
+): PrivateUpdatePhase {
+  return current.phase;
+}
+
+function isCancelledPhase(phase: PrivateUpdatePhase): boolean {
+  return (
+    phase.kind === "cancelling" ||
+    (phase.kind === "recovery" && phase.cancelled)
+  );
 }
 
 function toPublicRevision(revision: AppRevision): SystemAppUpdateRevision {
@@ -220,19 +245,35 @@ export function createAppUpdateService(
 
     if (pending === null) return;
 
+    const phase = currentPendingPhase(pending);
+
     if (
       pending.holdOwnerId !== null ||
       restartAttempt !== null ||
-      pending.readyRestartRequested
+      phase.kind === "restarting" ||
+      (phase.kind === "recovery" && phase.restartRequested)
     ) {
-      pending.recoveryMessage =
-        "The runtime update needs recovery before new work can start.";
+      if (phase.kind !== "recovery") {
+        pending.phase = {
+          kind: "recovery",
+          message:
+            "The runtime update needs recovery before new work can start.",
+          cancelled: phase.kind === "cancelling",
+          cancelAcknowledged:
+            phase.kind === "cancelling" ? phase.cancelAcknowledged : false,
+          restartRequested:
+            phase.kind === "restarting" ||
+            (phase.kind === "cancelling" && phase.restartRequested),
+        };
+      }
+
       args.notifyChanged();
 
       return;
     }
 
     pending = null;
+    confirmedInterruptingThreads = false;
     resumeNewTurns();
     args.notifyChanged();
   };
@@ -252,7 +293,8 @@ export function createAppUpdateService(
   const watchRestart = (launcher: LauncherChannel): void => {
     if (
       pending === null ||
-      pending.readyRestartRequested ||
+      pending.phase.kind === "restarting" ||
+      pending.phase.kind === "recovery" ||
       restartRecheck !== null
     )
       return;
@@ -266,14 +308,10 @@ export function createAppUpdateService(
   const restartWhenReady = (launcher: LauncherChannel): void => {
     const current = pending;
 
-    if (
-      current === null ||
-      current.readyRestartRequested ||
-      restartAttempt !== null ||
-      current.recoveryMessage !== null ||
-      current.cancelled
-    )
-      return;
+    if (current === null) return;
+    const initialPhase = currentPendingPhase(current);
+
+    if (initialPhase.kind !== "waiting" || restartAttempt !== null) return;
 
     const runningThreadCount = args.countRunningThreads();
 
@@ -294,8 +332,8 @@ export function createAppUpdateService(
     const interrupting = confirmedInterruptingThreads;
 
     if (!interrupting && runningThreadCount !== 0) {
-      if (current.idleWaitReason !== null) {
-        current.idleWaitReason = null;
+      if (initialPhase.idleWaitReason !== null) {
+        current.phase = { kind: "waiting", idleWaitReason: null };
         args.notifyChanged();
       }
 
@@ -340,15 +378,22 @@ export function createAppUpdateService(
 
       if (initialDeliveryIssue !== null) return initialDeliveryIssue;
 
-      if (current.cancelled || pending !== current) return null;
+      if (
+        isCancelledPhase(currentPendingPhase(current)) ||
+        pending !== current
+      ) {
+        return null;
+      }
 
       if (interrupting) {
-        current.stoppingThreads = true;
+        current.phase = { kind: "stopping-threads" };
         args.notifyChanged();
 
         try {
           await args.stopRunningThreads({
-            shouldContinue: () => !current.cancelled && pending === current,
+            shouldContinue: () =>
+              !isCancelledPhase(currentPendingPhase(current)) &&
+              pending === current,
             timeoutMs: STOP_THREADS_TIMEOUT_MS,
           });
         } catch (error) {
@@ -357,14 +402,16 @@ export function createAppUpdateService(
             message: `Chats could not all be paused. Omnyo kept its current version and resumed them. ${errorMessage(error)}`,
           };
         } finally {
-          current.stoppingThreads = false;
+          if (currentPendingPhase(current).kind === "stopping-threads") {
+            current.phase = { kind: "waiting", idleWaitReason: null };
+          }
         }
 
         current.restartDeadline ??= now() + RESTART_AFTER_STOP_TIMEOUT_MS;
       }
 
       if (
-        current.cancelled ||
+        isCancelledPhase(currentPendingPhase(current)) ||
         pending !== current ||
         args.countRunningThreads() !== 0
       )
@@ -378,26 +425,35 @@ export function createAppUpdateService(
           if (!args.acquireRestartHold)
             throw new Error("Worker update admission is unavailable");
           await args.acquireRestartHold(ownerId, []);
-          current.idleWaitReason = null;
+
+          if (currentPendingPhase(current).kind === "waiting") {
+            current.phase = { kind: "waiting", idleWaitReason: null };
+          }
         } catch (error) {
           if (
             error instanceof ApiError &&
             error.body.code === "runtime_update_busy"
           ) {
             current.holdOwnerId = null;
-            current.idleWaitReason = error.body.message.trim() || null;
+
+            if (currentPendingPhase(current).kind === "waiting") {
+              current.phase = {
+                kind: "waiting",
+                idleWaitReason: error.body.message.trim() || null,
+              };
+            }
 
             return null;
           }
 
           throw error;
         }
-      } else {
-        current.idleWaitReason = null;
+      } else if (currentPendingPhase(current).kind === "waiting") {
+        current.phase = { kind: "waiting", idleWaitReason: null };
       }
 
       if (
-        current.cancelled ||
+        isCancelledPhase(currentPendingPhase(current)) ||
         pending !== current ||
         args.countRunningThreads() !== 0 ||
         (!interrupting && confirmedInterruptingThreads)
@@ -415,13 +471,16 @@ export function createAppUpdateService(
         return finalDeliveryIssue;
       }
 
-      if (current.cancelled || pending !== current) {
+      if (
+        isCancelledPhase(currentPendingPhase(current)) ||
+        pending !== current
+      ) {
         await releaseHold();
 
         return null;
       }
 
-      current.readyRestartRequested = true;
+      current.phase = { kind: "restarting" };
       stopRestartRecheck();
 
       try {
@@ -429,8 +488,11 @@ export function createAppUpdateService(
       } catch (error) {
         if (!(error instanceof LauncherRequestRejectedError)) throw error;
         await releaseHold();
-        current.readyRestartRequested = false;
-        current.recoveryMessage = null;
+
+        if (currentPendingPhase(current).kind === "restarting") {
+          current.phase = { kind: "waiting", idleWaitReason: null };
+        }
+
         args.logger.warn(
           { error: errorMessage(error) },
           "Launcher rejected the restart; waiting to retry",
@@ -448,10 +510,21 @@ export function createAppUpdateService(
       })
       .catch((error: unknown) => {
         stopRestartRecheck();
-        current.recoveryMessage =
-          current.holdOwnerId === null
-            ? "The update handoff is uncertain. New turns remain paused; recover this update before starting new work."
-            : "The update handoff is uncertain. Worker admission remains held; recover this update before starting new work.";
+        const failedPhase = currentPendingPhase(current);
+
+        if (failedPhase.kind !== "cancelling") {
+          current.phase = {
+            kind: "recovery",
+            message:
+              current.holdOwnerId === null
+                ? "The update handoff is uncertain. New turns remain paused; recover this update before starting new work."
+                : "The update handoff is uncertain. Worker admission remains held; recover this update before starting new work.",
+            cancelled: false,
+            cancelAcknowledged: false,
+            restartRequested: failedPhase.kind === "restarting",
+          };
+        }
+
         args.logger.warn(
           { error: errorMessage(error), ownerId: current.holdOwnerId },
           "Private restart admission needs recovery",
@@ -460,12 +533,12 @@ export function createAppUpdateService(
       .finally(() => {
         restartAttempt = null;
 
+        const phaseAfter = currentPendingPhase(current);
+
         const waiting =
           pending === current &&
-          !current.readyRestartRequested &&
-          current.holdOwnerId === null &&
-          current.recoveryMessage === null &&
-          !current.cancelled;
+          phaseAfter.kind === "waiting" &&
+          current.holdOwnerId === null;
 
         if (
           waiting &&
@@ -546,7 +619,14 @@ export function createAppUpdateService(
         decideRestart(args.launcher, status.activity.startedAt);
       }
 
-      if (status.activity.phase === "idle" && pending !== null) endPending();
+      if (status.activity.phase === "idle") {
+        if (pending !== null) endPending();
+        else {
+          confirmedInterruptingThreads = false;
+          decidedReadyAt = null;
+        }
+      }
+
       args.notifyChanged();
     }) ?? (() => undefined);
 
@@ -764,23 +844,26 @@ export function createAppUpdateService(
 
     const status = launcherStatus;
 
+    const pendingPhase = pending === null ? null : currentPendingPhase(pending);
+
     return {
       activity:
         status === null
           ? { phase: "idle" }
           : pending !== null &&
-              !pending.readyRestartRequested &&
+              pendingPhase?.kind !== "restarting" &&
               status.activity.phase === "ready"
             ? pendingActivity(pending)
             : toPublicActivity(status.activity),
       available,
-      blocked: pending?.recoveryMessage
-        ? {
-            code: "app_update_recovery_required",
-            reason: "update-unreadable",
-            message: pending.recoveryMessage,
-          }
-        : blocked,
+      blocked:
+        pendingPhase?.kind === "recovery"
+          ? {
+              code: "app_update_recovery_required",
+              reason: "update-unreadable",
+              message: pendingPhase.message,
+            }
+          : blocked,
       current:
         status === null
           ? { commit: args.currentCommit, version: args.config.appVersion }
@@ -790,16 +873,12 @@ export function createAppUpdateService(
           ? null
           : toPublicResult(status.lastResult),
       idleWaitReason:
-        pending !== null &&
-        !pending.readyRestartRequested &&
-        !pending.cancelled &&
-        !confirmedInterruptingThreads
-          ? pending.idleWaitReason
+        pendingPhase?.kind === "waiting" && !confirmedInterruptingThreads
+          ? pendingPhase.idleWaitReason
           : null,
       installsWhenIdle:
-        pending !== null &&
-        !pending.readyRestartRequested &&
-        !pending.cancelled &&
+        (pendingPhase?.kind === "waiting" ||
+          pendingPhase?.kind === "stopping-threads") &&
         !confirmedInterruptingThreads,
       newTurnsPausedForUpdate: newTurnsPaused,
       runningThreadCount: args.countRunningThreads(),
@@ -816,7 +895,10 @@ export function createAppUpdateService(
           output: [],
           phase: "preparing",
           startedAt: current.startedAt,
-          step: current.stoppingThreads ? "Pausing chats" : "Restarting Omnyo",
+          step:
+            current.phase.kind === "stopping-threads"
+              ? "Pausing chats"
+              : "Restarting Omnyo",
           targetVersion: current.targetVersion,
         }
       : current.waitsIndefinitely
@@ -842,7 +924,7 @@ export function createAppUpdateService(
     confirmInterruptingThreads: boolean,
   ): Promise<SystemAppUpdateStatus> => {
     if (pending !== null) {
-      if (pending.cancelled)
+      if (isCancelledPhase(currentPendingPhase(pending)))
         throw new ApiError(
           409,
           "app_update_in_progress",
@@ -921,16 +1003,11 @@ export function createAppUpdateService(
     pending = {
       waitsIndefinitely,
       deliveryApproval,
-      readyRestartRequested: false,
       startedAt: new Date(appliedAt).toISOString(),
       stopsRunningChatsAt: appliedAt + PRIVATE_IDLE_WAIT_MS,
       targetVersion: read.manifest.version,
       holdOwnerId: null,
-      idleWaitReason: null,
-      recoveryMessage: null,
-      cancelled: false,
-      cancelAcknowledged: false,
-      stoppingThreads: false,
+      phase: { kind: "waiting", idleWaitReason: null },
       restartDeadline: null,
       cancelling: null,
     };
@@ -985,28 +1062,58 @@ export function createAppUpdateService(
     errorCode?: string,
   ): Promise<void> => {
     const launcher = requireLauncher();
+    const initialPhase = currentPendingPhase(current);
 
     const ready =
       launcherStatus?.activity.phase === "ready" ||
       current.holdOwnerId !== null ||
-      current.readyRestartRequested;
+      initialPhase.kind === "restarting" ||
+      ((initialPhase.kind === "cancelling" ||
+        initialPhase.kind === "recovery") &&
+        initialPhase.restartRequested);
 
-    current.cancelled = true;
+    let cancelAcknowledged =
+      initialPhase.kind === "cancelling" || initialPhase.kind === "recovery"
+        ? initialPhase.cancelAcknowledged
+        : false;
+
+    const restartRequested =
+      initialPhase.kind === "restarting" ||
+      ((initialPhase.kind === "cancelling" ||
+        initialPhase.kind === "recovery") &&
+        initialPhase.restartRequested);
+
+    current.phase = {
+      kind: "cancelling",
+      cancelAcknowledged,
+      restartRequested,
+    };
     stopRestartRecheck();
 
-    if (ready && !current.cancelAcknowledged) {
+    if (ready && !cancelAcknowledged) {
       try {
         await launcher.request({
           message,
           type: "cancel",
           ...(errorCode === undefined ? {} : { errorCode }),
         });
-        current.cancelAcknowledged = true;
+        cancelAcknowledged = true;
+        current.phase = {
+          kind: "cancelling",
+          cancelAcknowledged: true,
+          restartRequested,
+        };
       } catch (error) {
-        current.recoveryMessage =
-          current.holdOwnerId === null
-            ? "Cancellation was not acknowledged. New turns remain paused until this update is recovered."
-            : "Cancellation was not acknowledged. Worker admission remains held until this update is recovered.";
+        current.phase = {
+          kind: "recovery",
+          cancelled: true,
+          cancelAcknowledged: false,
+          restartRequested,
+          message:
+            current.holdOwnerId === null
+              ? "Cancellation was not acknowledged. New turns remain paused until this update is recovered."
+              : "Cancellation was not acknowledged. Worker admission remains held until this update is recovered.",
+        };
         args.notifyChanged();
         throw new ApiError(409, "app_update_rejected", errorMessage(error));
       }
@@ -1021,14 +1128,23 @@ export function createAppUpdateService(
         await args.releaseRestartHold(current.holdOwnerId);
         current.holdOwnerId = null;
       } catch (error) {
-        current.recoveryMessage =
-          "The update was cancelled, but worker admission remains held. Recover the owned hold before starting new work.";
+        current.phase = {
+          kind: "recovery",
+          cancelled: true,
+          cancelAcknowledged,
+          restartRequested,
+          message:
+            "The update was cancelled, but worker admission remains held. Recover the owned hold before starting new work.",
+        };
         args.notifyChanged();
         throw new ApiError(409, "app_update_rejected", errorMessage(error));
       }
     }
 
-    current.readyRestartRequested = false;
+    if (currentPendingPhase(current).kind === "cancelling") {
+      current.phase = { kind: "waiting", idleWaitReason: null };
+    }
+
     endPending();
   };
 
@@ -1146,6 +1262,7 @@ export function createAppUpdateService(
           type: "apply",
         });
       } catch (error) {
+        confirmedInterruptingThreads = false;
         throw new ApiError(409, "app_update_rejected", errorMessage(error));
       }
 
