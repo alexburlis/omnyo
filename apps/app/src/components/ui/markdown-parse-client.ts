@@ -29,24 +29,28 @@ interface ParseOwner {
   ) => void;
 }
 
+type WorkerSlot =
+  | { kind: "stopped" }
+  | { kind: "idle"; worker: Worker }
+  | { kind: "busy"; worker: Worker; job: ParseJob };
+
 const owners = new Set<symbol>();
 
 const queued = new Map<symbol, ParseJob>();
 
-let worker: Worker | null = null;
-
-let active: ParseJob | null = null;
+let slot: WorkerSlot = { kind: "stopped" };
 
 let nextId = 0;
 
 function stopWorker(): void {
-  worker?.terminate();
-  worker = null;
+  if (slot.kind !== "stopped") {
+    slot.worker.terminate();
+    slot = { kind: "stopped" };
+  }
 }
 
 function failActive(message: string): void {
-  const job = active;
-  active = null;
+  const job = slot.kind === "busy" ? slot.job : null;
   stopWorker();
 
   if (job !== null) {
@@ -65,9 +69,8 @@ function failActive(message: string): void {
 }
 
 function receiveMessage(event: MessageEvent<unknown>): void {
-  const job = active;
-
-  if (job === null) return;
+  if (slot.kind !== "busy") return;
+  const { job, worker } = slot;
   const parsed = markdownParseResponseSchema.safeParse(event.data);
 
   if (!parsed.success) {
@@ -92,7 +95,7 @@ function receiveMessage(event: MessageEvent<unknown>): void {
     return;
   }
 
-  active = null;
+  slot = { kind: "idle", worker };
   clearTimeout(job.timer);
   job.resolve({
     id: job.id,
@@ -103,42 +106,54 @@ function receiveMessage(event: MessageEvent<unknown>): void {
   drain();
 }
 
+function ensureWorker(): Worker {
+  if (slot.kind !== "stopped") return slot.worker;
+
+  const created = new Worker(
+    new URL("./markdown-parse.worker.ts", import.meta.url),
+    { type: "module" },
+  );
+
+  created.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (slot.kind !== "stopped" && slot.worker === created) {
+      receiveMessage(event);
+    }
+  });
+  created.addEventListener("error", () => {
+    if (slot.kind !== "stopped" && slot.worker === created) {
+      failActive("Markdown worker failed.");
+    }
+  });
+  created.addEventListener("messageerror", () => {
+    if (slot.kind !== "stopped" && slot.worker === created) {
+      failActive("Markdown worker returned an unreadable message.");
+    }
+  });
+  slot = { kind: "idle", worker: created };
+
+  return created;
+}
+
 function drain(): void {
-  if (active !== null) return;
+  if (slot.kind === "busy") return;
   const job = queued.values().next().value;
 
   if (job === undefined) return;
   queued.delete(job.owner);
-  active = job;
 
   try {
-    if (worker === null) {
-      const created = new Worker(
-        new URL("./markdown-parse.worker.ts", import.meta.url),
-        { type: "module" },
-      );
-
-      worker = created;
-      created.addEventListener("message", (event: MessageEvent<unknown>) => {
-        if (worker === created) receiveMessage(event);
-      });
-      created.addEventListener("error", () => {
-        if (worker === created) failActive("Markdown worker failed.");
-      });
-      created.addEventListener("messageerror", () => {
-        if (worker === created) {
-          failActive("Markdown worker returned an unreadable message.");
-        }
-      });
-    }
-
+    const worker = ensureWorker();
+    slot = { kind: "busy", worker, job };
     worker.postMessage({
       id: job.id,
       source: job.source,
       directives: job.directives,
     } satisfies MarkdownParseRequest);
   } catch {
-    failActive("Markdown worker could not start.");
+    clearTimeout(job.timer);
+    stopWorker();
+    job.reject(new Error("Markdown worker could not start."));
+    drain();
   }
 }
 
@@ -150,9 +165,8 @@ function cancelOwner(owner: symbol): void {
     queued.delete(owner);
   }
 
-  if (active?.owner === owner) {
-    clearTimeout(active.timer);
-    active = null;
+  if (slot.kind === "busy" && slot.job.owner === owner) {
+    clearTimeout(slot.job.timer);
     stopWorker();
   }
 
@@ -184,7 +198,7 @@ function acquireOwner(): ParseOwner {
         resolve,
         reject,
         timer: setTimeout(() => {
-          if (active === job) {
+          if (slot.kind === "busy" && slot.job === job) {
             failActive("Markdown parse timed out.");
           } else if (queued.get(owner) === job) {
             queued.delete(owner);

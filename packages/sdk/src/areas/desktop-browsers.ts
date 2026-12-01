@@ -133,9 +133,15 @@ export function createDesktopBrowsersArea({
     runCookieSync: (input) =>
       transport.readJson(api()["cookie-sync-run"].$post({ json: input })),
     subscribe(input) {
-      let disposed = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      type PollState =
+        | { kind: "polling" }
+        | { kind: "scheduled"; timer: ReturnType<typeof setTimeout> }
+        | { kind: "disposed" };
+
+      let state: PollState = { kind: "polling" };
       let previous = "";
+
+      const currentState = () => state;
 
       const scope: ExperimentalDesktopBrowserScope = {
         hostId: input.hostId,
@@ -145,24 +151,30 @@ export function createDesktopBrowsersArea({
       };
 
       const poll = async () => {
+        if (currentState().kind === "disposed") return;
+        state = { kind: "polling" };
+
         try {
           const result = await listTabs(scope);
           const serialized = JSON.stringify(result);
 
-          if (!disposed && serialized !== previous) {
+          if (currentState().kind !== "disposed" && serialized !== previous) {
             previous = serialized;
             input.onChange(result);
           }
         } catch (error) {
-          if (!disposed)
+          if (currentState().kind !== "disposed")
             input.onError(
               error instanceof Error ? error : new Error(String(error)),
             );
         } finally {
-          if (!disposed)
-            timer = setTimeout(() => {
+          if (currentState().kind !== "disposed") {
+            const timer = setTimeout(() => {
               void poll();
             }, 2000);
+
+            state = { kind: "scheduled", timer };
+          }
         }
       };
 
@@ -170,8 +182,11 @@ export function createDesktopBrowsersArea({
 
       return {
         dispose() {
-          disposed = true;
-          clearTimeout(timer);
+          if (state.kind === "scheduled") {
+            clearTimeout(state.timer);
+          }
+
+          state = { kind: "disposed" };
         },
       };
     },

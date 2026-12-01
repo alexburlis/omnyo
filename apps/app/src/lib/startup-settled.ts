@@ -4,27 +4,34 @@ export const STARTUP_SETTLE_CAP_MS = 3_000;
 
 export const STARTUP_IDLE_TIMEOUT_MS = 1_000;
 
-let settled = false;
+type StartupSettleState =
+  | {
+      kind: "waiting";
+      idleRequested: boolean;
+      capTimer: ReturnType<typeof setTimeout> | null;
+    }
+  | { kind: "settled" };
 
-let idleRequested = false;
-
-let capTimer: ReturnType<typeof setTimeout> | null = null;
+let settleState: StartupSettleState = {
+  kind: "waiting",
+  idleRequested: false,
+  capTimer: null,
+};
 
 const listeners = new Set<() => void>();
 
 function settle(): void {
-  if (settled) return;
-  settled = true;
+  if (settleState.kind === "settled") return;
 
-  if (capTimer !== null) clearTimeout(capTimer);
-  capTimer = null;
+  if (settleState.capTimer !== null) clearTimeout(settleState.capTimer);
+  settleState = { kind: "settled" };
 
   for (const listener of [...listeners]) listener();
 }
 
 export function markStartupChatRendered(): void {
-  if (settled || idleRequested) return;
-  idleRequested = true;
+  if (settleState.kind === "settled" || settleState.idleRequested) return;
+  settleState = { ...settleState, idleRequested: true };
 
   if (typeof window.requestIdleCallback === "function") {
     window.requestIdleCallback(settle, { timeout: STARTUP_IDLE_TIMEOUT_MS });
@@ -36,12 +43,17 @@ export function markStartupChatRendered(): void {
 }
 
 export function isStartupSettled(): boolean {
-  return settled;
+  return settleState.kind === "settled";
 }
 
 export function subscribeStartupSettled(listener: () => void): () => void {
-  if (!settled && capTimer === null)
-    capTimer = setTimeout(settle, STARTUP_SETTLE_CAP_MS);
+  if (settleState.kind === "waiting" && settleState.capTimer === null) {
+    settleState = {
+      ...settleState,
+      capTimer: setTimeout(settle, STARTUP_SETTLE_CAP_MS),
+    };
+  }
+
   listeners.add(listener);
 
   return () => {

@@ -113,31 +113,58 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       olderFlight.controller.abort();
   };
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let timerAt = 0;
-  let disposed = false;
-  let unsubscribeStartup: (() => void) | null = null;
+  type SchedulerState =
+    | { kind: "idle" }
+    | { kind: "waiting-startup"; unsubscribe: () => void }
+    | {
+        kind: "scheduled";
+        timer: ReturnType<typeof setTimeout>;
+        at: number;
+      }
+    | { kind: "disposed" };
+
+  let scheduler: SchedulerState = { kind: "idle" };
+
+  const isDisposed = () => scheduler.kind === "disposed";
 
   const schedule = (delay = 0) => {
-    if (disposed || (queued.size === 0 && olderQueued.size === 0)) return;
+    if (
+      scheduler.kind === "disposed" ||
+      (queued.size === 0 && olderQueued.size === 0)
+    )
+      return;
 
     if (!isStartupSettled()) {
-      unsubscribeStartup ??= subscribeStartupSettled(() => {
-        unsubscribeStartup?.();
-        unsubscribeStartup = null;
-        schedule();
-      });
+      if (scheduler.kind === "idle") {
+        const unsubscribe = subscribeStartupSettled(() => {
+          if (scheduler.kind === "waiting-startup") {
+            scheduler = { kind: "idle" };
+          }
+
+          unsubscribe();
+          schedule();
+        });
+
+        scheduler = { kind: "waiting-startup", unsubscribe };
+      }
 
       return;
     }
 
     const at = Date.now() + delay;
 
-    if (timer !== null && timerAt <= at) return;
+    if (scheduler.kind === "scheduled") {
+      if (scheduler.at <= at) return;
+      clearTimeout(scheduler.timer);
+    } else if (scheduler.kind === "waiting-startup") {
+      scheduler.unsubscribe();
+    }
 
-    if (timer !== null) clearTimeout(timer);
-    timerAt = at;
-    timer = setTimeout(drain, delay);
+    scheduler = {
+      kind: "scheduled",
+      timer: setTimeout(drain, delay),
+      at,
+    };
   };
 
   const enqueue = (
@@ -161,7 +188,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
   function drainOlder() {
     if (
-      disposed ||
+      isDisposed() ||
       !shouldPreloadOtherChats() ||
       !isDocumentVisible() ||
       queued.size > 0 ||
@@ -218,9 +245,11 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
   }
 
   function drain() {
-    timer = null;
+    if (scheduler.kind === "scheduled") {
+      scheduler = { kind: "idle" };
+    }
 
-    if (disposed || running.size >= BACKGROUND_CONCURRENCY) return;
+    if (isDisposed() || running.size >= BACKGROUND_CONCURRENCY) return;
     let nextDelay = Infinity;
 
     const catchUpPriority = lastReadWasCatchUp ? -1 : 1;
@@ -535,16 +564,19 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       void seedThreadOpenSnapshots(
         queryClient,
         eligible.map((thread) => thread.id),
-        () => !disposed && generation === seedGeneration,
+        () => !isDisposed() && generation === seedGeneration,
       );
     },
     dispose: () => {
-      disposed = true;
+      if (scheduler.kind === "scheduled") {
+        clearTimeout(scheduler.timer);
+      } else if (scheduler.kind === "waiting-startup") {
+        scheduler.unsubscribe();
+      }
+
+      scheduler = { kind: "disposed" };
       snapshotWriter.dispose();
       cancelOlder();
-
-      if (timer !== null) clearTimeout(timer);
-      unsubscribeStartup?.();
       unsubscribeCache();
       unsubscribeVisibility();
       unsubscribeBudget();

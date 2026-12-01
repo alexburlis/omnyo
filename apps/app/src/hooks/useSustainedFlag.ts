@@ -2,18 +2,28 @@ import { useEffect, useState } from "react";
 
 export const SHORT_LIVED_STATUS_DELAY_MS = 1_500;
 
+interface SustainedFlagState {
+  episode: number;
+  previousFlag: boolean;
+  sustainedEpisode: number | null;
+}
+
 export function useSustainedFlag(flag: boolean, delayMs: number): boolean {
-  const [episode, setEpisode] = useState(0);
-  const [previousFlag, setPreviousFlag] = useState(flag);
+  const [state, setState] = useState<SustainedFlagState>({
+    episode: 0,
+    previousFlag: flag,
+    sustainedEpisode: null,
+  });
 
-  const [sustainedEpisode, setSustainedEpisode] = useState<number | null>(null);
+  const episode =
+    flag !== state.previousFlag && flag ? state.episode + 1 : state.episode;
 
-  if (flag !== previousFlag) {
-    setPreviousFlag(flag);
-
-    if (flag) {
-      setEpisode(episode + 1);
-    }
+  if (flag !== state.previousFlag) {
+    setState((prev) => ({
+      ...prev,
+      episode: flag ? prev.episode + 1 : prev.episode,
+      previousFlag: flag,
+    }));
   }
 
   useEffect(() => {
@@ -22,12 +32,16 @@ export function useSustainedFlag(flag: boolean, delayMs: number): boolean {
     }
 
     const timeout = window.setTimeout(
-      () => setSustainedEpisode(episode),
+      () =>
+        setState((prev) => ({
+          ...prev,
+          sustainedEpisode: prev.episode,
+        })),
       delayMs,
     );
 
     return () => window.clearTimeout(timeout);
   }, [delayMs, episode, flag]);
 
-  return flag && sustainedEpisode === episode;
+  return flag && state.sustainedEpisode === episode;
 }

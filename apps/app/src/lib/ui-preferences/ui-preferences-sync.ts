@@ -28,10 +28,13 @@ interface RegisteredPreference<Key extends UiPreferenceKey> {
   valueAtom: ValueAtom<Key>;
 }
 
-interface PreferenceSyncState<Key extends UiPreferenceKey> {
-  inFlight: Promise<void> | null;
-  pending: SetStateAction<UiPreferenceValue<Key>>[] | null;
-}
+type PreferenceSyncState<Key extends UiPreferenceKey> =
+  | { kind: "idle" }
+  | {
+      kind: "writing";
+      inFlight: Promise<void>;
+      pending: SetStateAction<UiPreferenceValue<Key>>[] | null;
+    };
 
 interface UiPreferencesSyncContext {
   queryClient: QueryClient;
@@ -57,14 +60,18 @@ let syncFailureNotified = false;
 function getSyncState<Key extends UiPreferenceKey>(
   key: Key,
 ): PreferenceSyncState<Key> {
-  let state = syncStates.get(key);
+  return (syncStates.get(key) ?? { kind: "idle" }) as PreferenceSyncState<Key>;
+}
 
-  if (state === undefined) {
-    state = { inFlight: null, pending: null };
-    syncStates.set(key, state);
+function setSyncState<Key extends UiPreferenceKey>(
+  key: Key,
+  state: PreferenceSyncState<Key>,
+): void {
+  if (state.kind === "idle") {
+    syncStates.delete(key);
+  } else {
+    syncStates.set(key, state as PreferenceSyncState<UiPreferenceKey>);
   }
-
-  return state as PreferenceSyncState<Key>;
 }
 
 function areUiPreferenceValuesEqual(left: unknown, right: unknown): boolean {
@@ -130,11 +137,7 @@ export function startUiPreferencesSync(
 }
 
 export function hasPendingUiPreferenceWrite(key: UiPreferenceKey): boolean {
-  const state = syncStates.get(key);
-
-  return (
-    state !== undefined && (state.pending !== null || state.inFlight !== null)
-  );
+  return getSyncState(key).kind === "writing";
 }
 
 export function reconcileUiPreferences(response: UiPreferencesResponse): void {
@@ -153,7 +156,7 @@ function reconcileUiPreference<Key extends UiPreferenceKey>(
 ): void {
   const state = getSyncState(key);
 
-  if (state.pending !== null || state.inFlight !== null) return;
+  if (state.kind === "writing") return;
   const entry = response.preferences[key];
 
   if (entry === undefined) return;
@@ -178,9 +181,14 @@ export function scheduleUiPreferenceWrite<Key extends UiPreferenceKey>(
 ): void {
   if (context === null) return;
   const state = getSyncState(key);
-  state.pending = composeOperation(state.pending ?? [], update);
 
-  if (state.inFlight === null) void flushUiPreference(key);
+  if (state.kind === "writing") {
+    state.pending = composeOperation(state.pending ?? [], update);
+
+    return;
+  }
+
+  void flushUiPreference(key, [update]);
 }
 
 async function readCurrentUiPreferences(
@@ -281,21 +289,21 @@ function notifySyncFailure(error: unknown): void {
 
 async function flushUiPreference<Key extends UiPreferenceKey>(
   key: Key,
+  operations: SetStateAction<UiPreferenceValue<Key>>[],
 ): Promise<void> {
   const activeContext = context;
-  const state = getSyncState(key);
-  const operations = state.pending;
 
-  if (
-    activeContext === null ||
-    operations === null ||
-    state.inFlight !== null
-  ) {
+  if (activeContext === null || getSyncState(key).kind === "writing") {
     return;
   }
 
-  state.pending = null;
   let failed = false;
+
+  const writingState: Extract<PreferenceSyncState<Key>, { kind: "writing" }> = {
+    kind: "writing",
+    inFlight: Promise.resolve(),
+    pending: null,
+  };
 
   const run = writeUiPreference(activeContext.queryClient, key, operations)
     .catch((error: unknown) => {
@@ -304,10 +312,11 @@ async function flushUiPreference<Key extends UiPreferenceKey>(
       invalidateCachedUiPreferences(activeContext.queryClient);
     })
     .finally(() => {
-      state.inFlight = null;
+      const nextPending = writingState.pending;
+      setSyncState(key, { kind: "idle" });
 
-      if (state.pending !== null) {
-        void flushUiPreference(key);
+      if (nextPending !== null) {
+        void flushUiPreference(key, nextPending);
 
         return;
       }
@@ -318,7 +327,8 @@ async function flushUiPreference<Key extends UiPreferenceKey>(
       if (cached !== undefined) reconcileUiPreferences(cached);
     });
 
-  state.inFlight = run;
+  writingState.inFlight = run;
+  setSyncState(key, writingState);
   await run;
 }
 
@@ -329,7 +339,7 @@ export async function waitForUiPreferenceWrites(): Promise<void> {
     settled = true;
 
     for (const state of syncStates.values()) {
-      if (state.inFlight !== null) {
+      if (state.kind === "writing") {
         settled = false;
         await state.inFlight;
       }

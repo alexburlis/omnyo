@@ -8,35 +8,47 @@ interface PluginFrontendBootScheduleDeps {
 
 export const PLUGIN_FRONTEND_BOOT_TIMEOUT_MS = 1_500;
 
+type BootScheduleState =
+  | { kind: "waiting-paint"; timeoutId: number }
+  | { kind: "waiting-idle"; timeoutId: number; cancelIdle: () => void }
+  | { kind: "settled" };
+
 export function scheduleDeferredPluginFrontendBoot(
   boot: () => void,
   deps: PluginFrontendBootScheduleDeps,
 ): () => void {
-  let settled = false;
-  let cancelIdle: (() => void) | null = null;
+  const clearScheduled = () => {
+    if (state.kind === "settled") return;
+    deps.clearTimeout(state.timeoutId);
+
+    if (state.kind === "waiting-idle") {
+      state.cancelIdle();
+    }
+
+    state = { kind: "settled" };
+  };
 
   const fire = () => {
-    if (settled) return;
-    settled = true;
-    deps.clearTimeout(timeoutId);
-    cancelIdle?.();
-    cancelIdle = null;
+    if (state.kind === "settled") return;
+    clearScheduled();
     boot();
   };
 
-  const timeoutId = deps.setTimeout(fire, deps.timeoutMs);
+  let state: BootScheduleState = {
+    kind: "waiting-paint",
+    timeoutId: deps.setTimeout(fire, deps.timeoutMs),
+  };
+
   void deps.whenRoutePainted().then(() => {
-    if (settled) return;
-    cancelIdle = deps.requestIdle(fire);
+    if (state.kind !== "waiting-paint") return;
+    state = {
+      kind: "waiting-idle",
+      timeoutId: state.timeoutId,
+      cancelIdle: deps.requestIdle(fire),
+    };
   });
 
-  return () => {
-    if (settled) return;
-    settled = true;
-    deps.clearTimeout(timeoutId);
-    cancelIdle?.();
-    cancelIdle = null;
-  };
+  return clearScheduled;
 }
 
 export function requestBrowserIdle(callback: () => void): () => void {

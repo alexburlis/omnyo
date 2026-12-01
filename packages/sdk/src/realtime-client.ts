@@ -175,18 +175,57 @@ function isIdScopedChangedListenerFor<
   return listener.event === event;
 }
 
+type SocketReadyDeferred = {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: Error) => void;
+};
+
+type RealtimeConnectionState =
+  | {
+      kind: "idle";
+      reconnectDelayMs: number;
+      reconnectingAfterUnexpectedClose: boolean;
+    }
+  | {
+      kind: "connecting";
+      socket: OmnyoRealtimeSocket;
+      ready: SocketReadyDeferred;
+      reconnectDelayMs: number;
+      reconnectingAfterUnexpectedClose: boolean;
+    }
+  | {
+      kind: "connected";
+      socket: OmnyoRealtimeSocket;
+    }
+  | {
+      kind: "backoff";
+      timer: ReturnType<typeof setTimeout>;
+      reconnectDelayMs: number;
+    };
+
+function createSocketReadyDeferred(): SocketReadyDeferred {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+}
+
 export class OmnyoRealtimeClient implements OmnyoRealtime {
   private readonly listeners = new Set<RealtimeListenerRecord>();
   private readonly targetSubscriptions = new RealtimeTargetRetention();
   private readonly transport: OmnyoSdkTransport;
   private lastConnectionEvent: OmnyoRealtimeConnectionEvent | null = null;
-  private reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
-  private reconnectingAfterUnexpectedClose = false;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private rejectSocketReady: ((error: Error) => void) | null = null;
-  private resolveSocketReady: (() => void) | null = null;
-  private socket: OmnyoRealtimeSocket | null = null;
-  private socketReadyPromise: Promise<void> | null = null;
+  private connection: RealtimeConnectionState = {
+    kind: "idle",
+    reconnectDelayMs: INITIAL_RECONNECT_DELAY_MS,
+    reconnectingAfterUnexpectedClose: false,
+  };
 
   constructor(args: CreateOmnyoRealtimeClientArgs) {
     this.transport = args.transport;
@@ -312,10 +351,19 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     this.closeSocketIfIdle();
   }
 
+  private activeSocket(): OmnyoRealtimeSocket | null {
+    return this.connection.kind === "connecting" ||
+      this.connection.kind === "connected"
+      ? this.connection.socket
+      : null;
+  }
+
   private addTarget(target: RealtimeSubscriptionTarget): void {
     if (!this.targetSubscriptions.retain(target)) return;
 
-    if (this.socket?.readyState === SOCKET_OPEN) {
+    const socket = this.activeSocket();
+
+    if (socket?.readyState === SOCKET_OPEN) {
       this.sendTargetMessage("subscribe", target);
     }
   }
@@ -323,7 +371,9 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
   private removeTarget(target: RealtimeSubscriptionTarget): void {
     if (!this.targetSubscriptions.release(target)) return;
 
-    if (this.socket?.readyState === SOCKET_OPEN) {
+    const socket = this.activeSocket();
+
+    if (socket?.readyState === SOCKET_OPEN) {
       this.sendTargetMessage("unsubscribe", target);
     }
   }
@@ -334,11 +384,19 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     }
 
     if (
-      this.socket &&
-      (this.socket.readyState === SOCKET_OPEN ||
-        this.socket.readyState === SOCKET_CONNECTING)
+      this.connection.kind === "connecting" &&
+      (this.connection.socket.readyState === SOCKET_OPEN ||
+        this.connection.socket.readyState === SOCKET_CONNECTING)
     ) {
-      return this.ensureSocketReadyPromise();
+      return this.connection.ready.promise;
+    }
+
+    if (
+      this.connection.kind === "connected" &&
+      (this.connection.socket.readyState === SOCKET_OPEN ||
+        this.connection.socket.readyState === SOCKET_CONNECTING)
+    ) {
+      return Promise.resolve();
     }
 
     const websocketFactory =
@@ -354,15 +412,32 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
       resolveRealtimeUrl({ transport: this.transport }),
     );
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+    let reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+    let reconnected = false;
+
+    if (this.connection.kind === "backoff") {
+      clearTimeout(this.connection.timer);
+      reconnectDelayMs = this.connection.reconnectDelayMs;
+      reconnected = true;
+    } else if (this.connection.kind === "idle") {
+      reconnectDelayMs = this.connection.reconnectDelayMs;
+      reconnected = this.connection.reconnectingAfterUnexpectedClose;
+    } else if (this.connection.kind === "connecting") {
+      this.connection.ready.reject(
+        new Error("Omnyo realtime socket closed before it became ready."),
+      );
+      reconnectDelayMs = this.connection.reconnectDelayMs;
+      reconnected = this.connection.reconnectingAfterUnexpectedClose;
     }
 
-    this.resetSocketReadyPromise();
-    const socketReadyPromise = this.ensureSocketReadyPromise();
-    const reconnected = this.reconnectingAfterUnexpectedClose;
-    this.socket = socket;
+    const ready = createSocketReadyDeferred();
+    this.connection = {
+      kind: "connecting",
+      socket,
+      ready,
+      reconnectDelayMs,
+      reconnectingAfterUnexpectedClose: reconnected,
+    };
     this.emitConnection({
       state: "connecting",
       reconnected,
@@ -370,22 +445,28 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     });
 
     socket.onopen = () => {
-      if (this.socket !== socket) {
+      if (this.activeSocket() !== socket) {
         return;
       }
 
-      const openedAfterReconnect = this.reconnectingAfterUnexpectedClose;
-      this.reconnectingAfterUnexpectedClose = false;
-      this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+      const openedAfterReconnect =
+        this.connection.kind === "connecting"
+          ? this.connection.reconnectingAfterUnexpectedClose
+          : false;
+
+      const connectingReady =
+        this.connection.kind === "connecting" ? this.connection.ready : null;
+
+      this.connection = { kind: "connected", socket };
 
       for (const target of this.targetSubscriptions.values()) {
         this.sendTargetMessage("subscribe", target);
       }
 
-      this.resolveSocketReadyPromise();
+      connectingReady?.resolve();
       this.closeSocketIfIdle();
 
-      if (this.socket !== socket) {
+      if (this.activeSocket() !== socket) {
         return;
       }
 
@@ -401,16 +482,28 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     };
 
     const handleClosed = () => {
-      if (this.socket !== socket) {
+      if (this.activeSocket() !== socket) {
         return;
       }
 
-      this.socket = null;
-      this.clearSocketReadyPromise(
-        new Error("Omnyo realtime socket closed before it became ready."),
-      );
+      const previousDelay =
+        this.connection.kind === "connecting"
+          ? this.connection.reconnectDelayMs
+          : INITIAL_RECONNECT_DELAY_MS;
+
+      if (this.connection.kind === "connecting") {
+        this.connection.ready.reject(
+          new Error("Omnyo realtime socket closed before it became ready."),
+        );
+      }
 
       if (this.targetSubscriptions.size === 0) {
+        this.connection = {
+          kind: "idle",
+          reconnectDelayMs: INITIAL_RECONNECT_DELAY_MS,
+          reconnectingAfterUnexpectedClose: false,
+        };
+
         if (this.lastConnectionEvent?.state !== "disconnected") {
           this.emitConnection({
             state: "disconnected",
@@ -422,24 +515,26 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
         return;
       }
 
-      this.reconnectingAfterUnexpectedClose = true;
-      const reconnectDelayMs = this.reconnectDelayMs;
-      this.emitConnection({
-        state: "disconnected",
-        reconnected: false,
-        reconnectDelayMs,
-      });
+      const reconnectDelayMs = previousDelay;
 
-      if (this.reconnectTimer || this.socket) {
-        return;
-      }
+      const timer = setTimeout(() => {
+        if (
+          this.connection.kind !== "backoff" ||
+          this.connection.timer !== timer
+        ) {
+          return;
+        }
 
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        this.reconnectDelayMs = Math.min(
+        const nextDelay = Math.min(
           reconnectDelayMs * RECONNECT_DELAY_MULTIPLIER,
           MAX_RECONNECT_DELAY_MS,
         );
+
+        this.connection = {
+          kind: "idle",
+          reconnectDelayMs: nextDelay,
+          reconnectingAfterUnexpectedClose: true,
+        };
 
         try {
           void this.connectSocket().catch((error) => {
@@ -449,6 +544,17 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
           console.error("Omnyo realtime reconnect failed", error);
         }
       }, reconnectDelayMs);
+
+      this.connection = {
+        kind: "backoff",
+        timer,
+        reconnectDelayMs,
+      };
+      this.emitConnection({
+        state: "disconnected",
+        reconnected: false,
+        reconnectDelayMs,
+      });
     };
 
     socket.onclose = handleClosed;
@@ -461,7 +567,7 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
       handleClosed();
     };
 
-    return socketReadyPromise;
+    return ready.promise;
   }
 
   private closeSocketIfIdle(): void {
@@ -469,29 +575,43 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
       return;
     }
 
-    let canceledPendingReconnect = false;
+    const current = this.connection;
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-      canceledPendingReconnect = true;
+    if (current.kind === "backoff") {
+      clearTimeout(current.timer);
+      this.connection = {
+        kind: "idle",
+        reconnectDelayMs: INITIAL_RECONNECT_DELAY_MS,
+        reconnectingAfterUnexpectedClose: false,
+      };
+      this.emitConnection({
+        state: "disconnected",
+        reconnected: false,
+        reconnectDelayMs: null,
+      });
+
+      return;
     }
 
-    this.reconnectingAfterUnexpectedClose = false;
-    this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
-    this.clearSocketReadyPromise(
-      new Error(
-        "Omnyo realtime socket closed because there are no active targets.",
-      ),
-    );
+    if (current.kind === "connecting") {
+      current.ready.reject(
+        new Error(
+          "Omnyo realtime socket closed because there are no active targets.",
+        ),
+      );
+    }
 
     if (
-      this.socket &&
-      (this.socket.readyState === SOCKET_OPEN ||
-        this.socket.readyState === SOCKET_CONNECTING)
+      (current.kind === "connecting" || current.kind === "connected") &&
+      (current.socket.readyState === SOCKET_OPEN ||
+        current.socket.readyState === SOCKET_CONNECTING)
     ) {
-      const socket = this.socket;
-      this.socket = null;
+      const socket = current.socket;
+      this.connection = {
+        kind: "idle",
+        reconnectDelayMs: INITIAL_RECONNECT_DELAY_MS,
+        reconnectingAfterUnexpectedClose: false,
+      };
       this.emitConnection({
         state: "disconnected",
         reconnected: false,
@@ -502,13 +622,11 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
       return;
     }
 
-    if (canceledPendingReconnect) {
-      this.emitConnection({
-        state: "disconnected",
-        reconnected: false,
-        reconnectDelayMs: null,
-      });
-    }
+    this.connection = {
+      kind: "idle",
+      reconnectDelayMs: INITIAL_RECONNECT_DELAY_MS,
+      reconnectingAfterUnexpectedClose: false,
+    };
   }
 
   private handleSocketMessage(event: OmnyoRealtimeSocketMessageEvent): void {
@@ -611,65 +729,18 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     }
   }
 
-  private ensureSocketReadyPromise(): Promise<void> {
-    if (!this.socketReadyPromise) {
-      this.resetSocketReadyPromise();
-    }
-
-    if (!this.socketReadyPromise) {
-      throw new Error(
-        "Omnyo SDK realtime socket readiness was not initialized.",
-      );
-    }
-
-    return this.socketReadyPromise;
-  }
-
-  private resetSocketReadyPromise(): void {
-    this.clearSocketReadyPromise(
-      new Error("Omnyo realtime socket closed before it became ready."),
-    );
-    this.socketReadyPromise = new Promise((resolve, reject) => {
-      this.resolveSocketReady = resolve;
-      this.rejectSocketReady = reject;
-    });
-  }
-
-  private resolveSocketReadyPromise(): void {
-    if (!this.resolveSocketReady) {
-      return;
-    }
-
-    this.resolveSocketReady();
-    this.resolveSocketReady = null;
-    this.rejectSocketReady = null;
-  }
-
-  private clearSocketReadyPromise(error: Error): void {
-    this.rejectSocketReadyPromise(error);
-    this.socketReadyPromise = null;
-  }
-
-  private rejectSocketReadyPromise(error: Error): void {
-    if (!this.rejectSocketReady) {
-      return;
-    }
-
-    this.rejectSocketReady(error);
-    this.resolveSocketReady = null;
-    this.rejectSocketReady = null;
-  }
-
   private sendTargetMessage(
     type: "subscribe" | "unsubscribe",
     target: RealtimeSubscriptionTarget,
   ): void {
-    if (!this.socket || this.socket.readyState !== SOCKET_OPEN) {
+    const socket = this.activeSocket();
+
+    if (!socket || socket.readyState !== SOCKET_OPEN) {
       return;
     }
 
     const message: ClientMessage = { type, target };
-    this.socket.send(JSON.stringify(message));
+    socket.send(JSON.stringify(message));
   }
 
   private emitConnection(event: OmnyoRealtimeConnectionEvent): void {

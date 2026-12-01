@@ -292,6 +292,11 @@ interface SignInSession {
   hasAlternateMethod: boolean;
 }
 
+type SignInFlowState =
+  | { kind: "idle" }
+  | { kind: "active"; signIn: SignInSession }
+  | { kind: "failed"; providerId: string };
+
 function AgentStepContainer({
   chrome,
   entry,
@@ -344,11 +349,10 @@ function AgentStepContainer({
   const { isLocalDaemonHost } = useHostDaemon();
   const createTerminal = useCreateTerminal();
   const closeTerminal = useCloseTerminal();
-  const [signIn, setSignIn] = useState<SignInSession | null>(null);
 
-  const [signInFailedProviderId, setSignInFailedProviderId] = useState<
-    string | null
-  >(null);
+  const [signInFlow, setSignInFlow] = useState<SignInFlowState>({
+    kind: "idle",
+  });
 
   const signInRef = useRef<SignInSession | null>(null);
   const { refetch: refetchStates } = statesQuery;
@@ -362,7 +366,12 @@ function AgentStepContainer({
     ) => {
       const current = signInRef.current;
 
-      if (current === null) return;
+      if (current === null) {
+        if (outcome === "cancelled") setSignInFlow({ kind: "idle" });
+
+        return;
+      }
+
       signInRef.current = null;
       recordTelemetryEvent({
         name: "onboarding_sign_in",
@@ -374,7 +383,11 @@ function AgentStepContainer({
             : {}),
         },
       });
-      setSignIn(null);
+      setSignInFlow(
+        outcome === "failed"
+          ? { kind: "failed", providerId: current.providerId }
+          : { kind: "idle" },
+      );
       closeTerminalMutate({ mode: "force", terminalId: current.session.id });
       void refetchStates();
     },
@@ -392,12 +405,6 @@ function AgentStepContainer({
 
   const handleSignInExit = useCallback(
     (exitCode: number | null) => {
-      const current = signInRef.current;
-
-      if (current !== null && exitCode !== 0) {
-        setSignInFailedProviderId(current.providerId);
-      }
-
       endSignIn(
         exitCode === 0 ? "exited" : "failed",
         exitCode === null ? "unknown" : "nonzero_exit",
@@ -405,6 +412,8 @@ function AgentStepContainer({
     },
     [endSignIn],
   );
+
+  const signIn = signInFlow.kind === "active" ? signInFlow.signIn : null;
 
   useEffect(() => {
     if (signIn === null) return;
@@ -448,7 +457,6 @@ function AgentStepContainer({
 
     if (command === null) return;
     endSignIn();
-    setSignInFailedProviderId(null);
     signInRequestRef.current += 1;
     const request = signInRequestRef.current;
     recordTelemetryEvent({
@@ -503,7 +511,7 @@ function AgentStepContainer({
     };
 
     signInRef.current = next;
-    setSignIn(next);
+    setSignInFlow({ kind: "active", signIn: next });
   };
 
   const startInstall = (providerId: string) => {
@@ -552,7 +560,9 @@ function AgentStepContainer({
                 ? INSTALL_FAILED_MESSAGE
                 : null,
               signingIn,
-              signInFailed: signInFailedProviderId === health.providerId,
+              signInFailed:
+                signInFlow.kind === "failed" &&
+                signInFlow.providerId === health.providerId,
               installInfoPending: cliStatusQuery.isPending,
             }),
             expanded:

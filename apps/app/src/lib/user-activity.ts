@@ -4,15 +4,22 @@ export const USER_ACTIVITY_WINDOW_MS = 15_000;
 
 const listeners = new Set<() => void>();
 
-let active = false;
+type UserActivityState =
+  | { kind: "idle" }
+  | {
+      kind: "active";
+      lastInputAt: number;
+      idleTimer: ReturnType<typeof setTimeout>;
+    };
 
-let lastInputAt = 0;
+let activityState: UserActivityState = { kind: "idle" };
 
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
+function transitionActivity(next: UserActivityState): void {
+  const wasActive = activityState.kind === "active";
+  const isActive = next.kind === "active";
+  activityState = next;
 
-function setActive(next: boolean): void {
-  if (active === next) return;
-  active = next;
+  if (wasActive === isActive) return;
 
   for (const listener of listeners) {
     listener();
@@ -20,36 +27,44 @@ function setActive(next: boolean): void {
 }
 
 function checkIdle(): void {
-  idleTimer = null;
-  const remaining = lastInputAt + USER_ACTIVITY_WINDOW_MS - Date.now();
+  if (activityState.kind !== "active") return;
+
+  const remaining =
+    activityState.lastInputAt + USER_ACTIVITY_WINDOW_MS - Date.now();
 
   if (remaining > 0) {
-    idleTimer = setTimeout(checkIdle, remaining);
+    const idleTimer = setTimeout(checkIdle, remaining);
+    activityState = { ...activityState, idleTimer };
 
     return;
   }
 
-  setActive(false);
+  transitionActivity({ kind: "idle" });
 }
 
 function becomeIdle(): void {
-  if (idleTimer !== null) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
+  if (activityState.kind === "active") {
+    clearTimeout(activityState.idleTimer);
   }
 
-  setActive(false);
+  transitionActivity({ kind: "idle" });
 }
 
 function recordInput(): void {
   if (document.visibilityState !== "visible") return;
-  lastInputAt = Date.now();
+  const now = Date.now();
 
-  if (idleTimer === null) {
-    idleTimer = setTimeout(checkIdle, USER_ACTIVITY_WINDOW_MS);
+  if (activityState.kind === "active") {
+    activityState = { ...activityState, lastInputAt: now };
+
+    return;
   }
 
-  setActive(true);
+  transitionActivity({
+    kind: "active",
+    lastInputAt: now,
+    idleTimer: setTimeout(checkIdle, USER_ACTIVITY_WINDOW_MS),
+  });
 }
 
 function recordFocusedInput(): void {
@@ -91,7 +106,7 @@ function subscribeToUserActivity(listener: () => void): () => void {
 }
 
 function isUserActive(): boolean {
-  return active;
+  return activityState.kind === "active";
 }
 
 export function useUserActive(): boolean {

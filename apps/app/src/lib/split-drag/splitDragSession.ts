@@ -44,12 +44,18 @@ interface ResolvedTarget {
   rect: DOMRect;
 }
 
+type DragPhase =
+  | { kind: "tracking" }
+  | {
+      kind: "engaged";
+      target: SplitDropTarget | null;
+      auxiliaryTarget: AuxiliaryDropTarget | null;
+      ghostEl: HTMLElement | null;
+      overlayEl: HTMLElement;
+    };
+
 export function beginSplitDrag(config: SplitDragConfig): void {
-  let auxiliaryTarget: AuxiliaryDropTarget | null = null;
-  let engaged = false;
-  let target: SplitDropTarget | null = null;
-  let ghostEl: HTMLElement | null = null;
-  let overlayEl: HTMLElement | null = null;
+  let phase: DragPhase = { kind: "tracking" };
   let cancelingSidebarReorder = false;
 
   const preventNativeDrag = (event: DragEvent): void => {
@@ -58,9 +64,7 @@ export function beginSplitDrag(config: SplitDragConfig): void {
 
   window.addEventListener("dragstart", preventNativeDrag);
 
-  const engage = (): void => {
-    engaged = true;
-
+  const engage = (): Extract<DragPhase, { kind: "engaged" }> => {
     if (config.cancelSidebarReorderOnEngage) {
       cancelingSidebarReorder = true;
 
@@ -79,9 +83,10 @@ export function beginSplitDrag(config: SplitDragConfig): void {
       }
     }
 
-    ghostEl =
+    const ghostEl =
       config.renderGhost === false ? null : createGhost(config.ghostLabel);
-    overlayEl = createOverlay();
+
+    const overlayEl = createOverlay();
 
     if (ghostEl) {
       document.body.append(ghostEl);
@@ -94,7 +99,16 @@ export function beginSplitDrag(config: SplitDragConfig): void {
       config.sourceEl.style.opacity = "0.45";
     }
 
+    phase = {
+      kind: "engaged",
+      target: null,
+      auxiliaryTarget: null,
+      ghostEl,
+      overlayEl,
+    };
     config.onEngage?.();
+
+    return phase;
   };
 
   const resolveTarget = (
@@ -136,30 +150,34 @@ export function beginSplitDrag(config: SplitDragConfig): void {
   };
 
   const handleMove = (event: PointerEvent): void => {
-    if (!engaged) {
+    let engagedPhase: Extract<DragPhase, { kind: "engaged" }>;
+
+    if (phase.kind === "tracking") {
       if (!config.shouldEngage(event.clientX, event.clientY)) {
         return;
       }
 
-      engage();
+      engagedPhase = engage();
+    } else {
+      engagedPhase = phase;
     }
 
     event.preventDefault();
 
-    if (ghostEl) {
-      ghostEl.style.left = `${event.clientX + 12}px`;
-      ghostEl.style.top = `${event.clientY + 8}px`;
+    if (engagedPhase.ghostEl) {
+      engagedPhase.ghostEl.style.left = `${event.clientX + 12}px`;
+      engagedPhase.ghostEl.style.top = `${event.clientY + 8}px`;
     }
 
-    target = null;
-    auxiliaryTarget =
+    engagedPhase.target = null;
+    engagedPhase.auxiliaryTarget =
       config.resolveAuxiliaryTarget?.(event.clientX, event.clientY) ?? null;
 
-    if (auxiliaryTarget && overlayEl) {
+    if (engagedPhase.auxiliaryTarget) {
       positionOverlay(
-        overlayEl,
-        auxiliaryTarget.element.getBoundingClientRect(),
-        auxiliaryTarget.label,
+        engagedPhase.overlayEl,
+        engagedPhase.auxiliaryTarget.element.getBoundingClientRect(),
+        engagedPhase.auxiliaryTarget.label,
       );
 
       return;
@@ -167,22 +185,25 @@ export function beginSplitDrag(config: SplitDragConfig): void {
 
     const resolved = resolveTarget(event.clientX, event.clientY);
 
-    if (resolved && overlayEl) {
+    if (resolved) {
       const zone = pickZone(resolved.rect, event.clientX, event.clientY);
       const decision = config.decide(resolved.paneId, zone);
 
       if (decision) {
-        target = { paneId: resolved.paneId, zone: decision.zone };
+        engagedPhase.target = {
+          paneId: resolved.paneId,
+          zone: decision.zone,
+        };
         positionOverlay(
-          overlayEl,
+          engagedPhase.overlayEl,
           zoneBox(resolved.rect, decision.zone),
           decision.label,
         );
       } else {
-        hideOverlay(overlayEl);
+        hideOverlay(engagedPhase.overlayEl);
       }
-    } else if (overlayEl) {
-      hideOverlay(overlayEl);
+    } else {
+      hideOverlay(engagedPhase.overlayEl);
     }
   };
 
@@ -192,10 +213,10 @@ export function beginSplitDrag(config: SplitDragConfig): void {
     window.removeEventListener("pointercancel", handleCancel);
     window.removeEventListener("keydown", handleKeyDown, true);
     window.removeEventListener("dragstart", preventNativeDrag);
-    ghostEl?.remove();
 
-    if (overlayEl) {
-      removeOverlay(overlayEl);
+    if (phase.kind === "engaged") {
+      phase.ghostEl?.remove();
+      removeOverlay(phase.overlayEl);
     }
 
     document.body.style.cursor = "";
@@ -206,14 +227,18 @@ export function beginSplitDrag(config: SplitDragConfig): void {
   };
 
   function handleUp(): void {
-    const wasEngaged = engaged;
-    const dropTarget = engaged ? target : null;
-    const auxiliaryDrop = engaged ? auxiliaryTarget : null;
+    const previous = phase;
     teardown();
+    phase = { kind: "tracking" };
 
-    if (wasEngaged) {
+    if (previous.kind === "engaged") {
       swallowNextClick();
     }
+
+    const dropTarget = previous.kind === "engaged" ? previous.target : null;
+
+    const auxiliaryDrop =
+      previous.kind === "engaged" ? previous.auxiliaryTarget : null;
 
     if (auxiliaryDrop) auxiliaryDrop.drop();
 
@@ -221,7 +246,7 @@ export function beginSplitDrag(config: SplitDragConfig): void {
       config.onDrop(dropTarget);
     }
 
-    if (wasEngaged) {
+    if (previous.kind === "engaged") {
       config.onEnd?.({
         dropped: dropTarget !== null || auxiliaryDrop !== null,
       });
@@ -229,8 +254,9 @@ export function beginSplitDrag(config: SplitDragConfig): void {
   }
 
   function handleCancel(): void {
-    const wasEngaged = engaged;
+    const wasEngaged = phase.kind === "engaged";
     teardown();
+    phase = { kind: "tracking" };
 
     if (wasEngaged) {
       swallowNextClick();

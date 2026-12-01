@@ -70,14 +70,16 @@ export function useVoiceActionTransition(voice: PromptVoiceConfig | undefined) {
     }
   }, [voiceActionState]);
 
-  const [isVoiceActionPresent, setIsVoiceActionPresent] =
-    useState(showVoiceActionGroup);
+  const [voiceAction, setVoiceAction] = useState<{
+    present: boolean;
+    transition: VoiceActionTransition;
+  }>(() => ({
+    present: showVoiceActionGroup,
+    transition: showVoiceActionGroup ? "active" : "exiting",
+  }));
 
-  const [voiceActionTransition, setVoiceActionTransition] =
-    useState<VoiceActionTransition>(
-      showVoiceActionGroup ? "active" : "exiting",
-    );
-
+  const isVoiceActionPresent = voiceAction.present;
+  const voiceActionTransition = voiceAction.transition;
   const isVoiceActionVisible = voiceActionTransition === "active";
   const wasVoiceActionShownRef = useRef(showVoiceActionGroup);
   const voiceActionRevealFrameRef = useRef<number | null>(null);
@@ -101,40 +103,31 @@ export function useVoiceActionTransition(voice: PromptVoiceConfig | undefined) {
     }
 
     if (showVoiceActionGroup) {
-      setIsVoiceActionPresent(true);
-
       if (wasVoiceActionShown || prefersReducedMotion()) {
-        setVoiceActionTransition("active");
+        setVoiceAction({ present: true, transition: "active" });
 
         return;
       }
 
-      setVoiceActionTransition("entering");
+      setVoiceAction({ present: true, transition: "entering" });
       voiceActionRevealFrameRef.current = window.requestAnimationFrame(() => {
         voiceActionRevealFrameRef.current = null;
-        setVoiceActionTransition("active");
+        setVoiceAction({ present: true, transition: "active" });
       });
 
       return;
     }
 
-    setVoiceActionTransition("exiting");
-
-    if (!wasVoiceActionShown) {
-      setIsVoiceActionPresent(false);
+    if (!wasVoiceActionShown || prefersReducedMotion()) {
+      setVoiceAction({ present: false, transition: "exiting" });
 
       return;
     }
 
-    if (prefersReducedMotion()) {
-      setIsVoiceActionPresent(false);
-
-      return;
-    }
-
+    setVoiceAction({ present: true, transition: "exiting" });
     voiceActionRemovalTimeoutRef.current = window.setTimeout(() => {
       voiceActionRemovalTimeoutRef.current = null;
-      setIsVoiceActionPresent(false);
+      setVoiceAction({ present: false, transition: "exiting" });
     }, VOICE_ACTION_EXIT_MS);
   }, [showVoiceActionGroup]);
 
@@ -163,7 +156,7 @@ export function useVoiceActionTransition(voice: PromptVoiceConfig | undefined) {
       voiceActionRevealFrameRef.current = null;
     }
 
-    setVoiceActionTransition("exiting");
+    setVoiceAction((prev) => ({ ...prev, transition: "exiting" }));
   }, []);
 
   const playVoiceCompletionTransition = useCallback((): Promise<void> => {
