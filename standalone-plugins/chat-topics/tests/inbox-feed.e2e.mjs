@@ -264,11 +264,16 @@ try {
 
   assert.equal(new Set(listed).size, listed.length, "Each chat appears once");
   assert.equal(
-    await card(need).locator('[data-inbox-reason="needs-you"]').innerText(),
-    "Pick the release scope.",
-    "A card that needs you states its reason",
+    await card(need).locator("[data-inbox-reason]").count(),
+    0,
+    "A chat that needs you shows only its title",
   );
-  result.checks.push("Server state places each chat once, with its reason under the title");
+  assert.equal(
+    await card(finished).locator('[data-inbox-reason="finished"]').count(),
+    1,
+    "A finished chat states its reason under the title",
+  );
+  result.checks.push("Server state places each chat once; only finished chats show a reason");
   const handoff = card(finished).getByRole("link", { name: `Continued in ${title(running)}` });
   await handoff.click();
   await page.waitForURL((url) => threadIdOf(url.href) === running.id);

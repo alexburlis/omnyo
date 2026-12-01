@@ -2107,16 +2107,12 @@ try {
       "a waiting chat names its new replies in a chip",
     );
     assert.equal(
-      await page
-        .locator(
-          '[data-feed-row="human"] > .ctf-row-surface > .ctf-row-detail[data-inbox-reason="needs-you"]',
-        )
-        .count(),
-      1,
-      "a chat that needs you keeps its reason",
+      await page.locator('[data-feed-row="human"] > .ctf-row-surface > .ctf-row-detail').count(),
+      0,
+      "a chat that needs you shows only its title",
     );
     checks.push(
-      "Running rows show only the chat title while Waiting and Needs you rows keep their second lines",
+      "Running and Needs you rows show only the chat title while Waiting rows keep what they wait for",
     );
 
     if (process.env.OMNYO_TEST_SCREENSHOT)

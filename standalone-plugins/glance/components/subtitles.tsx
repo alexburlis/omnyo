@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 import { experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
-import type { PluginContentScriptContext } from "@omnyo/plugin-sdk/app";
-import { useIndex } from "./data";
+import type { PluginContentScriptContext, PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import type { CardIndexEntry } from "../contract";
-import { useInboxStates } from "./inbox-views";
-import { cardPresentation, type CardPresentation, type PresentationStatus } from "./presentation";
+import { useIndex } from "./data";
+import { useInboxStates, type ServerView } from "./inbox-views";
+import { cardPresentation } from "./presentation";
 
 interface ThreadSubtitle {
   text: string;
@@ -48,39 +48,25 @@ export function mountSubtitles(context: SubtitleContext) {
   };
 }
 
-function subtitle(card: CardIndexEntry, presentation: CardPresentation) {
-  const status = presentation.status;
+/** Only Finished chats get a sidebar subtitle; Ready to archive and every other state stay one line. */
+export function finishedSubtitles(
+  cards: readonly CardIndexEntry[],
+  threads: readonly PluginSidebarThread[],
+  views: ReadonlyMap<string, ServerView>,
+): Map<string, string> {
+  const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
+  const subtitles = new Map<string, string>();
 
-  if (status === "done") {
-    const text = card.sidebarSummary ?? card.headline;
-    const characters = Array.from(text);
+  for (const card of cards) {
+    const view = views.get(card.threadId);
 
-    if (characters.length <= 64) return text;
-
-    const clipped = characters.slice(0, 63).join("");
-    const boundary = clipped.lastIndexOf(" ");
-
-    return `${boundary > 0 ? clipped.slice(0, boundary) : clipped}…`;
+    if (view === undefined || view.state !== "finished" || view.archiveReady) continue;
+    const { headline } = cardPresentation(card, threadsById.get(card.threadId), undefined, view);
+    const text = `Finished: ${headline}`;
+    subtitles.set(card.threadId, text.length > 140 ? `${text.slice(0, 139)}…` : text);
   }
 
-  const prefixes: Record<PresentationStatus, string> = {
-    "needs-you": "Needs you: ",
-    blocked: "Blocked: ",
-    working: "",
-    done: "",
-    finished: "Finished: ",
-    waiting: "Waiting: ",
-    open: "",
-    idle: "",
-    unknown: "",
-    failed: "Failed: ",
-  };
-
-  const prefix = prefixes[status];
-
-  const text = `${prefix}${presentation.headline}`;
-
-  return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+  return subtitles;
 }
 
 export function SubtitleSync() {
@@ -89,22 +75,7 @@ export function SubtitleSync() {
   const serverViews = useInboxStates();
 
   useEffect(() => {
-    desired = new Map();
-    const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
-
-    for (const card of cards ?? []) {
-      const thread = threadsById.get(card.threadId);
-
-      if (thread === undefined && card.status === "needs-you" && card.stale) continue;
-      desired.set(
-        card.threadId,
-        subtitle(
-          card,
-          cardPresentation(card, thread, undefined, serverViews.get(card.threadId) ?? null),
-        ),
-      );
-    }
-
+    desired = finishedSubtitles(cards ?? [], threads, serverViews);
     sync();
   }, [cards, threads, serverViews]);
 

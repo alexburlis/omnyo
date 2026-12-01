@@ -718,6 +718,11 @@ export function readyToArchive(entry: InboxEntry): boolean {
   return entry.state === "finished" && entry.archiveReady;
 }
 
+/** Only Finished rows (not Ready to archive) draw a second line under the title. */
+export function finishedNotReady(entry: InboxEntry): boolean {
+  return entry.state === "finished" && !entry.archiveReady;
+}
+
 export type RowMark = "failed" | "need" | "blk" | "run" | "stop" | "wait" | "done" | "ready";
 
 export function rowMark(

@@ -85,6 +85,7 @@ import {
   type KeyResult,
   type WaitChoice,
   readyToArchive,
+  finishedNotReady,
   asksWhileWorking,
   inboxSection,
   rowMark,
@@ -786,10 +787,7 @@ function CardOverlay({
 }
 
 function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  const showReason =
-    entry.state === "needs-you" || entry.state === "failed" || entry.state === "finished";
-
-  if (!showReason) return null;
+  if (!finishedNotReady(entry)) return null;
 
   return (
     <p className="ctf-row-detail" data-inbox-reason={entry.state}>
@@ -1180,7 +1178,9 @@ function FeedMember({ item, context }: { item: Item; context: FeedContext }) {
             ? item.entry.waiting === null
               ? null
               : waitingCondition(item.entry.waiting)
-            : (item.entry.running?.label ?? null)
+            : finishedNotReady(item.entry)
+              ? (item.entry.running?.label ?? null)
+              : null
       }
       action={
         waitId === null ? null : (

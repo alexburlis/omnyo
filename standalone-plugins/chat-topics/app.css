@@ -848,6 +848,10 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
+.ct-tags {
+  display: grid;
+  gap: 10px;
+}
 .ct-tags-hint,
 .ct-tags-error {
   margin: 0;
@@ -972,6 +976,19 @@
 .ctf-bar > .ctf-row-act {
   margin-inline-start: 0;
 }
+.ctf-bar-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--success-foreground, var(--success, var(--muted-foreground)));
+}
+.ctf-bar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .ctf-notice {
   display: flex;
   align-items: flex-start;
@@ -983,6 +1000,12 @@
   font-size: 12px;
   line-height: 16px;
   color: var(--destructive-text, var(--destructive, var(--foreground)));
+}
+.ctf-notice-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 .ctf-heading {
   display: flex;
@@ -999,6 +1022,10 @@
 }
 .ctf-heading:is([data-state="need"], [data-state="blk"]) .ctf-heading-label {
   color: var(--ctf-tone-text);
+}
+.ctf-heading-action {
+  flex-shrink: 0;
+  margin-inline: auto 6px;
 }
 .ctf-heading-count {
   display: inline-flex;
@@ -1230,6 +1257,20 @@
   height: 9px;
   color: var(--success-foreground, var(--success, var(--foreground)));
 }
+.ctf-row-mark-check {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ctf-row-mark-solid {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
 .ctf-title {
   flex: 1;
   min-width: 0;
@@ -1419,6 +1460,12 @@
 .ctf-empty-glyph[data-tone="error"] {
   color: var(--destructive-text, var(--destructive));
 }
+.ctf-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--foreground);
+}
 .ctf-empty-hint {
   margin-top: 6px;
   font-size: 11.5px;
@@ -1456,6 +1503,21 @@
 }
 .ctf-skeleton-line[data-width="2"] {
   width: 62%;
+}
+.ctf-skeleton-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ctf-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding-inline-start: 10px;
+}
+.ctf-root {
+  display: contents;
 }
 .ctf-row[data-cursor="true"]:not([data-active="true"]) > .ctf-row-surface {
   background: var(--ctf-fill);
@@ -1570,6 +1632,22 @@
   font-variant-numeric: tabular-nums;
   color: var(--ctf-label3);
 }
+.ctf-progress-track {
+  position: relative;
+  width: 36px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+.ctf-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--success);
+  transform-origin: left center;
+  transition: transform 300ms ease;
+}
 .ctf-row-act {
   flex-shrink: 0;
   margin-inline-start: auto;
@@ -1609,6 +1687,12 @@
   flex: 1;
   height: 1px;
   background: var(--ctf-line);
+}
+.ctf-group-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .ctf {
   --ctf-time-width: 32px;
@@ -1729,6 +1813,18 @@
 .ctf-wait-chip[data-warning] {
   background: color-mix(in oklab, var(--warning) 13%, transparent);
   color: var(--warning-text, var(--warning));
+}
+.ctf-wait-chip-icon {
+  width: 11px;
+  height: 11px;
+}
+/* Sits centred under the 16px project icon (row padding 6px, detail padding
+ * 30px), so the condition text starts exactly where the title does. */
+.ctf-wait-icon {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  margin-inline: -21px 2px;
 }
 .ctf-row:is([data-wait-lane="chat"], [data-wait-lane="event"])
   .ctf-row-detail[data-wait-condition] {
@@ -2023,7 +2119,10 @@
 .ctl-row:hover {
   background: color-mix(in oklab, white 10%, transparent);
 }
-.ctl-run,
+.ctl-run {
+  display: inline-flex;
+  color: var(--pr-merged, var(--muted-foreground));
+}
 .ctl-row-title {
   flex: 1;
   min-width: 0;
@@ -2194,10 +2293,6 @@
   color: var(--foreground);
 }
 
-.ctf-row-detail[data-inbox-reason="needs-you"] {
-  color: var(--ctf-tone-text, var(--attention, var(--foreground)));
-}
-
 .ct-dot[data-dot="failed"]::before,
 .ctf-row-mark[data-dot="failed"] {
   background: var(--destructive);
@@ -2245,8 +2340,7 @@
 .ctf-section[data-feed-section="failed"] .ctf-heading-label,
 .ct-section[data-section="failed"] .ct-section-name,
 .ct-roll-item[data-state="failed"],
-.ct-tags-error,
-.ctf-row-detail[data-inbox-reason="failed"] {
+.ct-tags-error {
   color: var(--destructive);
 }
 

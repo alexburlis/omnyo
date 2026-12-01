@@ -18,6 +18,8 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { setupGlance } from "../app";
 import { cardPresentation } from "../components/presentation";
+import { finishedSubtitles } from "../components/subtitles";
+import { viewsFromSnapshot } from "../components/inbox-views";
 import { GlanceCard } from "../components/card";
 import {
   cardSchema,
@@ -565,7 +567,7 @@ describe("Glance user journeys", () => {
     ["needs-you", "error"],
     ["needs-you", "unavailable"],
   ] as const)(
-    "shows a %s card waiting on %s as muted Waiting across the card, overview and subtitle without a card revision",
+    "shows a %s card waiting on %s as muted Waiting across the card and overview without a card revision",
     async (savedStatus, sourceState) => {
       const { data, rpc, view, entry } = fixtures();
       const live = thread("thr_one");
@@ -620,13 +622,6 @@ describe("Glance user journeys", () => {
       await within(overview.container).findByRole("region", { name: "Waiting" });
       expect(within(overview.container).queryByRole("region", { name: "Blocked" })).toBeNull();
       expect(within(overview.container).queryByRole("region", { name: "Needs you" })).toBeNull();
-
-      await withSubtitleObserver(async (subtitles, overlay) => {
-        renderSlot(overlay, {}, { rpc, sidebarThreads: { threads: [live] } });
-        await waitFor(() =>
-          expect(subtitles.at(-1)).toBe("Waiting: The agent is waiting to continue"),
-        );
-      });
     },
   );
 
@@ -1199,7 +1194,7 @@ describe("Glance user journeys", () => {
     },
   );
 
-  it("working card with idle thread shares its projection with the overview and sidebar", async () => {
+  it("working card with idle thread shares its projection with the overview", async () => {
     const { data, rpc, entry } = fixtures();
     data.cards = [
       { ...entry, status: "working", headline: "Checking the preview", next: "Verify the result" },
@@ -1213,11 +1208,6 @@ describe("Glance user journeys", () => {
     const report = within(overview.container).getByRole("region", { name: "Last reported" });
     expect(within(report).getByText("Checking the preview")).toBeTruthy();
     expect(within(report).getByText("Verify the result")).toBeTruthy();
-
-    await withSubtitleObserver(async (subtitles, overlay) => {
-      renderSlot(overlay, {}, { rpc, sidebarThreads: { threads: [live] } });
-      await waitFor(() => expect(subtitles.at(-1)).toBe("The agent is idle"));
-    });
   });
 
   it("keeps routine updates compact, remembers an explicit expansion, and shows blockers immediately", async () => {
@@ -1915,82 +1905,32 @@ describe("Glance user journeys", () => {
     expect(screen.queryByText("No chat cards yet.")).toBeNull();
   });
 
-  it("updates and clears generation-owned subtitles, and tolerates an older host without the setter", async () => {
-    const { data, rpc, entry } = fixtures();
+  it("sets a finished chat's subtitle, clears it on unmount, and tolerates an older host without the setter", async () => {
+    const { data, rpc } = fixtures();
     const script = app.contentScripts[0];
     const overlay = app.appOverlays[0];
 
     if (script === undefined || overlay === undefined)
       throw new Error("Subtitle lifecycle is not registered");
 
-    const calls: Array<{ threadId: string; subtitle: { text: string } | null }> = [];
+    let observed: Array<string | null> = [];
 
-    const context = {
-      pluginId: "glance",
-      generation: 1,
-      signal: new AbortController().signal,
-      experimental_setThreadRowSubtitle: (threadId: string, subtitle: { text: string } | null) => {
-        calls.push({ threadId, subtitle });
-      },
-    };
+    await withSubtitleObserver(async (subtitles, slotOverlay) => {
+      observed = subtitles;
 
-    const dispose = await script.mount(context);
-    const slot = renderSlot(overlay, {}, { rpc });
+      const slot = renderSlot(
+        slotOverlay,
+        {},
+        {
+          rpc,
+          inboxSnapshot: { snapshot: statusSnapshot("finished", "Candidate review finished") },
+        },
+      );
 
-    await waitFor(() =>
-      expect(calls).toEqual([
-        { threadId: "thr_one", subtitle: { text: "Needs you: Ready to review the preview" } },
-      ]),
-    );
-    data.cards = [{ ...entry, stale: true }];
-    await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 2 });
-    await waitFor(() => expect(calls.at(-1)).toEqual({ threadId: "thr_one", subtitle: null }));
-    data.cards = [{ ...entry, headline: "A".repeat(160) }];
-    await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 3 });
-    await waitFor(() => expect(calls.at(-1)?.subtitle?.text).toContain("AAAAA"));
-    const longText = calls.at(-1)?.subtitle?.text;
-    expect.soft(longText).toHaveLength(140);
-    expect.soft(longText?.startsWith("Needs you: ")).toBe(true);
-    expect.soft(longText?.endsWith("…")).toBe(true);
-    data.cards = [
-      {
-        ...entry,
-        status: "done",
-        headline:
-          "Private .52 is installed on every requested target; all runtime inventories are verified",
-      },
-    ];
-    await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 4 });
-    await waitFor(() =>
-      expect(calls.at(-1)?.subtitle?.text).toBe(
-        "Private .52 is installed on every requested target; all…",
-      ),
-    );
-    data.cards = [
-      { ...entry, status: "done", sidebarSummary: "Private .52 installed · all targets" },
-    ];
-    await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 5 });
-    await waitFor(() =>
-      expect(calls.at(-1)?.subtitle?.text).toBe("Private .52 installed · all targets"),
-    );
-
-    for (const [headline, expected] of [
-      ["36/36 visuals matched", "36/36 visuals matched"],
-      ["X".repeat(64), "X".repeat(64)],
-      ["X".repeat(65), `${"X".repeat(63)}…`],
-      ["🟢".repeat(65), `${"🟢".repeat(63)}…`],
-    ] as const) {
-      data.cards = [{ ...entry, status: "done", headline }];
-      await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 6 });
-      await waitFor(() => expect(calls.at(-1)?.subtitle?.text).toBe(expected));
-    }
-
-    data.cards = [];
-    await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 7 });
-    await waitFor(() => expect(calls.at(-1)).toEqual({ threadId: "thr_one", subtitle: null }));
-
-    if (dispose !== undefined) await dispose();
-    slot.unmount();
+      await waitFor(() => expect(subtitles).toEqual(["Finished: Candidate review finished"]));
+      slot.unmount();
+      await waitFor(() => expect(subtitles.at(-1)).toBeNull());
+    });
 
     const olderContext = {
       pluginId: "glance",
@@ -1999,12 +1939,12 @@ describe("Glance user journeys", () => {
     };
 
     expect(await script.mount(olderContext)).toBeUndefined();
-    const priorCalls = calls.length;
+    const priorCalls = observed.length;
     data.cards = [{ ...fixtures().entry, status: "blocked" }];
     const olderSlot = renderSlot(overlay, {}, { rpc });
 
     await waitFor(() => expect(olderSlot.inspection.rpcCalls).toHaveLength(1));
-    expect(calls).toHaveLength(priorCalls);
+    expect(observed).toHaveLength(priorCalls);
     expect(within(olderSlot.container).queryByRole("alert")).toBeNull();
   });
 
@@ -2707,4 +2647,37 @@ describe("shared Inbox archive readiness", () => {
       }
     },
   );
+});
+
+describe("finished subtitles", () => {
+  it.each([
+    ["finished", false, "Finished: Candidate review finished"],
+    ["finished", true, null],
+    ["needs-you", false, null],
+    ["failed", false, null],
+  ] as const)("a %s chat (archive ready %s) gets %s", (state, archiveReady, expected) => {
+    const { entry } = fixtures();
+    const snapshot = statusSnapshot(state, "Candidate review finished");
+    snapshot.inbox[0]!.archiveReady = archiveReady;
+
+    expect(finishedSubtitles([entry], [], viewsFromSnapshot(snapshot)).get("thr_one") ?? null).toBe(
+      expected,
+    );
+  });
+
+  it("skips chats without a server view and clips long reasons to 140 characters", () => {
+    const { entry } = fixtures();
+
+    expect(finishedSubtitles([{ ...entry, status: "done" }], [], new Map()).size).toBe(0);
+
+    const text = finishedSubtitles(
+      [entry],
+      [],
+      viewsFromSnapshot(statusSnapshot("finished", "A".repeat(160))),
+    ).get("thr_one");
+
+    expect(text).toHaveLength(140);
+    expect(text?.startsWith("Finished: ")).toBe(true);
+    expect(text?.endsWith("…")).toBe(true);
+  });
 });

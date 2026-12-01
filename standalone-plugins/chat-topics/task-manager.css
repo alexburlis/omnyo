@@ -202,8 +202,11 @@
 .ct-task-chat[open] .ct-task-chevron {
   transform: rotate(90deg);
 }
-.ct-task-name strong,
 .ct-task-name strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 550;
 }
 .ct-task-process {
