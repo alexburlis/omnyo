@@ -32,6 +32,29 @@ type UsageRequest = { id: number; promise: Promise<void> };
 
 const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
 
+const USAGE_SNAPSHOT_CACHE_TTL_MS = 30_000;
+
+const usageSnapshotCache = new WeakMap<
+  object,
+  { snapshot: Snapshot; fetchedAt: number }
+>();
+
+const usageSnapshotInFlight = new WeakMap<object, Promise<Snapshot>>();
+
+function readCachedUsageSnapshot(rpc: object): Snapshot | null {
+  const entry = usageSnapshotCache.get(rpc);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= USAGE_SNAPSHOT_CACHE_TTL_MS) {
+    usageSnapshotCache.delete(rpc);
+
+    return null;
+  }
+
+  return entry.snapshot;
+}
+
 export function UsagePanel({
   layout,
 }: {
@@ -41,7 +64,10 @@ export function UsagePanel({
   const { providers } = experimental_useProviders();
   const now = useNow(30_000);
 
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(() =>
+    readCachedUsageSnapshot(rpc),
+  );
+
   const [failure, setFailure] = useState<UsageReadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [resetCreditsRevision, setResetCreditsRevision] = useState(0);
@@ -81,7 +107,11 @@ export function UsagePanel({
   }, []);
 
   const request = useCallback(
-    (method: "snapshot" | "refresh", retryAttempt = 0): Promise<void> => {
+    (
+      method: "snapshot" | "refresh",
+      retryAttempt = 0,
+      joinShared = false,
+    ): Promise<void> => {
       const running =
         inFlight.current.refresh ??
         (method === "snapshot" &&
@@ -102,12 +132,41 @@ export function UsagePanel({
       const promise = Promise.resolve().then(async () => {
         try {
           if (!mounted.current || requestId.current !== id) return;
-          const next = await rpc.call(method);
+
+          const call =
+            method === "snapshot" && joinShared
+              ? (usageSnapshotInFlight.get(rpc) ??
+                (() => {
+                  const pending = rpc.call("snapshot").finally(() => {
+                    if (usageSnapshotInFlight.get(rpc) === pending) {
+                      usageSnapshotInFlight.delete(rpc);
+                    }
+                  });
+
+                  usageSnapshotInFlight.set(rpc, pending);
+
+                  return pending;
+                })())
+              : rpc.call(method);
+
+          const next = await call;
 
           if (!mounted.current || requestId.current !== id) return;
+
+          if (next.error === null) {
+            usageSnapshotCache.set(rpc, {
+              snapshot: next,
+              fetchedAt: Date.now(),
+            });
+          } else {
+            usageSnapshotCache.delete(rpc);
+          }
+
           const message = updateSnapshot(next);
           setFailure(message === null ? null : { message, retryAttempt });
         } catch (error) {
+          usageSnapshotCache.delete(rpc);
+
           if (!mounted.current || requestId.current !== id) return;
           setFailure({
             message: error instanceof Error ? error.message : String(error),
@@ -134,11 +193,21 @@ export function UsagePanel({
   );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const cached = readCachedUsageSnapshot(rpc);
+
+    if (cached !== null) {
+      setSnapshot(cached);
+
+      return;
+    }
+
+    void request("snapshot", 0, true);
+  }, [request, rpc]);
 
   useEffect(() => {
-    const timer = setInterval(() => void load(), PANEL_POLL_MS);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, PANEL_POLL_MS);
 
     return () => clearInterval(timer);
   }, [load]);

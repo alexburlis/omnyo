@@ -152,7 +152,10 @@ function PreviewPage({ subPath }: { subPath: string }) {
 
     loadRef.current = load;
     load();
-    const timer = setInterval(load, 8000);
+
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") load();
+    }, 8000);
 
     return () => {
       cancelled = true;

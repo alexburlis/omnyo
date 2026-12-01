@@ -53,6 +53,44 @@ const SEARCH_TIMEOUT_MS = 5_000;
 
 const SLOW_SEARCH_MS = 300;
 
+const PROMPT_SEARCH_CACHE_TTL_MS = 60_000;
+
+const promptSearchCache = new WeakMap<
+  object,
+  Map<string, { result: SearchResult; fetchedAt: number }>
+>();
+
+function promptSearchCacheKey(input: {
+  kind: ComposerKind;
+  scope: PromptScope;
+  projectId: string | null;
+  threadId: string | null;
+  query: string;
+}): string {
+  return JSON.stringify([
+    input.kind,
+    input.scope,
+    input.projectId,
+    input.threadId,
+    input.query,
+  ]);
+}
+
+function readCachedPromptSearch(rpc: object, key: string): SearchResult | null {
+  const map = promptSearchCache.get(rpc);
+  const entry = map?.get(key);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= PROMPT_SEARCH_CACHE_TTL_MS) {
+    map?.delete(key);
+
+    return null;
+  }
+
+  return entry.result;
+}
+
 const SCOPE_LABELS: Record<PromptScope, string> = {
   thread: "Thread",
   project: "Project",
@@ -192,7 +230,19 @@ function PromptLibraryPopup() {
     ? preferredScope
     : "global";
 
-  const [result, setResult] = useState<SearchResult | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(() =>
+    readCachedPromptSearch(
+      rpc,
+      promptSearchCacheKey({
+        kind,
+        scope,
+        projectId: targets.projectId,
+        threadId: targets.threadId,
+        query,
+      }),
+    ),
+  );
+
   const [error, setError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
   const [isSlowSearch, setIsSlowSearch] = useState(false);
@@ -202,6 +252,7 @@ function PromptLibraryPopup() {
   const [twoPane, setTwoPane] = useState(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const handledReloadRef = useRef(0);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -219,6 +270,29 @@ function PromptLibraryPopup() {
   }, []);
 
   useEffect(() => {
+    const cacheKey = promptSearchCacheKey({
+      kind,
+      scope,
+      projectId: targets.projectId,
+      threadId: targets.threadId,
+      query,
+    });
+
+    const isForcedReload = reloadCount !== handledReloadRef.current;
+    handledReloadRef.current = reloadCount;
+
+    if (!isForcedReload) {
+      const cached = readCachedPromptSearch(rpc, cacheKey);
+
+      if (cached !== null) {
+        setResult(cached);
+        setError(null);
+        setIsSlowSearch(false);
+
+        return;
+      }
+    }
+
     let pending = true;
     let timeout: number | undefined;
     let slow: number | undefined;
@@ -250,7 +324,12 @@ function PromptLibraryPopup() {
             composer: kind,
           });
 
-          finish(() => setResult({ ...next, query }));
+          const settled = { ...next, query };
+          const map = promptSearchCache.get(rpc) ?? new Map();
+          map.set(cacheKey, { result: settled, fetchedAt: Date.now() });
+          promptSearchCache.set(rpc, map);
+
+          finish(() => setResult(settled));
         } catch (cause: unknown) {
           finish(() =>
             setError(cause instanceof Error ? cause.message : String(cause)),
@@ -320,7 +399,10 @@ function PromptLibraryPopup() {
     rowRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
 
-  const reload = () => setReloadCount((count) => count + 1);
+  const reload = () => {
+    promptSearchCache.delete(rpc);
+    setReloadCount((count) => count + 1);
+  };
 
   const changeScope = (next: PromptScope) => {
     setPreferredScope(next);

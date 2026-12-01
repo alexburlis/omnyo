@@ -82,7 +82,9 @@ const MERGE_BASE_BRANCHES_STALE_MS = 30_000;
 
 const MERGE_BASE_BRANCHES_LIMIT = 50;
 
-const ENVIRONMENT_DIFF_STALE_MS = 5_000;
+const ENVIRONMENT_DETAIL_STALE_MS = 60_000;
+
+const ENVIRONMENT_DIFF_STALE_MS = 15_000;
 
 function requireEnvironmentId(
   environmentId: string | null | undefined,
@@ -105,6 +107,7 @@ export function environmentQueryOptions(
         environmentId: requireEnvironmentId(environmentId, "useEnvironment"),
         signal,
       }),
+    staleTime: ENVIRONMENT_DETAIL_STALE_MS,
     structuralSharing(cached, response) {
       const incoming = environmentSchema.parse(response);
       const previous = environmentSchema.safeParse(cached);
@@ -127,7 +130,8 @@ export function useEnvironment(
   return useQuery({
     ...environmentQueryOptions(environmentId),
     enabled,
-    staleTime: options?.staleTime,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
+    staleTime: options?.staleTime ?? ENVIRONMENT_DETAIL_STALE_MS,
   });
 }
 
@@ -188,7 +192,7 @@ export function useEnvironmentWorkStatus(
       }),
     enabled,
     ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
-    refetchOnMount:
+    refetchOnMount: () =>
       wsManager.getConnectionState() === "connected" ? true : "always",
     staleTime: WORK_STATUS_PREFETCH_STALE_MS,
     initialData: () => readDisplay()?.response,
@@ -484,7 +488,7 @@ export function useEnvironmentDiffFiles(
         previousQuery?.queryKey,
         environmentId,
       ),
-    ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
     staleTime: ENVIRONMENT_DIFF_STALE_MS,
   });
 }

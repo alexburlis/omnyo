@@ -29,8 +29,107 @@ import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { resolvePrimaryHostId } from "../hosts/primary-host.js";
 import { selectAccountPoolerClaudeProfile } from "../plugins/plugin-agent-contributions.js";
 import { resolveBridgeLaunchForProviderId } from "../system/provider-bridge-launch.js";
+import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../lib/async-ttl-memo.js";
 
 export const NATIVE_CLAUDE_PROFILE_PROTOCOL = 264;
+
+type ClaudeProfileListHostResult = Extract<
+  ClaudeProfileManagementResult,
+  { action: "list" }
+>;
+
+type ClaudeProfileUsageResult = Extract<
+  SystemClaudeProfilesResult,
+  { action: "usage" }
+>;
+
+const claudeProfileListCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, ClaudeProfileListHostResult>
+>();
+
+const claudeProfileUsageCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, ClaudeProfileUsageResult>
+>();
+
+const subscribedClaudeProfileCacheDbs = new WeakSet<object>();
+
+function ensureClaudeProfileCacheSubscription(deps: WorkSessionDeps): void {
+  if (subscribedClaudeProfileCacheDbs.has(deps.db)) return;
+  subscribedClaudeProfileCacheDbs.add(deps.db);
+  deps.hub.onChangedMessage((message) => {
+    if (
+      message.entity === "host" &&
+      message.changes.some(
+        (change) =>
+          change === "host-connected" || change === "host-disconnected",
+      )
+    ) {
+      claudeProfileListCaches
+        .get(deps.db)
+        ?.invalidateWhere((key) => key === message.id);
+      claudeProfileUsageCaches
+        .get(deps.db)
+        ?.invalidateWhere((key) => key.startsWith(`${message.id} `));
+    }
+  });
+}
+
+function claudeProfileListCache(
+  deps: WorkSessionDeps,
+): AsyncTtlMemo<string, ClaudeProfileListHostResult> {
+  let cache = claudeProfileListCaches.get(deps.db);
+
+  if (!cache) {
+    cache = createAsyncTtlMemo<string, ClaudeProfileListHostResult>({
+      maxEntries: 128,
+      ttlMs: 60_000,
+      staleWhileRevalidate: true,
+    });
+    claudeProfileListCaches.set(deps.db, cache);
+    ensureClaudeProfileCacheSubscription(deps);
+  }
+
+  return cache;
+}
+
+function claudeProfileUsageCache(
+  deps: WorkSessionDeps,
+): AsyncTtlMemo<string, ClaudeProfileUsageResult> {
+  let cache = claudeProfileUsageCaches.get(deps.db);
+
+  if (!cache) {
+    cache = createAsyncTtlMemo<string, ClaudeProfileUsageResult>({
+      maxEntries: 256,
+      ttlMs: (result) => (result.usage.status === "error" ? 0 : 30_000),
+    });
+    claudeProfileUsageCaches.set(deps.db, cache);
+    ensureClaudeProfileCacheSubscription(deps);
+  }
+
+  return cache;
+}
+
+function invalidateClaudeProfileCachesForHost(
+  deps: WorkSessionDeps,
+  hostId: string,
+  profileId?: string,
+): void {
+  claudeProfileListCaches
+    .get(deps.db)
+    ?.invalidateWhere((key) => key === hostId);
+  claudeProfileUsageCaches
+    .get(deps.db)
+    ?.invalidateWhere((key) =>
+      profileId === undefined
+        ? key.startsWith(`${hostId} `)
+        : key === `${hostId} ${profileId}`,
+    );
+}
 
 function unavailable(): never {
   throw new ApiError(
@@ -159,6 +258,8 @@ export async function manageClaudeProfiles(
     if (request.enabled && (hostId === null || !supportedHost(deps, hostId)))
       unavailable();
     setNativeClaudeProfilesOwnerPilot(deps.db, request.enabled);
+    claudeProfileListCaches.get(deps.db)?.clear();
+    claudeProfileUsageCaches.get(deps.db)?.clear();
     deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return { action: "pilotSet", enabled: request.enabled };
@@ -177,14 +278,24 @@ export async function manageClaudeProfiles(
         profiles: [],
         defaultSelection: { kind: "unprofiled" },
       };
-    const result = await manageHost(deps, request.hostId, { action: "list" });
 
-    if (result.action !== "list")
-      throw new ApiError(
-        502,
-        "invalid_host_response",
-        "The machine returned an unexpected profile response.",
-      );
+    const result = await claudeProfileListCache(deps).run(
+      request.hostId,
+      async () => {
+        const listed = await manageHost(deps, request.hostId, {
+          action: "list",
+        });
+
+        if (listed.action !== "list")
+          throw new ApiError(
+            502,
+            "invalid_host_response",
+            "The machine returned an unexpected profile response.",
+          );
+
+        return listed;
+      },
+    );
 
     const selection = result.supported
       ? defaultSelections(deps, request.hostId, request.projectId).find(
@@ -220,20 +331,25 @@ export async function manageClaudeProfiles(
     )
       unavailable();
 
-    const result = await callHostOnlineRpc(deps, {
-      hostId,
-      timeoutMs: 30_000,
-      command: {
-        type: "provider.usage",
-        providerId: "claude-code",
-        bridgeLaunch,
-        claudeProfileBinding: { profileId },
+    return claudeProfileUsageCache(deps).run(
+      `${hostId} ${profileId}`,
+      async () => {
+        const result = await callHostOnlineRpc(deps, {
+          hostId,
+          timeoutMs: 30_000,
+          command: {
+            type: "provider.usage",
+            providerId: "claude-code",
+            bridgeLaunch,
+            claudeProfileBinding: { profileId },
+          },
+        });
+
+        if (!result.supported || result.profileScoped !== true) unavailable();
+
+        return { action: "usage", usage: result.usage };
       },
-    });
-
-    if (!result.supported || result.profileScoped !== true) unavailable();
-
-    return { action: "usage", usage: result.usage };
+    );
   }
 
   if (request.action === "defaultsSet") {
@@ -265,6 +381,25 @@ export async function manageClaudeProfiles(
       "invalid_host_response",
       "The machine returned an unexpected profile response.",
     );
+
+  const affectedProfileId =
+    "profileId" in hostRequest ? hostRequest.profileId : undefined;
+
+  invalidateClaudeProfileCachesForHost(deps, hostId, affectedProfileId);
+
+  if (
+    affectedProfileId !== undefined &&
+    (hostRequest.action === "remove" ||
+      hostRequest.action === "loginStart" ||
+      hostRequest.action === "loginGet" ||
+      hostRequest.action === "loginCancel")
+  ) {
+    deps.lifecycleDedupers.providerModelCatalogs.forgetClaudeProfile(
+      deps,
+      hostId,
+      affectedProfileId,
+    );
+  }
 
   if (hostRequest.action === "remove" && result.action === "remove") {
     if (hostRequest.profileId !== result.profileId)

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import type {
   PluginMessageDirectiveProps,
   PluginThreadPanelProps,
 } from "@omnyo/plugin-sdk";
 import {
   experimental_useAppNavigate,
+  usePluginResource,
   useRealtime,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -32,38 +33,28 @@ function useTaskEmbed(taskKey: string): {
   retry: () => void;
 } {
   const rpc = useTasksRpc();
-  const [state, setState] = useState<TaskEmbedState>({ kind: "loading" });
-  const seqRef = useRef(0);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+
+  const resource = usePluginResource<Task | null>({
+    key: ["task-embed", taskKey],
+    enabled: taskKey !== "",
+    staleTime: 60_000,
+    load: async () => (await rpc.call("getTaskByKey", { taskKey })).task,
+  });
+
+  const { refresh: refreshResource } = resource;
 
   const refresh = useCallback(() => {
     if (taskKey === "") return;
-    const seq = ++seqRef.current;
-    rpc.call("getTaskByKey", { taskKey }).then(
-      ({ task }) => {
-        if (seq !== seqRef.current) return;
-        setState(task ? { kind: "found", task } : { kind: "not_found" });
-      },
-      () => {
-        if (seq !== seqRef.current) return;
-        setState({ kind: "error" });
-      },
-    );
-  }, [rpc, taskKey]);
+    void refreshResource().catch(() => undefined);
+  }, [refreshResource, taskKey]);
 
-  useEffect(() => {
-    setState({ kind: "loading" });
-    refresh();
-  }, [refresh]);
+  const currentTask = resource.data ?? null;
 
   const onEvent = useCallback(
     (matches: (task: Task) => boolean) => {
-      const current = stateRef.current;
-
-      if (current.kind !== "found" || matches(current.task)) refresh();
+      if (currentTask === null || matches(currentTask)) refresh();
     },
-    [refresh],
+    [currentTask, refresh],
   );
 
   useRealtime("tasks:changed", (payload) => {
@@ -76,6 +67,16 @@ function useTaskEmbed(taskKey: string): {
       (task) => typeof projectId !== "string" || projectId === task.projectId,
     );
   });
+
+  const state: TaskEmbedState =
+    resource.status === "loading" ||
+    (resource.isRefreshing && resource.data === undefined)
+      ? { kind: "loading" }
+      : resource.status === "error" && resource.data === undefined
+        ? { kind: "error" }
+        : resource.data
+          ? { kind: "found", task: resource.data }
+          : { kind: "not_found" };
 
   return { state, retry: refresh };
 }

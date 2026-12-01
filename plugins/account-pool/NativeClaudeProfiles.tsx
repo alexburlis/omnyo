@@ -37,6 +37,52 @@ type Machine = Awaited<
   ReturnType<ReturnType<typeof useSdk>["hosts"]["list"]>
 >[number];
 
+const NATIVE_CLAUDE_CACHE_TTL_MS = 60_000;
+
+interface NativeClaudeSdkCache {
+  machine?: { value: Machine | null; fetchedAt: number };
+  profilesByHost: Map<string, { value: ProfileList; fetchedAt: number }>;
+}
+
+let nativeClaudeCaches = new WeakMap<object, NativeClaudeSdkCache>();
+
+export function resetNativeClaudeProfileCacheForTests(): void {
+  nativeClaudeCaches = new WeakMap<object, NativeClaudeSdkCache>();
+}
+
+function sdkCacheFor(sdk: object): NativeClaudeSdkCache {
+  const existing = nativeClaudeCaches.get(sdk);
+
+  if (existing) return existing;
+
+  const created: NativeClaudeSdkCache = { profilesByHost: new Map() };
+  nativeClaudeCaches.set(sdk, created);
+
+  return created;
+}
+
+function cachedMachineFor(sdk: object): Machine | null | undefined {
+  const entry = nativeClaudeCaches.get(sdk)?.machine;
+
+  if (!entry) return undefined;
+
+  return Date.now() - entry.fetchedAt < NATIVE_CLAUDE_CACHE_TTL_MS
+    ? entry.value
+    : undefined;
+}
+
+function cachedProfilesFor(sdk: object, hostId: string): ProfileList | null {
+  if (!hostId) return null;
+
+  const entry = nativeClaudeCaches.get(sdk)?.profilesByHost.get(hostId);
+
+  if (!entry) return null;
+
+  return Date.now() - entry.fetchedAt < NATIVE_CLAUDE_CACHE_TTL_MS
+    ? entry.value
+    : null;
+}
+
 const STATUS_LABELS: Record<Profile["status"], { label: string; dot: string }> =
   {
     ready: { label: "Ready", dot: "bg-success" },
@@ -248,10 +294,18 @@ export function NativeClaudeProfiles({
 }) {
   const sdk = useSdk();
   const profiles = useMemo(() => sdk.providers.claudeProfiles, [sdk]);
-  const [machine, setMachine] = useState<Machine | null>();
+
+  const [machine, setMachine] = useState<Machine | null | undefined>(() =>
+    cachedMachineFor(sdk),
+  );
+
   const hostId = machine?.status === "connected" ? machine.id : "";
   const machineName = machine?.name ?? "the server machine";
-  const [data, setData] = useState<ProfileList | null>(null);
+
+  const [data, setData] = useState<ProfileList | null>(() =>
+    cachedProfilesFor(sdk, hostId),
+  );
+
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [loginProfileId, setLoginProfileId] = useState<string | null>(null);
@@ -263,6 +317,14 @@ export function NativeClaudeProfiles({
 
   useEffect(() => {
     if (profiles === undefined) return;
+    const cached = cachedMachineFor(sdk);
+
+    if (cached !== undefined) {
+      setMachine(cached);
+
+      return;
+    }
+
     let current = true;
     void Promise.resolve()
       .then(() =>
@@ -273,10 +335,15 @@ export function NativeClaudeProfiles({
       )
       .then(
         ([config, machines]) => {
-          if (current)
-            setMachine(
-              machines.find((host) => host.id === config.primaryHostId) ?? null,
-            );
+          const resolved =
+            machines.find((host) => host.id === config.primaryHostId) ?? null;
+
+          sdkCacheFor(sdk).machine = {
+            value: resolved,
+            fetchedAt: Date.now(),
+          };
+
+          if (current) setMachine(resolved);
         },
         () => {
           if (current)
@@ -292,21 +359,43 @@ export function NativeClaudeProfiles({
   const refresh = useCallback(async () => {
     if (!hostId || profiles === undefined) return;
     const next = await profiles.list({ hostId });
+    sdkCacheFor(sdk).profilesByHost.set(hostId, {
+      value: next,
+      fetchedAt: Date.now(),
+    });
     setData(next);
-  }, [hostId, profiles]);
+  }, [hostId, profiles, sdk]);
 
   useEffect(() => {
-    setData(null);
     setLoginProfileId(null);
     setAccountToRemove(null);
     setError(null);
 
-    if (!hostId || profiles === undefined) return;
+    if (!hostId || profiles === undefined) {
+      setData(null);
+
+      return;
+    }
+
+    const cached = cachedProfilesFor(sdk, hostId);
+
+    if (cached !== null) {
+      setData(cached);
+
+      return;
+    }
+
+    setData(null);
     let current = true;
     void Promise.resolve()
       .then(() => profiles.list({ hostId }))
       .then(
         (next) => {
+          sdkCacheFor(sdk).profilesByHost.set(hostId, {
+            value: next,
+            fetchedAt: Date.now(),
+          });
+
           if (current) setData(next);
         },
         () => {
@@ -318,7 +407,7 @@ export function NativeClaudeProfiles({
     return () => {
       current = false;
     };
-  }, [hostId, profiles]);
+  }, [hostId, profiles, sdk]);
 
   useEffect(() => {
     if (loginProfileId === null || !hostId || profiles === undefined || pending)
@@ -342,16 +431,23 @@ export function NativeClaudeProfiles({
           return;
         }
 
-        setData((current) =>
-          current === null
-            ? null
-            : {
-                ...current,
-                profiles: current.profiles.map((profile) =>
-                  profile.id === result.profile.id ? result.profile : profile,
-                ),
-              },
-        );
+        setData((current) => {
+          if (current === null) return null;
+
+          const updated = {
+            ...current,
+            profiles: current.profiles.map((profile) =>
+              profile.id === result.profile.id ? result.profile : profile,
+            ),
+          };
+
+          sdkCacheFor(sdk).profilesByHost.set(hostId, {
+            value: updated,
+            fetchedAt: Date.now(),
+          });
+
+          return updated;
+        });
         setLoginProfileId(null);
 
         if (result.loginState === "failed")
@@ -371,7 +467,7 @@ export function NativeClaudeProfiles({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [hostId, loginProfileId, pending, profiles]);
+  }, [hostId, loginProfileId, pending, profiles, sdk]);
 
   const run = async (action: () => Promise<void>) => {
     setPending(true);

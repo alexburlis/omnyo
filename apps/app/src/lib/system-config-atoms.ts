@@ -248,10 +248,27 @@ const systemConfigAtom = atom(async (get) => {
   return loadSystemConfig();
 });
 
+const LOCAL_HOST_STATUS_CONNECTED_FOCUS_COOLDOWN_MS = 60_000;
+
+const LOCAL_HOST_STATUS_DISCONNECTED_FOCUS_COOLDOWN_MS = 30_000;
+
 const localHostStatusRefreshTickAtom = atom(0);
 
 localHostStatusRefreshTickAtom.onMount = (setRefreshTick) => {
-  const refresh = () => setRefreshTick((count) => count + 1);
+  let lastFocusRefreshAt = Date.now();
+
+  const refresh = () => {
+    const now = Date.now();
+
+    const cooldownMs =
+      wsManager.getConnectionState() === "connected"
+        ? LOCAL_HOST_STATUS_CONNECTED_FOCUS_COOLDOWN_MS
+        : LOCAL_HOST_STATUS_DISCONNECTED_FOCUS_COOLDOWN_MS;
+
+    if (now - lastFocusRefreshAt < cooldownMs) return;
+    lastFocusRefreshAt = now;
+    setRefreshTick((count) => count + 1);
+  };
 
   if (typeof window !== "undefined") window.addEventListener("focus", refresh);
 

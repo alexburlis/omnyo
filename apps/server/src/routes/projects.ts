@@ -3,6 +3,10 @@ import {
   replaceMachineEnvironment,
 } from "../services/machines/environment-settings.js";
 import {
+  inspectGitSourceCached,
+  listBranchOptionsCached,
+} from "../services/hosts/git-source-cache.js";
+import {
   setMachineEnvironmentVariable,
   deleteMachineEnvironmentVariable,
 } from "../services/machines/environment-storage.js";
@@ -1096,28 +1100,20 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const branchQuery = normalizeBranchQuery(query.query);
     const selectedBranch = normalizeBranchQuery(query.selectedBranch);
 
-    const inspectionPromise = callHostRetryableOnlineRpc(deps, {
+    const inspectionPromise = inspectGitSourceCached(deps, {
       hostId: source.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.inspect_git_source",
-        path: source.path,
-        remoteRefresh,
-      },
+      path: source.path,
+      remoteRefresh,
     });
 
     const readBranchOptions = () =>
-      callHostRetryableOnlineRpc(deps, {
+      listBranchOptionsCached(deps, {
         hostId: source.hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.list_branch_options",
-          path: source.path,
-          ...(branchQuery ? { query: branchQuery } : {}),
-          ...(selectedBranch ? { selectedBranch } : {}),
-          limit: parseBranchListLimit(query.limit),
-          remoteRefresh: "none",
-        },
+        path: source.path,
+        ...(branchQuery ? { query: branchQuery } : {}),
+        ...(selectedBranch ? { selectedBranch } : {}),
+        limit: parseBranchListLimit(query.limit),
+        refresh: remoteRefresh === "blocking",
       });
 
     const branchOptionsPromise =

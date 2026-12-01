@@ -13,7 +13,7 @@ export function useThreadStartMachines(threadId: string, enabled: boolean) {
     queryKey: threadStartMachinesQueryKey(threadId),
     queryFn: () => sdk.threads.experimental_listStartMachines({ threadId }),
     enabled,
-    staleTime: 0,
+    staleTime: 30_000,
   });
 }
 

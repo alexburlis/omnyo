@@ -24,6 +24,10 @@ import {
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../hosts/online-rpc.js";
+import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../lib/async-ttl-memo.js";
 import type { ProjectCommandWorkspace as CommandWorkspace } from "../projects/project-workspace.js";
 import { resolveServerOwnedSkillCatalogEntries } from "./injected-skills.js";
 import { resolveSkillCatalog } from "./skill-catalog.js";
@@ -254,41 +258,128 @@ function listPluginSkills(deps: AppDeps): SkillSummary[] {
     .sort(compareSkillSummaries);
 }
 
+const PROJECT_SKILLS_TTL_MS = 30_000;
+
+const projectSkillsCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, SkillSummary[]>
+>();
+
+const subscribedProjectSkillsDbs = new WeakSet<object>();
+
+function ensureProjectSkillsCacheSubscription(
+  deps: Pick<AppDeps, "db" | "hub">,
+): void {
+  if (subscribedProjectSkillsDbs.has(deps.db)) return;
+  subscribedProjectSkillsDbs.add(deps.db);
+
+  if (typeof deps.hub.onChangedMessage !== "function") return;
+  deps.hub.onChangedMessage((message) => {
+    const cache = projectSkillsCaches.get(deps.db);
+
+    if (cache === undefined) return;
+
+    if (
+      message.entity === "host" &&
+      message.changes.some(
+        (change) =>
+          change === "host-connected" || change === "host-disconnected",
+      )
+    ) {
+      cache.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
+
+      return;
+    }
+
+    if (
+      (message.entity === "project" &&
+        message.changes.includes("project-sources-changed")) ||
+      (message.entity === "system" &&
+        message.changes.some(
+          (change) =>
+            change === "config-changed" ||
+            change === "plugins-changed" ||
+            change === "provider-registrations-changed",
+        ))
+    ) {
+      cache.clear();
+    }
+  });
+}
+
+function getProjectSkillsCache(
+  deps: Pick<AppDeps, "db" | "hub">,
+): AsyncTtlMemo<string, SkillSummary[]> {
+  ensureProjectSkillsCacheSubscription(deps);
+  let cache = projectSkillsCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<string, SkillSummary[]>({
+      ttlMs: PROJECT_SKILLS_TTL_MS,
+      maxEntries: 128,
+    });
+    projectSkillsCaches.set(deps.db, cache);
+  }
+
+  return cache;
+}
+
+export function invalidateProjectSkillsCache(
+  deps: Pick<AppDeps, "db">,
+  hostId?: string,
+): void {
+  const cache = projectSkillsCaches.get(deps.db);
+
+  if (cache === undefined) return;
+
+  if (hostId === undefined) {
+    cache.clear();
+
+    return;
+  }
+
+  cache.invalidateWhere((key) => key.startsWith(`${hostId}\0`));
+}
+
 export async function listProjectSkills(
   deps: AppDeps,
   args: { workspace: CommandWorkspace },
 ): Promise<SkillSummary[]> {
-  const skillProviders = deps.providerRegistry
-    .list()
-    .filter(providerHasNativeRootSurface);
+  const key = `${args.workspace.hostId}\0${args.workspace.cwd ?? ""}`;
 
-  const [perProvider, sharedSkills] = await Promise.all([
-    Promise.all(
-      skillProviders.map(
-        async (registration): Promise<ProviderSkillDiscovery> => {
-          const result = await scanProviderNativeRoots(deps, {
-            type: "host.list_skills",
-            registration,
-            hostId: args.workspace.hostId,
-            cwd: args.workspace.cwd,
-          });
+  return getProjectSkillsCache(deps).run(key, async () => {
+    const skillProviders = deps.providerRegistry
+      .list()
+      .filter(providerHasNativeRootSurface);
 
-          return { provider: registration.info.id, skills: result.skills };
-        },
+    const [perProvider, sharedSkills] = await Promise.all([
+      Promise.all(
+        skillProviders.map(
+          async (registration): Promise<ProviderSkillDiscovery> => {
+            const result = await scanProviderNativeRoots(deps, {
+              type: "host.list_skills",
+              registration,
+              hostId: args.workspace.hostId,
+              cwd: args.workspace.cwd,
+            });
+
+            return { provider: registration.info.id, skills: result.skills };
+          },
+        ),
       ),
-    ),
-    resolveSharedSkills(deps, {
-      hostId: args.workspace.hostId,
-      cwd: args.workspace.cwd,
-    }),
-  ]);
+      resolveSharedSkills(deps, {
+        hostId: args.workspace.hostId,
+        cwd: args.workspace.cwd,
+      }),
+    ]);
 
-  return [
-    ...assembleSkillList(perProvider),
-    ...sharedSkills.summaries,
-    ...listServerOwnedSkills(deps),
-    ...listPluginSkills(deps),
-  ].sort(compareSkillSummaries);
+    return [
+      ...assembleSkillList(perProvider),
+      ...sharedSkills.summaries,
+      ...listServerOwnedSkills(deps),
+      ...listPluginSkills(deps),
+    ].sort(compareSkillSummaries);
+  });
 }
 
 function isServerOwnedSkill(deps: AppDeps, skill: SkillSummary): boolean {
@@ -576,6 +667,8 @@ export async function writeProjectSkill(
       throw new ApiError(409, "conflict", "Skill changed before it was saved");
     }
 
+    invalidateProjectSkillsCache(deps);
+
     return { filePath: skillFilePath, revision: result.sha256 };
   }
 
@@ -601,6 +694,8 @@ export async function writeProjectSkill(
       throw new ApiError(409, "conflict", "Skill changed before it was saved");
     }
 
+    invalidateProjectSkillsCache(deps, args.workspace.hostId);
+
     return { filePath: skill.filePath, revision: result.sha256 };
   }
 
@@ -620,6 +715,8 @@ export async function writeProjectSkill(
   if (result.outcome === "conflict") {
     throw new ApiError(409, "conflict", "Skill changed before it was saved");
   }
+
+  invalidateProjectSkillsCache(deps, args.workspace.hostId);
 
   return { filePath: result.filePath, revision: result.sha256 };
 }
@@ -682,6 +779,8 @@ export async function deleteProjectSkill(
 
     await fs.rm(realSkillPath, { recursive: true, force: false });
 
+    invalidateProjectSkillsCache(deps);
+
     return realSkillPath;
   }
 
@@ -708,6 +807,8 @@ export async function deleteProjectSkill(
       rootPath,
     },
   });
+
+  invalidateProjectSkillsCache(deps, args.workspace.hostId);
 
   return result.deletedPath;
 }

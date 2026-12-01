@@ -136,9 +136,15 @@ export function useModelFavorites({
 
   const serviceTierSettings = systemConfig.data?.generalSettings;
 
+  const favoriteProviderIds = useMemo(
+    () => new Set(favorites.map((favorite) => favorite.providerId)),
+    [favorites],
+  );
+
   const catalogsEnabled =
     catalogDemand === "browse" ||
-    (catalogDemand === "favorites" && favorites.length > 0);
+    (catalogDemand === "favorites" &&
+      favorites.some((favorite) => favorite.providerId !== selectedProviderId));
 
   const providerInfoById = useMemo(
     () => new Map(providers.map((provider) => [provider.id, provider])),
@@ -151,12 +157,28 @@ export function useModelFavorites({
         ? providerOptions.flatMap((option) => {
             const info = providerInfoById.get(option.value);
 
-            return info === undefined || option.value === selectedProviderId
-              ? []
-              : [info];
+            if (info === undefined || option.value === selectedProviderId) {
+              return [];
+            }
+
+            if (
+              catalogDemand === "favorites" &&
+              !favoriteProviderIds.has(info.id)
+            ) {
+              return [];
+            }
+
+            return [info];
           })
         : NO_PROVIDERS,
-    [canSwitchProviders, providerInfoById, providerOptions, selectedProviderId],
+    [
+      canSwitchProviders,
+      catalogDemand,
+      favoriteProviderIds,
+      providerInfoById,
+      providerOptions,
+      selectedProviderId,
+    ],
   );
 
   const siblingCatalogs = useModelPickerCatalogs({

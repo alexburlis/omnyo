@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NativeClaudeProfiles,
+  resetNativeClaudeProfileCacheForTests,
   type ClaudeSetup,
 } from "./NativeClaudeProfiles.js";
 
@@ -44,6 +45,7 @@ const profile = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  resetNativeClaudeProfileCacheForTests();
   client.system.config.mockResolvedValue({ primaryHostId: "host-mac" });
   client.hosts.list.mockResolvedValue([
     { id: "host-mac", name: "Mac", status: "connected" },

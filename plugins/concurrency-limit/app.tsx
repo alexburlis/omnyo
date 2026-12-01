@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   definePluginApp,
+  usePluginResource,
   useRealtime,
   useRpc,
   type StandardSchemaV1InferOutput,
@@ -131,31 +132,44 @@ function ConcurrencyLimitSettings() {
     setDrafts(draftsFor(next));
   }, []);
 
-  const refetch = useCallback(() => {
-    if (savingRef.current) return;
-    void rpc.call("getConfiguration").then(
-      (configuration) => {
-        if (!activeRef.current || savingRef.current) return;
-        applyView(configuration);
-        setError(null);
-        setSaveState("saved");
-      },
-      (loadError: unknown) => {
-        if (!activeRef.current) return;
-        setError(errorMessage(loadError));
-        setSaveState("error");
-      },
-    );
-  }, [applyView, rpc]);
+  const configResource = usePluginResource({
+    key: ["concurrency-limit-configuration"],
+    staleTime: 60_000,
+    load: () => rpc.call("getConfiguration"),
+  });
 
   useEffect(() => {
     activeRef.current = true;
-    refetch();
 
     return () => {
       activeRef.current = false;
     };
-  }, [refetch]);
+  }, []);
+
+  useEffect(() => {
+    if (savingRef.current || configResource.data === undefined) return;
+    applyView(configResource.data);
+    setError(null);
+    setSaveState("saved");
+  }, [applyView, configResource.data]);
+
+  useEffect(() => {
+    if (configResource.status !== "error" || configResource.error === null) {
+      return;
+    }
+
+    setError(errorMessage(configResource.error));
+    setSaveState("error");
+  }, [configResource.error, configResource.status]);
+
+  const { invalidate, refresh } = configResource;
+
+  const refetch = useCallback(() => {
+    if (savingRef.current) return;
+    invalidate();
+    void refresh().catch(() => undefined);
+  }, [invalidate, refresh]);
+
   useRealtime(CONFIGURATION_CHANGED_CHANNEL, refetch);
 
   async function save(next: ConfigurationInput): Promise<void> {

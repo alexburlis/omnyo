@@ -30,7 +30,10 @@ export function useProjectDefaultExecutionOptions(
         signal,
       }),
     enabled,
-    staleTime: 10_000,
-    placeholderData: (previousData) => (projectId ? previousData : undefined),
+    staleTime: 60_000,
+    placeholderData: (previousData, previousQuery) =>
+      projectId && previousQuery?.queryKey[1] === projectId
+        ? previousData
+        : undefined,
   });
 }

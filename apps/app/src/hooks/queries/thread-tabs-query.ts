@@ -6,7 +6,7 @@ import {
 import { sdk } from "@/lib/sdk";
 import { newerThreadTabs } from "@/hooks/cache-owners/thread-tabs-cache-owner";
 import { threadTabsQueryKey } from "./query-keys";
-import { RESUME_REFETCH_QUERY_POLICY } from "./query-policies";
+import { REALTIME_OWNED_NO_FOCUS_QUERY_POLICY } from "./query-policies";
 
 interface ThreadTabsQueryOptions {
   enabled?: boolean;
@@ -31,6 +31,6 @@ export function useThreadTabs(
       );
     },
     enabled,
-    ...RESUME_REFETCH_QUERY_POLICY,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
   });
 }

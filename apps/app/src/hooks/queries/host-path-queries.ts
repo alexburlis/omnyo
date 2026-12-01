@@ -30,7 +30,9 @@ export function useHostPathExistence(
             })
           ).existence
       : skipToken,
-    staleTime: 10_000,
+    staleTime: 60_000,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === hostId ? previousData : undefined,
   });
 
   return query.data ?? {};

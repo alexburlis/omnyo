@@ -5,6 +5,7 @@ import type {
   SystemProviderCatalogEntry,
 } from "@omnyo/server-contract";
 import {
+  allClaudeProfilesQueryKeyPrefix,
   allEnvironmentDiffFilesQueryKeyPrefix,
   allEnvironmentDiffPatchQueryKeyPrefix,
   allEnvironmentFilePreviewQueryKeyPrefix,
@@ -30,6 +31,7 @@ import {
   allThreadStorageFilesQueryKeyPrefix,
   allThreadStorageLocationsQueryKeyPrefix,
   allThreadStoragePathsQueryKeyPrefix,
+  allThreadTabsQueryKeyPrefix,
   allThreadTimelineQueryKeyPrefix,
   allThreadTimelineTurnSummaryDetailsQueryKeyPrefix,
   environmentQueryKey,
@@ -143,7 +145,11 @@ export function refetchActiveRealtimeQueriesOnResume({
 export function invalidateSystemConfig({ queryClient }: QueryClientArg): void {
   invalidateQueryKeys({
     queryClient,
-    queryKeys: [systemConfigQueryKey(), allSystemThemesQueryKeyPrefix()],
+    queryKeys: [
+      systemConfigQueryKey(),
+      allSystemThemesQueryKeyPrefix(),
+      allClaudeProfilesQueryKeyPrefix(),
+    ],
   });
 }
 
@@ -267,6 +273,7 @@ function getServerReconnectInvalidationQueryKeys(): QueryKey[] {
     allThreadStoragePathsQueryKeyPrefix(),
     allThreadStorageFilePreviewQueryKeyPrefix(),
     allThreadHostFilePreviewQueryKeyPrefix(),
+    allThreadTabsQueryKeyPrefix(),
     allTerminalsQueryKeyPrefix(),
     allEnvironmentQueryKeyPrefix(),
     allEnvironmentWorkStatusQueryKeyPrefix(),
@@ -277,6 +284,7 @@ function getServerReconnectInvalidationQueryKeys(): QueryKey[] {
     allSystemProvidersQueryKeyPrefix(),
     systemProviderCatalogQueryKey(),
     allSystemExecutionOptionsQueryKeyPrefix(),
+    allClaudeProfilesQueryKeyPrefix(),
     serverMoveStatusQueryKey(),
   ];
 }

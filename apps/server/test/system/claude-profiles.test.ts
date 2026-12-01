@@ -293,4 +293,106 @@ describe("native Claude profile owner pilot", () => {
       },
     );
   });
+
+  it("caches host profile lists within TTL and invalidates on mutation", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const { db, deps } = harness;
+        const host = upsertHost(db, noopNotifier, { name: "owner-mac" });
+        await writeFile(join(deps.config.dataDir, HOST_ID_FILE_NAME), host.id);
+
+        const session = openSession(db, {
+          hostId: host.id,
+          hostName: host.name,
+          instanceId: "owner-daemon",
+          dataDir: deps.config.dataDir,
+          protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+          heartbeatIntervalMs: 30_000,
+          leaseTimeoutMs: 90_000,
+        });
+
+        deps.hub.registerDaemon(session.id, host.id, createMockHubSocket());
+        vi.spyOn(deps.hub, "getDaemonPlatformForHost").mockReturnValue(
+          "darwin",
+        );
+        setNativeClaudeProfilesOwnerPilot(db, true);
+
+        const profileId = "00000000-0000-4000-8000-000000000010";
+        let listCalls = 0;
+
+        vi.spyOn(deps.hub, "requestHostOnlineRpc").mockImplementation(
+          async ({ message }) => {
+            if (message.command.type !== "claude-profile/manage")
+              throw new Error("Unexpected host request");
+            const request = message.command.request;
+
+            if (request.action === "list") {
+              listCalls += 1;
+
+              return {
+                type: "host-rpc.response",
+                requestId: message.requestId,
+                commandType: "claude-profile/manage",
+                ok: true,
+                result: {
+                  action: "list",
+                  supported: true,
+                  profiles: [
+                    {
+                      id: profileId,
+                      label: "Work",
+                      status: "ready",
+                      loginExpiresAt: null,
+                    },
+                  ],
+                },
+              };
+            }
+
+            if (request.action === "remove") {
+              return {
+                type: "host-rpc.response",
+                requestId: message.requestId,
+                commandType: "claude-profile/manage",
+                ok: true,
+                result: { action: "remove", profileId: request.profileId },
+              };
+            }
+
+            throw new Error(`Unexpected action ${request.action}`);
+          },
+        );
+
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: host.id }),
+        ).resolves.toMatchObject({
+          action: "list",
+          supported: true,
+          profiles: [{ id: profileId }],
+        });
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: host.id }),
+        ).resolves.toMatchObject({
+          action: "list",
+          supported: true,
+          profiles: [{ id: profileId }],
+        });
+        expect(listCalls).toBe(1);
+
+        await expect(
+          manageClaudeProfiles(deps, {
+            action: "remove",
+            hostId: host.id,
+            profileId,
+          }),
+        ).resolves.toEqual({ action: "remove", profileId });
+
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: host.id }),
+        ).resolves.toMatchObject({ action: "list", supported: true });
+        expect(listCalls).toBe(2);
+      },
+    );
+  });
 });

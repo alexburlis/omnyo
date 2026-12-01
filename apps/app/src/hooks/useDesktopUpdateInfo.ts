@@ -11,12 +11,16 @@ interface DesktopUpdateInfo {
   isDesktop: boolean;
 }
 
+let cachedDesktopInfo: OmnyoDesktopInfo | null = null;
+
 export function useDesktopUpdateInfo(): DesktopUpdateInfo {
   const [desktopApi] = useState<OmnyoDesktopApi | null>(() =>
     getOmnyoDesktopInfo(),
   );
 
-  const [desktopInfo, setDesktopInfo] = useState<OmnyoDesktopInfo | null>(null);
+  const [desktopInfo, setDesktopInfo] = useState<OmnyoDesktopInfo | null>(() =>
+    desktopApi === null ? null : cachedDesktopInfo,
+  );
 
   useEffect(() => {
     const api = getOmnyoDesktopInfo();
@@ -29,6 +33,8 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
     void api
       .getInfo()
       .then((info) => {
+        cachedDesktopInfo = info;
+
         if (mounted) {
           setDesktopInfo(info);
         }
@@ -36,6 +42,7 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
       .catch(() => undefined);
 
     const unsubscribe = api.onChange((info) => {
+      cachedDesktopInfo = info;
       setDesktopInfo(info);
     });
 

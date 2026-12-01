@@ -34,7 +34,7 @@ export function hostsQueryOptions(includeCreating = false) {
         keepNewerByUpdatedAt(cachedById.get(host.id), host),
       );
     },
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -108,7 +108,7 @@ export function useHostCloneDefaultPath(
             (await sdk.hosts.cloneDefaultPath({ hostId, projectId, signal }))
               .path
         : skipToken,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 

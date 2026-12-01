@@ -698,33 +698,6 @@ async function loadSystemProviderModels(
       hostId: args.hostId,
       providerId: args.provider.id,
     });
-
-    const bridgeLaunch = resolveBridgeLaunchForProviderId(
-      deps,
-      args.provider.id,
-    );
-
-    if (bridgeLaunch === null)
-      return unavailableProviderModelResult(args.provider.id);
-
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: args.hostId,
-      timeoutMs: 10_000,
-      command: {
-        type: "provider.list_models",
-        providerId: args.provider.id,
-        bridgeLaunch,
-        ...(args.cwd === null ? {} : { cwd: args.cwd }),
-        contributedEnv: [],
-        claudeProfileBinding: { profileId: args.claudeProfileId },
-      },
-    });
-
-    return {
-      models: result.models,
-      selectedOnlyModels: result.selectedOnlyModels,
-      modelLoadError: null,
-    };
   }
 
   const result = await deps.lifecycleDedupers.providerModelCatalogs.read(

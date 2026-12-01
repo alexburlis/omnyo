@@ -72,6 +72,92 @@ function filterBranches(branches: readonly string[], query: string): string[] {
   return branches.filter((branch) => branch.toLowerCase().includes(normalized));
 }
 
+const WORKTREE_BRANCH_REFRESH_COOLDOWN_MS = 60_000;
+
+const DEFAULT_BASE_CACHE_TTL_MS = 60_000;
+
+const EXISTING_WORKTREES_CACHE_TTL_MS = 15_000;
+
+const worktreeBranchRefreshAtByRpc = new WeakMap<object, Map<string, number>>();
+
+const defaultBaseBranchCache = new WeakMap<
+  object,
+  Map<string, { branch: string | null; fetchedAt: number }>
+>();
+
+const existingWorktreesCache = new WeakMap<
+  object,
+  Map<string, { worktrees: readonly DiscoveredWorktree[]; fetchedAt: number }>
+>();
+
+function worktreeScopeKey(projectId: string, hostId: string | null): string {
+  return `${projectId}\0${hostId ?? ""}`;
+}
+
+function canRefreshWorktreeBranches(
+  rpc: object,
+  projectId: string | null,
+  hostId: string | null,
+): boolean {
+  if (projectId === null) return false;
+  const key = worktreeScopeKey(projectId, hostId);
+  const now = Date.now();
+
+  const map =
+    worktreeBranchRefreshAtByRpc.get(rpc) ?? new Map<string, number>();
+
+  worktreeBranchRefreshAtByRpc.set(rpc, map);
+  const last = map.get(key);
+
+  if (last !== undefined && now - last < WORKTREE_BRANCH_REFRESH_COOLDOWN_MS) {
+    return false;
+  }
+
+  map.set(key, now);
+
+  return true;
+}
+
+function readCachedDefaultBase(
+  rpc: object,
+  projectId: string,
+  hostId: string | null,
+): string | null | undefined {
+  const map = defaultBaseBranchCache.get(rpc);
+  const key = worktreeScopeKey(projectId, hostId);
+  const entry = map?.get(key);
+
+  if (!entry) return undefined;
+
+  if (Date.now() - entry.fetchedAt >= DEFAULT_BASE_CACHE_TTL_MS) {
+    map?.delete(key);
+
+    return undefined;
+  }
+
+  return entry.branch;
+}
+
+function readCachedExistingWorktrees(
+  rpc: object,
+  projectId: string,
+  hostId: string,
+): readonly DiscoveredWorktree[] | null {
+  const map = existingWorktreesCache.get(rpc);
+  const key = worktreeScopeKey(projectId, hostId);
+  const entry = map?.get(key);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= EXISTING_WORKTREES_CACHE_TTL_MS) {
+    map?.delete(key);
+
+    return null;
+  }
+
+  return entry.worktrees;
+}
+
 function WorktreeInputsControl({
   projectId,
   target,
@@ -87,7 +173,20 @@ function WorktreeInputsControl({
     worktrees: readonly DiscoveredWorktree[];
     loading: boolean;
     error: boolean;
-  } | null>(null);
+  } | null>(() => {
+    if (projectId === null || hostId === null) return null;
+    const cached = readCachedExistingWorktrees(rpc, projectId, hostId);
+
+    return cached === null
+      ? null
+      : {
+          projectId,
+          hostId,
+          worktrees: cached,
+          loading: false,
+          error: false,
+        };
+  });
 
   const worktreeRequest = useRef(0);
 
@@ -102,7 +201,12 @@ function WorktreeInputsControl({
     projectId: string;
     hostId: string | null;
     branch: string | null;
-  } | null>(null);
+  } | null>(() => {
+    if (projectId === null) return null;
+    const cached = readCachedDefaultBase(rpc, projectId, hostId);
+
+    return cached === undefined ? null : { projectId, hostId, branch: cached };
+  });
 
   const [baseRefresh, setBaseRefresh] = useState(0);
   const [open, setOpen] = useState(false);
@@ -152,6 +256,19 @@ function WorktreeInputsControl({
         hostId,
       });
 
+      const map =
+        existingWorktreesCache.get(rpc) ??
+        new Map<
+          string,
+          { worktrees: readonly DiscoveredWorktree[]; fetchedAt: number }
+        >();
+
+      existingWorktreesCache.set(rpc, map);
+      map.set(worktreeScopeKey(projectId, hostId), {
+        worktrees: result.worktrees,
+        fetchedAt: Date.now(),
+      });
+
       if (request === worktreeRequest.current) {
         setWorktreeResult({
           projectId,
@@ -182,10 +299,31 @@ function WorktreeInputsControl({
   useEffect(() => {
     if (projectId === null || branchName !== null || existingPath !== null)
       return;
+
+    if (baseRefresh === 0) {
+      const cached = readCachedDefaultBase(rpc, projectId, hostId);
+
+      if (cached !== undefined) {
+        setBaseResult({ projectId, hostId, branch: cached });
+
+        return;
+      }
+    }
+
     let active = true;
     void rpc
       .call("defaultBaseBranch", { projectId, hostId })
       .then((result) => {
+        const map =
+          defaultBaseBranchCache.get(rpc) ??
+          new Map<string, { branch: string | null; fetchedAt: number }>();
+
+        defaultBaseBranchCache.set(rpc, map);
+        map.set(worktreeScopeKey(projectId, hostId), {
+          branch: result.branch,
+          fetchedAt: Date.now(),
+        });
+
         if (active) setBaseResult({ projectId, hostId, branch: result.branch });
       })
       .catch(() => {
@@ -238,7 +376,7 @@ function WorktreeInputsControl({
 
   const updateOpen = (nextOpen: boolean) => {
     if (!nextOpen) setQuery("");
-    else {
+    else if (canRefreshWorktreeBranches(rpc, projectId, hostId)) {
       void branchState
         .refresh()
         .then(() => setBaseRefresh((value) => value + 1))

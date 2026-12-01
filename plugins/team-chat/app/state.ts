@@ -156,10 +156,14 @@ export function TeamChatRealtimeOverlay() {
   const bootstrapState = useTeamChatBootstrap();
   const connectionState = useRealtimeConnectionState();
   const previousConnectionRef = useRef(connectionState);
+  const hasConnectedRef = useRef(connectionState === "connected");
   const invalidateTeamMeRef = useRef(teamMeState.invalidate);
   invalidateTeamMeRef.current = teamMeState.invalidate;
   const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
   invalidateBootstrapRef.current = bootstrapState.invalidate;
+  const hadErrorRef = useRef(false);
+  hadErrorRef.current =
+    teamMeState.error !== null || bootstrapState.error !== null;
 
   const scheduleOverlayBootstrapInvalidate = useCallback(() => {
     scheduleBootstrapInvalidate(() => invalidateBootstrapRef.current());
@@ -199,12 +203,16 @@ export function TeamChatRealtimeOverlay() {
       previousConnectionRef.current !== "connected" &&
       connectionState === "connected"
     ) {
-      invalidateTeamMeRef.current();
-      invalidateBootstrapRef.current();
+      if (hasConnectedRef.current || hadErrorRef.current) {
+        invalidateTeamMeRef.current();
+        invalidateBootstrapRef.current();
 
-      for (const listener of chatListeners) {
-        listener({ type: "reconcile" });
+        for (const listener of chatListeners) {
+          listener({ type: "reconcile" });
+        }
       }
+
+      hasConnectedRef.current = true;
     }
 
     previousConnectionRef.current = connectionState;

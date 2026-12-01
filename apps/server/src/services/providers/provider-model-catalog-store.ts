@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  deleteStoredProviderModelCatalogsByScopePrefix,
   deleteStoredProviderModelCatalogsForHost,
   getHost,
   getStoredProviderModelCatalog,
@@ -79,6 +80,7 @@ export interface ProviderModelCatalogStore {
       hostId: string;
       provider: ProviderInfo;
       cwd: string | null;
+      claudeProfileId?: string;
       access: ProviderModelCatalogAccess;
     },
   ): Promise<ProviderModelCatalogReadResult>;
@@ -87,6 +89,12 @@ export interface ProviderModelCatalogStore {
     args: { hostId: string; provider: ProviderInfo },
   ): Promise<void>;
   clearFailure(hostId: string, providerId: string): void;
+  clearFailuresForHost(hostId: string): void;
+  forgetClaudeProfile(
+    deps: WorkSessionDeps,
+    hostId: string,
+    profileId: string,
+  ): void;
   markAllStale(): void;
   forgetHost(deps: WorkSessionDeps, hostId: string): void;
 }
@@ -117,6 +125,8 @@ interface CatalogRefresh {
 
 interface CatalogEntry {
   key: ProviderModelCatalogRowKey;
+  cwd: string | null;
+  claudeProfileId: string | null;
   good: CatalogGood | null;
   failure: CatalogFailure | null;
   unavailableDetail: string | null;
@@ -402,11 +412,17 @@ export function createProviderModelCatalogStore(options: {
   function loadEntry(
     deps: WorkSessionDeps,
     key: ProviderModelCatalogRowKey,
+    meta: { cwd: string | null; claudeProfileId: string | null } = {
+      cwd: null,
+      claudeProfileId: null,
+    },
   ): CatalogEntry {
     const mapKey = JSON.stringify([key.hostId, key.providerId, key.scopeKey]);
     const existing = entries.get(mapKey);
 
     if (existing !== undefined) {
+      existing.cwd = meta.cwd;
+      existing.claudeProfileId = meta.claudeProfileId;
       entries.delete(mapKey);
       entries.set(mapKey, existing);
 
@@ -415,6 +431,8 @@ export function createProviderModelCatalogStore(options: {
 
     const entry: CatalogEntry = {
       key,
+      cwd: meta.cwd,
+      claudeProfileId: meta.claudeProfileId,
       good: loadStoredGood(deps, key),
       failure: null,
       unavailableDetail: null,
@@ -606,7 +624,7 @@ export function createProviderModelCatalogStore(options: {
     fingerprint: string,
     bridgeLaunch: HostDaemonBridgeLaunch,
   ): Promise<void> {
-    const { hostId, providerId, scopeKey } = entry.key;
+    const { hostId, providerId } = entry.key;
 
     const refresh: CatalogRefresh = {
       fingerprint,
@@ -617,10 +635,14 @@ export function createProviderModelCatalogStore(options: {
     };
 
     entry.refresh = refresh;
-    refresh.promise = resolvePluginProviderEnv({
-      providerId,
-      context: { purpose: "model-list", hostId },
-    })
+    refresh.promise = (
+      entry.claudeProfileId !== null
+        ? Promise.resolve([])
+        : resolvePluginProviderEnv({
+            providerId,
+            context: { purpose: "model-list", hostId },
+          })
+    )
       .then((contributedEnv) =>
         callHostOnlineRpc(deps, {
           hostId,
@@ -628,7 +650,10 @@ export function createProviderModelCatalogStore(options: {
           command: {
             type: "provider.list_models",
             providerId,
-            ...(scopeKey === "" ? {} : { cwd: scopeKey }),
+            ...(entry.cwd === null ? {} : { cwd: entry.cwd }),
+            ...(entry.claudeProfileId === null
+              ? {}
+              : { claudeProfileBinding: { profileId: entry.claudeProfileId } }),
             bridgeLaunch,
             contributedEnv,
           },
@@ -700,10 +725,13 @@ export function createProviderModelCatalogStore(options: {
       let confirmed = false;
 
       try {
-        const contributedEnv = await resolvePluginProviderEnv({
-          providerId: entry.key.providerId,
-          context: { purpose: "model-list", hostId: entry.key.hostId },
-        });
+        const contributedEnv =
+          entry.claudeProfileId !== null
+            ? []
+            : await resolvePluginProviderEnv({
+                providerId: entry.key.providerId,
+                context: { purpose: "model-list", hostId: entry.key.hostId },
+              });
 
         const result = await callHostOnlineRpc(deps, {
           hostId: entry.key.hostId,
@@ -714,7 +742,10 @@ export function createProviderModelCatalogStore(options: {
             bridgeLaunch,
             contributedEnv,
             selectedModel,
-            ...(entry.key.scopeKey === "" ? {} : { cwd: entry.key.scopeKey }),
+            ...(entry.cwd === null ? {} : { cwd: entry.cwd }),
+            ...(entry.claudeProfileId === null
+              ? {}
+              : { claudeProfileBinding: { profileId: entry.claudeProfileId } }),
           },
         });
 
@@ -794,17 +825,33 @@ export function createProviderModelCatalogStore(options: {
 
       const fingerprint = catalogFingerprint(args.provider.id, bridgeLaunch);
 
-      const entry = loadEntry(deps, {
-        hostId: args.hostId,
-        providerId: args.provider.id,
-        scopeKey:
-          args.cwd !== null &&
-          providerModelCatalogDependsOnWorkspace(
-            args.provider.capabilities.modelCatalogScope,
-          )
-            ? args.cwd
-            : "",
-      });
+      const workspaceScope =
+        args.cwd !== null &&
+        providerModelCatalogDependsOnWorkspace(
+          args.provider.capabilities.modelCatalogScope,
+        )
+          ? args.cwd
+          : "";
+
+      const scopeKey =
+        args.claudeProfileId === undefined
+          ? workspaceScope
+          : workspaceScope === ""
+            ? `claude-profile:${args.claudeProfileId}`
+            : `claude-profile:${args.claudeProfileId}\0${workspaceScope}`;
+
+      const entry = loadEntry(
+        deps,
+        {
+          hostId: args.hostId,
+          providerId: args.provider.id,
+          scopeKey,
+        },
+        {
+          cwd: workspaceScope === "" ? null : workspaceScope,
+          claudeProfileId: args.claudeProfileId ?? null,
+        },
+      );
 
       for (let refreshed = false; ; refreshed = true) {
         const decision = evaluate(
@@ -912,6 +959,33 @@ export function createProviderModelCatalogStore(options: {
           entry.unavailableDetail = null;
         }
       }
+    },
+
+    clearFailuresForHost(hostId) {
+      for (const entry of entries.values()) {
+        if (entry.key.hostId === hostId) {
+          entry.failure = null;
+          entry.unavailableDetail = null;
+        }
+      }
+    },
+
+    forgetClaudeProfile(deps, hostId, profileId) {
+      for (const [mapKey, entry] of entries) {
+        if (
+          entry.key.hostId === hostId &&
+          entry.claudeProfileId === profileId
+        ) {
+          entry.refresh = null;
+          entry.selectedModels.clear();
+          entries.delete(mapKey);
+        }
+      }
+
+      deleteStoredProviderModelCatalogsByScopePrefix(deps.db, {
+        hostId,
+        scopePrefix: `claude-profile:${profileId}`,
+      });
     },
 
     markAllStale() {

@@ -3,7 +3,8 @@ import {
   type AccountServerWithUrl,
   type ConnectCredential,
 } from "@omnyo/connect-client";
-import { useCallback, useEffect, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { describeEnrollmentError, type EnrollmentFailure } from "./enrollment";
 
 export type AccountServersState =
@@ -16,57 +17,51 @@ export function useAccountServers(credential: ConnectCredential | null): {
   state: AccountServersState;
   reload: () => void;
 } {
-  const [nonce, setNonce] = useState(0);
   const serverUrl = credential?.serverUrl ?? null;
   const handle = credential?.handle ?? null;
   const secret = credential?.credential ?? null;
+  const enabled = serverUrl !== null && handle !== null && secret !== null;
 
-  const key =
-    serverUrl !== null && handle !== null && secret !== null
-      ? `${serverUrl} ${handle} ${secret} ${nonce}`
-      : null;
+  const query = useQuery({
+    queryKey: ["connect", "account-servers", serverUrl, handle, secret],
+    enabled,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      if (serverUrl === null || handle === null || secret === null) {
+        throw new Error("Missing connect credential");
+      }
 
-  const [settled, setSettled] = useState<{
-    key: string;
-    state: AccountServersState;
-  } | null>(null);
-
-  useEffect(() => {
-    if (serverUrl === null || handle === null || secret === null) return;
-    const requestKey = `${serverUrl} ${handle} ${secret} ${nonce}`;
-    let cancelled = false;
-    listAccountServers({ serverUrl, handle, credential: secret })
-      .then((result) => {
-        if (cancelled) return;
-        setSettled({
-          key: requestKey,
-          state: {
-            status: "ready",
-            servers: result.servers,
-            selfHandle: result.selfHandle,
-          },
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setSettled({
-          key: requestKey,
-          state: { status: "error", failure: describeEnrollmentError(error) },
-        });
+      const result = await listAccountServers({
+        serverUrl,
+        handle,
+        credential: secret,
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [serverUrl, handle, secret, nonce]);
+      return {
+        servers: result.servers,
+        selfHandle: result.selfHandle,
+      };
+    },
+  });
 
-  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const reload = useCallback(() => {
+    void query.refetch();
+  }, [query]);
 
-  const state: AccountServersState =
-    key === null
-      ? { status: "idle" }
-      : settled !== null && settled.key === key
-        ? settled.state
+  const state: AccountServersState = !enabled
+    ? { status: "idle" }
+    : query.data !== undefined
+      ? {
+          status: "ready",
+          servers: query.data.servers,
+          selfHandle: query.data.selfHandle,
+        }
+      : query.isError
+        ? { status: "error", failure: describeEnrollmentError(query.error) }
         : { status: "loading" };
 
   return { state, reload };

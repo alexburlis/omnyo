@@ -245,6 +245,31 @@ export function subscribeInboxSnapshot(
   };
 }
 
+export function inboxThreadWaitVersion(
+  snapshot: InboxSnapshot | null,
+  threadId: string,
+): string | null {
+  if (snapshot === null) return null;
+
+  for (const entry of [
+    ...snapshot.inbox,
+    ...snapshot.running,
+    ...snapshot.waiting,
+    ...snapshot.shelf,
+  ]) {
+    if (
+      entry.threadId === threadId ||
+      entry.waiting?.waitThreadId === threadId ||
+      entry.runs?.some((member) => member.threadId === threadId) ||
+      entry.incident?.members.some((member) => member.threadId === threadId)
+    ) {
+      return `${entry.sortAt}:${entry.state}:${entry.latch ?? ""}:${entry.waiting?.waitThreadId ?? ""}:${entry.pendingResults}`;
+    }
+  }
+
+  return "absent";
+}
+
 export function invalidateInboxChatWaits(
   queryClient: QueryClient,
   threadIds: readonly string[],

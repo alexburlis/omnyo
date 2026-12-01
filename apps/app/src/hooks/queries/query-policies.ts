@@ -34,12 +34,16 @@ export const TYPEAHEAD_QUERY_POLICY = {
   staleTime: TYPEAHEAD_STALE_TIME_MS,
 } as const;
 
+const REALTIME_OWNED_STALE_TIME_MS = 60_000;
+
 export const EXPENSIVE_MANUAL_QUERY_POLICY = {
   refetchOnWindowFocus: false,
+  staleTime: REALTIME_OWNED_STALE_TIME_MS,
 } as const;
 
 export const REALTIME_OWNED_NO_FOCUS_QUERY_POLICY = {
   refetchOnWindowFocus: false,
+  staleTime: REALTIME_OWNED_STALE_TIME_MS,
 } as const;
 
 export const REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY = {
@@ -51,7 +55,7 @@ export const REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY = {
   refetchOnWindowFocus: false,
 } as const;
 
-export const HEAVY_PAYLOAD_GC_TIME_MS = 60_000;
+export const HEAVY_PAYLOAD_GC_TIME_MS = 5 * 60_000;
 
 export const HEAVY_PAYLOAD_QUERY_POLICY = {
   gcTime: HEAVY_PAYLOAD_GC_TIME_MS,

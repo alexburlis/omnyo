@@ -160,7 +160,7 @@ export function useTeamMe(options?: { enabled?: boolean }) {
       queryKey: teamMeQueryKey(),
       queryFn: fetchTeamMe,
       enabled,
-      staleTime: 30_000,
+      staleTime: 5 * 60_000,
     },
     client,
   );
@@ -187,7 +187,7 @@ export function useTeamMembers(options?: { enabled?: boolean }) {
           "Failed to load team members",
         ),
       enabled,
-      staleTime: 15_000,
+      staleTime: 60_000,
     },
     client,
   );

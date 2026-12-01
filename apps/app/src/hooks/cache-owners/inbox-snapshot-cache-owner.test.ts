@@ -29,9 +29,13 @@ describe("shared Inbox snapshot", () => {
         ),
         kind,
       ).toBe(
-        !["execution-changed", "events-appended", "history-compacted"].includes(
-          kind,
-        ),
+        ![
+          "execution-changed",
+          "events-appended",
+          "history-compacted",
+          "tabs-changed",
+          "terminals-changed",
+        ].includes(kind),
       );
     }
   });

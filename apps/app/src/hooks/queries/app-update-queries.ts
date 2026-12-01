@@ -4,7 +4,6 @@ import { sdk } from "@/lib/sdk";
 import { useSystemRealtimeSubscription } from "@/hooks/useRealtimeSubscription";
 import { systemAppUpdateQueryKey } from "./query-keys";
 import type { QueryOptions } from "./query-helpers";
-import { FOCUS_OWNED_LIVE_QUERY_POLICY } from "./query-policies";
 
 const ACTIVE_UPDATE_POLL_INTERVAL_MS = 1_000;
 
@@ -23,6 +22,6 @@ export function useAppUpdateStatus(options?: QueryOptions) {
         query.state.data.newTurnsPausedForUpdate)
         ? ACTIVE_UPDATE_POLL_INTERVAL_MS
         : false,
-    ...FOCUS_OWNED_LIVE_QUERY_POLICY,
+    staleTime: 60_000,
   });
 }

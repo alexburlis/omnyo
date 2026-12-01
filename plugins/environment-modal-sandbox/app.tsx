@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   definePluginApp,
+  usePluginResource,
   useRpc,
   type JsonValue,
   type PluginMachineProviderInputsProps,
@@ -88,6 +89,8 @@ function ModalOptionItem({
   );
 }
 
+const LAUNCH_OPTIONS_STALE_MS = 5 * 60_000;
+
 function ModalMachineInputsControl({
   value,
   onChange,
@@ -95,28 +98,20 @@ function ModalMachineInputsControl({
   const rpc = useRpc<typeof modalRpcContract>();
   const selectedPresetName = selectedName(value, "preset");
   const selectedImageName = selectedName(value, "image");
-  const [options, setOptions] = useState<ModalLaunchOptions | null>(null);
   useEffect(() => {
     onChange({
       status: "ready",
       value: machineInputs(selectedPresetName, selectedImageName),
     });
   }, [onChange, selectedImageName, selectedPresetName]);
-  useEffect(() => {
-    let active = true;
-    void rpc.call("launch.options", {}).then(
-      (result) => {
-        if (active) setOptions(result);
-      },
-      () => {
-        if (active) setOptions(null);
-      },
-    );
 
-    return () => {
-      active = false;
-    };
-  }, [rpc]);
+  const launchOptions = usePluginResource({
+    key: ["launch-options"],
+    staleTime: LAUNCH_OPTIONS_STALE_MS,
+    load: () => rpc.call("launch.options", {}),
+  });
+
+  const options = launchOptions.data ?? null;
 
   if (
     options === null ||
@@ -232,40 +227,38 @@ function LaunchOptionsSettings() {
   const rpc = useRpc<typeof modalRpcContract>();
   const [saved, setSaved] = useState<ModalLaunchOptions | null>(null);
   const [draft, setDraft] = useState<ModalLaunchOptions | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectedImage, setSelectedImage] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void rpc.call("launch.options", {}).then(
-      (result) => {
-        if (!active) return;
-        setSaved(result);
-        setDraft(result);
-      },
-      (failure) => {
-        if (active) {
-          setError(errorMessage(failure));
-        }
-      },
-    );
 
-    return () => {
-      active = false;
-    };
-  }, [rpc]);
+  const launchOptions = usePluginResource({
+    key: ["launch-options"],
+    staleTime: LAUNCH_OPTIONS_STALE_MS,
+    load: () => rpc.call("launch.options", {}),
+  });
+
+  useEffect(() => {
+    if (launchOptions.data === undefined) return;
+    setSaved(launchOptions.data);
+    setDraft((current) => current ?? launchOptions.data ?? null);
+  }, [launchOptions.data]);
+
+  const error =
+    saveError ??
+    (launchOptions.error ? errorMessage(launchOptions.error) : null);
 
   const save = async () => {
     if (draft === null) return;
     setSaving(true);
-    setError(null);
+    setSaveError(null);
 
     try {
       const result = await rpc.call("launch.options.set", draft);
       setSaved(result);
       setDraft(result);
+      launchOptions.invalidate();
     } catch (failure) {
-      setError(errorMessage(failure));
+      setSaveError(errorMessage(failure));
     } finally {
       setSaving(false);
     }

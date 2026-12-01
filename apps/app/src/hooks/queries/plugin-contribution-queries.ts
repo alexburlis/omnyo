@@ -73,7 +73,7 @@ export function usePluginContributions(options?: { enabled?: boolean }) {
     queryKey: pluginContributionsQueryKey(),
     queryFn: ({ signal }) => fetchPluginContributions(signal),
     enabled: options?.enabled ?? true,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }
 

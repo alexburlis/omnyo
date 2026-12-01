@@ -1,7 +1,7 @@
 import { toRecord } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@/lib/sdk";
 
-export const PROMPT_HISTORY_STALE_TIME_MS = 10_000;
+export const PROMPT_HISTORY_STALE_TIME_MS = 60_000;
 
 const TRANSIENT_READ_RETRY_COUNT = 2;
 

@@ -32,6 +32,7 @@ export function isActivePluginInstallJob(
 const pluginInstallJobsQueryOptions = queryOptions({
   queryKey: pluginInstallJobsQueryKey(),
   queryFn: () => createPluginsClient(fetch).installJobs.list(),
+  staleTime: 5 * 60_000,
 });
 
 export function usePluginInstallJobs() {

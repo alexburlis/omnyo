@@ -97,7 +97,7 @@ describe("useProjectSourceBranches", () => {
     expect(query?.options).toEqual(
       expect.objectContaining({
         refetchOnWindowFocus: false,
-        staleTime: 30_000,
+        staleTime: 120_000,
       }),
     );
   });

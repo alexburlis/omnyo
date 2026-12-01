@@ -75,7 +75,7 @@ export function usePluginSource(
     queryKey: pluginSourceQueryKey(pluginId),
     queryFn: () => fetchPluginSource(fetch, pluginId),
     enabled: options.enabled,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -131,7 +131,7 @@ export function usePluginMarketplaces(options: { enabled: boolean }) {
     queryKey: pluginMarketplacesQueryKey(),
     queryFn: () => listPluginMarketplaces(fetch),
     enabled: options.enabled,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -189,13 +189,15 @@ export function usePluginUpdateCheck(
         pluginId === null ? {} : { id: pluginId },
       );
 
-      await invalidatePluginList({ queryClient });
+      if (results.some((entry) => entry.outcome !== "current")) {
+        await invalidatePluginList({ queryClient });
+      }
 
       return results;
     },
     enabled: options.enabled,
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 5 * 60_000,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
@@ -324,5 +326,6 @@ export function usePluginCatalogSearch(
     enabled: options.enabled,
     refetchOnWindowFocus: false,
     staleTime: PLUGIN_CATALOG_STALE_TIME_MS,
+    placeholderData: (previousData) => previousData,
   });
 }

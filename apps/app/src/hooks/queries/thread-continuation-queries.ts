@@ -17,7 +17,8 @@ export function useThreadContinuation(threadId: string, enabled: boolean) {
     queryFn: ({ signal }) =>
       sdk.threads.experimental_continuationState({ threadId, signal }),
     enabled,
-    staleTime: 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   });
 }
 

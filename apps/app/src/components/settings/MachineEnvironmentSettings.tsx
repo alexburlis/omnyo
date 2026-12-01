@@ -91,6 +91,7 @@ export function ScopedMachineEnvironmentSettings({
       projectId === null
         ? { ...(await sdk.system.machineEnvironment()), inheritedVariables: [] }
         : sdk.projects.machineEnvironment({ projectId }),
+    staleTime: 60_000,
   });
 
   const save = async (rows: readonly DraftRow[]) => {

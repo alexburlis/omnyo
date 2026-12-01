@@ -36,7 +36,9 @@ export async function invalidateThreadContinuation(
   threadId: string,
 ): Promise<void> {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: threadContinuationsQueryKey() }),
+    queryClient.invalidateQueries({
+      queryKey: threadContinuationQueryKey(threadId),
+    }),
     queryClient.invalidateQueries({ queryKey: threadQueryKey(threadId) }),
   ]);
 }

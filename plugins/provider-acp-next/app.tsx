@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   definePluginApp,
   experimental_Icon as Icon,
+  usePluginResource,
   useRpc,
   type StandardSchemaV1InferOutput,
 } from "@omnyo/plugin-sdk/app";
@@ -157,42 +158,67 @@ function RegistrySkeleton() {
 
 function AcpRegistrySettings() {
   const rpc = useRpc<typeof acpRegistryRpcContract>();
-  const [view, setView] = useState<RegistryView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>("load");
+
+  const resource = usePluginResource<RegistryView>({
+    key: ["acp-registry"],
+    staleTime: 60_000,
+    load: () => rpc.call("listRegistry", { refresh: false }),
+  });
+
+  const [manualView, setManualView] = useState<RegistryView | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [manualBusy, setManualBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const activeRef = useRef(true);
 
-  const settle = useCallback((request: Promise<RegistryView>): void => {
-    void request
-      .then((next) => {
-        if (activeRef.current) setView(next);
-      })
-      .catch((requestError: unknown) => {
-        if (activeRef.current) setError(errorMessage(requestError));
-      })
-      .finally(() => {
-        if (activeRef.current) setBusy(null);
-      });
+  useEffect(() => {
+    activeRef.current = true;
+
+    return () => {
+      activeRef.current = false;
+    };
   }, []);
+
+  const settle = useCallback(
+    (request: Promise<RegistryView>): void => {
+      void request
+        .then((next) => {
+          resource.invalidate();
+
+          if (activeRef.current) setManualView(next);
+        })
+        .catch((requestError: unknown) => {
+          if (activeRef.current) setManualError(errorMessage(requestError));
+        })
+        .finally(() => {
+          if (activeRef.current) setManualBusy(null);
+        });
+    },
+    [resource],
+  );
 
   const run = useCallback(
     (key: string, request: () => Promise<RegistryView>): void => {
-      setBusy(key);
-      setError(null);
+      setManualBusy(key);
+      setManualError(null);
       settle(request());
     },
     [settle],
   );
 
-  useEffect(() => {
-    activeRef.current = true;
-    settle(rpc.call("listRegistry", { refresh: false }));
+  const view = manualView ?? resource.data ?? null;
 
-    return () => {
-      activeRef.current = false;
-    };
-  }, [rpc, settle]);
+  const error =
+    manualError ??
+    (manualView === null && resource.status === "error"
+      ? errorMessage(resource.error)
+      : null);
+
+  const busy =
+    manualBusy ??
+    (view === null && error === null && resource.status === "loading"
+      ? "load"
+      : null);
 
   const agents = useMemo(
     () => (view?.agents ?? []).filter((agent) => matchesQuery(agent, query)),

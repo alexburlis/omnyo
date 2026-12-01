@@ -7,7 +7,9 @@ type CallbackSnapshot = {
   status: "loading" | "ready" | "error";
 };
 
-export function useCallbackWaits(): CallbackSnapshot {
+const CALLBACK_CHANGE_DEBOUNCE_MS = 500;
+
+export function useCallbackWaits(enabled = true): CallbackSnapshot {
   const [snapshot, setSnapshot] = useState<CallbackSnapshot>({
     waits: [],
     status: "loading",
@@ -17,8 +19,11 @@ export function useCallbackWaits(): CallbackSnapshot {
   const connection = useRealtimeConnectionState();
 
   useEffect(() => {
+    if (!enabled || connection !== "connected") return;
+
     let alive = true;
     let generation = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const refresh = async () => {
       const current = ++generation;
@@ -30,22 +35,36 @@ export function useCallbackWaits(): CallbackSnapshot {
           setSnapshot({ waits: result.callbacks, status: "ready" });
       } catch {
         if (alive && current === generation)
-          setSnapshot({ waits: [], status: "error" });
+          setSnapshot((previous) => ({
+            waits: previous.waits,
+            status: "error",
+          }));
       }
     };
 
-    const request = () => {
-      if (alive) void refresh();
+    const scheduleRefresh = () => {
+      if (!alive || debounceTimer !== null) return;
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+
+        if (alive) void refresh();
+      }, CALLBACK_CHANGE_DEBOUNCE_MS);
     };
 
-    request();
-    const stop = sdk.subscribe({ event: "thread:changed", callback: request });
+    void refresh();
+
+    const stop = sdk.subscribe({
+      event: "thread:changed",
+      callback: scheduleRefresh,
+    });
 
     return () => {
       alive = false;
+
+      if (debounceTimer !== null) clearTimeout(debounceTimer);
       stop();
     };
-  }, [sdk, connection]);
+  }, [sdk, connection, enabled]);
 
   return snapshot;
 }

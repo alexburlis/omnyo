@@ -44,7 +44,8 @@ export function RecommendedSkillsStep({
           skillName === "poteto-mode" || skillName === "pstack:poteto-mode"
         );
       }),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
     retry: false,
   });
 
@@ -54,7 +55,8 @@ export function RecommendedSkillsStep({
       hostId === null
         ? skipToken
         : ({ signal }) => sdk.hosts.rtkStatus({ hostId, signal }),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
     retry: false,
   });
 

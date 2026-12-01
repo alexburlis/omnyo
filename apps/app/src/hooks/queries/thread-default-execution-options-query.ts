@@ -52,7 +52,7 @@ export function prefetchThreadDefaultExecutionOptions(
     queryKey: threadDefaultExecutionOptionsQueryKey(threadId),
     queryFn: ({ signal }) =>
       fetchThreadDefaultExecutionOptions(threadId, signal),
-    staleTime: 30_000,
+    staleTime: 60_000,
     gcTime: 60 * 60_000,
   });
 }
@@ -76,7 +76,7 @@ export function useThreadDefaultExecutionOptions(
     enabled,
     refetchOnMount: options?.refetchOnMount ?? true,
     ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
-    staleTime: options?.staleTime ?? 30_000,
+    staleTime: options?.staleTime ?? 60_000,
     gcTime: 60 * 60_000,
     placeholderData: () =>
       id

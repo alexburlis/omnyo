@@ -464,7 +464,7 @@ function CheckoutInputsControl({
     if (!nextOpen) {
       blurActiveKeyboardInputWithin(inputRef.current);
       setQuery("");
-    } else {
+    } else if (canRefreshCheckoutBranches(projectId, hostId)) {
       void branchState.refresh().catch(() => undefined);
     }
 
@@ -666,6 +666,32 @@ function CheckoutInputsControl({
       </PopoverContent>
     </Popover>
   );
+}
+
+const CHECKOUT_BRANCH_REFRESH_COOLDOWN_MS = 60_000;
+
+const checkoutBranchRefreshAtByKey = new Map<string, number>();
+
+export function resetCheckoutBranchRefreshCooldownForTests(): void {
+  checkoutBranchRefreshAtByKey.clear();
+}
+
+function canRefreshCheckoutBranches(
+  projectId: string | null,
+  hostId: string | null,
+): boolean {
+  if (projectId === null) return false;
+  const key = `${projectId}\0${hostId ?? ""}`;
+  const now = Date.now();
+  const last = checkoutBranchRefreshAtByKey.get(key);
+
+  if (last !== undefined && now - last < CHECKOUT_BRANCH_REFRESH_COOLDOWN_MS) {
+    return false;
+  }
+
+  checkoutBranchRefreshAtByKey.set(key, now);
+
+  return true;
 }
 
 export default definePluginApp((app) => {

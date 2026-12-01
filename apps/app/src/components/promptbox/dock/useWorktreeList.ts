@@ -7,7 +7,7 @@ const WORKTREE_PLUGIN_ID = "environment-git-worktree";
 
 const LIST_WORKTREES_METHOD = "listExistingWorktrees";
 
-const WORKTREE_LIST_STALE_MS = 30_000;
+const WORKTREE_LIST_STALE_MS = 60_000;
 
 const localWorktreesSchema = z.object({
   worktrees: z.array(
@@ -110,7 +110,13 @@ export function useWorktreeList({
       }),
     enabled,
     staleTime: WORKTREE_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
     retry: false,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[3] === projectId &&
+      previousQuery?.queryKey[4] === hostId
+        ? previousData
+        : undefined,
   });
 
   const rows = mergeWorktreeRows(

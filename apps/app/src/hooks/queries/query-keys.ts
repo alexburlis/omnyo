@@ -32,6 +32,8 @@ export const THREAD_TIMELINE_QUERY_KEY = "threadTimeline";
 
 export const SYSTEM_EXECUTION_OPTIONS_QUERY_KEY = "systemExecutionOptions";
 
+export const CLAUDE_PROFILES_QUERY_KEY = "claudeProfiles";
+
 export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
 
 export const SHELVED_THREADS_LIST_KIND = "shelvedList";
@@ -871,4 +873,27 @@ export function systemProviderCatalogQueryKey() {
 
 export function pluginUpdateJobsQueryKey() {
   return ["plugin-update-jobs"] as const;
+}
+
+export function claudeProfilesQueryKey(
+  hostId: string | null,
+  projectId: string,
+) {
+  return [CLAUDE_PROFILES_QUERY_KEY, hostId, projectId] as const;
+}
+
+export function claudeProfilesHostQueryKeyPrefix(hostId: string) {
+  return [CLAUDE_PROFILES_QUERY_KEY, hostId] as const;
+}
+
+export function allClaudeProfilesQueryKeyPrefix() {
+  return [CLAUDE_PROFILES_QUERY_KEY] as const;
+}
+
+export function allThreadTabsQueryKeyPrefix() {
+  return ["threadTabs"] as const;
+}
+
+export function threadContinuationQueryKey(threadId: string) {
+  return ["threadContinuations", threadId] as const;
 }

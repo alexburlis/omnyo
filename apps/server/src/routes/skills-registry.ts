@@ -27,6 +27,7 @@ import {
   resolveRegistrySkillById,
 } from "../services/skills/registry-proxy.js";
 import { createRegistrySkillInstaller } from "../services/skills/registry-skill-install.js";
+import { invalidateProjectSkillsCache } from "../services/skills/skill-listing.js";
 import type { AppDeps } from "../types.js";
 
 export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
@@ -271,6 +272,8 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
       data.treeDigest,
     );
 
+    invalidateProjectSkillsCache(deps);
+
     return context.json({ ok: true, ...result });
   });
 
@@ -284,6 +287,8 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
     const result = await installer.install(
       await installSource(data.registrySkillId),
     );
+
+    invalidateProjectSkillsCache(deps);
 
     return context.json({ ok: true, ...result });
   });

@@ -576,9 +576,28 @@ function InlineVisDirective({
       return;
     }
 
+    const INLINE_VIS_REVALIDATE_MS = 5 * 60_000;
+
+    const previewFetchedAt = new WeakMap<object, number>();
+
     let cancelled = false;
     const cachedPreview = previewCache.get(cacheKey);
     setState(cachedPreview ?? { status: "loading", file: fileAttr });
+
+    const cachedAt =
+      cachedPreview !== undefined
+        ? previewFetchedAt.get(cachedPreview)
+        : undefined;
+
+    if (
+      cachedPreview !== undefined &&
+      cachedAt !== undefined &&
+      Date.now() - cachedAt < INLINE_VIS_REVALIDATE_MS
+    ) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     void (async () => {
       try {
@@ -602,6 +621,7 @@ function InlineVisDirective({
         }
 
         const preview: ReadyPreview = { status: "ready", ...result };
+        previewFetchedAt.set(preview, Date.now());
         rememberBounded(previewCache, cacheKey, preview, MAX_CACHED_PREVIEWS);
         setState(preview);
       } catch (error) {

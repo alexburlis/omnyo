@@ -24,6 +24,7 @@ import type {
   ThreadArg,
 } from "../cache-effect-types";
 import { invalidateQueryKeys } from "./cache-effect-utils";
+import { isPagedThreadListQueryKey } from "./query-cache";
 import {
   getProjectListInvalidationQueryKeys,
   getProjectPromptHistoryInvalidationQueryKeys,
@@ -57,6 +58,17 @@ export function invalidateProjectListQueries({
   });
 }
 
+function invalidateNonPagedThreadListQueries(
+  queryClient: QueryClientArg["queryClient"],
+): void {
+  queryClient.invalidateQueries({
+    queryKey: threadsQueryKey(),
+    predicate: (query) => !isPagedThreadListQueryKey(query.queryKey),
+  });
+  queryClient.invalidateQueries({ queryKey: sidebarNavigationQueryKey() });
+  queryClient.invalidateQueries({ queryKey: threadSearchQueryKeyPrefix() });
+}
+
 export function invalidateProjectUpdateQueries({
   projectId,
   queryClient,
@@ -65,7 +77,10 @@ export function invalidateProjectUpdateQueries({
   queryClient.invalidateQueries({
     queryKey: projectPathsQueryKeyPrefix(projectId),
   });
-  queryClient.invalidateQueries({ queryKey: threadsQueryKey() });
+  queryClient.invalidateQueries({
+    queryKey: threadsQueryKey(),
+    predicate: (query) => !isPagedThreadListQueryKey(query.queryKey),
+  });
 }
 
 export function invalidateProjectDeleteQueries({
@@ -91,6 +106,7 @@ export function refetchThreadListsAfterComposerThreadCreate({
 }: QueryClientArg): void {
   void queryClient.refetchQueries({
     queryKey: threadsQueryKey(),
+    predicate: (query) => !isPagedThreadListQueryKey(query.queryKey),
     type: "active",
   });
   void queryClient.refetchQueries({
@@ -176,14 +192,9 @@ export function invalidateThreadQueuedMessageSendQueries({
   invalidateThreadQueueQueries({ queryClient, threadId });
   invalidateQueryKeys({
     queryClient,
-    queryKeys: [
-      ...getThreadTimelineInvalidationQueryKeys({ threadId }),
-      ...getThreadListInvalidationQueryKeys({
-        projectId: undefined,
-        queryClient,
-      }),
-    ],
+    queryKeys: [...getThreadTimelineInvalidationQueryKeys({ threadId })],
   });
+  invalidateNonPagedThreadListQueries(queryClient);
 }
 
 export function markThreadAcceptedMessageQueriesStale({
@@ -206,12 +217,9 @@ export function invalidateThreadAcceptedMessageQueriesWithoutRealtime({
     queryKeys: [
       ...getThreadDetailInvalidationQueryKeys({ threadId }),
       ...getThreadTimelineInvalidationQueryKeys({ threadId }),
-      ...getThreadListInvalidationQueryKeys({
-        projectId: undefined,
-        queryClient,
-      }),
     ],
   });
+  invalidateNonPagedThreadListQueries(queryClient);
 }
 
 export function invalidateThreadQueuedMessageListQuery({
@@ -252,12 +260,9 @@ export function invalidateThreadBannerQueries({
     queryKeys: [
       ...getThreadDetailInvalidationQueryKeys({ threadId }),
       ...getThreadTimelineInvalidationQueryKeys({ threadId }),
-      ...getThreadListInvalidationQueryKeys({
-        projectId: undefined,
-        queryClient,
-      }),
     ],
   });
+  invalidateNonPagedThreadListQueries(queryClient);
 }
 
 export function applyResolvedThreadPendingInteraction({
@@ -288,12 +293,9 @@ export function invalidateThreadPendingInteractionResolutionQueries({
       ...getThreadPendingInteractionInvalidationQueryKeys({ threadId }),
       ...getThreadTimelineInvalidationQueryKeys({ threadId }),
       ...getThreadDetailInvalidationQueryKeys({ threadId }),
-      ...getThreadListInvalidationQueryKeys({
-        projectId: undefined,
-        queryClient,
-      }),
     ],
   });
+  invalidateNonPagedThreadListQueries(queryClient);
 }
 
 export function removeThreadScopedQueries({

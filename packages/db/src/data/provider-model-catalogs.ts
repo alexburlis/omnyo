@@ -1,4 +1,4 @@
-import { and, eq, lt, ne } from "drizzle-orm";
+import { and, eq, like, lt, ne, or } from "drizzle-orm";
 import type { DbConnection } from "../connection.js";
 import { providerModelCatalogs } from "../schema.js";
 
@@ -79,5 +79,22 @@ export function deleteStoredProviderModelCatalogsForHost(
 ): void {
   db.delete(providerModelCatalogs)
     .where(eq(providerModelCatalogs.hostId, hostId))
+    .run();
+}
+
+export function deleteStoredProviderModelCatalogsByScopePrefix(
+  db: DbConnection,
+  args: { hostId: string; scopePrefix: string },
+): void {
+  db.delete(providerModelCatalogs)
+    .where(
+      and(
+        eq(providerModelCatalogs.hostId, args.hostId),
+        or(
+          eq(providerModelCatalogs.scopeKey, args.scopePrefix),
+          like(providerModelCatalogs.scopeKey, `${args.scopePrefix}\0%`),
+        ),
+      ),
+    )
     .run();
 }

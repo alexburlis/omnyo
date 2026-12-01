@@ -15,11 +15,75 @@ import {
   callHostOnlineRpc,
   callHostOnlineRpcForWork,
 } from "../hosts/online-rpc.js";
+import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../lib/async-ttl-memo.js";
 import { resolveServerOwnedSkillCatalogEntries } from "./injected-skills.js";
 
 const GLOBAL_CLI_SKILL_NAMES: readonly string[] = ["omnyo-cli"];
 
 const STATUS_TIMEOUT_MS = 5_000;
+
+const GLOBAL_CLI_SKILL_STATUS_TTL_MS = 30_000;
+
+const globalSkillStatusCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, CliSkillMachineStatus>
+>();
+
+const subscribedGlobalSkillStatusDbs = new WeakSet<object>();
+
+function getGlobalSkillStatusCache(
+  deps: GlobalSkillInstallDeps,
+): AsyncTtlMemo<string, CliSkillMachineStatus> {
+  if (!subscribedGlobalSkillStatusDbs.has(deps.db)) {
+    subscribedGlobalSkillStatusDbs.add(deps.db);
+
+    if (typeof deps.hub.onChangedMessage === "function") {
+      deps.hub.onChangedMessage((message) => {
+        const cache = globalSkillStatusCaches.get(deps.db);
+
+        if (cache === undefined) return;
+
+        if (
+          message.entity === "host" &&
+          message.changes.some(
+            (change) =>
+              change === "host-connected" || change === "host-disconnected",
+          )
+        ) {
+          cache.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
+
+          return;
+        }
+
+        if (
+          message.entity === "system" &&
+          message.changes.some(
+            (change) =>
+              change === "config-changed" || change === "plugins-changed",
+          )
+        ) {
+          cache.clear();
+        }
+      });
+    }
+  }
+
+  let cache = globalSkillStatusCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<string, CliSkillMachineStatus>({
+      ttlMs: (status) =>
+        status === "unknown" ? 0 : GLOBAL_CLI_SKILL_STATUS_TTL_MS,
+      maxEntries: 128,
+    });
+    globalSkillStatusCaches.set(deps.db, cache);
+  }
+
+  return cache;
+}
 
 export function listInstallableMachineIds(
   deps: GlobalSkillInstallDeps,
@@ -104,6 +168,12 @@ export async function readGlobalCliSkillStatus(
   const hosts = listNonDestroyedHostsByIds(deps.db, args.hostIds);
   const skills = resolveGlobalCliSkills(deps);
 
+  const skillsKey = skills
+    .map((skill) => `${skill.name}:${skill.treeHash}`)
+    .join(",");
+
+  const cache = getGlobalSkillStatusCache(deps);
+
   const machines = await Promise.all(
     hosts.map(async (host) => {
       const base = { hostId: host.id, hostName: host.name };
@@ -112,31 +182,32 @@ export async function readGlobalCliSkillStatus(
         return { ...base, status: "unknown" as const };
       }
 
-      try {
-        const result = await callHostOnlineRpc(deps, {
-          hostId: host.id,
-          timeoutMs: STATUS_TIMEOUT_MS,
-          command: {
-            type: "host.global_skills_status",
-            names: skills.map((skill) => skill.name),
-          },
-        });
+      const status = await cache.run(`${host.id}\0${skillsKey}`, async () => {
+        try {
+          const result = await callHostOnlineRpc(deps, {
+            hostId: host.id,
+            timeoutMs: STATUS_TIMEOUT_MS,
+            command: {
+              type: "host.global_skills_status",
+              names: skills.map((skill) => skill.name),
+            },
+          });
 
-        return {
-          ...base,
-          status: resolveMachineSkillStatus({
+          return resolveMachineSkillStatus({
             entries: result.entries,
             skills,
-          }),
-        };
-      } catch (error) {
-        deps.logger.debug(
-          { hostId: host.id, err: error },
-          "Could not read the Omnyo CLI skill status from a machine",
-        );
+          });
+        } catch (error) {
+          deps.logger.debug(
+            { hostId: host.id, err: error },
+            "Could not read the Omnyo CLI skill status from a machine",
+          );
 
-        return { ...base, status: "unknown" as const };
-      }
+          return "unknown" as const;
+        }
+      });
+
+      return { ...base, status };
     }),
   );
 
@@ -208,6 +279,14 @@ export async function installGlobalCliSkills(
       }
     }),
   );
+
+  const statusCache = globalSkillStatusCaches.get(deps.db);
+
+  if (statusCache !== undefined) {
+    for (const host of hosts) {
+      statusCache.invalidateWhere((key) => key.startsWith(`${host.id}\0`));
+    }
+  }
 
   return { results };
 }

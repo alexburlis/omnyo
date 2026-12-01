@@ -48,7 +48,10 @@ export function useThreadAttentionCache() {
       }
     });
 
-    const connected = wsManager.onConnected(refresh);
+    const connected = wsManager.onConnected((event) => {
+      if (event.reconnected) refresh();
+    });
+
     const resumed = wsManager.onResumed(refresh);
 
     return () => {

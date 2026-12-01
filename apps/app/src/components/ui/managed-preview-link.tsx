@@ -8,7 +8,12 @@ import {
   type ComponentPropsWithoutRef,
   type MouseEvent,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { nanoid } from "nanoid";
 import {
   parseLoopbackPreviewUrl,
@@ -69,9 +74,14 @@ async function requireOk(response: Response): Promise<unknown> {
   return response.json();
 }
 
-export function useManagedPreviewList(threadId: string, visible: boolean) {
+export function useManagedPreviewList(
+  threadId: string,
+  visible: boolean,
+  enabled = true,
+) {
   return useQuery({
     queryKey: managedPreviewsQueryKey(threadId),
+    enabled,
     queryFn: async ({ signal }) =>
       previewListResponseSchema.parse(
         await requireOk(
@@ -81,9 +91,9 @@ export function useManagedPreviewList(threadId: string, visible: boolean) {
           ),
         ),
       ),
-    staleTime: 10000,
-    refetchInterval: visible ? 30000 : false,
-    refetchOnWindowFocus: "always",
+    staleTime: 30_000,
+    refetchInterval: enabled && visible ? 30_000 : false,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -106,10 +116,10 @@ export function useManagedPreviewStatus(
         ),
       );
     },
-    staleTime: 2000,
+    staleTime: 30_000,
     refetchInterval: (query) =>
       visible ? (query.state.data?.state === "starting" ? 1000 : 5000) : false,
-    refetchOnWindowFocus: "always",
+    refetchOnWindowFocus: false,
     retry: false,
   });
 }
@@ -146,27 +156,95 @@ export function useManagedPreviewVisibility<TElement extends Element>() {
   return { ref, visible };
 }
 
+interface ManagedPreviewRefreshHub {
+  targets: Map<
+    string,
+    { threadId: string; previewId: string | undefined; count: number }
+  >;
+  dispose: () => void;
+}
+
+const managedPreviewRefreshHubs = new WeakMap<
+  QueryClient,
+  ManagedPreviewRefreshHub
+>();
+
+function subscribeManagedPreviewRefresh(
+  queryClient: QueryClient,
+  threadId: string,
+  previewId: string | undefined,
+): () => void {
+  let hub = managedPreviewRefreshHubs.get(queryClient);
+
+  if (hub === undefined) {
+    const targets = new Map<
+      string,
+      { threadId: string; previewId: string | undefined; count: number }
+    >();
+
+    const refreshAll = () => {
+      for (const target of targets.values()) {
+        invalidateManagedPreviews({
+          queryClient,
+          threadId: target.threadId,
+          previewId: target.previewId,
+        });
+      }
+    };
+
+    const offConnected = wsManager.onConnected(refreshAll);
+
+    const offChanged = wsManager.onChanged((message) => {
+      if (message.entity === "host") refreshAll();
+    });
+
+    hub = {
+      targets,
+      dispose: () => {
+        offConnected();
+        offChanged();
+        managedPreviewRefreshHubs.delete(queryClient);
+      },
+    };
+    managedPreviewRefreshHubs.set(queryClient, hub);
+  }
+
+  const key = `${threadId}\0${previewId ?? ""}`;
+  const current = hub.targets.get(key);
+
+  hub.targets.set(key, {
+    threadId,
+    previewId,
+    count: (current?.count ?? 0) + 1,
+  });
+
+  return () => {
+    const active = hub.targets.get(key);
+
+    if (active === undefined) return;
+
+    if (active.count <= 1) {
+      hub.targets.delete(key);
+    } else {
+      active.count -= 1;
+    }
+
+    if (hub.targets.size === 0) {
+      hub.dispose();
+    }
+  };
+}
+
 export function useManagedPreviewRefresh(
   threadId: string,
   previewId: string | undefined,
 ): void {
   const queryClient = useQueryClient();
 
-  useEffect(() => {
-    const refresh = () =>
-      invalidateManagedPreviews({ queryClient, threadId, previewId });
-
-    const offConnected = wsManager.onConnected(refresh);
-
-    const offChanged = wsManager.onChanged((message) => {
-      if (message.entity === "host") refresh();
-    });
-
-    return () => {
-      offConnected();
-      offChanged();
-    };
-  }, [queryClient, threadId, previewId]);
+  useEffect(
+    () => subscribeManagedPreviewRefresh(queryClient, threadId, previewId),
+    [queryClient, threadId, previewId],
+  );
 }
 
 export function routeManagedPreviewHref(args: {
@@ -227,7 +305,7 @@ export function ManagedPreviewLink({
     buttonRef.current = node;
   }, []);
 
-  const previews = useManagedPreviewList(threadId, visible);
+  const previews = useManagedPreviewList(threadId, visible, enabled);
 
   const binding = previews.data?.previews.find((preview) =>
     sameEndpoint(preview.url, href),

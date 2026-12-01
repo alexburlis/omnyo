@@ -21,7 +21,7 @@ export function useUsagePrivacy() {
   const query = useQuery({
     queryKey: USAGE_PRIVACY_QUERY_KEY,
     queryFn: () => sdk.system.experimental_usageStatus(),
-    staleTime: 0,
+    staleTime: 5 * 60_000,
   });
 
   const [busy, setBusy] = useState(false);

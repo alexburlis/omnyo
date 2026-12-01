@@ -199,10 +199,28 @@ export function SidebarStatus() {
     .sort()
     .join("\0");
 
+  const fetchedAtByProjectRef = useRef<Map<string, number>>(new Map());
+  const lastRefreshRef = useRef(refresh);
+
   useEffect(() => {
-    if (!projectKey) return;
+    if (!projectKey || connection !== "connected") return;
     let alive = true;
     let reading = false;
+    const isScanRefresh = lastRefreshRef.current !== refresh;
+    lastRefreshRef.current = refresh;
+
+    const projectIds = projectKey.split("\0");
+    const now = Date.now();
+
+    const targetIds = isScanRefresh
+      ? projectIds
+      : projectIds.filter((id) => {
+          const fetchedAt = fetchedAtByProjectRef.current.get(id);
+
+          return fetchedAt === undefined || now - fetchedAt >= 60_000;
+        });
+
+    if (targetIds.length === 0) return;
 
     async function read() {
       if (reading || document.visibilityState === "hidden") return;
@@ -210,16 +228,43 @@ export function SidebarStatus() {
 
       try {
         const result = await rpc.call("sidebar", {
-          projectIds: projectKey.split("\0"),
+          projectIds: targetIds,
         });
 
         if (alive) {
-          setSnapshot(result);
+          const updatedAt = Date.now();
+
+          for (const id of targetIds) {
+            fetchedAtByProjectRef.current.set(id, updatedAt);
+          }
+
+          setSnapshot((current) => {
+            if (current === null) return result;
+
+            const incomingById = new Map(
+              result.projects.map((project) => [project.id, project]),
+            );
+
+            const merged = new Map(
+              current.projects.map((project) => [
+                project.id,
+                incomingById.get(project.id) ?? project,
+              ]),
+            );
+
+            for (const project of result.projects) {
+              merged.set(project.id, project);
+            }
+
+            return {
+              projects: [...merged.values()],
+              checkedAt: result.checkedAt,
+            };
+          });
           setError(null);
         }
       } catch (cause) {
         if (alive) {
-          setSnapshot(null);
           setError(cause instanceof Error ? cause.message : String(cause));
         }
       } finally {

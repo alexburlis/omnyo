@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
+  usePluginResource,
   useRpc,
   experimental_ProviderIcon as ProviderIcon,
 } from "@omnyo/plugin-sdk/app";
@@ -424,82 +425,68 @@ export function UsageSettingsContent({
 
 export function UsageSettings() {
   const rpc = useRpc<typeof providerUsageRpcContract>();
-  const [machines, setMachines] = useState<UsageMachine[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [refresh, setRefresh] = useState(0);
-  const forceGeneration = useRef(0);
-  useEffect(() => {
-    let disposed = false;
-    let running = false;
-    const force = refresh > forceGeneration.current;
-    forceGeneration.current = refresh;
+  const [lastMachines, setLastMachines] = useState<UsageMachine[]>([]);
+  const forceNextRef = useRef(false);
 
-    async function load(force: boolean) {
-      if (running) return;
-      running = true;
-      setLoading(true);
-      setError(false);
+  const resource = usePluginResource<UsageMachine[]>({
+    key: ["usage-settings", selectedId],
+    staleTime: 60_000,
+    load: async () => {
+      const force = forceNextRef.current;
+      forceNextRef.current = false;
 
-      try {
-        const inventory = await rpc.call("getUsage", {
-          force: false,
-          machineIds: null,
-          providerIds: [],
+      const inventory = await rpc.call("getUsage", {
+        force: false,
+        machineIds: null,
+        providerIds: [],
+        maxAgeMs: 60_000,
+      });
+
+      const selected = selectUsageMachine(inventory.machines, selectedId, null);
+
+      const providerIds = [
+        ...new Set(selected?.providers.map((provider) => provider.providerId)),
+      ];
+
+      if (
+        selected &&
+        selected.status === "connected" &&
+        providerIds.length > 0
+      ) {
+        const result = await rpc.call("getUsage", {
+          force,
+          machineIds: [selected.id],
+          providerIds,
           maxAgeMs: 60_000,
         });
 
-        if (disposed) return;
-        setMachines(inventory.machines);
-
-        const selected = selectUsageMachine(
-          inventory.machines,
-          selectedId,
-          null,
-        );
-
-        const providerIds = [
-          ...new Set(
-            selected?.providers.map((provider) => provider.providerId),
-          ),
-        ];
-
-        if (
-          selected &&
-          selected.status === "connected" &&
-          providerIds.length > 0
-        ) {
-          const result = await rpc.call("getUsage", {
-            force,
-            machineIds: [selected.id],
-            providerIds,
-            maxAgeMs: 60_000,
-          });
-
-          if (disposed) return;
-          setMachines(result.machines);
-        }
-      } catch {
-        if (!disposed) setError(true);
-      } finally {
-        running = false;
-
-        if (!disposed) setLoading(false);
+        return result.machines;
       }
+
+      return inventory.machines;
+    },
+  });
+
+  useEffect(() => {
+    if (resource.data !== undefined) {
+      setLastMachines(resource.data);
     }
+  }, [resource.data]);
 
-    void load(force);
+  const { refresh } = resource;
 
+  useEffect(() => {
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(false);
+      if (document.visibilityState === "visible") void refresh();
     }, 60_000);
 
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [rpc, selectedId, refresh]);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const machines = resource.data ?? lastMachines;
+  const loading = resource.status === "loading" || resource.isRefreshing;
+  const error = resource.status === "error";
 
   return (
     <UsageSettingsContent
@@ -508,7 +495,10 @@ export function UsageSettings() {
       loading={loading}
       error={error}
       onSelect={setSelectedId}
-      onRefresh={() => setRefresh((value) => value + 1)}
+      onRefresh={() => {
+        forceNextRef.current = true;
+        void resource.refresh().catch(() => undefined);
+      }}
     />
   );
 }

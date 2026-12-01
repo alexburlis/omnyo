@@ -11,6 +11,7 @@ export function useSystemConfig() {
   return useQuery<SystemConfigResponse>({
     queryKey: systemConfigQueryKey(),
     queryFn: ({ signal }) => sdk.system.config({ signal }),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 }

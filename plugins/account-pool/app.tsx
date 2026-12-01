@@ -27,6 +27,7 @@ import {
   definePluginApp,
   experimental_copyToClipboard,
   experimental_useAppNavigate,
+  usePluginResource,
   useRealtime,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
@@ -69,7 +70,6 @@ import type {
   LimitWindow,
   LoginTarget,
   ModelFamily,
-  PoolAvailability,
   PoolProvider,
   PoolStatus,
 } from "./src/contracts.js";
@@ -897,38 +897,85 @@ function AccountPoolSettings() {
     setDrafts(configDrafts(next));
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
+  const statusResource = usePluginResource({
+    key: ["account-pool-status"],
+    staleTime: 60_000,
+    load: async () => {
       const next = await rpc.call("status.get", null);
       writeCachedStatus(next);
 
-      if (!mounted.current) return;
+      return next;
+    },
+  });
+
+  const configResource = usePluginResource({
+    key: ["account-pool-config"],
+    staleTime: 60_000,
+    load: () => rpc.call("config.get", null),
+  });
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (statusResource.data === undefined) return;
+    setStatus(statusResource.data);
+    setStatusIsCached(false);
+  }, [statusResource.data]);
+
+  useEffect(() => {
+    if (statusResource.status === "error" && statusResource.error !== null) {
+      setError(errorText(statusResource.error));
+    }
+  }, [statusResource.error, statusResource.status]);
+
+  useEffect(() => {
+    if (configResource.data !== undefined) {
+      applyConfig(configResource.data);
+    }
+  }, [applyConfig, configResource.data]);
+
+  useEffect(() => {
+    if (configResource.status === "error" && configResource.error !== null) {
+      setError(errorText(configResource.error));
+    }
+  }, [configResource.error, configResource.status]);
+
+  const { invalidate: invalidateStatus, refresh: refreshStatusResource } =
+    statusResource;
+
+  const { invalidate: invalidateConfig, refresh: refreshConfigResource } =
+    configResource;
+
+  const refresh = useCallback(async () => {
+    try {
+      invalidateStatus();
+      const next = await refreshStatusResource();
+
+      if (!mounted.current || next === undefined) return;
       setStatus(next);
       setStatusIsCached(false);
     } catch (loadError) {
       if (mounted.current) setError(errorText(loadError));
     }
-  }, [rpc]);
+  }, [invalidateStatus, refreshStatusResource]);
 
   const refreshConfig = useCallback(async () => {
     try {
-      const next = await rpc.call("config.get", null);
+      invalidateConfig();
+      const next = await refreshConfigResource();
 
-      if (mounted.current) applyConfig(next);
+      if (mounted.current && next !== undefined) applyConfig(next);
     } catch (loadError) {
       if (mounted.current) setError(errorText(loadError));
     }
-  }, [applyConfig, rpc]);
+  }, [applyConfig, invalidateConfig, refreshConfigResource]);
 
-  useEffect(() => {
-    mounted.current = true;
-    void refresh();
-    void refreshConfig();
-
-    return () => {
-      mounted.current = false;
-    };
-  }, [refresh, refreshConfig]);
   useRealtime(ACCOUNT_POOL_ACCOUNTS_CHANGED, () => {
     void refresh();
   });

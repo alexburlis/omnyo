@@ -74,6 +74,7 @@ import {
   allSystemProvidersQueryKeyPrefix,
   threadDefaultExecutionOptionsQueryKey,
   threadQueryKey,
+  threadContinuationQueryKey,
   threadContinuationsQueryKey,
   threadTabsQueryKey,
   threadSearchQueryKeyPrefix,
@@ -557,11 +558,11 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
   },
   "tabs-changed": {
     flush: "immediate",
-    dirty: [dirtyInboxSnapshot, dirtyThreadTabsQueries],
+    dirty: [dirtyThreadTabsQueries],
   },
   "terminals-changed": {
     flush: "debounced",
-    dirty: [dirtyInboxSnapshot, dirtyThreadTerminalQueries],
+    dirty: [dirtyThreadTerminalQueries],
   },
 } satisfies ThreadChangeRegistry;
 
@@ -935,8 +936,12 @@ function dirtyThreadListQueries(context: ThreadRealtimeDirtyContext): void {
   invalidateThreadListQueries(context, true);
 }
 
-function dirtyThreadContinuationQueries(): QueryKey[] {
-  return [threadContinuationsQueryKey()];
+function dirtyThreadContinuationQueries({
+  threadId,
+}: ThreadRealtimeDirtyContext): QueryKey[] {
+  return threadId
+    ? [threadContinuationQueryKey(threadId)]
+    : [threadContinuationsQueryKey()];
 }
 
 function dirtyActiveThreadListQueries(

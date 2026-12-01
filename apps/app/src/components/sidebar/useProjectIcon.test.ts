@@ -9,6 +9,7 @@ import { buildProjectFileContentUrl } from "@/lib/file-content-urls";
 import {
   MAX_CONCURRENT_PROJECT_ICON_RESOLUTIONS,
   PROJECT_ICON_CACHE_TTL_MS,
+  PROJECT_ICON_IMAGE_REFRESH_MS,
   pickProjectIconPath,
   projectMonogram,
   projectMonogramHue,
@@ -292,7 +293,7 @@ describe("useProjectIcon", () => {
         root: "/Users/developer/projects/app",
         image: {
           dataUrl: "data:image/png;base64,b2xk",
-          at: Date.now() - 10 * 60 * 1000,
+          at: Date.now() - PROJECT_ICON_IMAGE_REFRESH_MS - 1,
         },
       }),
     );

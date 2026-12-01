@@ -185,6 +185,51 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
   const previews = new Map<string, Recovery>();
   const approved = new Map<string, Recovery>();
 
+  const defaultBaseBranchCache = new Map<
+    string,
+    { value: { branch: string | null }; expiresAt: number }
+  >();
+
+  const defaultBaseBranchPending = new Map<
+    string,
+    Promise<{ branch: string | null }>
+  >();
+
+  type ExistingWorktreesResult = {
+    worktrees: z.output<typeof discoveredWorktreeSchema>[];
+  };
+
+  const existingWorktreesCache = new Map<
+    string,
+    { value: ExistingWorktreesResult; expiresAt: number }
+  >();
+
+  const existingWorktreesPending = new Map<
+    string,
+    Promise<ExistingWorktreesResult>
+  >();
+
+  function invalidateWorktreeCaches(hostId?: string): void {
+    const matches = (key: string) =>
+      hostId === undefined || key.endsWith(`\0${hostId}`);
+
+    for (const key of defaultBaseBranchCache.keys()) {
+      if (matches(key)) defaultBaseBranchCache.delete(key);
+    }
+
+    for (const key of defaultBaseBranchPending.keys()) {
+      if (matches(key)) defaultBaseBranchPending.delete(key);
+    }
+
+    for (const key of existingWorktreesCache.keys()) {
+      if (matches(key)) existingWorktreesCache.delete(key);
+    }
+
+    for (const key of existingWorktreesPending.keys()) {
+      if (matches(key)) existingWorktreesPending.delete(key);
+    }
+  }
+
   async function requireNoChats(environmentId: string) {
     const pages = await Promise.all(
       [false, true].map((archived) =>
@@ -276,6 +321,8 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
       };
     }
 
+    invalidateWorktreeCaches(context.host.id);
+
     return {
       status: "created",
       path: resolved.path,
@@ -323,6 +370,8 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
       if (result.status === "failed") {
         return { status: "failed", message: result.message };
       }
+
+      invalidateWorktreeCaches(context.host.id);
 
       return {
         status: "created",
@@ -438,6 +487,10 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
             timeoutMs: REMOVE_TIMEOUT_MS,
           },
         );
+
+        if (result.status === "removed") {
+          invalidateWorktreeCaches(context.hostId);
+        }
 
         return result;
       } catch (error) {
@@ -609,6 +662,8 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
             { hostId, timeoutMs: CREATE_TIMEOUT_MS },
           );
 
+          invalidateWorktreeCaches(hostId);
+
           return {
             ...result,
             skippedWorktrees: [
@@ -741,43 +796,101 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
         throw error;
       }
 
+      invalidateWorktreeCaches(recovery.hostId);
+
       return { state: "requested", environmentId, path: input.path } as const;
     },
     async defaultBaseBranch({ projectId, hostId }) {
-      const project = await api.sdk.projects.get({ projectId });
+      const cacheKey = `${projectId}\0${hostId ?? ""}`;
+      const cached = defaultBaseBranchCache.get(cacheKey);
 
-      const sources = project.sources.filter(
-        (source) => source.type === "local_path",
-      );
+      if (cached !== undefined && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
 
-      const source =
-        hostId === null
-          ? (sources.find((source) => source.isDefault) ?? sources[0])
-          : sources.find((source) => source.hostId === hostId);
+      const pending = defaultBaseBranchPending.get(cacheKey);
 
-      if (source === undefined) return { branch: null };
+      if (pending !== undefined) return pending;
 
-      return host.call(
-        "defaultBaseBranch",
-        { sourcePath: source.path },
-        { hostId: source.hostId },
-      );
+      const task = (async () => {
+        const project = await api.sdk.projects.get({ projectId });
+
+        const sources = project.sources.filter(
+          (source) => source.type === "local_path",
+        );
+
+        const source =
+          hostId === null
+            ? (sources.find((source) => source.isDefault) ?? sources[0])
+            : sources.find((source) => source.hostId === hostId);
+
+        if (source === undefined) return { branch: null };
+
+        const value = await host.call(
+          "defaultBaseBranch",
+          { sourcePath: source.path },
+          { hostId: source.hostId },
+        );
+
+        defaultBaseBranchCache.set(cacheKey, {
+          value,
+          expiresAt: Date.now() + 60_000,
+        });
+
+        return value;
+      })().finally(() => {
+        if (defaultBaseBranchPending.get(cacheKey) === task) {
+          defaultBaseBranchPending.delete(cacheKey);
+        }
+      });
+
+      defaultBaseBranchPending.set(cacheKey, task);
+
+      return task;
     },
     async listExistingWorktrees({ projectId, hostId }) {
-      const project = await api.sdk.projects.get({ projectId });
+      const cacheKey = `${projectId}\0${hostId}`;
+      const cached = existingWorktreesCache.get(cacheKey);
 
-      const source = project.sources.find(
-        (candidate) =>
-          candidate.hostId === hostId && candidate.type === "local_path",
-      );
+      if (cached !== undefined && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
 
-      if (source === undefined) return { worktrees: [] };
+      const pending = existingWorktreesPending.get(cacheKey);
 
-      return host.call(
-        "listWorktrees",
-        { sourcePath: source.path },
-        { hostId },
-      );
+      if (pending !== undefined) return pending;
+
+      const task = (async () => {
+        const project = await api.sdk.projects.get({ projectId });
+
+        const source = project.sources.find(
+          (candidate) =>
+            candidate.hostId === hostId && candidate.type === "local_path",
+        );
+
+        if (source === undefined) return { worktrees: [] };
+
+        const value = await host.call(
+          "listWorktrees",
+          { sourcePath: source.path },
+          { hostId },
+        );
+
+        existingWorktreesCache.set(cacheKey, {
+          value,
+          expiresAt: Date.now() + 15_000,
+        });
+
+        return value;
+      })().finally(() => {
+        if (existingWorktreesPending.get(cacheKey) === task) {
+          existingWorktreesPending.delete(cacheKey);
+        }
+      });
+
+      existingWorktreesPending.set(cacheKey, task);
+
+      return task;
     },
   });
 }

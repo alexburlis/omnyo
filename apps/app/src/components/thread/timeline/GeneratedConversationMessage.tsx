@@ -20,6 +20,7 @@ import { type IconName } from "@omnyo/shared-ui/icon";
 import { MarkdownPreview } from "@/components/ui/markdown-preview.js";
 import { RouteAnchor } from "@/components/ui/app-route-anchor.js";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
+import { inboxThreadWaitVersion } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { sdk } from "@/lib/sdk";
 import { AUTOMATION_DETAIL_ROUTE_PATH } from "@/lib/route-paths";
 import {
@@ -515,11 +516,17 @@ const LEGACY_INBOX_STALL_NOTICE =
 function CurrentInboxWaiters({ threadId }: { threadId: string }) {
   const { snapshot } = useInboxSnapshot();
 
+  const threadWaitVersion = useMemo(
+    () => inboxThreadWaitVersion(snapshot, threadId),
+    [snapshot, threadId],
+  );
+
   const { data: waiterIds } = useQuery({
-    queryKey: ["inbox", "stall-waiters", threadId, snapshot?.generatedAt],
+    queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     select: (result) => result.waitingChatIds,
-    gcTime: 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   });
 
   if (!waiterIds?.length) return null;

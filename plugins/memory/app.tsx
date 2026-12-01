@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   definePluginApp,
+  usePluginResource,
   useRpc,
   type PluginRpcResult,
 } from "@omnyo/plugin-sdk/app";
@@ -319,30 +320,33 @@ function MemorySettings() {
   const rpc = useRpc<typeof memoryRpcContract>();
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      setMemories((await rpc.call("listMemories")).memories);
-    } catch (loadError) {
-      setError(errorMessage(loadError));
-    } finally {
-      setLoading(false);
-    }
-  }, [rpc]);
+  const listResource = usePluginResource({
+    key: ["list-memories"],
+    staleTime: 60_000,
+    load: async () => (await rpc.call("listMemories")).memories,
+  });
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (listResource.data !== undefined) {
+      setMemories(listResource.data);
+    }
+  }, [listResource.data]);
+
+  const loading =
+    listResource.status === "loading" || listResource.isRefreshing;
+
+  const error =
+    actionError ??
+    (listResource.status === "error" && listResource.error !== null
+      ? errorMessage(listResource.error)
+      : null);
 
   const deleteMemory = (memory: MemoryRecord) => {
     setDeletingId(memory.id);
-    setError(null);
+    setActionError(null);
     void rpc
       .call("deleteMemory", {
         id: memory.id,
@@ -353,8 +357,11 @@ function MemorySettings() {
           current.filter((entry) => entry.id !== memory.id),
         );
         setEditingId((current) => (current === memory.id ? null : current));
+        listResource.invalidate();
       })
-      .catch((deleteError: unknown) => setError(errorMessage(deleteError)))
+      .catch((deleteError: unknown) =>
+        setActionError(errorMessage(deleteError)),
+      )
       .finally(() => setDeletingId(null));
   };
 

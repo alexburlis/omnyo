@@ -366,6 +366,7 @@ export {
 export type { HostRow } from "./hosts.js";
 
 export {
+  deleteStoredProviderModelCatalogsByScopePrefix,
   deleteStoredProviderModelCatalogsForHost,
   getStoredProviderModelCatalog,
   replaceStoredProviderModelCatalog,

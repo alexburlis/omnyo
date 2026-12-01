@@ -14,6 +14,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
+  modelCatalogCacheKey,
+  readCachedModelCatalog,
+} from "@/lib/model-catalog-cache";
+import {
   hostProviderCliStatusQueryKey,
   systemExecutionOptionsQueryKey,
   systemProviderCatalogQueryKey,
@@ -937,6 +941,127 @@ describe("useSystemExecutionOptions", () => {
       expect(result.current.isError).toBe(true);
       expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("persists and isolates localStorage catalogs across claudeProfileId and unprofiled selections", async () => {
+    const providers = [makeProviderInfo({ id: "claude-code" })];
+
+    const profileCatalog = (
+      modelId: string,
+    ): SystemExecutionOptionsResponse => ({
+      ...CODEX_CATALOG,
+      providers,
+      models: [{ ...CODEX_MODEL, id: modelId }],
+    });
+
+    vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) => {
+      if (args?.claudeProfileId === "profile-a") {
+        return profileCatalog("claude-a");
+      }
+
+      if (args?.claudeProfileId === "profile-b") {
+        return profileCatalog("claude-b");
+      }
+
+      return { ...CODEX_CATALOG, providers, models: [] };
+    });
+
+    const first = createQueryClientTestHarness();
+
+    const warm = renderHook(
+      () => [
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+        }),
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-a",
+        }),
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-b",
+        }),
+      ],
+      { wrapper: first.wrapper },
+    );
+
+    await waitFor(() => {
+      expect(warm.result.current[0]?.data?.models).toEqual([]);
+      expect(warm.result.current[1]?.data?.models[0]?.id).toBe("claude-a");
+      expect(warm.result.current[2]?.data?.models[0]?.id).toBe("claude-b");
+    });
+    warm.unmount();
+
+    expect(
+      readCachedModelCatalog(
+        modelCatalogCacheKey({
+          environmentId: null,
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-a",
+        }),
+      )?.models[0]?.id,
+    ).toBe("claude-a");
+    expect(
+      readCachedModelCatalog(
+        modelCatalogCacheKey({
+          environmentId: null,
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-b",
+        }),
+      )?.models[0]?.id,
+    ).toBe("claude-b");
+    expect(
+      readCachedModelCatalog(
+        modelCatalogCacheKey({
+          environmentId: null,
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: undefined,
+        }),
+      )?.models,
+    ).toEqual([]);
+
+    vi.mocked(sdk.system.executionOptions).mockImplementation(pendingForever);
+    const reload = createQueryClientTestHarness();
+
+    const { result } = renderHook(
+      () => [
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-a",
+        }),
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-b",
+        }),
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+          claudeProfileId: "profile-c",
+        }),
+        useSystemExecutionOptions({
+          hostId: "host-a",
+          providerId: "claude-code",
+        }),
+      ],
+      { wrapper: reload.wrapper },
+    );
+
+    expect(result.current[0]?.isPlaceholderData).toBe(true);
+    expect(result.current[0]?.data?.models[0]?.id).toBe("claude-a");
+    expect(result.current[1]?.isPlaceholderData).toBe(true);
+    expect(result.current[1]?.data?.models[0]?.id).toBe("claude-b");
+    expect(result.current[2]?.isPlaceholderData).toBe(false);
+    expect(result.current[2]?.data).toBeUndefined();
+    expect(result.current[3]?.isPlaceholderData).toBe(true);
+    expect(result.current[3]?.data?.models).toEqual([]);
   });
 });
 

@@ -81,16 +81,16 @@ export function applyTerminalSessionUpsert({
   queryClient,
   session,
 }: TerminalSessionCacheArgs): void {
-  for (const scope of terminalScopesForSession(session)) {
-    queryClient.setQueryData<TerminalListResponse>(
-      terminalsQueryKey(scope),
-      (current) => upsertTerminalSession(current, session),
-    );
-  }
+  const scopes = terminalScopesForSession(session);
 
-  queryClient.invalidateQueries({
-    queryKey: allTerminalsQueryKeyPrefix(),
-  });
+  for (const scope of scopes) {
+    const queryKey = terminalsQueryKey(scope);
+
+    queryClient.setQueryData<TerminalListResponse>(queryKey, (current) =>
+      upsertTerminalSession(current, session),
+    );
+    queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 export function applyTerminalSessionMissing({
@@ -100,13 +100,33 @@ export function applyTerminalSessionMissing({
   queryClient: QueryClient;
   terminalId: string;
 }): void {
-  queryClient.setQueriesData<TerminalListResponse>(
-    { queryKey: allTerminalsQueryKeyPrefix() },
-    (current) => removeTerminalSession(current, terminalId),
-  );
-  queryClient.invalidateQueries({
-    queryKey: allTerminalsQueryKeyPrefix(),
-  });
+  const affectedKeys = queryClient
+    .getQueriesData<TerminalListResponse>({
+      queryKey: allTerminalsQueryKeyPrefix(),
+    })
+    .filter(([, data]) =>
+      data?.sessions.some((session) => session.id === terminalId),
+    )
+    .map(([queryKey]) => queryKey);
+
+  if (affectedKeys.length === 0) {
+    queryClient.setQueriesData<TerminalListResponse>(
+      { queryKey: allTerminalsQueryKeyPrefix() },
+      (current) => removeTerminalSession(current, terminalId),
+    );
+    queryClient.invalidateQueries({
+      queryKey: allTerminalsQueryKeyPrefix(),
+    });
+
+    return;
+  }
+
+  for (const queryKey of affectedKeys) {
+    queryClient.setQueryData<TerminalListResponse>(queryKey, (current) =>
+      removeTerminalSession(current, terminalId),
+    );
+    queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 export function applyTerminalSessionClose({
@@ -114,17 +134,16 @@ export function applyTerminalSessionClose({
   session,
   terminalId,
 }: CloseTerminalSessionCacheArgs): void {
-  for (const scope of terminalScopesForSession(session)) {
-    queryClient.setQueryData<TerminalListResponse>(
-      terminalsQueryKey(scope),
-      (current) =>
-        session.status === "exited"
-          ? removeTerminalSession(current, terminalId)
-          : upsertTerminalSession(current, session),
-    );
-  }
+  const scopes = terminalScopesForSession(session);
 
-  queryClient.invalidateQueries({
-    queryKey: allTerminalsQueryKeyPrefix(),
-  });
+  for (const scope of scopes) {
+    const queryKey = terminalsQueryKey(scope);
+
+    queryClient.setQueryData<TerminalListResponse>(queryKey, (current) =>
+      session.status === "exited"
+        ? removeTerminalSession(current, terminalId)
+        : upsertTerminalSession(current, session),
+    );
+    queryClient.invalidateQueries({ queryKey });
+  }
 }

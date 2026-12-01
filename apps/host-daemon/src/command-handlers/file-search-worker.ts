@@ -20,9 +20,77 @@ const options = z
 
 if (options.inheritProcessGroup) enableInheritedProcessGroup();
 
+const ICON_CACHE_TTL_MS = 5 * 60_000;
+
+const MAX_ICON_CACHE_ENTRIES = 128;
+
+type IconDiscoveryResult = Awaited<ReturnType<typeof discoverProjectIcons>>;
+
+const iconDiscoveryCache = new Map<
+  string,
+  { value: IconDiscoveryResult; expiresAt: number }
+>();
+
+const iconDiscoveryInFlight = new Map<string, Promise<IconDiscoveryResult>>();
+
+async function discoverProjectIconsCached(request: {
+  root: string;
+  excludeNames: string[];
+  limit: number;
+}): Promise<IconDiscoveryResult> {
+  const key = JSON.stringify([
+    request.root,
+    request.limit,
+    request.excludeNames,
+  ]);
+
+  const now = Date.now();
+  const cached = iconDiscoveryCache.get(key);
+
+  if (cached !== undefined) {
+    if (cached.expiresAt > now) {
+      iconDiscoveryCache.delete(key);
+      iconDiscoveryCache.set(key, cached);
+
+      return cached.value;
+    }
+
+    iconDiscoveryCache.delete(key);
+  }
+
+  const pending = iconDiscoveryInFlight.get(key);
+
+  if (pending !== undefined) return pending;
+
+  const task = discoverProjectIcons(request)
+    .then((value) => {
+      if (iconDiscoveryCache.size >= MAX_ICON_CACHE_ENTRIES) {
+        const oldest = iconDiscoveryCache.keys().next();
+
+        if (!oldest.done) iconDiscoveryCache.delete(oldest.value);
+      }
+
+      iconDiscoveryCache.set(key, {
+        value,
+        expiresAt: Date.now() + ICON_CACHE_TTL_MS,
+      });
+
+      return value;
+    })
+    .finally(() => {
+      if (iconDiscoveryInFlight.get(key) === task) {
+        iconDiscoveryInFlight.delete(key);
+      }
+    });
+
+  iconDiscoveryInFlight.set(key, task);
+
+  return task;
+}
+
 async function search(request: FileSearchRequest) {
   if (request.discovery === "icons") {
-    const icons = await discoverProjectIcons({
+    const icons = await discoverProjectIconsCached({
       root: request.root,
       excludeNames: request.excludeNames,
       limit: request.limit,

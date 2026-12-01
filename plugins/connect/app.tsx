@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   definePluginApp,
   experimental_copyToClipboard,
-  UrlLink as UrlLink,
+  UrlLink,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -1569,11 +1569,41 @@ function OffContent({
   );
 }
 
+const CONNECT_STATUS_CACHE_TTL_MS = 60_000;
+
+const connectStatusCache = new WeakMap<
+  object,
+  { status: ConnectStatus; fetchedAt: number }
+>();
+
+const connectStatusInFlight = new WeakMap<
+  object,
+  Promise<ConnectStatus | null>
+>();
+
+function readCachedConnectStatus(rpc: object): ConnectStatus | null {
+  const entry = connectStatusCache.get(rpc);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= CONNECT_STATUS_CACHE_TTL_MS) {
+    connectStatusCache.delete(rpc);
+
+    return null;
+  }
+
+  return entry.status;
+}
+
 function useConnectStatus() {
   const rpc = useRpc<typeof connectRpcContract>();
   const connectionState = useRealtimeConnectionState();
   const previousConnectionState = useRef(connectionState);
-  const [status, setStatus] = useState<ConnectStatus | null>(null);
+
+  const [status, setStatus] = useState<ConnectStatus | null>(() =>
+    readCachedConnectStatus(rpc),
+  );
+
   const [loadError, setLoadError] = useState<string | null>(null);
   const latestStatusRequest = useRef(0);
 
@@ -1585,22 +1615,71 @@ function useConnectStatus() {
         const next = asStatus(result);
 
         if (next !== null) {
+          connectStatusCache.set(rpc, { status: next, fetchedAt: Date.now() });
           setStatus(next);
           setLoadError(null);
         } else {
+          connectStatusCache.delete(rpc);
           setLoadError("Unexpected status payload.");
         }
       },
       (error: unknown) => {
         if (request !== latestStatusRequest.current) return;
+        connectStatusCache.delete(rpc);
         setLoadError(errorText(error));
       },
     );
   }, [rpc]);
 
   useEffect(() => {
-    refetch();
-  }, [refetch]);
+    const cached = readCachedConnectStatus(rpc);
+
+    if (cached !== null) {
+      setStatus(cached);
+      setLoadError(null);
+
+      return;
+    }
+
+    const request = ++latestStatusRequest.current;
+
+    const shared =
+      connectStatusInFlight.get(rpc) ??
+      (() => {
+        const pending = rpc
+          .call("status")
+          .then((result) => asStatus(result))
+          .finally(() => {
+            if (connectStatusInFlight.get(rpc) === pending) {
+              connectStatusInFlight.delete(rpc);
+            }
+          });
+
+        connectStatusInFlight.set(rpc, pending);
+
+        return pending;
+      })();
+
+    shared.then(
+      (next) => {
+        if (request !== latestStatusRequest.current) return;
+
+        if (next !== null) {
+          connectStatusCache.set(rpc, { status: next, fetchedAt: Date.now() });
+          setStatus(next);
+          setLoadError(null);
+        } else {
+          connectStatusCache.delete(rpc);
+          setLoadError("Unexpected status payload.");
+        }
+      },
+      (error: unknown) => {
+        if (request !== latestStatusRequest.current) return;
+        connectStatusCache.delete(rpc);
+        setLoadError(errorText(error));
+      },
+    );
+  }, [rpc]);
 
   useEffect(() => {
     const previous = previousConnectionState.current;
@@ -1615,6 +1694,8 @@ function useConnectStatus() {
     const next = asStatus(payload);
 
     if (next !== null) {
+      ++latestStatusRequest.current;
+      connectStatusCache.set(rpc, { status: next, fetchedAt: Date.now() });
       setStatus(next);
       setLoadError(null);
     }

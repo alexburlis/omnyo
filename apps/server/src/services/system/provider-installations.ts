@@ -92,7 +92,7 @@ function providerStatusCache(deps: WorkSessionDeps) {
   if (!cache) {
     cache = createAsyncTtlMemo<string, ProviderInstallationStatus>({
       maxEntries: 1_024,
-      ttlMs: 30_000,
+      ttlMs: 5 * 60_000,
     });
     statusCaches.set(deps.db, cache);
     const hostCache = cache;

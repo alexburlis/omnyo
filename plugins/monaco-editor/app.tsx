@@ -299,8 +299,23 @@ function MonacoFileOpener({
 
     void (async () => {
       try {
+        let cachedAssetsPromise: Promise<{ baseUrl: string }> | null = null;
+
+        function loadMonacoAssets(
+          callAssets: () => Promise<{ baseUrl: string }>,
+        ): Promise<{ baseUrl: string }> {
+          if (cachedAssetsPromise === null) {
+            cachedAssetsPromise = callAssets().catch((error) => {
+              cachedAssetsPromise = null;
+              throw error;
+            });
+          }
+
+          return cachedAssetsPromise;
+        }
+
         const [{ baseUrl }, file] = await Promise.all([
-          rpc.call("assets"),
+          loadMonacoAssets(() => rpc.call("assets")),
           rpc.call("read", { path: activePath, source }),
         ]);
 

@@ -1,6 +1,15 @@
-import { getStoredProviderModelCatalog, updateHost } from "@omnyo/db";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  getStoredProviderModelCatalog,
+  setNativeClaudeProfilesOwnerPilot,
+  updateHost,
+} from "@omnyo/db";
 import type { JsonValue, ProviderFork } from "@omnyo/domain";
-import type { HostDaemonOnlineRpcRequestMessage } from "@omnyo/host-daemon-contract";
+import {
+  HOST_ID_FILE_NAME,
+  type HostDaemonOnlineRpcRequestMessage,
+} from "@omnyo/host-daemon-contract";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -1186,5 +1195,102 @@ describe("provider model catalog store", () => {
         setServerMoveFrozen(harness.db, false);
       }
     });
+  });
+
+  it("caches profiled Claude catalogs through providerModelCatalogs and invalidates on forgetClaudeProfile", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const host = setupCatalogHost(harness, { id: "host-catalog-profile" });
+        const profileId = "11111111-1111-4111-8111-111111111111";
+
+        await writeFile(
+          join(harness.deps.config.dataDir, HOST_ID_FILE_NAME),
+          host.hostId,
+        );
+        vi.spyOn(harness.deps.hub, "getDaemonPlatformForHost").mockReturnValue(
+          "darwin",
+        );
+        setNativeClaudeProfilesOwnerPilot(harness.db, true);
+
+        const originalRequest = harness.deps.hub.requestHostOnlineRpc.bind(
+          harness.deps.hub,
+        );
+
+        vi.spyOn(harness.deps.hub, "requestHostOnlineRpc").mockImplementation(
+          async (call) => {
+            if (
+              call.message.command.type === "claude-profile/manage" &&
+              call.message.command.request.action === "status"
+            ) {
+              return {
+                type: "host-rpc.response",
+                requestId: call.message.requestId,
+                commandType: "claude-profile/manage",
+                ok: true,
+                result: {
+                  action: "status",
+                  profile: {
+                    id: profileId,
+                    label: "Work",
+                    status: "ready",
+                    loginExpiresAt: null,
+                  },
+                },
+              };
+            }
+
+            return originalRequest(call);
+          },
+        );
+
+        let fetchIndex = 0;
+
+        host.setAnswer(() => {
+          fetchIndex += 1;
+
+          return catalogAnswer(modelList(`claude-catalog-${fetchIndex}`));
+        });
+
+        const profiledQuery = {
+          hostId: host.hostId,
+          providerId: "claude-code",
+          claudeProfileId: profileId,
+        };
+
+        const first = await resolveSystemExecutionOptions(
+          harness.deps,
+          profiledQuery,
+        );
+
+        const second = await resolveSystemExecutionOptions(
+          harness.deps,
+          profiledQuery,
+        );
+
+        expect(modelIds(first)).toEqual(["claude-catalog-1"]);
+        expect(modelIds(second)).toEqual(["claude-catalog-1"]);
+        expect(host.listRequests("claude-code")).toHaveLength(1);
+
+        const unprofiled = await resolveSystemExecutionOptions(harness.deps, {
+          hostId: host.hostId,
+          providerId: "claude-code",
+        });
+
+        expect(modelIds(unprofiled)).toEqual(["claude-catalog-2"]);
+        expect(host.listRequests("claude-code")).toHaveLength(2);
+
+        host.store.forgetClaudeProfile(harness.deps, host.hostId, profileId);
+        await settleTimers();
+
+        const third = await resolveSystemExecutionOptions(
+          harness.deps,
+          profiledQuery,
+        );
+
+        expect(modelIds(third)).toEqual(["claude-catalog-3"]);
+        expect(host.listRequests("claude-code")).toHaveLength(3);
+      },
+    );
   });
 });

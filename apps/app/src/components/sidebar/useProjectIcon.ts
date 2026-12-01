@@ -28,7 +28,7 @@ export const PROJECT_ICON_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const MAX_CONCURRENT_PROJECT_ICON_RESOLUTIONS = 3;
 
-export const PROJECT_ICON_IMAGE_REFRESH_MS = 5 * 60 * 1000;
+export const PROJECT_ICON_IMAGE_REFRESH_MS = 24 * 60 * 60 * 1000;
 
 export const MAX_CACHED_PROJECT_ICON_BYTES = 24 * 1024;
 
@@ -318,7 +318,7 @@ export function resolveProjectIconPath(
     const path = pickProjectIconPath(result.files.map((file) => file.path));
 
     if (path === null && result.truncated) {
-      throw new Error("Project icon discovery reached its search limit");
+      return null;
     }
 
     writeCachedProjectIconPath(projectId, source, path);

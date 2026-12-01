@@ -2,7 +2,10 @@ import { getProjectSourceByHost } from "@omnyo/db";
 import { isLocalPathProjectSource } from "@omnyo/domain";
 import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import type { WorkSessionDeps } from "../../types.js";
-import { audienceForHost } from "../../ws/audience.js";
+import {
+  audienceForHost,
+  type NotificationAudience,
+} from "../../ws/audience.js";
 import {
   getNonDestroyedHostWithStatus,
   listPublicHostsWithStatus,
@@ -19,9 +22,12 @@ type Availability = NonNullable<SystemEnvironmentProvider["availability"]>;
 
 const MACHINE_AVAILABILITY_TTL_MS = 10 * 60_000;
 
+const MACHINE_AVAILABILITY_NOTIFY_COALESCE_MS = 150;
+
 interface MachineAvailabilityEntry {
   availability: Availability | null;
   checkedAt: number;
+  sessionId: string | null;
   pending: Promise<void> | null;
 }
 
@@ -29,6 +35,65 @@ let entriesByProvider = new WeakMap<
   PluginEnvironmentProviderRecord["provider"],
   Map<string, MachineAvailabilityEntry>
 >();
+
+const subscribedAvailabilityDbs = new WeakSet<object>();
+
+const pendingAvailabilityNotifies = new WeakMap<
+  object,
+  Map<
+    string,
+    { audience: NotificationAudience; timer: ReturnType<typeof setTimeout> }
+  >
+>();
+
+function scheduleEnvironmentAvailabilityNotify(
+  deps: WorkSessionDeps,
+  hostId: string,
+): void {
+  const audience = audienceForHost(deps.db, hostId);
+  const audienceKey = JSON.stringify(audience);
+
+  let timers = pendingAvailabilityNotifies.get(deps.hub);
+
+  if (timers === undefined) {
+    timers = new Map();
+    pendingAvailabilityNotifies.set(deps.hub, timers);
+  }
+
+  if (timers.has(audienceKey)) return;
+
+  const timer = setTimeout(() => {
+    timers.delete(audienceKey);
+    deps.hub.notifySystem(["environment-availability-changed"], audience);
+  }, MACHINE_AVAILABILITY_NOTIFY_COALESCE_MS);
+
+  timer.unref();
+  timers.set(audienceKey, { audience, timer });
+}
+
+function ensureAvailabilitySubscription(deps: WorkSessionDeps): void {
+  if (subscribedAvailabilityDbs.has(deps.db)) return;
+  subscribedAvailabilityDbs.add(deps.db);
+
+  if (typeof deps.hub.onChangedMessage !== "function") return;
+  deps.hub.onChangedMessage((message) => {
+    if (
+      (message.entity === "host" &&
+        message.changes.some(
+          (change) =>
+            change === "host-connected" || change === "host-disconnected",
+        )) ||
+      (message.entity === "project" &&
+        message.changes.some(
+          (change) =>
+            change === "project-deleted" ||
+            change === "project-sources-changed",
+        ))
+    ) {
+      invalidateEnvironmentProviderMachineAvailability();
+    }
+  });
+}
 
 export function invalidateEnvironmentProviderMachineAvailability(): void {
   entriesByProvider = new WeakMap();
@@ -74,6 +139,8 @@ function peekMachineAvailability(
   record: PluginEnvironmentProviderRecord,
   args: { projectId: string; hostId: string; connected: boolean },
 ): Availability | null {
+  ensureAvailabilitySubscription(deps);
+
   const sessionId = args.connected
     ? deps.hub.getDaemonSessionIdForHost(args.hostId)
     : null;
@@ -89,6 +156,7 @@ function peekMachineAvailability(
   const fresh =
     entry !== undefined &&
     entry.availability !== null &&
+    entry.sessionId === sessionId &&
     Date.now() - entry.checkedAt < MACHINE_AVAILABILITY_TTL_MS;
 
   if (fresh || (entry !== undefined && entry.pending !== null)) {
@@ -98,6 +166,7 @@ function peekMachineAvailability(
   const next: MachineAvailabilityEntry = {
     availability: entry?.availability ?? null,
     checkedAt: entry?.checkedAt ?? 0,
+    sessionId,
     pending: null,
   };
 
@@ -108,12 +177,10 @@ function peekMachineAvailability(
 
       next.availability = availability;
       next.checkedAt = Date.now();
+      next.sessionId = sessionId;
 
       if (changed) {
-        deps.hub.notifySystem(
-          ["environment-availability-changed"],
-          audienceForHost(deps.db, args.hostId),
-        );
+        scheduleEnvironmentAvailabilityNotify(deps, args.hostId);
       }
     })
     .catch((error: unknown) => {

@@ -334,10 +334,13 @@ class SidebarDecorator {
 }
 
 export function NeedsYouOverlay(): null {
-  const callbacks = useCallbackWaits();
   const { values } = useSettings();
   const sidebar = experimental_useSidebarThreads();
   const settings = useMemo(() => readSettings(values), [values]);
+
+  const callbacks = useCallbackWaits(
+    Boolean(settings?.callbacks && settings.callbackLinks),
+  );
 
   const marks = useMemo(
     () => visualMarks(sidebar.threads, settings),

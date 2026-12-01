@@ -44,6 +44,8 @@ const IDLE: PushProfileSyncState = {
   permission: null,
 };
 
+const PUSH_VERIFY_COOLDOWN_MS = 5 * 60_000;
+
 export function createPushRegistrationController(
   deps: PushSyncDeps,
 ): PushRegistrationController {
@@ -54,6 +56,8 @@ export function createPushRegistrationController(
     string,
     { promise: Promise<PushSyncOutcome>; rerun: PushSyncProfile | null }
   >();
+
+  const lastVerifiedAt = new Map<string, { serverUrl: string; at: number }>();
 
   let permission: PushPermissionState | null = null;
   let lastDeviceToken: string | null = null;
@@ -111,7 +115,32 @@ export function createPushRegistrationController(
 
     return enqueue(async () => {
       await adoptFirstServer(deps, profile);
-      let outcome = await syncPushRegistration(deps, profile);
+      const now = deps.now ?? Date.now;
+      const checkedAt = now();
+      const cached = lastVerifiedAt.get(profile.id);
+
+      const skipServerVerify =
+        cached !== undefined &&
+        cached.serverUrl === profile.serverUrl &&
+        checkedAt - cached.at < PUSH_VERIFY_COOLDOWN_MS;
+
+      let outcome = await syncPushRegistration(deps, profile, {
+        skipServerVerify,
+      });
+
+      if (
+        outcome.action === "registered" ||
+        (outcome.action === "skipped" &&
+          outcome.reason === "up-to-date" &&
+          !skipServerVerify)
+      ) {
+        lastVerifiedAt.set(profile.id, {
+          serverUrl: profile.serverUrl,
+          at: now(),
+        });
+      } else if (outcome.action === "unregistered") {
+        lastVerifiedAt.delete(profile.id);
+      }
 
       try {
         await releaseUnusedDeviceToken();
@@ -180,6 +209,7 @@ export function createPushRegistrationController(
         broadcastPermission(next);
       } else {
         deps.store.setEnabled(profile.id, false);
+        lastVerifiedAt.delete(profile.id);
       }
 
       return sync(profile);
@@ -202,6 +232,7 @@ export function createPushRegistrationController(
         for (const profileId of known) {
           if (current.has(profileId)) continue;
           deps.store.setEnabled(profileId, false);
+          lastVerifiedAt.delete(profileId);
           const outcome = await unregisterPushRegistration(deps, profileId);
 
           if (outcome.action !== "failed") deps.store.forgetProfile(profileId);
@@ -216,6 +247,8 @@ export function createPushRegistrationController(
 
       for (const profile of profiles) {
         if (!deps.store.getRegistration(profile.id)) continue;
+
+        lastVerifiedAt.delete(profile.id);
 
         if (inFlight.has(profile.id)) continue;
         await sync(profile);

@@ -122,7 +122,7 @@ export function BrowserTabDeck({
   const checkKey =
     target === undefined
       ? null
-      : `${activeBrowserTab?.id}:${checkRound}:${target.hostId}:${target.instanceId}:${target.generation}`;
+      : `${checkRound}:${target.hostId}:${target.instanceId}:${target.generation}`;
 
   const [stoppedCheckKey, setStoppedCheckKey] = useState<string | null>(null);
   useEffect(() => {

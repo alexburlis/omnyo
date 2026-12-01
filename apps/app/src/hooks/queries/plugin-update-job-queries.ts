@@ -11,6 +11,7 @@ export function usePluginUpdateJobs() {
   return useQuery({
     queryKey: pluginUpdateJobsQueryKey(),
     queryFn: () => createPluginsClient(fetch).experimental_updateJobs.list(),
+    staleTime: 5 * 60_000,
     refetchInterval: (query) =>
       query.state.data?.some(isActivePluginUpdateJob) ? 1000 : false,
   });

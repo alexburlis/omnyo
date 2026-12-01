@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useRpc } from "@omnyo/plugin-sdk/app";
+import { usePluginResource, useRpc } from "@omnyo/plugin-sdk/app";
 import {
   Collapsible,
   CollapsibleContent,
@@ -80,7 +80,6 @@ export function SpeedAllowance({
 
 function SpeedAllowanceDetails({
   accounts,
-  fetchedAt,
 }: {
   accounts: readonly { id: string; name: string }[];
   fetchedAt: number;
@@ -89,28 +88,22 @@ function SpeedAllowanceDetails({
   const [accountId, setAccountId] = useState<string | null>(null);
   const [allowanceExpanded, setAllowanceExpanded] = useState(false);
   const [effort, setEffort] = useState("high");
-  const [report, setReport] = useState<TelemetryReport | null>(null);
-  const [error, setError] = useState(false);
+  const [lastReport, setLastReport] = useState<TelemetryReport | null>(null);
   const [revision, setRevision] = useState(0);
   const retry = useCallback(() => setRevision((value) => value + 1), []);
 
-  useEffect(() => {
-    let active = true;
-    setReport(null);
-    setError(false);
-    void rpc.call("telemetry", { accountId }).then(
-      (next) => {
-        if (active) setReport(next);
-      },
-      () => {
-        if (active) setError(true);
-      },
-    );
+  const telemetry = usePluginResource({
+    key: ["telemetry", accountId, revision],
+    staleTime: 60_000,
+    load: () => rpc.call("telemetry", { accountId }),
+  });
 
-    return () => {
-      active = false;
-    };
-  }, [rpc, accountId, fetchedAt, revision]);
+  useEffect(() => {
+    if (telemetry.data !== undefined) setLastReport(telemetry.data);
+  }, [telemetry.data]);
+
+  const report = telemetry.data ?? lastReport;
+  const error = telemetry.status === "error" && report === null;
 
   const speedRows = report?.speedRows ?? [];
   const availableEfforts = new Set(speedRows.map((row) => row.effort ?? ""));

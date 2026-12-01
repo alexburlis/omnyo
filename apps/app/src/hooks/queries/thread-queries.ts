@@ -74,9 +74,9 @@ import {
 } from "./query-helpers";
 import {
   HEAVY_PAYLOAD_QUERY_POLICY,
-  REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
   REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
   RESUME_REFETCH_QUERY_POLICY,
+  TYPEAHEAD_QUERY_POLICY,
 } from "./query-policies";
 import {
   archivedThreadsListQueryKey,
@@ -132,11 +132,11 @@ interface QueryOptions {
   staleTime?: number;
 }
 
-export const THREAD_LIST_STALE_TIME_MS = 10_000;
+export const THREAD_LIST_STALE_TIME_MS = 60_000;
 
 const THREAD_SEARCH_STALE_TIME_MS = 10_000;
 
-const THREAD_DETAIL_STALE_TIME_MS = 5_000;
+const THREAD_DETAIL_STALE_TIME_MS = 60_000;
 
 const THREAD_MENTION_CANDIDATE_LIMIT = 200;
 
@@ -415,6 +415,7 @@ export function useArchivedThreads(
     },
     enabled,
     staleTime: THREAD_LIST_STALE_TIME_MS,
+    placeholderData: (previousData) => previousData,
   });
 }
 
@@ -755,6 +756,8 @@ export function useThreadSearch({
       }),
     enabled,
     staleTime: THREAD_SEARCH_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    placeholderData: (previousData) => previousData,
   });
 
   return {
@@ -917,7 +920,7 @@ export function useThreadOpenRuntimeIdentity(threadId: string, enabled = true) {
     refetchOnMount: () =>
       wsManager.getConnectionState() === "connected" ? true : "always",
     refetchOnReconnect: true,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,
     notifyOnChangeProps: () => {
@@ -969,11 +972,7 @@ export function useThreadQueuedMessages(
     enabled,
     refetchOnMount: options?.refetchOnMount ?? true,
     refetchOnWindowFocus: true,
-    ...(options?.staleTime !== undefined
-      ? { staleTime: options.staleTime }
-      : wsManager.getConnectionState() === "connected"
-        ? { staleTime: 15_000 }
-        : {}),
+    staleTime: options?.staleTime ?? 60_000,
   });
 }
 
@@ -1020,11 +1019,7 @@ export function useThreadPendingInteractions(
           ? true
           : "always"),
     ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
-    ...(options?.staleTime !== undefined
-      ? { staleTime: options.staleTime }
-      : wsManager.getConnectionState() === "connected"
-        ? { staleTime: 15_000 }
-        : {}),
+    staleTime: options?.staleTime ?? 60_000,
   });
 }
 
@@ -1049,7 +1044,10 @@ export function useThreadStorageFiles(
       });
     },
     enabled,
-    ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
+    staleTime: 30_000,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === id ? previousData : undefined,
   });
 }
 
@@ -1065,7 +1063,8 @@ export function useThreadStorageLocation(id: string, options?: QueryOptions) {
         signal,
       }),
     enabled,
-    ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -1092,8 +1091,9 @@ export function useThreadStoragePaths(
       });
     },
     enabled,
-    ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
-    placeholderData: (previousData) => previousData,
+    ...TYPEAHEAD_QUERY_POLICY,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === id ? previousData : undefined,
   });
 }
 
@@ -1114,7 +1114,7 @@ export function useThreadStorageFilePreview(
         signal,
       ),
     enabled,
-    ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
     ...HEAVY_PAYLOAD_QUERY_POLICY,
   });
 }
@@ -1144,6 +1144,7 @@ export function useThreadHostFilePreview(
     enabled,
     ...RESUME_REFETCH_QUERY_POLICY,
     ...HEAVY_PAYLOAD_QUERY_POLICY,
+    staleTime: 30_000,
   });
 }
 
@@ -1529,9 +1530,8 @@ export function useThreadConversationOutline(
     },
     enabled,
     refetchOnMount: options?.refetchOnMount ?? true,
-    ...(options?.staleTime === undefined
-      ? {}
-      : { staleTime: options.staleTime }),
+    refetchOnWindowFocus: true,
+    staleTime: options?.staleTime ?? 60_000,
   });
 }
 

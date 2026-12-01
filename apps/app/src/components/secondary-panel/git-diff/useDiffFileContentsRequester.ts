@@ -59,7 +59,7 @@ export function useDiffFileContentsRequester({
               signal,
             ),
           ),
-        staleTime: 5_000,
+        staleTime: resolvedTarget.type === "commit" ? Infinity : 30_000,
       });
 
       return toDiffFileContentsResult(path, result);

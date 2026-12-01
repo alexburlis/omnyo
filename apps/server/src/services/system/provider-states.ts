@@ -12,6 +12,10 @@ import {
   isHostUnavailableApiError,
 } from "../hosts/online-rpc.js";
 import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../lib/async-ttl-memo.js";
+import {
   requireConnectedHostSession,
   requireEnvironment,
 } from "../lib/entity-lookup.js";
@@ -131,6 +135,57 @@ async function getProviderState(
   }
 }
 
+const providerStatesCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, SystemProviderStatesResponse>
+>();
+
+const subscribedProviderStatesDbs = new WeakSet<object>();
+
+function getProviderStatesCache(
+  deps: AppDeps,
+): AsyncTtlMemo<string, SystemProviderStatesResponse> {
+  if (!subscribedProviderStatesDbs.has(deps.db)) {
+    subscribedProviderStatesDbs.add(deps.db);
+
+    if (typeof deps.hub.onChangedMessage === "function") {
+      deps.hub.onChangedMessage((message) => {
+        const cache = providerStatesCaches.get(deps.db);
+
+        if (cache === undefined) return;
+
+        if (
+          message.entity === "host" &&
+          message.changes.some(
+            (change) =>
+              change === "host-connected" || change === "host-disconnected",
+          )
+        ) {
+          cache.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
+
+          return;
+        }
+
+        if (message.entity === "system") {
+          cache.clear();
+        }
+      });
+    }
+  }
+
+  let cache = providerStatesCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<string, SystemProviderStatesResponse>({
+      ttlMs: 0,
+      maxEntries: 128,
+    });
+    providerStatesCaches.set(deps.db, cache);
+  }
+
+  return cache;
+}
+
 export async function getProviderStates(
   deps: AppDeps,
   query: SystemProvidersQuery,
@@ -144,42 +199,46 @@ export async function getProviderStates(
       : (requireEnvironment(deps.db, query.environmentId, ownerUserId).path ??
         undefined);
 
-  const discoveredHealth = new Map<string, ProviderDiscoveryHealth>();
+  const key = `${hostId}\0${cwd ?? ""}`;
 
-  const providers = await listSystemProviderInfos(deps, {
-    hostId,
-    ownerUserId,
-    onHealth: (health) => {
-      discoveredHealth.set(health.providerId, health);
-    },
-  });
+  return getProviderStatesCache(deps).run(key, async () => {
+    const discoveredHealth = new Map<string, ProviderDiscoveryHealth>();
 
-  try {
-    requireConnectedHostSession(deps, hostId, ownerUserId);
-  } catch (error) {
-    if (!isHostUnavailableApiError(error)) {
-      throw error;
+    const providers = await listSystemProviderInfos(deps, {
+      hostId,
+      ownerUserId,
+      onHealth: (health) => {
+        discoveredHealth.set(health.providerId, health);
+      },
+    });
+
+    try {
+      requireConnectedHostSession(deps, hostId, ownerUserId);
+    } catch (error) {
+      if (!isHostUnavailableApiError(error)) {
+        throw error;
+      }
+
+      const statusMessage = isSuspendedHostUnavailableError(error)
+        ? "Machine is paused."
+        : "Provider readiness could not be checked.";
+
+      return {
+        providers: providers.map((provider) =>
+          unknownProviderState(provider, statusMessage),
+        ),
+      };
     }
 
-    const statusMessage = isSuspendedHostUnavailableError(error)
-      ? "Machine is paused."
-      : "Provider readiness could not be checked.";
-
     return {
-      providers: providers.map((provider) =>
-        unknownProviderState(provider, statusMessage),
+      providers: await mapProviderMaintenanceRequests(providers, (provider) =>
+        getProviderState(deps, {
+          hostId,
+          provider,
+          discoveredHealth: discoveredHealth.get(provider.id),
+          ...(cwd === undefined ? {} : { cwd }),
+        }),
       ),
     };
-  }
-
-  return {
-    providers: await mapProviderMaintenanceRequests(providers, (provider) =>
-      getProviderState(deps, {
-        hostId,
-        provider,
-        discoveredHealth: discoveredHealth.get(provider.id),
-        ...(cwd === undefined ? {} : { cwd }),
-      }),
-    ),
-  };
+  });
 }

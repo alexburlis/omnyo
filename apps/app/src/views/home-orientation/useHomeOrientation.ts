@@ -17,7 +17,7 @@ import {
 
 const HOME_OWNER_QUERY_KEY = ["home-orientation", "owner"] as const;
 
-const HOME_OWNER_STALE_MS = 60_000;
+const HOME_OWNER_STALE_MS = 15 * 60_000;
 
 const HOUR_CHECK_INTERVAL_MS = 60_000;
 
@@ -74,6 +74,7 @@ export function useHomeOwnerFirstName(): {
         signal,
       }),
     staleTime: HOME_OWNER_STALE_MS,
+    refetchOnWindowFocus: false,
     retry: false,
   });
 

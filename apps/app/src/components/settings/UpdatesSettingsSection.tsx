@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -1948,6 +1947,14 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
+const AUTO_UPDATE_CHECK_COOLDOWN_MS = 5 * 60_000;
+
+let lastAutoUpdateCheckAtByClient = new WeakMap<object, number>();
+
+export function resetUpdatesSettingsAutoCheckForTests(): void {
+  lastAutoUpdateCheckAtByClient = new WeakMap<object, number>();
+}
+
 export function UpdatesSettingsSection() {
   const queryClient = useQueryClient();
   const inventory = useUpdateInventory();
@@ -2042,16 +2049,23 @@ export function UpdatesSettingsSection() {
   }
 
   const hostsSettled = !inventory.isLoading;
-  const checkedOnLoad = useRef(false);
   useEffect(() => {
-    if (checkedOnLoad.current || !hostsSettled) {
+    const nowMs = Date.now();
+    const last = lastAutoUpdateCheckAtByClient.get(queryClient);
+
+    if (
+      !hostsSettled ||
+      (last !== undefined &&
+        last <= nowMs &&
+        nowMs - last < AUTO_UPDATE_CHECK_COOLDOWN_MS)
+    ) {
       return;
     }
 
-    checkedOnLoad.current = true;
+    lastAutoUpdateCheckAtByClient.set(queryClient, nowMs);
     handleCheckForUpdates();
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [hostsSettled]);
+  }, [hostsSettled, queryClient]);
 
   const appUpdateVisible =
     desktopInfo?.updateAvailable === true ||

@@ -65,7 +65,7 @@ interface UseProjectCommandCatalogArgs {
 
 const PROJECT_SOURCE_BRANCHES_LIMIT = 50;
 
-const PROJECT_SOURCE_BRANCHES_STALE_MS = 30_000;
+const PROJECT_SOURCE_BRANCHES_STALE_MS = 2 * 60_000;
 
 function requireProviderId(
   providerId: string | undefined,
@@ -83,7 +83,7 @@ export type SidebarProject = Omit<ProjectWithThreadsResponse, "threads">;
 export function stripProjectThreads(
   project: ProjectWithThreadsResponse,
 ): SidebarProject {
-  const { threads, ...rest } = project;
+  const { threads: _threads, ...rest } = project;
 
   return rest;
 }
@@ -346,8 +346,7 @@ export function useProjectCommandCatalog(
     ...projectCommandCatalogQueryOptions(args),
     enabled,
     ...TYPEAHEAD_QUERY_POLICY,
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
+    staleTime: 5 * 60_000,
     refetchOnReconnect: true,
   });
 }

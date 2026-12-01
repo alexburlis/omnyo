@@ -123,6 +123,7 @@ function resolveExecutionOptionsPlaceholder({
   environmentId,
   hostId,
   providerId,
+  claudeProfileId,
   catalogCacheKey,
   providersCacheKey,
 }: {
@@ -131,18 +132,34 @@ function resolveExecutionOptionsPlaceholder({
   environmentId: string | null;
   hostId: string | null;
   providerId: string | null;
+  claudeProfileId?: string;
   catalogCacheKey: string;
   providersCacheKey: string;
 }): SystemExecutionOptionsResponse | undefined {
-  const previousProviders = isSameExecutionOptionsRoute(
+  const sameRoute = isSameExecutionOptionsRoute(
     previousQueryKey,
     environmentId,
     hostId,
-  )
-    ? previousData?.providers
-    : undefined;
+  );
+
+  const sameClaudeProfile =
+    claudeProfileId === undefined
+      ? previousQueryKey?.[4] === undefined
+      : previousQueryKey?.[4] === claudeProfileId;
+
+  const previousProviders =
+    sameRoute && sameClaudeProfile ? previousData?.providers : undefined;
 
   const cached = readCachedModelCatalog(catalogCacheKey);
+
+  if (
+    claudeProfileId !== undefined &&
+    cached === null &&
+    !(sameRoute && sameClaudeProfile && previousData !== undefined)
+  ) {
+    return undefined;
+  }
+
   const remembered = readCachedProviderList(providersCacheKey);
 
   const providers =
@@ -159,8 +176,14 @@ function resolveExecutionOptionsPlaceholder({
 
   return {
     providers,
-    models: cached?.models ?? [],
-    selectedOnlyModels: cached?.selectedOnlyModels ?? [],
+    models:
+      cached?.models ??
+      (sameRoute && sameClaudeProfile ? (previousData?.models ?? []) : []),
+    selectedOnlyModels:
+      cached?.selectedOnlyModels ??
+      (sameRoute && sameClaudeProfile
+        ? (previousData?.selectedOnlyModels ?? [])
+        : []),
     permissionCeiling: PLACEHOLDER_PERMISSION_CEILING,
     modelLoadError: null,
     modelNotice: null,
@@ -319,7 +342,7 @@ export function useSystemProviders(args: UseSystemProvidersArgs = {}) {
       return providers;
     },
     enabled,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     placeholderData: () => {
       const remembered = readCachedProviderList(providersCacheKey);
 
@@ -427,11 +450,13 @@ export function systemExecutionOptionsQueryOptions({
       const modelsProviderId =
         loadedProviderId ?? response.providers[0]?.id ?? null;
 
-      if (writeLastKnown && claudeProfileId === undefined) {
-        writeCachedProviderList(
-          providerListCacheKey({ environmentId, hostId }),
-          response.providers,
-        );
+      if (writeLastKnown) {
+        if (claudeProfileId === undefined) {
+          writeCachedProviderList(
+            providerListCacheKey({ environmentId, hostId }),
+            response.providers,
+          );
+        }
 
         if (response.modelLoadError === null) {
           const catalog = {
@@ -444,6 +469,7 @@ export function systemExecutionOptionsQueryOptions({
               environmentId,
               hostId,
               providerId: loadedProviderId,
+              claudeProfileId,
             }),
             catalog,
           );
@@ -454,6 +480,7 @@ export function systemExecutionOptionsQueryOptions({
                 environmentId,
                 hostId,
                 providerId: modelsProviderId,
+                claudeProfileId,
               }),
               catalog,
             );
@@ -463,7 +490,6 @@ export function systemExecutionOptionsQueryOptions({
 
       if (
         writeLastKnown &&
-        claudeProfileId === undefined &&
         response.modelLoadError?.providerId === modelsProviderId &&
         response.models.length === 0 &&
         response.selectedOnlyModels.length === 0 &&
@@ -475,6 +501,7 @@ export function systemExecutionOptionsQueryOptions({
             environmentId,
             hostId,
             providerId: modelsProviderId,
+            claudeProfileId,
           }),
         );
 
@@ -488,7 +515,7 @@ export function systemExecutionOptionsQueryOptions({
 
       return response;
     },
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     gcTime: 60 * 60_000,
     retry: shouldRetrySystemExecutionOptions,
     retryDelay: SYSTEM_EXECUTION_OPTIONS_RETRY_DELAY_MS,
@@ -527,6 +554,7 @@ export function useSystemExecutionOptions(
     environmentId,
     hostId,
     providerId,
+    claudeProfileId,
   });
 
   return useQuery({
@@ -540,17 +568,16 @@ export function useSystemExecutionOptions(
     }),
     enabled,
     placeholderData: (previousData, previousQuery) =>
-      claudeProfileId === undefined
-        ? resolveExecutionOptionsPlaceholder({
-            previousData,
-            previousQueryKey: previousQuery?.queryKey,
-            environmentId,
-            hostId,
-            providerId,
-            catalogCacheKey,
-            providersCacheKey,
-          })
-        : undefined,
+      resolveExecutionOptionsPlaceholder({
+        previousData,
+        previousQueryKey: previousQuery?.queryKey,
+        environmentId,
+        hostId,
+        providerId,
+        claudeProfileId,
+        catalogCacheKey,
+        providersCacheKey,
+      }),
   });
 }
 
@@ -558,7 +585,7 @@ export function systemConfigQueryOptions() {
   return queryOptions({
     queryKey: systemConfigQueryKey(),
     queryFn: ({ signal }) => sdk.system.config({ signal }),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -566,7 +593,7 @@ export function uiPreferencesQueryOptions() {
   return queryOptions({
     queryKey: uiPreferencesQueryKey(),
     queryFn: ({ signal }) => sdk.system.uiPreferences.list({ signal }),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -584,7 +611,7 @@ export function systemThemeQueryOptions(themeId: string) {
   return queryOptions({
     queryKey: systemThemeQueryKey(themeId),
     queryFn: ({ signal }) => sdk.theme.resolve({ signal, themeId }),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -657,8 +684,8 @@ export function useSystemProviderStates(
       }),
     enabled: options.enabled ?? true,
     ...(options.poll === false
-      ? { staleTime: 60_000 }
-      : { refetchInterval: 15_000 }),
+      ? { staleTime: 5 * 60_000 }
+      : { refetchInterval: 15_000, staleTime: 15_000 }),
   });
 }
 
@@ -668,5 +695,6 @@ export function useSystemProviderCatalog() {
   return useQuery({
     queryKey: systemProviderCatalogQueryKey(),
     queryFn: () => sdk.providers.catalog(),
+    staleTime: 5 * 60_000,
   });
 }

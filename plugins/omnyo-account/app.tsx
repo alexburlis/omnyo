@@ -8,6 +8,7 @@ import {
 import {
   definePluginApp,
   UrlLink,
+  usePluginResource,
   useRealtime,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
@@ -108,8 +109,20 @@ function useAccountState(): {
   refetch(): void;
 } {
   const rpc = useRpc<typeof accountPrivateRpcContract>();
-  const [state, setState] = useState<AccountState | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const initialResource = usePluginResource<AccountState>({
+    key: ["account-state"],
+    staleTime: 60_000,
+    load: () => rpc.call("login.poll", { loginId: null }),
+  });
+
+  const [state, setState] = useState<AccountState | null>(
+    () => initialResource.data ?? null,
+  );
+
+  const [overrideError, setOverrideError] = useState<string | null | undefined>(
+    undefined,
+  );
 
   const apply = useCallback((next: AccountState) => {
     setState((previous) =>
@@ -117,24 +130,35 @@ function useAccountState(): {
         ? { status: previous.status, login: next.login }
         : next,
     );
-    setLoadError(null);
+    setOverrideError(null);
   }, []);
 
-  const refetch = useCallback(() => {
-    rpc
-      .call("login.poll", { loginId: null })
-      .then(apply, (error: unknown) => setLoadError(errorText(error)));
-  }, [apply, rpc]);
-
   useEffect(() => {
-    refetch();
-  }, [refetch]);
+    if (initialResource.data !== undefined) apply(initialResource.data);
+  }, [apply, initialResource.data]);
+
+  const refetch = useCallback(() => {
+    rpc.call("login.poll", { loginId: null }).then(
+      (next) => {
+        initialResource.invalidate();
+        apply(next);
+      },
+      (error: unknown) => setOverrideError(errorText(error)),
+    );
+  }, [apply, initialResource, rpc]);
 
   useRealtime(ACCOUNT_REALTIME_CHANNEL, (payload) => {
     const parsed = accountRealtimePayloadSchema.safeParse(payload);
 
     if (parsed.success) apply(parsed.data);
   });
+
+  const loadError =
+    overrideError !== undefined
+      ? overrideError
+      : initialResource.status === "error" && state === null
+        ? errorText(initialResource.error)
+        : null;
 
   return { state, loadError, apply, refetch };
 }

@@ -6,7 +6,7 @@ import type {
   InboxWaitView,
 } from "@omnyo/domain";
 import {
-  inboxServerRevision,
+  inboxThreadWaitVersion,
   invalidateInboxChatWaits,
 } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
@@ -296,13 +296,7 @@ export function ThreadInboxReason({
   });
 
   const ancestors = useQuery({
-    queryKey: [
-      "inbox",
-      "ancestors",
-      threadId,
-      parentThreadId,
-      snapshot === null ? null : inboxServerRevision(snapshot.revision),
-    ],
+    queryKey: ["inbox", "ancestors", threadId, parentThreadId],
     queryFn: ({ signal }) =>
       sdk.threads.experimental_listAncestors({
         threadIds:
@@ -310,13 +304,21 @@ export function ThreadInboxReason({
         signal,
       }),
     enabled: parentThreadId !== null,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
+  const threadWaitVersion = useMemo(
+    () => inboxThreadWaitVersion(snapshot, threadId),
+    [snapshot, threadId],
+  );
+
   const { data: waitList } = useQuery({
-    queryKey: ["inbox", "chat-waits", threadId, snapshot?.generatedAt],
+    queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     enabled: snapshot !== null,
-    gcTime: 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
     placeholderData: (previous, query) =>
       query?.queryKey[2] === threadId ? previous : undefined,
   });
@@ -350,17 +352,18 @@ export function ThreadInboxReason({
       ? (entry.waiting?.waitThreadId ?? threadId)
       : threadId;
 
+  const primaryWaitVersion = useMemo(
+    () => inboxThreadWaitVersion(snapshot, primaryWaitThreadId),
+    [snapshot, primaryWaitThreadId],
+  );
+
   const { data: primaryWaitList } = useQuery({
-    queryKey: [
-      "inbox",
-      "chat-waits",
-      primaryWaitThreadId,
-      snapshot?.generatedAt,
-    ],
+    queryKey: ["inbox", "chat-waits", primaryWaitThreadId, primaryWaitVersion],
     queryFn: ({ signal }) =>
       sdk.experimental_inbox.waits({ threadId: primaryWaitThreadId, signal }),
     enabled: primaryWaitThreadId !== threadId,
-    gcTime: 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   });
 
   const directWaits = waitList?.waits;

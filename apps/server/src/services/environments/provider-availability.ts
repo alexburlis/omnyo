@@ -1,8 +1,7 @@
 import { getProjectSourceByHost } from "@omnyo/db";
 import { isLocalPathProjectSource, PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import type { WorkSessionDeps } from "../../types.js";
-import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
+import { inspectGitSourceCached } from "../hosts/git-source-cache.js";
 import {
   getNonDestroyedHostWithStatus,
   requirePublicProject,
@@ -145,14 +144,10 @@ async function inspectGitCheckoutAvailability(
   args: { hostId: string; path: string },
 ): Promise<GitCheckoutAvailability> {
   try {
-    const inspection = await callHostRetryableOnlineRpc(deps, {
+    const inspection = await inspectGitSourceCached(deps, {
       hostId: args.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.inspect_git_source",
-        path: args.path,
-        remoteRefresh: "background",
-      },
+      path: args.path,
+      remoteRefresh: "background",
     });
 
     if (

@@ -172,19 +172,29 @@ function NotificationDelivery() {
 
     drain.current = flush;
 
+    let lastResumeRefreshAt = 0;
+
     const refresh = () => {
+      const now = Date.now();
+
+      if (now - lastResumeRefreshAt < 5_000) return;
+      lastResumeRefreshAt = now;
       void flush().catch(() => undefined);
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+
     window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    refresh();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    void flush().catch(() => undefined);
 
     return () => {
       disposed = true;
       drain.current = async () => undefined;
       window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       receive.current = async () => undefined;
       next.dispose();
     };

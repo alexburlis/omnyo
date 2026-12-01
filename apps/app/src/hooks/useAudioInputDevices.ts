@@ -12,6 +12,16 @@ interface RefreshAudioInputDevicesOptions {
 
 const DEFAULT_AUDIO_INPUT_DEVICE_ID = "default";
 
+const AUDIO_DEVICE_FOCUS_COOLDOWN_MS = 5_000;
+
+let cachedAudioInputDevices: AudioInputDeviceOption[] = [];
+
+let cachedHasAudioDeviceAccess = false;
+
+let lastAudioFocusRefreshAt = 0;
+
+let inFlightAudioEnumeration: Promise<MediaDeviceInfo[]> | null = null;
+
 function getMediaDevices(): MediaDevices | null {
   if (
     typeof navigator === "undefined" ||
@@ -84,9 +94,16 @@ function stopMediaStream(stream: MediaStream | null): void {
 }
 
 export function useAudioInputDevices() {
-  const [devices, setDevices] = useState<AudioInputDeviceOption[]>([]);
+  const [devices, setDevices] = useState<AudioInputDeviceOption[]>(
+    () => cachedAudioInputDevices,
+  );
+
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [hasDeviceAccess, setHasDeviceAccess] = useState(false);
+
+  const [hasDeviceAccess, setHasDeviceAccess] = useState(
+    () => cachedHasAudioDeviceAccess,
+  );
+
   const [isLoading, setIsLoading] = useState(false);
 
   const [isSupported, setIsSupported] = useState(
@@ -99,6 +116,7 @@ export function useAudioInputDevices() {
       setIsSupported(mediaDevices !== null);
 
       if (mediaDevices === null) {
+        cachedAudioInputDevices = [];
         setDevices([]);
         setErrorMessage(null);
 
@@ -113,7 +131,19 @@ export function useAudioInputDevices() {
           permissionStream = await mediaDevices.getUserMedia({ audio: true });
         }
 
-        const availableDevices = await mediaDevices.enumerateDevices();
+        const enumerate = () => {
+          if (inFlightAudioEnumeration === null) {
+            inFlightAudioEnumeration = mediaDevices
+              .enumerateDevices()
+              .finally(() => {
+                inFlightAudioEnumeration = null;
+              });
+          }
+
+          return inFlightAudioEnumeration;
+        };
+
+        const availableDevices = await enumerate();
 
         if (
           permissionStream ||
@@ -121,10 +151,13 @@ export function useAudioInputDevices() {
             (device) => device.kind === "audioinput" && device.label.length > 0,
           )
         ) {
+          cachedHasAudioDeviceAccess = true;
           setHasDeviceAccess(true);
         }
 
-        setDevices(audioInputDeviceOptions(availableDevices));
+        const nextDevices = audioInputDeviceOptions(availableDevices);
+        cachedAudioInputDevices = nextDevices;
+        setDevices(nextDevices);
         setErrorMessage(null);
       } catch (error) {
         setErrorMessage(resolveAudioInputDeviceErrorMessage(error));
@@ -145,24 +178,44 @@ export function useAudioInputDevices() {
     }
 
     if (!isNativeIosShell()) {
-      void refresh();
+      const now = Date.now();
+
+      if (
+        cachedAudioInputDevices.length === 0 ||
+        now - lastAudioFocusRefreshAt >= AUDIO_DEVICE_FOCUS_COOLDOWN_MS
+      ) {
+        lastAudioFocusRefreshAt = now;
+        void refresh();
+      }
     }
 
     const handleDeviceChange = () => {
+      lastAudioFocusRefreshAt = Date.now();
+      void refresh();
+    };
+
+    const handleResumeRefresh = () => {
+      const now = Date.now();
+
+      if (now - lastAudioFocusRefreshAt < AUDIO_DEVICE_FOCUS_COOLDOWN_MS) {
+        return;
+      }
+
+      lastAudioFocusRefreshAt = now;
       void refresh();
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") handleResumeRefresh();
     };
 
-    window.addEventListener("focus", handleDeviceChange);
+    window.addEventListener("focus", handleResumeRefresh);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     mediaDevices.addEventListener("devicechange", handleDeviceChange);
 
     return () => {
       mediaDevices.removeEventListener("devicechange", handleDeviceChange);
-      window.removeEventListener("focus", handleDeviceChange);
+      window.removeEventListener("focus", handleResumeRefresh);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [refresh]);

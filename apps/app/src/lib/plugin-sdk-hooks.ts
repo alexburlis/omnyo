@@ -422,7 +422,7 @@ export function useSettings(): PluginSettingsState {
   const query = useQuery({
     queryKey: pluginSdkSettingsQueryKey(pluginId),
     queryFn: () => fetchPluginSdkSettings(fetch, pluginId),
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 
   useThreadInitialLoadPending(query.isLoading);

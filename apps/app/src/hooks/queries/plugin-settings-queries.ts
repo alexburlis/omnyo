@@ -254,16 +254,16 @@ export function usePluginSafeMode(options?: { enabled?: boolean }) {
       (await createPluginsClient(fetch).experimental_getSafeMode({ signal }))
         .enabled,
     enabled: options?.enabled ?? true,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }
 
 export function pluginListQueryOptions(args: { enabled: boolean }) {
   return queryOptions({
-    queryKey: pluginListQueryKey(args.enabled),
+    queryKey: pluginListQueryKey(true),
     queryFn: ({ signal }) => fetchInstalledPlugins(fetch, signal),
     enabled: args.enabled,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -291,6 +291,6 @@ export function usePluginSettingsView(
     queryKey: pluginSettingsViewQueryKey(pluginId),
     queryFn: () => fetchPluginSettingsView(fetch, pluginId),
     enabled: options.enabled,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 }

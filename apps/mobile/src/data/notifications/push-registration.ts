@@ -126,6 +126,7 @@ export function shouldReregister(input: {
 export async function syncPushRegistration(
   deps: PushSyncDeps,
   profile: PushSyncProfile,
+  options?: { skipServerVerify?: boolean },
 ): Promise<PushSyncOutcome> {
   const now = deps.now ?? Date.now;
   const refreshAfterMs = deps.refreshAfterMs ?? PUSH_REGISTRATION_REFRESH_MS;
@@ -176,6 +177,10 @@ export async function syncPushRegistration(
       refreshAfterMs,
     })
   ) {
+    if (options?.skipServerVerify === true) {
+      return { action: "skipped", reason: "up-to-date" };
+    }
+
     let rows: PushSubscriptionRecord[];
 
     try {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   definePluginApp,
+  usePluginResource,
   useRpc,
   type StandardSchemaV1InferOutput,
 } from "@omnyo/plugin-sdk/app";
@@ -45,29 +46,38 @@ function KeepAwakeSettings() {
   const latestRevisionRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
+  const configResource = usePluginResource({
+    key: ["keep-awake-configuration"],
+    staleTime: 60_000,
+    load: () => rpc.call("getConfiguration"),
+  });
+
   useEffect(() => {
-    let loading = true;
     activeRef.current = true;
-    void rpc
-      .call("getConfiguration")
-      .then((configuration) => {
-        if (!loading || !activeRef.current) return;
-        viewRef.current = configuration;
-        confirmedRef.current = configuration;
-        setView(configuration);
-        setSaveState("saved");
-      })
-      .catch((loadError: unknown) => {
-        if (!loading || !activeRef.current) return;
-        setError(errorMessage(loadError));
-        setSaveState("error");
-      });
 
     return () => {
-      loading = false;
       activeRef.current = false;
     };
-  }, [rpc]);
+  }, []);
+
+  useEffect(() => {
+    const configuration = configResource.data;
+
+    if (configuration === undefined) return;
+    viewRef.current = configuration;
+    confirmedRef.current = configuration;
+    setView(configuration);
+    setSaveState("saved");
+  }, [configResource.data]);
+
+  useEffect(() => {
+    if (configResource.status !== "error" || configResource.error === null) {
+      return;
+    }
+
+    setError(errorMessage(configResource.error));
+    setSaveState("error");
+  }, [configResource.error, configResource.status]);
 
   function updateConfiguration(
     update: (current: ConfigurationView) => ConfigurationView,

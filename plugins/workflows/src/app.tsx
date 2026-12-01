@@ -390,7 +390,43 @@ function activateWorkflowAgent(
   if (childThreadId !== null) toThread(childThreadId);
 }
 
+const WORKFLOW_RESOURCE_CACHE_TTL_MS = 60_000;
+
+const workflowResourceCache = new WeakMap<
+  object,
+  Map<string, { state: unknown; fetchedAt: number }>
+>();
+
+function readCachedWorkflowState<State>(
+  rpc: object,
+  cacheKey: string,
+): State | null {
+  const entry = workflowResourceCache.get(rpc)?.get(cacheKey);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= WORKFLOW_RESOURCE_CACHE_TTL_MS) {
+    workflowResourceCache.get(rpc)?.delete(cacheKey);
+
+    return null;
+  }
+
+  return entry.state as State;
+}
+
+function writeCachedWorkflowState(
+  rpc: object,
+  cacheKey: string,
+  state: unknown,
+): void {
+  const existing = workflowResourceCache.get(rpc) ?? new Map();
+  existing.set(cacheKey, { state, fetchedAt: Date.now() });
+  workflowResourceCache.set(rpc, existing);
+}
+
 function useWorkflowResource<State extends { status: string }>({
+  rpc,
+  resourceKey,
   threadId,
   initialState,
   fetchState,
@@ -398,6 +434,8 @@ function useWorkflowResource<State extends { status: string }>({
   isFailing,
   isActive,
 }: {
+  rpc: object;
+  resourceKey: readonly unknown[];
   threadId: string;
   initialState: State;
   fetchState: () => Promise<State>;
@@ -405,7 +443,12 @@ function useWorkflowResource<State extends { status: string }>({
   isFailing: (state: State) => boolean;
   isActive: (state: State) => boolean;
 }) {
-  const [state, setState] = useState<State>(initialState);
+  const cacheKey = JSON.stringify(resourceKey);
+
+  const [state, setState] = useState<State>(
+    () => readCachedWorkflowState<State>(rpc, cacheKey) ?? initialState,
+  );
+
   const requestSequence = useRef(0);
 
   const load = useCallback(async () => {
@@ -413,6 +456,7 @@ function useWorkflowResource<State extends { status: string }>({
 
     try {
       const next = await fetchState();
+      writeCachedWorkflowState(rpc, cacheKey, next);
 
       if (sequence === requestSequence.current) setState(next);
 
@@ -424,24 +468,35 @@ function useWorkflowResource<State extends { status: string }>({
 
       return false;
     }
-  }, [fetchState, onError]);
+  }, [cacheKey, fetchState, onError, rpc]);
 
   useEffect(() => {
+    const cached = readCachedWorkflowState<State>(rpc, cacheKey);
+
+    if (cached !== null) {
+      setState(cached);
+
+      return () => {
+        requestSequence.current += 1;
+      };
+    }
+
     setState(initialState);
     void load();
 
     return () => {
       requestSequence.current += 1;
     };
-  }, [initialState, load]);
+  }, [cacheKey, initialState, load, rpc]);
 
   const refreshOnSignal = useCoalescedLoad(load);
   useRealtime(WORKFLOW_RUNS_REALTIME_CHANNEL, (payload) => {
-    if (
-      workflowRunsSignalThreadId(payload) === threadId &&
-      document.visibilityState !== "hidden"
-    ) {
-      refreshOnSignal();
+    if (workflowRunsSignalThreadId(payload) === threadId) {
+      workflowResourceCache.get(rpc)?.delete(cacheKey);
+
+      if (document.visibilityState !== "hidden") {
+        refreshOnSignal();
+      }
     }
   });
 
@@ -479,6 +534,8 @@ function useWorkflowRun(
   );
 
   const { state, load } = useWorkflowResource<RunLoadState>({
+    rpc,
+    resourceKey: ["workflow-run", threadId, runId],
     threadId,
     initialState: LOADING_RUN_STATE,
     fetchState,
@@ -557,8 +614,10 @@ function useVisibleActivePolling(
 
     if (!wasHidden.current) return;
     wasHidden.current = false;
+
+    if (!active) return;
     void load();
-  }, [load, visible]);
+  }, [active, load, visible]);
 
   useEffect(() => {
     if (connection !== "connected") {
@@ -569,8 +628,10 @@ function useVisibleActivePolling(
 
     if (!wasDisconnected.current) return;
     wasDisconnected.current = false;
+
+    if (!active) return;
     void load();
-  }, [connection, load]);
+  }, [active, connection, load]);
 
   const failingAtStart = useRef(failing);
   useEffect(() => {
@@ -618,6 +679,8 @@ function useActiveWorkflowRuns(threadId: string): ActiveRunsLoadState {
   );
 
   return useWorkflowResource<ActiveRunsLoadState>({
+    rpc,
+    resourceKey: ["workflow-active-runs", threadId],
     threadId,
     initialState: LOADING_ACTIVE_RUNS_STATE,
     fetchState,

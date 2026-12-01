@@ -335,6 +335,8 @@ function AgentStepContainer({
 
       return sdk.hosts.detectProviderClis({ hostId, signal });
     },
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
     retry: false,
   });
 

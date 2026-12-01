@@ -37,10 +37,7 @@ export function AddMachineDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const hosts = useHosts();
-
   const close = (next: boolean) => {
-    if (!next) void hosts.refetch();
     onOpenChange(next);
   };
 

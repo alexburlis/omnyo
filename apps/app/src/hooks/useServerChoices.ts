@@ -1,9 +1,31 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
+import { appQueryClient } from "@/lib/app-query-client";
 import { getServerChoices, type ServerChoice } from "@/lib/server-choices";
+
+const SERVER_CHOICES_QUERY_KEY = ["serverChoices"] as const;
+
+const SERVER_CHOICES_STALE_MS = 5 * 60_000;
 
 export function useServerChoices() {
   const [capability] = useState(getServerChoices);
-  const [choices, setChoices] = useState<ServerChoice[]>([]);
+  const contextClient = useContext(QueryClientContext);
+  const queryClient = contextClient ?? appQueryClient;
+  const hasProvider = contextClient !== undefined;
+
+  const query = useQuery<ServerChoice[]>(
+    {
+      queryKey: SERVER_CHOICES_QUERY_KEY,
+      queryFn: () => capability?.list() ?? Promise.resolve([]),
+      enabled: hasProvider && capability !== null,
+      staleTime: SERVER_CHOICES_STALE_MS,
+      refetchOnWindowFocus: false,
+    },
+    queryClient,
+  );
+
+  const [fallbackChoices, setFallbackChoices] = useState<ServerChoice[]>([]);
+
   useEffect(() => {
     if (capability === null) return;
     let disposed = false;
@@ -12,21 +34,32 @@ export function useServerChoices() {
     const unsubscribe = capability.subscribe((choices) => {
       receivedEvent = true;
 
-      if (!disposed) setChoices(choices);
+      if (disposed) return;
+
+      if (hasProvider) {
+        queryClient.setQueryData(SERVER_CHOICES_QUERY_KEY, choices);
+      } else {
+        setFallbackChoices(choices);
+      }
     });
 
-    void capability
-      .list()
-      .then((choices) => {
-        if (!disposed && !receivedEvent) setChoices(choices);
-      })
-      .catch(() => undefined);
+    if (!hasProvider) {
+      void capability
+        .list()
+        .then((choices) => {
+          if (!disposed && !receivedEvent) setFallbackChoices(choices);
+        })
+        .catch(() => undefined);
+    }
 
     return () => {
       disposed = true;
       unsubscribe();
     };
-  }, [capability]);
+  }, [capability, hasProvider, queryClient]);
 
-  return { choices, select: capability?.select };
+  return {
+    choices: hasProvider ? (query.data ?? []) : fallbackChoices,
+    select: capability?.select,
+  };
 }

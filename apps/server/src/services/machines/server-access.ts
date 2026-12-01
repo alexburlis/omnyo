@@ -5,6 +5,10 @@ import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { readPrimaryHostIdFromDataDir } from "../hosts/primary-host.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../lib/async-ttl-memo.js";
+import {
   createDirectProof,
   createCurrentPrimaryProof,
   directAccessCoordinatorStatus,
@@ -169,6 +173,66 @@ export async function serverAccessStatus(
   return { ...configuration, providers };
 }
 
+const DIRECT_ACCESS_PROBE_TTL_MS = 15_000;
+
+type DirectAccessWorkerStatus = Extract<
+  HostDirectAccessStatus,
+  { status: "available" }
+>["worker"];
+
+const directAccessProbeCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, DirectAccessWorkerStatus>
+>();
+
+const subscribedDirectAccessProbeDbs = new WeakSet<object>();
+
+function getDirectAccessProbeCache(
+  deps: Dependencies,
+): AsyncTtlMemo<string, DirectAccessWorkerStatus> {
+  if (!subscribedDirectAccessProbeDbs.has(deps.db)) {
+    subscribedDirectAccessProbeDbs.add(deps.db);
+
+    if (typeof deps.hub.onChangedMessage === "function") {
+      deps.hub.onChangedMessage((message) => {
+        if (
+          message.entity === "host" &&
+          message.changes.some(
+            (change) =>
+              change === "host-connected" || change === "host-disconnected",
+          )
+        ) {
+          directAccessProbeCaches
+            .get(deps.db)
+            ?.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
+        }
+      });
+    }
+  }
+
+  let cache = directAccessProbeCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<string, DirectAccessWorkerStatus>({
+      ttlMs: (worker) =>
+        worker.status === "available" ? DIRECT_ACCESS_PROBE_TTL_MS : 0,
+      maxEntries: 128,
+    });
+    directAccessProbeCaches.set(deps.db, cache);
+  }
+
+  return cache;
+}
+
+function invalidateDirectAccessProbeCache(
+  deps: Dependencies,
+  hostId: string,
+): void {
+  directAccessProbeCaches
+    .get(deps.db)
+    ?.invalidateWhere((key) => key.startsWith(`${hostId}\0`));
+}
+
 export async function directAccessStatus(
   deps: AppDeps,
   hostId: string,
@@ -191,47 +255,50 @@ export async function directAccessStatus(
       },
     };
 
-  try {
-    const worker = await callHostOnlineRpc(deps, {
-      hostId,
-      timeoutMs: 3_000,
-      command: { type: "server_access.inspect_direct_probe" },
-    });
+  const worker = await getDirectAccessProbeCache(deps).run(
+    `${hostId}\0${session.id}`,
+    async (): Promise<DirectAccessWorkerStatus> => {
+      try {
+        const result = await callHostOnlineRpc(deps, {
+          hostId,
+          timeoutMs: 3_000,
+          command: { type: "server_access.inspect_direct_probe" },
+        });
 
-    if (
-      worker.hostId !== hostId ||
-      worker.workerInstanceId !== session.instanceId ||
-      worker.sessionId !== session.id ||
-      getLatestSessionForHost(deps.db, { hostId })?.id !== session.id
-    )
-      throw new ApiError(
-        409,
-        "direct_access_inspection_changed",
-        "Worker identity changed during probe inspection",
-      );
+        if (
+          result.hostId !== hostId ||
+          result.workerInstanceId !== session.instanceId ||
+          result.sessionId !== session.id ||
+          getLatestSessionForHost(deps.db, { hostId })?.id !== session.id
+        )
+          throw new ApiError(
+            409,
+            "direct_access_inspection_changed",
+            "Worker identity changed during probe inspection",
+          );
 
-    return {
-      status: "available",
-      coordinator,
-      worker: { status: "available", ...worker },
-    };
-  } catch (error) {
-    return {
-      status: "available",
-      coordinator,
-      worker: {
-        status: "unavailable",
-        code:
-          error instanceof ApiError
-            ? error.body.code
-            : "direct_access_inspection_failed",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Worker probe inspection failed",
-      },
-    };
-  }
+        return { status: "available", ...result };
+      } catch (error) {
+        return {
+          status: "unavailable",
+          code:
+            error instanceof ApiError
+              ? error.body.code
+              : "direct_access_inspection_failed",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Worker probe inspection failed",
+        };
+      }
+    },
+  );
+
+  return {
+    status: "available",
+    coordinator,
+    worker,
+  };
 }
 
 function acquisitionKey(
@@ -647,6 +714,7 @@ async function confirmCurrentPrimaryAndDrain(
   } finally {
     if (state.proofs.get(proof.challenge) === proof)
       state.proofs.delete(proof.challenge);
+    invalidateDirectAccessProbeCache(deps, hostId);
   }
 }
 
@@ -904,6 +972,8 @@ export async function convertToDirect(
         state.holds.get(hostId) === challenge)
     )
       state.holds.delete(hostId);
+
+    if (probeSent) invalidateDirectAccessProbeCache(deps, hostId);
   }
 }
 

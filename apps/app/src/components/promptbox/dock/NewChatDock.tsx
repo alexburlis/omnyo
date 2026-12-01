@@ -590,7 +590,6 @@ function WhereLine({
       {!projectless && host !== null && projectId !== null ? (
         <>
           <WorkspaceMenu
-            key={host.id}
             projectId={projectId}
             host={host}
             workspace={where.workspace}
@@ -698,7 +697,6 @@ function StageWhereControls({
     <>
       {hasWorkspaceMenu ? (
         <WorkspaceMenu
-          key={host.id}
           projectId={projectId}
           host={host}
           workspace={where.workspace}
@@ -1044,11 +1042,18 @@ function WorkspaceMenu({
 
   const choose = (next: Exclude<NewChatWorkspace, { kind: "personal" }>) => {
     setOpen(false);
+    setQuery("");
     onPick(next);
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+
+    if (!nextOpen) setQuery("");
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       {stage === undefined ? null : (
         <PopoverAnchor asChild>
           <span className="flex min-w-0 items-center gap-0.5">

@@ -1449,6 +1449,19 @@ export function createApp(
 
   setPluginAgentContributions(pluginService);
 
+  deps.hub.onChangedMessage((message) => {
+    if (
+      message.entity === "host" &&
+      (message.changes.includes("host-connected") ||
+        message.changes.includes("host-disconnected"))
+    ) {
+      deps.providerRegistry.forgetInstalledForHost(message.id);
+      deps.lifecycleDedupers.providerModelCatalogs.clearFailuresForHost(
+        message.id,
+      );
+    }
+  });
+
   const serverMove = createServerMoveCoordinator(
     createDefaultServerMoveEnvironment({
       appSurface: serverMoveOptions.appSurface,

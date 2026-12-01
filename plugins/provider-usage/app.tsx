@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
@@ -72,6 +73,10 @@ export interface UsageStoreSnapshot {
 const ALL_PROVIDERS_TAB_ID = "all";
 
 const CARD_MAX_AGE_MS = 2 * 60_000;
+
+const CARD_STALE_TIME_MS = 60_000;
+
+const lastCardRefreshAtByKey = new Map<string, number>();
 
 const FOCUS_MAX_AGE_MS = 5 * 60_000;
 
@@ -683,6 +688,11 @@ export function ProviderUsageStatusContent({
 
   const refreshProviderKey = refreshProviderIds.join("\n");
 
+  const hasMeasuredUsageRef = useRef(false);
+  hasMeasuredUsageRef.current = activeAccounts.some(
+    (account) => account.usage !== null,
+  );
+
   useEffect(() => {
     if (!refreshEnabled) return;
 
@@ -690,6 +700,21 @@ export function ProviderUsageStatusContent({
 
     const refresh = () => {
       if (document.visibilityState === "hidden") return;
+      const cacheKey = `${pluginId}\0${activeMachineId}\0${refreshProviderKey}`;
+      const now = Date.now();
+      const last = lastCardRefreshAtByKey.get(cacheKey);
+
+      if (
+        hasMeasuredUsageRef.current &&
+        last !== undefined &&
+        last <= now &&
+        now - last < CARD_STALE_TIME_MS
+      ) {
+        return;
+      }
+
+      lastCardRefreshAtByKey.set(cacheKey, now);
+
       void refreshUsage({
         pluginId,
         force: false,
@@ -1025,6 +1050,7 @@ export default definePluginApp((app) => {
   app.contentScripts.register({
     id: "refresh-usage",
     mount({ pluginId, signal }) {
+      lastCardRefreshAtByKey.clear();
       let timer: number | null = null;
       let hiddenAt = document.visibilityState === "hidden" ? Date.now() : null;
       let blurredAt: number | null = null;
@@ -1101,6 +1127,8 @@ export default definePluginApp((app) => {
       scheduleSafetyRefresh();
 
       return () => {
+        lastCardRefreshAtByKey.clear();
+
         if (timer !== null) window.clearTimeout(timer);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         window.removeEventListener("blur", onBlur);

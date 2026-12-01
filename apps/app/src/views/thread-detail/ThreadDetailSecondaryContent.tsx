@@ -93,7 +93,12 @@ function ThreadDetailSecondaryContentBody({
       originKind: "fork",
       archived: false,
     },
-    { enabled: isSecondaryPanelOpen },
+    {
+      enabled:
+        isSecondaryPanelOpen &&
+        (threadSecondaryPanelProps.activeTab == null ||
+          threadSecondaryPanelProps.activeTab.kind === "thread-info"),
+    },
   );
 
   const hasForks = (forksQuery.data?.length ?? 0) > 0;

@@ -1940,4 +1940,95 @@ describe("useThreadCreationOptions", () => {
       });
     });
   });
+
+  it("keeps Claude model options ready and reuses cached profiles across project switches on the same machine", async () => {
+    const profileId = "11111111-1111-4111-8111-111111111111";
+
+    const profileResponse = {
+      action: "list" as const,
+      supported: true,
+      profiles: [
+        {
+          id: profileId,
+          label: "Personal",
+          status: "ready" as const,
+          loginExpiresAt: null,
+        },
+      ],
+      defaultSelection: { kind: "profile" as const, profileId },
+    };
+
+    const projectBDeferred =
+      createDeferredPromise<
+        Awaited<ReturnType<typeof sdk.providers.claudeProfiles.list>>
+      >();
+
+    vi.mocked(sdk.providers.claudeProfiles.list).mockImplementation(
+      async ({ projectId }) => {
+        if (projectId === "project-b") return projectBDeferred.promise;
+
+        return profileResponse;
+      },
+    );
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(
+      claudeExecutionOptionsResponse(),
+    );
+
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+
+    queryClient.setQueryData(
+      systemProvidersQueryKey({
+        capability: null,
+        environmentId: null,
+        hostId: "host-native",
+      }),
+      claudeExecutionOptionsResponse().providers,
+    );
+
+    const { result, rerender } = renderHook(
+      ({ claudeProjectId }: { claudeProjectId: string }) =>
+        useThreadCreationOptions({
+          ...claudeThreadCreationArgs("new-chat-switch", "claude-opus-4-8[1m]"),
+          environmentHostId: "host-native",
+          claudeProjectId,
+        }),
+      { initialProps: { claudeProjectId: "project-a" }, wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.modelOptions.map((option) => option.value)).toEqual(
+        ["claude-opus-4-8[1m]", "claude-sonnet-5"],
+      );
+    });
+    expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(1);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+
+    rerender({ claudeProjectId: "project-b" });
+
+    expect(result.current.isLoadingModels).toBe(false);
+    expect(result.current.modelOptions.map((option) => option.value)).toEqual([
+      "claude-opus-4-8[1m]",
+      "claude-sonnet-5",
+    ]);
+
+    await waitFor(() =>
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledWith({
+        hostId: "host-native",
+        projectId: "project-b",
+      }),
+    );
+
+    await act(async () => projectBDeferred.resolve(profileResponse));
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+
+    rerender({ claudeProjectId: "project-a" });
+    await act(async () => Promise.resolve());
+
+    expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(2);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+    expect(result.current.modelOptions.map((option) => option.value)).toEqual([
+      "claude-opus-4-8[1m]",
+      "claude-sonnet-5",
+    ]);
+  });
 });

@@ -2,6 +2,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState } from "@omnyo/plugin-sdk/app";
 import { useTasksRpc } from "./data.js";
 
+const SIDEBAR_OPEN_TASK_COUNT_TTL_MS = 60_000;
+
+const sidebarOpenTaskCountCache = new WeakMap<
+  object,
+  { count: number; fetchedAt: number }
+>();
+
+function readCachedSidebarOpenTaskCount(rpc: object): number | null {
+  const entry = sidebarOpenTaskCountCache.get(rpc);
+
+  if (!entry) return null;
+
+  if (Date.now() - entry.fetchedAt >= SIDEBAR_OPEN_TASK_COUNT_TTL_MS) {
+    sidebarOpenTaskCountCache.delete(rpc);
+
+    return null;
+  }
+
+  return entry.count;
+}
+
 export function TasksSidebarAccessory() {
   const rpc = useTasksRpc();
   const rpcRef = useRef(rpc);
@@ -14,7 +35,9 @@ export function TasksSidebarAccessory() {
     refreshQueued: false,
   });
 
-  const [count, setCount] = useState<number | null>(null);
+  const [count, setCount] = useState<number | null>(() =>
+    readCachedSidebarOpenTaskCount(rpc),
+  );
 
   const refresh = useCallback(() => {
     const request = requestState.current;
@@ -34,6 +57,11 @@ export function TasksSidebarAccessory() {
             const { openTaskCount } = await rpcRef.current.call(
               "sidebarOpenTaskCount",
             );
+
+            sidebarOpenTaskCountCache.set(rpcRef.current, {
+              count: openTaskCount,
+              fetchedAt: Date.now(),
+            });
 
             if (request.isMounted) setCount(openTaskCount);
           } catch {}
@@ -55,8 +83,19 @@ export function TasksSidebarAccessory() {
   }, []);
 
   useEffect(() => {
-    if (connectionState === "connected") refresh();
-  }, [connectionState, refresh]);
+    if (connectionState !== "connected") return;
+
+    const cached = readCachedSidebarOpenTaskCount(rpc);
+
+    if (cached !== null) {
+      setCount(cached);
+
+      return;
+    }
+
+    refresh();
+  }, [connectionState, refresh, rpc]);
+
   useRealtime("tasks:changed", refresh);
   useRealtime("projects:changed", refresh);
 
