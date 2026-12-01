@@ -237,3 +237,58 @@ it("cancels prior merge recheck timer when a new sync starts and resets sync bac
     vi.useRealTimers();
   }
 });
+
+it("aborts in-flight host RPCs promptly when the sync service stops without aborting plugin lifetime", async () => {
+  let inflightSignal: AbortSignal | undefined;
+  const ghStarted = deferred<void>();
+
+  const { api, harness } = createFakePluginHost({
+    settings: { extraRepos: "acme/widgets" },
+    sdk: {
+      projects: { list: async () => [] },
+      hosts: { list: async () => [] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "authStatus") return { state: "ready", error: null };
+
+      if (call.method === "gh") {
+        const signal = call.signal;
+
+        if (signal === undefined) throw new Error("Expected abort signal");
+        inflightSignal = signal;
+        ghStarted.resolve();
+
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted by service stop")), {
+            once: true,
+          });
+        });
+      }
+
+      return { repos: [], problems: [] };
+    },
+  });
+
+  let service: ReturnType<typeof harness.behavior.runService> | null = null;
+
+  try {
+    await plugin(api);
+    service = harness.behavior.runService("sync");
+    await ghStarted.promise;
+
+    service.controller.abort();
+    await service.done;
+
+    expect(inflightSignal?.aborted).toBe(true);
+    await expect(harness.behavior.callRpc("counts", null)).resolves.toMatchObject({
+      issues: 0,
+      prs: 0,
+    });
+  } finally {
+    service?.controller.abort();
+    await service?.done;
+    await harness.lifecycle.dispose();
+  }
+});

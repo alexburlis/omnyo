@@ -997,6 +997,38 @@ export default async function plugin(api: PluginApi) {
 
   const lifetime = new AbortController();
   api.onDispose(() => lifetime.abort());
+
+  function combineSignals(signal?: AbortSignal): AbortSignal {
+    return signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, signal]);
+  }
+
+  function raceWithAbort<Value>(promise: Promise<Value>, signal?: AbortSignal): Promise<Value> {
+    if (signal === undefined) return promise;
+
+    if (signal.aborted) {
+      return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    }
+
+    return new Promise<Value>((resolve, reject) => {
+      const onAbort = () => {
+        reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+      };
+
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
   const discovery = api.hosts.experimental_client({ contract: discoveryContract });
 
   type GhAuthState =
@@ -1050,33 +1082,37 @@ export default async function plugin(api: PluginApi) {
     return ghHost;
   }
 
-  async function gh(args: string[], timeoutMs = 30_000): Promise<string> {
+  async function gh(args: string[], timeoutMs = 30_000, signal?: AbortSignal): Promise<string> {
+    const callSignal = combineSignals(signal);
+    callSignal.throwIfAborted();
     const lookup = ghHostId();
-    const hostId = await lookup;
+    const hostId = await raceWithAbort(lookup, callSignal);
 
     try {
       const result = await discovery.call(
         "gh",
         { args, timeoutMs },
-        { hostId, timeoutMs: timeoutMs + 10_000, signal: lifetime.signal },
+        { hostId, timeoutMs: timeoutMs + 10_000, signal: callSignal },
       );
 
       return result.stdout;
     } catch (error) {
-      if (ghHost === lookup) ghHost = null;
+      if (!callSignal.aborted && ghHost === lookup) ghHost = null;
       throw error;
     }
   }
 
-  async function probeAuth(): Promise<void> {
+  async function probeAuth(signal?: AbortSignal): Promise<void> {
+    const callSignal = combineSignals(signal);
+    callSignal.throwIfAborted();
     const lookup = ghHostId();
 
-    const status = await lookup
+    const status = await raceWithAbort(lookup, callSignal)
       .then((hostId) =>
-        discovery.call("authStatus", null, { hostId, timeoutMs: 30_000, signal: lifetime.signal }),
+        discovery.call("authStatus", null, { hostId, timeoutMs: 30_000, signal: callSignal }),
       )
       .catch(() => {
-        lifetime.signal.throwIfAborted();
+        callSignal.throwIfAborted();
 
         if (ghHost === lookup) ghHost = null;
         ghAuthState = { kind: "unavailable", error: ghMachineUnavailable };
@@ -1107,14 +1143,14 @@ export default async function plugin(api: PluginApi) {
 
   let authProbe: Promise<void> | null = null;
 
-  function checkAuth(): Promise<void> {
+  function checkAuth(signal?: AbortSignal): Promise<void> {
     if (authProbe === null) {
-      authProbe = probeAuth().finally(() => {
+      authProbe = probeAuth(signal).finally(() => {
         authProbe = null;
       });
     }
 
-    return authProbe;
+    return raceWithAbort(authProbe, signal);
   }
 
   type CatalogSnapshot = {
@@ -1207,16 +1243,21 @@ export default async function plugin(api: PluginApi) {
     api.realtime.publish("data-changed", {});
   });
 
-  async function collectRepos(): Promise<CatalogSnapshot> {
+  async function collectRepos(signal?: AbortSignal): Promise<CatalogSnapshot> {
+    const callSignal = combineSignals(signal);
+    callSignal.throwIfAborted();
     const byRepo = new Map<string, RepoInfo>();
     const warnings: string[] = [];
     const notices: string[] = [];
 
-    const [projects, hosts, savedDiscovery] = await Promise.all([
-      api.sdk.projects.list(),
-      api.sdk.hosts.list(),
-      api.storage.kv.get("host-discovery"),
-    ]);
+    const [projects, hosts, savedDiscovery] = await raceWithAbort(
+      Promise.all([
+        api.sdk.projects.list(),
+        api.sdk.hosts.list(),
+        api.storage.kv.get("host-discovery"),
+      ]),
+      callSignal,
+    );
 
     const lastDiscovery = hostDiscoverySchema.parse(savedDiscovery ?? {});
     const hostById = new Map(hosts.map((host) => [host.id, host]));
@@ -1236,6 +1277,7 @@ export default async function plugin(api: PluginApi) {
       hostId: string,
       roots: { path: string }[],
     ): Promise<{ found: { repo: string; path: string }[]; warnings: string[]; notice?: string }> {
+      callSignal.throwIfAborted();
       const host = hostById.get(hostId);
       const name = host?.name ?? hostId;
       const previous = lastDiscovery[hostId];
@@ -1258,7 +1300,7 @@ export default async function plugin(api: PluginApi) {
         const discovered = await discovery.call(
           "discover",
           { roots: roots.map((source) => source.path) },
-          { hostId, signal: lifetime.signal },
+          { hostId, signal: callSignal },
         );
 
         lastDiscovery[hostId] = {
@@ -1268,7 +1310,7 @@ export default async function plugin(api: PluginApi) {
 
         return { found: discovered.repos, warnings: discovered.problems };
       } catch {
-        lifetime.signal.throwIfAborted();
+        callSignal.throwIfAborted();
 
         return {
           found: previous?.repos ?? [],
@@ -1346,7 +1388,15 @@ export default async function plugin(api: PluginApi) {
     };
   }
 
-  function discoverCatalogSnapshot(force = false): Promise<CatalogSnapshot> {
+  function discoverCatalogSnapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
+    const callSignal = combineSignals(signal);
+
+    if (callSignal.aborted) {
+      return Promise.reject(
+        callSignal.reason instanceof Error ? callSignal.reason : new Error("Aborted"),
+      );
+    }
+
     switch (repoCatalog.kind) {
       case "ready":
         if (!force) return Promise.resolve(repoCatalog.snapshot);
@@ -1357,11 +1407,14 @@ export default async function plugin(api: PluginApi) {
           repoCatalog = { ...repoCatalog, stale: true };
         }
 
-        if (!repoCatalog.stale) return repoCatalog.promise;
+        if (!repoCatalog.stale) return raceWithAbort(repoCatalog.promise, callSignal);
 
-        return repoCatalog.promise.then(
-          () => discoverCatalogSnapshot(false),
-          () => discoverCatalogSnapshot(false),
+        return raceWithAbort(
+          repoCatalog.promise.then(
+            () => discoverCatalogSnapshot(false, callSignal),
+            () => discoverCatalogSnapshot(false, callSignal),
+          ),
+          callSignal,
         );
       case "empty":
         break;
@@ -1372,7 +1425,7 @@ export default async function plugin(api: PluginApi) {
     const generation = ++catalogGeneration;
     const previous = currentCatalogSnapshot();
 
-    const promise = collectRepos().then(
+    const promise = collectRepos(callSignal).then(
       (snapshot) => {
         if (
           repoCatalog.kind === "discovering" &&
@@ -1404,7 +1457,7 @@ export default async function plugin(api: PluginApi) {
       last: previous,
     };
 
-    return promise;
+    return raceWithAbort(promise, callSignal);
   }
 
   async function discoverRepos(force = false): Promise<RepoInfo[]> {
@@ -1640,12 +1693,15 @@ export default async function plugin(api: PluginApi) {
 
   const renameChecked = new Set<string>();
 
-  async function resolveRenamedRows(active: Set<string>): Promise<void> {
+  async function resolveRenamedRows(active: Set<string>, signal?: AbortSignal): Promise<void> {
+    const callSignal = combineSignals(signal);
+
     const stored = z
       .array(z.object({ repo: z.string() }))
       .parse(db.prepare("SELECT DISTINCT repo FROM items").all());
 
     for (const { repo } of stored) {
+      callSignal.throwIfAborted();
       const key = repo.toLowerCase();
 
       if (active.has(key) || renameChecked.has(key) || isExcludedRepo(repo) || !isRepoName(repo))
@@ -1654,23 +1710,28 @@ export default async function plugin(api: PluginApi) {
       let canonical: string | null;
 
       try {
-        const raw = await gh([
-          "api",
-          "graphql",
-          "--hostname",
-          GH_HOST,
-          "-f",
-          `query=${repositoryNameQuery}`,
-          "-f",
-          `owner=${owner}`,
-          "-f",
-          `name=${name}`,
-        ]);
+        const raw = await gh(
+          [
+            "api",
+            "graphql",
+            "--hostname",
+            GH_HOST,
+            "-f",
+            `query=${repositoryNameQuery}`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+          ],
+          30_000,
+          callSignal,
+        );
 
         canonical =
           repositoryNameSchema.parse(JSON.parse(raw)).data.repository?.nameWithOwner ?? null;
         renameChecked.add(key);
       } catch (error) {
+        callSignal.throwIfAborted();
         api.log.warn(`could not check ${repo} for a rename: ${errorMessage(error)}`);
         continue;
       }
@@ -1782,18 +1843,22 @@ export default async function plugin(api: PluginApi) {
         .join(" ");
 
       try {
-        const raw = await gh([
-          "api",
-          "graphql",
-          "--hostname",
-          GH_HOST,
-          "-f",
-          `query=query MergeStates($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
-          "-f",
-          `owner=${owner}`,
-          "-f",
-          `name=${name}`,
-        ]);
+        const raw = await gh(
+          [
+            "api",
+            "graphql",
+            "--hostname",
+            GH_HOST,
+            "-f",
+            `query=query MergeStates($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+          ],
+          30_000,
+          signal,
+        );
 
         if (signal.aborted) return updated;
         const states = mergeStatesSchema.parse(JSON.parse(raw)).data.repository;
@@ -1817,22 +1882,71 @@ export default async function plugin(api: PluginApi) {
     return updated;
   }
 
-  let syncing: Promise<z.infer<typeof syncResultSchema>> | null = null;
+  type ActiveSync = {
+    promise: Promise<z.infer<typeof syncResultSchema>>;
+    controller: AbortController;
+    waiters: number;
+    settled: boolean;
+  };
 
-  function syncAll(): Promise<z.infer<typeof syncResultSchema>> {
-    syncing ??= runSync().finally(() => {
-      syncing = null;
-    });
+  let syncing: ActiveSync | null = null;
 
-    return syncing;
+  function syncAll(signal?: AbortSignal): Promise<z.infer<typeof syncResultSchema>> {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    }
+
+    if (syncing === null) {
+      const controller = new AbortController();
+
+      const active: ActiveSync = {
+        controller,
+        waiters: 0,
+        settled: false,
+        promise: runSync(combineSignals(controller.signal)).finally(() => {
+          active.settled = true;
+
+          if (syncing === active) syncing = null;
+        }),
+      };
+
+      syncing = active;
+    }
+
+    const active = syncing;
+    active.waiters += 1;
+
+    if (signal !== undefined) {
+      let released = false;
+
+      const onAbort = () => {
+        if (released || active.settled) return;
+        released = true;
+        active.waiters -= 1;
+
+        if (active.waiters === 0) active.controller.abort(signal.reason);
+      };
+
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+      };
+
+      signal.addEventListener("abort", onAbort, { once: true });
+      void active.promise.then(cleanup, cleanup);
+    }
+
+    return raceWithAbort(active.promise, signal);
   }
 
-  async function runSync(): Promise<{ repos: number; items: number }> {
+  async function runSync(signal?: AbortSignal): Promise<{ repos: number; items: number }> {
+    const runSignal = combineSignals(signal);
+    runSignal.throwIfAborted();
     cancelMergeRecheck();
 
     try {
-      await checkAuth();
+      await checkAuth(runSignal);
     } catch (error) {
+      if (runSignal.aborted) throw error;
       api.realtime.publish("data-changed", {});
       throw error;
     }
@@ -1840,8 +1954,9 @@ export default async function plugin(api: PluginApi) {
     let viewer: string;
 
     try {
-      viewer = await refreshViewer();
+      viewer = await refreshViewer(runSignal);
     } catch (error) {
+      if (runSignal.aborted) throw error;
       syncWarnings = [
         "Could not read the signed-in GitHub account; any displayed rows are from the previous sync.",
       ];
@@ -1849,7 +1964,7 @@ export default async function plugin(api: PluginApi) {
       throw ghUnavailable(`could not read the signed-in GitHub account: ${errorMessage(error)}`);
     }
 
-    const catalog = await discoverCatalogSnapshot(true);
+    const catalog = await discoverCatalogSnapshot(true, runSignal);
     const repos = catalog.repos.filter(({ repo }) => !isExcludedRepo(repo));
 
     const warnings: string[] = [];
@@ -1860,6 +1975,8 @@ export default async function plugin(api: PluginApi) {
     const included = repos.filter(({ repo }) => !isExcludedRepo(repo));
 
     for (let offset = 0; offset < included.length; offset += 2) {
+      runSignal.throwIfAborted();
+
       type Outcome = { repo: string } & (
         | { fetched: Awaited<ReturnType<typeof fetchRepoItems>> }
         | { error: unknown }
@@ -1870,12 +1987,17 @@ export default async function plugin(api: PluginApi) {
       const results = await Promise.all(
         batch.map(async ({ repo }): Promise<Outcome> => {
           try {
-            return { repo, fetched: await fetchRepoItems(gh, repo, viewer) };
+            return {
+              repo,
+              fetched: await fetchRepoItems((args) => gh(args, 30_000, runSignal), repo, viewer),
+            };
           } catch (error) {
             return { repo, error };
           }
         }),
       );
+
+      runSignal.throwIfAborted();
 
       for (const result of results) {
         const { repo } = result;
@@ -1916,7 +2038,11 @@ export default async function plugin(api: PluginApi) {
 
     const repoCount = activeRepoNames.size;
 
-    if (catalog.warnings.length === 0) await resolveRenamedRows(activeRepoNames);
+    runSignal.throwIfAborted();
+
+    if (catalog.warnings.length === 0) await resolveRenamedRows(activeRepoNames, runSignal);
+
+    runSignal.throwIfAborted();
 
     await api.storage.kv.set("sync-cursor", {
       lastSyncedAt: new Date().toISOString(),
@@ -1969,9 +2095,11 @@ export default async function plugin(api: PluginApi) {
           let nextFailures = 0;
 
           try {
-            await syncAll();
+            await syncAll(signal);
             nextFailures = 0;
           } catch (error) {
+            if (signal.aborted) break;
+
             if (!isGhUnavailableError(error)) throw error;
             const currentFailures = syncLoop.kind === "syncing" ? syncLoop.failures : 0;
             nextFailures = currentFailures + 1;
@@ -2126,8 +2254,8 @@ export default async function plugin(api: PluginApi) {
     return await refreshViewer();
   }
 
-  async function refreshViewer(): Promise<string> {
-    const raw = await gh(["api", "user"], 15_000);
+  async function refreshViewer(signal?: AbortSignal): Promise<string> {
+    const raw = await gh(["api", "user"], 15_000, signal);
     const login = ghLoginSchema.parse(JSON.parse(raw)).login;
 
     if (login.length === 0) throw new Error("could not resolve the gh viewer login");
