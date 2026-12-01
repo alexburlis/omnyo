@@ -132,4 +132,37 @@ describe("tunnel proof headers across HTTP and WebSocket streams", () => {
     await vi.waitFor(() => expect(wsHeaders).toHaveLength(2));
     expect(wsHeaders[1]?.[TUNNEL_PROOF_HEADER]).toBeUndefined();
   });
+
+  it("shares the registered proof across separately bundled or imported module instances", async () => {
+    const origin = "http://127.0.0.1:41234";
+    const unregister = registerTunnelProof(origin, "cross-bundle-token");
+    cleanups.push(unregister);
+
+    const sharedRegistry = Reflect.get(
+      globalThis,
+      Symbol.for("omnyo.tunnelClient.proofsByOrigin.v1"),
+    );
+
+    expect(sharedRegistry).toBeInstanceOf(Map);
+    expect((sharedRegistry as Map<string, string>).get(origin)).toBe(
+      "cross-bundle-token",
+    );
+
+    const separateModuleUrl = new URL(
+      "../src/proof.ts?separate-bundle=1",
+      import.meta.url,
+    ).href;
+
+    const separateModule = (await import(
+      separateModuleUrl
+    )) as typeof import("../src/proof.js");
+
+    expect(separateModule.getTunnelProof(`${origin}/ws`)).toBe(
+      "cross-bundle-token",
+    );
+
+    unregister();
+    expect((sharedRegistry as Map<string, string>).get(origin)).toBeUndefined();
+    expect(separateModule.getTunnelProof(`${origin}/ws`)).toBeUndefined();
+  });
 });
