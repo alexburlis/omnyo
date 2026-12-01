@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
@@ -60,34 +60,86 @@ export function ThreadPane({
     null,
   );
 
-  const loadThread = useCallback(async () => {
-    try {
-      const res = await rpc.call("messages.getThread", { rootMessageId });
-      setRootMessage(res.rootMessage);
-      setReplies(res.replies);
-      setChannelId(res.channelId);
-      setChannelName(res.channelName);
-      setChannelKind(res.channelKind);
-      bootstrapState.invalidate();
-    } finally {
-      setLoading(false);
-    }
-  }, [bootstrapState, rootMessageId, rpc]);
+  const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
+  invalidateBootstrapRef.current = bootstrapState.invalidate;
+  const activeRootRef = useRef(rootMessageId);
+  activeRootRef.current = rootMessageId;
+  const loadingInFlightRef = useRef(false);
+  const reloadQueuedRef = useRef(false);
+
+  const loadThreadRef = useRef<
+    (options?: { silent?: boolean }) => Promise<void>
+  >(async () => {});
+
+  const loadThread = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (loadingInFlightRef.current) {
+        reloadQueuedRef.current = true;
+
+        return;
+      }
+
+      const requestedRootId = rootMessageId;
+      loadingInFlightRef.current = true;
+
+      if (!options?.silent) {
+        setLoading(true);
+      }
+
+      try {
+        const res = await rpc.call("messages.getThread", {
+          rootMessageId: requestedRootId,
+        });
+
+        if (activeRootRef.current !== requestedRootId) {
+          return;
+        }
+
+        setRootMessage(res.rootMessage);
+        setReplies(res.replies);
+        setChannelId(res.channelId);
+        setChannelName(res.channelName);
+        setChannelKind(res.channelKind);
+
+        if (!options?.silent) {
+          invalidateBootstrapRef.current();
+        }
+      } finally {
+        loadingInFlightRef.current = false;
+
+        if (activeRootRef.current === requestedRootId) {
+          setLoading(false);
+        }
+
+        if (reloadQueuedRef.current) {
+          reloadQueuedRef.current = false;
+          void loadThreadRef.current({ silent: true });
+        }
+      }
+    },
+    [rootMessageId, rpc],
+  );
+
+  loadThreadRef.current = loadThread;
 
   useEffect(() => {
-    setLoading(true);
+    reloadQueuedRef.current = false;
     void loadThread();
   }, [loadThread]);
 
   useEffect(
     () =>
       subscribeChatRealtimeEvent((event) => {
+        if (event.type === "read.updated") {
+          return;
+        }
+
         if (
           event.type === "reconcile" ||
           event.messageId === rootMessageId ||
           event.parentMessageId === rootMessageId
         ) {
-          void loadThread();
+          void loadThread({ silent: true });
         }
       }),
     [loadThread, rootMessageId],
@@ -143,15 +195,15 @@ export function ThreadPane({
                 onToggleReaction={(messageId, emoji) => {
                   void rpc
                     .call("reactions.toggle", { messageId, emoji })
-                    .then(() => loadThread());
+                    .then(() => loadThread({ silent: true }));
                 }}
                 onEditMessage={async (messageId, body) => {
                   await rpc.call("messages.edit", { messageId, body });
-                  await loadThread();
+                  await loadThread({ silent: true });
                 }}
                 onDeleteMessage={async (messageId) => {
                   await rpc.call("messages.delete", { messageId });
-                  await loadThread();
+                  await loadThread({ silent: true });
                 }}
                 onCopyLink={(id) => onCopyLink(id)}
                 onOpenLightbox={setLightboxImage}
@@ -172,15 +224,15 @@ export function ThreadPane({
                   onToggleReaction={(messageId, emoji) => {
                     void rpc
                       .call("reactions.toggle", { messageId, emoji })
-                      .then(() => loadThread());
+                      .then(() => loadThread({ silent: true }));
                   }}
                   onEditMessage={async (messageId, body) => {
                     await rpc.call("messages.edit", { messageId, body });
-                    await loadThread();
+                    await loadThread({ silent: true });
                   }}
                   onDeleteMessage={async (messageId) => {
                     await rpc.call("messages.delete", { messageId });
-                    await loadThread();
+                    await loadThread({ silent: true });
                   }}
                   onCopyLink={(id) => onCopyLink(id, rootMessage.id)}
                   onOpenLightbox={setLightboxImage}
@@ -212,7 +264,7 @@ export function ThreadPane({
                 broadcastToChannel,
                 attachmentIds,
               });
-              await loadThread();
+              await loadThread({ silent: true });
             }}
           />
         </div>

@@ -3045,6 +3045,7 @@ describe("connect CLI", () => {
 
       for (const [method, input] of [
         ["status", null],
+        ["pairingStatus", null],
         ["setRemoteAccess", { enabled: true }],
         ["expose", { port: 8000 }],
         ["unexpose", { port: 8000 }],
@@ -3061,6 +3062,95 @@ describe("connect CLI", () => {
           method,
         ).rejects.toThrow(/can only be called by a client/u);
       }
+
+      const pairing = await fakeHost.harness.callRpc("pairingStatus", null, {
+        experimental_caller: {
+          kind: "plugin",
+          pluginId: "__omnyo_core_team__",
+        },
+      });
+
+      expect(pairing).toEqual({
+        paired: false,
+        state: "disconnected",
+      });
+    } finally {
+      await fakeHost.harness.dispose();
+    }
+  });
+
+  it("deduplicates host lookups in shares.list and avoids host SDK calls in pairingStatus", async () => {
+    const hostsGetCalls: string[] = [];
+    let configCalls = 0;
+
+    const fakeHost = createFakePluginHost({
+      pluginId: "connect",
+      sdk: {
+        plugins: {
+          callRpc: new FakeAccount().callRpc as never,
+        },
+        system: {
+          config: async () => {
+            configCalls += 1;
+
+            return { primaryHostId: SERVER_HOST_ID } as never;
+          },
+        },
+        hosts: {
+          get: async ({ hostId }: { hostId: string }) => {
+            hostsGetCalls.push(hostId);
+
+            return { id: hostId, name: SERVER_HOST_NAME } as never;
+          },
+        },
+      },
+    });
+
+    await fakeHost.api.storage.kv.set(SHARES_KV_KEY, {
+      [`${SERVER_HOST_ID}:3000`]: {
+        hostId: SERVER_HOST_ID,
+        port: 3000,
+        createdAt: 1000,
+      },
+      [`${SERVER_HOST_ID}:3001`]: {
+        hostId: SERVER_HOST_ID,
+        port: 3001,
+        createdAt: 1001,
+      },
+      [`${SERVER_HOST_ID}:3002`]: {
+        hostId: SERVER_HOST_ID,
+        port: 3002,
+        createdAt: 1002,
+      },
+    });
+
+    try {
+      await createConnectPlugin()(fakeHost.api);
+
+      configCalls = 0;
+      hostsGetCalls.length = 0;
+
+      const pairing = await fakeHost.harness.callRpc("pairingStatus", null, {
+        experimental_caller: {
+          kind: "plugin",
+          pluginId: "__omnyo_core_team__",
+        },
+      });
+
+      expect(pairing).toEqual({
+        paired: false,
+        state: "disconnected",
+      });
+      expect(configCalls).toBe(0);
+      expect(hostsGetCalls).toEqual([]);
+
+      const listed = (await fakeHost.harness.callRpc("listShares", null)) as {
+        port: number;
+      }[];
+
+      expect(listed.map((s) => s.port)).toEqual([3000, 3001, 3002]);
+      expect(configCalls).toBe(1);
+      expect(hostsGetCalls).toEqual([SERVER_HOST_ID]);
     } finally {
       await fakeHost.harness.dispose();
     }

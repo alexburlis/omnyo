@@ -1485,7 +1485,18 @@ function dirtyAllThreadStorageQueries(): QueryKey[] {
   ];
 }
 
-function dirtyHostAvailabilityQueries(): QueryKey[] {
+function dirtyHostAvailabilityQueries({
+  queryClient,
+}: RealtimeDirtyContext): QueryKey[] {
+  const cachedTeamMe = queryClient.getQueryData<{ role?: string }>([
+    "team",
+    "me",
+  ]);
+
+  if (cachedTeamMe?.role === "owner") {
+    return [hostsQueryKey(), allHostQueryKeyPrefix()];
+  }
+
   return [hostsQueryKey(), allHostQueryKeyPrefix(), ["team", "me"]];
 }
 

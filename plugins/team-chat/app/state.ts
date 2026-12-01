@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
   usePluginResource,
@@ -114,12 +114,58 @@ export function useTeamChatBootstrap() {
   return bootstrapState;
 }
 
+let pendingBootstrapTimer: ReturnType<typeof setTimeout> | null = null;
+
+let pendingBootstrapWindowStartedAt = 0;
+
+let pendingBootstrapInvalidate: (() => void) | null = null;
+
+export function clearScheduledBootstrapInvalidate(): void {
+  if (pendingBootstrapTimer !== null) {
+    clearTimeout(pendingBootstrapTimer);
+    pendingBootstrapTimer = null;
+  }
+
+  pendingBootstrapWindowStartedAt = 0;
+  pendingBootstrapInvalidate = null;
+}
+
+export function scheduleBootstrapInvalidate(invalidate: () => void): void {
+  const now = Date.now();
+
+  if (pendingBootstrapTimer === null) {
+    pendingBootstrapWindowStartedAt = now;
+  } else {
+    clearTimeout(pendingBootstrapTimer);
+  }
+
+  pendingBootstrapInvalidate = invalidate;
+  const elapsed = now - pendingBootstrapWindowStartedAt;
+  const delayMs = Math.max(0, Math.min(120, 350 - elapsed));
+
+  pendingBootstrapTimer = setTimeout(() => {
+    const flush = pendingBootstrapInvalidate;
+    clearScheduledBootstrapInvalidate();
+    flush?.();
+  }, delayMs);
+}
+
 export function TeamChatRealtimeOverlay() {
   const navigate = experimental_useAppNavigate();
   const teamMeState = useTeamMeResource();
   const bootstrapState = useTeamChatBootstrap();
   const connectionState = useRealtimeConnectionState();
   const previousConnectionRef = useRef(connectionState);
+  const invalidateTeamMeRef = useRef(teamMeState.invalidate);
+  invalidateTeamMeRef.current = teamMeState.invalidate;
+  const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
+  invalidateBootstrapRef.current = bootstrapState.invalidate;
+
+  const scheduleOverlayBootstrapInvalidate = useCallback(() => {
+    scheduleBootstrapInvalidate(() => invalidateBootstrapRef.current());
+  }, []);
+
+  useEffect(() => () => clearScheduledBootstrapInvalidate(), []);
 
   useEffect(() => {
     openChatNavigator = () => navigate.toPluginPanel("chat");
@@ -141,7 +187,7 @@ export function TeamChatRealtimeOverlay() {
       return;
     }
 
-    bootstrapState.invalidate();
+    scheduleOverlayBootstrapInvalidate();
 
     for (const listener of chatListeners) {
       listener(event);
@@ -153,8 +199,8 @@ export function TeamChatRealtimeOverlay() {
       previousConnectionRef.current !== "connected" &&
       connectionState === "connected"
     ) {
-      teamMeState.invalidate();
-      bootstrapState.invalidate();
+      invalidateTeamMeRef.current();
+      invalidateBootstrapRef.current();
 
       for (const listener of chatListeners) {
         listener({ type: "reconcile" });
@@ -162,14 +208,14 @@ export function TeamChatRealtimeOverlay() {
     }
 
     previousConnectionRef.current = connectionState;
-  }, [bootstrapState, connectionState, teamMeState]);
+  }, [connectionState]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const handleRefresh = () => {
-      teamMeState.invalidate();
-      bootstrapState.invalidate();
+      invalidateTeamMeRef.current();
+      invalidateBootstrapRef.current();
     };
 
     window.addEventListener("omnyo:team-changed", handleRefresh);
@@ -177,7 +223,7 @@ export function TeamChatRealtimeOverlay() {
     return () => {
       window.removeEventListener("omnyo:team-changed", handleRefresh);
     };
-  }, [bootstrapState, teamMeState]);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof WebSocket === "undefined") {

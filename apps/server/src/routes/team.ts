@@ -171,21 +171,78 @@ async function callConnectTeamRelay(
   return parsed.data;
 }
 
+const TEAM_ME_INITIAL_SYNC_TIMEOUT_MS = 1_500;
+
+const TEAM_ME_SYNC_INTERVAL_MS = 15_000;
+
+function raceWithTimeout(
+  promise: Promise<unknown>,
+  timeoutMs: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    }, timeoutMs);
+
+    void promise.finally(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 async function isConnectPaired(plugins: PluginService): Promise<boolean> {
   try {
     const connectPlugin = findConnectPlugin(plugins);
 
     if (connectPlugin === undefined) return false;
-    const lookup = plugins.getRpcHandler(connectPlugin.id, "status");
 
-    if (lookup.outcome !== "found") return false;
+    const pairingLookup = plugins.getRpcHandler(
+      connectPlugin.id,
+      "pairingStatus",
+    );
+
+    const lookup =
+      pairingLookup.outcome === "found"
+        ? {
+            method: "pairingStatus",
+            owner: pairingLookup.owner,
+            value: pairingLookup.value,
+            caller: {
+              kind: "plugin",
+              pluginId: "__omnyo_core_team__",
+            } as const,
+          }
+        : (() => {
+            const statusLookup = plugins.getRpcHandler(
+              connectPlugin.id,
+              "status",
+            );
+
+            return statusLookup.outcome === "found"
+              ? {
+                  method: "status",
+                  owner: statusLookup.owner,
+                  value: statusLookup.value,
+                  caller: { kind: "client" } as const,
+                }
+              : null;
+          })();
+
+    if (lookup === null) return false;
 
     const result = await plugins.invokeRpcHandler(
       lookup.owner,
-      "status",
+      lookup.method,
       lookup.value,
       null,
-      { kind: "client" },
+      lookup.caller,
       null,
       null,
     );
@@ -419,6 +476,31 @@ export function registerTeamRoutes(
 
   const routes = publicApiRoutes.team;
   let lastTeamMeSyncAt = 0;
+  const inFlightTeamMeSync = new Map<string, Promise<boolean>>();
+
+  const triggerTeamMeSync = (principal: RequestPrincipal): Promise<boolean> => {
+    const existingSync = inFlightTeamMeSync.get(principal.userId);
+
+    if (existingSync) {
+      return existingSync;
+    }
+
+    const syncPromise = trySyncTeamRoster(deps, plugins, principal)
+      .then((result) => {
+        if (result.synced) {
+          deps.hub.notifySystem(["team-changed"], { kind: "all" });
+        }
+
+        return result.synced;
+      })
+      .finally(() => {
+        inFlightTeamMeSync.delete(principal.userId);
+      });
+
+    inFlightTeamMeSync.set(principal.userId, syncPromise);
+
+    return syncPromise;
+  };
 
   get(routes.me, async (context) => {
     assertNotThreadCaller(context, "read team profile");
@@ -439,12 +521,16 @@ export function registerTeamRoutes(
 
       const now = Date.now();
 
-      if (
-        needsProfileSync &&
-        (existing === undefined || now - lastTeamMeSyncAt >= 15_000)
-      ) {
-        lastTeamMeSyncAt = now;
-        await trySyncTeamRoster(deps, plugins, principal);
+      if (needsProfileSync) {
+        if (existing === undefined) {
+          await raceWithTimeout(
+            triggerTeamMeSync(principal),
+            TEAM_ME_INITIAL_SYNC_TIMEOUT_MS,
+          );
+        } else if (now - lastTeamMeSyncAt >= TEAM_ME_SYNC_INTERVAL_MS) {
+          lastTeamMeSyncAt = now;
+          void triggerTeamMeSync(principal);
+        }
       }
     }
 

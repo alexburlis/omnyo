@@ -130,7 +130,12 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
     return children;
   }
 
-  if (teamMe === undefined && teamMeQuery.isFetching) {
+  const couldShowFirstRun =
+    !seenBefore &&
+    (settings === undefined ||
+      (settings.onboardingCompletedAt === null && !firstRunClosed));
+
+  if (couldShowFirstRun && teamMe === undefined && teamMeQuery.isFetching) {
     return <OnboardingLoading />;
   }
 

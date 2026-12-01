@@ -180,12 +180,34 @@ export function registerTeamChatService(args: {
   presence: TeamChatPresenceRegistry;
 }): void {
   const { api, db, dataDir, presence } = args;
+  let lastSyncedRosterFingerprint: string | null = null;
+  const ensuredUserIds = new Set<string>();
+
+  function buildRosterFingerprint(
+    teamMembers: NonNullable<
+      ReturnType<NonNullable<typeof api.experimental_team>["listMembers"]>
+    >,
+  ): string {
+    return teamMembers
+      .map(
+        (member) =>
+          `${member.userId}\u0000${member.handle}\u0000${member.displayName}\u0000${member.avatarUrl ?? ""}\u0000${member.role}`,
+      )
+      .sort()
+      .join("\u0001");
+  }
 
   function syncAuthoritativeProfiles(): boolean {
     const teamMembers = api.experimental_team?.listMembers();
 
     if (!teamMembers || teamMembers.length === 0) {
       return false;
+    }
+
+    const fingerprint = buildRosterFingerprint(teamMembers);
+
+    if (fingerprint === lastSyncedRosterFingerprint) {
+      return true;
     }
 
     const now = Date.now();
@@ -246,6 +268,12 @@ export function registerTeamChatService(args: {
     });
 
     tx();
+    lastSyncedRosterFingerprint = fingerprint;
+    ensuredUserIds.clear();
+
+    for (const member of teamMembers) {
+      ensuredUserIds.add(member.userId);
+    }
 
     return true;
   }
@@ -255,6 +283,16 @@ export function registerTeamChatService(args: {
     override?: { displayName?: string; handle?: string },
   ): void {
     const authoritative = syncAuthoritativeProfiles();
+
+    if (
+      authoritative &&
+      !override?.displayName &&
+      !override?.handle &&
+      ensuredUserIds.has(caller.userId)
+    ) {
+      return;
+    }
+
     const now = Date.now();
 
     const existing = db
@@ -299,9 +337,15 @@ export function registerTeamChatService(args: {
         channel_id, user_id, muted, last_read_seq, joined_at
       ) VALUES (?, ?, 0, 0, ?)`,
     ).run(GENERAL_CHANNEL_ID, caller.userId, now);
+
+    if (authoritative) {
+      ensuredUserIds.add(caller.userId);
+    }
   }
 
   function upsertProfiles(profiles: readonly TeamProfileInput[]): void {
+    lastSyncedRosterFingerprint = null;
+    ensuredUserIds.clear();
     const now = Date.now();
 
     const upsertProfileStmt = db.prepare(
@@ -1998,6 +2042,8 @@ export function registerTeamChatService(args: {
       });
 
       tx();
+      lastSyncedRosterFingerprint = null;
+      ensuredUserIds.delete(input.userId);
 
       api.realtime.publish(
         "chat",

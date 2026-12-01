@@ -85,6 +85,10 @@ const TEAM_CHAT_MIGRATIONS: string[] = [
   `CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
     USING fts5(body, content='messages', content_rowid='rowid')`,
   `ALTER TABLE team_profiles ADD COLUMN revoked_at INTEGER`,
+  `CREATE INDEX IF NOT EXISTS messages_parent_deleted_created_idx
+    ON messages (parent_message_id, deleted_at, created_at)`,
+  `CREATE INDEX IF NOT EXISTS attachments_message_status_idx
+    ON attachments (message_id, status)`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

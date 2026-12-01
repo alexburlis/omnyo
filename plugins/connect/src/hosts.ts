@@ -56,7 +56,11 @@ export class ShareHostResolver {
     );
   }
 
-  async byId(hostId: string, knownServerHost = false): Promise<ShareHost> {
+  async byId(
+    hostId: string,
+    knownServerHost = false,
+    knownServerHostId?: string,
+  ): Promise<ShareHost> {
     const normalized = hostId.trim();
 
     if (normalized.length === 0) throw new Error("host id must be non-empty");
@@ -71,12 +75,16 @@ export class ShareHostResolver {
       throw error;
     }
 
-    const server = knownServerHost ? null : await this.serverHost();
+    const isServer =
+      knownServerHost ||
+      (knownServerHostId !== undefined
+        ? host.id === knownServerHostId
+        : host.id === (await this.serverHost()).id);
 
     return {
       id: host.id,
       name: host.name,
-      isServer: knownServerHost || host.id === server?.id,
+      isServer,
     };
   }
 

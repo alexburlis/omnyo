@@ -1025,5 +1025,31 @@ describe("plugins/team-chat server", () => {
       afterPruneBoot.channels.find((c) => c.id === priv.channel.id)
         ?.memberUserIds,
     ).toEqual([OWNER.userId]);
+
+    host.harness.behavior.experimental_setTeamMembers([
+      {
+        userId: OWNER.userId,
+        githubLogin: "owner",
+        handle: "alex_renamed",
+        displayName: "Alex Renamed",
+        avatarUrl: null,
+        role: "owner",
+      },
+    ]);
+
+    const afterEditBoot = (await host.harness.behavior.callRpc(
+      "bootstrap",
+      {},
+      { experimental_callerUser: OWNER },
+    )) as {
+      profiles: Array<{ userId: string; handle: string; displayName: string }>;
+    };
+
+    expect(
+      afterEditBoot.profiles.find((p) => p.userId === OWNER.userId),
+    ).toMatchObject({
+      handle: "alex_renamed",
+      displayName: "Alex Renamed",
+    });
   });
 });

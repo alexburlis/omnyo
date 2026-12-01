@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,24 +22,52 @@ export function ThreadsView({
   const rpc = useRpc<typeof teamChatRpcContract>();
   const [threads, setThreads] = useState<ThreadEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const inFlightRef = useRef(false);
+  const reloadQueuedRef = useRef(false);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await rpc.call("threads.listMine", { limit: 40 });
-      setThreads(res.threads);
-    } finally {
-      setLoading(false);
-    }
-  }, [rpc]);
+  const load = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (inFlightRef.current) {
+        reloadQueuedRef.current = true;
+
+        return;
+      }
+
+      inFlightRef.current = true;
+
+      if (!options?.silent) {
+        setLoading(true);
+      }
+
+      try {
+        const res = await rpc.call("threads.listMine", { limit: 40 });
+        setThreads(res.threads);
+      } finally {
+        inFlightRef.current = false;
+        setLoading(false);
+
+        if (reloadQueuedRef.current) {
+          reloadQueuedRef.current = false;
+          void load({ silent: true });
+        }
+      }
+    },
+    [rpc],
+  );
 
   useEffect(() => {
+    reloadQueuedRef.current = false;
     void load();
   }, [load]);
 
   useEffect(
     () =>
-      subscribeChatRealtimeEvent(() => {
-        void load();
+      subscribeChatRealtimeEvent((event) => {
+        if (event.type === "read.updated") {
+          return;
+        }
+
+        void load({ silent: true });
       }),
     [load],
   );

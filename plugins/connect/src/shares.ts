@@ -248,8 +248,68 @@ export class ShareRegistry {
   async list(hostId?: string): Promise<ShareListing[]> {
     await this.load();
 
+    const entries = [...this.shares.values()];
+
+    if (entries.length === 0) {
+      this.lastListings = [];
+
+      return [];
+    }
+
+    let knownServerHostId: string | undefined;
+
+    try {
+      knownServerHostId = await this.options.hostResolver.serverHostId();
+    } catch {
+      knownServerHostId = undefined;
+    }
+
+    const hostCache = new Map<string, Promise<ShareHost>>();
+
+    const machineTunnelCache = new Map<
+      string,
+      ReturnType<PluginHosts["ensureSharedPortTunnel"]>
+    >();
+
+    const resolveHostCached = (share: RestoredShare): Promise<ShareHost> => {
+      const cacheKey = share.hostId ?? "__server__";
+      const existing = hostCache.get(cacheKey);
+
+      if (existing) return existing;
+
+      const promise =
+        share.hostId === null
+          ? this.options.hostResolver.serverHost()
+          : this.options.hostResolver.byId(
+              share.hostId,
+              knownServerHostId !== undefined &&
+                share.hostId === knownServerHostId,
+              knownServerHostId,
+            );
+
+      hostCache.set(cacheKey, promise);
+
+      return promise;
+    };
+
+    const ensureTunnelCached = (targetHostId: string) => {
+      const existing = machineTunnelCache.get(targetHostId);
+
+      if (existing) return existing;
+
+      const promise = this.options.hosts.ensureSharedPortTunnel(targetHostId);
+      machineTunnelCache.set(targetHostId, promise);
+
+      return promise;
+    };
+
     const listings = await Promise.all(
-      [...this.shares.values()].map((share) => this.resolveListing(share)),
+      entries.map((share) =>
+        this.resolveListing(share, undefined, {
+          resolveHost: resolveHostCached,
+          ensureSharedPortTunnel: ensureTunnelCached,
+        }),
+      ),
     );
 
     listings.sort(compareListings);
@@ -534,11 +594,17 @@ export class ShareRegistry {
   private async resolveListing(
     share: RestoredShare,
     knownHost?: ShareHost,
+    cache?: {
+      resolveHost?: (share: RestoredShare) => Promise<ShareHost>;
+      ensureSharedPortTunnel?: PluginHosts["ensureSharedPortTunnel"];
+    },
   ): Promise<ShareListing> {
     let host = knownHost;
 
     try {
-      host ??= await this.resolveHost(share);
+      host ??= await (cache?.resolveHost
+        ? cache.resolveHost(share)
+        : this.resolveHost(share));
 
       if (host.isServer) this.serverHostId = host.id;
 
@@ -547,7 +613,7 @@ export class ShareRegistry {
         hostName: host.name,
         port: share.port,
         createdAt: share.createdAt,
-        url: await this.urlFor(host, share.port),
+        url: await this.urlFor(host, share.port, cache?.ensureSharedPortTunnel),
       };
     } catch (error) {
       return this.unavailableListing(share, error, host);
@@ -593,11 +659,18 @@ export class ShareRegistry {
       : `Share URL unavailable: ${errorMessage(error)}`;
   }
 
-  private async urlFor(host: ShareHost, port: number): Promise<string> {
+  private async urlFor(
+    host: ShareHost,
+    port: number,
+    ensureSharedPortTunnel?: PluginHosts["ensureSharedPortTunnel"],
+  ): Promise<string> {
     if (host.isServer) return this.serverUrl(port);
 
     try {
-      const identity = await this.options.hosts.ensureSharedPortTunnel(host.id);
+      const identity = await (
+        ensureSharedPortTunnel ??
+        ((hostId: string) => this.options.hosts.ensureSharedPortTunnel(hostId))
+      )(host.id);
 
       return machineSharePublicUrl(identity, port);
     } catch (error) {

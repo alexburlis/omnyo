@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
         onboardingCompletedAt: number | null;
       }
     | undefined,
+  teamMeFetching: false,
   useSystemConfig: vi.fn(),
 }));
 
@@ -28,7 +29,10 @@ vi.mock("@/hooks/mutations/settings-mutations", () => ({
 vi.mock("@/lib/team", () => ({
   TEAM_CHAT_PLUGIN_ID: "team-chat",
   TEAM_CHAT_ROUTE_PATH: "/plugins/team-chat/chat",
-  useTeamMe: () => ({ data: mocks.teamMeData, isFetching: false }),
+  useTeamMe: () => ({
+    data: mocks.teamMeData,
+    isFetching: mocks.teamMeFetching,
+  }),
   useUpdateTeamMe: () => ({ mutate: mocks.memberMutate }),
 }));
 
@@ -68,6 +72,7 @@ function renderGate() {
 beforeEach(() => {
   window.localStorage.clear();
   mocks.teamMeData = undefined;
+  mocks.teamMeFetching = false;
 });
 
 afterEach(() => {
@@ -207,5 +212,16 @@ describe("OnboardingGate", () => {
     expect(screen.getByTestId("path").textContent).toBe(
       "/plugins/team-chat/chat",
     );
+  });
+
+  it("does not block a returning or already-onboarded browser while teamMe is still fetching", () => {
+    mocks.teamMeData = undefined;
+    mocks.teamMeFetching = true;
+    configWith({ onboardingCompletedAt: COMPLETED_AT });
+
+    renderGate();
+
+    expect(screen.getByText("App shell")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

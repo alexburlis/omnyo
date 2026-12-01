@@ -693,4 +693,108 @@ describe("team routes & Milestone A default-deny", () => {
       await expect(personalDefaults.json()).resolves.toBeNull();
     });
   });
+
+  it("prefers pairingStatus over status and does not block /team/me on slow relay roster sync when local profile exists", async () => {
+    await withTestHarness(async (harness) => {
+      const initialMe = await harness.app.request("/api/v1/team/me");
+
+      expect(initialMe.status).toBe(200);
+
+      let resolveSlowRelay!: (value: unknown) => void;
+
+      const slowRelayPromise = new Promise((resolve) => {
+        resolveSlowRelay = resolve;
+      });
+
+      const rpcMethodsCalled: string[] = [];
+
+      vi.spyOn(harness.pluginService, "getRpcHandler").mockImplementation(
+        (_pluginId: string, method: string) => {
+          if (
+            method === "pairingStatus" ||
+            method === "status" ||
+            method === "teamRelay"
+          ) {
+            return {
+              outcome: "found",
+              owner: "connect" as never,
+              value: (() => null) as never,
+            };
+          }
+
+          return { outcome: "missing" } as never;
+        },
+      );
+
+      vi.spyOn(harness.pluginService, "invokeRpcHandler").mockImplementation(
+        (async (_owner: unknown, method: string) => {
+          rpcMethodsCalled.push(method);
+
+          if (method === "pairingStatus") {
+            return { ok: true, result: { paired: true, state: "connected" } };
+          }
+
+          if (method === "status") {
+            throw new Error(
+              "should not call heavy status RPC when pairingStatus exists",
+            );
+          }
+
+          if (method === "teamRelay") {
+            return slowRelayPromise;
+          }
+
+          return { ok: false, error: new Error("unexpected") };
+        }) as never,
+      );
+
+      const startedAt = performance.now();
+      const fastMe = await harness.app.request("/api/v1/team/me");
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(fastMe.status).toBe(200);
+      expect(elapsedMs).toBeLessThan(150);
+      await expect(fastMe.json()).resolves.toMatchObject({
+        userId: "local-owner",
+        connectPaired: true,
+      });
+      expect(rpcMethodsCalled).toContain("pairingStatus");
+      expect(rpcMethodsCalled).not.toContain("status");
+
+      resolveSlowRelay({
+        ok: true,
+        result: {
+          status: 200,
+          body: {
+            serverId: "srv_1",
+            subdomain: "alexb",
+            members: [
+              {
+                userId: "usr_relay_owner",
+                role: "owner",
+                githubLogin: "alex",
+                displayName: "Alex Synced",
+                handle: "alex",
+                avatarUrl: null,
+                joinedAt: 1000,
+              },
+            ],
+            invites: [],
+          },
+        },
+      });
+
+      await vi.waitFor(async () => {
+        const refreshed = await harness.app.request("/api/v1/team/me");
+
+        const json = (await refreshed.json()) as {
+          displayName: string;
+          githubLogin: string | null;
+        };
+
+        expect(json.displayName).toBe("Alex Synced");
+        expect(json.githubLogin).toBe("alex");
+      });
+    });
+  });
 });

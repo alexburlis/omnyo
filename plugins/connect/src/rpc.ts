@@ -91,6 +91,15 @@ const machineCodeSchema: z.ZodType<MachineCode> = z
 
 export const connectRpcContract = defineRpcContract({
   status: { input: z.null(), output: connectStatusSchema },
+  pairingStatus: {
+    input: z.null(),
+    output: z
+      .object({
+        paired: z.boolean(),
+        state: z.enum(["disconnected", "pairing", "connected", "reconnecting"]),
+      })
+      .strict(),
+  },
   setRemoteAccess: {
     input: z.object({ enabled: z.boolean() }).strict(),
     output: connectStatusSchema,
@@ -192,6 +201,11 @@ export function createRpcHandlers(args: {
       async status() {
         return tunnel.refreshStatus();
       },
+      async pairingStatus() {
+        const current = tunnel.status();
+
+        return { paired: current.paired, state: current.state };
+      },
       async setRemoteAccess(args) {
         return remoteAccess.set(args.enabled);
       },
@@ -268,7 +282,7 @@ export function createRpcHandlers(args: {
     },
     (method, context) => {
       if (
-        method === "teamRelay" &&
+        (method === "teamRelay" || method === "pairingStatus") &&
         context.experimental_caller.kind === "plugin" &&
         context.experimental_caller.pluginId === "__omnyo_core_team__"
       ) {

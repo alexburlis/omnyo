@@ -27,6 +27,7 @@ import { MessageComposer } from "./app/MessageComposer";
 import { SearchModal } from "./app/SearchModal";
 import {
   TeamChatRealtimeOverlay,
+  scheduleBootstrapInvalidate,
   subscribeChatRealtimeEvent,
   triggerOpenTeamChat,
   useTeamChatBadge,
@@ -150,51 +151,102 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
 
   const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
   invalidateBootstrapRef.current = bootstrapState.invalidate;
+  const routeKindRef = useRef(route.kind);
+  routeKindRef.current = route.kind;
+  const activeChannelIdRef = useRef(activeChannelId);
+  activeChannelIdRef.current = activeChannelId;
+  const messagesInFlightRef = useRef(false);
+  const messagesReloadQueuedRef = useRef(false);
 
-  const loadMessages = useCallback(async () => {
-    if (route.kind !== "channel") return;
-    setLoadingMessages(true);
+  const loadMessagesRef = useRef<
+    (options?: { silent?: boolean }) => Promise<void>
+  >(async () => {});
 
-    try {
-      const currentChannel = activeChannelRef.current;
+  const loadMessages = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (route.kind !== "channel") return;
 
-      if (
-        currentChannel &&
-        !currentChannel.isMember &&
-        currentChannel.kind === "public"
-      ) {
-        await rpc.call("channels.join", { channelId: activeChannelId });
+      if (messagesInFlightRef.current) {
+        messagesReloadQueuedRef.current = true;
+
+        return;
       }
 
-      const res = await rpc.call("messages.list", {
-        channelId: activeChannelId,
-        limit: 50,
-      });
+      const requestedChannelId = activeChannelId;
+      messagesInFlightRef.current = true;
 
-      setMessages(res.messages);
-      setHasMore(res.hasMore);
-      setInitialLastReadSeqByChannel((prev) =>
-        prev?.channelId === activeChannelId
-          ? prev
-          : { channelId: activeChannelId, seq: res.channel.lastReadSeq },
-      );
+      if (!options?.silent) {
+        setLoadingMessages(true);
+      }
 
-      if (res.channel.latestSeq > res.channel.lastReadSeq) {
-        await rpc.call("reads.mark", {
-          channelId: activeChannelId,
-          seq: res.channel.latestSeq,
+      try {
+        const currentChannel = activeChannelRef.current;
+
+        if (
+          currentChannel &&
+          currentChannel.id === requestedChannelId &&
+          !currentChannel.isMember &&
+          currentChannel.kind === "public"
+        ) {
+          await rpc.call("channels.join", { channelId: requestedChannelId });
+        }
+
+        const res = await rpc.call("messages.list", {
+          channelId: requestedChannelId,
+          limit: 50,
         });
-        invalidateBootstrapRef.current();
+
+        if (
+          routeKindRef.current !== "channel" ||
+          activeChannelIdRef.current !== requestedChannelId
+        ) {
+          return;
+        }
+
+        setMessages(res.messages);
+        setHasMore(res.hasMore);
+        setInitialLastReadSeqByChannel((prev) =>
+          prev?.channelId === requestedChannelId
+            ? prev
+            : { channelId: requestedChannelId, seq: res.channel.lastReadSeq },
+        );
+
+        if (res.channel.latestSeq > res.channel.lastReadSeq) {
+          await rpc.call("reads.mark", {
+            channelId: requestedChannelId,
+            seq: res.channel.latestSeq,
+          });
+          scheduleBootstrapInvalidate(() => invalidateBootstrapRef.current());
+        }
+      } catch {
+        if (
+          !options?.silent &&
+          activeChannelIdRef.current === requestedChannelId
+        ) {
+          setMessages([]);
+          setHasMore(false);
+        }
+      } finally {
+        messagesInFlightRef.current = false;
+
+        if (activeChannelIdRef.current === requestedChannelId) {
+          setLoadingMessages(false);
+        }
+
+        if (messagesReloadQueuedRef.current) {
+          messagesReloadQueuedRef.current = false;
+          void loadMessagesRef.current({ silent: true });
+        }
       }
-    } catch {
-      setMessages([]);
-      setHasMore(false);
-    } finally {
-      setLoadingMessages(false);
-    }
-  }, [activeChannelId, route.kind, rpc]);
+    },
+    [activeChannelId, route.kind, rpc],
+  );
+
+  loadMessagesRef.current = loadMessages;
 
   useEffect(() => {
+    messagesReloadQueuedRef.current = false;
+
     if (route.kind === "channel") {
       setInitialLastReadSeqByChannel((prev) =>
         prev?.channelId === activeChannelId ? prev : null,
@@ -206,11 +258,15 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   useEffect(
     () =>
       subscribeChatRealtimeEvent((event) => {
+        if (event.type === "read.updated") {
+          return;
+        }
+
         if (
           route.kind === "channel" &&
           (event.type === "reconcile" || event.channelId === activeChannelId)
         ) {
-          void loadMessages();
+          void loadMessages({ silent: true });
         }
       }),
     [activeChannelId, loadMessages, route.kind],
@@ -346,15 +402,15 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 onToggleReaction={(messageId, emoji) => {
                   void rpc
                     .call("reactions.toggle", { messageId, emoji })
-                    .then(() => loadMessages());
+                    .then(() => loadMessages({ silent: true }));
                 }}
                 onEditMessage={async (messageId, body) => {
                   await rpc.call("messages.edit", { messageId, body });
-                  await loadMessages();
+                  await loadMessages({ silent: true });
                 }}
                 onDeleteMessage={async (messageId) => {
                   await rpc.call("messages.delete", { messageId });
-                  await loadMessages();
+                  await loadMessages({ silent: true });
                 }}
                 onCopyLink={handleCopyLink}
               />
@@ -376,7 +432,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                     body,
                     attachmentIds,
                   });
-                  await loadMessages();
+                  await loadMessages({ silent: true });
                 }}
               />
             </div>

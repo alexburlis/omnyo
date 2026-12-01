@@ -7,6 +7,8 @@ import { ChannelTimeline } from "../app/ChannelTimeline.js";
 import { MessageComposer } from "../app/MessageComposer.js";
 import { SearchModal } from "../app/SearchModal.js";
 import { ThreadPane } from "../app/ThreadPane.js";
+import { TeamChatPanel } from "../app.js";
+import { TeamChatRealtimeOverlay } from "../app/state.js";
 
 function makeBootstrap(
   overrides?: Partial<TeamChatBootstrap>,
@@ -475,5 +477,149 @@ describe("plugins/team-chat app", () => {
       screen.getByText("deployment checklist").closest("button")!,
     );
     expect(onSelectResult).toHaveBeenCalledWith(GENERAL_CHANNEL_ID, "msg_hit");
+  });
+
+  it("loads ThreadPane once without an infinite RPC loop when bootstrap invalidates", async () => {
+    const bootstrap = makeBootstrap();
+    const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));
+
+    const rootMessage = {
+      id: "msg_root",
+      channelId: GENERAL_CHANNEL_ID,
+      seq: 1,
+      parentMessageId: null,
+      broadcastToChannel: false,
+      authorUserId: "user-alice",
+      body: "Thread starter",
+      createdAt: 1_700_000_000_000,
+      editedAt: null,
+      deletedAt: null,
+      reactions: [],
+      attachments: [],
+      replyCount: 0,
+      latestReplyAt: null,
+      replyParticipantUserIds: [],
+      mentionUserIds: [],
+      mentionsChannel: false,
+    };
+
+    const slot = renderSlot(
+      { component: ThreadPane },
+      {
+        rootMessageId: "msg_root",
+        compact: false,
+        profiles: bootstrap.profiles,
+        profilesById,
+        channels: bootstrap.channels,
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        onClose: vi.fn(),
+        onCopyLink: vi.fn(),
+      },
+      {
+        rpc: {
+          bootstrap: () => makeBootstrap(),
+          "messages.getThread": () => ({
+            rootMessage,
+            replies: [],
+            channelId: GENERAL_CHANNEL_ID,
+            channelName: "general",
+            channelKind: "public",
+          }),
+        },
+      },
+    );
+
+    await screen.findByText("Thread starter");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const getThreadCalls = slot.rpcCalls.filter(
+      (call) => call.method === "messages.getThread",
+    );
+
+    expect(getThreadCalls).toHaveLength(1);
+  });
+
+  it("ignores read.updated realtime events in TeamChatPanel instead of refetching messages", async () => {
+    const bootstrap = makeBootstrap();
+    bootstrap.channels[0]!.unreadCount = 0;
+    bootstrap.channels[0]!.lastReadSeq = 1;
+
+    function ChatHarness() {
+      return (
+        <>
+          <TeamChatRealtimeOverlay />
+          <TeamChatPanel subPath={`c/${GENERAL_CHANNEL_ID}`} />
+        </>
+      );
+    }
+
+    const slot = renderSlot(
+      { component: ChatHarness },
+      {},
+      {
+        rpc: {
+          bootstrap: () => bootstrap,
+          "messages.list": () => ({
+            channel: bootstrap.channels[0],
+            messages: [
+              {
+                id: "msg_1",
+                channelId: GENERAL_CHANNEL_ID,
+                seq: 1,
+                parentMessageId: null,
+                broadcastToChannel: false,
+                authorUserId: "user-alice",
+                body: "First message",
+                createdAt: 1_700_000_000_000,
+                editedAt: null,
+                deletedAt: null,
+                reactions: [],
+                attachments: [],
+                replyCount: 0,
+                latestReplyAt: null,
+                replyParticipantUserIds: [],
+                mentionUserIds: [],
+                mentionsChannel: false,
+              },
+            ],
+            hasMore: false,
+          }),
+        },
+      },
+    );
+
+    await screen.findByText("First message");
+
+    const beforeCount = slot.rpcCalls.filter(
+      (call) => call.method === "messages.list",
+    ).length;
+
+    await slot.emitRealtime("chat", {
+      type: "read.updated",
+      channelId: GENERAL_CHANNEL_ID,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const afterReadCount = slot.rpcCalls.filter(
+      (call) => call.method === "messages.list",
+    ).length;
+
+    expect(afterReadCount).toBe(beforeCount);
+
+    await slot.emitRealtime("chat", {
+      type: "message.created",
+      channelId: GENERAL_CHANNEL_ID,
+      messageId: "msg_2",
+    });
+
+    await waitFor(() => {
+      const afterMsgCount = slot.rpcCalls.filter(
+        (call) => call.method === "messages.list",
+      ).length;
+
+      expect(afterMsgCount).toBe(beforeCount + 1);
+    });
   });
 });
