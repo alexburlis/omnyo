@@ -791,7 +791,8 @@ describe("KeyboardSettingsSection", () => {
     testState.keyboardPending = true;
     rerender(<KeyboardSettingsSection />);
     expect(testState.recorderButtonCalls.size).toBe(0);
-    expect(recorder.matches(":disabled")).toBe(true);
+    expect(recorder.matches(":disabled")).toBe(false);
+    expect(recorder.closest('[aria-busy="true"]')).not.toBeNull();
     expect(
       screen
         .getByRole("button", { name: /^Record shortcut for Search threads/ })

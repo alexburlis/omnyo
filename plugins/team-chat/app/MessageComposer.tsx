@@ -26,6 +26,12 @@ interface MessageComposerProps {
     attachmentIds: string[];
     broadcastToChannel?: boolean;
   }) => Promise<void>;
+  onSendWithAttachments?: (args: {
+    body: string;
+    attachmentIds: string[];
+    attachments: AttachmentSummary[];
+    broadcastToChannel?: boolean;
+  }) => Promise<void>;
 }
 
 function draftStorageKey(
@@ -63,12 +69,12 @@ export function MessageComposer({
   channels,
   showAlsoSendToChannel = false,
   onSend,
+  onSendWithAttachments,
 }: MessageComposerProps) {
   const rpc = useRpc<typeof teamChatRpcContract>();
   const storageKey = draftStorageKey(channelId, rootMessageId);
   const [body, setBody] = useState(() => readDraft(storageKey));
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
-  const [sending, setSending] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [broadcastToChannel, setBroadcastToChannel] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -79,10 +85,24 @@ export function MessageComposer({
   const retryFilesRef = useRef<Map<string, File>>(new Map());
   const dragCounterRef = useRef(0);
   const stagedToCleanRef = useRef<Set<string>>(new Set());
+  const storageKeyRef = useRef(storageKey);
+  storageKeyRef.current = storageKey;
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  const uploadsRef = useRef(uploads);
+  uploadsRef.current = uploads;
+
+  const failedSendRef = useRef<{
+    body: string;
+    attachmentIds: string[];
+    attachments: AttachmentSummary[];
+    broadcastToChannel?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setBody(readDraft(storageKey));
     setSendError(null);
+    failedSendRef.current = null;
     setSelectedMentionIndex(0);
     setAutocompleteDismissed(false);
     setUploads([]);
@@ -286,40 +306,99 @@ export function MessageComposer({
   const hasUploading = uploads.some((u) => u.status === "uploading");
 
   const canSend =
-    !sending &&
     !hasUploading &&
     !voiceActive &&
     (body.trim().length > 0 || stagedAttachments.length > 0);
 
-  const handleSubmit = async () => {
-    if (!canSend) return;
-    setSending(true);
-    setSendError(null);
-    const trimmed = body;
-    const attachmentIds = stagedAttachments.map((a) => a.id);
+  const dispatchSend = (payload: {
+    body: string;
+    attachmentIds: string[];
+    attachments: AttachmentSummary[];
+    uploadsSnapshot: UploadProgress[];
+    broadcastToChannel?: boolean;
+    submittedAtKey: string;
+  }) => {
+    const request = onSendWithAttachments
+      ? onSendWithAttachments({
+          body: payload.body,
+          attachmentIds: payload.attachmentIds,
+          attachments: payload.attachments,
+          broadcastToChannel: payload.broadcastToChannel,
+        })
+      : onSend({
+          body: payload.body,
+          attachmentIds: payload.attachmentIds,
+          broadcastToChannel: payload.broadcastToChannel,
+        });
 
-    try {
-      await onSend({
-        body: trimmed,
-        attachmentIds,
-        broadcastToChannel: showAlsoSendToChannel
-          ? broadcastToChannel
-          : undefined,
-      });
-
-      for (const id of attachmentIds) {
-        stagedToCleanRef.current.delete(id);
+    void request.catch((err) => {
+      for (const id of payload.attachmentIds) {
+        stagedToCleanRef.current.add(id);
       }
 
-      writeDraft(storageKey, "");
-      setBody("");
-      setUploads([]);
-      setBroadcastToChannel(false);
-    } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Failed to send");
-    } finally {
-      setSending(false);
+      if (storageKeyRef.current === payload.submittedAtKey) {
+        failedSendRef.current = {
+          body: payload.body,
+          attachmentIds: payload.attachmentIds,
+          attachments: payload.attachments,
+          broadcastToChannel: payload.broadcastToChannel,
+        };
+
+        if (bodyRef.current === "") {
+          writeDraft(payload.submittedAtKey, payload.body);
+          setBody(payload.body);
+        }
+
+        if (
+          uploadsRef.current.length === 0 &&
+          payload.uploadsSnapshot.length > 0
+        ) {
+          setUploads(payload.uploadsSnapshot);
+        }
+
+        if (payload.broadcastToChannel) {
+          setBroadcastToChannel(true);
+        }
+
+        setSendError(err instanceof Error ? err.message : "Failed to send");
+      } else {
+        writeDraft(payload.submittedAtKey, payload.body);
+      }
+    });
+  };
+
+  const handleSubmit = () => {
+    if (!canSend) return;
+    setSendError(null);
+    failedSendRef.current = null;
+    const trimmed = body;
+    const uploadsSnapshot = uploads;
+    const attachments = stagedAttachments;
+    const attachmentIds = attachments.map((a) => a.id);
+
+    const submittedBroadcast = showAlsoSendToChannel
+      ? broadcastToChannel
+      : undefined;
+
+    const submittedAtKey = storageKey;
+
+    for (const id of attachmentIds) {
+      stagedToCleanRef.current.delete(id);
     }
+
+    writeDraft(storageKey, "");
+    setBody("");
+    setUploads([]);
+    setBroadcastToChannel(false);
+
+    dispatchSend({
+      body: trimmed,
+      attachmentIds,
+      attachments,
+      uploadsSnapshot,
+      broadcastToChannel: submittedBroadcast,
+      submittedAtKey,
+    });
   };
 
   const visibleAutocomplete = autocompleteDismissed ? null : autocomplete;
@@ -408,7 +487,26 @@ export function MessageComposer({
             size="sm"
             variant="outline"
             onClick={() => {
-              void handleSubmit();
+              const failed = failedSendRef.current;
+
+              if (failed && !canSend) {
+                setSendError(null);
+                failedSendRef.current = null;
+
+                for (const id of failed.attachmentIds) {
+                  stagedToCleanRef.current.delete(id);
+                }
+
+                dispatchSend({
+                  ...failed,
+                  uploadsSnapshot: [],
+                  submittedAtKey: storageKey,
+                });
+
+                return;
+              }
+
+              handleSubmit();
             }}
           >
             Retry
@@ -541,7 +639,7 @@ export function MessageComposer({
 
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            void handleSubmit();
+            handleSubmit();
           }
         }}
       />
@@ -582,11 +680,9 @@ export function MessageComposer({
           type="button"
           size="sm"
           disabled={!canSend}
-          onClick={() => {
-            void handleSubmit();
-          }}
+          onClick={handleSubmit}
         >
-          {sending ? "Sending…" : "Send"}
+          Send
         </Button>
       </div>
     </div>

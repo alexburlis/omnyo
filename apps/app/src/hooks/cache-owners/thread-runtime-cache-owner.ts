@@ -84,6 +84,7 @@ import {
   environmentQueryKey,
   projectPromptHistoryQueryKey,
   projectSourceBranchesQueryKeyPrefix,
+  sidebarNavigationQueryKey,
   threadPromptHistoryQueryKey,
   threadQueryKey,
   threadQueuedMessagesQueryKey,
@@ -299,6 +300,23 @@ export interface RemoveQueuedMessageTransaction {
   previousQueuedMessages: ThreadQueuedMessageListResponse | undefined;
   previousThread: ThreadResponse | undefined;
   removedQueuedMessageIds: readonly string[];
+}
+
+export interface RestoreQueuedMessageTransaction {
+  listRollback: ReadonlyMap<ThreadListEntry, ThreadListEntry>;
+  optimisticQueueDataUpdateCount: number;
+  previousQueuedMessages: ThreadQueuedMessageListResponse | undefined;
+}
+
+export interface ThreadBannerCancellationTransaction {
+  listRollback: ReadonlyMap<ThreadListEntry, ThreadListEntry>;
+  searchSnapshots: readonly [QueryKey, ThreadSearchResponse | undefined][];
+  threadId: string;
+  timelineSnapshots: readonly {
+    optimisticDataUpdateCount: number | null;
+    previous: ThreadTimelineResponse;
+    queryKey: QueryKey;
+  }[];
 }
 
 export interface StopThreadTransaction {
@@ -994,10 +1012,124 @@ export function applyThreadGoalClearResult({
   applyAuthoritativeThreadBannerCancellation(queryClient, threadId, "goal");
 }
 
-export async function beginCreateThreadTransaction({
+export function beginThreadBannerCancellationTransaction({
+  kind,
   queryClient,
-}: BeginCreateThreadTransactionArgs): Promise<void> {
-  await queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  threadId,
+}: ThreadIdCacheArgs & {
+  kind: ThreadBannerActivityKind;
+}): ThreadBannerCancellationTransaction {
+  void queryClient.cancelQueries({
+    queryKey: threadTimelineQueryKeyPrefix(threadId),
+  });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+  void queryClient.cancelQueries({ queryKey: threadSearchQueryKeyPrefix() });
+
+  const previousTimelines = queryClient
+    .getQueriesData<ThreadTimelineResponse>({
+      queryKey: threadTimelineQueryKeyPrefix(threadId),
+    })
+    .filter(
+      (entry): entry is [QueryKey, ThreadTimelineResponse] =>
+        entry[1] !== undefined,
+    );
+
+  const searchSnapshots = queryClient.getQueriesData<ThreadSearchResponse>({
+    queryKey: threadSearchQueryKeyPrefix(),
+  });
+
+  for (const [queryKey, timeline] of previousTimelines) {
+    queryClient.setQueryData<ThreadTimelineResponse>(queryKey, {
+      ...timeline,
+      ...(kind === "plan" ? { activePromptMode: null } : { goal: null }),
+    });
+  }
+
+  const timelineSnapshots = previousTimelines.map(([queryKey, previous]) => ({
+    queryKey,
+    previous,
+    optimisticDataUpdateCount: getQueryDataUpdateCount(queryClient, queryKey),
+  }));
+
+  const listRollback = projectCachedThreadListEntries(
+    queryClient,
+    threadId,
+    (thread) => clearThreadBannerActivity(thread, threadId, kind),
+  );
+
+  queryClient.setQueriesData<ThreadSearchResponse>(
+    { queryKey: threadSearchQueryKeyPrefix() },
+    (response) => {
+      if (!response) {
+        return response;
+      }
+
+      const mapGroup = (group: ThreadSearchResponse["active"]) => ({
+        ...group,
+        results: group.results.map((result) => ({
+          ...result,
+          thread: clearThreadBannerActivity(result.thread, threadId, kind),
+        })),
+      });
+
+      return {
+        active: mapGroup(response.active),
+        archived: mapGroup(response.archived),
+      };
+    },
+  );
+
+  return {
+    listRollback,
+    searchSnapshots,
+    threadId,
+    timelineSnapshots,
+  };
+}
+
+export function rollbackThreadBannerCancellationTransaction({
+  queryClient,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  transaction: ThreadBannerCancellationTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
+
+  for (const [queryKey, previous] of transaction.searchSnapshots) {
+    queryClient.setQueryData<ThreadSearchResponse | undefined>(
+      queryKey,
+      previous,
+    );
+  }
+
+  let timelineRestored = true;
+
+  for (const snapshot of transaction.timelineSnapshots) {
+    if (
+      getQueryDataUpdateCount(queryClient, snapshot.queryKey) ===
+      snapshot.optimisticDataUpdateCount
+    ) {
+      queryClient.setQueryData(snapshot.queryKey, snapshot.previous);
+    } else {
+      timelineRestored = false;
+    }
+  }
+
+  if (!timelineRestored) {
+    void queryClient.invalidateQueries({
+      queryKey: threadTimelineQueryKeyPrefix(transaction.threadId),
+    });
+  }
+}
+
+export function beginCreateThreadTransaction({
+  queryClient,
+}: BeginCreateThreadTransactionArgs): void {
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
 }
 
 export function prefetchThreadQueuedMessages({
@@ -1019,19 +1151,17 @@ export function prefetchThreadQueuedMessages({
 function cancelThreadMessageReads(
   queryClient: QueryClient,
   threadId: string,
-): Promise<unknown[]> {
-  return Promise.all([
-    queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    queryClient.cancelQueries({
-      queryKey: threadQueuedMessagesQueryKey(threadId),
-    }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineQueryKeyPrefix(threadId),
-    }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(threadId),
-    }),
-  ]);
+): void {
+  void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  void queryClient.cancelQueries({
+    queryKey: threadQueuedMessagesQueryKey(threadId),
+  });
+  void queryClient.cancelQueries({
+    queryKey: threadTimelineQueryKeyPrefix(threadId),
+  });
+  void queryClient.cancelQueries({
+    queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(threadId),
+  });
 }
 
 function settleComposerDeliveryStatus(
@@ -1103,11 +1233,11 @@ export function applyCreateThreadResult({
   refetchThreadListsAfterComposerThreadCreate({ queryClient });
 }
 
-export async function beginSendThreadMessageTransaction({
+export function beginSendThreadMessageTransaction({
   queryClient,
   request,
-}: SendThreadMessageTransactionArgs): Promise<SendThreadMessageTransaction> {
-  const readsCancelled = cancelThreadMessageReads(queryClient, request.id);
+}: SendThreadMessageTransactionArgs): SendThreadMessageTransaction {
+  cancelThreadMessageReads(queryClient, request.id);
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(request.id),
@@ -1116,8 +1246,6 @@ export async function beginSendThreadMessageTransaction({
   const waitingOn = optimisticSendWait(queryClient, request, previousThread);
 
   if (waitingOn !== undefined) {
-    await readsCancelled;
-
     const transaction = insertOptimisticQueuedMessage(
       queryClient,
       request,
@@ -1165,7 +1293,6 @@ export async function beginSendThreadMessageTransaction({
     request.id,
   );
 
-  await readsCancelled;
   applyOptimisticAcceptedTurnDetailState(queryClient, request.id);
   addPendingSentMessage(queryClient, request.id, optimisticRow);
 
@@ -1364,11 +1491,11 @@ export function applySendThreadMessageSuccess({
     );
 }
 
-export async function beginCreateQueuedMessageTransaction({
+export function beginCreateQueuedMessageTransaction({
   queryClient,
   request,
-}: CreateQueuedMessageTransactionArgs): Promise<CreateQueuedMessageTransaction> {
-  await queryClient.cancelQueries({
+}: CreateQueuedMessageTransactionArgs): CreateQueuedMessageTransaction {
+  void queryClient.cancelQueries({
     queryKey: threadQueuedMessagesQueryKey(request.id),
   });
 
@@ -1472,12 +1599,12 @@ export function applyQueuedMessageCreateResult({
     );
 }
 
-export async function beginUpdateQueuedMessageTransaction({
+export function beginUpdateQueuedMessageTransaction({
   queryClient,
   request,
-}: UpdateQueuedMessageTransactionArgs): Promise<UpdateQueuedMessageTransaction> {
+}: UpdateQueuedMessageTransactionArgs): UpdateQueuedMessageTransaction {
   const queryKey = threadQueuedMessagesQueryKey(request.id);
-  await queryClient.cancelQueries({ queryKey });
+  void queryClient.cancelQueries({ queryKey });
 
   const previousQueuedMessage = queryClient
     .getQueryData<ThreadQueuedMessageListResponse>(queryKey)
@@ -1532,6 +1659,10 @@ export function rollbackUpdateQueuedMessageTransaction({
             ? {
                 ...queuedMessage,
                 content: previousQueuedMessage.content,
+                model: previousQueuedMessage.model,
+                serviceTier: previousQueuedMessage.serviceTier,
+                reasoningLevel: previousQueuedMessage.reasoningLevel,
+                permissionMode: previousQueuedMessage.permissionMode,
                 updatedAt: previousQueuedMessage.updatedAt,
               }
             : queuedMessage,
@@ -1559,11 +1690,11 @@ export function applyQueuedMessageUpdateResult({
   invalidateThreadQueueQueries({ queryClient, threadId });
 }
 
-export async function beginRemoveQueuedMessageTransaction({
+export function beginRemoveQueuedMessageTransaction({
   queryClient,
   request,
-}: RemoveQueuedMessageTransactionArgs): Promise<RemoveQueuedMessageTransaction> {
-  await queryClient.cancelQueries({
+}: RemoveQueuedMessageTransactionArgs): RemoveQueuedMessageTransaction {
+  void queryClient.cancelQueries({
     queryKey: threadQueuedMessagesQueryKey(request.id),
   });
 
@@ -1669,11 +1800,11 @@ function beginAcceptedQueuedMessageSend(
   };
 }
 
-export async function beginSendQueuedMessageTransaction({
+export function beginSendQueuedMessageTransaction({
   queryClient,
   request,
-}: SendQueuedMessageTransactionArgs): Promise<RemoveQueuedMessageTransaction> {
-  const readsCancelled = cancelThreadMessageReads(queryClient, request.id);
+}: SendQueuedMessageTransactionArgs): RemoveQueuedMessageTransaction {
+  cancelThreadMessageReads(queryClient, request.id);
   const previousQueuedMessages = getQueuedMessages(queryClient, request.id);
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
@@ -1694,20 +1825,14 @@ export async function beginSendQueuedMessageTransaction({
       previousThread,
     ) === undefined
   ) {
-    const transaction = beginAcceptedQueuedMessageSend(
+    return beginAcceptedQueuedMessageSend(
       queryClient,
       request,
       previousQueuedMessages,
       previousThread,
       sentGroup,
     );
-
-    await readsCancelled;
-
-    return transaction;
   }
-
-  await readsCancelled;
 
   const pendingStatusToken = nanoid();
 
@@ -1920,11 +2045,12 @@ export function applyQueuedMessageSendResult({
     );
 }
 
-export async function beginReorderQueuedMessageTransaction({
+export function beginReorderQueuedMessageTransaction({
   queryClient,
   request,
-}: ReorderQueuedMessageTransactionArgs): Promise<ReorderQueuedMessageTransaction> {
+}: ReorderQueuedMessageTransactionArgs): ReorderQueuedMessageTransaction {
   const queryKey = threadQueuedMessagesQueryKey(request.id);
+  void queryClient.cancelQueries({ queryKey });
   const previousQueuedMessages = getQueuedMessages(queryClient, request.id);
 
   updateQueuedMessages(queryClient, request.id, (currentQueuedMessages) => {
@@ -1949,8 +2075,6 @@ export async function beginReorderQueuedMessageTransaction({
           originalLeadGroupIds,
         });
   });
-
-  await queryClient.cancelQueries({ queryKey });
 
   return { previousQueuedMessages };
 }
@@ -1988,11 +2112,12 @@ export function applyQueuedMessagesResult({
   });
 }
 
-export async function beginSetQueuedMessageGroupBoundaryTransaction({
+export function beginSetQueuedMessageGroupBoundaryTransaction({
   queryClient,
   request,
-}: SetQueuedMessageGroupBoundaryTransactionArgs): Promise<ReorderQueuedMessageTransaction> {
+}: SetQueuedMessageGroupBoundaryTransactionArgs): ReorderQueuedMessageTransaction {
   const queryKey = threadQueuedMessagesQueryKey(request.id);
+  void queryClient.cancelQueries({ queryKey });
   const previousQueuedMessages = getQueuedMessages(queryClient, request.id);
 
   updateQueuedMessages(queryClient, request.id, (currentQueuedMessages) =>
@@ -2004,9 +2129,119 @@ export async function beginSetQueuedMessageGroupBoundaryTransaction({
       : currentQueuedMessages,
   );
 
-  await queryClient.cancelQueries({ queryKey });
-
   return { previousQueuedMessages };
+}
+
+export function beginRestoreQueuedMessageTransaction({
+  optimisticIndex,
+  optimisticMessage,
+  queryClient,
+  queuedMessageId,
+  threadId,
+}: {
+  optimisticIndex?: number;
+  optimisticMessage?: ThreadQueuedMessage;
+  queryClient: QueryClient;
+  queuedMessageId: string;
+  threadId: string;
+}): RestoreQueuedMessageTransaction | undefined {
+  if (!optimisticMessage) return undefined;
+
+  const queryKey = threadQueuedMessagesQueryKey(threadId);
+  void queryClient.cancelQueries({ queryKey });
+  releasePendingQueuedMessageRemoval(queryClient, threadId, [queuedMessageId]);
+
+  const previousQueuedMessages = getQueuedMessages(queryClient, threadId);
+
+  updateQueuedMessages(queryClient, threadId, (currentQueuedMessages) => {
+    const existing = currentQueuedMessages ?? [];
+
+    if (existing.some((message) => message.id === optimisticMessage.id)) {
+      return existing;
+    }
+
+    const next = [...existing];
+
+    const index =
+      optimisticIndex === undefined
+        ? next.length
+        : Math.max(0, Math.min(optimisticIndex, next.length));
+
+    next.splice(index, 0, optimisticMessage);
+
+    return next;
+  });
+
+  const nextQueuedMessages = getQueuedMessages(queryClient, threadId) ?? [];
+
+  const listRollback = projectCachedThreadListEntries(
+    queryClient,
+    threadId,
+    (thread) =>
+      withQueuedMessageWork(thread, nextQueuedMessages, new Set<string>()),
+  );
+
+  return {
+    listRollback,
+    optimisticQueueDataUpdateCount:
+      getQueryDataUpdateCount(queryClient, queryKey) ?? 0,
+    previousQueuedMessages,
+  };
+}
+
+export function rollbackRestoreQueuedMessageTransaction({
+  queryClient,
+  queuedMessageId,
+  threadId,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  queuedMessageId: string;
+  threadId: string;
+  transaction: RestoreQueuedMessageTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
+
+  const restored = restoreQueuedMessageSnapshotIfUnchanged(
+    queryClient,
+    threadId,
+    transaction.optimisticQueueDataUpdateCount,
+    transaction.previousQueuedMessages,
+  );
+
+  if (!restored) {
+    updateQueuedMessages(queryClient, threadId, (current) =>
+      current?.filter((message) => message.id !== queuedMessageId),
+    );
+  }
+
+  invalidateThreadQueueQueries({ queryClient, threadId });
+}
+
+export function applyQueuedMessageRestoreResult({
+  queryClient,
+  queuedMessage,
+  threadId,
+}: {
+  queryClient: QueryClient;
+  queuedMessage: ThreadQueuedMessage;
+  threadId: string;
+}): void {
+  queryClient.setQueryData<ThreadQueuedMessageListResponse>(
+    threadQueuedMessagesQueryKey(threadId),
+    (current) => {
+      if (!current) return [queuedMessage];
+
+      return current.some((candidate) => candidate.id === queuedMessage.id)
+        ? current.map((candidate) =>
+            candidate.id === queuedMessage.id ? queuedMessage : candidate,
+          )
+        : [...current, queuedMessage];
+    },
+  );
+  invalidateThreadQueueQueries({ queryClient, threadId });
 }
 
 export function applyQueuedMessageDeleteResult({
@@ -2016,15 +2251,13 @@ export function applyQueuedMessageDeleteResult({
   invalidateThreadQueueQueries({ queryClient, threadId });
 }
 
-export async function beginStopThreadTransaction({
+export function beginStopThreadTransaction({
   queryClient,
   threadId,
-}: ThreadIdCacheArgs): Promise<StopThreadTransaction> {
+}: ThreadIdCacheArgs): StopThreadTransaction {
   void cancelPendingComposerThreadStatusReads(queryClient, threadId);
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-  ]);
+  void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(threadId),

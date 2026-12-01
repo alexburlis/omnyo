@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -762,7 +763,9 @@ describe("ProjectRow interactions", () => {
     expect(renderedIndicators()).toEqual(["working-draft"]);
   });
 
-  it("keeps a duplicate section name in place until corrected", async () => {
+  it("closes immediately and shows a conflict error toast when renaming a section conflicts", async () => {
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+
     const update = vi.fn(sdkResult({ ok: true })).mockRejectedValueOnce(
       Object.assign(new Error("HTTP 409: Conflict"), {
         status: 409,
@@ -785,22 +788,32 @@ describe("ProjectRow interactions", () => {
     const input = await screen.findByRole("textbox", { name: "Section name" });
     fireEvent.change(input, { target: { value: "Existing section" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(
-      await screen.findByText("A section with this name already exists."),
-    ).not.toBeNull();
-    expect(input).toHaveProperty("value", "Existing section");
-    fireEvent.change(input, { target: { value: "New section" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: "Section name" })).toBeNull();
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "A section with this name already exists.",
+      ),
+    );
+    toastError.mockRestore();
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Building section actions" }),
+      { button: 0 },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+    const nextInput = await screen.findByRole("textbox", {
+      name: "Section name",
+    });
+
+    fireEvent.change(nextInput, { target: { value: "New section" } });
+    fireEvent.keyDown(nextInput, { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: "Section name" })).toBeNull();
     await waitFor(() =>
       expect(slot.sdkCalls.at(-1)).toEqual({
         method: "threadSections.update",
         args: [{ id: "sec_building", name: "New section" }],
       }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("textbox", { name: "Section name" }),
-      ).toBeNull(),
     );
     slot.rerender(
       <Harness store={store}>

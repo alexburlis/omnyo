@@ -809,6 +809,58 @@ describe("PluginSettingsPage", () => {
     ).toBeTruthy();
   });
 
+  it("toggles immediately without disabling the switch and rolls back on failure", async () => {
+    const pendingDisable = deferred<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/v1/plugins/linear/disable") {
+          return pendingDisable.promise;
+        }
+
+        if (url === "/api/v1/plugins/linear/settings") {
+          return jsonOk(SETTINGS_VIEW);
+        }
+
+        return jsonOk({ plugins: [installedPlugin(true)] });
+      }),
+    );
+
+    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
+    render(
+      <MemoryRouter>
+        <QueryClientWrapper>
+          <PluginSettingsPage pluginId="linear" />
+        </QueryClientWrapper>
+      </MemoryRouter>,
+    );
+
+    const disableSwitch = await screen.findByRole("switch", {
+      name: "Disable linear",
+    });
+
+    fireEvent.click(disableSwitch);
+
+    const enableSwitch = await screen.findByRole("switch", {
+      name: "Enable linear",
+    });
+
+    expect(enableSwitch.hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("heading", { name: "Configuration" })).toBeNull();
+
+    await act(async () => {
+      pendingDisable.resolve(jsonError("cannot stop"));
+      await pendingDisable.promise;
+    });
+
+    expect(
+      await screen.findByRole("switch", { name: "Disable linear" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Configuration" }),
+    ).toBeTruthy();
+  });
+
   it("shows a skeleton while the plugin list loads, then the real settings", async () => {
     let resolveList: (response: Response) => void = () => {
       throw new Error("Plugin list request did not start");

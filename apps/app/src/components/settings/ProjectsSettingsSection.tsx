@@ -1,5 +1,5 @@
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { Host } from "@omnyo/domain";
@@ -244,26 +244,7 @@ export function ProjectsSettingsSection() {
   const [deleteTarget, setDeleteTarget] =
     useState<ProjectDeleteDialogTarget | null>(null);
 
-  const [optimisticOrder, setOptimisticOrder] = useState<string[] | null>(null);
-
-  const serverProjects = sidebarNavigationQuery.data?.projects;
-  useEffect(() => {
-    setOptimisticOrder(null);
-  }, [serverProjects]);
-
-  const projects = useMemo(() => {
-    if (!serverProjects) return undefined;
-
-    if (!optimisticOrder) return serverProjects;
-    const byId = new Map(serverProjects.map((entry) => [entry.id, entry]));
-    const ordered = optimisticOrder.flatMap((id) => byId.get(id) ?? []);
-    const seen = new Set(optimisticOrder);
-
-    return [
-      ...ordered,
-      ...serverProjects.filter((entry) => !seen.has(entry.id)),
-    ];
-  }, [optimisticOrder, serverProjects]);
+  const projects = sidebarNavigationQuery.data?.projects;
 
   const projectIds = useMemo(
     () => projects?.map((project) => project.id) ?? [],
@@ -280,21 +261,17 @@ export function ProjectsSettingsSection() {
     [hosts],
   );
 
-  const dragDisabled = reorderProject.isPending || projectIds.length < 2;
+  const dragDisabled = projectIds.length < 2;
 
   const handleReorder = (activeId: string, overId: string): void => {
     const request = buildProjectReorderRequest(projectIds, activeId, overId);
 
     if (request === null) return;
-    setOptimisticOrder(request.order);
-    reorderProject.mutate(
-      {
-        id: activeId,
-        previousProjectId: request.previousProjectId,
-        nextProjectId: request.nextProjectId,
-      },
-      { onError: () => setOptimisticOrder(null) },
-    );
+    reorderProject.mutate({
+      id: activeId,
+      previousProjectId: request.previousProjectId,
+      nextProjectId: request.nextProjectId,
+    });
   };
 
   return (
@@ -306,9 +283,7 @@ export function ProjectsSettingsSection() {
           <Button
             variant="outline"
             size="sm"
-            disabled={
-              !quickCreateProject.isAvailable || quickCreateProject.isCreating
-            }
+            disabled={!quickCreateProject.isAvailable}
             onClick={quickCreateProject.openCreateDialog}
           >
             <Icon name="Plus" className="size-3.5" />
@@ -358,7 +333,7 @@ export function ProjectsSettingsSection() {
 
       <ProjectPathDialog
         target={quickCreateProject.projectPathDialog.target}
-        pending={quickCreateProject.isCreating}
+        pending={false}
         platform={quickCreateProject.platform}
         hostId={quickCreateProject.hostId}
         hostName={quickCreateProject.hostName}
@@ -369,29 +344,26 @@ export function ProjectsSettingsSection() {
 
       <ProjectRenameDialog
         target={renameTarget}
-        pending={updateProject.isPending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !updateProject.isPending) setRenameTarget(null);
+          if (!open) setRenameTarget(null);
         }}
-        onRename={(projectId, name) =>
-          updateProject.mutate(
-            { id: projectId, name },
-            { onSuccess: () => setRenameTarget(null) },
-          )
-        }
+        onRename={(projectId, name) => {
+          setRenameTarget(null);
+          updateProject.mutate({ id: projectId, name });
+        }}
       />
 
       <ProjectDeleteDialog
         target={deleteTarget}
-        pending={deleteProject.isPending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !deleteProject.isPending) setDeleteTarget(null);
+          if (!open) setDeleteTarget(null);
         }}
-        onDelete={(projectId) =>
-          deleteProject.mutate(projectId, {
-            onSuccess: () => setDeleteTarget(null),
-          })
-        }
+        onDelete={(projectId) => {
+          setDeleteTarget(null);
+          deleteProject.mutate(projectId);
+        }}
       />
     </>
   );

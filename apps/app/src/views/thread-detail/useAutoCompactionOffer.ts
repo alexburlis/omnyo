@@ -56,7 +56,7 @@ export function useAutoCompactionOffer({
   return {
     at,
     keepFullHistory,
-    pending: setAutoCompaction.isPending,
+    pending: false,
     onKeepFullHistoryChange: (nextKeepFullHistory) => {
       const previousChoice = choice;
 

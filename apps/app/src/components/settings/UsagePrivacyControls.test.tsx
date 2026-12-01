@@ -106,4 +106,50 @@ describe("usage privacy settings", () => {
       proof,
     });
   });
+
+  it("flips switches optimistically and rolls back with an inline error on failure", async () => {
+    const status = {
+      count: {
+        choice: "declined",
+        effective: false,
+        reason: "declined",
+        noticeRequired: false,
+        attemptedWeek: null,
+      },
+      product: {
+        choice: "unset",
+        effective: false,
+        reason: "consent-required",
+        erasure: "none",
+        rawRetentionDays: 30,
+      },
+    } as const;
+
+    let rejectConsent: (error: Error) => void = () => {};
+
+    vi.mocked(sdk.system.experimental_usageStatus).mockResolvedValue(status);
+    vi.mocked(sdk.system.experimental_usageConsent).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectConsent = reject;
+        }),
+    );
+
+    const { wrapper } = createQueryClientTestHarness();
+    render(<UsagePrivacyControls disabled={false} />, { wrapper });
+
+    const countSwitch = await screen.findByRole("switch", {
+      name: "Weekly activity count",
+    });
+
+    fireEvent.click(countSwitch);
+    expect(countSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(countSwitch.hasAttribute("disabled")).toBe(false);
+
+    rejectConsent(new Error("Collector unreachable"));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Collector unreachable",
+    );
+    expect(countSwitch.getAttribute("aria-checked")).toBe("false");
+  });
 });

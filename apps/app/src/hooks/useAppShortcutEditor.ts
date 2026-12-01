@@ -215,7 +215,7 @@ export function useAppShortcutEditor() {
     commandGroups,
     defaultConflicts,
     defaults,
-    disabled: systemConfig.data === undefined || isKeyboardSettingsPending,
+    disabled: systemConfig.data === undefined,
     isDesktop,
     isPending: isKeyboardSettingsPending,
     labels,

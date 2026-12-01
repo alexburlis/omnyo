@@ -1633,19 +1633,31 @@ export function WorkflowCopies({
               <Button
                 variant="outline"
                 disabled={
-                  busy ||
                   !copy.confirmation ||
                   copy.scheduleEnabled ||
                   copy.package.trigger.kind === "manual"
                 }
-                onClick={() =>
-                  action(async () => {
-                    setCopy(await rpc.call("workflow_enable", target));
-                    setResult(
-                      `Schedule turned on. ${triggerSummary(copy.package.trigger)}.`,
-                    );
-                  })
-                }
+                onClick={() => {
+                  const previousCopy = copy;
+                  const previousResult = result;
+                  setError("");
+                  setCopy((current) =>
+                    current ? { ...current, scheduleEnabled: true } : current,
+                  );
+                  setResult(
+                    `Schedule turned on. ${triggerSummary(copy.package.trigger)}.`,
+                  );
+                  void rpc
+                    .call("workflow_enable", target)
+                    .then((enabled) => {
+                      setCopy(enabled);
+                    })
+                    .catch((reason: unknown) => {
+                      setCopy(previousCopy);
+                      setResult(previousResult);
+                      setError(errorMessage(reason));
+                    });
+                }}
               >
                 <Icon name="Clock" aria-hidden />
                 {copy.scheduleEnabled ? "Schedule enabled" : "Enable schedule"}
@@ -1713,7 +1725,6 @@ export function AutomationAuthoring({
         : "";
 
   const [body, setBody] = useState(original);
-  const [saving, setSaving] = useState(false);
 
   const [status, setStatus] = useState<
     { ok: true } | { ok: false; message: string } | null
@@ -1725,8 +1736,7 @@ export function AutomationAuthoring({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
-    setStatus(null);
+    setStatus({ ok: true });
     void rpc
       .call("automations_update", {
         projectId: automation.projectId,
@@ -1753,12 +1763,9 @@ export function AutomationAuthoring({
             : { script: { script: body } }
           : {}),
       })
-      .then(
-        () => setStatus({ ok: true }),
-        (error: unknown) =>
-          setStatus({ ok: false, message: errorMessage(error) }),
-      )
-      .finally(() => setSaving(false));
+      .catch((error: unknown) => {
+        setStatus({ ok: false, message: errorMessage(error) });
+      });
   }
 
   const fieldLabel = "block text-sm font-medium";
@@ -1851,12 +1858,7 @@ export function AutomationAuthoring({
             </fieldset>
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-border-seam pt-4">
-            <Button type="submit" disabled={saving}>
-              {saving && (
-                <Icon name="Spinner" className="animate-spin" aria-hidden />
-              )}
-              Save workflow
-            </Button>
+            <Button type="submit">Save workflow</Button>
             {status?.ok && (
               <p
                 role="status"

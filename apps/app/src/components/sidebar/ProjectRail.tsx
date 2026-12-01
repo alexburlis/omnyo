@@ -800,15 +800,13 @@ function AddProjectRailTile() {
 
   return (
     <RailTile
-      name={quickCreateProject.isCreating ? "Adding project…" : "Add project"}
+      name="Add project"
       counts={EMPTY_RAIL_ATTENTION}
       isSelected={false}
       isToggle={false}
       showsFresh={false}
       isQuiet={false}
-      disabled={
-        !quickCreateProject.isAvailable || quickCreateProject.isCreating
-      }
+      disabled={!quickCreateProject.isAvailable}
       data-rail-add-project=""
       className="disabled:opacity-50"
       onClick={quickCreateProject.openCreateDialog}
@@ -896,7 +894,6 @@ export const ProjectRailTiles = forwardRef<
   );
 
   const reorder = (activeId: string, overId: string) => {
-    if (reorderProject.isPending) return;
     const request = railProjectReorder(orderedProjectIds, activeId, overId);
 
     if (request === null) return;

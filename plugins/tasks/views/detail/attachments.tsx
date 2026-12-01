@@ -171,46 +171,26 @@ export function Lightbox({
   );
 }
 
-function RemovalSpinner() {
-  return (
-    <span role="status" aria-label="Removing" className="inline-flex">
-      <Icon name="Spinner" className="size-3.5 animate-spin" aria-hidden />
-    </span>
-  );
-}
-
 export function AttachmentsGrid({
   attachments,
   onRemove,
   onError,
 }: {
   attachments: Attachment[];
-  onRemove: (attachment: Attachment) => Promise<void>;
+  onRemove: (attachment: Attachment) => void | Promise<void>;
   onError: (message: string) => void;
 }) {
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
   const [confirm, setConfirm] = useState<Attachment | null>(null);
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
   const requestRemove = (attachment: Attachment) => setConfirm(attachment);
 
-  const performRemove = async (attachment: Attachment) => {
+  const performRemove = (attachment: Attachment) => {
     setConfirm(null);
     setLightbox((current) => (current?.id === attachment.id ? null : current));
-    setPending((current) => new Set(current).add(attachment.id));
-
-    try {
-      await onRemove(attachment);
-    } catch (error) {
+    void Promise.resolve(onRemove(attachment)).catch((error: unknown) => {
       onError(errorMessage(error));
-    } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(attachment.id);
-
-        return next;
-      });
-    }
+    });
   };
 
   if (attachments.length === 0) return null;
@@ -219,27 +199,23 @@ export function AttachmentsGrid({
   const images = attachments.filter((attachment) => attachment.isImage);
 
   const removeButton = (attachment: Attachment, variant: "image" | "file") => {
-    const busy = pending.has(attachment.id);
-
     const base =
       variant === "image"
-        ? `absolute right-1 top-1 z-10 rounded-full bg-black/55 p-0.5 text-white hover:bg-black/70 disabled:opacity-70 ${CONTROL_HOVER_TRANSITION}`
-        : `shrink-0 rounded p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-70 ${CONTROL_HOVER_TRANSITION}`;
+        ? `absolute right-1 top-1 z-10 rounded-full bg-black/55 p-0.5 text-white hover:bg-black/70 ${CONTROL_HOVER_TRANSITION}`
+        : `shrink-0 rounded p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground ${CONTROL_HOVER_TRANSITION}`;
 
     return (
       <button
         type="button"
         aria-label={`Remove ${attachment.fileName}`}
-        disabled={busy}
         className={base}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-
-          if (!busy) requestRemove(attachment);
+          requestRemove(attachment);
         }}
       >
-        {busy ? <RemovalSpinner /> : <Icon name="X" className="size-3" />}
+        <Icon name="X" className="size-3" />
       </button>
     );
   };

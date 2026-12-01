@@ -6,7 +6,6 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { Preset, PresetPermissionMode } from "../../shared/contract.js";
 import { PRESET_ENVIRONMENT_KINDS } from "../../shared/contract.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { TasksRpc } from "../../shell/data.js";
 import { useTasksQuery } from "../../shell/data.js";
 import {
@@ -115,7 +114,7 @@ export async function savePresetDraft(
   rpc: TasksRpc,
   editing: Preset | null,
   draft: PresetDraft,
-): Promise<void> {
+): Promise<Preset> {
   const worktree = draft.environmentKind === "new-worktree";
   const baseBranch = draft.baseBranch.trim();
   const machineId = draft.machineId.trim();
@@ -134,10 +133,11 @@ export async function savePresetDraft(
   };
 
   if (editing) {
-    await rpc.call("updatePreset", { presetId: editing.id, ...fields });
-  } else {
-    await rpc.call("createPreset", fields);
+    return (await rpc.call("updatePreset", { presetId: editing.id, ...fields }))
+      .preset;
   }
+
+  return (await rpc.call("createPreset", fields)).preset;
 }
 
 export function PresetDialog({
@@ -149,14 +149,11 @@ export function PresetDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing: Preset | null;
-  onSave: (draft: PresetDraft) => Promise<void>;
+  onSave: (draft: PresetDraft) => Promise<unknown>;
 }) {
   const [draft, setDraft] = useState<PresetDraft>(
     editing ? presetDraft(editing) : EMPTY_PRESET_DRAFT,
   );
-
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const set = <K extends keyof PresetDraft>(key: K, value: PresetDraft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -171,8 +168,7 @@ export function PresetDialog({
   const canSubmit =
     draft.name.trim() !== "" &&
     draft.providerId.trim() !== "" &&
-    draft.modelId.trim() !== "" &&
-    !submitting;
+    draft.modelId.trim() !== "";
 
   const pickerValue: ExperimentalProviderModelPickerValue = {
     providerId: draft.providerId,
@@ -330,11 +326,6 @@ export function PresetDialog({
             />
           </Field>
         </div>
-        {error ? (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -343,14 +334,8 @@ export function PresetDialog({
             size="sm"
             disabled={!canSubmit}
             onClick={() => {
-              setSubmitting(true);
-              setError(null);
-              onSave(draft)
-                .then(() => onOpenChange(false))
-                .catch((saveError: unknown) =>
-                  setError(errorMessage(saveError)),
-                )
-                .finally(() => setSubmitting(false));
+              onOpenChange(false);
+              void onSave(draft);
             }}
           >
             {editing ? "Save preset" : "Create preset"}

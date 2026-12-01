@@ -2,22 +2,21 @@ import { useMemo } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { suggestThreadGroupName, type ThreadListEntry } from "@omnyo/domain";
 import type { PluginThreadGroupActions } from "@omnyo/plugin-sdk";
-import type {
-  SidebarBootstrapResponse,
-  ThreadGroupResponse,
-} from "@omnyo/server-contract";
+import type { ThreadGroupResponse } from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
 import {
   findSidebarNavigationThreadPlaceholder,
   getCachedSidebarNavigationThreads,
 } from "@/hooks/cache-owners/query-cache";
-import { updateCachedThreadGroups } from "@/hooks/cache-owners/sidebar-group-cache-owner";
+import {
+  readCachedThreadGroups,
+  updateCachedThreadGroups,
+} from "@/hooks/cache-owners/sidebar-group-cache-owner";
 import {
   applyThreadMetadataBatchResult,
   beginThreadMetadataBatchTransaction,
   rollbackThreadMetadataBatchTransaction,
 } from "@/hooks/cache-owners/thread-state-cache-owner";
-import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
 import { setChatSelection } from "@/lib/chat-selection";
 import { sdk } from "@/lib/sdk";
 
@@ -29,12 +28,10 @@ function chatCount(count: number): string {
   return `${count} chat${count === 1 ? "" : "s"}`;
 }
 
-function readCachedGroups(queryClient: QueryClient): ThreadGroupResponse[] {
-  return (
-    queryClient.getQueryData<SidebarBootstrapResponse>(
-      sidebarNavigationQueryKey(),
-    )?.groups ?? []
-  );
+function dismissToast(id: string | number | undefined): void {
+  if (id !== undefined && typeof appToast.dismiss === "function") {
+    appToast.dismiss(id);
+  }
 }
 
 function updateCachedGroups(
@@ -66,57 +63,170 @@ function groupableChats(
 export function createThreadGroupActions(
   queryClient: QueryClient,
 ): PluginThreadGroupActions {
-  const createGroup = async (name: string, threadIds: readonly string[]) => {
-    const created = await sdk.threadGroups.create({
+  const inFlightCreates = new Map<string, Promise<ThreadGroupResponse>>();
+  const resolvedIds = new Map<string, string>();
+
+  const resolveGroupId = async (groupId: string): Promise<string> => {
+    const mapped = resolvedIds.get(groupId);
+
+    if (mapped) return mapped;
+    const pending = inFlightCreates.get(groupId);
+
+    if (!pending) return groupId;
+    const created = await pending;
+
+    return created.id;
+  };
+
+  const startCreateGroup = (
+    name: string,
+    threadIds: readonly string[],
+    onUndo: (groupId: string) => void,
+  ) => {
+    const projectId =
+      findSidebarNavigationThreadPlaceholder(queryClient, threadIds[0] ?? "")
+        ?.projectId ?? "";
+
+    const optimisticId = `optimistic-group-${crypto.randomUUID()}`;
+    const now = Date.now();
+
+    const optimisticGroup: ThreadGroupResponse = {
+      id: optimisticId,
+      projectId,
       name,
-      threadIds: [...threadIds],
-    });
+      createdAt: now,
+      updatedAt: now,
+    };
 
-    updateCachedGroups(queryClient, (groups) => [
-      ...groups.filter((group) => group.id !== created.group.id),
-      created.group,
-    ]);
+    updateCachedGroups(queryClient, (groups) => [...groups, optimisticGroup]);
 
-    const transaction = await beginThreadMetadataBatchTransaction({
+    const transaction = beginThreadMetadataBatchTransaction({
       queryClient,
-      updates: created.threadIds.map((threadId) => ({
+      updates: threadIds.map((threadId) => ({
         threadId,
-        groupId: created.group.id,
+        groupId: optimisticId,
       })),
     });
 
-    transaction.releasePendingPatches();
+    const createPromise = sdk.threadGroups
+      .create({
+        name,
+        threadIds: [...threadIds],
+      })
+      .then((created) => {
+        resolvedIds.set(optimisticId, created.group.id);
 
-    return created;
+        const existing = readCachedThreadGroups(queryClient).find(
+          (entry) => entry.id === optimisticId,
+        );
+
+        if (!existing) {
+          transaction.releasePendingPatches();
+
+          return created;
+        }
+
+        const resolvedGroup: ThreadGroupResponse = {
+          ...created.group,
+          name: existing.name,
+        };
+
+        updateCachedGroups(queryClient, (groups) => {
+          const withoutDuplicate = groups.filter(
+            (entry) => entry.id !== resolvedGroup.id,
+          );
+
+          if (withoutDuplicate.some((entry) => entry.id === optimisticId)) {
+            return withoutDuplicate.map((entry) =>
+              entry.id === optimisticId ? resolvedGroup : entry,
+            );
+          }
+
+          return [...withoutDuplicate, resolvedGroup];
+        });
+
+        const commitTransaction = beginThreadMetadataBatchTransaction({
+          queryClient,
+          updates: created.threadIds.map((threadId) => ({
+            threadId,
+            groupId: resolvedGroup.id,
+          })),
+        });
+
+        commitTransaction.releasePendingPatches();
+        transaction.releasePendingPatches();
+
+        return { ...created, group: resolvedGroup };
+      })
+      .catch((error: unknown) => {
+        rollbackThreadMetadataBatchTransaction({ queryClient, transaction });
+        transaction.releasePendingPatches();
+        updateCachedGroups(queryClient, (groups) =>
+          groups.filter((entry) => entry.id !== optimisticId),
+        );
+        throw error;
+      })
+      .finally(() => {
+        inFlightCreates.delete(optimisticId);
+      });
+
+    const createdGroupPromise = createPromise.then((created) => created.group);
+    createdGroupPromise.catch(() => {});
+    inFlightCreates.set(optimisticId, createdGroupPromise);
+
+    const complete = createPromise.then((created) => {
+      onUndo(created.group.id);
+
+      return created;
+    });
+
+    return { optimisticId, complete };
   };
 
   const removeGroup = async (groupId: string) => {
     const group =
-      readCachedGroups(queryClient).find((entry) => entry.id === groupId) ??
-      null;
+      readCachedThreadGroups(queryClient).find(
+        (entry) =>
+          entry.id === groupId || entry.id === resolvedIds.get(groupId),
+      ) ?? null;
 
     const memberIds = getCachedSidebarNavigationThreads(queryClient)
-      .filter((chat) => chat.groupId === groupId)
+      .filter(
+        (chat) =>
+          chat.groupId === groupId || (group && chat.groupId === group.id),
+      )
       .map((chat) => chat.id);
 
+    const targetGroupId = group?.id ?? groupId;
+
     updateCachedGroups(queryClient, (groups) =>
-      groups.filter((entry) => entry.id !== groupId),
+      groups.filter(
+        (entry) => entry.id !== targetGroupId && entry.id !== groupId,
+      ),
     );
 
-    const transaction = await beginThreadMetadataBatchTransaction({
+    const transaction = beginThreadMetadataBatchTransaction({
       queryClient,
       updates: memberIds.map((threadId) => ({ threadId, groupId: null })),
     });
 
-    try {
-      await sdk.threadGroups.delete({ id: groupId });
-    } catch (error) {
+    const restore = () => {
       rollbackThreadMetadataBatchTransaction({ queryClient, transaction });
 
       if (group) {
-        updateCachedGroups(queryClient, (groups) => [...groups, group]);
+        updateCachedGroups(queryClient, (groups) =>
+          groups.some((entry) => entry.id === group.id)
+            ? groups
+            : [...groups, group],
+        );
       }
+    };
 
+    try {
+      const actualId = await resolveGroupId(targetGroupId);
+      await sdk.threadGroups.delete({ id: actualId });
+    } catch (error) {
+      restore();
       throw error;
     } finally {
       transaction.releasePendingPatches();
@@ -143,37 +253,49 @@ export function createThreadGroupActions(
         return null;
       }
 
+      const memberIds = members.map((chat) => chat.id);
+
       const name = suggestThreadGroupName(
         members.map((chat) => chat.title ?? chat.titleFallback ?? ""),
       );
 
+      let targetUndoId = "";
+      let toastId: string | number | undefined;
+
+      const { optimisticId, complete } = startCreateGroup(
+        name,
+        memberIds,
+        (createdGroupId) => {
+          targetUndoId = createdGroupId;
+        },
+      );
+
+      targetUndoId = optimisticId;
+      setChatSelection([]);
+
+      const leftOut = threadIds.length - memberIds.length;
+
+      toastId = appToast.success(
+        `Grouped ${chatCount(memberIds.length)} as “${name}”`,
+        {
+          ...(leftOut > 0
+            ? {
+                description: `Left out ${chatCount(leftOut)} from another project or under another chat.`,
+              }
+            : {}),
+          undo: () =>
+            void removeGroup(targetUndoId).catch(
+              showUndoFailure("Couldn't undo the group"),
+            ),
+        },
+      );
+
       try {
-        const created = await createGroup(
-          name,
-          members.map((chat) => chat.id),
-        );
-
-        setChatSelection([]);
-
-        const leftOut = threadIds.length - created.threadIds.length;
-
-        appToast.success(
-          `Grouped ${chatCount(created.threadIds.length)} as “${created.group.name}”`,
-          {
-            ...(leftOut > 0
-              ? {
-                  description: `Left out ${chatCount(leftOut)} from another project or under another chat.`,
-                }
-              : {}),
-            undo: () =>
-              void removeGroup(created.group.id).catch(
-                showUndoFailure("Couldn't undo the group"),
-              ),
-          },
-        );
+        const created = await complete;
 
         return created.group.id;
       } catch (error) {
+        dismissToast(toastId);
         appToast.error("Couldn't group chats", {
           description: errorDescription(error),
         });
@@ -184,25 +306,31 @@ export function createThreadGroupActions(
     async rename(groupId, name) {
       const trimmed = name.trim();
 
-      const previous = readCachedGroups(queryClient).find(
-        (group) => group.id === groupId,
+      const previous = readCachedThreadGroups(queryClient).find(
+        (group) =>
+          group.id === groupId || group.id === resolvedIds.get(groupId),
       );
 
       if (trimmed.length === 0 || previous?.name === trimmed) return;
 
+      const targetId = previous?.id ?? groupId;
+
       updateCachedGroups(queryClient, (groups) =>
         groups.map((group) =>
-          group.id === groupId ? { ...group, name: trimmed } : group,
+          group.id === targetId ? { ...group, name: trimmed } : group,
         ),
       );
 
       try {
-        await sdk.threadGroups.update({ id: groupId, name: trimmed });
+        const actualId = await resolveGroupId(targetId);
+        await sdk.threadGroups.update({ id: actualId, name: trimmed });
       } catch (error) {
         if (previous) {
           updateCachedGroups(queryClient, (groups) =>
             groups.map((group) =>
-              group.id === groupId ? { ...group, name: previous.name } : group,
+              group.id === targetId || group.id === resolvedIds.get(targetId)
+                ? { ...group, name: previous.name }
+                : group,
             ),
           );
         }
@@ -215,20 +343,44 @@ export function createThreadGroupActions(
     },
 
     async ungroup(groupId) {
-      try {
-        const { group, memberIds } = await removeGroup(groupId);
+      const existingGroup =
+        readCachedThreadGroups(queryClient).find(
+          (entry) =>
+            entry.id === groupId || entry.id === resolvedIds.get(groupId),
+        ) ?? null;
 
-        appToast.success(group ? `Ungrouped “${group.name}”` : "Ungrouped", {
-          ...(group && memberIds.length > 0
+      const existingMemberIds = getCachedSidebarNavigationThreads(queryClient)
+        .filter(
+          (chat) =>
+            chat.groupId === groupId ||
+            (existingGroup && chat.groupId === existingGroup.id),
+        )
+        .map((chat) => chat.id);
+
+      const pendingDelete = removeGroup(groupId);
+
+      const toastId = appToast.success(
+        existingGroup ? `Ungrouped “${existingGroup.name}”` : "Ungrouped",
+        {
+          ...(existingGroup && existingMemberIds.length > 0
             ? {
                 undo: () =>
-                  void createGroup(group.name, memberIds).catch(
+                  void startCreateGroup(
+                    existingGroup.name,
+                    existingMemberIds,
+                    () => {},
+                  ).complete.catch(
                     showUndoFailure("Couldn't restore the group"),
                   ),
               }
             : {}),
-        });
+        },
+      );
+
+      try {
+        await pendingDelete;
       } catch (error) {
+        dismissToast(toastId);
         appToast.error("Couldn't ungroup", {
           description: errorDescription(error),
         });
@@ -237,13 +389,20 @@ export function createThreadGroupActions(
     },
 
     async move(threadId, groupId) {
-      const transaction = await beginThreadMetadataBatchTransaction({
+      const transaction = beginThreadMetadataBatchTransaction({
         queryClient,
         updates: [{ threadId, groupId }],
       });
 
       try {
-        const thread = await sdk.threads.update({ threadId, groupId });
+        const targetGroupId =
+          groupId === null ? null : await resolveGroupId(groupId);
+
+        const thread = await sdk.threads.update({
+          threadId,
+          groupId: targetGroupId,
+        });
+
         applyThreadMetadataBatchResult({ queryClient, threads: [thread] });
       } catch (error) {
         rollbackThreadMetadataBatchTransaction({ queryClient, transaction });

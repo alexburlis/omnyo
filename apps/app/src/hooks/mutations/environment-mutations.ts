@@ -6,12 +6,15 @@ import type {
 } from "@omnyo/server-contract";
 import { sdk } from "@/lib/sdk";
 import type { RequestEnvironmentActionMutationRequest } from "./mutation-request-types";
-import { invalidateEnvironmentActionQueries } from "../cache-owners/environment-cache-effects";
 import {
-  beginEnvironmentNameUpdateTransaction,
-  completeEnvironmentNameUpdateTransaction,
-  rollbackEnvironmentNameUpdateTransaction,
-  type EnvironmentNameUpdateTransaction,
+  beginEnvironmentPullRequestActionTransaction,
+  beginEnvironmentUpdateTransaction,
+  completeEnvironmentPullRequestActionTransaction,
+  completeEnvironmentUpdateTransaction,
+  rollbackEnvironmentPullRequestActionTransaction,
+  rollbackEnvironmentUpdateTransaction,
+  type EnvironmentPullRequestActionTransaction,
+  type EnvironmentUpdateTransaction,
 } from "../cache-owners/environment-workspace-cache-owner";
 
 type UpdateEnvironmentMutationRequest = {
@@ -44,8 +47,30 @@ export function useRequestEnvironmentAction() {
           return sdk.environments.markPullRequestDraft({ environmentId: id });
       }
     },
+    onMutate: (
+      variables,
+    ): EnvironmentPullRequestActionTransaction | undefined => {
+      if (
+        variables.action === "pull_request_ready" ||
+        variables.action === "pull_request_draft"
+      ) {
+        return beginEnvironmentPullRequestActionTransaction({
+          action: variables.action,
+          environmentId: variables.id,
+          queryClient,
+        });
+      }
+
+      return undefined;
+    },
+    onError: (_error, _variables, transaction) => {
+      rollbackEnvironmentPullRequestActionTransaction({
+        queryClient,
+        transaction,
+      });
+    },
     onSuccess: (_response, variables) => {
-      invalidateEnvironmentActionQueries({
+      completeEnvironmentPullRequestActionTransaction({
         environmentId: variables.id,
         queryClient,
       });
@@ -83,20 +108,22 @@ export function useUpdateEnvironment() {
     },
     onMutate: ({
       id,
+      mergeBaseBranch,
       name,
-    }): Promise<EnvironmentNameUpdateTransaction> | undefined =>
-      name === undefined
+    }): EnvironmentUpdateTransaction | undefined =>
+      name === undefined && mergeBaseBranch === undefined
         ? undefined
-        : beginEnvironmentNameUpdateTransaction({
+        : beginEnvironmentUpdateTransaction({
             environmentId: id,
+            mergeBaseBranch,
             name,
             queryClient,
           }),
     onError: (_error, _variables, transaction) => {
-      rollbackEnvironmentNameUpdateTransaction({ queryClient, transaction });
+      rollbackEnvironmentUpdateTransaction({ queryClient, transaction });
     },
     onSuccess: (environment: Environment, _variables, transaction) => {
-      completeEnvironmentNameUpdateTransaction({
+      completeEnvironmentUpdateTransaction({
         environment,
         queryClient,
         transaction,

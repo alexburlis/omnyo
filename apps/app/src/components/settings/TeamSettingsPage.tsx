@@ -126,7 +126,10 @@ export function TeamSettingsPage() {
   const [inviteNote, setInviteNote] = useState("");
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [latestJoinUrl, setLatestJoinUrl] = useState<string | null>(null);
-  const [teamChatBusy, setTeamChatBusy] = useState(false);
+
+  const [teamChatOptimistic, setTeamChatOptimistic] = useState<boolean | null>(
+    null,
+  );
 
   const [justEnabledTeamChat, setJustEnabledTeamChat] = useState(false);
 
@@ -165,13 +168,15 @@ export function TeamSettingsPage() {
     const trimmed = effectiveWorkspaceName.trim();
 
     if (!trimmed) return;
+    const previousDraft = workspaceNameDraft;
     setErrorMessage(null);
+    setWorkspaceNameDraft(null);
 
     try {
       await updateWorkspace.mutateAsync({ name: trimmed });
-      setWorkspaceNameDraft(null);
       appToast.success("Workspace name updated");
     } catch (error) {
+      setWorkspaceNameDraft(previousDraft);
       setErrorMessage(
         error instanceof Error
           ? error.message
@@ -186,17 +191,21 @@ export function TeamSettingsPage() {
     const trimmedHandle = effectiveHandle.trim().replace(/^@+/u, "");
 
     if (!trimmedName || !trimmedHandle) return;
+    const previousDisplayNameDraft = displayNameDraft;
+    const previousHandleDraft = handleDraft;
     setErrorMessage(null);
+    setDisplayNameDraft(null);
+    setHandleDraft(null);
 
     try {
       await updateTeamMe.mutateAsync({
         displayName: trimmedName,
         handle: trimmedHandle,
       });
-      setDisplayNameDraft(null);
-      setHandleDraft(null);
       appToast.success("Profile updated");
     } catch (error) {
+      setDisplayNameDraft(previousDisplayNameDraft);
+      setHandleDraft(previousHandleDraft);
       setErrorMessage(
         error instanceof Error ? error.message : "Couldn't update profile.",
       );
@@ -227,23 +236,27 @@ export function TeamSettingsPage() {
     }
   };
 
+  const effectiveTeamChatEnabled =
+    teamChatOptimistic ?? teamChatPlugin?.enabled ?? false;
+
   const handleToggleTeamChat = async (enabled: boolean) => {
-    setTeamChatBusy(true);
+    const previousOptimistic = teamChatOptimistic;
+    setTeamChatOptimistic(enabled);
     setErrorMessage(null);
 
     try {
       await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, enabled);
       await pluginsQuery.refetch();
+      setTeamChatOptimistic(null);
       setJustEnabledTeamChat(enabled);
       appToast.success(enabled ? "Team Chat enabled" : "Team Chat disabled");
     } catch (error) {
+      setTeamChatOptimistic(previousOptimistic);
       setErrorMessage(
         error instanceof Error
           ? error.message
           : "Couldn't update Team Chat state.",
       );
-    } finally {
-      setTeamChatBusy(false);
     }
   };
 
@@ -262,11 +275,12 @@ export function TeamSettingsPage() {
 
   const handleConfirmRemoveMember = async () => {
     if (!memberToRemove) return;
+    const target = memberToRemove;
+    setMemberToRemove(null);
     setErrorMessage(null);
 
     try {
-      await revokeMember.mutateAsync({ userId: memberToRemove.userId });
-      setMemberToRemove(null);
+      await revokeMember.mutateAsync({ userId: target.userId });
       appToast.success("Member removed and devices revoked");
     } catch (error) {
       setErrorMessage(
@@ -320,12 +334,9 @@ export function TeamSettingsPage() {
               <Button
                 type="submit"
                 size="sm"
-                disabled={
-                  updateWorkspace.isPending ||
-                  effectiveWorkspaceName.trim().length === 0
-                }
+                disabled={effectiveWorkspaceName.trim().length === 0}
               >
-                {updateWorkspace.isPending ? "Saving…" : "Save"}
+                Save
               </Button>
             </form>
 
@@ -340,7 +351,7 @@ export function TeamSettingsPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
-                    {teamChatPlugin.enabled ? (
+                    {effectiveTeamChatEnabled ? (
                       <Link
                         to="/plugins/team-chat/chat/import"
                         className="text-xs font-medium text-accent-ink hover:underline"
@@ -350,15 +361,14 @@ export function TeamSettingsPage() {
                     ) : null}
                     <Switch
                       aria-label="Enable Team Chat"
-                      checked={teamChatPlugin.enabled}
-                      disabled={teamChatBusy}
+                      checked={effectiveTeamChatEnabled}
                       onCheckedChange={(checked) => {
                         void handleToggleTeamChat(checked);
                       }}
                     />
                   </div>
                 </div>
-                {teamChatPlugin.enabled && justEnabledTeamChat ? (
+                {effectiveTeamChatEnabled && justEnabledTeamChat ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-recessed px-3 py-2 text-xs">
                     <span className="text-subtle-foreground">
                       Team Chat is ready. Migrating from Slack? Import active
@@ -412,12 +422,11 @@ export function TeamSettingsPage() {
               type="submit"
               size="sm"
               disabled={
-                updateTeamMe.isPending ||
                 effectiveDisplayName.trim().length === 0 ||
                 effectiveHandle.trim().length === 0
               }
             >
-              {updateTeamMe.isPending ? "Saving…" : "Save profile"}
+              Save profile
             </Button>
           </div>
         </form>
@@ -563,7 +572,6 @@ export function TeamSettingsPage() {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            disabled={revokeInvite.isPending}
                             onClick={() => void handleRevokeInvite(invite.id)}
                           >
                             Revoke
@@ -675,12 +683,11 @@ export function TeamSettingsPage() {
             <Button
               type="button"
               variant="destructive"
-              disabled={revokeMember.isPending}
               onClick={() => {
                 void handleConfirmRemoveMember();
               }}
             >
-              {revokeMember.isPending ? "Removing…" : "Remove member"}
+              Remove member
             </Button>
           </DialogFooter>
         </DialogContent>

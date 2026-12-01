@@ -19,7 +19,11 @@ import { openPluginDetailsInWorkspace } from "@/components/plugin/plugin-detail-
 import { useSetPluginEnabled } from "@/components/plugin/useSetPluginEnabled";
 import { getPluginNavPanelKey } from "@/components/plugin/pluginNavSidebarOrder";
 import { appToast } from "@/components/ui/app-toast";
-import { invalidatePluginList } from "@/hooks/cache-owners/plugin-cache-owner";
+import {
+  beginPluginEnabledTransaction,
+  invalidatePluginList,
+  rollbackPluginEnabledTransaction,
+} from "@/hooks/cache-owners/plugin-cache-owner";
 import { appQueryClient } from "@/lib/app-query-client";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
@@ -342,6 +346,12 @@ export function SidebarNavigationModelProvider({
         if (!found || !pluginId) return;
         const { current, item } = found;
 
+        const transaction = beginPluginEnabledTransaction({
+          queryClient: appQueryClient,
+          pluginId,
+          enabled: false,
+        });
+
         try {
           await current.setPluginEnabled(
             pluginId,
@@ -350,6 +360,10 @@ export function SidebarNavigationModelProvider({
           );
           appToast.success(`${item.label} disabled`);
         } catch (error) {
+          rollbackPluginEnabledTransaction({
+            queryClient: appQueryClient,
+            transaction,
+          });
           appToast.error(`Failed to disable ${item.label}`, {
             description: error instanceof Error ? error.message : String(error),
           });

@@ -132,7 +132,6 @@ export function MessageRow({
   const author = profilesById.get(message.authorUserId);
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(message.body);
-  const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [customEmojiOpen, setCustomEmojiOpen] = useState(false);
@@ -232,20 +231,18 @@ export function MessageRow({
               <Button
                 type="button"
                 size="sm"
-                disabled={saving || editDraft.trim().length === 0}
+                disabled={editDraft.trim().length === 0}
                 onClick={() => {
-                  setSaving(true);
+                  const nextBody = editDraft.trim();
                   setActionError(null);
-                  void onEditMessage(message.id, editDraft.trim())
-                    .then(() => setEditing(false))
-                    .catch((err) => {
-                      setActionError(
-                        err instanceof Error
-                          ? err.message
-                          : "Could not save message edit",
-                      );
-                    })
-                    .finally(() => setSaving(false));
+                  setEditing(false);
+                  void onEditMessage(message.id, nextBody).catch((err) => {
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not save message edit",
+                    );
+                  });
                 }}
               >
                 Save

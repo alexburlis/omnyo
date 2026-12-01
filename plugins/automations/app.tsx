@@ -105,10 +105,31 @@ function asSignal(payload: unknown): AutomationSignal | null {
 
 let lastOverviewEntries: OverviewEntry[] | null = null;
 
+function patchLastOverviewEntries(
+  updater: (entries: OverviewEntry[]) => OverviewEntry[],
+): void {
+  if (lastOverviewEntries !== null) {
+    lastOverviewEntries = updater(lastOverviewEntries);
+  }
+}
+
+function sameRoute(entry: OverviewEntry, route: DetailRoute): boolean {
+  return (
+    entry.automation.projectId === route.projectId &&
+    entry.automation.id === route.automationId
+  );
+}
+
 function useOverview(): {
   entries: OverviewEntry[] | null;
   error: string | null;
   refetch: () => void;
+  updateEntries: (
+    updater: (entries: OverviewEntry[]) => OverviewEntry[],
+  ) => void;
+  beginMutation: () => number;
+  endMutation: () => void;
+  currentGen: () => number;
 } {
   const rpc = useRpc<typeof automationRpcContract>();
 
@@ -120,6 +141,36 @@ function useOverview(): {
   const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestInFlightRef = useRef(false);
   const trailingRefetchRef = useRef(false);
+  const mutationGenRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+
+  const updateEntries = useCallback(
+    (updater: (entries: OverviewEntry[]) => OverviewEntry[]) => {
+      setState((current) => {
+        if (current.entries === null) return current;
+        const next = updater(current.entries);
+        lastOverviewEntries = next;
+
+        return { ...current, entries: next };
+      });
+    },
+    [],
+  );
+
+  const beginMutation = useCallback(() => {
+    inFlightMutationsRef.current += 1;
+
+    return (mutationGenRef.current += 1);
+  }, []);
+
+  const endMutation = useCallback(() => {
+    inFlightMutationsRef.current = Math.max(
+      0,
+      inFlightMutationsRef.current - 1,
+    );
+  }, []);
+
+  const currentGen = useCallback(() => mutationGenRef.current, []);
 
   const runRefetch = useCallback(
     function requestOverview(showLoading: boolean) {
@@ -130,6 +181,7 @@ function useOverview(): {
       }
 
       requestInFlightRef.current = true;
+      const startedGen = mutationGenRef.current;
       const blank = showLoading && lastOverviewEntries === null;
 
       if (blank) {
@@ -140,6 +192,13 @@ function useOverview(): {
         .call("automations_overview")
         .then(
           (result) => {
+            if (
+              inFlightMutationsRef.current > 0 ||
+              mutationGenRef.current !== startedGen
+            ) {
+              return;
+            }
+
             const data = result as AutomationsOverviewResponse;
             lastOverviewEntries = data.automations;
             setState({ entries: data.automations, error: null });
@@ -195,13 +254,28 @@ function useOverview(): {
     if (asSignal(payload) !== null) scheduleRefetch();
   });
 
-  return { ...state, refetch };
+  return {
+    ...state,
+    refetch,
+    updateEntries,
+    beginMutation,
+    endMutation,
+    currentGen,
+  };
 }
 
 function useAutomation(route: DetailRoute): {
   automation: AutomationDetailReadResult | null;
   error: string | null;
   refetch: () => void;
+  setOptimistic: (
+    updater: (
+      current: AutomationDetailReadResult | null,
+    ) => AutomationDetailReadResult | null,
+  ) => void;
+  beginMutation: () => number;
+  endMutation: () => void;
+  currentGen: () => number;
 } {
   const rpc = useRpc<typeof automationRpcContract>();
   const { projectId, automationId } = route;
@@ -212,13 +286,53 @@ function useAutomation(route: DetailRoute): {
   }>({ automation: null, error: null });
 
   const requestRef = useRef(0);
+  const mutationGenRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+
+  const setOptimistic = useCallback(
+    (
+      updater: (
+        current: AutomationDetailReadResult | null,
+      ) => AutomationDetailReadResult | null,
+    ) => {
+      setState((current) => ({
+        ...current,
+        automation: updater(current.automation),
+      }));
+    },
+    [],
+  );
+
+  const beginMutation = useCallback(() => {
+    inFlightMutationsRef.current += 1;
+
+    return (mutationGenRef.current += 1);
+  }, []);
+
+  const endMutation = useCallback(() => {
+    inFlightMutationsRef.current = Math.max(
+      0,
+      inFlightMutationsRef.current - 1,
+    );
+  }, []);
+
+  const currentGen = useCallback(() => mutationGenRef.current, []);
 
   const refetch = useCallback(() => {
     const requestId = ++requestRef.current;
+    const startedGen = mutationGenRef.current;
     setState((current) => ({ ...current, error: null }));
     rpc.call("automations_get", { projectId, automationId }).then(
       (result) => {
         if (requestRef.current !== requestId) return;
+
+        if (
+          inFlightMutationsRef.current > 0 ||
+          mutationGenRef.current !== startedGen
+        ) {
+          return;
+        }
+
         setState({ automation: result, error: null });
       },
       (error: unknown) => {
@@ -242,7 +356,14 @@ function useAutomation(route: DetailRoute): {
     if (signal !== null && signal.projectId === projectId) refetch();
   });
 
-  return { ...state, refetch };
+  return {
+    ...state,
+    refetch,
+    setOptimistic,
+    beginMutation,
+    endMutation,
+    currentGen,
+  };
 }
 
 interface RunsState {
@@ -253,9 +374,12 @@ interface RunsState {
   error: string | null;
 }
 
-function useRuns(
-  route: DetailRoute,
-): RunsState & { loadMore: () => void; retry: () => void } {
+function useRuns(route: DetailRoute): RunsState & {
+  loadMore: () => void;
+  retry: () => void;
+  prependOptimisticRun: (run: AutomationRunResponse) => void;
+  removeRun: (runId: string) => void;
+} {
   const rpc = useRpc<typeof automationRpcContract>();
   const { projectId, automationId } = route;
 
@@ -269,6 +393,21 @@ function useRuns(
 
   const requestRef = useRef(0);
   const loadMoreInFlightRef = useRef(false);
+
+  const prependOptimisticRun = useCallback((run: AutomationRunResponse) => {
+    setState((prev) => ({
+      ...prev,
+      loading: false,
+      runs: [run, ...prev.runs],
+    }));
+  }, []);
+
+  const removeRun = useCallback((runId: string) => {
+    setState((prev) => ({
+      ...prev,
+      runs: prev.runs.filter((entry) => entry.id !== runId),
+    }));
+  }, []);
 
   const loadFirstPage = useCallback(() => {
     const requestId = ++requestRef.current;
@@ -350,7 +489,13 @@ function useRuns(
     }
   });
 
-  return { ...state, loadMore, retry: loadFirstPage };
+  return {
+    ...state,
+    loadMore,
+    retry: loadFirstPage,
+    prependOptimisticRun,
+    removeRun,
+  };
 }
 
 function useMutations() {
@@ -363,7 +508,8 @@ function useMutations() {
     | "automations_delete";
 
   const call = useCallback(
-    (method: MutationMethod, route: DetailRoute) => rpc.call(method, route),
+    <M extends MutationMethod>(method: M, route: DetailRoute) =>
+      rpc.call(method, route),
     [rpc],
   );
 
@@ -441,34 +587,129 @@ function OverviewView({
   libraryProjectId?: string;
 }) {
   const navigate = experimental_useAppNavigate();
-  const { entries, error, refetch } = useOverview();
+
+  const {
+    entries,
+    error,
+    refetch,
+    updateEntries,
+    beginMutation,
+    endMutation,
+    currentGen,
+  } = useOverview();
+
   const mutations = useMutations();
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const latestGenByIdRef = useRef(new Map<string, number>());
 
   const changeEnabled = useCallback(
-    async (enabled: boolean, route: DetailRoute) => {
+    (enabled: boolean, route: DetailRoute) => {
       const method = enabled ? "resume" : "pause";
+      const key = `${route.projectId}:${route.automationId}`;
+      const gen = beginMutation();
+      latestGenByIdRef.current.set(key, gen);
+      const previous = entries?.find((entry) => sameRoute(entry, route));
 
-      try {
-        await mutations[method](route);
-      } catch (rpcError: unknown) {
-        toast.error(`Failed to ${method} automation: ${errorText(rpcError)}`);
-      }
+      updateEntries((current) =>
+        current.map((entry) =>
+          sameRoute(entry, route) && !("problem" in entry.automation)
+            ? {
+                ...entry,
+                automation: {
+                  ...entry.automation,
+                  enabled,
+                  ...(enabled ? { lastError: null } : { nextRunAt: null }),
+                },
+              }
+            : entry,
+        ),
+      );
+
+      void mutations[method](route)
+        .then(
+          (updated) => {
+            if (latestGenByIdRef.current.get(key) === gen) {
+              updateEntries((current) =>
+                current.map((entry) =>
+                  sameRoute(entry, route)
+                    ? { ...entry, automation: updated }
+                    : entry,
+                ),
+              );
+            }
+          },
+          (rpcError: unknown) => {
+            if (
+              previous !== undefined &&
+              latestGenByIdRef.current.get(key) === gen
+            ) {
+              updateEntries((current) =>
+                current.map((entry) =>
+                  sameRoute(entry, route) ? previous : entry,
+                ),
+              );
+            }
+
+            toast.error(
+              `Failed to ${method} automation: ${errorText(rpcError)}`,
+            );
+          },
+        )
+        .finally(() => {
+          endMutation();
+        });
     },
-    [mutations],
+    [beginMutation, endMutation, entries, mutations, updateEntries],
   );
 
   const runNow = useCallback(
-    async (route: DetailRoute) => {
-      try {
-        await mutations.run(route);
-        toast.success("Run started");
-      } catch (rpcError: unknown) {
-        toast.error(`Failed to run automation: ${errorText(rpcError)}`);
-      }
+    (route: DetailRoute) => {
+      const key = `${route.projectId}:${route.automationId}`;
+      const gen = beginMutation();
+      latestGenByIdRef.current.set(key, gen);
+      const previous = entries?.find((entry) => sameRoute(entry, route));
+
+      updateEntries((current) =>
+        current.map((entry) =>
+          sameRoute(entry, route) && !("problem" in entry.automation)
+            ? {
+                ...entry,
+                automation: {
+                  ...entry.automation,
+                  lastRunStatus: "running",
+                  lastError: null,
+                },
+              }
+            : entry,
+        ),
+      );
+
+      void mutations
+        .run(route)
+        .then(
+          () => {
+            toast.success("Run started");
+          },
+          (rpcError: unknown) => {
+            if (
+              previous !== undefined &&
+              latestGenByIdRef.current.get(key) === gen
+            ) {
+              updateEntries((current) =>
+                current.map((entry) =>
+                  sameRoute(entry, route) ? previous : entry,
+                ),
+              );
+            }
+
+            toast.error(`Failed to run automation: ${errorText(rpcError)}`);
+          },
+        )
+        .finally(() => {
+          endMutation();
+        });
     },
-    [mutations],
+    [beginMutation, endMutation, entries, mutations, updateEntries],
   );
 
   const requestDelete = useCallback((route: DetailRoute, name: string) => {
@@ -476,25 +717,68 @@ function OverviewView({
   }, []);
 
   const closeDelete = useCallback(() => {
-    if (!deleting) setDeleteTarget(null);
-  }, [deleting]);
+    setDeleteTarget(null);
+  }, []);
 
   const confirmDelete = useCallback(() => {
     if (deleteTarget === null) return;
-    setDeleting(true);
-    mutations
-      .delete(deleteTarget.route)
+    const target = deleteTarget;
+    const gen = beginMutation();
+
+    const index =
+      entries?.findIndex((entry) => sameRoute(entry, target.route)) ?? -1;
+
+    const previous = index >= 0 ? entries?.[index] : undefined;
+
+    setDeleteTarget(null);
+    updateEntries((current) =>
+      current.filter((entry) => !sameRoute(entry, target.route)),
+    );
+
+    void mutations
+      .delete(target.route)
       .then(
         () => {
           toast.success("Automation deleted");
-          setDeleteTarget(null);
-          refetch();
+
+          if (currentGen() === gen) {
+            refetch();
+          }
         },
-        (rpcError: unknown) =>
-          toast.error(`Failed to delete automation: ${errorText(rpcError)}`),
+        (rpcError: unknown) => {
+          if (previous !== undefined) {
+            updateEntries((current) => {
+              if (current.some((entry) => sameRoute(entry, target.route))) {
+                return current;
+              }
+
+              const next = [...current];
+
+              const insertAt =
+                index >= 0 && index <= next.length ? index : next.length;
+
+              next.splice(insertAt, 0, previous);
+
+              return next;
+            });
+          }
+
+          toast.error(`Failed to delete automation: ${errorText(rpcError)}`);
+        },
       )
-      .finally(() => setDeleting(false));
-  }, [deleteTarget, mutations, refetch]);
+      .finally(() => {
+        endMutation();
+      });
+  }, [
+    beginMutation,
+    currentGen,
+    deleteTarget,
+    endMutation,
+    entries,
+    mutations,
+    refetch,
+    updateEntries,
+  ]);
 
   const createViaChat = useCallback(
     (prompt?: string) => {
@@ -527,7 +811,7 @@ function OverviewView({
           if (!open) closeDelete();
         }}
         name={deleteTarget?.name ?? ""}
-        pending={deleting}
+        pending={false}
         onConfirm={confirmDelete}
         onCancel={closeDelete}
       />
@@ -545,14 +829,22 @@ function DetailView({
   onBack: () => void;
 }) {
   const navigate = experimental_useAppNavigate();
-  const { automation, error, refetch } = useAutomation(route);
+
+  const {
+    automation,
+    error,
+    refetch,
+    setOptimistic,
+    beginMutation,
+    endMutation,
+    currentGen,
+  } = useAutomation(route);
+
   const [editingRequested, setEditingRequested] = useState(initialEditing);
   const overviewState = useOverview();
   const runsState = useRuns(route);
   const mutations = useMutations();
-  const [actionPending, setActionPending] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
   const openThread = useCallback(
     (threadId: string) =>
@@ -576,20 +868,139 @@ function DetailView({
 
   const runAction = useCallback(
     (method: "pause" | "resume" | "run") => {
-      setActionPending(true);
-      mutations[method](route)
+      const previous = automation;
+      const gen = beginMutation();
+
+      if (previous !== null && !("problem" in previous)) {
+        if (method === "pause" || method === "resume") {
+          const enabled = method === "resume";
+          setOptimistic((current) =>
+            current && !("problem" in current)
+              ? {
+                  ...current,
+                  enabled,
+                  ...(enabled ? { lastError: null } : { nextRunAt: null }),
+                }
+              : current,
+          );
+          patchLastOverviewEntries((entries) =>
+            entries.map((entry) =>
+              sameRoute(entry, route) && !("problem" in entry.automation)
+                ? {
+                    ...entry,
+                    automation: {
+                      ...entry.automation,
+                      enabled,
+                      ...(enabled ? { lastError: null } : { nextRunAt: null }),
+                    },
+                  }
+                : entry,
+            ),
+          );
+        } else {
+          setOptimistic((current) =>
+            current && !("problem" in current)
+              ? { ...current, lastRunStatus: "running", lastError: null }
+              : current,
+          );
+          patchLastOverviewEntries((entries) =>
+            entries.map((entry) =>
+              sameRoute(entry, route) && !("problem" in entry.automation)
+                ? {
+                    ...entry,
+                    automation: {
+                      ...entry.automation,
+                      lastRunStatus: "running",
+                      lastError: null,
+                    },
+                  }
+                : entry,
+            ),
+          );
+        }
+      }
+
+      const optimisticRunId =
+        method === "run" ? `optimistic_run_${gen}_${Date.now()}` : null;
+
+      if (
+        optimisticRunId !== null &&
+        previous !== null &&
+        !("problem" in previous)
+      ) {
+        const now = Date.now();
+        runsState.prependOptimisticRun({
+          id: optimisticRunId,
+          automationId: previous.id,
+          runMode: previous.execution.mode,
+          threadId: null,
+          status: "running",
+          trigger: "manual",
+          skipReason: null,
+          error: null,
+          output: null,
+          exitCode: null,
+          scheduledFor: now,
+          startedAt: now,
+          finishedAt: null,
+        });
+      }
+
+      void mutations[method](route)
         .then(
-          () => {
-            if (method === "run") toast.success("Run started");
+          (result) => {
+            if (method === "run") {
+              toast.success("Run started");
+            } else if (currentGen() === gen) {
+              const updated = result as AutomationResponse;
+              setOptimistic((current) =>
+                current && !("problem" in current)
+                  ? {
+                      ...current,
+                      enabled: updated.enabled,
+                      nextRunAt: updated.nextRunAt,
+                      lastError: updated.lastError,
+                      updatedAt: updated.updatedAt,
+                    }
+                  : current,
+              );
+            }
           },
-          (rpcError: unknown) =>
+          (rpcError: unknown) => {
+            if (currentGen() === gen && previous !== null) {
+              setOptimistic(() => previous);
+              patchLastOverviewEntries((entries) =>
+                entries.map((entry) =>
+                  sameRoute(entry, route) && !("problem" in previous)
+                    ? { ...entry, automation: previous }
+                    : entry,
+                ),
+              );
+            }
+
+            if (optimisticRunId !== null) {
+              runsState.removeRun(optimisticRunId);
+            }
+
             toast.error(
               `Failed to ${method} automation: ${errorText(rpcError)}`,
-            ),
+            );
+          },
         )
-        .finally(() => setActionPending(false));
+        .finally(() => {
+          endMutation();
+        });
     },
-    [mutations, route],
+    [
+      automation,
+      beginMutation,
+      currentGen,
+      endMutation,
+      mutations,
+      route,
+      runsState,
+      setOptimistic,
+    ],
   );
 
   const openEdit = useCallback(() => {
@@ -606,37 +1017,89 @@ function DetailView({
 
   const updateAgent = useCallback(
     async (agent: AgentExecutionUpdate) => {
-      setActionPending(true);
+      const previous = automation;
+      const gen = beginMutation();
+      setEditingRequested(false);
+
+      if (
+        previous !== null &&
+        !("problem" in previous) &&
+        previous.execution.mode === "agent"
+      ) {
+        const nextExecution = {
+          ...previous.execution,
+          ...(agent.prompt !== undefined ? { prompt: agent.prompt } : {}),
+          ...(agent.providerId !== undefined
+            ? { providerId: agent.providerId }
+            : {}),
+          ...(agent.model !== undefined ? { model: agent.model } : {}),
+          ...(agent.reasoningLevel !== undefined
+            ? { reasoningLevel: agent.reasoningLevel }
+            : {}),
+          ...(agent.serviceTier !== undefined
+            ? { serviceTier: agent.serviceTier ?? undefined }
+            : {}),
+          ...(agent.permissionMode !== undefined
+            ? { permissionMode: agent.permissionMode }
+            : {}),
+        };
+
+        setOptimistic((current) =>
+          current && !("problem" in current)
+            ? {
+                ...current,
+                execution: nextExecution,
+                updatedAt: Date.now(),
+              }
+            : current,
+        );
+      }
 
       try {
-        await mutations.update(route, agent);
+        const updated = await mutations.update(route, agent);
         toast.success("Automation updated");
-        setEditingRequested(false);
-        refetch();
+
+        if (currentGen() === gen) {
+          setOptimistic(() => updated);
+        }
       } catch (rpcError: unknown) {
+        if (currentGen() === gen && previous !== null) {
+          setOptimistic(() => previous);
+        }
+
         toast.error(`Failed to update automation: ${errorText(rpcError)}`);
-        throw rpcError;
       } finally {
-        setActionPending(false);
+        endMutation();
       }
     },
-    [mutations, refetch, route],
+    [
+      automation,
+      beginMutation,
+      currentGen,
+      endMutation,
+      mutations,
+      route,
+      setOptimistic,
+    ],
   );
 
   const confirmDelete = useCallback(() => {
-    setDeleting(true);
-    mutations
-      .delete(route)
-      .then(
-        () => {
-          toast.success("Automation deleted");
-          setDeleteOpen(false);
-          onBack();
-        },
-        (rpcError: unknown) =>
-          toast.error(`Failed to delete automation: ${errorText(rpcError)}`),
-      )
-      .finally(() => setDeleting(false));
+    const previousOverview = lastOverviewEntries;
+    setDeleteOpen(false);
+    patchLastOverviewEntries((entries) =>
+      entries.filter((entry) => !sameRoute(entry, route)),
+    );
+    onBack();
+
+    void mutations.delete(route).then(
+      () => {
+        toast.success("Automation deleted");
+      },
+      (rpcError: unknown) => {
+        lastOverviewEntries = previousOverview;
+        toast.error(`Failed to delete automation: ${errorText(rpcError)}`);
+      },
+    );
   }, [mutations, route, onBack]);
 
   if (error !== null) {
@@ -667,7 +1130,7 @@ function DetailView({
       open={deleteOpen}
       onOpenChange={setDeleteOpen}
       name={automation.name}
-      pending={deleting}
+      pending={false}
       onConfirm={confirmDelete}
       onCancel={() => setDeleteOpen(false)}
     />
@@ -688,7 +1151,6 @@ function DetailView({
               type="button"
               variant="destructive"
               size="sm"
-              disabled={deleting}
               onClick={() => setDeleteOpen(true)}
             >
               Delete automation
@@ -723,7 +1185,7 @@ function DetailView({
       automation={readableAutomation}
       projectLabel={projectLabel}
       runsState={runsState}
-      actionPending={actionPending}
+      actionPending={false}
       editing={requiresPrompt || editingRequested}
       onToggle={(checked) => runAction(checked ? "resume" : "pause")}
       onEdit={openEdit}

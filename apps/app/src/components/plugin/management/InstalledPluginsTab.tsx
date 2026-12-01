@@ -218,7 +218,6 @@ export function InstalledPluginRow({
             ) : null}
             <Switch
               checked={enabled}
-              disabled={toggle.isPending}
               onCheckedChange={(next) => toggle.mutate(next)}
               aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.id}${
                 notRunning ? ` (${plugin.status}, not running)` : ""

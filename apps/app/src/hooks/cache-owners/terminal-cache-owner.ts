@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   TerminalListResponse,
   TerminalSession,
@@ -16,6 +16,10 @@ interface TerminalSessionCacheArgs {
 
 interface CloseTerminalSessionCacheArgs extends TerminalSessionCacheArgs {
   terminalId: string;
+}
+
+export interface TerminalSessionTransaction {
+  snapshots: [QueryKey, TerminalListResponse | undefined][];
 }
 
 function upsertTerminalSession(
@@ -145,5 +149,80 @@ export function applyTerminalSessionClose({
         : upsertTerminalSession(current, session),
     );
     queryClient.invalidateQueries({ queryKey });
+  }
+}
+
+function captureAffectedTerminalSnapshots(
+  queryClient: QueryClient,
+  terminalId: string,
+): [QueryKey, TerminalListResponse | undefined][] {
+  void queryClient.cancelQueries({ queryKey: allTerminalsQueryKeyPrefix() });
+
+  return queryClient
+    .getQueriesData<TerminalListResponse>({
+      queryKey: allTerminalsQueryKeyPrefix(),
+    })
+    .filter(([, data]) =>
+      data?.sessions.some((session) => session.id === terminalId),
+    );
+}
+
+export function beginRenameTerminalSessionTransaction({
+  queryClient,
+  terminalId,
+  title,
+}: {
+  queryClient: QueryClient;
+  terminalId: string;
+  title: string | null | undefined;
+}): TerminalSessionTransaction {
+  const snapshots = captureAffectedTerminalSnapshots(queryClient, terminalId);
+
+  if (typeof title === "string") {
+    for (const [queryKey] of snapshots) {
+      queryClient.setQueryData<TerminalListResponse>(queryKey, (current) =>
+        current
+          ? {
+              sessions: current.sessions.map((session) =>
+                session.id === terminalId ? { ...session, title } : session,
+              ),
+            }
+          : current,
+      );
+    }
+  }
+
+  return { snapshots };
+}
+
+export function beginCloseTerminalSessionTransaction({
+  queryClient,
+  terminalId,
+}: {
+  queryClient: QueryClient;
+  terminalId: string;
+}): TerminalSessionTransaction {
+  const snapshots = captureAffectedTerminalSnapshots(queryClient, terminalId);
+
+  for (const [queryKey] of snapshots) {
+    queryClient.setQueryData<TerminalListResponse>(queryKey, (current) =>
+      removeTerminalSession(current, terminalId),
+    );
+  }
+
+  return { snapshots };
+}
+
+export function rollbackTerminalSessionTransaction({
+  queryClient,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  transaction: TerminalSessionTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  for (const [queryKey, snapshot] of transaction.snapshots) {
+    queryClient.setQueryData(queryKey, snapshot);
   }
 }

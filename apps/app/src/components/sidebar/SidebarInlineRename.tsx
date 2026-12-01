@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   useInlineRename,
   useRenameController,
@@ -5,6 +6,7 @@ import {
   type InlineRenameEditorProps,
 } from "@omnyo/shared-ui/inline-rename";
 import { defineSplit } from "@/lib/define-split";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 
 const InlineRenameEditor = defineSplit<InlineRenameEditorProps>({
   id: "sidebar-rename-editor",
@@ -19,8 +21,27 @@ const InlineRenameEditor = defineSplit<InlineRenameEditorProps>({
   ),
 });
 
+let inlineRenamePreloadScheduled = false;
+
+function scheduleInlineRenameEditorPreload(): void {
+  if (inlineRenamePreloadScheduled || InlineRenameEditor.isLoaded()) return;
+  inlineRenamePreloadScheduled = true;
+
+  void whenCriticalLoadsSettled().then(() => {
+    inlineRenamePreloadScheduled = false;
+
+    if (!InlineRenameEditor.isLoaded()) {
+      void InlineRenameEditor.preload();
+    }
+  });
+}
+
 export function useSidebarRename(args: InlineRenameArgs) {
-  const controller = useRenameController();
+  const controller = useRenameController({ optimistic: true });
+
+  useEffect(() => {
+    scheduleInlineRenameEditorPreload();
+  }, []);
 
   return useInlineRename(args, {
     controller,

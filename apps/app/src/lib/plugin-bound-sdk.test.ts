@@ -295,18 +295,18 @@ describe("bindSdkToPlugin", () => {
       mode: "auto",
     });
 
+    expect(
+      queryClient.getQueryData<ThreadResponse>(threadQueryKey("thr_target"))
+        ?.status,
+    ).toBe("active");
     await vi.waitFor(() =>
-      expect(
-        queryClient.getQueryData<ThreadResponse>(threadQueryKey("thr_target"))
-          ?.status,
-      ).toBe("active"),
-    );
-    expect(threads.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        threadId: "thr_target",
-        requestId: expect.any(String),
-        messageSource: { kind: "plugin", pluginId: "chat-topics" },
-      }),
+      expect(threads.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thr_target",
+          requestId: expect.any(String),
+          messageSource: { kind: "plugin", pluginId: "chat-topics" },
+        }),
+      ),
     );
 
     response.reject(new Error("offline"));

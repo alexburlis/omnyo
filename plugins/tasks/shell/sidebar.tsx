@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import type {
   Folder,
   Preset,
@@ -6,6 +7,7 @@ import type {
   SidebarProjectSummary,
   Task,
 } from "../shared/contract.js";
+import { errorMessage } from "../shared/errors.js";
 import { TaskWorkingDot } from "../components/working-dot.js";
 import { useCollapsedSections } from "../shared/collapsed-sections.js";
 import { useTasksRpc } from "./data.js";
@@ -216,7 +218,11 @@ function SidebarPresetDialog({
         if (!open) onClose();
       }}
       editing={editing}
-      onSave={(draft) => savePresetDraft(rpc, editing, draft)}
+      onSave={(draft) =>
+        savePresetDraft(rpc, editing, draft).catch((saveError: unknown) => {
+          toast.error(errorMessage(saveError));
+        })
+      }
     />
   );
 }

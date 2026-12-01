@@ -79,9 +79,17 @@ vi.mock("@/hooks/useHostDaemon", () => ({
   useLocalHostDaemonAccess: () => ({ accessState: "unavailable" }),
 }));
 
-vi.mock("@/lib/app-query-client", () => ({
-  appQueryClient: { fetchQuery: () => Promise.resolve([]) },
-}));
+vi.mock("@/lib/app-query-client", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  client.fetchQuery = (() => Promise.resolve([])) as typeof client.fetchQuery;
+
+  return { appQueryClient: client };
+});
 
 afterEach(() => {
   cleanup();

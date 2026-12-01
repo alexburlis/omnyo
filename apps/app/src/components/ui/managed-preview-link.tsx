@@ -31,9 +31,10 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import {
-  invalidateManagedPreviewStatus,
+  beginManagedPreviewRestartTransaction,
+  completeManagedPreviewRestartTransaction,
   invalidateManagedPreviews,
-  setManagedPreviewStatus,
+  rollbackManagedPreviewRestartTransaction,
 } from "@/hooks/cache-owners/managed-preview-cache-owner";
 import {
   managedPreviewStatusQueryKey,
@@ -319,6 +320,9 @@ export function ManagedPreviewLink({
   const observed = useManagedPreviewStatus(previewId, visible);
 
   const restart = useMutation({
+    meta: {
+      errorMessage: "Could not reach the preview's computer",
+    },
     mutationFn: async () => {
       if (previewId === undefined) throw new Error("No saved start command");
 
@@ -331,22 +335,30 @@ export function ManagedPreviewLink({
         ),
       );
     },
+    onMutate: () =>
+      beginManagedPreviewRestartTransaction({ queryClient, previewId }),
     onSuccess: (status) =>
-      setManagedPreviewStatus({ queryClient, previewId, status }),
-    onError: () => {
+      completeManagedPreviewRestartTransaction({
+        queryClient,
+        previewId,
+        status,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackManagedPreviewRestartTransaction({ queryClient, transaction });
       announce("Didn't start: Could not reach the preview's computer");
       initiated.current = false;
-      void invalidateManagedPreviewStatus({ queryClient, previewId });
     },
   });
 
   const freshStatus = freshManagedPreviewStatus(observed);
 
-  const state = restart.isPending
-    ? "starting"
-    : restart.isError && restart.submittedAt > observed.dataUpdatedAt
-      ? "unknown"
-      : (freshStatus?.state ?? "unknown");
+  const state =
+    freshStatus?.state ??
+    (restart.isPending
+      ? "starting"
+      : restart.isError && restart.submittedAt > observed.dataUpdatedAt
+        ? "unknown"
+        : "unknown");
 
   const detail =
     restart.isError && restart.submittedAt > observed.dataUpdatedAt

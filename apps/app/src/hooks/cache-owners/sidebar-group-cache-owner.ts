@@ -59,13 +59,37 @@ function entryMutation<T extends { id: string; name: string }>(
   };
 }
 
-export async function beginSidebarGroupTransaction({
+function orderedProjectIdsMutation(
+  previous: readonly string[] | undefined,
+  id: string,
+  name: string | null,
+) {
+  const index = previous?.indexOf(id) ?? -1;
+
+  return {
+    apply: (ids: readonly string[] | undefined): string[] =>
+      name === null
+        ? (ids?.filter((entryId) => entryId !== id) ?? [])
+        : [...(ids ?? [])],
+    rollback: (ids: readonly string[] | undefined): string[] => {
+      if (name !== null || index === -1) return [...(ids ?? [])];
+      const current = [...(ids ?? [])];
+
+      if (current.includes(id)) return current;
+      current.splice(Math.min(index, current.length), 0, id);
+
+      return current;
+    },
+  };
+}
+
+export function beginSidebarGroupTransaction({
   queryClient,
   mutation,
 }: {
   queryClient: QueryClient;
   mutation: GroupMutation;
-}): Promise<{ rollback: () => void; settle: () => void }> {
+}): { rollback: () => void; settle: () => void } {
   const { kind, id, name } = mutation;
 
   const keys =
@@ -79,9 +103,7 @@ export async function beginSidebarGroupTransaction({
             : []),
         ];
 
-  await Promise.all(
-    keys.map((queryKey) => queryClient.cancelQueries({ queryKey })),
-  );
+  for (const queryKey of keys) void queryClient.cancelQueries({ queryKey });
   const sidebarKey = sidebarNavigationQueryKey();
 
   const sidebar =
@@ -94,6 +116,13 @@ export async function beginSidebarGroupTransaction({
   );
 
   const sidebarProjects = entryMutation(sidebar?.projects, id, name);
+
+  const orderedProjectIds = orderedProjectIdsMutation(
+    sidebar?.orderedProjectIds,
+    id,
+    name,
+  );
+
   const sections = entryMutation(sidebar?.sections, id, name);
 
   const hostLists = queryClient
@@ -171,6 +200,9 @@ export async function beginSidebarGroupTransaction({
             ...current,
             ...(kind === "project"
               ? {
+                  orderedProjectIds: orderedProjectIds[operation](
+                    current.orderedProjectIds,
+                  ),
                   projects:
                     sidebarProjects[operation](current.projects) ??
                     current.projects,
@@ -259,6 +291,16 @@ export function applySidebarSectionCreateResult({
         : sidebar,
   );
   void queryClient.invalidateQueries({ queryKey: sidebarNavigationQueryKey() });
+}
+
+export function readCachedThreadGroups(
+  queryClient: QueryClient,
+): ThreadGroupResponse[] {
+  return (
+    queryClient.getQueryData<SidebarBootstrapResponse>(
+      sidebarNavigationQueryKey(),
+    )?.groups ?? []
+  );
 }
 
 export function updateCachedThreadGroups(

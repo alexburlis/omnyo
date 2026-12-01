@@ -12,8 +12,10 @@ import {
 import { pluginToast } from "@/components/plugin/PluginNotificationDescription";
 import { pluginAdminErrorMessage } from "@/lib/plugin-admin-error";
 import {
+  beginPluginRemovalTransaction,
   invalidatePluginCatalogSearch,
   invalidatePluginList,
+  rollbackPluginRemovalTransaction,
 } from "@/hooks/cache-owners/plugin-cache-owner";
 import {
   removePlugin,
@@ -33,6 +35,14 @@ export function usePluginRemoval() {
 
       return removePlugin(fetch, plugin.id);
     },
+    onMutate: (plugin) => {
+      setTarget(null);
+
+      return beginPluginRemovalTransaction({
+        queryClient,
+        pluginId: plugin.id,
+      });
+    },
     onSuccess: (_data, plugin) => {
       pluginToast.success(
         pluginIsLocalSource(plugin)
@@ -41,12 +51,12 @@ export function usePluginRemoval() {
         plugin,
         "catalog",
       );
-      setTarget(null);
       invalidatePluginCatalogSearch({ queryClient });
 
       return invalidatePluginList({ queryClient });
     },
-    onError: (error, plugin) => {
+    onError: (error, plugin, transaction) => {
+      rollbackPluginRemovalTransaction({ queryClient, transaction });
       pluginToast.error(
         pluginIsLocalSource(plugin)
           ? "Plugin removal failed"
@@ -60,15 +70,15 @@ export function usePluginRemoval() {
 
   return {
     target,
-    pending: mutation.isPending,
+    pending: false,
     open: (plugin: PluginListItem) => {
       if (plugin.removable) setTarget(plugin);
     },
     close: () => {
-      if (!mutation.isPending) setTarget(null);
+      setTarget(null);
     },
     confirm: () => {
-      if (target !== null && !mutation.isPending) mutation.mutate(target);
+      if (target !== null) mutation.mutate(target);
     },
   };
 }

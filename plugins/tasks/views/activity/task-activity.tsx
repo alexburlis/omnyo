@@ -310,22 +310,32 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
 interface ComposerProps {
   taskId: string;
   notificationTarget: AgentNotificationTarget;
+  onOptimisticSend?: (comment: DisplayComment) => {
+    confirm: (saved: Comment, attachments: Attachment[]) => void;
+    rollback: () => void;
+  };
 }
 
-export function CommentComposer({ taskId, notificationTarget }: ComposerProps) {
+export function CommentComposer({
+  taskId,
+  notificationTarget,
+  onOptimisticSend,
+}: ComposerProps) {
   const rpc = useTasksRpc();
   const navigate = experimental_useAppNavigate();
   const mentionItems = useMentionItems();
   const [body, setBody] = useState("");
   const [notify, setNotify] = useState(true);
   const [pendingFiles, setPendingFiles] = useState<StagedAttachment[]>([]);
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const sendingRef = useRef(false);
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  const stagedRef = useRef<StagedAttachment[]>([]);
 
   const staged = pendingFiles.filter((entry) => entry.status === "staged");
-  const canSend = !sending && (body.trim().length > 0 || staged.length > 0);
+  stagedRef.current = staged;
+  const canSend = body.trim().length > 0 || staged.length > 0;
 
   const removeFile = (id: number) =>
     setPendingFiles((files) => files.filter((entry) => entry.id !== id));
@@ -334,42 +344,91 @@ export function CommentComposer({ taskId, notificationTarget }: ComposerProps) {
     setError(null),
   );
 
-  const send = async () => {
-    if (!canSend || sendingRef.current) return;
-    sendingRef.current = true;
-    setSending(true);
+  const send = () => {
+    const text = bodyRef.current.trim();
+    const filesToUpload = stagedRef.current;
+
+    if (text.length === 0 && filesToUpload.length === 0) return;
+    bodyRef.current = "";
+    stagedRef.current = [];
+    setBody("");
     setError(null);
-    const text = body.trim();
+    setPendingFiles((files) =>
+      files.filter((entry) => entry.status !== "staged"),
+    );
 
-    try {
-      const comment: Comment = (
-        await rpc.call("createComment", {
-          taskId,
-          body: text,
-          notify: notify && notificationTarget.kind === "ready",
-          allowEmptyBody: text.length === 0,
-        })
-      ).comment;
+    const optimisticEntry = onOptimisticSend?.({
+      id: `optimistic_cmt_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      taskId,
+      kind: "user",
+      authorName: "You",
+      presetName: null,
+      threadId: null,
+      body: text,
+      notifiedCount: 0,
+      createdAt: new Date().toISOString(),
+      threadTitle: null,
+      provider: null,
+    });
 
-      setBody("");
+    void rpc
+      .call("createComment", {
+        taskId,
+        body: text,
+        notify: notify && notificationTarget.kind === "ready",
+        allowEmptyBody: text.length === 0,
+      })
+      .then(
+        async ({ comment }) => {
+          if (filesToUpload.length === 0) {
+            optimisticEntry?.confirm(comment, []);
 
-      const failed = await uploadStagedAttachments(staged, {
-        commentId: comment.id,
-      });
+            return;
+          }
 
-      setPendingFiles((files) => settleStagedUploads(files, staged, failed));
+          const failed = await uploadStagedAttachments(filesToUpload, {
+            commentId: comment.id,
+          });
 
-      if (failed.length > 0) {
-        setError(
-          `The comment posted, but ${failed.length} attachment${failed.length > 1 ? "s" : ""} failed to upload — retry below.`,
-        );
-      }
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
+          const uploadedIds = new Set(failed.map((entry) => entry.id));
+
+          if (failed.length > 0) {
+            setPendingFiles((files) => [
+              ...files,
+              ...settleStagedUploads(filesToUpload, filesToUpload, failed),
+            ]);
+            setError(
+              `The comment posted, but ${failed.length} attachment${failed.length > 1 ? "s" : ""} failed to upload — retry below.`,
+            );
+          }
+
+          optimisticEntry?.confirm(
+            comment,
+            filesToUpload
+              .filter((entry) => !uploadedIds.has(entry.id))
+              .map((entry) => ({
+                id: `optimistic_att_${entry.id}`,
+                taskId,
+                commentId: comment.id,
+                fileName: entry.file.name,
+                mime: entry.file.type || "application/octet-stream",
+                sizeBytes: entry.file.size,
+                isImage: entry.file.type.startsWith("image/"),
+                createdAt: comment.createdAt,
+              })),
+          );
+        },
+        (cause: unknown) => {
+          optimisticEntry?.rollback();
+          setBody((current) => (current === "" ? text : current));
+
+          if (filesToUpload.length > 0) {
+            setPendingFiles((files) => [...filesToUpload, ...files]);
+          }
+
+          setError(errorMessage(cause));
+        },
+      );
   };
 
   return (
@@ -535,6 +594,50 @@ export function TaskActivity({ taskId }: TaskActivityProps) {
     [entries],
   );
 
+  const handleOptimisticSend = (optimisticComment: DisplayComment) => {
+    feed.beginMutation();
+    feed.mutate((current) => [
+      ...(current ?? []),
+      { comment: optimisticComment, attachments: [] },
+    ]);
+
+    return {
+      confirm: (saved: Comment, savedAttachments: Attachment[]) => {
+        feed.mutate((current) => {
+          const list = current ?? [];
+
+          const hasOptimistic = list.some(
+            (entry) => entry.comment.id === optimisticComment.id,
+          );
+
+          const resolved: FeedEntry = {
+            comment: {
+              ...saved,
+              threadTitle: optimisticComment.threadTitle,
+              provider: optimisticComment.provider,
+            },
+            attachments: savedAttachments,
+          };
+
+          return hasOptimistic
+            ? list.map((entry) =>
+                entry.comment.id === optimisticComment.id ? resolved : entry,
+              )
+            : [...list, resolved];
+        });
+        feed.endMutation();
+      },
+      rollback: () => {
+        feed.mutate((current) =>
+          (current ?? []).filter(
+            (entry) => entry.comment.id !== optimisticComment.id,
+          ),
+        );
+        feed.endMutation();
+      },
+    };
+  };
+
   return (
     <section aria-label="Activity">
       <div className="mt-6 border-t border-border-hairline" />
@@ -567,6 +670,7 @@ export function TaskActivity({ taskId }: TaskActivityProps) {
       <CommentComposer
         taskId={taskId}
         notificationTarget={notificationTarget}
+        onOptimisticSend={handleOptimisticSend}
       />
     </section>
   );

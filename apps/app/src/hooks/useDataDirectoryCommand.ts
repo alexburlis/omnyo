@@ -1,4 +1,5 @@
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
+import { appToast } from "@/components/ui/app-toast";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 
 export function useDataDirectoryCommand(): void {
@@ -12,7 +13,11 @@ export function useDataDirectoryCommand(): void {
         return false;
       }
 
-      void openDataDirectory.call(desktopApi).catch(() => undefined);
+      void openDataDirectory.call(desktopApi).catch((error: unknown) => {
+        appToast.error("Failed to open data directory", {
+          description: error instanceof Error ? error.message : String(error),
+        });
+      });
 
       return true;
     },

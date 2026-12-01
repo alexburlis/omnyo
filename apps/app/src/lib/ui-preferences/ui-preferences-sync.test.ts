@@ -433,6 +433,30 @@ describe("ui preferences sync", () => {
     expect(store.get(modeAtom)).toBe("chronological");
   });
 
+  it("resets error notification suppression after a subsequent write succeeds", async () => {
+    const { modeAtom, queryClient, store } = createHarness();
+    startUiPreferencesSync({ queryClient, store });
+    setCachedUiPreferences(
+      queryClient,
+      serverResponse({
+        "sidebar.organizationMode": { revision: 1, value: "project" },
+      }),
+    );
+
+    mocks.set.mockRejectedValueOnce(new Error("offline"));
+    store.set(modeAtom, "machine");
+    await waitForUiPreferenceWrites();
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+
+    store.set(modeAtom, "chronological");
+    await waitForUiPreferenceWrites();
+
+    mocks.set.mockRejectedValueOnce(new Error("offline again"));
+    store.set(modeAtom, "machine");
+    await waitForUiPreferenceWrites();
+    expect(mocks.toastError).toHaveBeenCalledTimes(2);
+  });
+
   it("does not let a delayed write response roll back a newer cached revision", async () => {
     const { modeAtom, queryClient, store } = createHarness();
     startUiPreferencesSync({ queryClient, store });

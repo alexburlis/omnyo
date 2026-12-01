@@ -1,12 +1,22 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
-import type { ThreadArchiveAllResponse } from "@omnyo/server-contract";
+import type {
+  Environment,
+  ThreadListEntry,
+  ThreadWithRuntime,
+} from "@omnyo/domain";
+import type {
+  ThreadArchiveAllResponse,
+  ThreadResponse,
+  ThreadStartMachinesResponse,
+} from "@omnyo/server-contract";
 import {
+  environmentQueryKey,
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
   threadQueryKey,
   threadSearchQueryKeyPrefix,
   threadsQueryKey,
+  threadStartMachinesQueryKey,
 } from "../queries/query-keys";
 import { patchCachedQueryData } from "./cache-effect-utils";
 import { removeEnvironmentScopedQueries } from "./environment-cache-effects";
@@ -266,7 +276,7 @@ interface OptimisticThreadFieldTransactionOptions {
   holdPending?: () => () => void;
 }
 
-async function runOptimisticThreadFieldTransaction(
+function runOptimisticThreadFieldTransaction(
   queryClient: QueryClient,
   threadId: string,
   {
@@ -276,12 +286,10 @@ async function runOptimisticThreadFieldTransaction(
     predictInbox,
     holdPending,
   }: OptimisticThreadFieldTransactionOptions,
-): Promise<ThreadListMutationTransaction> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+): ThreadListMutationTransaction {
+  void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const previousThread = queryClient.getQueryData<ThreadWithRuntime>(
     threadQueryKey(threadId),
@@ -330,14 +338,14 @@ async function runOptimisticThreadFieldTransaction(
   };
 }
 
-async function beginHeldThreadPatchTransaction(
+function beginHeldThreadPatchTransaction(
   queryClient: QueryClient,
   threadId: string,
   patch: ThreadMetadataPatch,
-): Promise<ThreadListMutationTransaction> {
+): ThreadListMutationTransaction {
   const patches = new Map([[threadId, patch]]);
 
-  const transaction = await runOptimisticThreadFieldTransaction(
+  const transaction = runOptimisticThreadFieldTransaction(
     queryClient,
     threadId,
     {
@@ -388,7 +396,7 @@ export function beginPinThreadTransaction({
   pinnedAt,
   queryClient,
   threadId,
-}: BeginThreadPinTransactionArgs): Promise<ThreadListMutationTransaction> {
+}: BeginThreadPinTransactionArgs): ThreadListMutationTransaction {
   return beginHeldThreadPatchTransaction(queryClient, threadId, {
     pinnedAt,
     pinSortKey: null,
@@ -398,18 +406,18 @@ export function beginPinThreadTransaction({
 export function beginUnpinThreadTransaction({
   queryClient,
   threadId,
-}: ThreadIdCacheArgs): Promise<ThreadListMutationTransaction> {
+}: ThreadIdCacheArgs): ThreadListMutationTransaction {
   return beginHeldThreadPatchTransaction(queryClient, threadId, {
     pinnedAt: null,
     pinSortKey: null,
   });
 }
 
-export async function beginThreadReadStateTransaction({
+export function beginThreadReadStateTransaction({
   lastReadAt,
   queryClient,
   threadId,
-}: BeginThreadReadStateTransactionArgs): Promise<ThreadReadStateTransaction> {
+}: BeginThreadReadStateTransactionArgs): ThreadReadStateTransaction {
   const interruptedQueryKeys = [
     threadQueryKey(threadId),
     threadsQueryKey(),
@@ -422,7 +430,7 @@ export async function beginThreadReadStateTransaction({
       .map((query) => query.queryKey),
   );
 
-  const transaction = await runOptimisticThreadFieldTransaction(
+  const transaction = runOptimisticThreadFieldTransaction(
     queryClient,
     threadId,
     {
@@ -600,7 +608,7 @@ export function beginThreadMetadataTransaction({
   queryClient,
   threadId,
   title,
-}: BeginThreadMetadataTransactionArgs): Promise<ThreadListMutationTransaction> {
+}: BeginThreadMetadataTransactionArgs): ThreadListMutationTransaction {
   const patch = resolveThreadMetadataPatch(queryClient, {
     groupId,
     parentThreadId,
@@ -615,23 +623,23 @@ export function beginThreadMetadataTransaction({
 export function beginThreadMetadataBatchTransaction({
   queryClient,
   updates,
-}: BeginThreadMetadataBatchTransactionArgs): Promise<ThreadMetadataBatchTransaction> {
+}: BeginThreadMetadataBatchTransactionArgs): ThreadMetadataBatchTransaction {
   return runThreadMetadataBatchTransaction(queryClient, updates);
 }
 
-async function runThreadMetadataBatchTransaction(
+function runThreadMetadataBatchTransaction(
   queryClient: QueryClient,
   updates: BeginThreadMetadataBatchTransactionArgs["updates"],
   afterPatches?: () => void,
-): Promise<ThreadMetadataBatchTransaction> {
+): ThreadMetadataBatchTransaction {
   const threadIds = [...new Set(updates.map((update) => update.threadId))];
-  await Promise.all([
-    ...threadIds.map((threadId) =>
-      queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    ),
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+
+  for (const threadId of threadIds) {
+    void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  }
+
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const previousThreads = new Map(
     threadIds.map((threadId) => [
@@ -865,7 +873,7 @@ function takeArchivedListEntry(
 export function beginUnarchiveThreadTransaction({
   queryClient,
   threadId,
-}: ThreadIdCacheArgs): Promise<ThreadListMutationTransaction> {
+}: ThreadIdCacheArgs): ThreadListMutationTransaction {
   let restoredEntry: ThreadListEntry | undefined;
 
   return runOptimisticThreadFieldTransaction(queryClient, threadId, {
@@ -930,20 +938,18 @@ export async function settleUnarchiveThreadTransaction({
   }
 }
 
-async function beginArchiveMatchingThreadsTransaction({
+function beginArchiveMatchingThreadsTransaction({
   matchesThread,
   queryClient,
-}: ArchiveMatchingThreadsTransactionArgs): Promise<ArchiveThreadsTransaction> {
+}: ArchiveMatchingThreadsTransactionArgs): ArchiveThreadsTransaction {
   const archivedThreadIds = getCachedLiveThreadIdsMatching({
     matchesThread,
     queryClient,
   });
 
-  await Promise.all(
-    archivedThreadIds.map((threadId) =>
-      queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    ),
-  );
+  for (const threadId of archivedThreadIds) {
+    void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  }
 
   const previousThreadLists = getCachedThreadLists(queryClient, {
     queryKey: threadsQueryKey(),
@@ -1186,14 +1192,12 @@ export function beginThreadShelfTransaction({
   );
 }
 
-export async function beginArchiveThreadAndChildrenTransaction({
+export function beginArchiveThreadAndChildrenTransaction({
   queryClient,
   threadId,
-}: ArchiveThreadAndChildrenTransactionArgs): Promise<ArchiveThreadsTransaction> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+}: ArchiveThreadAndChildrenTransactionArgs): ArchiveThreadsTransaction {
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const threadIds = getCachedThreadTreeIds({
     queryClient,
@@ -1206,17 +1210,15 @@ export async function beginArchiveThreadAndChildrenTransaction({
   });
 }
 
-export async function beginArchiveEnvironmentThreadsTransaction({
+export function beginArchiveEnvironmentThreadsTransaction({
   queryClient,
   environmentId,
 }: {
   queryClient: QueryClient;
   environmentId: string;
-}): Promise<ArchiveThreadsTransaction> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+}): ArchiveThreadsTransaction {
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const threadIds = getCachedThreadTreeIds({
     queryClient,
@@ -1312,15 +1314,13 @@ export async function settleArchiveThreadsTransaction({
   }
 }
 
-export async function beginDeleteThreadTransaction({
+export function beginDeleteThreadTransaction({
   queryClient,
   threadId,
-}: ThreadIdCacheArgs): Promise<DeleteThreadTransaction> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+}: ThreadIdCacheArgs): DeleteThreadTransaction {
+  void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const previousThread = queryClient.getQueryData<ThreadWithRuntime>(
     threadQueryKey(threadId),
@@ -1341,11 +1341,11 @@ export async function beginDeleteThreadTransaction({
   ];
 
   if (!threadIds.includes(threadId)) threadIds.push(threadId);
-  await Promise.all(
-    threadIds.map((id) =>
-      queryClient.cancelQueries({ queryKey: threadQueryKey(id) }),
-    ),
-  );
+
+  for (const id of threadIds) {
+    void queryClient.cancelQueries({ queryKey: threadQueryKey(id) });
+  }
+
   const previousThreads = getCachedThreadSnapshots({ queryClient, threadIds });
   const environmentId = previousThread?.environmentId;
 
@@ -1400,6 +1400,153 @@ export function settleDeleteThreadTransaction({
     queryClient,
   });
   invalidateThreadDeleteQueries({ queryClient });
+}
+
+export interface RestoreThreadEnvironmentTransaction {
+  environmentId: string | null | undefined;
+  previousEnvironment: Environment | undefined;
+  previousThread: ThreadResponse | undefined;
+  threadId: string;
+}
+
+export function beginRestoreThreadEnvironmentTransaction({
+  queryClient,
+  threadId,
+}: ThreadIdCacheArgs): RestoreThreadEnvironmentTransaction {
+  void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
+
+  const previousThread = queryClient.getQueryData<ThreadResponse>(
+    threadQueryKey(threadId),
+  );
+
+  const environmentId = previousThread?.environmentId;
+
+  if (environmentId) {
+    void queryClient.cancelQueries({
+      queryKey: environmentQueryKey(environmentId),
+    });
+  }
+
+  const previousEnvironment = environmentId
+    ? queryClient.getQueryData<Environment>(environmentQueryKey(environmentId))
+    : undefined;
+
+  if (previousThread) {
+    queryClient.setQueryData<ThreadResponse>(threadQueryKey(threadId), {
+      ...previousThread,
+      canRestoreEnvironment: false,
+    });
+  }
+
+  if (environmentId && previousEnvironment) {
+    queryClient.setQueryData<Environment>(environmentQueryKey(environmentId), {
+      ...previousEnvironment,
+      status: "ready",
+    });
+  }
+
+  return {
+    environmentId,
+    previousEnvironment,
+    previousThread,
+    threadId,
+  };
+}
+
+export function rollbackRestoreThreadEnvironmentTransaction({
+  queryClient,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  transaction: RestoreThreadEnvironmentTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  if (transaction.previousThread !== undefined) {
+    queryClient.setQueryData(
+      threadQueryKey(transaction.threadId),
+      transaction.previousThread,
+    );
+  }
+
+  if (
+    transaction.environmentId &&
+    transaction.previousEnvironment !== undefined
+  ) {
+    queryClient.setQueryData(
+      environmentQueryKey(transaction.environmentId),
+      transaction.previousEnvironment,
+    );
+  }
+}
+
+export function applyThreadEnvironmentRestoreResult({
+  queryClient,
+  thread,
+}: ThreadRuntimeCacheArgs): void {
+  applyThreadUpdateResult({ queryClient, thread });
+
+  if (thread.environmentId !== null) {
+    void queryClient.invalidateQueries({
+      queryKey: environmentQueryKey(thread.environmentId),
+    });
+  }
+}
+
+export interface MoveThreadStartTransaction {
+  previousListing: ThreadStartMachinesResponse | undefined;
+  threadId: string;
+}
+
+export function beginMoveThreadStartTransaction({
+  hostId,
+  queryClient,
+  threadId,
+}: {
+  hostId: string;
+  queryClient: QueryClient;
+  threadId: string;
+}): MoveThreadStartTransaction {
+  const queryKey = threadStartMachinesQueryKey(threadId);
+  void queryClient.cancelQueries({ queryKey });
+
+  const previousListing =
+    queryClient.getQueryData<ThreadStartMachinesResponse>(queryKey);
+
+  if (previousListing !== undefined) {
+    queryClient.setQueryData<ThreadStartMachinesResponse>(queryKey, {
+      ...previousListing,
+      originHostId: hostId,
+    });
+  }
+
+  return { previousListing, threadId };
+}
+
+export function rollbackMoveThreadStartTransaction({
+  queryClient,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  transaction: MoveThreadStartTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  if (transaction.previousListing !== undefined) {
+    queryClient.setQueryData(
+      threadStartMachinesQueryKey(transaction.threadId),
+      transaction.previousListing,
+    );
+  }
+}
+
+export function invalidateThreadStartMachinesQuery({
+  queryClient,
+  threadId,
+}: ThreadIdCacheArgs): void {
+  void queryClient.invalidateQueries({
+    queryKey: threadStartMachinesQueryKey(threadId),
+  });
 }
 
 export function applyThreadReadStateResult({

@@ -836,6 +836,61 @@ describe("MachinesSettingsSection", () => {
     });
   });
 
+  it("closes rename and remove dialogs immediately, updates optimistically, and rolls back on failure", async () => {
+    let rejectRename: (error: Error) => void = () => {};
+
+    let rejectRemove: (error: Error) => void = () => {};
+
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);
+    vi.mocked(sdk.hosts.update).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRename = reject;
+        }),
+    );
+    vi.mocked(sdk.hosts.delete).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRemove = reject;
+        }),
+    );
+    stubSidebarBootstrapFetch();
+
+    renderSection();
+
+    await screen.findByText("dev-vm");
+    await openHostMenu("dev-vm");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+    fireEvent.change(await screen.findByLabelText("Machine name"), {
+      target: { value: "build box" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rename machine" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText("build box")).toBeDefined();
+
+    rejectRename(new Error("rename failed"));
+    expect(await screen.findByText("dev-vm")).toBeDefined();
+
+    await openHostMenu("dev-vm");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Remove machine/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove machine" }),
+    );
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByText("dev-vm")).toBeNull();
+    });
+
+    rejectRemove(new Error("remove failed"));
+    expect(await screen.findByText("dev-vm")).toBeDefined();
+  });
+
   it("disables removal of the server machine", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);

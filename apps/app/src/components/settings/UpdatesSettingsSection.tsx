@@ -2213,9 +2213,7 @@ export function UpdatesSettingsSection() {
             systemConfig.data?.generalSettings
               .autoUpdateProviderClisOnStartup ?? true
           }
-          disabled={
-            systemConfig.data === undefined || updateGeneralSettings.isPending
-          }
+          disabled={systemConfig.data === undefined}
           onCheckedChange={(autoUpdateProviderClisOnStartup) =>
             updateGeneralSettings.mutate({ autoUpdateProviderClisOnStartup })
           }

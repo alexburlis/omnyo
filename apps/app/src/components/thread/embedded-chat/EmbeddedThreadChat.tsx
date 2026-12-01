@@ -633,8 +633,7 @@ function EmbeddedThreadChatWithComposer({
     ],
   );
 
-  const isQueueMutationPending =
-    queuedMessageActionPending || createQueuedMessage.isPending;
+  const isQueueMutationPending = queuedMessageActionPending;
 
   const handleSendQueuedMessage = useCallback(
     (queuedMessageId: string) => {

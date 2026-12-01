@@ -5,12 +5,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { toast } from "sonner";
 import {
   type Label,
   type Task,
   type TaskStatus,
   type TaskThread,
 } from "../../shared/contract.js";
+import { errorMessage } from "../../shared/errors.js";
 import {
   listAllTasks,
   signalTaskIds,
@@ -581,6 +583,7 @@ export function BoardView({ projectId }: BoardViewProps) {
       dropIndex,
     );
 
+    const previous = current;
     setColumns(applyBoardMove(current, taskId, toStatus, dropIndex));
     void rpc
       .call("boardMove", {
@@ -592,9 +595,17 @@ export function BoardView({ projectId }: BoardViewProps) {
       })
       .then(
         (result) => {
-          if (!result.ok) board.refresh();
+          if (!result.ok) {
+            setColumns((active) => (active === current ? active : previous));
+            toast.error(result.error.message);
+            board.refresh();
+          }
         },
-        () => board.refresh(),
+        (error: unknown) => {
+          setColumns((active) => (active === current ? active : previous));
+          toast.error(errorMessage(error));
+          board.refresh();
+        },
       );
   };
 

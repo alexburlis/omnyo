@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import type { Environment, Host } from "@omnyo/domain";
+import type { Environment, Host, ProviderInfo } from "@omnyo/domain";
 import type {
   SystemConfigResponse,
   SystemProviderCatalogEntry,
@@ -160,6 +160,102 @@ export function invalidateMachineEnvironment({
     queryClient,
     queryKeys: [allMachineEnvironmentQueryKeyPrefix()],
   });
+}
+
+export interface ProviderAvailabilityCacheTransaction {
+  previousCatalog: SystemProviderCatalogEntry[] | undefined;
+  previousProviderLists: ReadonlyArray<
+    readonly [QueryKey, ProviderInfo[] | undefined]
+  >;
+}
+
+export function beginProviderAvailabilityCacheTransaction({
+  enabled,
+  providerId,
+  queryClient,
+}: QueryClientArg & {
+  enabled: boolean;
+  providerId: string;
+}): ProviderAvailabilityCacheTransaction {
+  const catalogKey = systemProviderCatalogQueryKey();
+  const providersPrefix = allSystemProvidersQueryKeyPrefix();
+  void queryClient.cancelQueries({ queryKey: catalogKey });
+  void queryClient.cancelQueries({ queryKey: providersPrefix });
+
+  const previousCatalog =
+    queryClient.getQueryData<SystemProviderCatalogEntry[]>(catalogKey);
+
+  const previousProviderLists = queryClient.getQueriesData<ProviderInfo[]>({
+    queryKey: providersPrefix,
+  });
+
+  if (previousCatalog !== undefined) {
+    queryClient.setQueryData<SystemProviderCatalogEntry[]>(
+      catalogKey,
+      previousCatalog.map((entry) =>
+        entry.id === providerId ? { ...entry, enabled } : entry,
+      ),
+    );
+  }
+
+  const catalogEntry = previousCatalog?.find(
+    (entry) => entry.id === providerId,
+  );
+
+  for (const [queryKey, providers] of previousProviderLists) {
+    if (providers === undefined) continue;
+
+    if (!enabled) {
+      queryClient.setQueryData<ProviderInfo[]>(
+        queryKey,
+        providers.filter((provider) => provider.id !== providerId),
+      );
+      continue;
+    }
+
+    if (
+      catalogEntry?.pluginEnabled &&
+      catalogEntry.info !== null &&
+      !providers.some((provider) => provider.id === providerId)
+    ) {
+      const capability = queryKey[3];
+
+      if (
+        capability === null ||
+        capability === undefined ||
+        (capability === "usage" && catalogEntry.info.maintenance.usage)
+      ) {
+        queryClient.setQueryData<ProviderInfo[]>(queryKey, [
+          ...providers,
+          catalogEntry.info,
+        ]);
+      }
+    }
+  }
+
+  return { previousCatalog, previousProviderLists };
+}
+
+export function rollbackProviderAvailabilityCacheTransaction({
+  queryClient,
+  transaction,
+}: QueryClientArg & {
+  transaction: ProviderAvailabilityCacheTransaction | undefined;
+}): void {
+  if (transaction === undefined) return;
+
+  if (transaction.previousCatalog !== undefined) {
+    queryClient.setQueryData(
+      systemProviderCatalogQueryKey(),
+      transaction.previousCatalog,
+    );
+  }
+
+  for (const [queryKey, providers] of transaction.previousProviderLists) {
+    if (providers !== undefined) {
+      queryClient.setQueryData(queryKey, providers);
+    }
+  }
 }
 
 export async function applyProviderAvailabilityChange({

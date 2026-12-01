@@ -177,19 +177,16 @@ describe("RemotePathBrowser new folder", () => {
     });
   });
 
-  it("locks navigation while folder creation is pending", async () => {
+  it("inserts and selects the new folder optimistically without locking navigation", async () => {
     let resolveMkdir: (value: { ok: true }) => void = () => {};
 
     const pendingMkdir = new Promise<{ ok: true }>((resolve) => {
       resolveMkdir = resolve;
     });
 
-    directory.mockImplementation(async ({ path }) =>
-      path === "/home/me/repo"
-        ? listing("/home/me/repo", [])
-        : listing("/home/me", ["existing"]),
-    );
+    directory.mockResolvedValue(listing("/home/me", ["existing"]));
     mkdir.mockReturnValue(pendingMkdir);
+    const onDirectoryChange = vi.fn();
     const { wrapper: Wrapper } = createQueryClientTestHarness();
 
     render(
@@ -197,7 +194,7 @@ describe("RemotePathBrowser new folder", () => {
         <RemotePathBrowser
           hostId="host_atum"
           allowCreateFolder
-          onDirectoryChange={vi.fn()}
+          onDirectoryChange={onDirectoryChange}
         />
       </Wrapper>,
     );
@@ -209,23 +206,29 @@ describe("RemotePathBrowser new folder", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
 
-    await waitFor(() => {
-      expect(mkdir).toHaveBeenCalledOnce();
-    });
+    expect(screen.queryByLabelText("New folder name")).toBeNull();
+    expect(screen.getByRole("button", { name: "repo" })).toBeTruthy();
+    expect(onDirectoryChange).toHaveBeenLastCalledWith("/home/me/repo");
     expect(
       screen.getByRole("button", { name: "existing" }).hasAttribute("disabled"),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       screen
         .getByRole("button", { name: "Go to parent folder" })
         .hasAttribute("disabled"),
-    ).toBe(true);
+    ).toBe(false);
+
+    await waitFor(() => {
+      expect(mkdir).toHaveBeenCalledOnce();
+    });
 
     resolveMkdir({ ok: true });
-    await screen.findByText("This folder is empty.");
+    await waitFor(() => {
+      expect(onDirectoryChange).toHaveBeenLastCalledWith("/home/me/repo");
+    });
   });
 
-  it("reports a failed create instead of navigating into it", async () => {
+  it("rolls back optimistic folder creation and shows a single inline error on failure", async () => {
     directory.mockResolvedValue(listing("/home/me", ["existing"]));
     mkdir.mockRejectedValue(new Error("EEXIST: file already exists"));
     const onDirectoryChange = vi.fn();
@@ -244,12 +247,15 @@ describe("RemotePathBrowser new folder", () => {
     await screen.findByText("existing");
     fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     fireEvent.change(screen.getByLabelText("New folder name"), {
-      target: { value: "existing" },
+      target: { value: "failed-folder" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
 
     expect(await screen.findByText(/already exists/)).toBeTruthy();
-    expect(onDirectoryChange).not.toHaveBeenCalledWith("/home/me/existing");
+    expect(screen.queryByRole("button", { name: "failed-folder" })).toBeNull();
+    expect(onDirectoryChange).not.toHaveBeenLastCalledWith(
+      "/home/me/failed-folder",
+    );
   });
 });
 

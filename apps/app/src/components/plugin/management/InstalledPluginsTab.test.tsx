@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -71,6 +71,7 @@ const AUTOMATIONS_ENTRY: PluginCatalogSearchEntry = {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("InstalledPluginRow", () => {
@@ -135,5 +136,43 @@ describe("InstalledPluginRow", () => {
     cleanup();
     renderRow(plugin());
     expect(screen.queryByText("Official")).toBeNull();
+  });
+
+  it("flips the switch immediately without disabling it while pending", async () => {
+    let resolveDisable!: (value: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveDisable = resolve;
+          }),
+      ),
+    );
+
+    renderRow(plugin());
+
+    const switchControl = screen.getByRole("switch", {
+      name: "Disable notify",
+    });
+
+    fireEvent.click(switchControl);
+
+    const toggledControl = await screen.findByRole("switch", {
+      name: "Enable notify",
+    });
+
+    expect(toggledControl.hasAttribute("disabled")).toBe(false);
+
+    resolveDisable(
+      new Response(JSON.stringify({ ok: false, error: "failed" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: "Disable notify" }),
+    ).toBeTruthy();
   });
 });

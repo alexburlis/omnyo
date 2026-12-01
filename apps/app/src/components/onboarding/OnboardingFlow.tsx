@@ -616,7 +616,6 @@ function AgentStepContainer({
       name: definition.name,
       selected,
       disabled:
-        savingProviders ||
         installedPlugins === undefined ||
         plugin === undefined ||
         checkingProviders,
@@ -653,10 +652,9 @@ function AgentStepContainer({
     }) ?? false;
 
   const saveProviders = async (skipSetup = false) => {
-    if (installedPlugins === undefined || savingProviders) return;
-    setSavingProviders(true);
+    if (installedPlugins === undefined) return;
 
-    try {
+    const persistChoices = async () => {
       for (const choice of choices) {
         onProviderSelectionChange(choice.id, choice.selected);
 
@@ -669,13 +667,29 @@ function AgentStepContainer({
           await setPluginEnabled(change.pluginId, change.enabled);
         }
       }
+    };
 
-      if (skipSetup) {
-        await pluginListQuery.refetch();
-        onContinue(false);
+    if (skipSetup) {
+      onContinue(false);
+      void persistChoices()
+        .then(() => pluginListQuery.refetch())
+        .catch((error: unknown) => {
+          appToast.error(
+            error instanceof Error
+              ? error.message
+              : "Couldn't update the selected providers.",
+          );
+          void pluginListQuery.refetch();
+        });
 
-        return;
-      }
+      return;
+    }
+
+    if (savingProviders) return;
+    setSavingProviders(true);
+
+    try {
+      await persistChoices();
 
       const [, refreshedStates] = await Promise.all([
         pluginListQuery.refetch(),
@@ -1029,7 +1043,7 @@ function PluginsStepContainer({
             description: plugin.description,
             icon: plugin.icon,
             enabled: targets.get(plugin.id) ?? plugin.enabled,
-            pending: targets.has(plugin.id),
+            pending: false,
           })),
         }));
 
@@ -1049,7 +1063,6 @@ function PluginsStepContainer({
           : `${onCount} of ${rows.length} on`
       }
       primaryLabel={allOn ? "Continue with recommended" : "Continue"}
-      primaryDisabled={targets.size > 0}
       onPrimary={onContinue}
       onBack={onBack}
     >
@@ -1110,9 +1123,9 @@ function AutomationsStepContainer({
   const navigationProjects = useSidebarNavigation().data?.projects;
   const [chosenProjectId, setChosenProjectId] = useState<string | null>(null);
 
-  const [pending, setPending] = useState<ReadonlySet<OnboardingStarterId>>(
-    () => new Set(),
-  );
+  const [optimisticTargets, setOptimisticTargets] = useState<
+    ReadonlyMap<OnboardingStarterId, boolean>
+  >(() => new Map());
 
   const [sentryOpen, setSentryOpen] = useState(false);
 
@@ -1182,7 +1195,7 @@ function AutomationsStepContainer({
     const existing = scheduled[id];
 
     if (starter === undefined) return;
-    setPending((current) => new Set(current).add(id));
+    setOptimisticTargets((current) => new Map(current).set(id, enabled));
 
     try {
       if (enabled && existing === undefined) {
@@ -1233,8 +1246,8 @@ function AutomationsStepContainer({
           : `Couldn't change ${starter.name}.`,
       );
     } finally {
-      setPending((current) => {
-        const next = new Set(current);
+      setOptimisticTargets((current) => {
+        const next = new Map(current);
         next.delete(id);
 
         return next;
@@ -1247,7 +1260,12 @@ function AutomationsStepContainer({
       ? null
       : readyAgent.displayName;
 
-  const scheduledCount = Object.keys(scheduled).length;
+  const isStarterEnabled = (id: OnboardingStarterId): boolean =>
+    optimisticTargets.get(id) ?? scheduled[id] !== undefined;
+
+  const scheduledCount = ONBOARDING_STARTERS.filter((starter) =>
+    isStarterEnabled(starter.id),
+  ).length;
 
   return (
     <OnboardingLayout
@@ -1257,7 +1275,6 @@ function AutomationsStepContainer({
       description="Each one runs on a schedule and uses your agent when it does."
       footerNote={scheduledCount === 0 ? null : `${scheduledCount} scheduled`}
       primaryLabel="Continue"
-      primaryDisabled={pending.size > 0}
       onPrimary={onContinue}
       onBack={onBack}
     >
@@ -1271,8 +1288,8 @@ function AutomationsStepContainer({
           description: starter.description,
           scheduleLabel: starter.scheduleLabel,
           icon: STARTER_ICONS[starter.id],
-          enabled: scheduled[starter.id] !== undefined,
-          pending: pending.has(starter.id),
+          enabled: isStarterEnabled(starter.id),
+          pending: false,
         }))}
         sentry={
           sentryQuery.data === true && project !== null

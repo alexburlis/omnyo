@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   definePluginApp,
   usePluginResource,
@@ -72,11 +72,8 @@ function MemoryEditor({
   onCancel: () => void;
   onSaved: (memory: MemoryRecord) => void;
 }) {
-  const rpc = useRpc<typeof memoryRpcContract>();
   const [draft, setDraft] = useState(memory);
   const [tags, setTags] = useState(memory.tags.join(", "));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   return (
     <div className="@container/memory-editor space-y-3 border-t border-border pt-3">
@@ -159,42 +156,25 @@ function MemoryEditor({
           Pinned
         </label>
       </div>
-      {error ? (
-        <p className="text-xs text-destructive-text" role="alert">
-          {error}
-        </p>
-      ) : null}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
         <Button
           size="sm"
-          disabled={saving}
           onClick={() => {
-            setSaving(true);
-            setError(null);
-            void rpc
-              .call("updateMemory", {
-                id: draft.id,
-                expectedVersion: draft.version,
-                summary: draft.summary,
-                details: draft.details,
-                kind: draft.kind,
-                tags: tags
-                  .split(",")
-                  .map((tag) => tag.trim())
-                  .filter(Boolean),
-                importance: draft.importance,
-                pinned: draft.pinned,
-              })
-              .then((result) => result.memory)
-              .then(onSaved)
-              .catch((saveError: unknown) => setError(errorMessage(saveError)))
-              .finally(() => setSaving(false));
+            onSaved({
+              ...draft,
+              tags: tags
+                .split(",")
+                .map((tag) => tag.trim())
+                .filter(Boolean),
+              version: draft.version + 1,
+              updatedAt: Date.now(),
+            });
           }}
         >
-          {saving ? "Saving…" : "Save"}
+          Save
         </Button>
       </div>
     </div>
@@ -204,14 +184,12 @@ function MemoryEditor({
 function MemoryRow({
   memory,
   editing,
-  deleting,
   onToggleEdit,
   onDelete,
   onSaved,
 }: {
   memory: MemoryRecord;
   editing: boolean;
-  deleting: boolean;
   onToggleEdit: () => void;
   onDelete: () => void;
   onSaved: (memory: MemoryRecord) => void;
@@ -246,18 +224,12 @@ function MemoryRow({
         {confirmingDelete ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="text-xs text-muted-foreground">Delete?</span>
-            <Button
-              size="xs"
-              variant="destructive"
-              disabled={deleting}
-              onClick={onDelete}
-            >
-              {deleting ? "Deleting…" : "Delete memory"}
+            <Button size="xs" variant="destructive" onClick={onDelete}>
+              Delete memory
             </Button>
             <Button
               size="xs"
               variant="ghost"
-              disabled={deleting}
               onClick={() => setConfirmingDelete(false)}
             >
               Keep
@@ -320,8 +292,10 @@ function MemorySettings() {
   const rpc = useRpc<typeof memoryRpcContract>();
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const mutationGenRef = useRef(0);
+  const latestGenByIdRef = useRef(new Map<string, number>());
+  const inFlightRef = useRef(0);
 
   const listResource = usePluginResource({
     key: ["list-memories"],
@@ -330,13 +304,13 @@ function MemorySettings() {
   });
 
   useEffect(() => {
-    if (listResource.data !== undefined) {
+    if (listResource.data !== undefined && inFlightRef.current === 0) {
       setMemories(listResource.data);
     }
   }, [listResource.data]);
 
   const loading =
-    listResource.status === "loading" || listResource.isRefreshing;
+    listResource.status === "loading" && listResource.data === undefined;
 
   const error =
     actionError ??
@@ -345,24 +319,106 @@ function MemorySettings() {
       : null);
 
   const deleteMemory = (memory: MemoryRecord) => {
-    setDeletingId(memory.id);
+    const gen = (mutationGenRef.current += 1);
+    latestGenByIdRef.current.set(memory.id, gen);
+    inFlightRef.current += 1;
+
+    const index = memories.findIndex((entry) => entry.id === memory.id);
     setActionError(null);
+    setMemories((current) => current.filter((entry) => entry.id !== memory.id));
+    setEditingId((current) => (current === memory.id ? null : current));
+
     void rpc
       .call("deleteMemory", {
         id: memory.id,
         expectedVersion: memory.version,
       })
-      .then(() => {
-        setMemories((current) =>
-          current.filter((entry) => entry.id !== memory.id),
-        );
-        setEditingId((current) => (current === memory.id ? null : current));
-        listResource.invalidate();
-      })
-      .catch((deleteError: unknown) =>
-        setActionError(errorMessage(deleteError)),
+      .then(
+        () => {
+          if (inFlightRef.current === 1) {
+            listResource.invalidate();
+          }
+        },
+        (deleteError: unknown) => {
+          if (latestGenByIdRef.current.get(memory.id) === gen) {
+            setMemories((current) => {
+              if (current.some((entry) => entry.id === memory.id)) {
+                return current;
+              }
+
+              const next = [...current];
+
+              const insertAt =
+                index >= 0 && index <= next.length ? index : next.length;
+
+              next.splice(insertAt, 0, memory);
+
+              return next;
+            });
+          }
+
+          setActionError(errorMessage(deleteError));
+        },
       )
-      .finally(() => setDeletingId(null));
+      .finally(() => {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      });
+  };
+
+  const saveMemory = (optimistic: MemoryRecord) => {
+    const previous = memories.find((entry) => entry.id === optimistic.id);
+
+    if (!previous) return;
+    const gen = (mutationGenRef.current += 1);
+    latestGenByIdRef.current.set(optimistic.id, gen);
+    inFlightRef.current += 1;
+
+    setActionError(null);
+    setMemories((current) =>
+      current.map((entry) => (entry.id === optimistic.id ? optimistic : entry)),
+    );
+    setEditingId(null);
+
+    void rpc
+      .call("updateMemory", {
+        id: optimistic.id,
+        expectedVersion: previous.version,
+        summary: optimistic.summary,
+        details: optimistic.details,
+        kind: optimistic.kind,
+        tags: optimistic.tags,
+        importance: optimistic.importance,
+        pinned: optimistic.pinned,
+      })
+      .then(
+        (result) => {
+          if (latestGenByIdRef.current.get(optimistic.id) === gen) {
+            setMemories((current) =>
+              current.map((entry) =>
+                entry.id === result.memory.id ? result.memory : entry,
+              ),
+            );
+          }
+
+          if (inFlightRef.current === 1) {
+            listResource.invalidate();
+          }
+        },
+        (saveError: unknown) => {
+          if (latestGenByIdRef.current.get(optimistic.id) === gen) {
+            setMemories((current) =>
+              current.map((entry) =>
+                entry.id === previous.id ? previous : entry,
+              ),
+            );
+          }
+
+          setActionError(errorMessage(saveError));
+        },
+      )
+      .finally(() => {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      });
   };
 
   return (
@@ -371,17 +427,11 @@ function MemorySettings() {
       loading={loading}
       error={error}
       editingId={editingId}
-      deletingId={deletingId}
       onToggleEdit={(memory) =>
         setEditingId((current) => (current === memory.id ? null : memory.id))
       }
       onDelete={deleteMemory}
-      onSaved={(updated) => {
-        setMemories((current) =>
-          current.map((entry) => (entry.id === updated.id ? updated : entry)),
-        );
-        setEditingId(null);
-      }}
+      onSaved={saveMemory}
     />
   );
 }
@@ -391,7 +441,7 @@ export interface MemorySettingsViewProps {
   loading: boolean;
   error: string | null;
   editingId: string | null;
-  deletingId: string | null;
+  deletingId?: string | null;
   onToggleEdit: (memory: MemoryRecord) => void;
   onDelete: (memory: MemoryRecord) => void;
   onSaved: (memory: MemoryRecord) => void;
@@ -402,7 +452,6 @@ export function MemorySettingsView({
   loading,
   error,
   editingId,
-  deletingId,
   onToggleEdit,
   onDelete,
   onSaved,
@@ -447,7 +496,6 @@ export function MemorySettingsView({
               key={memory.id}
               memory={memory}
               editing={editingId === memory.id}
-              deleting={deletingId === memory.id}
               onToggleEdit={() => onToggleEdit(memory)}
               onDelete={() => onDelete(memory)}
               onSaved={onSaved}

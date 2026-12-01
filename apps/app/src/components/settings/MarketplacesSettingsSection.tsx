@@ -11,7 +11,16 @@ import {
   ConfirmDeleteDialogContent,
 } from "@omnyo/shared-ui/confirm-delete-dialog";
 import { pluginAdminErrorMessage } from "@/lib/plugin-admin-error";
-import { invalidatePluginMarketplaces } from "@/hooks/cache-owners/plugin-cache-owner";
+import {
+  applyAddedPluginMarketplace,
+  applyRefreshedPluginMarketplaces,
+  beginAddPluginMarketplaceTransaction,
+  beginRefreshPluginMarketplacesTransaction,
+  beginRemovePluginMarketplaceTransaction,
+  invalidatePluginCatalogSearch,
+  invalidatePluginMarketplaces,
+  rollbackPluginMarketplacesTransaction,
+} from "@/hooks/cache-owners/plugin-cache-owner";
 import {
   addPluginMarketplace,
   refreshPluginMarketplaces,
@@ -48,15 +57,42 @@ export function MarketplacesSettingsSection() {
     meta: { showErrorToast: false },
     mutationFn: (value: { source: string; subdirectory: string | null }) =>
       addPluginMarketplace(fetch, value),
-    onSuccess: (marketplace) => {
+    onMutate: (value) => {
       setSource("");
       setSubdirectory("");
-      invalidate();
+
+      return {
+        cacheTransaction: beginAddPluginMarketplaceTransaction({
+          queryClient,
+          source: value.source,
+          subdirectory: value.subdirectory,
+        }),
+        source: value.source,
+        subdirectory: value.subdirectory ?? "",
+      };
+    },
+    onSuccess: (marketplace, _variables, context) => {
+      applyAddedPluginMarketplace({
+        queryClient,
+        marketplace,
+        optimisticName: context?.cacheTransaction.optimisticName,
+      });
+      invalidatePluginCatalogSearch({ queryClient });
       appToast.success(`Added ${marketplace.displayName}`, {
         description: `${marketplace.entryCount} plugins listed. Adding a marketplace installs nothing.`,
       });
     },
-    onError: (error) => {
+    onError: (error, _variables, context) => {
+      rollbackPluginMarketplacesTransaction({
+        queryClient,
+        transaction: context?.cacheTransaction,
+      });
+      setSource((current) =>
+        current === "" && context ? context.source : current,
+      );
+      setSubdirectory((current) =>
+        current === "" && context ? context.subdirectory : current,
+      );
       appToast.error("Adding the marketplace failed", {
         description: pluginAdminErrorMessage(error),
       });
@@ -66,8 +102,11 @@ export function MarketplacesSettingsSection() {
   const refresh = useMutation({
     meta: { showErrorToast: false },
     mutationFn: (name: string) => refreshPluginMarketplaces(fetch, name),
+    onMutate: (name) =>
+      beginRefreshPluginMarketplacesTransaction({ queryClient, name }),
     onSuccess: (results) => {
-      invalidate();
+      applyRefreshedPluginMarketplaces({ queryClient, results });
+      invalidatePluginCatalogSearch({ queryClient });
       const failed = results.filter((result) => !result.ok);
 
       if (failed.length === 0) {
@@ -80,7 +119,8 @@ export function MarketplacesSettingsSection() {
         description: `${failed[0]?.error ?? "Unknown error"}. The last catalog Omnyo validated is still in use.`,
       });
     },
-    onError: (error) => {
+    onError: (error, _name, transaction) => {
+      rollbackPluginMarketplacesTransaction({ queryClient, transaction });
       appToast.error("Refreshing the marketplace failed", {
         description: pluginAdminErrorMessage(error),
       });
@@ -90,8 +130,12 @@ export function MarketplacesSettingsSection() {
   const remove = useMutation({
     meta: { showErrorToast: false },
     mutationFn: (name: string) => removePluginMarketplace(fetch, name),
-    onSuccess: (result) => {
+    onMutate: (name) => {
       setRemoving(null);
+
+      return beginRemovePluginMarketplaceTransaction({ queryClient, name });
+    },
+    onSuccess: (result) => {
       invalidate();
       appToast.success("Marketplace removed", {
         description:
@@ -100,7 +144,8 @@ export function MarketplacesSettingsSection() {
             : `Kept as direct installs: ${result.convertedPluginIds.join(", ")}`,
       });
     },
-    onError: (error) => {
+    onError: (error, _name, transaction) => {
+      rollbackPluginMarketplacesTransaction({ queryClient, transaction });
       appToast.error("Removing the marketplace failed", {
         description: pluginAdminErrorMessage(error),
       });
@@ -136,7 +181,7 @@ export function MarketplacesSettingsSection() {
           <Button
             type="button"
             size="sm"
-            disabled={source.trim().length === 0 || add.isPending}
+            disabled={source.trim().length === 0}
             onClick={() =>
               add.mutate({
                 source: source.trim(),
@@ -147,7 +192,7 @@ export function MarketplacesSettingsSection() {
               })
             }
           >
-            {add.isPending ? "Adding…" : "Add"}
+            Add
           </Button>
         </div>
         <p className="text-2xs text-subtle-foreground">
@@ -194,7 +239,6 @@ export function MarketplacesSettingsSection() {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={refresh.isPending}
                 aria-label={`Refresh ${marketplace.displayName}`}
                 onClick={() => refresh.mutate(marketplace.name)}
               >
@@ -219,14 +263,14 @@ export function MarketplacesSettingsSection() {
       <ConfirmDeleteDialog
         open={removing !== null}
         onOpenChange={(open) => {
-          if (!open && !remove.isPending) setRemoving(null);
+          if (!open) setRemoving(null);
         }}
       >
         <ConfirmDeleteDialogContent
           title={`Remove ${removing?.displayName ?? "marketplace"}?`}
           description="Its catalog and cached icons are deleted. Plugins installed from it keep running as direct installs and keep checking for updates from their recorded source."
-          confirmLabel={remove.isPending ? "Removing…" : "Remove"}
-          pending={remove.isPending}
+          confirmLabel="Remove"
+          pending={false}
           onConfirm={() => {
             if (removing !== null) remove.mutate(removing.name);
           }}

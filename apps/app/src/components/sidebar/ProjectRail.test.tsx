@@ -465,15 +465,15 @@ describe("ProjectRail", () => {
     expect(mocks.openCreateDialog).toHaveBeenCalledTimes(1);
   });
 
-  it("disables the add-project tile while a project is being created", () => {
+  it("keeps the add-project tile enabled even while a project is being created", () => {
     quickCreateProject = { isAvailable: true, isCreating: true };
     renderRail();
 
-    const button = screen.getByRole("button", { name: "Adding project…" });
+    const button = screen.getByRole("button", { name: "Add project" });
 
-    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(button.hasAttribute("disabled")).toBe(false);
     fireEvent.click(button);
-    expect(mocks.openCreateDialog).not.toHaveBeenCalled();
+    expect(mocks.openCreateDialog).toHaveBeenCalledTimes(1);
   });
 
   it("starts a new chat in the project from its context menu", async () => {

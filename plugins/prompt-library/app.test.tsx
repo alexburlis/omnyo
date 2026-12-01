@@ -122,8 +122,8 @@ function render(
     ],
   }));
 
-  const star = vi.fn(() => ({ id: "prompt_new" }));
-  const unstar = vi.fn(() => ({ unstarred: true }));
+  const star = vi.fn(async () => ({ id: "prompt_new" }));
+  const unstar = vi.fn(async () => ({ unstarred: true }));
   const markUsed = vi.fn(() => null);
 
   const slot = renderSlot<object, typeof promptLibraryRpcContract>(
@@ -605,5 +605,65 @@ describe("prompt library popup", () => {
 
     await empty.slot.findByRole("listbox", { name: "Prompts" });
     expect(empty.slot.queryAllByRole("option")).toEqual([]);
+  });
+
+  it("stars and unstars optimistically before the RPC settles and rolls back on failure", async () => {
+    let rejectStar!: (error: Error) => void;
+    let rejectUnstar!: (error: Error) => void;
+
+    const { slot, star, unstar } = render({
+      recent: [recentRow("h1", "recent prompt")],
+    });
+
+    await slot.findByText("recent prompt");
+    star.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStar = reject;
+        }),
+    );
+
+    fireEvent.keyDown(searchBox(slot), { key: "ArrowDown" });
+    const preview = slot.getByRole("region", { name: "Prompt preview" });
+    fireEvent.click(within(preview).getByRole("button", { name: "Star" }));
+
+    expect(
+      within(slot.getByRole("region", { name: "Prompt preview" }))
+        .getByRole("button", { name: "Starred" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    rejectStar(new Error("Could not star"));
+
+    await waitFor(() => {
+      expect(slot.getByRole("alert").textContent).toContain("Could not star");
+      expect(
+        within(slot.getByRole("region", { name: "Prompt preview" }))
+          .getByRole("button", { name: "Star" })
+          .getAttribute("aria-pressed"),
+      ).toBe("false");
+    });
+
+    unstar.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectUnstar = reject;
+        }),
+    );
+
+    fireEvent.keyDown(searchBox(slot), { key: "ArrowUp" });
+    const starredOption = slot.getByRole("option", { name: /starred prompt/ });
+    fireEvent.click(
+      within(starredOption).getByRole("button", { name: "Unstar" }),
+    );
+
+    expect(slot.queryByRole("option", { name: /starred prompt/ })).toBeNull();
+
+    rejectUnstar(new Error("Could not unstar"));
+
+    await waitFor(() => {
+      expect(slot.getByRole("alert").textContent).toContain("Could not unstar");
+      expect(slot.getByRole("option", { name: /starred prompt/ })).toBeTruthy();
+    });
   });
 });

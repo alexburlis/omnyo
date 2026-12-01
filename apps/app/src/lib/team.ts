@@ -23,6 +23,26 @@ import {
   useHostListRealtimeSubscription,
   useSystemRealtimeSubscription,
 } from "@/hooks/useRealtimeSubscription";
+import {
+  applyUpdateTeamMeResult,
+  beginRevokeTeamInviteTransaction,
+  beginRevokeTeamMemberTransaction,
+  beginUpdateTeamMeTransaction,
+  beginUpdateWorkspaceNameTransaction,
+  invalidateTeamMe,
+  invalidateTeamQueries,
+  rollbackRevokeTeamInviteTransaction,
+  rollbackRevokeTeamMemberTransaction,
+  rollbackUpdateTeamMeTransaction,
+  rollbackUpdateWorkspaceNameTransaction,
+  teamMeQueryKey,
+  teamMembersQueryKey,
+  teamQueryPrefix,
+  type RevokeTeamInviteCacheTransaction,
+  type RevokeTeamMemberCacheTransaction,
+  type UpdateTeamMeCacheTransaction,
+  type UpdateWorkspaceNameCacheTransaction,
+} from "@/hooks/cache-owners/team-cache-owner";
 
 export const TEAM_CHAT_PLUGIN_ID = "team-chat";
 
@@ -56,17 +76,7 @@ export const DEFAULT_SOLO_TEAM_ME: TeamMeResponse = {
   connectPaired: false,
 };
 
-export function teamQueryPrefix() {
-  return ["team"] as const;
-}
-
-export function teamMeQueryKey() {
-  return ["team", "me"] as const;
-}
-
-export function teamMembersQueryKey() {
-  return ["team", "members"] as const;
-}
+export { teamMeQueryKey, teamMembersQueryKey, teamQueryPrefix };
 
 async function parseErrorMessage(
   response: Response,
@@ -196,17 +206,27 @@ export function useTeamMembers(options?: { enabled?: boolean }) {
 export function useUpdateTeamMe() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation<TeamMeResponse, Error, UpdateTeamMeRequest>(
+  return useMutation<
+    TeamMeResponse,
+    Error,
+    UpdateTeamMeRequest,
+    UpdateTeamMeCacheTransaction
+  >(
     {
+      meta: { showErrorToast: false },
       mutationFn: (input) =>
         requestTeamJson<TeamMeResponse>(
           "/api/v1/team/me",
           { method: "PUT", body: JSON.stringify(input) },
           "Failed to update profile",
         ),
+      onMutate: (input) =>
+        beginUpdateTeamMeTransaction({ queryClient: client, input }),
+      onError: (_error, _input, transaction) => {
+        rollbackUpdateTeamMeTransaction({ queryClient: client, transaction });
+      },
       onSuccess: (next) => {
-        client.setQueryData(teamMeQueryKey(), next);
-        void client.invalidateQueries({ queryKey: teamQueryPrefix() });
+        applyUpdateTeamMeResult({ queryClient: client, next });
       },
     },
     client,
@@ -216,16 +236,33 @@ export function useUpdateTeamMe() {
 export function useUpdateWorkspaceName() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation<TeamWorkspaceResponse, Error, UpdateWorkspaceNameRequest>(
+  return useMutation<
+    TeamWorkspaceResponse,
+    Error,
+    UpdateWorkspaceNameRequest,
+    UpdateWorkspaceNameCacheTransaction
+  >(
     {
+      meta: { showErrorToast: false },
       mutationFn: (input) =>
         requestTeamJson<TeamWorkspaceResponse>(
           "/api/v1/team/workspace",
           { method: "PUT", body: JSON.stringify(input) },
           "Failed to update workspace name",
         ),
+      onMutate: (input) =>
+        beginUpdateWorkspaceNameTransaction({
+          queryClient: client,
+          name: input.name,
+        }),
+      onError: (_error, _input, transaction) => {
+        rollbackUpdateWorkspaceNameTransaction({
+          queryClient: client,
+          transaction,
+        });
+      },
       onSuccess: () => {
-        void client.invalidateQueries({ queryKey: teamQueryPrefix() });
+        invalidateTeamQueries(client);
       },
     },
     client,
@@ -237,6 +274,7 @@ export function useCreateTeamInvite() {
 
   return useMutation<CreateTeamInviteResponse, Error, CreateTeamInviteRequest>(
     {
+      meta: { showErrorToast: false },
       mutationFn: (input) =>
         requestTeamJson<CreateTeamInviteResponse>(
           "/api/v1/team/invites",
@@ -244,7 +282,7 @@ export function useCreateTeamInvite() {
           "Failed to create invite",
         ),
       onSuccess: () => {
-        void client.invalidateQueries({ queryKey: teamQueryPrefix() });
+        invalidateTeamQueries(client);
       },
     },
     client,
@@ -254,16 +292,30 @@ export function useCreateTeamInvite() {
 export function useRevokeTeamInvite() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation<{ ok: true }, Error, RevokeTeamInviteRequest>(
+  return useMutation<
+    { ok: true },
+    Error,
+    RevokeTeamInviteRequest,
+    RevokeTeamInviteCacheTransaction
+  >(
     {
+      meta: { showErrorToast: false },
       mutationFn: (input) =>
         requestTeamJson<{ ok: true }>(
           "/api/v1/team/invites/revoke",
           { method: "POST", body: JSON.stringify(input) },
           "Failed to revoke invite",
         ),
+      onMutate: ({ inviteId }) =>
+        beginRevokeTeamInviteTransaction({ queryClient: client, inviteId }),
+      onError: (_error, _input, transaction) => {
+        rollbackRevokeTeamInviteTransaction({
+          queryClient: client,
+          transaction,
+        });
+      },
       onSuccess: () => {
-        void client.invalidateQueries({ queryKey: teamQueryPrefix() });
+        invalidateTeamQueries(client);
       },
     },
     client,
@@ -273,16 +325,30 @@ export function useRevokeTeamInvite() {
 export function useRevokeTeamMember() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation<{ ok: true }, Error, RevokeTeamMemberRequest>(
+  return useMutation<
+    { ok: true },
+    Error,
+    RevokeTeamMemberRequest,
+    RevokeTeamMemberCacheTransaction
+  >(
     {
+      meta: { showErrorToast: false },
       mutationFn: (input) =>
         requestTeamJson<{ ok: true }>(
           "/api/v1/team/members/revoke",
           { method: "POST", body: JSON.stringify(input) },
           "Failed to remove member",
         ),
+      onMutate: ({ userId }) =>
+        beginRevokeTeamMemberTransaction({ queryClient: client, userId }),
+      onError: (_error, _input, transaction) => {
+        rollbackRevokeTeamMemberTransaction({
+          queryClient: client,
+          transaction,
+        });
+      },
       onSuccess: () => {
-        void client.invalidateQueries({ queryKey: teamQueryPrefix() });
+        invalidateTeamQueries(client);
       },
     },
     client,
@@ -294,6 +360,7 @@ export function useCreateTeamMobileCode() {
 
   return useMutation<CreateTeamMobileCodeResponse, Error, void>(
     {
+      meta: { showErrorToast: false },
       mutationFn: () =>
         requestTeamJson<CreateTeamMobileCodeResponse>(
           "/api/v1/team/mobile-code",
@@ -301,7 +368,7 @@ export function useCreateTeamMobileCode() {
           "Failed to generate mobile pairing code",
         ),
       onSuccess: () => {
-        void client.invalidateQueries({ queryKey: teamMeQueryKey() });
+        invalidateTeamMe(client);
       },
     },
     client,

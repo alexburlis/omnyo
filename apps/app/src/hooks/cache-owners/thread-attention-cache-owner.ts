@@ -36,11 +36,11 @@ export function replaceThreadAttentionItems(
   if (fetching) refreshThreadAttentionCache(client);
 }
 
-export async function applyThreadQuestionCommandResult(
+export function applyThreadQuestionCommandResult(
   client: QueryClient,
   result: Pick<ThreadAttentionSnapshot, "questions">,
-): Promise<void> {
-  await client.cancelQueries({ queryKey: threadAttentionQueryKey });
+): void {
+  void client.cancelQueries({ queryKey: threadAttentionQueryKey });
   client.setQueryData<ThreadAttentionSnapshot>(
     threadAttentionQueryKey,
     (snapshot) =>

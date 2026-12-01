@@ -22,7 +22,6 @@ import {
   collectLeadQueuedMessageGroupIds,
   type QueuedMessageReorderRequest,
 } from "@/lib/queued-message-reorder";
-import { OmnyoHttpError } from "@/lib/sdk";
 import type { InlineQueuedMessageEditState } from "./useInlineQueuedMessageEditing";
 
 type QueuedMessageSendGuard = "current-head" | "exists" | "none";
@@ -161,8 +160,6 @@ export function useQueuedMessageActions({
   dismissInlineQueuedMessageEditor,
   activeComposerDraftInput,
 }: UseQueuedMessageActionsArgs): UseQueuedMessageActionsResult {
-  const inlineEditingRef = useRef(inlineEditingQueuedMessage);
-  inlineEditingRef.current = inlineEditingQueuedMessage;
   const history = useActionHistory();
   const updateQueuedMessage = useUpdateThreadQueuedMessage();
   const sendQueuedMessage = useSendThreadQueuedMessage();
@@ -251,8 +248,7 @@ export function useQueuedMessageActions({
       inlineEditingQueuedMessage.queuedMessageId.startsWith(
         "optimistic-queued-",
       ) ||
-      activeComposerDraftInput.length === 0 ||
-      updateQueuedMessage.isPending
+      activeComposerDraftInput.length === 0
     ) {
       return;
     }
@@ -268,7 +264,7 @@ export function useQueuedMessageActions({
       return;
     }
 
-    const { editSessionId, expectedUpdatedAt, ownerThreadId, queuedMessageId } =
+    const { expectedUpdatedAt, ownerThreadId, queuedMessageId } =
       inlineEditingQueuedMessage;
 
     const keyboardRevision = history.keyboardRevision;
@@ -277,11 +273,17 @@ export function useQueuedMessageActions({
       (message) => message.id === queuedMessageId,
     );
 
-    setProcessingQueuedMessage({ id: queuedMessageId, action: "edit" });
+    const requestExecution = changedQueuedMessageExecution(
+      previous,
+      inlineEditingQueuedMessage,
+    );
+
+    onSaveSuccess?.();
+    dismissInlineQueuedMessageEditor();
 
     try {
       const updated = await updateQueuedMessage.mutateAsync({
-        ...changedQueuedMessageExecution(previous, inlineEditingQueuedMessage),
+        ...requestExecution,
         expectedUpdatedAt,
         id: ownerThreadId,
         input: activeComposerDraftInput,
@@ -312,29 +314,12 @@ export function useQueuedMessageActions({
           keyboardRevision,
         );
       }
-
-      if (inlineEditingRef.current?.editSessionId === editSessionId) {
-        onSaveSuccess?.();
-        dismissInlineQueuedMessageEditor();
-      }
     } catch (error) {
-      if (
-        error instanceof OmnyoHttpError &&
-        error.status === 404 &&
-        inlineEditingRef.current?.editSessionId === editSessionId
-      ) {
-        dismissInlineQueuedMessageEditor();
-      }
-
       showMutationErrorToast({
         error,
         fallbackMessage: "Failed to update queued message",
         lifecycleOperation: "update_queued_message",
       });
-    } finally {
-      setProcessingQueuedMessage((current) =>
-        current?.id === queuedMessageId ? null : current,
-      );
     }
   }, [
     activeComposerDraftInput,
@@ -354,13 +339,16 @@ export function useQueuedMessageActions({
       const target = { id: threadId, queuedMessageId };
       const toastId = `queued-message-deleted-${queuedMessageId}`;
 
-      const noun = queuedMessageNoun(
-        queuedMessagesRef.current.find(
-          (message) => message.id === queuedMessageId,
-        ),
+      const deletedIndex = queuedMessagesRef.current.findIndex(
+        (message) => message.id === queuedMessageId,
       );
 
-      setProcessingQueuedMessage({ id: queuedMessageId, action: "delete" });
+      const deletedMessage =
+        deletedIndex === -1
+          ? undefined
+          : queuedMessagesRef.current[deletedIndex];
+
+      const noun = queuedMessageNoun(deletedMessage);
 
       const deletion = deleteQueuedMessage.mutateAsync(target);
       const deletionOutcome = trackActionOutcome(deletion);
@@ -369,7 +357,15 @@ export function useQueuedMessageActions({
         label: `Delete ${noun}`,
         undo: async () => {
           if ((await deletionOutcome.settled) !== "deleted") return;
-          await restoreQueuedMessage.mutateAsync(target);
+          await restoreQueuedMessage.mutateAsync({
+            ...target,
+            ...(deletedMessage === undefined
+              ? {}
+              : {
+                  optimisticIndex: deletedIndex,
+                  optimisticMessage: deletedMessage,
+                }),
+          });
         },
         redo: async () => {
           await deleteQueuedMessage.mutateAsync(target);
@@ -381,25 +377,19 @@ export function useQueuedMessageActions({
         appToast.dismiss(toastId);
       };
 
-      void deletion
-        .then(
-          (outcome) => {
-            if (outcome !== "deleted") withdraw();
-          },
-          (error: unknown) => {
-            withdraw();
-            showMutationErrorToast({
-              error,
-              fallbackMessage: "Failed to delete queued message",
-              lifecycleOperation: "queue_message",
-            });
-          },
-        )
-        .finally(() => {
-          setProcessingQueuedMessage((current) =>
-            current?.id === queuedMessageId ? null : current,
-          );
-        });
+      void deletion.then(
+        (outcome) => {
+          if (outcome !== "deleted") withdraw();
+        },
+        (error: unknown) => {
+          withdraw();
+          showMutationErrorToast({
+            error,
+            fallbackMessage: "Failed to delete queued message",
+            lifecycleOperation: "queue_message",
+          });
+        },
+      );
 
       history.record(entry, keyboardRevision);
       appToast.success(
@@ -533,18 +523,12 @@ export function useQueuedMessageActions({
     [history, setQueuedMessageGroupBoundary, threadId],
   );
 
-  const queuedMessageActionPending =
-    deleteQueuedMessage.isPending ||
-    restoreQueuedMessage.isPending ||
-    reorderQueuedMessage.isPending ||
-    setQueuedMessageGroupBoundary.isPending ||
-    sendQueuedMessage.isPending ||
-    updateQueuedMessage.isPending;
+  const queuedMessageActionPending = sendQueuedMessage.isPending;
 
   return {
     processingQueuedMessage: displayedProcessingQueuedMessage,
     queuedMessageActionPending,
-    isUpdateQueuedMessagePending: updateQueuedMessage.isPending,
+    isUpdateQueuedMessagePending: false,
     sendQueuedMessageById,
     handleSaveInlineQueuedMessage,
     handleDeleteQueuedMessage,

@@ -58,22 +58,22 @@ export function SubTaskList({
   task: Task;
   subtasks: readonly Task[];
   onOpen: (taskKey: string) => void;
-  onCreate: (title: string) => Promise<boolean>;
+  onCreate: (title: string) => Promise<boolean> | boolean | void;
 }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
-  const [busy, setBusy] = useState(false);
   const done = subtasks.filter((subtask) => subtask.status === "done").length;
 
-  const submit = async () => {
+  const submit = () => {
     const trimmed = title.trim();
 
-    if (!trimmed || busy) return;
-    setBusy(true);
-    const created = await onCreate(trimmed);
-    setBusy(false);
-
-    if (created) setTitle("");
+    if (!trimmed) return;
+    setTitle("");
+    void Promise.resolve(onCreate(trimmed)).then((created) => {
+      if (created === false) {
+        setTitle((current) => (current === "" ? trimmed : current));
+      }
+    });
   };
 
   return (

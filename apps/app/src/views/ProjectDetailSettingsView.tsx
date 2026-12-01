@@ -248,33 +248,26 @@ export function ProjectDetailSettingsView() {
   const hiddenMachineCount = everyHost.length - persistentHosts.length;
   const primaryHostId = systemConfig.data?.primaryHostId ?? null;
 
-  const localSourcePending =
-    addLocalSource.isPending || updateLocalSource.isPending;
-
   const localSourceSubmit = useCallback(
     ({ path, hostId, target, closeDialog }: LocalPathSubmitParams) => {
       if (!projectId) return;
 
       if (target.kind === "add-source") {
-        addLocalSource.mutate(
-          { projectId, path, hostId },
-          { onSuccess: closeDialog },
-        );
+        closeDialog();
+        addLocalSource.mutate({ projectId, path, hostId });
       } else if (target.kind === "update") {
         const source = sources.find((candidate) => candidate.hostId === hostId);
 
         if (!source) return;
-        updateLocalSource.mutate(
-          { projectId, sourceId: source.id, path },
-          { onSuccess: closeDialog },
-        );
+        closeDialog();
+        updateLocalSource.mutate({ projectId, sourceId: source.id, path });
       }
     },
     [addLocalSource, projectId, sources, updateLocalSource],
   );
 
   const localSourcePicker = useLocalPathPicker({
-    isPending: localSourcePending,
+    isPending: false,
     submit: localSourceSubmit,
   });
 
@@ -454,7 +447,7 @@ export function ProjectDetailSettingsView() {
                     }
                     canEditPath={isPickerHost}
                     isOnlySource={sources.length <= 1}
-                    pending={localSourcePending || deleteSource.isPending}
+                    pending={false}
                     onSetUp={() => openSetUp(host)}
                     onChangePath={() => {
                       if (!source) return;
@@ -568,7 +561,7 @@ export function ProjectDetailSettingsView() {
 
       <ProjectPathDialog
         target={localSourcePicker.projectPathDialog.target}
-        pending={localSourcePending}
+        pending={false}
         platform={localSourcePicker.platform}
         hostId={localSourcePicker.hostId}
         hostName={localSourcePicker.hostName}
@@ -586,46 +579,39 @@ export function ProjectDetailSettingsView() {
 
       <ProjectSourceDeleteDialog
         target={sourceDeleteTarget}
-        pending={deleteSource.isPending}
+        pending={false}
         onOpenChange={(open) => {
           if (!open) setSourceDeleteTarget(null);
         }}
-        onDelete={(sourceId) =>
-          deleteSource.mutate(
-            { projectId: project.id, sourceId },
-            { onSuccess: () => setSourceDeleteTarget(null) },
-          )
-        }
+        onDelete={(sourceId) => {
+          setSourceDeleteTarget(null);
+          deleteSource.mutate({ projectId: project.id, sourceId });
+        }}
       />
 
       <ProjectRenameDialog
         target={renameTarget}
-        pending={updateProject.isPending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !updateProject.isPending) setRenameTarget(null);
+          if (!open) setRenameTarget(null);
         }}
-        onRename={(id, name) =>
-          updateProject.mutate(
-            { id, name },
-            { onSuccess: () => setRenameTarget(null) },
-          )
-        }
+        onRename={(id, name) => {
+          setRenameTarget(null);
+          updateProject.mutate({ id, name });
+        }}
       />
 
       <ProjectDeleteDialog
         target={deleteTarget}
-        pending={deleteProject.isPending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !deleteProject.isPending) setDeleteTarget(null);
+          if (!open) setDeleteTarget(null);
         }}
-        onDelete={(id) =>
-          deleteProject.mutate(id, {
-            onSuccess: () => {
-              setDeleteTarget(null);
-              navigate(getSettingsRoutePath("projects"), { replace: true });
-            },
-          })
-        }
+        onDelete={(id) => {
+          setDeleteTarget(null);
+          navigate(getSettingsRoutePath("projects"), { replace: true });
+          deleteProject.mutate(id);
+        }}
       />
     </PageShell>
   );

@@ -29,7 +29,8 @@ function CommandPaletteBodyPlaceholder({
   query,
   onQueryChange,
   retry,
-}: CommandPaletteBodyProps & { retry?: () => void }) {
+  error,
+}: CommandPaletteBodyProps & { retry?: () => void; error?: Error }) {
   const descriptionId = useId();
   const isCompact = useIsCompactViewport();
 
@@ -53,7 +54,7 @@ function CommandPaletteBodyPlaceholder({
       </PaletteInputBand>
       <div className="min-h-0 overflow-hidden rounded-b-[inherit] bg-background">
         {retry ? (
-          <SplitLoadFailure retry={retry} />
+          <SplitLoadFailure retry={retry} error={error} />
         ) : (
           <div
             role="status"

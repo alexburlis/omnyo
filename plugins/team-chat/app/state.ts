@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
   usePluginResource,
@@ -6,7 +6,12 @@ import {
   useRealtimeConnectionState,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
-import type { TeamChatBootstrap, teamChatRpcContract } from "../contract";
+import type {
+  MessageSummary,
+  ReactionSummary,
+  TeamChatBootstrap,
+  teamChatRpcContract,
+} from "../contract";
 
 export type TeamChatRpcClient = ReturnType<
   typeof useRpc<typeof teamChatRpcContract>
@@ -107,8 +112,192 @@ export function useTeamMeResource() {
   });
 }
 
+type BootstrapPatch = (current: TeamChatBootstrap) => TeamChatBootstrap;
+
+interface BootstrapTxEntry {
+  id: number;
+  patch: BootstrapPatch;
+  settled: boolean;
+}
+
+interface BootstrapOptimisticStore {
+  txs: BootstrapTxEntry[];
+  listeners: Set<() => void>;
+  nextId: number;
+  version: number;
+}
+
+const bootstrapOptimisticStores = new WeakMap<
+  object,
+  BootstrapOptimisticStore
+>();
+
+function getBootstrapStore(rpc: object): BootstrapOptimisticStore {
+  let store = bootstrapOptimisticStores.get(rpc);
+
+  if (store === undefined) {
+    store = { txs: [], listeners: new Set(), nextId: 1, version: 0 };
+    bootstrapOptimisticStores.set(rpc, store);
+  }
+
+  return store;
+}
+
+function notifyBootstrapStore(store: BootstrapOptimisticStore): void {
+  store.version += 1;
+
+  for (const listener of store.listeners) {
+    listener();
+  }
+}
+
+export function recomputeBootstrapUnreadTotals(
+  bootstrap: TeamChatBootstrap,
+): TeamChatBootstrap {
+  let totalUnreadCount = 0;
+  let mentionOrDmUnreadCount = 0;
+
+  for (const channel of bootstrap.channels) {
+    if (channel.muted) continue;
+    totalUnreadCount += channel.unreadCount;
+
+    if (channel.kind === "dm") {
+      mentionOrDmUnreadCount += channel.unreadCount;
+    } else {
+      mentionOrDmUnreadCount += channel.mentionUnreadCount;
+    }
+  }
+
+  return {
+    ...bootstrap,
+    totalUnreadCount,
+    mentionOrDmUnreadCount,
+  };
+}
+
+export function beginBootstrapOptimistic(
+  rpc: object,
+  patch: BootstrapPatch,
+): {
+  commit: (invalidate?: () => void) => void;
+  rollback: () => void;
+} {
+  const store = getBootstrapStore(rpc);
+  const id = store.nextId++;
+  store.txs = [...store.txs, { id, patch, settled: false }];
+  notifyBootstrapStore(store);
+
+  return {
+    commit: (invalidate) => {
+      store.txs = store.txs.map((entry) =>
+        entry.id === id ? { ...entry, settled: true } : entry,
+      );
+      invalidate?.();
+    },
+    rollback: () => {
+      const next = store.txs.filter((entry) => entry.id !== id);
+
+      if (next.length !== store.txs.length) {
+        store.txs = next;
+        notifyBootstrapStore(store);
+      }
+    },
+  };
+}
+
+export function toggleReactionOptimistic(
+  reactions: readonly ReactionSummary[],
+  emoji: string,
+  currentUserId: string,
+): ReactionSummary[] {
+  const existing = reactions.find((entry) => entry.emoji === emoji);
+
+  if (existing === undefined) {
+    return [
+      ...reactions,
+      {
+        emoji,
+        count: 1,
+        userIds: [currentUserId],
+        reactedByMe: true,
+      },
+    ];
+  }
+
+  if (existing.reactedByMe) {
+    const nextCount = existing.count - 1;
+
+    if (nextCount <= 0) {
+      return reactions.filter((entry) => entry.emoji !== emoji);
+    }
+
+    return reactions.map((entry) =>
+      entry.emoji === emoji
+        ? {
+            ...entry,
+            count: nextCount,
+            userIds: entry.userIds.filter((uid) => uid !== currentUserId),
+            reactedByMe: false,
+          }
+        : entry,
+    );
+  }
+
+  return reactions.map((entry) =>
+    entry.emoji === emoji
+      ? {
+          ...entry,
+          count: entry.count + 1,
+          userIds: entry.userIds.includes(currentUserId)
+            ? entry.userIds
+            : [...entry.userIds, currentUserId],
+          reactedByMe: true,
+        }
+      : entry,
+  );
+}
+
+export function applyMessageReactionOptimistic(
+  message: MessageSummary,
+  emoji: string,
+  currentUserId: string,
+): MessageSummary {
+  return {
+    ...message,
+    reactions: toggleReactionOptimistic(
+      message.reactions,
+      emoji,
+      currentUserId,
+    ),
+  };
+}
+
+export function applyMessageEditOptimistic(
+  message: MessageSummary,
+  body: string,
+  editedAt: number,
+): MessageSummary {
+  return {
+    ...message,
+    body,
+    editedAt,
+  };
+}
+
+export function applyMessageDeleteOptimistic(
+  message: MessageSummary,
+  deletedAt: number,
+): MessageSummary {
+  return {
+    ...message,
+    deletedAt,
+  };
+}
+
 export function useTeamChatBootstrap() {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getBootstrapStore(rpc);
+  const [, setVersion] = useState(store.version);
 
   const bootstrapState = usePluginResource<TeamChatBootstrap>({
     key: ["team-chat", "bootstrap"],
@@ -117,12 +306,55 @@ export function useTeamChatBootstrap() {
   });
 
   useEffect(() => {
+    const listener = () => setVersion(store.version);
+    store.listeners.add(listener);
+
+    return () => {
+      store.listeners.delete(listener);
+    };
+  }, [store]);
+
+  const lastServerDataRef = useRef(bootstrapState.data);
+  const wasRefreshingRef = useRef(bootstrapState.isRefreshing);
+
+  useEffect(() => {
+    const dataChanged = bootstrapState.data !== lastServerDataRef.current;
+
+    const refreshFinished =
+      wasRefreshingRef.current && !bootstrapState.isRefreshing;
+
+    lastServerDataRef.current = bootstrapState.data;
+    wasRefreshingRef.current = bootstrapState.isRefreshing;
+
+    if (
+      (dataChanged || refreshFinished) &&
+      store.txs.some((entry) => entry.settled)
+    ) {
+      store.txs = store.txs.filter((entry) => !entry.settled);
+      notifyBootstrapStore(store);
+    }
+  }, [bootstrapState.data, bootstrapState.isRefreshing, store]);
+
+  useEffect(() => {
     if (bootstrapState.data?.onlineUserIds) {
       setOnlineUserIds(bootstrapState.data.onlineUserIds);
     }
   }, [bootstrapState.data?.onlineUserIds]);
 
-  return bootstrapState;
+  const mergedData = useMemo(() => {
+    if (bootstrapState.data === undefined) return undefined;
+
+    return store.txs.reduce(
+      (acc, entry) => entry.patch(acc),
+      bootstrapState.data,
+    );
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [bootstrapState.data, store.version]);
+
+  return {
+    ...bootstrapState,
+    data: mergedData,
+  };
 }
 
 let pendingBootstrapTimer: ReturnType<typeof setTimeout> | null = null;

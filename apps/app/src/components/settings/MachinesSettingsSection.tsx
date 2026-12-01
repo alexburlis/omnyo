@@ -93,10 +93,7 @@ import {
   useSystemProviders,
 } from "@/hooks/queries/system-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
-import {
-  getMutationErrorMessage,
-  showMutationErrorToast,
-} from "@/lib/mutation-errors";
+import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { PERMISSION_MODE_OPTIONS } from "@/lib/permission-mode-options";
 import { getProviderIconInfo } from "@/lib/provider-icon";
 import {
@@ -1240,9 +1237,7 @@ export function MachinesSettingsSection() {
                 },
               )
           : undefined,
-      permissionPending:
-        updateHostPermissionCeiling.isPending &&
-        updateHostPermissionCeiling.variables?.hostId === host.id,
+      permissionPending: false,
       onSetDefault:
         isOwner &&
         host.type === "persistent" &&
@@ -1305,10 +1300,7 @@ export function MachinesSettingsSection() {
             {primaryHost !== null ? (
               <ServerCardWithCliStatus
                 {...buildSharedProps(primaryHost)}
-                availabilityPending={
-                  setHostAvailability.isPending &&
-                  setHostAvailability.variables?.hostId === primaryHost.id
-                }
+                availabilityPending={false}
                 onToggleAvailability={(availability) =>
                   setHostAvailability.mutate(
                     { hostId: primaryHost.id, availability },
@@ -1369,9 +1361,7 @@ export function MachinesSettingsSection() {
                             label: host.name,
                           })),
                         ]}
-                        disabled={
-                          !systemConfig.data || updateGeneralSettings.isPending
-                        }
+                        disabled={!systemConfig.data}
                         onChange={(value) =>
                           updateGeneralSettings.mutate({
                             defaultThreadMachineId:
@@ -1460,24 +1450,15 @@ export function MachinesSettingsSection() {
 
       <MachineRenameDialog
         target={renameTarget}
-        pending={renameHost.isPending}
-        errorMessage={
-          renameHost.isError
-            ? getMutationErrorMessage({
-                error: renameHost.error,
-                fallbackMessage: "Couldn't rename the machine.",
-              })
-            : null
-        }
+        pending={false}
+        errorMessage={null}
         onOpenChange={(open) => {
-          if (!open && !renameHost.isPending) setRenameTarget(null);
+          if (!open) setRenameTarget(null);
         }}
-        onRename={(host, name) =>
-          renameHost.mutate(
-            { hostId: host.id, name },
-            { onSuccess: () => setRenameTarget(null) },
-          )
-        }
+        onRename={(host, name) => {
+          setRenameTarget(null);
+          renameHost.mutate({ hostId: host.id, name });
+        }}
       />
 
       <MachineReconnectDialog

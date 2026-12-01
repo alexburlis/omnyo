@@ -16,6 +16,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { GENERAL_CHANNEL_ID, teamChatRpcContract } from "../contract";
 import {
+  beginBootstrapOptimistic,
+  recomputeBootstrapUnreadTotals,
   useOnlineUserIds,
   useTeamChatBootstrap,
   useTeamMeResource,
@@ -62,8 +64,7 @@ export function ChatSidebar({
     }
   });
 
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [sidebarError, setSidebarError] = useState<string | null>(null);
 
   const profilesById = useMemo(
     () => new Map((bootstrap?.profiles ?? []).map((p) => [p.userId, p])),
@@ -86,63 +87,185 @@ export function ChatSidebar({
     onNavigate();
   };
 
-  const handleSelectChannel = async (channelId: string, isMember: boolean) => {
-    if (!isMember) {
-      await rpc.call("channels.join", { channelId });
-      bootstrapState.invalidate();
-    }
-
+  const handleSelectChannel = (channelId: string, isMember: boolean) => {
+    setSidebarError(null);
     openRoute(buildChannelSubPath(channelId));
+
+    if (!isMember) {
+      const tx = beginBootstrapOptimistic(rpc, (current) => ({
+        ...current,
+        channels: current.channels.map((ch) =>
+          ch.id === channelId
+            ? {
+                ...ch,
+                isMember: true,
+                memberUserIds: ch.memberUserIds.includes(current.currentUserId)
+                  ? ch.memberUserIds
+                  : [...ch.memberUserIds, current.currentUserId],
+              }
+            : ch,
+        ),
+      }));
+
+      void rpc.call("channels.join", { channelId }).then(
+        () => tx.commit(bootstrapState.invalidate),
+        (err: unknown) => {
+          tx.rollback();
+          setSidebarError(
+            err instanceof Error ? err.message : "Failed to join channel",
+          );
+        },
+      );
+    }
   };
 
-  const handleCreateChannel = async (event: React.FormEvent) => {
+  const handleCreateChannel = (event: React.FormEvent) => {
     event.preventDefault();
+    const trimmedName = newName.trim();
 
-    if (!newName.trim()) return;
-    setBusy(true);
-    setError(null);
+    if (!trimmedName) return;
+    const kind = newKind;
+    const topic = newTopic.trim() || null;
+    const members = [...selectedPrivateMembers];
+    const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+    const tempId = `optimistic_ch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
 
-    try {
-      const { channel } = await rpc.call("channels.create", {
-        kind: newKind,
-        name: newName.trim(),
-        topic: newTopic.trim() || undefined,
-        ...(newKind === "private" && selectedPrivateMembers.length > 0
-          ? { memberUserIds: selectedPrivateMembers }
+    setSidebarError(null);
+    setCreateOpen(false);
+    setNewName("");
+    setNewTopic("");
+    setNewKind("public");
+    setSelectedPrivateMembers([]);
+
+    const tx = beginBootstrapOptimistic(rpc, (current) => ({
+      ...current,
+      channels: [
+        ...current.channels,
+        {
+          id: tempId,
+          kind,
+          slug: trimmedName.toLowerCase().replace(/[^a-z0-9-]+/gu, "-"),
+          name: trimmedName,
+          topic,
+          createdBy: current.currentUserId,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          isMember: true,
+          muted: false,
+          lastReadSeq: 0,
+          latestSeq: 0,
+          unreadCount: 0,
+          mentionUnreadCount: 0,
+          dmPeerUserId: null,
+          memberUserIds:
+            kind === "private"
+              ? [...new Set([current.currentUserId, ...members])]
+              : [currentUserId],
+        },
+      ],
+    }));
+
+    void rpc
+      .call("channels.create", {
+        kind,
+        name: trimmedName,
+        ...(topic ? { topic } : {}),
+        ...(kind === "private" && members.length > 0
+          ? { memberUserIds: members }
           : {}),
-      });
+      })
+      .then(
+        ({ channel }) => {
+          const replaceTx = beginBootstrapOptimistic(rpc, (current) => ({
+            ...current,
+            channels: current.channels.map((ch) =>
+              ch.id === tempId ? channel : ch,
+            ),
+          }));
 
-      setCreateOpen(false);
-      setNewName("");
-      setNewTopic("");
-      setNewKind("public");
-      setSelectedPrivateMembers([]);
-      bootstrapState.invalidate();
-      openRoute(buildChannelSubPath(channel.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create channel");
-    } finally {
-      setBusy(false);
-    }
+          tx.rollback();
+          replaceTx.commit(bootstrapState.invalidate);
+          openRoute(buildChannelSubPath(channel.id));
+        },
+        (err: unknown) => {
+          tx.rollback();
+          setSidebarError(
+            err instanceof Error ? err.message : "Failed to create channel",
+          );
+        },
+      );
   };
 
-  const handleOpenDm = async (peerUserId: string) => {
-    setBusy(true);
+  const handleOpenDm = (peerUserId: string) => {
+    setSidebarError(null);
+    setDmOpen(false);
+    const existing = dmChannels.find((ch) => ch.dmPeerUserId === peerUserId);
 
-    try {
-      const peer = profilesById.get(peerUserId);
+    if (existing) {
+      openRoute(buildChannelSubPath(existing.id));
 
-      const { channel } = await rpc.call("channels.openDm", {
-        peerUserId,
-        peerProfile: peer,
-      });
-
-      setDmOpen(false);
-      bootstrapState.invalidate();
-      openRoute(buildChannelSubPath(channel.id));
-    } finally {
-      setBusy(false);
+      return;
     }
+
+    const peer = profilesById.get(peerUserId);
+    const tempId = `optimistic_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+
+    const tx = beginBootstrapOptimistic(rpc, (current) => ({
+      ...current,
+      channels: [
+        ...current.channels,
+        {
+          id: tempId,
+          kind: "dm",
+          slug: null,
+          name: null,
+          topic: null,
+          createdBy: current.currentUserId,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          isMember: true,
+          muted: false,
+          lastReadSeq: 0,
+          latestSeq: 0,
+          unreadCount: 0,
+          mentionUnreadCount: 0,
+          dmPeerUserId: peerUserId,
+          memberUserIds: [current.currentUserId, peerUserId],
+        },
+      ],
+    }));
+
+    void rpc
+      .call("channels.openDm", {
+        peerUserId,
+        ...(peer ? { peerProfile: peer } : {}),
+      })
+      .then(
+        ({ channel }) => {
+          const replaceTx = beginBootstrapOptimistic(rpc, (current) => ({
+            ...current,
+            channels: current.channels.map((ch) =>
+              ch.id === tempId ? channel : ch,
+            ),
+          }));
+
+          tx.rollback();
+          replaceTx.commit(bootstrapState.invalidate);
+          openRoute(buildChannelSubPath(channel.id));
+        },
+        (err: unknown) => {
+          tx.rollback();
+          setSidebarError(
+            err instanceof Error
+              ? err.message
+              : "Failed to open direct message",
+          );
+        },
+      );
   };
 
   const activeChannelId = route.kind === "channel" ? route.channelId : null;
@@ -152,6 +275,22 @@ export function ChatSidebar({
       data-testid="team-chat-sidebar"
       className="flex flex-col gap-3 px-2 py-1 text-sm"
     >
+      {sidebarError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+        >
+          <span className="min-w-0 flex-1 truncate">{sidebarError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setSidebarError(null)}
+            className="shrink-0 rounded p-0.5 hover:bg-destructive/15"
+          >
+            <Icon name="X" className="size-3" />
+          </button>
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={() => openRoute("threads")}
@@ -218,7 +357,7 @@ export function ChatSidebar({
                 <button
                   type="button"
                   onClick={() => {
-                    void handleSelectChannel(channel.id, channel.isMember);
+                    handleSelectChannel(channel.id, channel.isMember);
                   }}
                   className={`flex min-w-0 flex-1 items-center justify-between rounded-md px-2 py-1 text-left transition-colors ${
                     active
@@ -263,12 +402,36 @@ export function ChatSidebar({
                     }
                     title={channel.muted ? "Unmute channel" : "Mute channel"}
                     onClick={() => {
+                      const nextMuted = !channel.muted;
+                      setSidebarError(null);
+
+                      const tx = beginBootstrapOptimistic(rpc, (current) =>
+                        recomputeBootstrapUnreadTotals({
+                          ...current,
+                          channels: current.channels.map((ch) =>
+                            ch.id === channel.id
+                              ? { ...ch, muted: nextMuted }
+                              : ch,
+                          ),
+                        }),
+                      );
+
                       void rpc
                         .call("channels.update", {
                           channelId: channel.id,
-                          muted: !channel.muted,
+                          muted: nextMuted,
                         })
-                        .then(() => bootstrapState.invalidate());
+                        .then(
+                          () => tx.commit(bootstrapState.invalidate),
+                          (err: unknown) => {
+                            tx.rollback();
+                            setSidebarError(
+                              err instanceof Error
+                                ? err.message
+                                : "Failed to update channel",
+                            );
+                          },
+                        );
                     }}
                     className={`rounded p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
                       channel.muted
@@ -288,17 +451,50 @@ export function ChatSidebar({
                     aria-label={`Leave ${channel.name}`}
                     title="Leave channel"
                     onClick={() => {
+                      setSidebarError(null);
+
+                      const tx = beginBootstrapOptimistic(rpc, (current) =>
+                        recomputeBootstrapUnreadTotals({
+                          ...current,
+                          channels:
+                            channel.kind === "private"
+                              ? current.channels.filter(
+                                  (ch) => ch.id !== channel.id,
+                                )
+                              : current.channels.map((ch) =>
+                                  ch.id === channel.id
+                                    ? {
+                                        ...ch,
+                                        isMember: false,
+                                        memberUserIds: ch.memberUserIds.filter(
+                                          (uid) =>
+                                            uid !== current.currentUserId,
+                                        ),
+                                      }
+                                    : ch,
+                                ),
+                        }),
+                      );
+
+                      if (activeChannelId === channel.id) {
+                        openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+                      }
+
                       void rpc
                         .call("channels.leave", {
                           channelId: channel.id,
                         })
-                        .then(() => {
-                          bootstrapState.invalidate();
-
-                          if (activeChannelId === channel.id) {
-                            openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
-                          }
-                        });
+                        .then(
+                          () => tx.commit(bootstrapState.invalidate),
+                          (err: unknown) => {
+                            tx.rollback();
+                            setSidebarError(
+                              err instanceof Error
+                                ? err.message
+                                : "Failed to leave channel",
+                            );
+                          },
+                        );
                     }}
                     className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100"
                   >
@@ -385,16 +581,9 @@ export function ChatSidebar({
           </DialogHeader>
           <form
             id="team-chat-create-channel"
-            onSubmit={(event) => {
-              void handleCreateChannel(event);
-            }}
+            onSubmit={handleCreateChannel}
             className="space-y-3"
           >
-            {error ? (
-              <p className="text-xs text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
             <div className="flex gap-2">
               <Button
                 type="button"
@@ -485,7 +674,7 @@ export function ChatSidebar({
             <Button
               type="submit"
               form="team-chat-create-channel"
-              disabled={busy || newName.trim().length === 0}
+              disabled={newName.trim().length === 0}
             >
               Create
             </Button>
@@ -508,9 +697,8 @@ export function ChatSidebar({
                 <button
                   key={member.userId}
                   type="button"
-                  disabled={busy}
                   onClick={() => {
-                    void handleOpenDm(member.userId);
+                    handleOpenDm(member.userId);
                   }}
                   className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-state-hover"
                 >

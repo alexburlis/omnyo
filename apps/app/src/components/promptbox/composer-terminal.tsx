@@ -241,13 +241,18 @@ export function useComposerTerminal(
       return;
     }
 
-    void guardedClose(session.id)
-      .then((closed) => {
-        if (!closed) return;
+    const closingId = session.id;
+
+    void guardedClose(closingId, {
+      onBeforeClose: () => {
         setThreadShown(false);
         setThreadTerminalId(null);
-      })
-      .catch(() => undefined);
+      },
+      onRollback: () => {
+        setThreadShown(true);
+        setThreadTerminalId(closingId);
+      },
+    }).catch(() => undefined);
   }, [guardedClose, session, setThreadShown, setThreadTerminalId]);
 
   const disarmClose = useCallback(() => {

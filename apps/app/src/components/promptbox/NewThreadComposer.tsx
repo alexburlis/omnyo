@@ -123,7 +123,10 @@ import { usePromptBoxMachinePreference } from "@/hooks/thread-creation-options/p
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useComposerTextEffects } from "@/lib/composer-text-effects";
-import { getMutationErrorMessage } from "@/lib/mutation-errors";
+import {
+  getMutationErrorMessage,
+  showMutationErrorToast,
+} from "@/lib/mutation-errors";
 import { promptHistoryEntriesToDrafts } from "@/lib/prompt-history";
 import { usePromptHistoryEnabled } from "@/hooks/usePromptHistoryEnabled";
 import {
@@ -165,6 +168,10 @@ import {
   MACHINE_SERVER_ACCESS_TITLE,
   machineServerAccessBlockedReason,
 } from "@/components/machines/machine-server-access";
+
+class BlockedSubmissionError extends Error {}
+
+const callerHandledSubmissionErrors = new WeakSet<object>();
 
 type NewThreadComposerSelectionScope = "new-thread" | "component-local";
 
@@ -1928,7 +1935,7 @@ export function NewThreadComposer({
           );
         }
 
-        throw new Error(
+        throw new BlockedSubmissionError(
           blockedReason ??
             invalidHint ??
             submissionReadinessReason ??
@@ -2029,7 +2036,15 @@ export function NewThreadComposer({
             }
           }
 
-          await submission;
+          try {
+            await submission;
+          } catch (error) {
+            if (typeof error === "object" && error !== null) {
+              callerHandledSubmissionErrors.add(error);
+            }
+
+            throw error;
+          }
         },
         onComplete: () => {
           recordTelemetryEvent({
@@ -2082,7 +2097,21 @@ export function NewThreadComposer({
     async (blockedReason: string | null) => {
       try {
         await submitDraft(blockedReason, null);
-      } catch {}
+      } catch (error) {
+        if (
+          error instanceof BlockedSubmissionError ||
+          (typeof error === "object" &&
+            error !== null &&
+            callerHandledSubmissionErrors.has(error))
+        ) {
+          return;
+        }
+
+        showMutationErrorToast({
+          error,
+          fallbackMessage: "Failed to send message.",
+        });
+      }
     },
     [submitDraft],
   );

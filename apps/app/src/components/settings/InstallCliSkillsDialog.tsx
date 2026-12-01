@@ -90,7 +90,7 @@ function InstallCliSkillsDialogContent({
               >
                 <Checkbox
                   checked={selected.includes(host.id)}
-                  disabled={!connected || pending}
+                  disabled={!connected}
                   onCheckedChange={(checked) =>
                     setSelectedHostIds((current) =>
                       checked === true
@@ -117,12 +117,7 @@ function InstallCliSkillsDialogContent({
       ) : null}
 
       <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={onCancel}
-        >
+        <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
         <Button

@@ -23,7 +23,7 @@ import { getMutationErrorMessage } from "@/lib/mutation-errors";
 export function ThreadMachineStatus({ hostId }: { hostId: string }) {
   const hosts = useHosts();
   const { providers } = useSystemMachineProviders();
-  const resume = useResumeHost();
+  const resume = useResumeHost({ showErrorToast: false });
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
 
   if (!host || host.machineProviderId === null) return null;

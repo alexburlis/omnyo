@@ -60,19 +60,23 @@ function LabelEditorRow({
   initialName: string;
   initialColor: string;
   submitLabel: string;
-  onSubmit: (name: string, color: string) => Promise<void>;
+  onSubmit: (name: string, color: string) => void | Promise<void>;
   onCancel?: () => void;
 }) {
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
 
   const submit = () => {
-    void onSubmit(name.trim(), color).then(() => {
-      if (!onCancel) {
-        setName("");
-        setColor(DEFAULT_COLOR);
-      }
-    });
+    const trimmed = name.trim();
+
+    if (trimmed === "") return;
+
+    if (!onCancel) {
+      setName("");
+      setColor(DEFAULT_COLOR);
+    }
+
+    void onSubmit(trimmed, color);
   };
 
   return (
@@ -129,7 +133,7 @@ function LabelsSection() {
   );
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const { error, run } = useActionError();
+  const { error, setError, run } = useActionError();
 
   const [confirmDelete, setConfirmDelete] = useState<{
     label: Label;
@@ -189,16 +193,35 @@ function LabelsSection() {
                 initialColor={label.color}
                 submitLabel="Save"
                 onCancel={() => setEditingId(null)}
-                onSubmit={(name, color) =>
-                  run(async () => {
-                    await rpc.call("updateLabel", {
+                onSubmit={(name, color) => {
+                  const previous = label;
+                  labels.beginMutation();
+                  setError(null);
+                  setEditingId(null);
+                  labels.mutate((current) =>
+                    (current ?? []).map((entry) =>
+                      entry.id === label.id ? { ...entry, name, color } : entry,
+                    ),
+                  );
+
+                  void rpc
+                    .call("updateLabel", {
                       labelId: label.id,
                       name,
                       color,
+                    })
+                    .catch((actionError: unknown) => {
+                      labels.mutate((current) =>
+                        (current ?? []).map((entry) =>
+                          entry.id === label.id ? previous : entry,
+                        ),
+                      );
+                      setError(errorMessage(actionError));
+                    })
+                    .finally(() => {
+                      labels.endMutation();
                     });
-                    setEditingId(null);
-                  })
-                }
+                }}
               />
             ) : (
               <div className="group flex items-center gap-2">
@@ -246,12 +269,37 @@ function LabelsSection() {
         initialName=""
         initialColor={DEFAULT_COLOR}
         submitLabel="Add label"
-        onSubmit={(name, color) =>
-          run(async () => {
-            if (!projectId) return;
-            await rpc.call("createLabel", { projectId, name, color });
-          })
-        }
+        onSubmit={(name, color) => {
+          if (!projectId) return;
+          const gen = labels.beginMutation();
+          const optimisticId = `optimistic_lbl_${gen}_${Date.now()}`;
+          setError(null);
+          labels.mutate((current) => [
+            ...(current ?? []),
+            { id: optimisticId, projectId, name, color },
+          ]);
+
+          void rpc
+            .call("createLabel", { projectId, name, color })
+            .then(
+              ({ label: created }) => {
+                labels.mutate((current) =>
+                  (current ?? []).map((entry) =>
+                    entry.id === optimisticId ? created : entry,
+                  ),
+                );
+              },
+              (actionError: unknown) => {
+                labels.mutate((current) =>
+                  (current ?? []).filter((entry) => entry.id !== optimisticId),
+                );
+                setError(errorMessage(actionError));
+              },
+            )
+            .finally(() => {
+              labels.endMutation();
+            });
+        }}
       />
       {error ? (
         <p role="alert" className="text-xs text-destructive">
@@ -278,10 +326,42 @@ function LabelsSection() {
             size="sm"
             onCancel={() => setConfirmDelete(null)}
             onConfirm={() => {
-              setConfirmDelete(null);
-              void run(() =>
-                rpc.call("deleteLabel", { labelId: confirmDelete.label.id }),
+              const target = confirmDelete.label;
+              const previous = labels.data ?? [];
+
+              const index = previous.findIndex(
+                (entry) => entry.id === target.id,
               );
+
+              setConfirmDelete(null);
+              setError(null);
+              labels.beginMutation();
+              labels.mutate((current) =>
+                (current ?? []).filter((entry) => entry.id !== target.id),
+              );
+
+              void rpc
+                .call("deleteLabel", { labelId: target.id })
+                .catch((actionError: unknown) => {
+                  labels.mutate((current) => {
+                    const list = [...(current ?? [])];
+
+                    if (!list.some((entry) => entry.id === target.id)) {
+                      const insertAt =
+                        index >= 0 && index <= list.length
+                          ? index
+                          : list.length;
+
+                      list.splice(insertAt, 0, target);
+                    }
+
+                    return list;
+                  });
+                  setError(errorMessage(actionError));
+                })
+                .finally(() => {
+                  labels.endMutation();
+                });
             }}
           />
         ) : null}
@@ -308,8 +388,55 @@ function PresetsSection() {
   const [confirmDelete, setConfirmDelete] = useState<Preset | null>(null);
 
   const save = async (editing: Preset | null, draft: PresetDraft) => {
-    await savePresetDraft(rpc, editing, draft);
-    presets.refresh();
+    const gen = presets.beginMutation();
+    const optimisticId = editing?.id ?? `optimistic_pst_${gen}_${Date.now()}`;
+    const previous = presets.data ?? [];
+    const worktree = draft.environmentKind === "new-worktree";
+    const baseBranch = draft.baseBranch.trim();
+    const machineId = draft.machineId.trim();
+
+    const optimisticPreset: Preset = {
+      id: optimisticId,
+      name: draft.name.trim(),
+      providerId: draft.providerId.trim(),
+      modelId: draft.modelId.trim(),
+      reasoningLevel: draft.reasoningLevel,
+      serviceTier: draft.serviceTier ?? null,
+      permissionMode: draft.permissionMode,
+      environmentKind: draft.environmentKind,
+      baseBranch: worktree && baseBranch !== "" ? baseBranch : null,
+      machineId: worktree && machineId !== "" ? machineId : null,
+      instructions: draft.instructions,
+      builtin: editing?.builtin ?? false,
+      createdAt: editing?.createdAt ?? new Date().toISOString(),
+    };
+
+    setError(null);
+    presets.mutate((current) => {
+      const list = current ?? [];
+
+      return editing
+        ? list.map((entry) =>
+            entry.id === editing.id ? optimisticPreset : entry,
+          )
+        : [...list, optimisticPreset];
+    });
+
+    try {
+      const saved = await savePresetDraft(rpc, editing, draft);
+
+      presets.mutate((current) =>
+        (current ?? []).map((entry) =>
+          entry.id === optimisticId ? saved : entry,
+        ),
+      );
+      presets.refresh();
+    } catch (saveError) {
+      presets.mutate(() => previous);
+      setError(errorMessage(saveError));
+    } finally {
+      presets.endMutation();
+    }
   };
 
   return (
@@ -354,13 +481,44 @@ function PresetsSection() {
             onCancel={() => setConfirmDelete(null)}
             onConfirm={() => {
               const preset = confirmDelete;
+              const previous = presets.data ?? [];
+
+              const index = previous.findIndex(
+                (entry) => entry.id === preset.id,
+              );
+
               setConfirmDelete(null);
+              setError(null);
+              presets.beginMutation();
+              presets.mutate((current) =>
+                (current ?? []).filter((entry) => entry.id !== preset.id),
+              );
+
               rpc
                 .call("deletePreset", { presetId: preset.id })
-                .then(() => presets.refresh())
-                .catch((deleteError: unknown) =>
-                  setError(errorMessage(deleteError)),
-                );
+                .then(
+                  () => presets.refresh(),
+                  (deleteError: unknown) => {
+                    presets.mutate((current) => {
+                      const list = [...(current ?? [])];
+
+                      if (!list.some((entry) => entry.id === preset.id)) {
+                        const insertAt =
+                          index >= 0 && index <= list.length
+                            ? index
+                            : list.length;
+
+                        list.splice(insertAt, 0, preset);
+                      }
+
+                      return list;
+                    });
+                    setError(errorMessage(deleteError));
+                  },
+                )
+                .finally(() => {
+                  presets.endMutation();
+                });
             }}
           />
         ) : null}
@@ -396,8 +554,8 @@ function FolderRow({
 }: {
   folder: Folder;
   rootFolders: Folder[];
-  onRename: (name: string) => Promise<void>;
-  onMove: (parentFolderId: string | null) => Promise<void>;
+  onRename: (name: string) => void | Promise<unknown>;
+  onMove: (parentFolderId: string | null) => void | Promise<unknown>;
   onDelete: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -405,7 +563,11 @@ function FolderRow({
   const parentOptions = rootFolders.filter((entry) => entry.id !== folder.id);
 
   const rename = () => {
-    void onRename(draftName.trim()).then(() => setRenaming(false));
+    const trimmed = draftName.trim();
+
+    if (trimmed === "") return;
+    setRenaming(false);
+    void onRename(trimmed);
   };
 
   return (
@@ -500,7 +662,7 @@ function FoldersSection() {
   const rpc = useTasksRpc();
   const folders = useFolders();
   const projects = useProjects();
-  const { error, setError, run } = useActionError();
+  const { error, setError } = useActionError();
   const [confirmDelete, setConfirmDelete] = useState<Folder | null>(null);
   const folderList = useMemo(() => folders.data ?? [], [folders.data]);
 
@@ -561,19 +723,59 @@ function FoldersSection() {
               key={folder.id}
               folder={folder}
               rootFolders={rootFolders}
-              onRename={(name) =>
-                run(() =>
-                  rpc.call("renameFolder", { folderId: folder.id, name }),
-                )
-              }
-              onMove={(parentFolderId) =>
-                run(() =>
-                  rpc.call("moveFolder", {
+              onRename={(name) => {
+                const previous = folder;
+                folders.beginMutation();
+                setError(null);
+                folders.mutate((current) =>
+                  (current ?? []).map((entry) =>
+                    entry.id === folder.id ? { ...entry, name } : entry,
+                  ),
+                );
+
+                return rpc
+                  .call("renameFolder", { folderId: folder.id, name })
+                  .catch((actionError: unknown) => {
+                    folders.mutate((current) =>
+                      (current ?? []).map((entry) =>
+                        entry.id === folder.id ? previous : entry,
+                      ),
+                    );
+                    setError(errorMessage(actionError));
+                  })
+                  .finally(() => {
+                    folders.endMutation();
+                  });
+              }}
+              onMove={(parentFolderId) => {
+                const previous = folder;
+                folders.beginMutation();
+                setError(null);
+                folders.mutate((current) =>
+                  (current ?? []).map((entry) =>
+                    entry.id === folder.id
+                      ? { ...entry, parentFolderId }
+                      : entry,
+                  ),
+                );
+
+                return rpc
+                  .call("moveFolder", {
                     folderId: folder.id,
                     parentFolderId,
-                  }),
-                )
-              }
+                  })
+                  .catch((actionError: unknown) => {
+                    folders.mutate((current) =>
+                      (current ?? []).map((entry) =>
+                        entry.id === folder.id ? previous : entry,
+                      ),
+                    );
+                    setError(errorMessage(actionError));
+                  })
+                  .finally(() => {
+                    folders.endMutation();
+                  });
+              }}
               onDelete={() => {
                 setError(null);
                 setConfirmDelete(folder);
@@ -604,20 +806,58 @@ function FoldersSection() {
             size="sm"
             onCancel={() => setConfirmDelete(null)}
             onConfirm={() => {
-              setConfirmDelete(null);
-              void run(async () => {
-                const result = await rpc.call("deleteFolder", {
-                  folderId: confirmDelete.id,
-                });
+              const target = confirmDelete;
+              const previous = folders.data ?? [];
 
-                if (!result.deleted) {
-                  folders.refresh();
-                  projects.refresh();
-                  throw new Error(
-                    `Folder “${confirmDelete.name}” was already deleted.`,
-                  );
-                }
-              });
+              const index = previous.findIndex(
+                (entry) => entry.id === target.id,
+              );
+
+              setConfirmDelete(null);
+              setError(null);
+              folders.beginMutation();
+              folders.mutate((current) =>
+                (current ?? []).filter((entry) => entry.id !== target.id),
+              );
+
+              void rpc
+                .call("deleteFolder", {
+                  folderId: target.id,
+                })
+                .then(
+                  (result) => {
+                    if (!result.deleted) {
+                      folders.refresh();
+                      projects.refresh();
+                      throw new Error(
+                        `Folder “${target.name}” was already deleted.`,
+                      );
+                    }
+                  },
+                  (actionError: unknown) => {
+                    folders.mutate((current) => {
+                      const list = [...(current ?? [])];
+
+                      if (!list.some((entry) => entry.id === target.id)) {
+                        const insertAt =
+                          index >= 0 && index <= list.length
+                            ? index
+                            : list.length;
+
+                        list.splice(insertAt, 0, target);
+                      }
+
+                      return list;
+                    });
+                    throw actionError;
+                  },
+                )
+                .catch((actionError: unknown) => {
+                  setError(errorMessage(actionError));
+                })
+                .finally(() => {
+                  folders.endMutation();
+                });
             }}
           />
         ) : null}

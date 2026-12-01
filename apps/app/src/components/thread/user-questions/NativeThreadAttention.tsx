@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { QuestionForm } from "@/components/ui/question-form";
+import { appToast } from "@/components/ui/app-toast";
 import type {
   ThreadCallback,
   ThreadQuestion,
@@ -127,7 +128,7 @@ function NativeQuestionFlow({
         threadId,
         command: { action: "answers", answers },
       }),
-    onMutate: async (answers) => {
+    onMutate: (answers) => {
       const questionIds = answers.map((entry) => entry.id);
       const answered = answers.some((entry) => entry.answer !== null);
 
@@ -140,7 +141,7 @@ function NativeQuestionFlow({
         ),
       );
 
-      const lists = await beginResolvedThreadQuestionTransaction(client, {
+      const lists = beginResolvedThreadQuestionTransaction(client, {
         threadId,
         questionIds,
         resolution: answered ? "answered" : "skipped",
@@ -148,15 +149,18 @@ function NativeQuestionFlow({
 
       return { inbox, lists };
     },
-    onError: (_error, _answers, context) => {
+    onError: (error, _answers, context) => {
       context?.inbox.discard();
       context?.lists.rollback();
       invalidateThreadListQueries({ queryClient: client });
+      appToast.error(
+        "Couldn’t send answer",
+        error instanceof Error ? { description: error.message } : undefined,
+      );
     },
     onSuccess: (result, _answers, context) => {
       context?.inbox.settle();
-
-      return applyThreadQuestionCommandResult(client, result);
+      applyThreadQuestionCommandResult(client, result);
     },
     onSettled: (_result, _error, _answers, context) => context?.lists.release(),
   });

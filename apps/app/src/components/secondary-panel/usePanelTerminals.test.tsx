@@ -266,7 +266,7 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
   });
 
-  it("removes each tab only after its overlapping close succeeds", async () => {
+  it("removes tabs immediately on close and restores them only if close fails", async () => {
     let finishFirstClose!: (session: TerminalSession) => void;
     let finishSecondClose!: (session: TerminalSession) => void;
 
@@ -293,22 +293,11 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
 
     await waitFor(() => expect(sdk.terminals.close).toHaveBeenCalledTimes(2));
-    expect(terminalTabIds(result.current.state)).toEqual([
-      surface.own.id,
-      surface.sibling.id,
-    ]);
+    expect(terminalTabIds(result.current.state)).toEqual([]);
 
     await act(async () => {
       finishFirstClose({ ...surface.own, status: "exited" });
       await firstClose;
-    });
-    await waitFor(() => {
-      expect(terminalTabIds(result.current.state)).toEqual([
-        surface.sibling.id,
-      ]);
-    });
-
-    await act(async () => {
       finishSecondClose({ ...surface.sibling, status: "exited" });
       await secondClose;
     });

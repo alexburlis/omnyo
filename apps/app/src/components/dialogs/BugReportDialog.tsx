@@ -79,6 +79,7 @@ function BugReportDialogContent({ onClose }: { onClose: () => void }) {
   );
 
   const report = useMutation({
+    meta: { showErrorToast: false },
     mutationFn: (request: BugReportRequest) =>
       sdk.system.experimental_reportBug(request),
   });

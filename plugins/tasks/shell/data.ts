@@ -231,11 +231,15 @@ function useSignalBatches(
   useRealtime("threads:changed", (payload) => push("threads:changed", payload));
 }
 
-interface TasksQuery<T> {
+export interface TasksQuery<T> {
   data: T | undefined;
   error: string | null;
   isLoading: boolean;
   refresh: () => void;
+  mutate: (updater: (current: T | undefined) => T | undefined) => void;
+  beginMutation: () => number;
+  endMutation: () => void;
+  currentMutationGen: () => number;
 }
 
 interface TasksQuerySnapshot<T> {
@@ -289,6 +293,9 @@ export function useTasksQuery<T>(
   const inFlightRef = useRef(0);
   const latestFetchRef = useRef<Promise<void>>(Promise.resolve());
   const refetchQueuedRef = useRef(false);
+  const mutationGenRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+  const refetchAfterMutationRef = useRef(false);
   const mountedRef = useRef(true);
   const refreshRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const patchChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -298,13 +305,21 @@ export function useTasksQuery<T>(
 
   const refresh = useCallback(() => {
     const seq = ++seqRef.current;
+    const startedGen = mutationGenRef.current;
     const snapshot = snapshotRef.current;
 
     const snapshotRevision =
       snapshot === undefined ? 0 : claimQuerySnapshotRevision(snapshot.name);
 
     const publish = (partial: T) => {
-      if (seq !== seqRef.current) return;
+      if (
+        seq !== seqRef.current ||
+        inFlightMutationsRef.current > 0 ||
+        mutationGenRef.current !== startedGen
+      ) {
+        return;
+      }
+
       dataDepsKeyRef.current = depsKey;
       dataRef.current = partial;
       setState({ data: partial, error: null, isLoading: true });
@@ -316,6 +331,15 @@ export function useTasksQuery<T>(
       .current(rpc, publish)
       .then(
         (data) => {
+          if (
+            inFlightMutationsRef.current > 0 ||
+            mutationGenRef.current !== startedGen
+          ) {
+            refetchAfterMutationRef.current = true;
+
+            return;
+          }
+
           if (snapshot !== undefined) {
             writeQuerySnapshot(snapshot.name, data, snapshotRevision);
           }
@@ -350,6 +374,56 @@ export function useTasksQuery<T>(
 
     return fetching;
   }, [rpc, depsKey]);
+
+  const mutate = useCallback(
+    (updater: (current: T | undefined) => T | undefined) => {
+      setState((current) => {
+        const next = updater(current.data);
+
+        if (next === current.data) return current;
+        dataDepsKeyRef.current = depsKey;
+        dataRef.current = next;
+
+        if (snapshotRef.current !== undefined && next !== undefined) {
+          const revision = claimQuerySnapshotRevision(snapshotRef.current.name);
+
+          writeQuerySnapshot(snapshotRef.current.name, next, revision);
+        }
+
+        return {
+          ...current,
+          data: next,
+          error: null,
+          isLoading: next === undefined ? current.isLoading : false,
+        };
+      });
+    },
+    [depsKey],
+  );
+
+  const beginMutation = useCallback(() => {
+    inFlightMutationsRef.current += 1;
+
+    return (mutationGenRef.current += 1);
+  }, []);
+
+  const endMutation = useCallback(() => {
+    inFlightMutationsRef.current = Math.max(
+      0,
+      inFlightMutationsRef.current - 1,
+    );
+
+    if (
+      inFlightMutationsRef.current === 0 &&
+      refetchAfterMutationRef.current &&
+      mountedRef.current
+    ) {
+      refetchAfterMutationRef.current = false;
+      void refreshRef.current();
+    }
+  }, []);
+
+  const currentMutationGen = useCallback(() => mutationGenRef.current, []);
 
   useEffect(() => {
     refreshRef.current = refresh;
@@ -386,6 +460,12 @@ export function useTasksQuery<T>(
     (signals: TaskSignal[]) => {
       const apply = applySignalsRef.current;
 
+      if (inFlightMutationsRef.current > 0) {
+        refetchAfterMutationRef.current = true;
+
+        return;
+      }
+
       if (
         apply === undefined ||
         signals.some((signal) => signal.taskId === null)
@@ -400,12 +480,21 @@ export function useTasksQuery<T>(
       }
 
       const seq = seqRef.current;
+      const startedGen = mutationGenRef.current;
       const fetchInFlight = latestFetchRef.current;
       patchChainRef.current = patchChainRef.current.then(async () => {
         await fetchInFlight.catch(() => undefined);
         const current = dataRef.current;
 
-        if (seq !== seqRef.current || current === undefined) return;
+        if (
+          seq !== seqRef.current ||
+          inFlightMutationsRef.current > 0 ||
+          mutationGenRef.current !== startedGen ||
+          current === undefined
+        ) {
+          return;
+        }
+
         let next: T | null;
 
         try {
@@ -414,7 +503,13 @@ export function useTasksQuery<T>(
           next = null;
         }
 
-        if (seq !== seqRef.current) return;
+        if (
+          seq !== seqRef.current ||
+          inFlightMutationsRef.current > 0 ||
+          mutationGenRef.current !== startedGen
+        ) {
+          return;
+        }
 
         if (next === null) {
           void refresh();
@@ -432,7 +527,14 @@ export function useTasksQuery<T>(
 
   useSignalBatches(channels, options.relevantTaskIds, onSignals);
 
-  return { ...state, refresh };
+  return {
+    ...state,
+    refresh,
+    mutate,
+    beginMutation,
+    endMutation,
+    currentMutationGen,
+  };
 }
 
 const foldersSnapshot = {

@@ -76,7 +76,7 @@ function makeSidebarNavigation(
 
 describe("thread state cache owner", () => {
   it.each(["metadata", "delete"])(
-    "cancels independent thread reads together before a %s transaction changes caches",
+    "cancels independent thread reads synchronously and applies %s changes immediately",
     async (operation) => {
       const { queryClient } = createQueryClientTestHarness();
       const threadId = "thread-1";
@@ -100,28 +100,26 @@ describe("thread state cache owner", () => {
           .catch(() => undefined),
       );
 
-      const transaction =
-        operation === "metadata"
-          ? beginThreadMetadataTransaction({
-              queryClient,
-              threadId,
-              title: "Updated",
-            })
-          : beginDeleteThreadTransaction({ queryClient, threadId });
-
       try {
+        if (operation === "metadata") {
+          beginThreadMetadataTransaction({
+            queryClient,
+            threadId,
+            title: "Updated",
+          });
+        } else {
+          beginDeleteThreadTransaction({ queryClient, threadId });
+        }
+
         expect(signals).toHaveLength(3);
         expect(signals.every((signal) => signal.aborted)).toBe(true);
-        expect(queryClient.getQueryData(threadKey)).toEqual(thread);
+        expect(
+          queryClient.getQueryData<ThreadWithRuntime>(threadKey)?.title,
+        ).toBe(operation === "metadata" ? "Updated" : undefined);
       } finally {
-        await transaction;
         await queryClient.cancelQueries();
         await Promise.all(reads);
       }
-
-      expect(
-        queryClient.getQueryData<ThreadWithRuntime>(threadKey)?.title,
-      ).toBe(operation === "metadata" ? "Updated" : undefined);
     },
   );
 

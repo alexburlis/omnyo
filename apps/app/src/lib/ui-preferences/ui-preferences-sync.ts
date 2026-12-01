@@ -197,6 +197,7 @@ async function refetchUiPreferences(
   queryClient: QueryClient,
 ): Promise<UiPreferencesResponse> {
   const response = await sdk.system.uiPreferences.list();
+  syncFailureNotified = false;
   setCachedUiPreferences(queryClient, response);
 
   return response;
@@ -254,6 +255,7 @@ async function writeUiPreference<Key extends UiPreferenceKey>(
         value,
       });
 
+      syncFailureNotified = false;
       recordServerEntry(queryClient, key, {
         revision: response.revision,
         value: response.value,

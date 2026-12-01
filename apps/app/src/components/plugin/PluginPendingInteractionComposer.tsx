@@ -4,7 +4,11 @@ import {
 } from "@/components/thread/pending-interactions/PendingInteractionShell";
 import { Activity, useCallback, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useMutation, useMutationState } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import type { JsonValue, PendingInteraction } from "@omnyo/domain";
@@ -15,6 +19,11 @@ import { usePluginDisplayName } from "@/lib/plugin-logos";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { useStopThread } from "@/hooks/mutations/thread-runtime-mutations";
+import {
+  beginResolvedThreadInteractionTransaction,
+  type ResolvedThreadInteractionTransaction,
+} from "@/hooks/cache-owners/thread-answer-cache-owner";
+import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
 
 export interface PluginPendingInteractionRequest {
@@ -42,6 +51,7 @@ export function PluginPendingInteractionComposer({
   sourceThread,
   collapsedByDefault,
 }: PluginPendingInteractionComposerProps) {
+  const queryClient = useQueryClient();
   const { pendingInteractions } = usePluginSlots();
   const pluginName = usePluginDisplayName(request.pluginId);
   const pluginsSettled = usePluginFrontendsSettled();
@@ -67,6 +77,22 @@ export function PluginPendingInteractionComposer({
           value,
         })
         .then(() => {}),
+    onMutate: () =>
+      beginResolvedThreadInteractionTransaction(queryClient, {
+        threadId: interaction.threadId,
+        interactionId: interaction.id,
+      }),
+    onError: (cause, _value, transaction) => {
+      transaction?.rollback();
+      setSubmitting(false);
+      appToast.error(
+        "Couldn’t send response",
+        cause instanceof Error ? { description: cause.message } : undefined,
+      );
+    },
+    onSuccess: (_data, _value, transaction) => {
+      transaction?.settle("resolved");
+    },
   });
 
   const { mutateAsync: respond } = response;
@@ -134,6 +160,14 @@ export function PluginPendingInteractionComposer({
   const cancel = useCallback(async () => {
     setSubmitting(true);
     setError(null);
+    let transaction: ResolvedThreadInteractionTransaction | null = null;
+
+    if (origin === "plugin") {
+      transaction = beginResolvedThreadInteractionTransaction(queryClient, {
+        threadId: interaction.threadId,
+        interactionId: interaction.id,
+      });
+    }
 
     try {
       if (origin === "provider") {
@@ -143,13 +177,21 @@ export function PluginPendingInteractionComposer({
           interactionId: interaction.id,
           threadId: interaction.threadId,
         });
+        transaction?.settle("interrupted");
       }
     } catch (cause) {
+      transaction?.rollback();
       setSubmitting(false);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+
+      if (origin === "plugin") {
+        appToast.error("Couldn’t cancel interaction", { description: message });
+      }
+
       throw cause;
     }
-  }, [origin, interaction.id, interaction.threadId, stopThread]);
+  }, [origin, interaction.id, interaction.threadId, queryClient, stopThread]);
 
   const dismissLabel = origin === "plugin" ? "Cancel" : "Stop turn";
 

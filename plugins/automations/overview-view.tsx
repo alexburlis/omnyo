@@ -379,12 +379,10 @@ export function OverviewRow({
   onEnabledChange: (
     enabled: boolean,
     route: AutomationDetailRoute,
-  ) => Promise<void>;
-  onRunNow: (route: AutomationDetailRoute) => Promise<void>;
+  ) => void | Promise<void>;
+  onRunNow: (route: AutomationDetailRoute) => void | Promise<void>;
   onDelete: (route: AutomationDetailRoute, name: string) => void;
 }) {
-  const [togglePending, setTogglePending] = useState(false);
-  const [runPending, setRunPending] = useState(false);
   const route = routeOf(automation);
 
   const oneShotLifecycle = getOneShotLifecycle({
@@ -408,10 +406,9 @@ export function OverviewRow({
       actions={
         <AutomationActionsMenu
           name={automation.name}
-          pending={runPending}
+          pending={false}
           onRunNow={() => {
-            setRunPending(true);
-            void onRunNow(route).finally(() => setRunPending(false));
+            void onRunNow(route);
           }}
           onDelete={() => onDelete(route, automation.name)}
         />
@@ -420,7 +417,7 @@ export function OverviewRow({
       persistentActions={
         <AutomationLifecycleControl
           checked={automation.enabled && !lifecycleLocked}
-          disabled={lifecycleLocked || togglePending}
+          disabled={lifecycleLocked}
           disabledReason={
             lifecycleLocked
               ? oneShotLifecycle === "expired"
@@ -430,10 +427,7 @@ export function OverviewRow({
           }
           label={`${automation.enabled ? "Disable" : "Enable"} ${automation.name}`}
           onCheckedChange={(enabled) => {
-            setTogglePending(true);
-            void onEnabledChange(enabled, route).finally(() =>
-              setTogglePending(false),
-            );
+            void onEnabledChange(enabled, route);
           }}
         />
       }
@@ -593,8 +587,8 @@ export function AutomationOverviewView({
   onEnabledChange: (
     enabled: boolean,
     route: AutomationDetailRoute,
-  ) => Promise<void>;
-  onRunNow: (route: AutomationDetailRoute) => Promise<void>;
+  ) => void | Promise<void>;
+  onRunNow: (route: AutomationDetailRoute) => void | Promise<void>;
   onDelete: (route: AutomationDetailRoute, name: string) => void;
   onCreateViaChat: (prompt?: string) => void;
   activeMode: AutomationCollectionMode;

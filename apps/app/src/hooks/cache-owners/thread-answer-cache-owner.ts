@@ -303,18 +303,16 @@ function holdThreadListProjection(
   };
 }
 
-async function cancelThreadListReads(queryClient: QueryClient): Promise<void> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+function cancelThreadListReads(queryClient: QueryClient): void {
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 }
 
-export async function beginResolvedThreadQuestionTransaction(
+export function beginResolvedThreadQuestionTransaction(
   queryClient: QueryClient,
   { threadId, questionIds, resolution }: ResolvedThreadQuestions,
-): Promise<ThreadListHold> {
-  await cancelThreadListReads(queryClient);
+): ThreadListHold {
+  cancelThreadListReads(queryClient);
 
   return holdThreadListProjection(queryClient, threadId, (thread) =>
     questionIds.reduce(
@@ -347,17 +345,15 @@ export interface ResolvedThreadInteractionTransaction {
 const LIVE_INTERACTION_STATUSES: ReadonlySet<PendingInteractionStatus> =
   new Set(["pending", "resolving"]);
 
-export async function beginResolvedThreadInteractionTransaction(
+export function beginResolvedThreadInteractionTransaction(
   queryClient: QueryClient,
   { threadId, interactionId }: { threadId: string; interactionId: string },
-): Promise<ResolvedThreadInteractionTransaction> {
+): ResolvedThreadInteractionTransaction {
   const queryKey = threadPendingInteractionsQueryKey(threadId);
   const queryHash = hashKey(queryKey);
 
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey, exact: true }),
-    cancelThreadListReads(queryClient),
-  ]);
+  void queryClient.cancelQueries({ queryKey, exact: true });
+  cancelThreadListReads(queryClient);
 
   const previous =
     queryClient.getQueryData<ThreadPendingInteractionsResponse>(queryKey);

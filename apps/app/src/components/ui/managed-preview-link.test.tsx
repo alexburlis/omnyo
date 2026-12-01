@@ -10,8 +10,15 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { createAppQueryClient } from "@/lib/query-client";
+import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { ManagedPreviewLink } from "./managed-preview-link.js";
 import { PreviewAnnouncementsProvider } from "./preview-announcements.js";
+
+vi.mock("@/lib/mutation-errors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/mutation-errors")>()),
+  showMutationErrorToast: vi.fn(),
+}));
 
 let viewerHostId: string | null = null;
 
@@ -179,5 +186,56 @@ describe("inline managed preview", () => {
     show();
     await screen.findAllByText("Mac Pro offline");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("rolls back optimistic starting state and shows a single error toast when restart fails", async () => {
+    vi.mocked(showMutationErrorToast).mockClear();
+
+    const client = createAppQueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    clients.push(client);
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <PreviewAnnouncementsProvider>
+            <p>
+              Open{" "}
+              <ManagedPreviewLink
+                href={original}
+                threadId="thr_fixture"
+                enabled
+              >
+                comparison preview
+              </ManagedPreviewLink>
+              .
+            </p>
+          </PreviewAnnouncementsProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "Restart server on Mac Pro",
+    });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+
+    await act(async () => {
+      complete?.(new Response(null, { status: 500 }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(
+        "Didn't start: Could not reach the preview's computer",
+      );
+    });
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(showMutationErrorToast).toHaveBeenCalledTimes(1);
   });
 });

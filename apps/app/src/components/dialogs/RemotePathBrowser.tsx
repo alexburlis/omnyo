@@ -28,7 +28,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { invalidateHostDirectoryListing } from "@/hooks/cache-owners/host-directory-cache-owner";
+import {
+  beginHostDirectoryCreateFolderTransaction,
+  completeHostDirectoryCreateFolderTransaction,
+  rollbackHostDirectoryCreateFolderTransaction,
+} from "@/hooks/cache-owners/host-directory-cache-owner";
 import { hostDirectoryQueryOptions } from "@/hooks/queries/host-queries";
 import { hostDirectoryQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
@@ -217,33 +221,59 @@ export function RemotePathBrowser({
   };
 
   const createFolder = useMutation({
-    mutationFn: async ({ parent, name }: { parent: string; name: string }) => {
-      const path = joinHostPath(parent, name);
+    meta: {
+      showErrorToast: false,
+    },
+    mutationFn: async ({
+      path,
+    }: {
+      name: string;
+      parent: string;
+      path: string;
+      previousSelection: FolderSelection | null;
+    }) => {
       await sdk.files.mkdir({ hostId, path });
 
       return path;
     },
-    onSuccess: async (path, { parent }) => {
-      openFolder(path);
-      await Promise.all(
-        [...new Set([parent, currentPath])].map((directory) =>
-          invalidateHostDirectoryListing({ queryClient, hostId, directory }),
-        ),
+    onMutate: ({ name, parent, path }) =>
+      beginHostDirectoryCreateFolderTransaction({
+        currentPath,
+        hostId,
+        name,
+        parent,
+        path,
+        queryClient,
+      }),
+    onSuccess: (path, { parent }) =>
+      completeHostDirectoryCreateFolderTransaction({
+        currentPath,
+        hostId,
+        parent,
+        path,
+        queryClient,
+      }),
+    onError: (mutationError, variables, transaction) => {
+      rollbackHostDirectoryCreateFolderTransaction({
+        queryClient,
+        transaction,
+      });
+      setSelection((current) =>
+        current?.kind === "entry" && current.path === variables.path
+          ? variables.previousSelection
+          : current,
       );
-    },
-    onError: (mutationError) => {
+
       const error = getMutationErrorMessage({
         error: mutationError,
         fallbackMessage: "Couldn't create that folder.",
       });
 
-      setEditor((draft) =>
-        draft?.kind === "folder" ? { ...draft, error } : draft,
-      );
+      setEditor({ kind: "folder", value: variables.name, error });
     },
   });
 
-  const interactionDisabled = disabled || createFolder.isPending;
+  const interactionDisabled = disabled;
   const canUseListing = directory !== null && !interactionDisabled;
 
   const submitEditor = () => {
@@ -262,9 +292,24 @@ export function RemotePathBrowser({
 
     const name = editor.value.trim();
     const error = getFolderNameValidationMessage(name);
-    setEditor({ ...editor, error });
 
-    if (!error) createFolder.mutate({ parent: directory, name });
+    if (error) {
+      setEditor({ ...editor, error });
+
+      return;
+    }
+
+    const previousSelection = selection;
+    const path = joinHostPath(directory, name);
+    setFilter("");
+    setEditor(null);
+    setSelection({ kind: "entry", path });
+    createFolder.mutate({
+      name,
+      parent: directory,
+      path,
+      previousSelection,
+    });
   };
 
   const closeEditor = () => {

@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import {
   GENERAL_CHANNEL_ID,
   teamChatRpcContract,
+  type AttachmentSummary,
   type MessageSummary,
 } from "./contract";
 import { ChannelTimeline } from "./app/ChannelTimeline";
@@ -28,6 +29,11 @@ import { SearchModal } from "./app/SearchModal";
 import { SlackImportView } from "./app/SlackImportView";
 import {
   TeamChatRealtimeOverlay,
+  applyMessageDeleteOptimistic,
+  applyMessageEditOptimistic,
+  applyMessageReactionOptimistic,
+  beginBootstrapOptimistic,
+  recomputeBootstrapUnreadTotals,
   scheduleBootstrapInvalidate,
   subscribeChatRealtimeEvent,
   triggerOpenTeamChat,
@@ -109,7 +115,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [channelDetailsOpen, setChannelDetailsOpen] = useState(false);
   const [topicDraft, setTopicDraft] = useState("");
-  const [channelDetailsBusy, setChannelDetailsBusy] = useState(false);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   const [channelDetailsError, setChannelDetailsError] = useState<string | null>(
     null,
@@ -158,6 +164,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   activeChannelIdRef.current = activeChannelId;
   const messagesInFlightRef = useRef(false);
   const messagesReloadQueuedRef = useRef(false);
+  const mutationGenRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+  const latestGenByMessageRef = useRef(new Map<string, number>());
 
   const loadMessagesRef = useRef<
     (options?: { silent?: boolean }) => Promise<void>
@@ -167,13 +176,23 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     async (options?: { silent?: boolean }) => {
       if (route.kind !== "channel") return;
 
+      const requestedChannelId = activeChannelId;
+
+      if (requestedChannelId.startsWith("optimistic_")) {
+        setMessages([]);
+        setHasMore(false);
+        setLoadingMessages(false);
+
+        return;
+      }
+
       if (messagesInFlightRef.current) {
         messagesReloadQueuedRef.current = true;
 
         return;
       }
 
-      const requestedChannelId = activeChannelId;
+      const startedGen = mutationGenRef.current;
       messagesInFlightRef.current = true;
 
       if (!options?.silent) {
@@ -189,7 +208,34 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           !currentChannel.isMember &&
           currentChannel.kind === "public"
         ) {
-          await rpc.call("channels.join", { channelId: requestedChannelId });
+          const joinTx = beginBootstrapOptimistic(rpc, (current) => ({
+            ...current,
+            channels: current.channels.map((ch) =>
+              ch.id === requestedChannelId
+                ? {
+                    ...ch,
+                    isMember: true,
+                    memberUserIds: ch.memberUserIds.includes(
+                      current.currentUserId,
+                    )
+                      ? ch.memberUserIds
+                      : [...ch.memberUserIds, current.currentUserId],
+                  }
+                : ch,
+            ),
+          }));
+
+          try {
+            await rpc.call("channels.join", { channelId: requestedChannelId });
+            joinTx.commit(() =>
+              scheduleBootstrapInvalidate(() =>
+                invalidateBootstrapRef.current(),
+              ),
+            );
+          } catch (joinError) {
+            joinTx.rollback();
+            throw joinError;
+          }
         }
 
         const res = await rpc.call("messages.list", {
@@ -204,8 +250,14 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           return;
         }
 
-        setMessages(res.messages);
-        setHasMore(res.hasMore);
+        if (
+          inFlightMutationsRef.current === 0 &&
+          mutationGenRef.current === startedGen
+        ) {
+          setMessages(res.messages);
+          setHasMore(res.hasMore);
+        }
+
         setInitialLastReadSeqByChannel((prev) =>
           prev?.channelId === requestedChannelId
             ? prev
@@ -213,11 +265,41 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
         );
 
         if (res.channel.latestSeq > res.channel.lastReadSeq) {
-          await rpc.call("reads.mark", {
-            channelId: requestedChannelId,
-            seq: res.channel.latestSeq,
-          });
-          scheduleBootstrapInvalidate(() => invalidateBootstrapRef.current());
+          const readSeq = res.channel.latestSeq;
+
+          const readTx = beginBootstrapOptimistic(rpc, (current) =>
+            recomputeBootstrapUnreadTotals({
+              ...current,
+              channels: current.channels.map((ch) =>
+                ch.id === requestedChannelId
+                  ? {
+                      ...ch,
+                      lastReadSeq: readSeq,
+                      unreadCount: 0,
+                      mentionUnreadCount: 0,
+                    }
+                  : ch,
+              ),
+            }),
+          );
+
+          void rpc
+            .call("reads.mark", {
+              channelId: requestedChannelId,
+              seq: readSeq,
+            })
+            .then(
+              () => {
+                readTx.commit(() =>
+                  scheduleBootstrapInvalidate(() =>
+                    invalidateBootstrapRef.current(),
+                  ),
+                );
+              },
+              () => {
+                readTx.rollback();
+              },
+            );
         }
       } catch {
         if (
@@ -298,6 +380,206 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     const sub = buildChannelSubPath(activeChannelId, rootMessageId);
     const url = `${window.location.origin}/plugins/team-chat/chat/${sub}?msg=${encodeURIComponent(messageId)}`;
     void navigator.clipboard?.writeText(url).catch(() => undefined);
+  };
+
+  const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+
+  const handleToggleReaction = (messageId: string, emoji: string) => {
+    const previous = messages.find((entry) => entry.id === messageId);
+
+    if (!previous) return;
+    const gen = (mutationGenRef.current += 1);
+    latestGenByMessageRef.current.set(messageId, gen);
+    inFlightMutationsRef.current += 1;
+    setPanelError(null);
+
+    setMessages((prev) =>
+      prev.map((entry) =>
+        entry.id === messageId
+          ? applyMessageReactionOptimistic(entry, emoji, currentUserId)
+          : entry,
+      ),
+    );
+
+    void rpc
+      .call("reactions.toggle", { messageId, emoji })
+      .then(
+        (res) => {
+          if (latestGenByMessageRef.current.get(messageId) === gen) {
+            setMessages((prev) =>
+              prev.map((entry) =>
+                entry.id === messageId
+                  ? { ...entry, reactions: res.reactions }
+                  : entry,
+              ),
+            );
+          }
+        },
+        (err: unknown) => {
+          if (latestGenByMessageRef.current.get(messageId) === gen) {
+            setMessages((prev) =>
+              prev.map((entry) => (entry.id === messageId ? previous : entry)),
+            );
+          }
+
+          setPanelError(
+            err instanceof Error ? err.message : "Could not update reaction",
+          );
+        },
+      )
+      .finally(() => {
+        inFlightMutationsRef.current = Math.max(
+          0,
+          inFlightMutationsRef.current - 1,
+        );
+      });
+  };
+
+  const handleEditMessage = async (messageId: string, body: string) => {
+    const previous = messages.find((entry) => entry.id === messageId);
+
+    if (!previous) return;
+    const gen = (mutationGenRef.current += 1);
+    latestGenByMessageRef.current.set(messageId, gen);
+    inFlightMutationsRef.current += 1;
+    setPanelError(null);
+
+    setMessages((prev) =>
+      prev.map((entry) =>
+        entry.id === messageId
+          ? applyMessageEditOptimistic(entry, body, Date.now())
+          : entry,
+      ),
+    );
+
+    try {
+      const res = await rpc.call("messages.edit", { messageId, body });
+
+      if (latestGenByMessageRef.current.get(messageId) === gen) {
+        setMessages((prev) =>
+          prev.map((entry) => (entry.id === messageId ? res.message : entry)),
+        );
+      }
+    } catch (err) {
+      if (latestGenByMessageRef.current.get(messageId) === gen) {
+        setMessages((prev) =>
+          prev.map((entry) => (entry.id === messageId ? previous : entry)),
+        );
+      }
+
+      throw err;
+    } finally {
+      inFlightMutationsRef.current = Math.max(
+        0,
+        inFlightMutationsRef.current - 1,
+      );
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    const previous = messages.find((entry) => entry.id === messageId);
+
+    if (!previous) return;
+    const gen = (mutationGenRef.current += 1);
+    latestGenByMessageRef.current.set(messageId, gen);
+    inFlightMutationsRef.current += 1;
+    setPanelError(null);
+
+    setMessages((prev) =>
+      prev.map((entry) =>
+        entry.id === messageId
+          ? applyMessageDeleteOptimistic(entry, Date.now())
+          : entry,
+      ),
+    );
+
+    try {
+      const res = await rpc.call("messages.delete", { messageId });
+
+      if (latestGenByMessageRef.current.get(messageId) === gen) {
+        setMessages((prev) =>
+          prev.map((entry) => (entry.id === messageId ? res.message : entry)),
+        );
+      }
+    } catch (err) {
+      if (latestGenByMessageRef.current.get(messageId) === gen) {
+        setMessages((prev) =>
+          prev.map((entry) => (entry.id === messageId ? previous : entry)),
+        );
+      }
+
+      throw err;
+    } finally {
+      inFlightMutationsRef.current = Math.max(
+        0,
+        inFlightMutationsRef.current - 1,
+      );
+    }
+  };
+
+  const handleSendMessage = async ({
+    body,
+    attachmentIds,
+    attachments = [],
+  }: {
+    body: string;
+    attachmentIds: string[];
+    attachments?: AttachmentSummary[];
+  }) => {
+    const gen = (mutationGenRef.current += 1);
+    inFlightMutationsRef.current += 1;
+    const targetChannelId = activeChannelId;
+    const tempId = `optimistic_msg_${gen}_${Date.now()}`;
+    const now = Date.now();
+    setPanelError(null);
+
+    const optimisticMessage: MessageSummary = {
+      id: tempId,
+      channelId: targetChannelId,
+      seq: (messages.at(-1)?.seq ?? 0) + 1,
+      parentMessageId: null,
+      broadcastToChannel: false,
+      authorUserId: currentUserId,
+      body,
+      createdAt: now,
+      editedAt: null,
+      deletedAt: null,
+      reactions: [],
+      attachments,
+      replyCount: 0,
+      latestReplyAt: null,
+      replyParticipantUserIds: [],
+      mentionUserIds: [],
+      mentionsChannel: false,
+    };
+
+    setMessages((prev) => [...prev, optimisticMessage]);
+
+    try {
+      const { message } = await rpc.call("messages.send", {
+        channelId: targetChannelId,
+        body,
+        attachmentIds,
+      });
+
+      setMessages((prev) => {
+        const hasReal = prev.some((entry) => entry.id === message.id);
+
+        if (hasReal) {
+          return prev.filter((entry) => entry.id !== tempId);
+        }
+
+        return prev.map((entry) => (entry.id === tempId ? message : entry));
+      });
+    } catch (err) {
+      setMessages((prev) => prev.filter((entry) => entry.id !== tempId));
+      throw err;
+    } finally {
+      inFlightMutationsRef.current = Math.max(
+        0,
+        inFlightMutationsRef.current - 1,
+      );
+    }
   };
 
   const timelineLastReadSeq =
@@ -384,6 +666,23 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           <SlackImportView />
         ) : (
           <>
+            {panelError ? (
+              <div
+                role="alert"
+                className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                <span>{panelError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={() => setPanelError(null)}
+                  className="rounded p-0.5 hover:bg-destructive/15"
+                >
+                  <Icon name="X" className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
+
             {route.kind === "channel" &&
             activeChannelId === GENERAL_CHANNEL_ID &&
             bootstrap?.showSlackImportOffer ? (
@@ -407,9 +706,24 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      void rpc
-                        .call("slackImport.dismiss", {})
-                        .then(() => bootstrapState.invalidate());
+                      setPanelError(null);
+
+                      const tx = beginBootstrapOptimistic(rpc, (current) => ({
+                        ...current,
+                        showSlackImportOffer: false,
+                      }));
+
+                      void rpc.call("slackImport.dismiss", {}).then(
+                        () => tx.commit(bootstrapState.invalidate),
+                        (err: unknown) => {
+                          tx.rollback();
+                          setPanelError(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not dismiss Slack import offer",
+                          );
+                        },
+                      );
                     }}
                   >
                     Skip — start fresh
@@ -435,7 +749,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               <ChannelTimeline
                 messages={messages}
                 profilesById={profilesById}
-                currentUserId={bootstrap?.currentUserId ?? "local-owner"}
+                currentUserId={currentUserId}
                 currentUserRole={bootstrap?.currentUserRole ?? "owner"}
                 lastReadSeq={timelineLastReadSeq}
                 highlightMessageId={highlightMessageId}
@@ -449,19 +763,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                     subPath: buildChannelSubPath(activeChannelId, rootId),
                   });
                 }}
-                onToggleReaction={(messageId, emoji) => {
-                  void rpc
-                    .call("reactions.toggle", { messageId, emoji })
-                    .then(() => loadMessages({ silent: true }));
-                }}
-                onEditMessage={async (messageId, body) => {
-                  await rpc.call("messages.edit", { messageId, body });
-                  await loadMessages({ silent: true });
-                }}
-                onDeleteMessage={async (messageId) => {
-                  await rpc.call("messages.delete", { messageId });
-                  await loadMessages({ silent: true });
-                }}
+                onToggleReaction={handleToggleReaction}
+                onEditMessage={handleEditMessage}
+                onDeleteMessage={handleDeleteMessage}
                 onCopyLink={handleCopyLink}
               />
             )}
@@ -476,14 +780,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 }
                 profiles={profiles}
                 channels={channels}
-                onSend={async ({ body, attachmentIds }) => {
-                  await rpc.call("messages.send", {
-                    channelId: activeChannelId,
-                    body,
-                    attachmentIds,
-                  });
-                  await loadMessages({ silent: true });
-                }}
+                onSend={handleSendMessage}
+                onSendWithAttachments={handleSendMessage}
               />
             </div>
           </>
@@ -546,25 +844,35 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  setChannelDetailsBusy(true);
+                  const nextTopic = topicDraft.trim() || null;
+                  const channelId = activeChannel.id;
                   setChannelDetailsError(null);
+                  setPanelError(null);
+                  setChannelDetailsOpen(false);
+
+                  const tx = beginBootstrapOptimistic(rpc, (current) => ({
+                    ...current,
+                    channels: current.channels.map((ch) =>
+                      ch.id === channelId ? { ...ch, topic: nextTopic } : ch,
+                    ),
+                  }));
+
                   void rpc
                     .call("channels.update", {
-                      channelId: activeChannel.id,
-                      topic: topicDraft.trim() || null,
+                      channelId,
+                      topic: nextTopic,
                     })
-                    .then(() => {
-                      bootstrapState.invalidate();
-                      setChannelDetailsOpen(false);
-                    })
-                    .catch((err) => {
-                      setChannelDetailsError(
-                        err instanceof Error
-                          ? err.message
-                          : "Could not update channel topic",
-                      );
-                    })
-                    .finally(() => setChannelDetailsBusy(false));
+                    .then(
+                      () => tx.commit(bootstrapState.invalidate),
+                      (err) => {
+                        tx.rollback();
+                        setPanelError(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not update channel topic",
+                        );
+                      },
+                    );
                 }}
                 className="space-y-2"
               >
@@ -579,7 +887,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   />
                 </label>
                 <div className="flex justify-end">
-                  <Button type="submit" size="sm" disabled={channelDetailsBusy}>
+                  <Button type="submit" size="sm">
                     Save topic
                   </Button>
                 </div>
@@ -636,26 +944,45 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={channelDetailsBusy}
                               onClick={() => {
-                                setChannelDetailsBusy(true);
+                                const channelId = activeChannel.id;
+                                const userId = member.userId;
                                 setChannelDetailsError(null);
+
+                                const tx = beginBootstrapOptimistic(
+                                  rpc,
+                                  (current) => ({
+                                    ...current,
+                                    channels: current.channels.map((ch) =>
+                                      ch.id === channelId
+                                        ? {
+                                            ...ch,
+                                            memberUserIds:
+                                              ch.memberUserIds.includes(userId)
+                                                ? ch.memberUserIds
+                                                : [...ch.memberUserIds, userId],
+                                          }
+                                        : ch,
+                                    ),
+                                  }),
+                                );
+
                                 void rpc
                                   .call("channels.inviteMember", {
-                                    channelId: activeChannel.id,
-                                    userId: member.userId,
+                                    channelId,
+                                    userId,
                                   })
-                                  .then(() => {
-                                    bootstrapState.invalidate();
-                                  })
-                                  .catch((err) => {
-                                    setChannelDetailsError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not add teammate",
-                                    );
-                                  })
-                                  .finally(() => setChannelDetailsBusy(false));
+                                  .then(
+                                    () => tx.commit(bootstrapState.invalidate),
+                                    (err) => {
+                                      tx.rollback();
+                                      setChannelDetailsError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not add teammate",
+                                      );
+                                    },
+                                  );
                               }}
                             >
                               Add
@@ -739,6 +1066,18 @@ function useTeamChatPaletteItems(
         section: "Teammates",
         icon: "UserRound",
         run: async () => {
+          const existing = bootstrap.channels.find(
+            (ch) => ch.kind === "dm" && ch.dmPeerUserId === member.userId,
+          );
+
+          if (existing) {
+            navigate.toPluginPanel("chat", {
+              subPath: buildChannelSubPath(existing.id),
+            });
+
+            return;
+          }
+
           const { channel } = await rpc.call("channels.openDm", {
             peerUserId: member.userId,
             peerProfile: member,

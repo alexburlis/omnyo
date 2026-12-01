@@ -232,7 +232,13 @@ export function DispatchControl({
               if (!open) setCreateDialogKey(null);
             }}
             editing={null}
-            onSave={(draft) => savePresetDraft(tasksRpc, null, draft)}
+            onSave={(draft) =>
+              savePresetDraft(tasksRpc, null, draft).catch(
+                (saveError: unknown) => {
+                  onError(errorMessage(saveError));
+                },
+              )
+            }
           />
         ) : null}
       </>
@@ -313,7 +319,7 @@ interface ThreadsSectionProps {
   threads: TaskThread[];
   pullRequests: TaskPullRequest[] | undefined;
   unavailableThreadIds: string[];
-  onDetach: (thread: TaskThread) => Promise<void>;
+  onDetach: (thread: TaskThread) => void | Promise<void>;
   onOpenThread: (threadId: string) => void;
   onError: (message: string) => void;
 }
@@ -327,23 +333,11 @@ export function ThreadsSection({
   onError,
 }: ThreadsSectionProps) {
   const [confirm, setConfirm] = useState<TaskThread | null>(null);
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
-  const performDetach = async (thread: TaskThread) => {
-    setPending((current) => new Set(current).add(thread.id));
-
-    try {
-      await onDetach(thread);
-    } catch (error) {
+  const performDetach = (thread: TaskThread) => {
+    void Promise.resolve(onDetach(thread)).catch((error: unknown) => {
       onError(errorMessage(error));
-    } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(thread.id);
-
-        return next;
-      });
-    }
+    });
   };
 
   const activeCount = threads.filter(isActiveThread).length;
@@ -376,7 +370,7 @@ export function ThreadsSection({
             thread={thread}
             pullRequest={pullRequestByThread.get(thread.threadId)}
             pullRequestUnavailable={unavailable.has(thread.threadId)}
-            busy={pending.has(thread.id)}
+            busy={false}
             onOpen={() => onOpenThread(thread.threadId)}
             onDetach={() => setConfirm(thread)}
           />

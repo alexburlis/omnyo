@@ -823,9 +823,6 @@ interface ArchivedRowProps {
 export function ArchivedRow({ thread }: ArchivedRowProps) {
   const unarchiveThread = useUnarchiveThread();
 
-  const isPending =
-    unarchiveThread.isPending && unarchiveThread.variables?.id === thread.id;
-
   const onUnarchive = useCallback(() => {
     unarchiveThread.mutate({ id: thread.id });
   }, [thread.id, unarchiveThread]);
@@ -837,7 +834,7 @@ export function ArchivedRow({ thread }: ArchivedRowProps) {
       label={<DetailRowIconLabel icon="Archive">Archived</DetailRowIconLabel>}
       valueClassName="min-w-0 truncate"
     >
-      <ThreadUnarchiveButton isPending={isPending} onUnarchive={onUnarchive} />
+      <ThreadUnarchiveButton isPending={false} onUnarchive={onUnarchive} />
     </DetailRow>
   );
 }

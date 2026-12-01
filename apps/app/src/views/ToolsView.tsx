@@ -14,7 +14,15 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import "@omnyo/shared-ui/icon-extended";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  beginPluginEnabledTransaction,
+  beginPluginRemovalTransaction,
+  invalidatePluginCatalogSearch,
+  invalidatePluginList,
+  rollbackPluginEnabledTransaction,
+  rollbackPluginRemovalTransaction,
+} from "@/hooks/cache-owners/plugin-cache-owner";
 import { buildPluginEditThreadPrompt } from "@omnyo/shared-ui/resource-edit-prompt";
 import { appToast } from "@/components/ui/app-toast";
 import { OverflowFade } from "@/components/ui/overflow-fade";
@@ -233,6 +241,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
     ),
   });
 
+  const queryClient = useQueryClient();
   const setEnabled = useSetPluginEnabled();
 
   const pluginToggle = useMutation({
@@ -246,15 +255,31 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
         throw new Error(`Failed to ${action} plugin`);
       }
     },
-    onSuccess: () => listQuery.refetch(),
-    onError: (error) => {
+    onMutate: (plugin) =>
+      beginPluginEnabledTransaction({
+        queryClient,
+        pluginId: plugin.id,
+        enabled: !plugin.enabled,
+      }),
+    onError: (error, _plugin, transaction) => {
+      rollbackPluginEnabledTransaction({ queryClient, transaction });
       appToast.error(error instanceof Error ? error.message : String(error));
     },
+    onSettled: () => invalidatePluginList({ queryClient }),
   });
 
   const pluginDelete = useMutation({
     meta: { showErrorToast: false },
     mutationFn: (plugin: PluginListItem) => removePlugin(fetch, plugin.id),
+    onMutate: (plugin) => {
+      setDeleteTarget(null);
+      navigate(getToolsOwnedCollectionRoutePath("plugins"));
+
+      return beginPluginRemovalTransaction({
+        queryClient,
+        pluginId: plugin.id,
+      });
+    },
     onSuccess: (_data, deletedPlugin) => {
       const isLocal = pluginIsLocalSource(deletedPlugin);
       pluginToast.success(
@@ -262,12 +287,12 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
         deletedPlugin,
         "catalog",
       );
-      setDeleteTarget(null);
-      navigate(getToolsOwnedCollectionRoutePath("plugins"));
+      invalidatePluginCatalogSearch({ queryClient });
 
-      return listQuery.refetch();
+      return invalidatePluginList({ queryClient });
     },
-    onError: (error, plugin) => {
+    onError: (error, plugin, transaction) => {
+      rollbackPluginRemovalTransaction({ queryClient, transaction });
       const isLocal = pluginIsLocalSource(plugin);
       pluginToast.error(
         isLocal ? "Plugin removal failed" : "Plugin uninstall failed",
@@ -294,13 +319,6 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
       selectedCatalogEntry?.displayName ??
       null,
   );
-
-  const pendingPluginId =
-    pluginToggle.isPending && pluginToggle.variables
-      ? pluginToggle.variables.id
-      : pluginDelete.isPending && pluginDelete.variables
-        ? pluginDelete.variables.id
-        : null;
 
   const handleEditPlugin = useCallback(
     (plugin: PluginListItem) => {
@@ -369,7 +387,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
       <PluginDetail
         isLoading={false}
         plugin={selectedPlugin}
-        pending={pendingPluginId === selectedPlugin.id}
+        pending={false}
         openSourceDisabled={!canOpenPreferredDirectoryTarget}
         onToggle={(target) => pluginToggle.mutate(target)}
         onEdit={handleEditPlugin}
@@ -452,7 +470,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
           <ConfirmDeleteDialog
             open={deleteTarget !== null}
             onOpenChange={(open) => {
-              if (!open && !pluginDelete.isPending) setDeleteTarget(null);
+              if (!open) setDeleteTarget(null);
             }}
           >
             {deleteTarget ? (
@@ -464,7 +482,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
                 }
                 description={pluginRemovalDescription(deleteTarget)}
                 confirmLabel={pluginRemovalLabel(deleteTarget)}
-                pending={pluginDelete.isPending}
+                pending={false}
                 onConfirm={() => pluginDelete.mutate(deleteTarget)}
                 onCancel={() => setDeleteTarget(null)}
               />

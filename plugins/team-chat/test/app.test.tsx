@@ -4,6 +4,7 @@ import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GENERAL_CHANNEL_ID, type TeamChatBootstrap } from "../contract.js";
 import { ChannelTimeline } from "../app/ChannelTimeline.js";
+import { ChatSidebar } from "../app/ChatSidebar.js";
 import { MessageComposer } from "../app/MessageComposer.js";
 import { SearchModal } from "../app/SearchModal.js";
 import { ThreadPane } from "../app/ThreadPane.js";
@@ -804,5 +805,186 @@ describe("plugins/team-chat app", () => {
       screen.getByRole("button", { name: "Import Workspace" }),
     ).toBeTruthy();
     expect(screen.getByText("Customize import limits & channels")).toBeTruthy();
+  });
+
+  it("sends, reacts, edits, deletes messages and dismisses Slack offer optimistically with rollback on failure", async () => {
+    const bootstrap = makeBootstrap({
+      showSlackImportOffer: true,
+      channels: [
+        {
+          ...makeBootstrap().channels[0]!,
+          latestSeq: 1,
+          lastReadSeq: 1,
+          unreadCount: 0,
+        },
+      ],
+    });
+
+    let rejectSend!: (err: Error) => void;
+    let rejectReact!: (err: Error) => void;
+    let rejectEdit!: (err: Error) => void;
+    let rejectDelete!: (err: Error) => void;
+    let rejectDismiss!: (err: Error) => void;
+
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: `c/${GENERAL_CHANNEL_ID}` },
+      {
+        rpc: {
+          bootstrap: () => bootstrap,
+          "messages.list": () => ({
+            channel: bootstrap.channels[0],
+            messages: [
+              {
+                id: "msg_1",
+                channelId: GENERAL_CHANNEL_ID,
+                seq: 1,
+                parentMessageId: null,
+                broadcastToChannel: false,
+                authorUserId: "local-owner",
+                body: "Original message",
+                createdAt: 1_700_000_000_000,
+                editedAt: null,
+                deletedAt: null,
+                reactions: [],
+                attachments: [],
+                replyCount: 0,
+                latestReplyAt: null,
+                replyParticipantUserIds: [],
+                mentionUserIds: [],
+                mentionsChannel: false,
+              },
+            ],
+            hasMore: false,
+          }),
+          "messages.send": () =>
+            new Promise((_, reject) => {
+              rejectSend = reject;
+            }),
+          "reactions.toggle": () =>
+            new Promise((_, reject) => {
+              rejectReact = reject;
+            }),
+          "messages.edit": () =>
+            new Promise((_, reject) => {
+              rejectEdit = reject;
+            }),
+          "messages.delete": () =>
+            new Promise((_, reject) => {
+              rejectDelete = reject;
+            }),
+          "slackImport.dismiss": () =>
+            new Promise((_, reject) => {
+              rejectDismiss = reject;
+            }),
+        },
+      },
+    );
+
+    await screen.findByText("Original message");
+    expect(screen.getByTestId("slack-first-run-offer")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip — start fresh" }));
+    expect(screen.queryByTestId("slack-first-run-offer")).toBeNull();
+    await waitFor(() => expect(rejectDismiss).toBeTypeOf("function"));
+    rejectDismiss(new Error("Dismiss failed"));
+    await screen.findByTestId("slack-first-run-offer");
+    expect(screen.getByText("Dismiss failed")).toBeTruthy();
+
+    const textarea = screen.getByPlaceholderText(
+      "Message #general",
+    ) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Optimistic hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByText("Optimistic hello")).toBeTruthy();
+    expect(textarea.value).toBe("");
+
+    await waitFor(() => expect(rejectSend).toBeTypeOf("function"));
+    rejectSend(new Error("Send failed"));
+    await waitFor(() => {
+      expect(textarea.value).toBe("Optimistic hello");
+      expect(screen.getAllByText("Optimistic hello")).toHaveLength(1);
+      expect(screen.getByText("Send failed")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "React 👍" }));
+    expect(screen.getByText("1")).toBeTruthy();
+    await waitFor(() => expect(rejectReact).toBeTypeOf("function"));
+    rejectReact(new Error("Reaction failed"));
+    await waitFor(() => {
+      expect(screen.queryByText("1")).toBeNull();
+      expect(screen.getByText("Reaction failed")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    const editBox = screen.getByDisplayValue("Original message");
+    fireEvent.change(editBox, { target: { value: "Edited body" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Edited body")).toBeTruthy();
+    await waitFor(() => expect(rejectEdit).toBeTypeOf("function"));
+    rejectEdit(new Error("Edit failed"));
+    await waitFor(() => {
+      expect(screen.getByText("Original message")).toBeTruthy();
+      expect(screen.getByText("Edit failed")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByText("This message was deleted.")).toBeTruthy();
+    await waitFor(() => expect(rejectDelete).toBeTypeOf("function"));
+    rejectDelete(new Error("Delete failed"));
+    await waitFor(() => {
+      expect(screen.getByText("Original message")).toBeTruthy();
+      expect(screen.getByText("Delete failed")).toBeTruthy();
+    });
+  });
+
+  it("mutes, leaves, and creates channels optimistically in ChatSidebar with rollback", async () => {
+    const bootstrap = makeBootstrap();
+    let rejectMute!: (err: Error) => void;
+    let rejectCreate!: (err: Error) => void;
+
+    renderSlot(
+      { component: ChatSidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate: vi.fn() },
+      {
+        rpc: {
+          bootstrap: () => bootstrap,
+          "channels.update": () =>
+            new Promise((_, reject) => {
+              rejectMute = reject;
+            }),
+          "channels.create": () =>
+            new Promise((_, reject) => {
+              rejectCreate = reject;
+            }),
+        },
+      },
+    );
+
+    await screen.findByText("general");
+
+    fireEvent.click(screen.getByRole("button", { name: "Mute general" }));
+    expect(screen.getByRole("button", { name: "Unmute general" })).toBeTruthy();
+    await waitFor(() => expect(rejectMute).toBeTypeOf("function"));
+    rejectMute(new Error("Mute failed"));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Mute general" })).toBeTruthy();
+      expect(screen.getByText("Mute failed")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create channel" }));
+    fireEvent.change(screen.getByLabelText("Channel name"), {
+      target: { value: "design-crit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByText("design-crit")).toBeTruthy();
+    await waitFor(() => expect(rejectCreate).toBeTypeOf("function"));
+    rejectCreate(new Error("Create failed"));
+    await waitFor(() => {
+      expect(screen.queryByText("design-crit")).toBeNull();
+      expect(screen.getByText("Create failed")).toBeTruthy();
+    });
   });
 });

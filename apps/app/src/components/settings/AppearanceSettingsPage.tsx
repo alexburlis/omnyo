@@ -436,10 +436,7 @@ export function AppearanceSettingsPage() {
   return (
     <AppearanceSettingsSection
       appearance={appearance}
-      appearanceDisabled={
-        systemConfigQuery.data === undefined ||
-        updateAppearanceMutation.isPending
-      }
+      appearanceDisabled={systemConfigQuery.data === undefined}
       customThemes={systemConfigQuery.data?.customThemes ?? []}
       isOwner={isOwner}
       pluginThemes={systemConfigQuery.data?.pluginThemes ?? []}

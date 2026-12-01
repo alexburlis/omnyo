@@ -80,10 +80,20 @@ export function renameError(error: unknown, kind: RenameSession["kind"]) {
   return { error: "Could not save the name. Try again.", cannotRetry: false };
 }
 
-export function useRenameController() {
+export interface UseRenameControllerOptions {
+  optimistic?: boolean;
+  onSaveError?: (
+    error: unknown,
+    info: { kind: InlineRenameArgs["kind"]; id: string; value: string },
+  ) => void;
+}
+
+export function useRenameController(options?: UseRenameControllerOptions) {
   const [session, setSession] = useState<RenameSession | null>(null);
   const sessionRef = useRef<RenameSession | null>(null);
   const startRequestRef = useRef(0);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   const update = useCallback((next: RenameSession | null) => {
     sessionRef.current = next;
@@ -126,6 +136,30 @@ export function useRenameController() {
       }
 
       if (shouldClear && !current.onClear) return Promise.resolve(false);
+
+      if (optionsRef.current?.optimistic) {
+        update(null);
+
+        try {
+          void Promise.resolve(
+            shouldClear ? current.onClear?.() : current.onSave(value),
+          ).catch((saveError: unknown) => {
+            optionsRef.current?.onSaveError?.(saveError, {
+              kind: current.kind,
+              id: current.id,
+              value,
+            });
+          });
+        } catch (saveError: unknown) {
+          optionsRef.current?.onSaveError?.(saveError, {
+            kind: current.kind,
+            id: current.id,
+            value,
+          });
+        }
+
+        return Promise.resolve(true);
+      }
 
       const pending = Promise.resolve()
         .then(() => (shouldClear ? current.onClear?.() : current.onSave(value)))

@@ -38,14 +38,20 @@ interface PendingTerminalCloseConfirm {
 const pendingTerminalCloseConfirmAtom =
   atom<PendingTerminalCloseConfirm | null>(null);
 
+export interface TerminalCloseGuardOptions {
+  onBeforeClose?: () => void;
+  onRollback?: () => void;
+}
+
 export function useGuardedTerminalClose(): (
   terminalId: string,
+  options?: TerminalCloseGuardOptions,
 ) => Promise<boolean> {
   const setPending = useSetAtom(pendingTerminalCloseConfirmAtom);
   const { mutateAsync: closeTerminal } = useCloseTerminal();
 
   return useCallback(
-    async (terminalId: string) => {
+    async (terminalId: string, options?: TerminalCloseGuardOptions) => {
       const foreground = await readTerminalForeground(terminalId);
 
       if (foreground.state !== "idle") {
@@ -56,7 +62,14 @@ export function useGuardedTerminalClose(): (
         if (!confirmed) return false;
       }
 
-      await closeTerminal({ mode: "force", terminalId });
+      options?.onBeforeClose?.();
+
+      try {
+        await closeTerminal({ mode: "force", terminalId });
+      } catch (error) {
+        options?.onRollback?.();
+        throw error;
+      }
 
       return true;
     },

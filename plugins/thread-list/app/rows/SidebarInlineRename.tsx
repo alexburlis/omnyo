@@ -1,5 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { toast } from "sonner";
 import {
+  renameError,
   useInlineRename,
   useRenameController,
   type InlineRenameArgs,
@@ -11,7 +13,13 @@ import { SidebarRenameDialog } from "./SidebarRenameDialog.js";
 const SidebarRenameContext = createContext<RenameController | null>(null);
 
 export function SidebarRenameProvider({ children }: { children: ReactNode }) {
-  const controller = useRenameController();
+  const controller = useRenameController({
+    optimistic: true,
+    onSaveError: (error, { kind, id }) => {
+      if (id.startsWith("chat-group:")) return;
+      toast.error(renameError(error, kind).error);
+    },
+  });
 
   return (
     <SidebarRenameContext.Provider value={controller}>

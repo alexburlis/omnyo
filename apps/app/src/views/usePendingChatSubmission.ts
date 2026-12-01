@@ -36,7 +36,10 @@ export function usePendingChatSubmission({
   open,
   onUnopenedFailure,
 }: PendingChatSubmissionOptions) {
-  const createThread = useCreateThread();
+  const createThread = useCreateThread(
+    onUnopenedFailure === null ? undefined : { showErrorToast: false },
+  );
+
   const sendMessage = useSendThreadMessage();
   const queryClient = useQueryClient();
   const [placement, setPlacement] = useRootComposePlacement();

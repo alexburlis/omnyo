@@ -6,9 +6,13 @@ import type {
   InboxWaitView,
 } from "@omnyo/domain";
 import {
+  beginInboxWaitActionTransaction,
   inboxThreadWaitVersion,
   invalidateInboxChatWaits,
+  rollbackInboxWaitActionTransaction,
+  settleInboxWaitActionTransaction,
 } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
+import { appToast } from "@/components/ui/app-toast";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -283,8 +287,24 @@ export function ThreadInboxReason({
   const queryClient = useQueryClient();
 
   const waitAction = useMutation({
+    meta: { showErrorToast: false },
     mutationFn: (request: WaitAction) =>
       sdk.experimental_inbox.act({ request }),
+    onMutate: (request) =>
+      beginInboxWaitActionTransaction(queryClient, {
+        threadIds: [threadId, primaryWaitThreadId],
+        request,
+      }),
+    onError: (error, _request, transaction) => {
+      rollbackInboxWaitActionTransaction(queryClient, transaction);
+      appToast.error(
+        "Couldn’t update this wait",
+        error instanceof Error ? { description: error.message } : undefined,
+      );
+    },
+    onSuccess: (_result, _request, transaction) => {
+      settleInboxWaitActionTransaction(transaction);
+    },
     onSettled: () => {
       refresh();
 
@@ -530,10 +550,6 @@ export function ThreadInboxReason({
               const reportable =
                 wait.kind === "report" && wait.status === "live";
 
-              const actionPending =
-                waitAction.isPending &&
-                waitAction.variables?.waitId === wait.id;
-
               const failed =
                 waitAction.isError && waitAction.variables?.waitId === wait.id;
 
@@ -607,7 +623,6 @@ export function ThreadInboxReason({
                           variant="soft"
                           size="xs"
                           aria-label={`It happened: ${wait.forText}`}
-                          disabled={waitAction.isPending}
                           onClick={() =>
                             waitAction.mutate({
                               action: "happened",
@@ -617,10 +632,7 @@ export function ThreadInboxReason({
                             })
                           }
                         >
-                          {actionPending &&
-                          waitAction.variables?.action === "happened"
-                            ? "Saving…"
-                            : "It happened"}
+                          It happened
                         </Button>
                       ) : null}
                       <Button
@@ -628,7 +640,6 @@ export function ThreadInboxReason({
                         variant={reportable ? "ghost" : "soft"}
                         size="xs"
                         aria-label={`Cancel wait: ${wait.forText}`}
-                        disabled={waitAction.isPending}
                         onClick={() =>
                           waitAction.mutate({
                             action: "cancel-wait",
@@ -637,10 +648,7 @@ export function ThreadInboxReason({
                           })
                         }
                       >
-                        {actionPending &&
-                        waitAction.variables?.action === "cancel-wait"
-                          ? "Cancelling…"
-                          : "Cancel"}
+                        Cancel
                       </Button>
                     </>
                   }

@@ -93,13 +93,13 @@ function predictsContinuedTurn(
   );
 }
 
-export async function beginContinueThreadTransaction(
+export function beginContinueThreadTransaction(
   queryClient: QueryClient,
   threadId: string,
-): Promise<ContinueThreadTransaction | null> {
+): ContinueThreadTransaction | null {
   if (!predictsContinuedTurn(queryClient, threadId)) return null;
 
-  await cancelPendingComposerThreadStatusReads(queryClient, threadId);
+  void cancelPendingComposerThreadStatusReads(queryClient, threadId);
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(threadId),

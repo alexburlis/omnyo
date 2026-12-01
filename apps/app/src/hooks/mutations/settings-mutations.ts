@@ -17,9 +17,11 @@ import {
   resetModelCatalogsAfterStreamerModeChange,
 } from "../cache-owners/system-cache-effects";
 import {
+  beginAppearanceCacheTransaction,
   beginGeneralSettingsCacheTransaction,
   beginKeyboardSettingsCacheTransaction,
   readCachedGeneralSettings,
+  rollbackAppearanceCacheTransaction,
   rollbackGeneralSettingsCacheTransaction,
   rollbackKeyboardSettingsCacheTransaction,
 } from "../cache-owners/system-config-cache-owner";
@@ -31,21 +33,31 @@ const generalSettingsMutationKey = [
   "general",
 ] as const;
 
+const keyboardSettingsMutationKey = [
+  ...optimisticSettingsMutationKey,
+  "keyboard",
+] as const;
+
 function isLastPendingSettingsWrite(queryClient: QueryClient): boolean {
   return (
     queryClient.isMutating({ mutationKey: optimisticSettingsMutationKey }) === 1
   );
 }
 
-export function useUpdateGeneralSettings() {
+export function useUpdateGeneralSettings(options?: {
+  showErrorToast?: boolean;
+}) {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationKey: generalSettingsMutationKey,
     scope: { id: generalSettingsMutationKey.join(":") },
-    meta: {
-      errorMessage: "Failed to update general settings.",
-    },
+    meta:
+      options?.showErrorToast === false
+        ? { showErrorToast: false }
+        : {
+            errorMessage: "Failed to update general settings.",
+          },
     mutationFn: (patch: Partial<AppSettings>) => {
       const settings = readCachedGeneralSettings(queryClient);
 
@@ -104,6 +116,8 @@ export function useUpdateKeyboardSettings() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: keyboardSettingsMutationKey,
+    scope: { id: keyboardSettingsMutationKey.join(":") },
     meta: {
       errorMessage: "Failed to update keyboard shortcuts.",
     },
@@ -141,6 +155,11 @@ export function useUpdateAppearance() {
       errorMessage: "Failed to update appearance.",
     },
     mutationFn: (selection: AppThemeSelection) => sdk.theme.set(selection),
+    onMutate: (selection) =>
+      beginAppearanceCacheTransaction({ queryClient, selection }),
+    onError: (_error, _selection, transaction) => {
+      rollbackAppearanceCacheTransaction({ queryClient, transaction });
+    },
     onSuccess: () => {
       invalidateSystemConfig({ queryClient });
     },

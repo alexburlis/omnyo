@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { defineSplit } from "@/lib/define-split";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import {
   isToasterRequested,
   markToasterUnavailable,
@@ -25,6 +26,21 @@ export function AppToaster() {
     subscribeToasterRequest,
     isToasterRequested,
   );
+
+  useEffect(() => {
+    if (isToasterRequested() || AppToasterSplit.isLoaded()) return;
+    let cancelled = false;
+
+    void whenCriticalLoadsSettled().then(() => {
+      if (!cancelled && !isToasterRequested() && !AppToasterSplit.isLoaded()) {
+        void AppToasterSplit.preload();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return requested ? <AppToasterSplit /> : null;
 }

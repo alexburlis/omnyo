@@ -13,6 +13,7 @@ import {
   applyCreateThreadResult,
   beginCreateThreadTransaction,
 } from "@/hooks/cache-owners/thread-runtime-cache-owner";
+import { showMutationErrorToast } from "@/lib/mutation-errors";
 
 interface UseForkThreadFromMessageArgs {
   navigateInPane: (thread: ThreadRoutePathArgs) => void;
@@ -43,7 +44,7 @@ export function useForkThreadFromMessage({
         originKind: "fork",
         startedOnBehalfOf: null,
       }),
-    onMutate: async () => beginCreateThreadTransaction({ queryClient }),
+    onMutate: () => beginCreateThreadTransaction({ queryClient }),
     onSuccess: (thread, request) => {
       applyCreateThreadResult({ queryClient, request, thread });
     },
@@ -77,19 +78,32 @@ export function useForkThreadFromMessage({
 
       forkInFlightRef.current = true;
 
-      try {
-        const executionOptions = await queryClient.fetchQuery({
-          queryKey: threadDefaultExecutionOptionsQueryKey(source.id),
-          queryFn: ({ signal }) =>
-            sdk.threads.defaultExecutionOptions({
-              signal,
-              threadId: source.id,
-            }),
-        });
+      let spawnStarted = false;
 
-        if (executionOptions === null || source.environmentId === null) {
+      try {
+        const queryKey = threadDefaultExecutionOptionsQueryKey(source.id);
+
+        const cachedExecutionOptions =
+          queryClient.getQueryData<
+            Awaited<ReturnType<typeof sdk.threads.defaultExecutionOptions>>
+          >(queryKey);
+
+        const executionOptions =
+          cachedExecutionOptions ??
+          (await queryClient.fetchQuery({
+            queryKey,
+            queryFn: ({ signal }) =>
+              sdk.threads.defaultExecutionOptions({
+                signal,
+                threadId: source.id,
+              }),
+          }));
+
+        if (executionOptions == null || source.environmentId === null) {
           return;
         }
+
+        spawnStarted = true;
 
         const fork = await forkThreadRef.current({
           environment: { type: "reuse", environmentId: source.environmentId },
@@ -114,7 +128,15 @@ export function useForkThreadFromMessage({
           projectId: fork.projectId,
           threadId: fork.id,
         });
-      } catch {
+      } catch (error) {
+        if (!spawnStarted) {
+          showMutationErrorToast({
+            error,
+            fallbackMessage: "Failed to fork thread.",
+            lifecycleOperation: "create_thread",
+          });
+        }
+
         return;
       } finally {
         forkInFlightRef.current = false;

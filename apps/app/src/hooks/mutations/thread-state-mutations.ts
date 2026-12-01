@@ -12,12 +12,14 @@ import type {
 import { sdk } from "@/lib/sdk";
 import type { LifecycleErrorOperation } from "@/lib/lifecycle-errors";
 import {
+  applyThreadEnvironmentRestoreResult,
   applyThreadPinStateResult,
   applyThreadReadStateResult,
   applyThreadUpdateResult,
   beginArchiveThreadAndChildrenTransaction,
   beginDeleteThreadTransaction,
   beginPinThreadTransaction,
+  beginRestoreThreadEnvironmentTransaction,
   beginThreadReadStateTransaction,
   beginThreadMetadataTransaction,
   beginUnarchiveThreadTransaction,
@@ -25,8 +27,10 @@ import {
   getCachedThreadTreeIds,
   rollbackArchiveThreadsTransaction,
   rollbackDeleteThreadTransaction,
+  rollbackRestoreThreadEnvironmentTransaction,
   rollbackThreadListMutationTransaction,
   rollbackThreadReadStateTransaction,
+  type RestoreThreadEnvironmentTransaction,
   type ThreadReadStateTransaction,
   settleArchiveThreadsTransaction,
   settleDeleteThreadTransaction,
@@ -157,7 +161,7 @@ export function useUpdateThread(options?: UpdateThreadMutationOptions) {
       sectionId,
       id,
       title,
-    }): Promise<ThreadListMutationTransaction | undefined> | undefined => {
+    }): ThreadListMutationTransaction | undefined => {
       if (
         title === undefined &&
         sectionId === undefined &&
@@ -200,7 +204,7 @@ function useThreadPinMutation({
   beginTransaction: (
     queryClient: QueryClient,
     threadId: string,
-  ) => Promise<ThreadListMutationTransaction>;
+  ) => ThreadListMutationTransaction;
   errorMessage: string;
   request: (threadId: string) => Promise<ThreadResponse>;
 }) {
@@ -209,7 +213,7 @@ function useThreadPinMutation({
   return useMutation({
     meta: { errorMessage },
     mutationFn: ({ id }: ThreadMutationRequest) => request(id),
-    onMutate: async ({ id }): Promise<ThreadListMutationTransaction> =>
+    onMutate: ({ id }): ThreadListMutationTransaction =>
       beginTransaction(queryClient, id),
     onError: (_error, variables, context) => {
       rollbackThreadListMutationTransaction({
@@ -278,11 +282,8 @@ export function useArchiveThreadAndChildren() {
 
       return sdk.threads.archiveAll({ threadId: id });
     },
-    onMutate: async ({
-      id,
-      onOptimistic,
-    }): Promise<ArchiveThreadsTransaction> => {
-      const transaction = await beginArchiveThreadAndChildrenTransaction({
+    onMutate: ({ id, onOptimistic }): ArchiveThreadsTransaction => {
+      const transaction = beginArchiveThreadAndChildrenTransaction({
         queryClient,
         threadId: id,
       });
@@ -320,7 +321,7 @@ export function useUnarchiveThread() {
     mutationFn: async ({ id }: ThreadMutationRequest) => {
       await sdk.threads.unarchive({ threadId: id });
     },
-    onMutate: async ({ id }): Promise<ThreadListMutationTransaction> =>
+    onMutate: ({ id }): ThreadListMutationTransaction =>
       beginUnarchiveThreadTransaction({ queryClient, threadId: id }),
     onError: (_error, variables, context) => {
       rollbackThreadListMutationTransaction({
@@ -427,24 +428,35 @@ export async function unarchiveThreadsInOrder({
 export function useRestoreThreadEnvironment() {
   const queryClient = useQueryClient();
 
-  return useMutation({
+  return useMutation<
+    ThreadResponse,
+    Error,
+    ThreadMutationRequest,
+    RestoreThreadEnvironmentTransaction
+  >({
     meta: {
       errorMessage: "Failed to restore workspace.",
     },
     mutationFn: ({ id }: ThreadMutationRequest): Promise<ThreadResponse> =>
       sdk.threads.restoreEnvironment({ threadId: id }),
+    onMutate: ({ id }) =>
+      beginRestoreThreadEnvironmentTransaction({ queryClient, threadId: id }),
+    onError: (_error, _variables, transaction) => {
+      rollbackRestoreThreadEnvironmentTransaction({ queryClient, transaction });
+    },
     onSuccess: (thread) => {
-      applyThreadUpdateResult({ queryClient, thread });
+      applyThreadEnvironmentRestoreResult({ queryClient, thread });
     },
   });
 }
 
-export function useDeleteThread() {
+export function useDeleteThread(options?: { showErrorToast?: boolean }) {
   const queryClient = useQueryClient();
 
   return useMutation({
     meta: {
       errorMessage: "Failed to delete thread.",
+      showErrorToast: options?.showErrorToast ?? true,
     },
     mutationFn: async ({
       childThreadsConfirmed,
@@ -452,10 +464,7 @@ export function useDeleteThread() {
     }: DeleteThreadMutationRequest) => {
       await sdk.threads.delete({ childThreadsConfirmed, threadId: id });
     },
-    onMutate: async ({
-      id,
-      onOptimistic,
-    }): Promise<DeleteThreadTransaction> => {
+    onMutate: ({ id, onOptimistic }): DeleteThreadTransaction => {
       onOptimistic?.();
 
       return beginDeleteThreadTransaction({ queryClient, threadId: id });
@@ -495,7 +504,7 @@ function useThreadReadStateMutation({
       showErrorToast: false,
     },
     mutationFn: request,
-    onMutate: (input): Promise<ThreadReadStateTransaction> =>
+    onMutate: (input): ThreadReadStateTransaction =>
       beginThreadReadStateTransaction({
         lastReadAt: getLastReadAt(),
         queryClient,
@@ -542,6 +551,7 @@ export interface ThreadAutoCompactionMutationInput {
 
 export function useSetThreadAutoCompaction() {
   return useMutation({
+    scope: { id: "thread-auto-compaction" },
     meta: {
       errorMessage: "Failed to change automatic compaction.",
     },

@@ -164,7 +164,7 @@ describe("sidebar inline rename", () => {
     );
   });
 
-  it("saves a trimmed value once while Enter and blur overlap, and cannot cancel an in-flight save", async () => {
+  it("closes immediately and saves a trimmed value once while Enter and blur overlap", async () => {
     const pending = deferred();
     const onSave = vi.fn().mockReturnValue(pending.promise);
     render(<RenameRow onSave={onSave} />, { wrapper: SidebarRenameProvider });
@@ -172,12 +172,8 @@ describe("sidebar inline rename", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.blur(input);
     fireEvent.keyDown(input, { key: "Enter" });
-    fireEvent.keyDown(input, { key: "Escape" });
-    await waitFor(() =>
-      expect(onSave).toHaveBeenCalledExactlyOnceWith("New name"),
-    );
-    expect(screen.getByRole("status", { name: "Saving name" })).not.toBeNull();
-    expect(screen.getByRole("textbox").getAttribute("readonly")).toBe("");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("New name");
     await act(async () => pending.resolve());
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -222,7 +218,7 @@ describe("sidebar inline rename", () => {
     expect(onClear).not.toHaveBeenCalled();
   });
 
-  it("retains a rejected draft and retries with the same value", async () => {
+  it("closes immediately when a save later rejects and allows renaming again", async () => {
     const onSave = vi
       .fn()
       .mockRejectedValueOnce(new Error("Network unavailable"))
@@ -230,48 +226,26 @@ describe("sidebar inline rename", () => {
 
     render(<RenameRow onSave={onSave} />, { wrapper: SidebarRenameProvider });
     fireEvent.keyDown(await start(), { key: "Enter" });
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "Could not save the name. Try again.",
-      ),
-    );
-    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe(
-      "New name",
-    );
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
-    expect(onSave.mock.calls).toEqual([["New name"], ["New name"]]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await act(async () => {});
+    fireEvent.keyDown(await start("Retry name"), { key: "Enter" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(onSave.mock.calls).toEqual([["New name"], ["Retry name"]]);
   });
 
-  it("uses the server section conflict and prevents retry for deleted entities", async () => {
+  it("closes immediately when renaming a section even if the save later fails", async () => {
     const onSave = vi
       .fn()
-      .mockRejectedValueOnce(new FakeHttpError(409, "section_name_conflict"))
-      .mockRejectedValueOnce(new FakeHttpError(404, null));
+      .mockRejectedValueOnce(new FakeHttpError(409, "section_name_conflict"));
 
     render(<RenameRow kind="section" onSave={onSave} />, {
       wrapper: SidebarRenameProvider,
     });
     fireEvent.keyDown(await start(), { key: "Enter" });
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "A section with this name already exists.",
-      ),
-    );
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "Another name" },
-    });
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "This item no longer exists.",
-      ),
-    );
-    expect(screen.getByRole("textbox").hasAttribute("readonly")).toBe(true);
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    expect(onSave).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(screen.queryByRole("textbox")).toBeNull();
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledExactlyOnceWith("New name"),
+    );
   });
 
   it("saves on departure without stealing focus after the response", async () => {
@@ -400,19 +374,16 @@ describe("compact menu rename", () => {
     },
   );
 
-  it("keeps the dialog open with the error when saving fails, and discards on dismiss", async () => {
+  it("closes the dialog immediately on submit even when saving later fails", async () => {
     const onSave = vi.fn().mockRejectedValue(new Error("offline"));
     render(<RenameRow onSave={onSave} />, { wrapper: CompactProviders });
     fireEvent.click(screen.getByRole("button", { name: "Menu rename first" }));
     const input = await screen.findByRole("textbox", { name: "first name" });
     fireEvent.change(input, { target: { value: "Unsaved" } });
     fireEvent.click(screen.getByRole("button", { name: "Rename thread" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "Could not save the name. Try again.",
-    );
-    fireEvent.keyDown(input, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(onSave).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("Unsaved");
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Menu rename first" }));
     expect(
       (

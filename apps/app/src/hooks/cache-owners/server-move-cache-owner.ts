@@ -17,12 +17,12 @@ export function invalidateServerMoveStatus({
   });
 }
 
-export async function applyServerMoveStatus({
+export function applyServerMoveStatus({
   move,
   queryClient,
-}: ApplyServerMoveStatusArgs): Promise<void> {
+}: ApplyServerMoveStatusArgs): void {
   const queryKey = serverMoveStatusQueryKey();
-  await queryClient.cancelQueries({ queryKey });
+  void queryClient.cancelQueries({ queryKey });
   queryClient.setQueryData<ServerMoveStatusResponse>(queryKey, (previous) => ({
     move,
     lastMove: previous?.lastMove ?? null,

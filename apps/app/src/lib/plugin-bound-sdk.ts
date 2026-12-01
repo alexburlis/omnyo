@@ -92,7 +92,7 @@ function createOptimisticThreadMutationBatcher(
     let transaction;
 
     try {
-      transaction = await beginThreadMetadataBatchTransaction({
+      transaction = beginThreadMetadataBatchTransaction({
         queryClient,
         updates: batch.map(({ args, operation }) => ({
           threadId: args.threadId,
@@ -188,7 +188,7 @@ async function withOptimisticReadState(
   lastReadAt: number | null,
   request: () => ReturnType<OmnyoSdkAreas["threads"]["markRead"]>,
 ): ReturnType<OmnyoSdkAreas["threads"]["markRead"]> {
-  const transaction = await beginThreadReadStateTransaction({
+  const transaction = beginThreadReadStateTransaction({
     lastReadAt,
     queryClient,
     threadId,
@@ -222,7 +222,7 @@ export async function runThreadShelfMutation({
   shelvedAt,
   threadId,
 }: ThreadShelfMutationArgs): Promise<ThreadMutationResult> {
-  const transaction = await beginThreadShelfTransaction({
+  const transaction = beginThreadShelfTransaction({
     queryClient,
     shelvedAt,
     threadId,
@@ -253,15 +253,15 @@ const NO_THREAD_TRANSACTION: InboxMoveThreadTransaction = {
   settle: () => {},
 };
 
-async function beginInboxArchiveThreadTransaction(
+function beginInboxArchiveThreadTransaction(
   queryClient: QueryClient,
   rootIds: readonly string[],
-): Promise<InboxMoveThreadTransaction> {
+): InboxMoveThreadTransaction {
   const transactions: ArchiveThreadsTransaction[] = [];
 
   for (const threadId of rootIds)
     transactions.push(
-      await beginArchiveThreadAndChildrenTransaction({ queryClient, threadId }),
+      beginArchiveThreadAndChildrenTransaction({ queryClient, threadId }),
     );
 
   return {
@@ -280,12 +280,12 @@ async function beginInboxArchiveThreadTransaction(
   };
 }
 
-async function beginInboxShelfThreadTransaction(
+function beginInboxShelfThreadTransaction(
   queryClient: QueryClient,
   threadId: string,
   shelved: boolean,
-): Promise<InboxMoveThreadTransaction> {
-  const transaction = await beginThreadShelfTransaction({
+): InboxMoveThreadTransaction {
+  const transaction = beginThreadShelfTransaction({
     queryClient,
     shelvedAt: shelved ? Date.now() : null,
     threadId,
@@ -301,10 +301,10 @@ async function beginInboxShelfThreadTransaction(
   };
 }
 
-async function beginInboxUnarchiveThreadTransaction(
+function beginInboxUnarchiveThreadTransaction(
   queryClient: QueryClient,
   rootIds: readonly string[],
-): Promise<InboxMoveThreadTransaction> {
+): InboxMoveThreadTransaction {
   const transactions: {
     threadId: string;
     transaction: ThreadListMutationTransaction;
@@ -313,7 +313,7 @@ async function beginInboxUnarchiveThreadTransaction(
   for (const threadId of rootIds)
     transactions.push({
       threadId,
-      transaction: await beginUnarchiveThreadTransaction({
+      transaction: beginUnarchiveThreadTransaction({
         queryClient,
         threadId,
       }),
@@ -345,7 +345,7 @@ async function beginInboxUnarchiveThreadTransaction(
 function beginInboxActThreadTransaction(
   queryClient: QueryClient,
   request: InboxActRequest,
-): Promise<InboxMoveThreadTransaction> {
+): InboxMoveThreadTransaction {
   switch (request.action) {
     case "archive":
       return beginInboxArchiveThreadTransaction(queryClient, [
@@ -360,14 +360,14 @@ function beginInboxActThreadTransaction(
         request.shelved,
       );
     default:
-      return Promise.resolve(NO_THREAD_TRANSACTION);
+      return NO_THREAD_TRANSACTION;
   }
 }
 
 function beginInboxUndoThreadTransaction(
   queryClient: QueryClient,
   request: InboxActRequest,
-): Promise<InboxMoveThreadTransaction> {
+): InboxMoveThreadTransaction {
   switch (request.action) {
     case "archive":
       return beginInboxUnarchiveThreadTransaction(queryClient, [
@@ -385,7 +385,7 @@ function beginInboxUndoThreadTransaction(
         !request.shelved,
       );
     default:
-      return Promise.resolve(NO_THREAD_TRANSACTION);
+      return NO_THREAD_TRANSACTION;
   }
 }
 
@@ -479,7 +479,7 @@ export async function runInboxAct({
       ? null
       : captureInboxRows(before, inboxActThreadIds(request));
 
-  const threadTransaction = await beginInboxActThreadTransaction(
+  const threadTransaction = beginInboxActThreadTransaction(
     queryClient,
     request,
   );
@@ -510,7 +510,7 @@ export async function runInboxUndo({
 
   if (move === undefined) return send();
 
-  const threadTransaction = await beginInboxUndoThreadTransaction(
+  const threadTransaction = beginInboxUndoThreadTransaction(
     queryClient,
     move.request,
   );
@@ -570,7 +570,7 @@ async function withSidebarGroupTransaction<T>(
   const transaction =
     mutation === null
       ? undefined
-      : await beginSidebarGroupTransaction({ queryClient, mutation });
+      : beginSidebarGroupTransaction({ queryClient, mutation });
 
   try {
     return await run();
@@ -623,7 +623,7 @@ export function bindSdkToPlugin(
     environments: {
       ...sdk.environments,
       async archiveThreads(args) {
-        const transaction = await beginArchiveEnvironmentThreadsTransaction({
+        const transaction = beginArchiveEnvironmentThreadsTransaction({
           environmentId: args.environmentId,
           queryClient,
         });
@@ -651,7 +651,7 @@ export function bindSdkToPlugin(
         const transaction =
           args.name === undefined
             ? undefined
-            : await beginEnvironmentNameUpdateTransaction({
+            : beginEnvironmentNameUpdateTransaction({
                 environmentId: args.environmentId,
                 name: args.name,
                 queryClient,
@@ -804,7 +804,7 @@ export function bindSdkToPlugin(
         });
       },
       async unarchive(args) {
-        const transaction = await beginUnarchiveThreadTransaction({
+        const transaction = beginUnarchiveThreadTransaction({
           queryClient,
           threadId: args.threadId,
         });

@@ -351,10 +351,7 @@ export function ArchivedThreadsSettingsSection() {
                     </RouteAnchor>
                     <ThreadUnarchiveButton
                       variant="secondary"
-                      isPending={
-                        unarchiveThread.isPending &&
-                        unarchiveThread.variables?.id === thread.id
-                      }
+                      isPending={false}
                       onUnarchive={() =>
                         unarchiveThread.mutate({ id: thread.id })
                       }

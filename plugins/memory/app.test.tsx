@@ -92,4 +92,70 @@ describe("memory settings", () => {
     );
     await waitFor(() => expect(slot.queryByText("validation")).toBeNull());
   });
+
+  it("updates memory optimistically and rolls back on failure", async () => {
+    let rejectSave!: (error: Error) => void;
+
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          listMemories: () => ({ memories: [memory] }),
+          updateMemory: () =>
+            new Promise((_, reject) => {
+              rejectSave = reject;
+            }),
+        },
+      },
+    );
+
+    expect(await slot.findByText("validation")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Edit" }));
+    fireEvent.change(slot.getByLabelText("Memory summary"), {
+      target: { value: "Optimistic summary" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Save" }));
+
+    expect(slot.getByText("Optimistic summary")).toBeTruthy();
+    expect(slot.queryByLabelText("Memory summary")).toBeNull();
+
+    rejectSave(new Error("Version conflict"));
+
+    await waitFor(() => {
+      expect(slot.getByText("Run focused tests.")).toBeTruthy();
+      expect(slot.getByText("Version conflict")).toBeTruthy();
+    });
+  });
+
+  it("deletes memory optimistically and restores it on failure", async () => {
+    let rejectDelete!: (error: Error) => void;
+
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          listMemories: () => ({ memories: [memory] }),
+          deleteMemory: () =>
+            new Promise((_, reject) => {
+              rejectDelete = reject;
+            }),
+        },
+      },
+    );
+
+    expect(await slot.findByText("validation")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Delete validation" }));
+    fireEvent.click(slot.getByRole("button", { name: "Delete memory" }));
+
+    expect(slot.queryByText("validation")).toBeNull();
+
+    rejectDelete(new Error("Delete failed"));
+
+    await waitFor(() => {
+      expect(slot.getByText("validation")).toBeTruthy();
+      expect(slot.getByText("Delete failed")).toBeTruthy();
+    });
+  });
 });

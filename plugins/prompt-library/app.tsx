@@ -253,6 +253,10 @@ function PromptLibraryPopup() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
   const handledReloadRef = useRef(0);
+  const mutationGenRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+  const pendingStarIdsRef = useRef(new Map<string, Promise<string | null>>());
+  const cancelledOptimisticStarsRef = useRef(new Set<string>());
 
   useEffect(() => {
     const root = rootRef.current;
@@ -316,6 +320,8 @@ function PromptLibraryPopup() {
         );
 
         try {
+          const startedGen = mutationGenRef.current;
+
           const next = await rpc.call("search", {
             query,
             scope,
@@ -323,6 +329,12 @@ function PromptLibraryPopup() {
             threadId: targets.threadId,
             composer: kind,
           });
+
+          if (mutationGenRef.current !== startedGen) {
+            finish(() => {});
+
+            return;
+          }
 
           const settled = { ...next, query };
           const map = promptSearchCache.get(rpc) ?? new Map();
@@ -411,21 +423,164 @@ function PromptLibraryPopup() {
   };
 
   const starPrompt = ({ text, mentions }: ComposerDraft) => {
-    rpc
-      .call("star", { prompt: { text, mentions } })
-      .then(reload)
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : String(cause)),
+    const gen = (mutationGenRef.current += 1);
+    inFlightMutationsRef.current += 1;
+    const optimisticId = `optimistic_star_${gen}`;
+    const trimmed = text.trim();
+    const snapshot = result;
+    setError(null);
+
+    if (snapshot !== null) {
+      promptSearchCache.delete(rpc);
+
+      const updated = snapshot.prompts.map((entry) =>
+        (entry.kind === "recent" || entry.kind === "saved") &&
+        entry.prompt.text.trim() === trimmed
+          ? { ...entry, starredId: optimisticId }
+          : entry,
       );
+
+      const hasStarred = updated.some(
+        (entry) =>
+          entry.kind === "starred" && entry.prompt.text.trim() === trimmed,
+      );
+
+      const prompts =
+        !ranked && !hasStarred
+          ? [
+              {
+                kind: "starred" as const,
+                id: optimisticId,
+                prompt: { text, mentions },
+                snippet: { text, highlights: [] },
+                createdAt: Date.now(),
+                lastUsedAt: null,
+              },
+              ...updated,
+            ]
+          : updated;
+
+      setResult({ ...snapshot, prompts });
+    }
+
+    const starRequest = rpc
+      .call("star", { prompt: { text, mentions } })
+      .then(
+        ({ id }) => {
+          if (cancelledOptimisticStarsRef.current.delete(optimisticId)) {
+            return rpc.call("unstar", { id }).then(() => id);
+          }
+
+          if (inFlightMutationsRef.current === 1) {
+            reload();
+          }
+
+          return id;
+        },
+        (cause: unknown) => {
+          cancelledOptimisticStarsRef.current.delete(optimisticId);
+
+          if (mutationGenRef.current === gen) {
+            setResult(snapshot);
+          }
+
+          setError(cause instanceof Error ? cause.message : String(cause));
+
+          return null;
+        },
+      )
+      .finally(() => {
+        pendingStarIdsRef.current.delete(optimisticId);
+        inFlightMutationsRef.current = Math.max(
+          0,
+          inFlightMutationsRef.current - 1,
+        );
+      });
+
+    pendingStarIdsRef.current.set(optimisticId, starRequest);
   };
 
   const unstar = (id: string) => {
-    rpc
-      .call("unstar", { id })
-      .then(reload)
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : String(cause)),
+    const gen = (mutationGenRef.current += 1);
+    inFlightMutationsRef.current += 1;
+    const snapshot = result;
+    setError(null);
+
+    if (snapshot !== null) {
+      promptSearchCache.delete(rpc);
+
+      const hasDuplicatePrompt = (targetText: string) =>
+        snapshot.prompts.some(
+          (entry) =>
+            entry.kind !== "starred" && entry.prompt.text === targetText,
+        );
+
+      const prompts = snapshot.prompts.flatMap((entry) => {
+        if (entry.kind === "starred" && entry.id === id) {
+          if (ranked && !hasDuplicatePrompt(entry.prompt.text)) {
+            return [
+              {
+                kind: "recent" as const,
+                id: entry.id,
+                prompt: entry.prompt,
+                snippet: entry.snippet,
+                createdAt: entry.createdAt,
+                projectId: targets.projectId ?? "",
+                projectName: null,
+                threadId: "",
+                starredId: null,
+              },
+            ];
+          }
+
+          return [];
+        }
+
+        if (
+          (entry.kind === "recent" || entry.kind === "saved") &&
+          entry.starredId === id
+        ) {
+          return [{ ...entry, starredId: null }];
+        }
+
+        return [entry];
+      });
+
+      setResult({ ...snapshot, prompts });
+    }
+
+    if (pendingStarIdsRef.current.has(id)) {
+      cancelledOptimisticStarsRef.current.add(id);
+      inFlightMutationsRef.current = Math.max(
+        0,
+        inFlightMutationsRef.current - 1,
       );
+
+      return;
+    }
+
+    void rpc
+      .call("unstar", { id })
+      .then(
+        () => {
+          if (inFlightMutationsRef.current === 1) {
+            reload();
+          }
+        },
+        (cause: unknown) => {
+          if (mutationGenRef.current === gen) {
+            setResult(snapshot);
+          }
+
+          setError(cause instanceof Error ? cause.message : String(cause));
+        },
+      )
+      .finally(() => {
+        inFlightMutationsRef.current = Math.max(
+          0,
+          inFlightMutationsRef.current - 1,
+        );
+      });
   };
 
   const toggleStar = (row: Row) => {

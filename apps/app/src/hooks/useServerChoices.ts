@@ -2,8 +2,10 @@ import { useContext, useEffect, useState } from "react";
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { appQueryClient } from "@/lib/app-query-client";
 import { getServerChoices, type ServerChoice } from "@/lib/server-choices";
-
-const SERVER_CHOICES_QUERY_KEY = ["serverChoices"] as const;
+import {
+  applyServerChoices,
+  SERVER_CHOICES_QUERY_KEY,
+} from "./cache-owners/server-choices-cache-owner";
 
 const SERVER_CHOICES_STALE_MS = 5 * 60_000;
 
@@ -37,7 +39,7 @@ export function useServerChoices() {
       if (disposed) return;
 
       if (hasProvider) {
-        queryClient.setQueryData(SERVER_CHOICES_QUERY_KEY, choices);
+        applyServerChoices({ queryClient, choices });
       } else {
         setFallbackChoices(choices);
       }

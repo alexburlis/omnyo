@@ -26,6 +26,7 @@ export function useContinueThread() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: { showErrorToast: false },
     mutationFn: (
       input: string | { threadId: string; now?: boolean; model?: string },
     ) =>

@@ -2232,9 +2232,9 @@ describe("detail disable workspace cleanup", () => {
       await waitFor(() =>
         expect(
           screen
-            .getByRole("switch", { name: "Disable GitHub" })
+            .getByRole("switch", { name: "Enable GitHub" })
             .hasAttribute("disabled"),
-        ).toBe(true),
+        ).toBe(false),
       );
       await waitFor(() => expect(complete).toBeDefined());
       expect(store.get(splitLayoutAtom)).toEqual(layout);
@@ -2254,6 +2254,9 @@ describe("detail disable workspace cleanup", () => {
       );
 
       if (fails) {
+        expect(
+          await screen.findByRole("switch", { name: "Disable GitHub" }),
+        ).toBeDefined();
         expect(store.get(splitLayoutAtom)).toEqual(layout);
         expect(store.get(maximizedPaneIdAtom)).toBe("github");
         expect(screen.getByTestId("route-path").textContent).toBe(

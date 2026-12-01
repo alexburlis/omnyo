@@ -913,9 +913,7 @@ export function ThreadDetailPromptArea({
   });
 
   const isQueueMutationPending =
-    createQueuedMessage.isPending ||
-    queuedMessageActionPending ||
-    isFollowUpShortcutSending;
+    queuedMessageActionPending || isFollowUpShortcutSending;
 
   const isFollowUpSubmitting =
     createThread.isPending || isFollowUpShortcutSending;
@@ -1737,16 +1735,9 @@ export function ThreadDetailPromptArea({
     [],
   );
 
-  const isUnarchiveCurrentThreadPending =
-    unarchiveThread.isPending && unarchiveThread.variables?.id === thread.id;
-
   const handleUnarchiveCurrentThread = useCallback(() => {
     unarchiveThread.mutate({ id: thread.id });
   }, [thread.id, unarchiveThread]);
-
-  const isRestoreCurrentEnvironmentPending =
-    restoreThreadEnvironment.isPending &&
-    restoreThreadEnvironment.variables?.id === thread.id;
 
   const handleRestoreCurrentEnvironment = useCallback(() => {
     restoreThreadEnvironment.mutate({ id: thread.id });
@@ -2003,18 +1994,13 @@ export function ThreadDetailPromptArea({
     () => (
       <ThreadPromptModeCard
         activePromptMode={activePromptMode}
-        isExitPending={cancelThreadPlan.isPending}
+        isExitPending={false}
         isExpanded={isPromptModeExpanded}
         onExitPlanMode={handleCancelPlan}
         onToggle={() => setIsPromptModeExpanded((value) => !value)}
       />
     ),
-    [
-      activePromptMode,
-      cancelThreadPlan.isPending,
-      handleCancelPlan,
-      isPromptModeExpanded,
-    ],
+    [activePromptMode, handleCancelPlan, isPromptModeExpanded],
   );
 
   usePublishPluginComposerHost(
@@ -2225,7 +2211,7 @@ export function ThreadDetailPromptArea({
               ? {
                   archivedAt: thread.archivedAt,
                   onUnarchive: handleUnarchiveCurrentThread,
-                  unarchivePending: isUnarchiveCurrentThreadPending,
+                  unarchivePending: false,
                 }
               : null
           }
@@ -2237,7 +2223,7 @@ export function ThreadDetailPromptArea({
                   ...(canRestoreEnvironment
                     ? {
                         onRestore: handleRestoreCurrentEnvironment,
-                        restorePending: isRestoreCurrentEnvironmentPending,
+                        restorePending: false,
                       }
                     : {}),
                 }
@@ -2269,8 +2255,6 @@ export function ThreadDetailPromptArea({
       handleRestoreCurrentEnvironment,
       canRestoreEnvironment,
       environmentGoneStatus,
-      isRestoreCurrentEnvironmentPending,
-      isUnarchiveCurrentThreadPending,
       activePromptModeCard,
       isTodoExpanded,
       activeWorkflows,

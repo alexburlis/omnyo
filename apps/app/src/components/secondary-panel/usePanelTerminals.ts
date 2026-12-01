@@ -120,10 +120,10 @@ export function usePanelTerminals({
   );
 
   const isStarting = createTerminal.isPending;
-  const canStart = createTarget !== null && !isStarting;
+  const canStart = createTarget !== null;
 
   const start = useCallback(() => {
-    if (createTarget === null || createTerminal.isPending) return;
+    if (createTarget === null) return;
     void createTerminal
       .mutateAsync({
         cols: DEFAULT_TERMINAL_COLS,
@@ -148,13 +148,28 @@ export function usePanelTerminals({
 
   const close = useCallback(
     (terminalId: string) => {
-      void closeTerminal(terminalId)
-        .then((closed) => {
-          if (closed) removeTerminalTab(terminalId);
-        })
-        .catch(() => undefined);
+      let restoreTarget: TerminalCreateTarget | undefined;
+
+      void closeTerminal(terminalId, {
+        onBeforeClose: () => {
+          updatePanelState((state) => {
+            const tab = state.secondary.tabs.find(
+              (entry) =>
+                entry.kind === "terminal" && entry.terminalId === terminalId,
+            );
+
+            if (tab?.kind === "terminal") restoreTarget = tab.target;
+
+            return state;
+          });
+          removeTerminalTab(terminalId);
+        },
+        onRollback: () => {
+          select(terminalId, restoreTarget);
+        },
+      }).catch(() => undefined);
     },
-    [closeTerminal, removeTerminalTab],
+    [closeTerminal, removeTerminalTab, select, updatePanelState],
   );
 
   const handleAutoFocusHandled = useCallback(

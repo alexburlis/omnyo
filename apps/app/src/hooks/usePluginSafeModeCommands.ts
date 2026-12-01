@@ -3,7 +3,9 @@ import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { appToast } from "@/components/ui/app-toast";
 import {
   applyPluginSafeMode,
+  beginPluginSafeModeTransaction,
   invalidatePluginList,
+  rollbackPluginSafeModeTransaction,
 } from "@/hooks/cache-owners/plugin-cache-owner";
 import {
   setPluginSafeMode,
@@ -19,6 +21,12 @@ export function usePluginSafeModeCommands(options?: {
 
   function run(enabled: boolean): boolean {
     if (!enabledCommand) return false;
+
+    const transaction = beginPluginSafeModeTransaction({
+      queryClient,
+      enabled,
+    });
+
     void setPluginSafeMode(fetch, enabled)
       .then(
         (result) => {
@@ -47,6 +55,7 @@ export function usePluginSafeModeCommands(options?: {
           );
         },
         (error: unknown) => {
+          rollbackPluginSafeModeTransaction({ queryClient, transaction });
           appToast.error(
             enabled
               ? "Failed to turn on plugin safe mode"

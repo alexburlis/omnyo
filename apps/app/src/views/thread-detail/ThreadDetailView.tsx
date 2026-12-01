@@ -1902,7 +1902,11 @@ function ThreadDetailViewInternal(
       }
 
       beforeStart?.();
-      const toastId = appToast.loading(loadingTitle);
+      const isServerConfirmed = payload.action === "pull_request_merge";
+
+      const toastId = isServerConfirmed
+        ? appToast.loading(loadingTitle)
+        : undefined;
 
       try {
         const response = await requestEnvironmentActionAsync({
@@ -1914,10 +1918,12 @@ function ThreadDetailViewInternal(
           throw new Error(`Expected ${payload.action} action response.`);
         }
 
-        appToast.success(response.message, { id: toastId });
+        if (toastId !== undefined) {
+          appToast.success(response.message, { id: toastId });
+        }
       } catch (error) {
         appToast.error(errorTitle, {
-          id: toastId,
+          ...(toastId !== undefined ? { id: toastId } : {}),
           description: getMutationErrorMessage({
             error,
             fallbackMessage,
@@ -2154,7 +2160,9 @@ function ThreadDetailViewInternal(
         workspaceStatus,
         pullRequest,
         pullRequestHandlers: {
-          isPending: requestEnvironmentAction.isPending,
+          isPending:
+            requestEnvironmentAction.isPending &&
+            requestEnvironmentAction.variables?.action === "pull_request_merge",
           mergeMethod: pullRequestMergeMethod,
           onMarkReady: () =>
             runPullRequestAction({
@@ -2193,6 +2201,7 @@ function ThreadDetailViewInternal(
       pullRequest,
       pullRequestMergeMethod,
       requestEnvironmentAction.isPending,
+      requestEnvironmentAction.variables?.action,
       runPullRequestAction,
       setPullRequestMergeMethod,
       threadGitPhase,
@@ -2953,7 +2962,7 @@ function ThreadDetailViewInternal(
             thread.lifecycleOwnerThreadId == null
               ? {
                   kind: "lost-parent",
-                  pending: updateThread.isPending,
+                  pending: false,
                   takeOver: () => handleAssignParent(null),
                 }
               : { kind: "unavailable-workflow" }
@@ -3236,8 +3245,7 @@ function ThreadDetailViewInternal(
               mergeBaseBranchOptions,
               mergeBaseRemoteBranchOptions,
               isLoadingMergeBaseBranchOptions,
-              updateThreadPending:
-                updateThread.isPending || updateEnvironment.isPending,
+              updateThreadPending: false,
               storage: metadataStorage,
               onAssignParent: handleAssignParent,
               onParentSelectorOpenChange: handleParentSelectorOpenChange,

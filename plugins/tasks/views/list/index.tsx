@@ -193,6 +193,23 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
 
   const moveToProject = useCallback(
     (task: Task, targetProjectId: string) => {
+      const previous = tasksQuery.data;
+      const gen = tasksQuery.beginMutation();
+
+      tasksQuery.mutate((current) => {
+        if (!current) return current;
+
+        if (projectId !== null && targetProjectId !== projectId) {
+          return current.filter((entry) => entry.id !== task.id);
+        }
+
+        return current.map((entry) =>
+          entry.id === task.id
+            ? { ...entry, projectId: targetProjectId }
+            : entry,
+        );
+      });
+
       rpc
         .call("moveTaskToProject", {
           taskId: task.id,
@@ -200,12 +217,37 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         })
         .then(
           (result) => {
-            if (!result.ok) toast.error(result.error.message);
+            if (!result.ok) {
+              if (tasksQuery.currentMutationGen() === gen) {
+                tasksQuery.mutate(() => previous);
+              }
+
+              toast.error(result.error.message);
+
+              return;
+            }
+
+            if (tasksQuery.currentMutationGen() === gen) {
+              tasksQuery.mutate((current) =>
+                current?.map((entry) =>
+                  entry.id === task.id ? result.task : entry,
+                ),
+              );
+            }
           },
-          (error: unknown) => toast.error(errorMessage(error)),
-        );
+          (error: unknown) => {
+            if (tasksQuery.currentMutationGen() === gen) {
+              tasksQuery.mutate(() => previous);
+            }
+
+            toast.error(errorMessage(error));
+          },
+        )
+        .finally(() => {
+          tasksQuery.endMutation();
+        });
     },
-    [rpc],
+    [projectId, rpc, tasksQuery],
   );
 
   const projectsById = useMemo(

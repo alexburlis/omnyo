@@ -292,7 +292,7 @@ export function ProvidersSettingsSection({
     (provider) => !provider.enabled || !provider.pluginEnabled,
   );
 
-  const controlsDisabled = disabled || setEnabled.isPending;
+  const controlsDisabled = disabled;
   const serverProviders: ProviderInfo[] = providersQuery.data ?? [];
   const [optimisticOrder, setOptimisticOrder] = useState<string[] | null>(null);
   const providers = applyProviderOrder(serverProviders, optimisticOrder);

@@ -119,7 +119,7 @@ function SubTasksSection({
   ref: React.Ref<HTMLElement>;
   task: Task;
   subtasks: Task[];
-  onCreate: (title: string) => Promise<boolean>;
+  onCreate: (title: string) => Promise<boolean> | boolean | void;
 }) {
   const navigation = useTasksNavigation();
 
@@ -147,7 +147,21 @@ function DetailSkeleton() {
   );
 }
 
-function TaskDetail({ task }: { task: Task }) {
+function TaskDetail({
+  task,
+  onMutateTask,
+  beginTaskMutation,
+  endTaskMutation,
+  currentTaskMutationGen,
+}: {
+  task: Task;
+  onMutateTask: (
+    updater: (current: Task | null | undefined) => Task | null | undefined,
+  ) => void;
+  beginTaskMutation: () => number;
+  endTaskMutation: () => void;
+  currentTaskMutationGen: () => number;
+}) {
   const rpc = useTasksRpc();
   const delegationRpc = useRpc<DelegationRpcContract>();
   const navigation = useTasksNavigation();
@@ -253,18 +267,52 @@ function TaskDetail({ task }: { task: Task }) {
     return () => window.clearInterval(timer);
   }, [hasActivePullRequest, refreshPullRequests]);
 
+  const latestTaskUpdateGenRef = useRef(0);
+
   const updateTask = async (
     input: TaskPropertyUpdate & { title?: string; description?: string },
   ) => {
+    const previous = task;
+    const gen = beginTaskMutation();
+    latestTaskUpdateGenRef.current = gen;
+
+    onMutateTask((current) =>
+      current
+        ? {
+            ...current,
+            ...input,
+            updatedAt: new Date().toISOString(),
+          }
+        : current,
+    );
+
     try {
       const result = await rpc.call("updateTask", {
         taskId: task.id,
         ...input,
       });
 
-      if (!result.ok) toast.error(result.error.message);
+      if (!result.ok) {
+        if (latestTaskUpdateGenRef.current === gen) {
+          onMutateTask(() => previous);
+        }
+
+        toast.error(result.error.message);
+
+        return;
+      }
+
+      if (latestTaskUpdateGenRef.current === gen) {
+        onMutateTask(() => result.task);
+      }
     } catch (error) {
+      if (latestTaskUpdateGenRef.current === gen) {
+        onMutateTask(() => previous);
+      }
+
       toast.error(errorMessage(error));
+    } finally {
+      endTaskMutation();
     }
   };
 
@@ -321,6 +369,30 @@ function TaskDetail({ task }: { task: Task }) {
   };
 
   const createSubtask = async (title: string): Promise<boolean> => {
+    const previous = subtasks.data;
+    const gen = subtasks.beginMutation();
+    const optimisticId = `optimistic_sub_${gen}_${Date.now()}`;
+    const now = new Date().toISOString();
+
+    const optimisticSubtask: Task = {
+      id: optimisticId,
+      projectId: task.projectId,
+      number: (previous?.length ?? 0) + 1,
+      key: "…",
+      title,
+      description: "",
+      status: "todo",
+      priority: "none",
+      dueDate: null,
+      parentTaskId: task.id,
+      position: (previous?.at(-1)?.position ?? 0) + 1,
+      createdAt: now,
+      updatedAt: now,
+      labelIds: [],
+    };
+
+    subtasks.mutate((current) => [...(current ?? []), optimisticSubtask]);
+
     try {
       const result = await rpc.call("createTask", {
         projectId: task.projectId,
@@ -330,18 +402,138 @@ function TaskDetail({ task }: { task: Task }) {
       });
 
       if (!result.ok) {
+        subtasks.mutate((current) =>
+          (current ?? []).filter((entry) => entry.id !== optimisticId),
+        );
         toast.error(result.error.message);
 
         return false;
       }
 
-      subtasks.refresh();
+      subtasks.mutate((current) => {
+        const list = current ?? [];
+        const hasOptimistic = list.some((entry) => entry.id === optimisticId);
+
+        return hasOptimistic
+          ? list.map((entry) =>
+              entry.id === optimisticId ? result.task : entry,
+            )
+          : [...list, result.task];
+      });
 
       return true;
     } catch (error) {
+      subtasks.mutate((current) =>
+        (current ?? []).filter((entry) => entry.id !== optimisticId),
+      );
       toast.error(errorMessage(error));
 
       return false;
+    } finally {
+      subtasks.endMutation();
+    }
+  };
+
+  const createLabelOptimistic = async (name: string, color: string) => {
+    const labelGen = labels.beginMutation();
+    const taskGen = beginTaskMutation();
+    const optimisticId = `optimistic_lbl_${labelGen}_${Date.now()}`;
+    const previousLabelIds = task.labelIds;
+    latestTaskUpdateGenRef.current = taskGen;
+
+    labels.mutate((current) => [
+      ...(current ?? []),
+      { id: optimisticId, projectId: task.projectId, name, color },
+    ]);
+    onMutateTask((current) =>
+      current
+        ? { ...current, labelIds: [...current.labelIds, optimisticId] }
+        : current,
+    );
+
+    try {
+      const { label } = await rpc.call("createLabel", {
+        projectId: task.projectId,
+        name,
+        color,
+      });
+
+      labels.mutate((current) =>
+        (current ?? []).map((entry) =>
+          entry.id === optimisticId ? label : entry,
+        ),
+      );
+      let resolvedIds: string[] = [...previousLabelIds, label.id];
+
+      onMutateTask((current) => {
+        if (!current) return current;
+
+        resolvedIds = current.labelIds.some((id) => id === optimisticId)
+          ? current.labelIds.map((id) => (id === optimisticId ? label.id : id))
+          : [...current.labelIds, label.id];
+
+        return { ...current, labelIds: resolvedIds };
+      });
+
+      const updated = await rpc.call("updateTask", {
+        taskId: task.id,
+        labelIds: resolvedIds,
+      });
+
+      if (!updated.ok) {
+        if (currentTaskMutationGen() === taskGen) {
+          onMutateTask((current) =>
+            current ? { ...current, labelIds: previousLabelIds } : current,
+          );
+        }
+
+        throw new Error(updated.error.message);
+      }
+    } catch (error) {
+      labels.mutate((current) =>
+        (current ?? []).filter((entry) => entry.id !== optimisticId),
+      );
+      onMutateTask((current) =>
+        current
+          ? {
+              ...current,
+              labelIds: current.labelIds.filter((id) => id !== optimisticId),
+            }
+          : current,
+      );
+      throw error;
+    } finally {
+      labels.endMutation();
+      endTaskMutation();
+    }
+  };
+
+  const updateProjectLinkOptimistic = async (
+    projectId: string,
+    linkedAppProjectId: string | null,
+  ) => {
+    const previous = projects.data;
+    const gen = projects.beginMutation();
+
+    projects.mutate((current) =>
+      current?.map((entry) =>
+        entry.id === projectId ? { ...entry, linkedAppProjectId } : entry,
+      ),
+    );
+
+    try {
+      await rpc.call("updateProject", {
+        projectId,
+        linkedAppProjectId,
+      });
+    } catch (error) {
+      if (projects.currentMutationGen() === gen) {
+        projects.mutate(() => previous);
+      }
+
+      throw error;
+    } finally {
+      projects.endMutation();
     }
   };
 
@@ -400,6 +592,7 @@ function TaskDetail({ task }: { task: Task }) {
             presets={presets.data}
             onUpdate={(update) => void updateTask(update)}
             onMoveToProject={(projectId) => void moveToProject(projectId)}
+            onCreateLabel={createLabelOptimistic}
             onError={(message) => toast.error(message)}
             className="mb-4 @[45rem]:hidden"
           />
@@ -443,13 +636,41 @@ function TaskDetail({ task }: { task: Task }) {
           <AttachmentsGrid
             attachments={attachments.data ?? []}
             onRemove={async (attachment) => {
-              const result = await rpc.call("deleteAttachment", {
-                attachmentId: attachment.id,
-                removeDescriptionReferences: true,
-              });
+              const previous = attachments.data ?? [];
 
-              if (!result.ok) throw new Error(result.error.message);
-              attachments.refresh();
+              const index = previous.findIndex(
+                (entry) => entry.id === attachment.id,
+              );
+
+              attachments.beginMutation();
+              attachments.mutate((current) =>
+                (current ?? []).filter((entry) => entry.id !== attachment.id),
+              );
+
+              try {
+                const result = await rpc.call("deleteAttachment", {
+                  attachmentId: attachment.id,
+                  removeDescriptionReferences: true,
+                });
+
+                if (!result.ok) throw new Error(result.error.message);
+              } catch (error) {
+                attachments.mutate((current) => {
+                  const list = [...(current ?? [])];
+
+                  if (!list.some((entry) => entry.id === attachment.id)) {
+                    const insertAt =
+                      index >= 0 && index <= list.length ? index : list.length;
+
+                    list.splice(insertAt, 0, attachment);
+                  }
+
+                  return list;
+                });
+                throw error;
+              } finally {
+                attachments.endMutation();
+              }
             }}
             onError={(message) => toast.error(message)}
           />
@@ -475,12 +696,43 @@ function TaskDetail({ task }: { task: Task }) {
                   pullRequests.data?.unavailableThreadIds ?? []
                 }
                 onDetach={async (thread) => {
-                  await delegationRpc.call("taskThreadsDetach", {
-                    taskId: task.id,
-                    threadId: thread.threadId,
-                  });
-                  threads.refresh();
-                  pullRequests.refresh();
+                  const previous = threads.data ?? [];
+
+                  const index = previous.findIndex(
+                    (entry) => entry.id === thread.id,
+                  );
+
+                  threads.beginMutation();
+                  threads.mutate((current) =>
+                    (current ?? []).filter((entry) => entry.id !== thread.id),
+                  );
+
+                  try {
+                    await delegationRpc.call("taskThreadsDetach", {
+                      taskId: task.id,
+                      threadId: thread.threadId,
+                    });
+                    threads.refresh();
+                    pullRequests.refresh();
+                  } catch (error) {
+                    threads.mutate((current) => {
+                      const list = [...(current ?? [])];
+
+                      if (!list.some((entry) => entry.id === thread.id)) {
+                        const insertAt =
+                          index >= 0 && index <= list.length
+                            ? index
+                            : list.length;
+
+                        list.splice(insertAt, 0, thread);
+                      }
+
+                      return list;
+                    });
+                    throw error;
+                  } finally {
+                    threads.endMutation();
+                  }
                 }}
                 onError={(message) => toast.error(message)}
               />
@@ -501,6 +753,8 @@ function TaskDetail({ task }: { task: Task }) {
           presets={presets.data}
           onUpdate={(update) => void updateTask(update)}
           onMoveToProject={(projectId) => void moveToProject(projectId)}
+          onCreateLabel={createLabelOptimistic}
+          onUpdateProjectLink={updateProjectLinkOptimistic}
           onError={(message) => toast.error(message)}
           className="hidden @[45rem]:block"
         />
@@ -562,5 +816,13 @@ export function DetailView({
     );
   }
 
-  return <TaskDetail task={query.data} />;
+  return (
+    <TaskDetail
+      task={query.data}
+      onMutateTask={query.mutate}
+      beginTaskMutation={query.beginMutation}
+      endTaskMutation={query.endMutation}
+      currentTaskMutationGen={query.currentMutationGen}
+    />
+  );
 }

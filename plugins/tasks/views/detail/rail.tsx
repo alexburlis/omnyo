@@ -64,6 +64,11 @@ interface TaskPropertiesProps {
   threads: TaskThread[];
   onUpdate: (update: TaskPropertyUpdate) => void;
   onMoveToProject: (projectId: string) => void;
+  onCreateLabel?: (name: string, color: string) => void | Promise<void>;
+  onUpdateProjectLink?: (
+    projectId: string,
+    linkedAppProjectId: string | null,
+  ) => void | Promise<void>;
 }
 
 function LabelChip({ label }: { label: Label }) {
@@ -233,16 +238,19 @@ function LabelsMenu({
   task,
   labels,
   onUpdate,
+  onCreateLabel,
+  onError,
   children,
 }: {
   task: Task;
   labels: Label[] | undefined;
   onUpdate: (update: TaskPropertyUpdate) => void;
+  onCreateLabel?: (name: string, color: string) => void | Promise<void>;
+  onError?: (message: string) => void;
   children: React.ReactNode;
 }) {
   const rpc = useTasksRpc();
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
 
   const toggle = (labelId: string) => {
     const next = task.labelIds.includes(labelId)
@@ -252,22 +260,32 @@ function LabelsMenu({
     onUpdate({ labelIds: next });
   };
 
-  const createLabel = async (name: string) => {
-    if (!name || creating) return;
-    setCreating(true);
+  const createLabel = (name: string) => {
+    if (!name) return;
+    setQuery("");
 
-    try {
-      const { label } = await rpc.call("createLabel", {
+    if (onCreateLabel) {
+      void Promise.resolve(onCreateLabel(name, DEFAULT_COLOR)).catch(
+        (error: unknown) => onError?.(errorMessage(error)),
+      );
+
+      return;
+    }
+
+    void rpc
+      .call("createLabel", {
         projectId: task.projectId,
         name,
         color: DEFAULT_COLOR,
-      });
-
-      onUpdate({ labelIds: [...task.labelIds, label.id] });
-      setQuery("");
-    } finally {
-      setCreating(false);
-    }
+      })
+      .then(
+        ({ label }) => {
+          onUpdate({ labelIds: [...task.labelIds, label.id] });
+        },
+        (error: unknown) => {
+          onError?.(errorMessage(error));
+        },
+      );
   };
 
   const labelList = labels ?? [];
@@ -289,9 +307,8 @@ function LabelsMenu({
               {query.trim() !== "" ? (
                 <button
                   type="button"
-                  disabled={creating}
                   className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                  onClick={() => void createLabel(query.trim())}
+                  onClick={() => createLabel(query.trim())}
                 >
                   <Icon name="Plus" className="size-3.5" />
                   Create “{query.trim()}”
@@ -303,11 +320,10 @@ function LabelsMenu({
             {labels !== undefined && labelList.length === 0 ? (
               <CommandGroup>
                 <CommandItem
-                  disabled={creating}
                   onSelect={() => {
                     const name = query.trim();
 
-                    if (name) void createLabel(name);
+                    if (name) createLabel(name);
                   }}
                 >
                   <Icon name="Plus" className="size-3.5" />
@@ -420,39 +436,47 @@ function ProjectMenu({
 function DispatchTargetMenu({
   project,
   omnyoProjects,
+  onSaveLink,
   onError,
   triggerClassName,
 }: {
   project: Project;
   omnyoProjects: readonly OmnyoProjectOption[];
+  onSaveLink?: (
+    projectId: string,
+    linkedAppProjectId: string | null,
+  ) => void | Promise<void>;
   onError: (message: string) => void;
   triggerClassName: string;
 }) {
   const rpc = useTasksRpc();
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const linkedAppProjectId = project.linkedAppProjectId;
 
   const linkedName = omnyoProjects.find(
     (candidate) => candidate.id === linkedAppProjectId,
   )?.name;
 
-  const save = async (linkedId: string | null) => {
-    if (saving) return;
-    setSaving(true);
+  const save = (linkedId: string | null) => {
+    setOpen(false);
 
-    try {
-      await rpc.call("updateProject", {
+    if (onSaveLink) {
+      void Promise.resolve(onSaveLink(project.id, linkedId)).catch(
+        (saveError: unknown) => onError(errorMessage(saveError)),
+      );
+
+      return;
+    }
+
+    void rpc
+      .call("updateProject", {
         projectId: project.id,
         linkedAppProjectId: linkedId,
+      })
+      .catch((saveError: unknown) => {
+        onError(errorMessage(saveError));
       });
-      setOpen(false);
-    } catch (saveError) {
-      onError(errorMessage(saveError));
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (
@@ -496,8 +520,7 @@ function DispatchTargetMenu({
               variant="ghost"
               size="sm"
               className="h-7 text-muted-foreground"
-              disabled={saving}
-              onClick={() => void save(null)}
+              onClick={() => save(null)}
             >
               <Icon name="X" className="size-3.5" />
               Unlink
@@ -505,12 +528,7 @@ function DispatchTargetMenu({
           ) : (
             <span />
           )}
-          <Button
-            size="sm"
-            className="h-7"
-            disabled={saving}
-            onClick={() => void save(selection)}
-          >
+          <Button size="sm" className="h-7" onClick={() => save(selection)}>
             Save
           </Button>
         </div>
@@ -533,6 +551,8 @@ export function PropertiesRail({
   presets,
   onUpdate,
   onMoveToProject,
+  onCreateLabel,
+  onUpdateProjectLink,
   onError,
   className,
 }: TaskPropertiesProps & {
@@ -595,7 +615,13 @@ export function PropertiesRail({
             {taskLabels.map((label) => (
               <LabelChip key={label.id} label={label} />
             ))}
-            <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
+            <LabelsMenu
+              task={task}
+              labels={labels}
+              onUpdate={onUpdate}
+              onCreateLabel={onCreateLabel}
+              onError={onError}
+            >
               <button
                 type="button"
                 aria-label="Edit labels"
@@ -624,6 +650,7 @@ export function PropertiesRail({
               <DispatchTargetMenu
                 project={project}
                 omnyoProjects={omnyoProjects.data ?? []}
+                onSaveLink={onUpdateProjectLink}
                 onError={onError}
                 triggerClassName={RAIL_ROW_CLASS}
               />
@@ -705,9 +732,10 @@ export function InlineProperties({
   presets,
   onUpdate,
   onMoveToProject,
+  onCreateLabel,
   onError,
   className,
-}: Omit<TaskPropertiesProps, "threads"> & {
+}: Omit<TaskPropertiesProps, "threads" | "onUpdateProjectLink"> & {
   presets: Preset[] | undefined;
   onError: (message: string) => void;
   className?: string;
@@ -743,7 +771,13 @@ export function InlineProperties({
       {taskLabels.map((label) => (
         <LabelChip key={label.id} label={label} />
       ))}
-      <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
+      <LabelsMenu
+        task={task}
+        labels={labels}
+        onUpdate={onUpdate}
+        onCreateLabel={onCreateLabel}
+        onError={onError}
+      >
         <button
           type="button"
           aria-label="Edit labels"

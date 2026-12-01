@@ -28,7 +28,6 @@ import {
   Fragment,
   memo,
   useCallback,
-  useEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -643,16 +642,12 @@ function useArchiveEnvironmentThreadGroupAction({
   environmentId,
 }: UseArchiveEnvironmentThreadGroupActionArgs): UseArchiveEnvironmentThreadGroupActionResult {
   const archiveEnvironmentThreads = experimental_useArchiveEnvironmentThreads();
-  const [archiveThreadsPending, setArchiveThreadsPending] = useState(false);
 
   const onArchiveThreads = useCallback(() => {
-    setArchiveThreadsPending(true);
-    void archiveEnvironmentThreads(environmentId)
-      .catch(() => {})
-      .finally(() => setArchiveThreadsPending(false));
+    void archiveEnvironmentThreads(environmentId).catch(() => {});
   }, [archiveEnvironmentThreads, environmentId]);
 
-  return { archiveThreadsPending, onArchiveThreads };
+  return { archiveThreadsPending: false, onArchiveThreads };
 }
 
 function EnvironmentThreadGroupHeaderActions({
@@ -2301,7 +2296,6 @@ function ProjectRowComponent({
   const [isDropdownActionsOpen, setIsDropdownActionsOpen] = useState(false);
   const [isContextActionsOpen, setIsContextActionsOpen] = useState(false);
   const [isRemoveDialogOpen, setIsRemoveDialogOpen] = useState(false);
-  const [isRemovePending, setIsRemovePending] = useState(false);
   const isActionsOpen = isDropdownActionsOpen || isContextActionsOpen;
 
   const projectThreads = useMemo(
@@ -2323,10 +2317,9 @@ function ProjectRowComponent({
   const requestRemove = useCallback(() => setIsRemoveDialogOpen(true), []);
 
   const confirmRemove = useCallback(() => {
-    setIsRemovePending(true);
+    setIsRemoveDialogOpen(false);
     void sdk.projects
       .delete({ projectId: project.id })
-      .then(() => setIsRemoveDialogOpen(false))
       .catch((error: unknown) => {
         toast.error(
           getMutationErrorMessage({
@@ -2334,8 +2327,7 @@ function ProjectRowComponent({
             fallbackMessage: "Failed to remove project.",
           }),
         );
-      })
-      .finally(() => setIsRemovePending(false));
+      });
   }, [project.id, sdk]);
 
   const projectActivity = useMemo<CollapsedChildActivity>(() => {
@@ -2428,7 +2420,7 @@ function ProjectRowComponent({
           title={`Remove ${project.name}?`}
           description="The project and its threads are removed from Omnyo. This cannot be undone."
           confirmLabel="Remove project"
-          pending={isRemovePending}
+          pending={false}
           onConfirm={confirmRemove}
           onCancel={() => setIsRemoveDialogOpen(false)}
         />

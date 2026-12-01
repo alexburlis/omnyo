@@ -36,6 +36,7 @@ export function MachineRenameDialog({
             target={target}
             pending={pending}
             errorMessage={errorMessage}
+            onClose={() => onOpenChange(false)}
             onRename={onRename}
             inputRef={inputRef}
           />
@@ -49,12 +50,14 @@ function MachineRenameDialogContent({
   target,
   pending,
   errorMessage,
+  onClose,
   onRename,
   inputRef,
 }: {
   target: Host;
   pending: boolean;
   errorMessage: string | null;
+  onClose: () => void;
   onRename: (host: Host, name: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
@@ -63,10 +66,10 @@ function MachineRenameDialogContent({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (pending) return;
     const trimmed = nextName.trim();
 
     if (trimmed.length === 0) return;
+    onClose();
     onRename(target, trimmed);
   };
 
@@ -87,7 +90,6 @@ function MachineRenameDialogContent({
             maxLength={HOST_NAME_MAX_LENGTH}
             autoCorrect="off"
             spellCheck={false}
-            disabled={pending}
             onChange={(event) => setNextName(event.target.value)}
           />
           {errorMessage !== null ? (

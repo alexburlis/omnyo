@@ -9,7 +9,6 @@ import {
 import { ConfirmDeleteDialog } from "@omnyo/shared-ui/confirm-delete-dialog";
 import { useRemoveHost } from "@/hooks/mutations/host-mutations";
 import { useMachineThreadPreview } from "@/hooks/queries/thread-queries";
-import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 
 const MACHINE_THREAD_PREVIEW_LIMIT = 5;
@@ -86,7 +85,7 @@ export function MachineRemoveDialog({
     <ConfirmDeleteDialog
       open={target !== null}
       onOpenChange={(open) => {
-        if (!open && !removeHost.isPending) {
+        if (!open) {
           removeHost.reset();
           onOpenChange(false);
         }
@@ -102,27 +101,16 @@ export function MachineRemoveDialog({
             </DialogDescription>
           </DialogHeader>
           <MachineThreadPreviewList hostId={target.id} />
-          {removeHost.isError ? (
-            <p className="text-sm text-destructive" role="alert">
-              {getMutationErrorMessage({
-                error: removeHost.error,
-                fallbackMessage: `Couldn't remove ${target.name}.`,
-              })}
-            </p>
-          ) : null}
           <DialogFooter>
             <Button
               type="button"
               variant="destructive"
-              disabled={removeHost.isPending}
-              onClick={() =>
-                removeHost.mutate(target.id, {
-                  onSuccess: () => {
-                    onOpenChange(false);
-                    onRemoved?.(target);
-                  },
-                })
-              }
+              onClick={() => {
+                const targetToRemove = target;
+                onOpenChange(false);
+                onRemoved?.(targetToRemove);
+                removeHost.mutate(targetToRemove.id);
+              }}
             >
               Remove machine
             </Button>

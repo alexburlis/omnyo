@@ -32,7 +32,7 @@ import {
   useUnpinThread,
   useUpdateThread,
 } from "@/hooks/mutations/thread-state-mutations";
-import { sdk } from "@/lib/sdk";
+import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { startShelfMoveTiming } from "@/lib/web-error-reporting";
 import { beginThreadShelfTransaction } from "@/hooks/cache-owners/thread-state-cache-owner";
 import {
@@ -214,7 +214,7 @@ export function ThreadActionsProvider({
   const markThreadUnread = useMarkThreadUnread();
   const pinThread = usePinThread();
   const unpinThread = useUnpinThread();
-  const deleteThread = useDeleteThread();
+  const deleteThread = useDeleteThread({ showErrorToast: false });
   const updateThread = useUpdateThread();
   const inlineRenameThread = useUpdateThread({ showErrorToast: false });
   const threadActionContextAbortRef = useRef<AbortController | null>(null);
@@ -348,13 +348,7 @@ export function ThreadActionsProvider({
         return {
           childThreadCount: childSummary?.nonDeletedChildCount ?? 0,
         };
-      } catch (error) {
-        if (signal.aborted) return null;
-        showMutationErrorToast({
-          error,
-          fallbackMessage: "Failed to check thread state",
-        });
-
+      } catch {
         return null;
       }
     },
@@ -448,12 +442,53 @@ export function ThreadActionsProvider({
             threadId: thread.id,
           });
         },
-        () => {
+        (error: unknown) => {
           exit.restore();
+
+          if (
+            error instanceof OmnyoHttpError &&
+            error.code === "child_threads_confirmation_required"
+          ) {
+            openDeleteDialog(deleteDialogTarget(thread, 1, true));
+            const controller = claimThreadActionContextAbortController();
+            void loadThreadActionContext(thread, controller.signal).then(
+              (context) => {
+                if (controller.signal.aborted || context === null) return;
+
+                if (threadActionContextAbortRef.current === controller) {
+                  threadActionContextAbortRef.current = null;
+                }
+
+                setDeleteDialogTarget((current) =>
+                  current?.thread.id === thread.id
+                    ? deleteDialogTarget(
+                        current.thread,
+                        Math.max(1, context.childThreadCount),
+                        true,
+                      )
+                    : current,
+                );
+              },
+            );
+
+            return;
+          }
+
+          showMutationErrorToast({
+            error,
+            fallbackMessage: "Failed to delete thread.",
+          });
         },
       );
     },
-    [beginThreadExit, deleteMutateAsync],
+    [
+      beginThreadExit,
+      claimThreadActionContextAbortController,
+      deleteMutateAsync,
+      loadThreadActionContext,
+      openDeleteDialog,
+      setDeleteDialogTarget,
+    ],
   );
 
   const requestDelete = useCallback(
@@ -468,15 +503,7 @@ export function ThreadActionsProvider({
 
       void loadThreadActionContext(thread, controller.signal).then(
         (context) => {
-          if (controller.signal.aborted) return;
-
-          if (context === null) {
-            setDeleteDialogTarget((current) =>
-              current?.thread.id === thread.id ? null : current,
-            );
-
-            return;
-          }
+          if (controller.signal.aborted || context === null) return;
 
           if (threadActionContextAbortRef.current === controller) {
             threadActionContextAbortRef.current = null;
@@ -505,9 +532,8 @@ export function ThreadActionsProvider({
 
   const confirmDelete = useCallback(
     (target: ThreadDeleteDialogTarget) => {
-      if (!target.childSummaryLoaded) return;
       performDelete({
-        childThreadsConfirmed: target.childThreadCount !== undefined,
+        childThreadsConfirmed: (target.childThreadCount ?? 0) > 0,
         closeDialog: closeDeleteDialog,
         thread: target.thread,
       });

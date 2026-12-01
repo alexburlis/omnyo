@@ -1,6 +1,7 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { defineSplit } from "@/lib/define-split";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   pluginCommandId,
@@ -81,6 +82,33 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   const [recents, setRecents] = useState<readonly string[]>(() =>
     readPaletteRecents(),
   );
+
+  useEffect(() => {
+    if (
+      LazyCommandPaletteBody.isLoaded() &&
+      ThreadSearchPaletteMode.isLoaded()
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void whenCriticalLoadsSettled().then(() => {
+      if (cancelled) return;
+
+      if (!LazyCommandPaletteBody.isLoaded()) {
+        void LazyCommandPaletteBody.preload();
+      }
+
+      if (!ThreadSearchPaletteMode.isLoaded()) {
+        void ThreadSearchPaletteMode.preload();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const pluginSlots = usePluginSlots();
 

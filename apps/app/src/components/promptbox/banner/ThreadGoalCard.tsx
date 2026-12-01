@@ -80,9 +80,12 @@ export function FloatingThreadGoal({
     <div className="absolute right-3 top-2" data-thread-goal-overlay="">
       <ThreadGoalCard
         goal={goal}
-        isClearPending={clearThreadGoal.isPending}
+        isClearPending={false}
         isExpanded={isExpanded}
-        onClearGoal={() => clearThreadGoal.mutate(threadId)}
+        onClearGoal={() => {
+          setIsExpanded(false);
+          clearThreadGoal.mutate(threadId);
+        }}
         onExpandedChange={setIsExpanded}
       />
     </div>

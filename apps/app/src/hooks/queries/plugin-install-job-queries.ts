@@ -8,7 +8,11 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { applyPluginInstallJob } from "../cache-owners/plugin-cache-owner";
+import {
+  applyPluginInstallJob,
+  beginCancelPluginInstallJobTransaction,
+  rollbackPluginInstallJobTransaction,
+} from "../cache-owners/plugin-cache-owner";
 import { createPluginsClient } from "./plugin-client";
 import { pluginInstallJobsQueryKey } from "./query-keys";
 
@@ -63,6 +67,11 @@ export function useCancelPluginInstallJob() {
   return useMutation({
     mutationFn: (jobId: string) =>
       createPluginsClient(fetch).installJobs.cancel({ jobId }),
+    onMutate: (jobId) =>
+      beginCancelPluginInstallJobTransaction({ queryClient, jobId }),
+    onError: (_error, _jobId, transaction) => {
+      rollbackPluginInstallJobTransaction({ queryClient, transaction });
+    },
     onSuccess: (job) => applyPluginInstallJob({ queryClient, job }),
   });
 }

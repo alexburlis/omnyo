@@ -276,4 +276,81 @@ describe("Git header control", () => {
     fireEvent.click(slot.getByRole("button", { name: "Squash" }));
     expect(merge).toHaveBeenCalledWith("squash");
   });
+
+  it("keeps Mark ready and Convert to draft unlocked while merge is pending", () => {
+    const markReady = vi.fn();
+
+    const draftSlot = renderControl(
+      readyGit({
+        pullRequest: {
+          experimental_autoMerge: false,
+          experimental_inMergeQueue: false,
+          experimental_checks: { state: "passing" },
+          experimental_review: { state: "approved" },
+          experimental_mergeability: { state: "mergeable" },
+          number: 13,
+          title: "Draft PR",
+          url: "https://github.com/acme/app/pull/13",
+          state: "draft",
+          attention: "draft",
+        },
+        pullRequestActions: {
+          isPending: true,
+          mergeMethod: "squash",
+          markReady,
+          merge: null,
+          convertToDraft: null,
+        },
+      }),
+    );
+
+    openPopover(draftSlot);
+
+    const markReadyButton = draftSlot.getByRole("button", {
+      name: "Mark ready",
+    });
+
+    expect(markReadyButton.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(markReadyButton);
+    expect(markReady).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const merge = vi.fn();
+    const convertToDraft = vi.fn();
+
+    const openSlot = renderControl(
+      readyGit({
+        pullRequest: {
+          experimental_autoMerge: false,
+          experimental_inMergeQueue: false,
+          experimental_checks: { state: "passing" },
+          experimental_review: { state: "approved" },
+          experimental_mergeability: { state: "mergeable" },
+          number: 14,
+          title: "Open PR",
+          url: "https://github.com/acme/app/pull/14",
+          state: "open",
+          attention: "ready_to_merge",
+        },
+        pullRequestActions: {
+          isPending: true,
+          mergeMethod: "squash",
+          markReady: null,
+          merge,
+          convertToDraft,
+        },
+      }),
+    );
+
+    openPopover(openSlot);
+    expect(
+      openSlot.getByRole("button", { name: "Squash" }).hasAttribute("disabled"),
+    ).toBe(true);
+
+    const moreButton = openSlot.getByRole("button", {
+      name: "More pull request actions",
+    });
+
+    expect(moreButton.hasAttribute("disabled")).toBe(false);
+  });
 });

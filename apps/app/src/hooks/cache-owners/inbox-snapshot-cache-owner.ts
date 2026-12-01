@@ -1,7 +1,15 @@
 import { createSnapshotInvalidator } from "./snapshot-invalidation";
-import { hashKey, type QueryClient } from "@tanstack/react-query";
-import type { InboxSnapshot } from "@omnyo/domain";
-import type { InboxPredict } from "@/lib/inbox-predictions";
+import {
+  hashKey,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import type {
+  InboxActRequest,
+  InboxSnapshot,
+  InboxWaitView,
+} from "@omnyo/domain";
+import { predictInboxAct, type InboxPredict } from "@/lib/inbox-predictions";
 
 export const INBOX_SNAPSHOT_QUERY_KEY = ["inbox", "snapshot"] as const;
 
@@ -281,4 +289,74 @@ export function invalidateInboxChatWaits(
       }),
     ),
   );
+}
+
+interface InboxWaitListSnapshot {
+  waits: InboxWaitView[];
+  [key: string]: unknown;
+}
+
+export interface InboxWaitActionTransaction {
+  waitLists: [QueryKey, InboxWaitListSnapshot | undefined][];
+  inboxPrediction: InboxPrediction;
+}
+
+export function beginInboxWaitActionTransaction(
+  queryClient: QueryClient,
+  {
+    threadIds,
+    request,
+  }: {
+    threadIds: readonly string[];
+    request: Extract<InboxActRequest, { action: "happened" | "cancel-wait" }>;
+  },
+): InboxWaitActionTransaction {
+  const uniqueIds = [...new Set(threadIds)];
+  const waitLists: [QueryKey, InboxWaitListSnapshot | undefined][] = [];
+
+  for (const sourceId of uniqueIds) {
+    void queryClient.cancelQueries({
+      queryKey: ["inbox", "chat-waits", sourceId],
+    });
+    waitLists.push(
+      ...queryClient.getQueriesData<InboxWaitListSnapshot>({
+        queryKey: ["inbox", "chat-waits", sourceId],
+      }),
+    );
+    queryClient.setQueriesData<InboxWaitListSnapshot>(
+      { queryKey: ["inbox", "chat-waits", sourceId] },
+      (current) =>
+        current
+          ? {
+              ...current,
+              waits: current.waits.filter((wait) => wait.id !== request.waitId),
+            }
+          : current,
+    );
+  }
+
+  return {
+    waitLists,
+    inboxPrediction: predictInboxSnapshot(queryClient, (snapshot) =>
+      predictInboxAct(snapshot, request),
+    ),
+  };
+}
+
+export function rollbackInboxWaitActionTransaction(
+  queryClient: QueryClient,
+  transaction: InboxWaitActionTransaction | undefined,
+): void {
+  if (!transaction) return;
+  transaction.inboxPrediction.discard();
+
+  for (const [queryKey, data] of transaction.waitLists) {
+    queryClient.setQueryData(queryKey, data);
+  }
+}
+
+export function settleInboxWaitActionTransaction(
+  transaction: InboxWaitActionTransaction | undefined,
+): void {
+  transaction?.inboxPrediction.settle();
 }

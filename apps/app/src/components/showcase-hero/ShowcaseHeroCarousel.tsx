@@ -17,9 +17,9 @@ import {
   usePrefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { PluginNewThreadComposer } from "@/components/plugin/PluginNewThreadComposer";
-import { useCreateThread } from "@/hooks/mutations/thread-runtime-mutations";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { usePendingChatSubmission } from "@/views/usePendingChatSubmission";
 import { ShowcaseFrame } from "./ShowcaseFrame";
 import type { ShowcaseArchetype, ShowcaseScenes } from "./showcase-archetype";
 import { accentInk, accentTint, neutral } from "./showcase-tokens";
@@ -78,7 +78,13 @@ export function ShowcaseHeroCarousel({
 }: ShowcaseHeroCarouselProps) {
   const reducedMotion = usePrefersReducedMotion();
   const navigate = useNavigate();
-  const createThread = useCreateThread();
+
+  const { handleSubmit: submitShowcaseChat } = usePendingChatSubmission({
+    projectId: "",
+    isActiveSurface: true,
+    open: (thread) => navigate(getThreadRoutePath(thread)),
+    onUnopenedFailure: null,
+  });
 
   const promptDraft = useMemo(
     () =>
@@ -346,28 +352,14 @@ export function ShowcaseHeroCarousel({
                 placeholder={composer.placeholder}
                 draftKey={composer.draftKey}
                 focusRequest={composerKey}
-                onSubmit={async (request) => {
-                  const thread = await createThread.mutateAsync({
-                    input: request.input,
-                    projectId: request.projectId,
-                    providerId: request.providerId,
-                    model: request.model,
-                    reasoningLevel: request.reasoningLevel,
-                    permissionMode: request.permissionMode,
+                onSubmit={(request) =>
+                  submitShowcaseChat({
+                    ...request,
                     ...(request.serviceTier
                       ? { serviceTier: request.serviceTier }
                       : {}),
-                    executionInputSources: request.executionInputSources,
-                    environment: request.environment,
-                  });
-
-                  navigate(
-                    getThreadRoutePath({
-                      projectId: thread.projectId ?? request.projectId,
-                      threadId: thread.id,
-                    }),
-                  );
-                }}
+                  })
+                }
               />
             </div>
           </div>

@@ -12,6 +12,9 @@ import {
   applyTerminalSessionClose,
   applyTerminalSessionMissing,
   applyTerminalSessionUpsert,
+  beginCloseTerminalSessionTransaction,
+  beginRenameTerminalSessionTransaction,
+  rollbackTerminalSessionTransaction,
 } from "../cache-owners/terminal-cache-owner";
 import { encodeTerminalInputChunks } from "@/lib/terminal-input-encoding";
 import { terminalsQueryKey, type TerminalQueryScope } from "./query-keys";
@@ -117,6 +120,15 @@ export function useRenameTerminal() {
     },
     mutationFn: ({ terminalId, ...request }: RenameTerminalMutationRequest) =>
       sdk.terminals.rename({ terminalId, ...request }),
+    onMutate: ({ terminalId, title }) =>
+      beginRenameTerminalSessionTransaction({
+        queryClient,
+        terminalId,
+        title,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackTerminalSessionTransaction({ queryClient, transaction });
+    },
     onSuccess: (session: TerminalSession) => {
       applyTerminalSessionUpsert({ queryClient, session });
     },
@@ -136,6 +148,11 @@ export function useCloseTerminal() {
           return null;
         throw error;
       }),
+    onMutate: ({ terminalId }) =>
+      beginCloseTerminalSessionTransaction({ queryClient, terminalId }),
+    onError: (_error, _variables, transaction) => {
+      rollbackTerminalSessionTransaction({ queryClient, transaction });
+    },
     onSuccess: (session: TerminalSession | null, variables) => {
       if (session === null) {
         applyTerminalSessionMissing({

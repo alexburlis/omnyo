@@ -13,6 +13,7 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import {
+  environmentPullRequestQueryKey,
   environmentQueryKey,
   sidebarNavigationQueryKey,
   threadSearchQueryKey,
@@ -20,8 +21,13 @@ import {
 import {
   applyEnvironmentUpdateResult,
   beginEnvironmentNameUpdateTransaction,
+  beginEnvironmentPullRequestActionTransaction,
+  beginEnvironmentUpdateTransaction,
   completeEnvironmentNameUpdateTransaction,
+  completeEnvironmentUpdateTransaction,
   rollbackEnvironmentNameUpdateTransaction,
+  rollbackEnvironmentPullRequestActionTransaction,
+  rollbackEnvironmentUpdateTransaction,
 } from "./environment-workspace-cache-owner";
 
 vi.mock("@/lib/sdk", () => ({
@@ -262,5 +268,123 @@ describe("applyEnvironmentUpdateResult", () => {
     expect(queryClient.getQueryData(environmentQueryKey("env_1"))).toEqual(
       newer,
     );
+  });
+});
+
+describe("environment merge base and pull request transactions", () => {
+  it("optimistically updates mergeBaseBranch and rolls back on failure", () => {
+    const queryClient = makeQueryClient();
+    const initial = makeTestEnvironment("Main");
+    queryClient.setQueryData(environmentQueryKey("env_1"), initial);
+
+    const transaction = beginEnvironmentUpdateTransaction({
+      environmentId: "env_1",
+      mergeBaseBranch: "release",
+      queryClient,
+    });
+
+    expect(
+      queryClient.getQueryData<Environment>(environmentQueryKey("env_1"))
+        ?.mergeBaseBranch,
+    ).toBe("release");
+
+    rollbackEnvironmentUpdateTransaction({ queryClient, transaction });
+    expect(
+      queryClient.getQueryData<Environment>(environmentQueryKey("env_1"))
+        ?.mergeBaseBranch,
+    ).toBeNull();
+
+    const tx2 = beginEnvironmentUpdateTransaction({
+      environmentId: "env_1",
+      mergeBaseBranch: "release",
+      queryClient,
+    });
+
+    completeEnvironmentUpdateTransaction({
+      environment: { ...initial, mergeBaseBranch: "release", updatedAt: 3000 },
+      queryClient,
+      transaction: tx2,
+    });
+    expect(
+      queryClient.getQueryData<Environment>(environmentQueryKey("env_1"))
+        ?.mergeBaseBranch,
+    ).toBe("release");
+  });
+
+  it("optimistically toggles pull request draft/ready state and rolls back on failure", () => {
+    const queryClient = makeQueryClient();
+
+    const initialPr = {
+      outcome: "available" as const,
+      pullRequest: {
+        number: 42,
+        title: "Test PR",
+        state: "draft" as const,
+        url: "https://github.com/acme/app/pull/42",
+        baseRefName: "main",
+        headRefName: "feat",
+        updatedAt: "2026-01-01T00:00:00Z",
+        autoMerge: false,
+        inMergeQueue: false,
+        checks: { state: "passing" as const },
+        review: { state: "approved" as const },
+        mergeability: { state: "mergeable" as const },
+        attention: "draft" as const,
+      },
+    };
+
+    queryClient.setQueryData(
+      environmentPullRequestQueryKey("env_1"),
+      initialPr,
+    );
+
+    const readyTx = beginEnvironmentPullRequestActionTransaction({
+      action: "pull_request_ready",
+      environmentId: "env_1",
+      queryClient,
+    });
+
+    expect(
+      queryClient.getQueryData(environmentPullRequestQueryKey("env_1")),
+    ).toMatchObject({
+      outcome: "available",
+      pullRequest: {
+        state: "open",
+        attention: "ready_to_merge",
+      },
+    });
+
+    rollbackEnvironmentPullRequestActionTransaction({
+      queryClient,
+      transaction: readyTx,
+    });
+    expect(
+      queryClient.getQueryData(environmentPullRequestQueryKey("env_1")),
+    ).toEqual(initialPr);
+
+    const readyTx2 = beginEnvironmentPullRequestActionTransaction({
+      action: "pull_request_ready",
+      environmentId: "env_1",
+      queryClient,
+    });
+
+    expect(readyTx2.optimisticState).toBe("open");
+
+    const draftTx = beginEnvironmentPullRequestActionTransaction({
+      action: "pull_request_draft",
+      environmentId: "env_1",
+      queryClient,
+    });
+
+    expect(
+      queryClient.getQueryData(environmentPullRequestQueryKey("env_1")),
+    ).toMatchObject({
+      outcome: "available",
+      pullRequest: {
+        state: "draft",
+        attention: "draft",
+      },
+    });
+    expect(draftTx.optimisticState).toBe("draft");
   });
 });

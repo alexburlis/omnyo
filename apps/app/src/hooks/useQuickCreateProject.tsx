@@ -6,9 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { deriveProjectNameFromPath, type Host } from "@omnyo/domain";
+import {
+  deriveProjectNameFromPath,
+  PERSONAL_PROJECT_ID,
+  type Host,
+} from "@omnyo/domain";
 import type { HostPlatform } from "@omnyo/host-daemon-contract";
 import type { ProjectResponse } from "@omnyo/server-contract";
+import { createOptimisticProjectId } from "@/hooks/cache-owners/project-cache-owner";
 import { useCreateProject } from "@/hooks/mutations/project-mutations";
 import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import {
@@ -54,7 +59,7 @@ const quickCreateProjectContext =
   createContext<QuickCreateProjectController | null>(null);
 
 export function useQuickCreateProject(): QuickCreateProjectController {
-  const { mutate, isPending } = useCreateProject();
+  const { mutate } = useCreateProject();
   const hostsQuery = useHosts();
 
   const hosts = useMemo(
@@ -74,25 +79,35 @@ export function useQuickCreateProject(): QuickCreateProjectController {
 
       if (!name) return;
 
+      const optimisticId = createOptimisticProjectId();
+
+      closeDialog();
+
+      if (target.select === undefined) {
+        setRootComposeProjectId(optimisticId);
+        void navigate(getRootComposeRoutePath(), {
+          replace: shouldReplaceRoute,
+        });
+      }
+
       mutate(
         {
+          optimisticId,
           name,
           source: { type: "local_path", hostId, path },
         },
         {
           onSuccess: (project) => {
-            closeDialog();
             setRootComposeProjectId(project.id);
 
             if (target.select !== undefined) {
               target.select.onCreated?.({ id: project.id, name: project.name });
-
-              return;
             }
-
-            void navigate(getRootComposeRoutePath(), {
-              replace: shouldReplaceRoute,
-            });
+          },
+          onError: () => {
+            if (target.select === undefined) {
+              setRootComposeProjectId(PERSONAL_PROJECT_ID);
+            }
           },
         },
       );
@@ -101,7 +116,7 @@ export function useQuickCreateProject(): QuickCreateProjectController {
   );
 
   const controller = useLocalPathPicker({
-    isPending,
+    isPending: false,
     submit,
   });
 
@@ -113,24 +128,20 @@ export function useQuickCreateProject(): QuickCreateProjectController {
     QuickCreateProjectController["openCreateDialogSelectOnly"]
   >(
     (onCreated) => {
-      if (
-        !controller.isAvailable ||
-        isPending ||
-        controller.projectPathDialog.isOpen
-      )
+      if (!controller.isAvailable || controller.projectPathDialog.isOpen)
         return false;
 
       controller.openPathEntry({ kind: "create", select: { onCreated } });
 
       return true;
     },
-    [controller, isPending],
+    [controller],
   );
 
   return useMemo(
     () => ({
       isAvailable: controller.isAvailable,
-      isCreating: isPending,
+      isCreating: false,
       openCreateDialog,
       openCreateDialogSelectOnly,
       platform: controller.platform,
@@ -140,13 +151,7 @@ export function useQuickCreateProject(): QuickCreateProjectController {
       projectPathDialog: controller.projectPathDialog,
       submitProjectPath: controller.submitProjectPath,
     }),
-    [
-      controller,
-      hosts,
-      isPending,
-      openCreateDialog,
-      openCreateDialogSelectOnly,
-    ],
+    [controller, hosts, openCreateDialog, openCreateDialogSelectOnly],
   );
 }
 

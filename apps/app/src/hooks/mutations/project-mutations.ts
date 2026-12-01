@@ -9,15 +9,36 @@ import type {
 import { sdk } from "@/lib/sdk";
 import { registerLocalAttachmentPreview } from "@/lib/attachment-local-previews";
 import {
-  applyProjectCreateResult,
-  applyProjectDeleteResult,
-  applyProjectUpdateResult,
+  beginProjectCreateTransaction,
+  beginProjectDeleteTransaction,
+  beginProjectReorderTransaction,
+  beginProjectSourceAddLocalTransaction,
+  beginProjectSourceRemoveTransaction,
+  beginProjectSourceUpdateTransaction,
+  beginProjectUpdateTransaction,
+  completeProjectCreateTransaction,
+  completeProjectDeleteTransaction,
+  completeProjectReorderTransaction,
+  completeProjectSourceAddLocalTransaction,
+  completeProjectSourceRemoveTransaction,
+  completeProjectSourceUpdateTransaction,
+  completeProjectUpdateTransaction,
+  isOptimisticProjectId,
+  resolvePendingProjectId,
+  resolvePendingProjectSourceId,
+  rollbackProjectCreateTransaction,
+  rollbackProjectDeleteTransaction,
+  rollbackProjectReorderTransaction,
+  rollbackProjectSourceAddLocalTransaction,
+  rollbackProjectSourceRemoveTransaction,
+  rollbackProjectSourceUpdateTransaction,
+  rollbackProjectUpdateTransaction,
 } from "../cache-owners/project-cache-owner";
-import {
-  invalidateProjectListQueries,
-  invalidateProjectSourceQueries,
-  invalidateProjectUpdateQueries,
-} from "../cache-owners/mutation-cache-effects";
+import { invalidateProjectSourceQueries } from "../cache-owners/mutation-cache-effects";
+
+interface CreateProjectMutationRequest extends CreateProjectRequest {
+  optimisticId?: string;
+}
 
 interface AddLocalProjectSourceRequest {
   projectId: string;
@@ -57,10 +78,25 @@ export function useCreateProject() {
     meta: {
       errorMessage: "Failed to create project.",
     },
-    mutationFn: (request: CreateProjectRequest) => sdk.projects.create(request),
-    onSuccess: (project) => {
-      applyProjectCreateResult({ project, queryClient });
-      invalidateProjectListQueries({ queryClient });
+    mutationFn: ({
+      optimisticId: _optimisticId,
+      ...request
+    }: CreateProjectMutationRequest) => sdk.projects.create(request),
+    onMutate: ({ optimisticId, ...request }) =>
+      beginProjectCreateTransaction({
+        optimisticId,
+        queryClient,
+        request,
+      }),
+    onError: (error, _variables, transaction) => {
+      rollbackProjectCreateTransaction({ error, queryClient, transaction });
+    },
+    onSuccess: (project, _variables, transaction) => {
+      completeProjectCreateTransaction({
+        project,
+        queryClient,
+        transaction,
+      });
     },
   });
 }
@@ -73,11 +109,26 @@ export function useUpdateProject(options?: { showErrorToast?: boolean }) {
       errorMessage: "Failed to update project.",
       showErrorToast: options?.showErrorToast ?? true,
     },
-    mutationFn: ({ id, ...request }: UpdateProjectMutationRequest) =>
-      sdk.projects.update({ projectId: id, ...request }),
-    onSuccess: (project, variables) => {
-      applyProjectUpdateResult({ project, queryClient });
-      invalidateProjectUpdateQueries({ projectId: variables.id, queryClient });
+    mutationFn: async ({ id, ...request }: UpdateProjectMutationRequest) =>
+      sdk.projects.update({
+        projectId: await resolvePendingProjectId(id),
+        ...request,
+      }),
+    onMutate: ({ id, ...patch }) =>
+      beginProjectUpdateTransaction({
+        patch,
+        projectId: id,
+        queryClient,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackProjectUpdateTransaction({ queryClient, transaction });
+    },
+    onSuccess: (project, _variables, transaction) => {
+      completeProjectUpdateTransaction({
+        project,
+        queryClient,
+        transaction,
+      });
     },
   });
 }
@@ -89,10 +140,56 @@ export function useReorderProject() {
     meta: {
       errorMessage: "Failed to reorder project.",
     },
-    mutationFn: ({ id, ...request }: ReorderProjectMutationRequest) =>
-      sdk.projects.reorder({ projectId: id, ...request }),
-    onSuccess: () => {
-      invalidateProjectListQueries({ queryClient });
+    mutationFn: ({
+      id,
+      previousProjectId,
+      nextProjectId,
+    }: ReorderProjectMutationRequest) => {
+      if (
+        !isOptimisticProjectId(id) &&
+        (previousProjectId === null ||
+          !isOptimisticProjectId(previousProjectId)) &&
+        (nextProjectId === null || !isOptimisticProjectId(nextProjectId))
+      ) {
+        return sdk.projects.reorder({
+          projectId: id,
+          previousProjectId,
+          nextProjectId,
+        });
+      }
+
+      return Promise.all([
+        resolvePendingProjectId(id),
+        previousProjectId === null
+          ? Promise.resolve(null)
+          : resolvePendingProjectId(previousProjectId),
+        nextProjectId === null
+          ? Promise.resolve(null)
+          : resolvePendingProjectId(nextProjectId),
+      ]).then(([resolvedId, resolvedPrevious, resolvedNext]) =>
+        sdk.projects.reorder({
+          projectId: resolvedId,
+          previousProjectId: resolvedPrevious,
+          nextProjectId: resolvedNext,
+        }),
+      );
+    },
+    onMutate: ({ id, previousProjectId, nextProjectId }) =>
+      beginProjectReorderTransaction({
+        nextProjectId,
+        previousProjectId,
+        projectId: id,
+        queryClient,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackProjectReorderTransaction({ queryClient, transaction });
+    },
+    onSuccess: (projects, _variables, transaction) => {
+      completeProjectReorderTransaction({
+        projects,
+        queryClient,
+        transaction,
+      });
     },
   });
 }
@@ -105,10 +202,17 @@ export function useDeleteProject() {
       errorMessage: "Failed to remove project.",
     },
     mutationFn: async (projectId: string): Promise<void> => {
-      await sdk.projects.delete({ projectId });
+      await sdk.projects.delete({
+        projectId: await resolvePendingProjectId(projectId),
+      });
     },
-    onSuccess: (_data, projectId) => {
-      applyProjectDeleteResult({ projectId, queryClient });
+    onMutate: (projectId) =>
+      beginProjectDeleteTransaction({ projectId, queryClient }),
+    onError: (_error, _variables, transaction) => {
+      rollbackProjectDeleteTransaction({ queryClient, transaction });
+    },
+    onSuccess: (_data, _projectId, transaction) => {
+      completeProjectDeleteTransaction({ queryClient, transaction });
     },
   });
 }
@@ -120,17 +224,36 @@ export function useAddLocalProjectSource() {
     meta: {
       errorMessage: "Failed to add local source.",
     },
-    mutationFn: ({ projectId, hostId, path }: AddLocalProjectSourceRequest) =>
+    mutationFn: async ({
+      projectId,
+      hostId,
+      path,
+    }: AddLocalProjectSourceRequest) =>
       sdk.projects.sources.add({
-        projectId,
+        projectId: await resolvePendingProjectId(projectId),
         type: "local_path",
         hostId,
         path,
       }),
-    onSuccess: (_data, variables) => {
-      invalidateProjectSourceQueries({
-        projectId: variables.projectId,
+    onMutate: ({ projectId, hostId, path }) =>
+      beginProjectSourceAddLocalTransaction({
+        hostId,
+        path,
+        projectId,
         queryClient,
+      }),
+    onError: (error, _variables, transaction) => {
+      rollbackProjectSourceAddLocalTransaction({
+        error,
+        queryClient,
+        transaction,
+      });
+    },
+    onSuccess: (source, _variables, transaction) => {
+      completeProjectSourceAddLocalTransaction({
+        queryClient,
+        source,
+        transaction,
       });
     },
   });
@@ -148,11 +271,46 @@ export function useAddProjectSource() {
     meta: {
       showErrorToast: false,
     },
-    mutationFn: ({ projectId, request }: AddProjectSourceMutationRequest) =>
-      sdk.projects.sources.add({ projectId, ...request }),
-    onSuccess: (_data, variables) => {
+    mutationFn: async ({
+      projectId,
+      request,
+    }: AddProjectSourceMutationRequest) =>
+      sdk.projects.sources.add({
+        projectId: await resolvePendingProjectId(projectId),
+        ...request,
+      }),
+    onMutate: ({ projectId, request }) => {
+      if (request.type !== "local_path") {
+        return undefined;
+      }
+
+      return beginProjectSourceAddLocalTransaction({
+        hostId: request.hostId,
+        path: request.path,
+        projectId,
+        queryClient,
+      });
+    },
+    onError: (error, _variables, transaction) => {
+      rollbackProjectSourceAddLocalTransaction({
+        error,
+        queryClient,
+        transaction,
+      });
+    },
+    onSuccess: (source, _variables, transaction) => {
+      if (transaction !== undefined) {
+        completeProjectSourceAddLocalTransaction({
+          queryClient,
+          source,
+          transaction,
+        });
+
+        return;
+      }
+
       invalidateProjectSourceQueries({
-        projectId: variables.projectId,
+        projectId: source.projectId,
         queryClient,
       });
     },
@@ -166,21 +324,32 @@ export function useUpdateLocalProjectSource() {
     meta: {
       errorMessage: "Failed to update local source.",
     },
-    mutationFn: ({
+    mutationFn: async ({
       projectId,
       sourceId,
       path,
     }: UpdateLocalProjectSourceRequest) =>
       sdk.projects.sources.update({
-        projectId,
-        sourceId,
+        projectId: await resolvePendingProjectId(projectId),
+        sourceId: await resolvePendingProjectSourceId(sourceId),
         type: "local_path",
         path,
       }),
-    onSuccess: (_data, variables) => {
-      invalidateProjectSourceQueries({
-        projectId: variables.projectId,
+    onMutate: ({ projectId, sourceId, path }) =>
+      beginProjectSourceUpdateTransaction({
+        path,
+        projectId,
         queryClient,
+        sourceId,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackProjectSourceUpdateTransaction({ queryClient, transaction });
+    },
+    onSuccess: (source, _variables, transaction) => {
+      completeProjectSourceUpdateTransaction({
+        queryClient,
+        source,
+        transaction,
       });
     },
   });
@@ -197,13 +366,22 @@ export function useDeleteLocalProjectSource() {
       projectId,
       sourceId,
     }: DeleteLocalProjectSourceRequest): Promise<void> => {
-      await sdk.projects.sources.delete({ projectId, sourceId });
-    },
-    onSuccess: (_data, variables) => {
-      invalidateProjectSourceQueries({
-        projectId: variables.projectId,
-        queryClient,
+      await sdk.projects.sources.delete({
+        projectId: await resolvePendingProjectId(projectId),
+        sourceId: await resolvePendingProjectSourceId(sourceId),
       });
+    },
+    onMutate: ({ projectId, sourceId }) =>
+      beginProjectSourceRemoveTransaction({
+        projectId,
+        queryClient,
+        sourceId,
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackProjectSourceRemoveTransaction({ queryClient, transaction });
+    },
+    onSuccess: (_data, _variables, transaction) => {
+      completeProjectSourceRemoveTransaction({ queryClient, transaction });
     },
   });
 }

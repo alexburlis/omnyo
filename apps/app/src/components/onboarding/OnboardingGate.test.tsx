@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -123,6 +129,24 @@ describe("OnboardingGate", () => {
     expect(Number.isNaN(Date.parse(written.onboardingCompletedAt ?? ""))).toBe(
       false,
     );
+  });
+
+  it("rolls back to the setup guide if persisting completion fails", async () => {
+    configWith({ onboardingCompletedAt: null });
+    renderGate();
+
+    fireEvent.click(await screen.findByText("Setup guide at agent"));
+    expect(screen.getByText("App shell")).toBeTruthy();
+
+    const options = mocks.mutate.mock.calls[0]?.[1] as
+      | { onError?: () => void }
+      | undefined;
+
+    act(() => {
+      options?.onError?.();
+    });
+
+    expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
   });
 
   it("shows the guide again when the completion time is cleared after a close in the same session", async () => {

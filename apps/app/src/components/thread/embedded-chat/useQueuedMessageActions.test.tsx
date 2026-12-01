@@ -140,12 +140,13 @@ describe("useQueuedMessageActions history", () => {
     act(() => {
       saving = result.current.handleSaveInlineQueuedMessage();
     });
+    expect(dismiss).toHaveBeenCalledTimes(1);
     rerender({ edit: makeEdit(2) });
     await act(async () => {
       finishSave?.(message);
       await saving;
     });
-    expect(dismiss).not.toHaveBeenCalled();
+    expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet when the server already sent or removed the queued message", async () => {
@@ -213,10 +214,13 @@ describe("useQueuedMessageActions history", () => {
     );
 
     await act(() => result.current.history.undo());
-    expect(mocks.restore).toHaveBeenCalledWith({
-      id: "thr_1",
-      queuedMessageId: "qmsg_b",
-    });
+    expect(mocks.restore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "thr_1",
+        queuedMessageId: "qmsg_b",
+        optimisticIndex: 1,
+      }),
+    );
 
     await act(() => result.current.history.redo());
     expect(mocks.delete).toHaveBeenCalledTimes(2);
@@ -264,10 +268,12 @@ describe("useQueuedMessageActions history", () => {
       finishDelete("deleted");
       await undoing;
     });
-    expect(mocks.restore).toHaveBeenCalledWith({
-      id: "thr_1",
-      queuedMessageId: "qmsg_a",
-    });
+    expect(mocks.restore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "thr_1",
+        queuedMessageId: "qmsg_a",
+      }),
+    );
   });
 
   it("withdraws the Undo entry when the delete fails", async () => {

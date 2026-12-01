@@ -1,4 +1,5 @@
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
+import { appToast } from "@/components/ui/app-toast";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
 
 export function useServerDaemonLogsCommand(): void {
@@ -15,7 +16,11 @@ export function useServerDaemonLogsCommand(): void {
         return false;
       }
 
-      void openLogs.call(desktopApi).catch(() => undefined);
+      void openLogs.call(desktopApi).catch((error: unknown) => {
+        appToast.error("Failed to open server daemon logs", {
+          description: error instanceof Error ? error.message : String(error),
+        });
+      });
 
       return true;
     },

@@ -72,6 +72,7 @@ import {
 } from "./model-notice";
 import type { ModelPickerMatrixFavoritesNotice } from "./ModelPickerMatrix";
 import { ModelReasoningMenu } from "./ModelReasoningMenuSplit";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import {
   MODEL_SPEED_BUTTON_CLASS_NAME,
   ModelSpeedControl,
@@ -335,6 +336,21 @@ interface ModelReasoningPickerProps {
   selects?: ModelPickerSelects;
 }
 
+let modelMenuPreloadScheduled = false;
+
+function scheduleModelReasoningMenuPreload(): void {
+  if (modelMenuPreloadScheduled || ModelReasoningMenu.isLoaded()) return;
+  modelMenuPreloadScheduled = true;
+
+  void whenCriticalLoadsSettled().then(() => {
+    modelMenuPreloadScheduled = false;
+
+    if (!ModelReasoningMenu.isLoaded()) {
+      void ModelReasoningMenu.preload();
+    }
+  });
+}
+
 export function ModelReasoningPicker({
   providers,
   providerOptions,
@@ -433,6 +449,10 @@ export function ModelReasoningPicker({
   );
 
   const [catalogIntent, setCatalogIntent] = useState(false);
+
+  useEffect(() => {
+    if (!disabled) scheduleModelReasoningMenuPreload();
+  }, [disabled]);
 
   const {
     hiddenFor,

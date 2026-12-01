@@ -43,7 +43,6 @@ export function UpdateOmnyoNowDialog({
           <Button
             type="button"
             variant="outline"
-            disabled={apply.isPending}
             onClick={() => onOpenChange(false)}
           >
             Cancel

@@ -41,7 +41,6 @@ function PullRequestAction({
         type="button"
         variant="outline"
         size="sm"
-        disabled={isPending}
         className={ACTION_BUTTON_CLASS}
         onClick={markReady}
       >
@@ -72,7 +71,6 @@ function PullRequestAction({
             type="button"
             variant="outline"
             size="sm"
-            disabled={isPending}
             aria-label="More pull request actions"
             className={cn(
               ACTION_BUTTON_CLASS,
@@ -86,7 +84,11 @@ function PullRequestAction({
         <DropdownMenuContent align="end" mobileTitle="Pull request">
           {merge !== null
             ? MERGE_METHODS.map((method) => (
-                <DropdownMenuItem key={method} onSelect={() => merge(method)}>
+                <DropdownMenuItem
+                  key={method}
+                  disabled={isPending}
+                  onSelect={() => merge(method)}
+                >
                   {MERGE_METHOD_LABEL[method].long}
                   {method === mergeMethod ? (
                     <Icon

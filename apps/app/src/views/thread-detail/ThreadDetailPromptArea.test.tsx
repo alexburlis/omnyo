@@ -2111,7 +2111,7 @@ describe("ThreadDetailPromptArea", () => {
     ).toBe("0");
   });
 
-  it("dismisses a missing queued message but keeps a stale edit recoverable", async () => {
+  it("closes the inline queued message editor immediately and toasts when saving fails", async () => {
     mocks.queuedMessages = [makeQueuedMessage()];
     mocks.updateQueuedMessageMutateAsync.mockRejectedValueOnce(
       new OmnyoHttpError({
@@ -2126,7 +2126,7 @@ describe("ThreadDetailPromptArea", () => {
       screen.getByRole("button", { name: "Edit queued message 1" }),
     );
 
-    let inlineEditor = within(
+    const inlineEditor = within(
       screen.getByTestId("inline-queued-message-editor"),
     );
 
@@ -2135,33 +2135,17 @@ describe("ThreadDetailPromptArea", () => {
     );
 
     await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Cancel queued edit" }),
+      ).toBeNull(),
+    );
+    await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
         "Failed to update queued message",
         {
           description: "Queued message changed",
         },
       ),
-    );
-    expect(
-      screen.getByRole("button", { name: "Cancel queued edit" }),
-    ).toBeTruthy();
-
-    mocks.updateQueuedMessageMutateAsync.mockRejectedValueOnce(
-      new OmnyoHttpError({
-        body: null,
-        code: "invalid_request",
-        status: 404,
-        message: "Queued message not found",
-      }),
-    );
-    inlineEditor = within(screen.getByTestId("inline-queued-message-editor"));
-    fireEvent.click(
-      inlineEditor.getByRole("button", { name: "Submit composer" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Cancel queued edit" }),
-      ).toBeNull(),
     );
   });
 

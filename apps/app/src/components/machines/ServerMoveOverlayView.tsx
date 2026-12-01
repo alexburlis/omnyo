@@ -258,7 +258,6 @@ function ServerMoveRecoveryActions({
         <Button
           type="button"
           variant="outline"
-          disabled={cancelPending}
           onClick={() => setConfirming(false)}
         >
           Keep waiting

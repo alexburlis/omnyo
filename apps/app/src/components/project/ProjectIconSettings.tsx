@@ -58,22 +58,34 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
   const connectedHostIds = useConnectedHostIds();
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pending = preparing || update.isPending;
 
   const save = async (file: File) => {
     setError(null);
     setPreparing(true);
 
+    let customIcon: string;
+
     try {
-      const customIcon = await readCustomProjectIcon(file);
-      await update.mutateAsync({ id: project.id, customIcon });
+      customIcon = await readCustomProjectIcon(file);
     } catch {
       setError(
         "Couldn't save this icon. Choose an image smaller than 5 MB and try again.",
       );
+
+      return;
     } finally {
       setPreparing(false);
     }
+
+    update.mutate(
+      { id: project.id, customIcon },
+      {
+        onError: () =>
+          setError(
+            "Couldn't save this icon. Choose an image smaller than 5 MB and try again.",
+          ),
+      },
+    );
   };
 
   return (
@@ -102,7 +114,7 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
         accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,image/vnd.microsoft.icon"
         aria-label="Choose project icon"
         className="hidden"
-        disabled={pending}
+        disabled={preparing}
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
@@ -114,16 +126,16 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
         <Button
           variant="outline"
           size="sm"
-          disabled={pending}
+          disabled={preparing}
           onClick={() => input.current?.click()}
         >
-          {pending ? "Saving…" : "Change icon"}
+          {preparing ? "Preparing…" : "Change icon"}
         </Button>
         {project.customIcon ? (
           <Button
             variant="ghost"
             size="sm"
-            disabled={pending}
+            disabled={preparing}
             onClick={() => {
               setError(null);
               update.mutate(

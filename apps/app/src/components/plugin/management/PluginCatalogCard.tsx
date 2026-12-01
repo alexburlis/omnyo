@@ -78,7 +78,6 @@ function PluginCatalogEnabledSwitch({
   return (
     <Switch
       checked={enabled}
-      disabled={toggle.isPending}
       onCheckedChange={(next) => toggle.mutate(next)}
       aria-label={`${enabled ? "Disable" : "Enable"} ${displayName}`}
     />

@@ -71,7 +71,7 @@ export function ThreadDeleteDialogContent({
         </>
       }
       confirmLabel={`Delete ${label}`}
-      pending={pending || !target.childSummaryLoaded}
+      pending={pending}
       onConfirm={() => onDelete(target)}
       onCancel={() => onOpenChange(false)}
     />

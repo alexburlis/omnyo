@@ -6,7 +6,9 @@ import { SettingsWithControl } from "@/components/ui/settings-section";
 import {
   USAGE_PRIVACY_QUERY_KEY,
   applyUsagePrivacyStatus,
+  beginUsagePrivacyCacheTransaction,
   invalidateUsagePrivacyStatus,
+  rollbackUsagePrivacyCacheTransaction,
 } from "@/hooks/cache-owners/system-config-cache-owner";
 import { sdk } from "@/lib/sdk";
 import {
@@ -24,16 +26,21 @@ export function useUsagePrivacy() {
     staleTime: 5 * 60_000,
   });
 
-  const [busy, setBusy] = useState(false);
+  const [eraseBusy, setEraseBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function choose(
     purpose: UsageConsentRequest["purpose"],
     enabled: boolean,
   ) {
-    setBusy(true);
     setError(null);
     const stored = readClientUsageConsent();
+
+    const transaction = beginUsagePrivacyCacheTransaction({
+      enabled,
+      purpose,
+      queryClient: client,
+    });
 
     try {
       if (purpose === "product" && !enabled)
@@ -67,18 +74,24 @@ export function useUsagePrivacy() {
 
       applyUsagePrivacyStatus(client, result.status);
     } catch (cause) {
+      if (purpose === "product" && !enabled) {
+        saveClientUsageConsent(stored);
+      }
+
+      rollbackUsagePrivacyCacheTransaction({
+        queryClient: client,
+        transaction,
+      });
       setError(
         cause instanceof Error
           ? cause.message
           : "The privacy choice could not be saved.",
       );
-    } finally {
-      setBusy(false);
     }
   }
 
   async function erase() {
-    setBusy(true);
+    setEraseBusy(true);
     setError(null);
     const stored = readClientUsageConsent();
     saveClientUsageConsent({ ...stored, active: null });
@@ -105,11 +118,11 @@ export function useUsagePrivacy() {
           : "Erasure is pending. Retry here when the collector is available.",
       );
     } finally {
-      setBusy(false);
+      setEraseBusy(false);
     }
   }
 
-  return { ...query, busy, error, choose, erase };
+  return { ...query, busy: eraseBusy, error, choose, erase };
 }
 
 export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
@@ -134,7 +147,7 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
         <Switch
           aria-label="Weekly activity count"
           checked={usage.data.count.effective}
-          disabled={disabled || usage.busy}
+          disabled={disabled}
           onCheckedChange={(value) => void usage.choose("count", value)}
         />
       </SettingsWithControl>
@@ -145,7 +158,7 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
         <Switch
           aria-label="Product analytics for this client"
           checked={usage.data.product.effective}
-          disabled={disabled || usage.busy}
+          disabled={disabled}
           onCheckedChange={(value) => void usage.choose("product", value)}
         />
       </SettingsWithControl>
@@ -201,14 +214,12 @@ export function UsageCountNotice() {
       <div className="mt-2 flex gap-2">
         <Button
           variant="outline"
-          disabled={usage.busy}
           onClick={() => void usage.choose("count", false)}
         >
           Turn off
         </Button>
         <Button
           variant="outline"
-          disabled={usage.busy}
           onClick={() => void usage.choose("notice", true)}
         >
           Continue

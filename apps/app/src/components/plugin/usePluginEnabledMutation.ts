@@ -1,6 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { appToast } from "@/components/ui/app-toast";
-import { invalidatePluginList } from "@/hooks/cache-owners/plugin-cache-owner";
+import {
+  beginPluginEnabledTransaction,
+  invalidatePluginList,
+  rollbackPluginEnabledTransaction,
+} from "@/hooks/cache-owners/plugin-cache-owner";
 import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 import { useSetPluginEnabled } from "./useSetPluginEnabled";
 
@@ -14,7 +18,14 @@ export function usePluginEnabledMutation(
   const toggle = useMutation({
     meta: { showErrorToast: false },
     mutationFn: (enabled: boolean) => setEnabled(plugin.id, enabled),
-    onError: (error, enabled) => {
+    onMutate: (enabled) =>
+      beginPluginEnabledTransaction({
+        queryClient,
+        pluginId: plugin.id,
+        enabled,
+      }),
+    onError: (error, enabled, transaction) => {
+      rollbackPluginEnabledTransaction({ queryClient, transaction });
       appToast.error(
         `${enabled ? "Enabling" : "Disabling"} ${plugin.id} failed`,
         {

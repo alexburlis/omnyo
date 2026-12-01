@@ -33,7 +33,11 @@ import {
   ResourceDetailStack,
 } from "@omnyo/shared-ui/resource-list";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
-import { applyPluginSettingsView } from "@/hooks/cache-owners/plugin-cache-owner";
+import {
+  applyPluginSettingsView,
+  beginPluginSettingsUpdateTransaction,
+  rollbackPluginSettingsUpdateTransaction,
+} from "@/hooks/cache-owners/plugin-cache-owner";
 import {
   updatePluginSettings,
   usePluginList,
@@ -352,6 +356,24 @@ interface AutosavingPluginSettingProps {
   storedValue: unknown;
 }
 
+function resolvePluginSettingSubmissionValue(
+  descriptor: PluginSettingFieldDescriptor,
+  value: string | boolean,
+): string | number | boolean | null {
+  if (descriptor.type === "number") {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    const parsed = Number(trimmed);
+
+    if (trimmed.length > 0 && !Number.isFinite(parsed)) {
+      throw new Error("Enter a finite number");
+    }
+
+    return trimmed.length === 0 ? null : parsed;
+  }
+
+  return value;
+}
+
 function AutosavingPluginSetting({
   descriptor,
   pluginId,
@@ -370,26 +392,38 @@ function AutosavingPluginSetting({
   const draft = draftState.value;
 
   const save = useMutation({
+    meta: { showErrorToast: false },
     scope: { id: `plugin-setting:${pluginId}:${settingKey}` },
     mutationFn: (value: string | boolean | typeof INVALID_NUMBER_DRAFT) => {
       if (value === INVALID_NUMBER_DRAFT)
         throw new Error("Enter a finite number");
-      let settingValue: string | number | boolean | null = value;
-
-      if (descriptor.type === "number") {
-        const trimmed = typeof value === "string" ? value.trim() : "";
-        const parsed = Number(trimmed);
-
-        if (trimmed.length > 0 && !Number.isFinite(parsed)) {
-          throw new Error("Enter a finite number");
-        }
-
-        settingValue = trimmed.length === 0 ? null : parsed;
-      }
 
       return updatePluginSettings(fetch, pluginId, {
-        [settingKey]: settingValue,
+        [settingKey]: resolvePluginSettingSubmissionValue(descriptor, value),
       });
+    },
+    onMutate: (value) => {
+      if (value === INVALID_NUMBER_DRAFT) return undefined;
+
+      let optimisticValue: string | number | boolean | null | { set: boolean };
+
+      try {
+        optimisticValue =
+          descriptor.type === "string" && descriptor.secret === true
+            ? { set: true }
+            : resolvePluginSettingSubmissionValue(descriptor, value);
+      } catch {
+        return undefined;
+      }
+
+      return beginPluginSettingsUpdateTransaction({
+        queryClient,
+        pluginId,
+        values: { [settingKey]: optimisticValue },
+      });
+    },
+    onError: (_error, _value, transaction) => {
+      rollbackPluginSettingsUpdateTransaction({ queryClient, transaction });
     },
     onSuccess: (view) => {
       applyPluginSettingsView({ queryClient, pluginId, view });
@@ -839,7 +873,6 @@ function PluginSettingsContent({
         <Switch
           className="mr-[13px]"
           checked={enabled}
-          disabled={toggle.isPending}
           onCheckedChange={(next) => toggle.mutate(next)}
           aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.id}`}
         />

@@ -207,11 +207,11 @@ export function useEnvironmentMergeBase({
         workspaceStatus,
       });
 
-      const currentPersistedMergeBaseBranch = environment.mergeBaseBranch;
+      const previousPersistedMergeBaseBranch = environment.mergeBaseBranch;
 
       setSelectedMergeBaseBranch(normalizedBranch);
 
-      if (nextPersistedMergeBaseBranch === currentPersistedMergeBaseBranch) {
+      if (nextPersistedMergeBaseBranch === previousPersistedMergeBaseBranch) {
         return;
       }
 
@@ -223,7 +223,7 @@ export function useEnvironmentMergeBase({
         {
           onError: (error) => {
             setSelectedMergeBaseBranch(
-              environment.mergeBaseBranch ?? undefined,
+              previousPersistedMergeBaseBranch ?? undefined,
             );
             const lifecycleError = parseLifecycleError(error);
 

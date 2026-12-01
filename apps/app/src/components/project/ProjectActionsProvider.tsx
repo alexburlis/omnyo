@@ -76,16 +76,14 @@ export function ProjectActionsProvider({
   const addLocalSourceSubmit = useCallback(
     ({ path, hostId, target, closeDialog }: LocalPathSubmitParams) => {
       if (target.kind !== "add-source") return;
-      addLocalSourceMutate(
-        { projectId: target.projectId, path, hostId },
-        { onSuccess: closeDialog },
-      );
+      closeDialog();
+      addLocalSourceMutate({ projectId: target.projectId, path, hostId });
     },
     [addLocalSourceMutate],
   );
 
   const addLocalSourcePicker = useLocalPathPicker({
-    isPending: addLocalSource.isPending,
+    isPending: false,
     submit: addLocalSourceSubmit,
   });
 
@@ -98,10 +96,8 @@ export function ProjectActionsProvider({
 
   const submitRename = useCallback(
     (projectId: string, name: string) => {
-      updateProjectMutate(
-        { id: projectId, name },
-        { onSuccess: () => closeRenameDialog() },
-      );
+      closeRenameDialog();
+      updateProjectMutate({ id: projectId, name });
     },
     [closeRenameDialog, updateProjectMutate],
   );
@@ -115,15 +111,13 @@ export function ProjectActionsProvider({
 
   const confirmDelete = useCallback(
     (projectId: string) => {
-      deleteProjectMutate(projectId, {
-        onSuccess: () => {
-          closeDeleteDialog();
+      closeDeleteDialog();
 
-          if (routeProjectId === projectId) {
-            navigate(getRootComposeRoutePath(), { replace: true });
-          }
-        },
-      });
+      if (routeProjectId === projectId) {
+        navigate(getRootComposeRoutePath(), { replace: true });
+      }
+
+      deleteProjectMutate(projectId);
     },
     [closeDeleteDialog, deleteProjectMutate, navigate, routeProjectId],
   );
@@ -153,19 +147,19 @@ export function ProjectActionsProvider({
       {children}
       <ProjectRenameDialog
         target={renameDialog.target}
-        pending={updateProject.isPending}
+        pending={false}
         onOpenChange={renameDialog.onOpenChange}
         onRename={submitRename}
       />
       <ProjectDeleteDialog
         target={deleteDialog.target}
-        pending={deleteProject.isPending}
+        pending={false}
         onOpenChange={deleteDialog.onOpenChange}
         onDelete={confirmDelete}
       />
       <ProjectPathDialog
         target={addLocalSourcePicker.projectPathDialog.target}
-        pending={addLocalSource.isPending}
+        pending={false}
         platform={addLocalSourcePicker.platform}
         hostId={addLocalSourcePicker.hostId}
         hostName={addLocalSourcePicker.hostName}

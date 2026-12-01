@@ -49,6 +49,7 @@ import {
   applyEditMessageResult,
   applyQueuedMessageCreateResult,
   applyQueuedMessageDeleteResult,
+  applyQueuedMessageRestoreResult,
   applyQueuedMessagesResult,
   applyQueuedMessageSendResult,
   applyQueuedMessageUpdateResult,
@@ -60,10 +61,12 @@ import {
   beginEditMessageTransaction,
   beginRemoveQueuedMessageTransaction,
   beginReorderQueuedMessageTransaction,
+  beginRestoreQueuedMessageTransaction,
   beginSetQueuedMessageGroupBoundaryTransaction,
   beginSendQueuedMessageTransaction,
   beginSendThreadMessageTransaction,
   beginStopThreadTransaction,
+  beginThreadBannerCancellationTransaction,
   beginUpdateQueuedMessageTransaction,
   prefetchThreadQueuedMessages,
   rollbackCreateQueuedMessageTransaction,
@@ -71,22 +74,26 @@ import {
   rollbackRemoveQueuedMessageTransaction,
   settleQueuedMessageAlreadySent,
   rollbackReorderQueuedMessageTransaction,
+  rollbackRestoreQueuedMessageTransaction,
   rollbackSendThreadMessageTransaction,
   rollbackStopThreadTransaction,
+  rollbackThreadBannerCancellationTransaction,
   rollbackUpdateQueuedMessageTransaction,
   settleStopThreadTransaction,
   type CreateQueuedMessageTransaction,
   type EditMessageTransaction,
   type RemoveQueuedMessageTransaction,
   type ReorderQueuedMessageTransaction,
+  type RestoreQueuedMessageTransaction,
   type SendThreadMessageTransaction,
   type StopThreadTransaction,
+  type ThreadBannerCancellationTransaction,
   type UpdateQueuedMessageTransaction,
 } from "../cache-owners/thread-runtime-cache-owner";
+import { resolvePendingProjectId } from "../cache-owners/project-cache-owner";
 import {
   invalidateThreadBannerQueries,
   invalidateThreadHistoryRewriteQueries,
-  invalidateThreadQueueQueries,
   invalidateThreadQueuedMessageSendQueries,
 } from "../cache-owners/mutation-cache-effects";
 
@@ -131,7 +138,9 @@ function runComposerSend<T>(
   const prepareInput = composerInputPreparations.get(request);
   composerInputPreparations.delete(request);
 
-  return transport.run(async () => send(await prepareInput?.()));
+  return transport.run(() =>
+    prepareInput ? prepareInput().then(send) : send(),
+  );
 }
 
 function prepareComposerTurnSend<
@@ -259,6 +268,11 @@ interface DeleteThreadQueuedMessageMutationRequest {
   queuedMessageId: string;
 }
 
+interface RestoreThreadQueuedMessageMutationRequest extends DeleteThreadQueuedMessageMutationRequest {
+  optimisticIndex?: number;
+  optimisticMessage?: ThreadQueuedMessage;
+}
+
 interface ReorderThreadQueuedMessageMutationRequest extends QueuedMessageReorderRequest {
   id: string;
 }
@@ -286,7 +300,7 @@ async function deleteThreadQueuedMessageOrConfirmMissing({
   }
 }
 
-export function useCreateThread() {
+export function useCreateThread(options?: { showErrorToast?: boolean }) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -294,13 +308,17 @@ export function useCreateThread() {
     meta: {
       errorMessage: "Failed to create thread.",
       lifecycleOperation: "create_thread",
+      ...(options?.showErrorToast === false ? { showErrorToast: false } : {}),
     },
     mutationFn: async ({
       outbox,
       ...request
     }: AppCreateThreadRequest & { outbox?: NewChatOutboxContext }) => {
+      const projectId = await resolvePendingProjectId(request.projectId);
+
       const thread: CreateThreadRequest = {
         ...request,
+        projectId,
         origin: "app",
         originKind: request.originKind ?? null,
         startedOnBehalfOf: request.startedOnBehalfOf ?? null,
@@ -326,7 +344,7 @@ export function useCreateThread() {
 
       return sdk.threads.spawn(thread);
     },
-    onMutate: async () => beginCreateThreadTransaction({ queryClient }),
+    onMutate: () => beginCreateThreadTransaction({ queryClient }),
     onSuccess: (thread, variables) => {
       notifyComposerSubmitted(
         {
@@ -684,6 +702,7 @@ export function useUpdateThreadQueuedMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    scope: { id: "thread-queue" },
     meta: {
       errorMessage: "Failed to update queued message.",
       lifecycleOperation: "update_queued_message",
@@ -694,7 +713,7 @@ export function useUpdateThreadQueuedMessage() {
       ...request
     }: UpdateThreadQueuedMessageMutationRequest): Promise<ThreadQueuedMessage> =>
       sdk.threads.queuedMessages.update({ ...request, threadId: id }),
-    onMutate: async (variables): Promise<UpdateQueuedMessageTransaction> =>
+    onMutate: (variables): UpdateQueuedMessageTransaction =>
       beginUpdateQueuedMessageTransaction({
         queryClient,
         request: variables,
@@ -745,7 +764,7 @@ export function useSendThreadQueuedMessage() {
           }),
         );
       },
-      onMutate: async (variables) =>
+      onMutate: (variables) =>
         beginSendQueuedMessageTransaction({
           queryClient,
           request: variables,
@@ -796,6 +815,7 @@ export function useReorderThreadQueuedMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    scope: { id: "thread-queue" },
     meta: {
       errorMessage: "Failed to reorder queued message.",
       lifecycleOperation: "reorder_queued_message",
@@ -815,7 +835,7 @@ export function useReorderThreadQueuedMessage() {
         nextQueuedMessageId,
         groupBoundaryQueuedMessageId,
       }),
-    onMutate: async (variables): Promise<ReorderQueuedMessageTransaction> =>
+    onMutate: (variables): ReorderQueuedMessageTransaction =>
       beginReorderQueuedMessageTransaction({
         queryClient,
         request: variables,
@@ -841,6 +861,7 @@ export function useSetThreadQueuedMessageGroupBoundary() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    scope: { id: "thread-queue" },
     meta: {
       errorMessage: "Failed to group queued messages.",
       lifecycleOperation: "set_queued_message_group_boundary",
@@ -856,7 +877,7 @@ export function useSetThreadQueuedMessageGroupBoundary() {
         expectedGroupedPrefixQueuedMessageIds,
         groupBoundaryQueuedMessageId,
       }),
-    onMutate: async (variables): Promise<ReorderQueuedMessageTransaction> =>
+    onMutate: (variables): ReorderQueuedMessageTransaction =>
       beginSetQueuedMessageGroupBoundaryTransaction({
         queryClient,
         request: variables,
@@ -887,12 +908,13 @@ export function useDeleteThreadQueuedMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    scope: { id: "thread-queue" },
     meta: {
       errorMessage: "Failed to delete queued message.",
       showErrorToast: false,
     },
     mutationFn: deleteThreadQueuedMessageOrConfirmMissing,
-    onMutate: async (variables): Promise<RemoveQueuedMessageTransaction> =>
+    onMutate: (variables): RemoveQueuedMessageTransaction =>
       beginRemoveQueuedMessageTransaction({
         queryClient,
         request: variables,
@@ -916,7 +938,13 @@ export function useDeleteThreadQueuedMessage() {
 export function useRestoreThreadQueuedMessage() {
   const queryClient = useQueryClient();
 
-  return useMutation({
+  return useMutation<
+    ThreadQueuedMessage,
+    Error,
+    RestoreThreadQueuedMessageMutationRequest,
+    RestoreQueuedMessageTransaction | undefined
+  >({
+    scope: { id: "thread-queue" },
     meta: {
       errorMessage: "Failed to restore queued message.",
       showErrorToast: false,
@@ -924,14 +952,31 @@ export function useRestoreThreadQueuedMessage() {
     mutationFn: ({
       id,
       queuedMessageId,
-    }: DeleteThreadQueuedMessageMutationRequest): Promise<ThreadQueuedMessage> =>
+    }: RestoreThreadQueuedMessageMutationRequest): Promise<ThreadQueuedMessage> =>
       sdk.threads.queuedMessages.experimental_restore({
         threadId: id,
         queuedMessageId,
       }),
-    onSuccess: (_queuedMessage, variables) => {
-      invalidateThreadQueueQueries({
+    onMutate: ({ id, optimisticIndex, optimisticMessage, queuedMessageId }) =>
+      beginRestoreQueuedMessageTransaction({
+        optimisticIndex,
+        optimisticMessage,
         queryClient,
+        queuedMessageId,
+        threadId: id,
+      }),
+    onError: (_error, variables, transaction) => {
+      rollbackRestoreQueuedMessageTransaction({
+        queryClient,
+        queuedMessageId: variables.queuedMessageId,
+        threadId: variables.id,
+        transaction,
+      });
+    },
+    onSuccess: (queuedMessage, variables) => {
+      applyQueuedMessageRestoreResult({
+        queryClient,
+        queuedMessage,
         threadId: variables.id,
       });
     },
@@ -949,7 +994,7 @@ export function useStopThread() {
     mutationFn: async (threadId: string) => {
       await sdk.threads.stop({ threadId });
     },
-    onMutate: async (threadId): Promise<StopThreadTransaction> =>
+    onMutate: (threadId): StopThreadTransaction =>
       beginStopThreadTransaction({
         queryClient,
         threadId,
@@ -972,16 +1017,29 @@ export function useStopThread() {
 }
 
 function useThreadBannerClearMutation(
+  kind: "plan" | "goal",
   applyResult: (args: { queryClient: QueryClient; threadId: string }) => void,
   errorMessage: string,
   request: (threadId: string) => Promise<unknown>,
 ) {
   const queryClient = useQueryClient();
 
-  return useMutation({
+  return useMutation<void, Error, string, ThreadBannerCancellationTransaction>({
     meta: { errorMessage },
     mutationFn: async (threadId: string) => {
       await request(threadId);
+    },
+    onMutate: (threadId) =>
+      beginThreadBannerCancellationTransaction({
+        kind,
+        queryClient,
+        threadId,
+      }),
+    onError: (_error, _threadId, transaction) => {
+      rollbackThreadBannerCancellationTransaction({
+        queryClient,
+        transaction,
+      });
     },
     onSuccess: (_data, threadId) => {
       applyResult({ queryClient, threadId });
@@ -992,6 +1050,7 @@ function useThreadBannerClearMutation(
 
 export function useCancelThreadPlan() {
   return useThreadBannerClearMutation(
+    "plan",
     applyThreadPlanCancellationResult,
     "Failed to exit Plan mode.",
     (threadId) => sdk.threads.cancelPlan({ threadId }),
@@ -1000,6 +1059,7 @@ export function useCancelThreadPlan() {
 
 export function useClearThreadGoal() {
   return useThreadBannerClearMutation(
+    "goal",
     applyThreadGoalClearResult,
     "Failed to clear Goal.",
     (threadId) => sdk.threads.clearGoal({ threadId }),

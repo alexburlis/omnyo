@@ -42,7 +42,8 @@ export interface MachineAccessState {
 
 function useMachineAccess(): MachineAccessState {
   const config = useSystemConfig();
-  const update = useUpdateGeneralSettings();
+  const updateProvider = useUpdateGeneralSettings();
+  const updateUrl = useUpdateGeneralSettings({ showErrorToast: false });
   const settings = config.data?.generalSettings;
   const access = config.data?.serverAccess;
   const value = settings?.machineServerUrl ?? "";
@@ -71,7 +72,7 @@ function useMachineAccess(): MachineAccessState {
     error,
     effective,
     configurationMessage: machineServerAccessBlockedReason(access, selected),
-    saving: update.isPending,
+    saving: updateUrl.isPending,
     selected,
     value,
     editDraft: (next: string) => {
@@ -81,7 +82,7 @@ function useMachineAccess(): MachineAccessState {
     selectProvider: (providerId: string) => {
       if (!settings || providerId === selected) return;
       setSelectedProviderId(providerId);
-      update.mutate(
+      updateProvider.mutate(
         { defaultMachineAccess: providerId },
         { onError: () => setSelectedProviderId(null) },
       );
@@ -114,7 +115,7 @@ function useMachineAccess(): MachineAccessState {
       }
 
       try {
-        await update.mutateAsync({ machineServerUrl: url || null });
+        await updateUrl.mutateAsync({ machineServerUrl: url || null });
       } catch (saveError) {
         setError(
           getMutationErrorMessage({

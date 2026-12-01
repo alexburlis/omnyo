@@ -138,6 +138,7 @@ export function QueuedMessageStartOnMenu({
   const moveStart = useMoveThreadStart();
 
   const pick = (machine: StartMachine, originHostId: string) => {
+    setOpen(false);
     moveStart.mutate(
       { threadId, hostId: machine.hostId, expectedHostId: originHostId },
       {
@@ -162,7 +163,7 @@ export function QueuedMessageStartOnMenu({
                 "shrink-0 text-muted-foreground",
                 compact ? "size-7" : "size-8",
               )}
-              disabled={disabled || moveStart.isPending}
+              disabled={disabled}
               aria-label="Start on another machine"
             >
               <Icon name="Laptop" className="size-4" aria-hidden />

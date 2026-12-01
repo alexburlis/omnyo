@@ -68,28 +68,34 @@ export function reserveComposerSend(
   const queue = queueFor(owner);
   const pending = queue.pending;
   const destinationId = resolveThreadId(queue, threadId);
-  const ready = pending.get(destinationId) ?? Promise.resolve();
+  const prior = pending.get(destinationId);
   let complete: () => void = () => {};
 
   const completion = new Promise<void>((resolve) => {
     complete = resolve;
   });
 
-  const settled = ready.then(() => completion);
+  const settled =
+    prior === undefined ? completion : prior.then(() => completion);
+
   pending.set(destinationId, settled);
   void settled.then(() => {
     if (pending.get(destinationId) === settled) pending.delete(destinationId);
   });
 
   return {
-    async run(send) {
-      await ready;
+    run(send) {
+      const execute = () => {
+        try {
+          return send().finally(complete);
+        } catch (error) {
+          complete();
 
-      try {
-        return await send();
-      } finally {
-        complete();
-      }
+          return Promise.reject(error);
+        }
+      };
+
+      return prior === undefined ? execute() : prior.then(execute, execute);
     },
     cancel: () => complete(),
   };

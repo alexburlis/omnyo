@@ -3,6 +3,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { SidebarFooterCustomizeHeader } from "./SidebarFooterCustomizeHeader";
 import { useSidebarFooterPreferences } from "./sidebarFooterPreferences";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import type { SidebarFooterCustomizeProps } from "./SidebarFooterCustomize";
 
 function FooterCustomizePlaceholder({
@@ -53,3 +54,27 @@ export const LazySidebarFooterCustomize =
     loading: FooterCustomizePlaceholder,
     error: FooterCustomizePlaceholder,
   });
+
+let footerCustomizePreloadScheduled = false;
+
+function scheduleFooterCustomizePreload(): void {
+  if (
+    footerCustomizePreloadScheduled ||
+    LazySidebarFooterCustomize.isLoaded() ||
+    typeof requestAnimationFrame !== "function"
+  ) {
+    return;
+  }
+
+  footerCustomizePreloadScheduled = true;
+
+  void whenCriticalLoadsSettled().then(() => {
+    footerCustomizePreloadScheduled = false;
+
+    if (!LazySidebarFooterCustomize.isLoaded()) {
+      void LazySidebarFooterCustomize.preload();
+    }
+  });
+}
+
+scheduleFooterCustomizePreload();

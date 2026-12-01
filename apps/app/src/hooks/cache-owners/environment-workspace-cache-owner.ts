@@ -1,13 +1,26 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Environment, ThreadListEntry } from "@omnyo/domain";
+import type {
+  Environment,
+  ThreadListEntry,
+  ThreadPullRequest,
+  ThreadPullRequestAttentionState,
+} from "@omnyo/domain";
+import type { EnvironmentPullRequestResponse } from "@omnyo/server-contract";
 import {
+  environmentPullRequestQueryKey,
   environmentQueryKey,
   sidebarNavigationQueryKey,
   threadSearchQueryKeyPrefix,
   threadsQueryKey,
 } from "../queries/query-keys";
-import { keepNewerByUpdatedAt } from "./cache-effect-utils";
-import { invalidateEnvironmentWorkspaceStateQueries } from "./environment-cache-effects";
+import {
+  keepNewerByUpdatedAt,
+  patchCachedQueryData,
+} from "./cache-effect-utils";
+import {
+  invalidateEnvironmentActionQueries,
+  invalidateEnvironmentWorkspaceStateQueries,
+} from "./environment-cache-effects";
 import {
   applyToCachedThreadListsAndSidebarNavigation,
   applyToCachedSidebarNavigationThreads,
@@ -56,6 +69,25 @@ export interface EnvironmentNameUpdateTransaction {
   previousEnvironment: Environment | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   previousThreadLists: CachedThreadListSnapshot;
+}
+
+export interface EnvironmentUpdateTransaction {
+  environmentId: string;
+  mergeBaseBranch: string | null | undefined;
+  name: string | null | undefined;
+  previousEnvironment: Environment | undefined;
+  previousSidebarNavigation: CachedSidebarNavigationSnapshot;
+  previousThreadLists: CachedThreadListSnapshot;
+}
+
+export type OptimisticPullRequestAction =
+  | "pull_request_ready"
+  | "pull_request_draft";
+
+export interface EnvironmentPullRequestActionTransaction {
+  environmentId: string;
+  optimisticState: ThreadPullRequest["state"];
+  previousPullRequest: EnvironmentPullRequestResponse | undefined;
 }
 
 function applyEnvironmentNameToThread(
@@ -107,16 +139,16 @@ function isEnvironmentNameCurrent(
   return thread === undefined || thread.environmentName === name;
 }
 
-export async function beginEnvironmentNameUpdateTransaction({
+export function beginEnvironmentNameUpdateTransaction({
   environmentId,
   name,
   queryClient,
-}: BeginEnvironmentNameUpdateTransactionArgs): Promise<EnvironmentNameUpdateTransaction> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: environmentQueryKey(environmentId) }),
-    queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
-    queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() }),
-  ]);
+}: BeginEnvironmentNameUpdateTransactionArgs): EnvironmentNameUpdateTransaction {
+  void queryClient.cancelQueries({
+    queryKey: environmentQueryKey(environmentId),
+  });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const previousEnvironment = queryClient.getQueryData<Environment>(
     environmentQueryKey(environmentId),
@@ -216,6 +248,298 @@ export function completeEnvironmentNameUpdateTransaction({
   }
 
   applyEnvironmentUpdateResult({ environment, queryClient });
+}
+
+interface BeginEnvironmentUpdateTransactionArgs {
+  environmentId: string;
+  mergeBaseBranch?: string | null;
+  name?: string | null;
+  queryClient: QueryClient;
+}
+
+interface RollbackEnvironmentUpdateTransactionArgs {
+  queryClient: QueryClient;
+  transaction: EnvironmentUpdateTransaction | undefined;
+}
+
+interface CompleteEnvironmentUpdateTransactionArgs {
+  environment: Environment;
+  queryClient: QueryClient;
+  transaction: EnvironmentUpdateTransaction | undefined;
+}
+
+function isEnvironmentMergeBaseCurrent(
+  queryClient: QueryClient,
+  environmentId: string,
+  mergeBaseBranch: string | null,
+): boolean {
+  const environment = queryClient.getQueryData<Environment>(
+    environmentQueryKey(environmentId),
+  );
+
+  return (
+    environment === undefined || environment.mergeBaseBranch === mergeBaseBranch
+  );
+}
+
+export function beginEnvironmentUpdateTransaction({
+  environmentId,
+  mergeBaseBranch,
+  name,
+  queryClient,
+}: BeginEnvironmentUpdateTransactionArgs): EnvironmentUpdateTransaction {
+  void queryClient.cancelQueries({
+    queryKey: environmentQueryKey(environmentId),
+  });
+
+  if (name !== undefined) {
+    void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+    void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+  }
+
+  const previousEnvironment = queryClient.getQueryData<Environment>(
+    environmentQueryKey(environmentId),
+  );
+
+  const previousThreadLists =
+    name !== undefined
+      ? getCachedThreadLists(queryClient, {
+          queryKey: threadsQueryKey(),
+        })
+      : [];
+
+  const previousSidebarNavigation =
+    name !== undefined
+      ? snapshotCachedSidebarNavigation(queryClient)
+      : undefined;
+
+  patchCachedQueryData<Environment>(
+    queryClient,
+    environmentQueryKey(environmentId),
+    (environment) =>
+      environment === undefined
+        ? environment
+        : {
+            ...environment,
+            ...(name !== undefined ? { name } : {}),
+            ...(mergeBaseBranch !== undefined ? { mergeBaseBranch } : {}),
+          },
+  );
+
+  if (name !== undefined) {
+    applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
+      threads.map((thread) =>
+        applyEnvironmentNameToThread(thread, environmentId, name),
+      ),
+    );
+  }
+
+  return {
+    environmentId,
+    mergeBaseBranch,
+    name,
+    previousEnvironment,
+    previousSidebarNavigation,
+    previousThreadLists,
+  };
+}
+
+export function rollbackEnvironmentUpdateTransaction({
+  queryClient,
+  transaction,
+}: RollbackEnvironmentUpdateTransactionArgs): void {
+  if (transaction === undefined) {
+    return;
+  }
+
+  const { environmentId, mergeBaseBranch, name, previousEnvironment } =
+    transaction;
+
+  patchCachedQueryData<Environment>(
+    queryClient,
+    environmentQueryKey(environmentId),
+    (environment) => {
+      if (environment === undefined || previousEnvironment === undefined) {
+        return environment;
+      }
+
+      return {
+        ...environment,
+        ...(name !== undefined && environment.name === name
+          ? { name: previousEnvironment.name }
+          : {}),
+        ...(mergeBaseBranch !== undefined &&
+        environment.mergeBaseBranch === mergeBaseBranch
+          ? { mergeBaseBranch: previousEnvironment.mergeBaseBranch }
+          : {}),
+      };
+    },
+  );
+
+  if (name !== undefined) {
+    rollbackEnvironmentNameUpdateTransaction({
+      queryClient,
+      transaction: {
+        environmentId,
+        name,
+        previousEnvironment,
+        previousSidebarNavigation: transaction.previousSidebarNavigation,
+        previousThreadLists: transaction.previousThreadLists,
+      },
+    });
+  }
+}
+
+export function completeEnvironmentUpdateTransaction({
+  environment,
+  queryClient,
+  transaction,
+}: CompleteEnvironmentUpdateTransactionArgs): void {
+  if (transaction !== undefined) {
+    if (
+      transaction.name !== undefined &&
+      !isEnvironmentNameCurrent(
+        queryClient,
+        transaction.environmentId,
+        transaction.name,
+      )
+    ) {
+      return;
+    }
+
+    if (
+      transaction.mergeBaseBranch !== undefined &&
+      !isEnvironmentMergeBaseCurrent(
+        queryClient,
+        transaction.environmentId,
+        transaction.mergeBaseBranch,
+      )
+    ) {
+      return;
+    }
+  }
+
+  applyEnvironmentUpdateResult({ environment, queryClient });
+}
+
+function nextAttentionForReadyPullRequest(
+  pullRequest: ThreadPullRequest,
+): ThreadPullRequestAttentionState {
+  if (pullRequest.checks.state === "failing") {
+    return "checks_failed";
+  }
+
+  if (pullRequest.checks.state === "pending") {
+    return "checks_pending";
+  }
+
+  if (pullRequest.inMergeQueue === true) {
+    return "queued";
+  }
+
+  if (pullRequest.mergeability.state === "conflicts") {
+    return "conflicts";
+  }
+
+  if (pullRequest.mergeability.state === "mergeable") {
+    return "ready_to_merge";
+  }
+
+  return "none";
+}
+
+interface BeginEnvironmentPullRequestActionTransactionArgs {
+  action: OptimisticPullRequestAction;
+  environmentId: string;
+  queryClient: QueryClient;
+}
+
+interface RollbackEnvironmentPullRequestActionTransactionArgs {
+  queryClient: QueryClient;
+  transaction: EnvironmentPullRequestActionTransaction | undefined;
+}
+
+interface CompleteEnvironmentPullRequestActionTransactionArgs {
+  environmentId: string;
+  queryClient: QueryClient;
+}
+
+export function beginEnvironmentPullRequestActionTransaction({
+  action,
+  environmentId,
+  queryClient,
+}: BeginEnvironmentPullRequestActionTransactionArgs): EnvironmentPullRequestActionTransaction {
+  const queryKey = environmentPullRequestQueryKey(environmentId);
+  void queryClient.cancelQueries({ queryKey });
+
+  const previousPullRequest =
+    queryClient.getQueryData<EnvironmentPullRequestResponse>(queryKey);
+
+  const optimisticState: ThreadPullRequest["state"] =
+    action === "pull_request_ready" ? "open" : "draft";
+
+  patchCachedQueryData<EnvironmentPullRequestResponse>(
+    queryClient,
+    queryKey,
+    (current) => {
+      if (current?.outcome !== "available") {
+        return current;
+      }
+
+      const nextAttention =
+        action === "pull_request_ready"
+          ? nextAttentionForReadyPullRequest(current.pullRequest)
+          : "draft";
+
+      return {
+        ...current,
+        pullRequest: {
+          ...current.pullRequest,
+          state: optimisticState,
+          attention: nextAttention,
+        },
+      };
+    },
+  );
+
+  return {
+    environmentId,
+    optimisticState,
+    previousPullRequest,
+  };
+}
+
+export function rollbackEnvironmentPullRequestActionTransaction({
+  queryClient,
+  transaction,
+}: RollbackEnvironmentPullRequestActionTransactionArgs): void {
+  if (transaction === undefined) {
+    return;
+  }
+
+  const queryKey = environmentPullRequestQueryKey(transaction.environmentId);
+
+  patchCachedQueryData<EnvironmentPullRequestResponse>(
+    queryClient,
+    queryKey,
+    (current) => {
+      if (
+        current?.outcome === "available" &&
+        current.pullRequest.state !== transaction.optimisticState
+      ) {
+        return current;
+      }
+
+      return transaction.previousPullRequest;
+    },
+  );
+}
+
+export function completeEnvironmentPullRequestActionTransaction({
+  environmentId,
+  queryClient,
+}: CompleteEnvironmentPullRequestActionTransactionArgs): void {
+  invalidateEnvironmentActionQueries({ environmentId, queryClient });
 }
 
 export function applyEnvironmentUpdateResult({

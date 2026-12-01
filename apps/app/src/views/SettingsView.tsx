@@ -24,10 +24,7 @@ function ProvidersSettingsPage() {
 
   return (
     <ProvidersSettingsSection
-      disabled={
-        systemConfigQuery.data === undefined ||
-        updateGeneralSettingsMutation.isPending
-      }
+      disabled={systemConfigQuery.data === undefined}
       generalSettings={
         systemConfigQuery.data?.generalSettings ?? defaultAppSettings
       }

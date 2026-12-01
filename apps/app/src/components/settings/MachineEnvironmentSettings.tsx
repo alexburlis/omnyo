@@ -191,6 +191,7 @@ export function MachineEnvironmentSettingsContent({
   });
 
   const mutation = useMutation({
+    meta: { showErrorToast: false },
     mutationFn: () => onSave(rows),
     onSuccess: async () => {
       await onSaved?.();

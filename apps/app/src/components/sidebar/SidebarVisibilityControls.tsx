@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import type { SidebarVisibilityCustomize as SidebarVisibilityCustomizeView } from "./SidebarVisibilityCustomize";
 import { SidebarCustomizePanel } from "@omnyo/shared-ui/sidebar-customize-panel";
 
@@ -61,3 +62,27 @@ export const SidebarVisibilityCustomize = defineSplit({
   loading: SidebarVisibilityCustomizePlaceholder,
   error: SidebarVisibilityCustomizePlaceholder,
 });
+
+let visibilityCustomizePreloadScheduled = false;
+
+function scheduleVisibilityCustomizePreload(): void {
+  if (
+    visibilityCustomizePreloadScheduled ||
+    SidebarVisibilityCustomize.isLoaded() ||
+    typeof requestAnimationFrame !== "function"
+  ) {
+    return;
+  }
+
+  visibilityCustomizePreloadScheduled = true;
+
+  void whenCriticalLoadsSettled().then(() => {
+    visibilityCustomizePreloadScheduled = false;
+
+    if (!SidebarVisibilityCustomize.isLoaded()) {
+      void SidebarVisibilityCustomize.preload();
+    }
+  });
+}
+
+scheduleVisibilityCustomizePreload();

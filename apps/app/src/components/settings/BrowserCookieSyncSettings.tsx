@@ -67,7 +67,7 @@ export function BrowserCookieSyncSettings({
   );
 
   const [picking, setPicking] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [syncPending, setSyncPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -95,21 +95,43 @@ export function BrowserCookieSyncSettings({
     };
   }, [desktopBrowser]);
 
-  const apply = (request: Promise<DesktopBrowserCookieSyncStatus>) => {
-    setPending(true);
+  const configure = (source: DesktopBrowserCookieSyncSource | null) => {
+    const configureSync = desktopBrowser.configureCookieSync;
+
+    if (!configureSync || status === null) return;
+    const previousStatus = status;
+    const previousPicking = picking;
     setError(null);
-    request
+    setPicking(false);
+    setStatus({
+      ...previousStatus,
+      source,
+      running: source !== null ? true : previousStatus.running,
+    });
+    configureSync(source)
       .then((next) => {
         setStatus(next);
         setPicking(false);
       })
-      .catch(() => setError("Could not update login sync."))
-      .finally(() => setPending(false));
+      .catch(() => {
+        setStatus(previousStatus);
+        setPicking(previousPicking);
+        setError("Could not update login sync.");
+      });
   };
 
-  const configure = (source: DesktopBrowserCookieSyncSource | null) => {
-    if (desktopBrowser.configureCookieSync)
-      apply(desktopBrowser.configureCookieSync(source));
+  const runSync = () => {
+    const triggerSync = desktopBrowser.runCookieSync;
+
+    if (!triggerSync) return;
+    setSyncPending(true);
+    setError(null);
+    triggerSync()
+      .then((next) => {
+        setStatus(next);
+      })
+      .catch(() => setError("Could not update login sync."))
+      .finally(() => setSyncPending(false));
   };
 
   if (sourceList === null) return null;
@@ -133,7 +155,6 @@ export function BrowserCookieSyncSettings({
         <Switch
           aria-label="Keep logins synced"
           checked={enabled || picking}
-          disabled={pending}
           onCheckedChange={(checked) => {
             if (checked) setPicking(true);
             else if (enabled) configure(null);
@@ -149,7 +170,7 @@ export function BrowserCookieSyncSettings({
           </p>
           <Button
             size="sm"
-            disabled={pending || !desktopBrowser.configureCookieSync}
+            disabled={!desktopBrowser.configureCookieSync}
             onClick={() => configure(defaultBrowser.source)}
           >
             Connect {defaultBrowser.browserName}
@@ -166,7 +187,6 @@ export function BrowserCookieSyncSettings({
             label="Sync from"
             description="Omnyo's browser mirrors this profile's logins."
             triggerAriaLabel="Sync from"
-            disabled={pending}
             options={candidates.map((candidate) => ({
               key: candidate.key,
               title: candidate.browserName,
@@ -208,12 +228,9 @@ export function BrowserCookieSyncSettings({
             size="sm"
             variant="outline"
             disabled={
-              pending || status.running || !desktopBrowser.runCookieSync
+              syncPending || status.running || !desktopBrowser.runCookieSync
             }
-            onClick={() => {
-              if (desktopBrowser.runCookieSync)
-                apply(desktopBrowser.runCookieSync());
-            }}
+            onClick={runSync}
           >
             Sync now
           </Button>
