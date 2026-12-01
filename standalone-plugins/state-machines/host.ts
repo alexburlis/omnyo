@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { experimental_defineHostEntry, type ExperimentalHostRpcContext } from "@omnyo/plugin-sdk";
+import { assertNever } from "./src/assert-never.js";
 import { hostContract } from "./src/contracts/host.js";
 import { CommandHost } from "./src/host/commands.js";
 import { runSupervisor } from "./src/host/supervisor.js";
@@ -11,59 +12,192 @@ if (process.argv[2] === "--state-machine-command") {
   await runSupervisor(directory);
 }
 
-let commands: CommandHost | null = null;
+export type RetainHandle = ReturnType<ExperimentalHostRpcContext["experimental_retainWorker"]>;
 
-let retain: ReturnType<ExperimentalHostRpcContext["experimental_retainWorker"]> | null = null;
+export interface HostCommandsPort {
+  readonly activeCount: number;
+  dispose(): Promise<void>;
+}
 
-function runner(context: ExperimentalHostRpcContext) {
-  if (!commands) {
-    commands = new CommandHost(
-      context.experimental_paths.dataDir,
-      fileURLToPath(import.meta.url),
-      () => {
-        retain?.dispose();
-        retain = null;
-      },
-    );
-    context.lifecycle.signal.addEventListener(
-      "abort",
-      () => {
-        void commands?.dispose();
-      },
-      { once: true },
-    );
+export type HostWorkerLifecycle<Commands extends HostCommandsPort = CommandHost> =
+  | { kind: "uninitialized" }
+  | { kind: "idle"; commands: Commands }
+  | { kind: "retained"; commands: Commands; retain: RetainHandle; pendingSubmits: number }
+  | { kind: "disposed" };
+
+export type HostWorkerContext = Pick<
+  ExperimentalHostRpcContext,
+  "lifecycle" | "experimental_paths" | "experimental_retainWorker"
+>;
+
+export class HostWorkerController<Commands extends HostCommandsPort = CommandHost> {
+  private state: HostWorkerLifecycle<Commands> = { kind: "uninitialized" };
+
+  constructor(
+    private readonly createCommands: (context: HostWorkerContext, onIdle: () => void) => Commands,
+  ) {}
+
+  get current(): HostWorkerLifecycle<Commands> {
+    return this.state;
   }
 
-  return commands;
+  ensure(context: HostWorkerContext): Commands {
+    switch (this.state.kind) {
+      case "uninitialized": {
+        const commands = this.createCommands(context, () => this.onIdle());
+        this.state = { kind: "idle", commands };
+        context.lifecycle.signal.addEventListener(
+          "abort",
+          () => {
+            void this.dispose();
+          },
+          { once: true },
+        );
+
+        return commands;
+      }
+
+      case "idle":
+      case "retained":
+        return this.state.commands;
+      case "disposed":
+        throw new Error("Host worker has been disposed");
+      default:
+        return assertNever(this.state);
+    }
+  }
+
+  beginSubmit(context: HostWorkerContext): Commands {
+    this.ensure(context);
+
+    switch (this.state.kind) {
+      case "idle": {
+        const retain = context.experimental_retainWorker();
+        const commands = this.state.commands;
+        this.state = { kind: "retained", commands, retain, pendingSubmits: 1 };
+
+        return commands;
+      }
+
+      case "retained": {
+        this.state = {
+          ...this.state,
+          pendingSubmits: this.state.pendingSubmits + 1,
+        };
+
+        return this.state.commands;
+      }
+
+      case "uninitialized":
+      case "disposed":
+        throw new Error("Host worker is not available");
+      default:
+        return assertNever(this.state);
+    }
+  }
+
+  endSubmit(): void {
+    switch (this.state.kind) {
+      case "retained": {
+        const pendingSubmits = Math.max(0, this.state.pendingSubmits - 1);
+
+        if (pendingSubmits === 0 && this.state.commands.activeCount === 0) {
+          this.state.retain.dispose();
+          this.state = { kind: "idle", commands: this.state.commands };
+        } else {
+          this.state = { ...this.state, pendingSubmits };
+        }
+
+        return;
+      }
+
+      case "uninitialized":
+      case "idle":
+      case "disposed":
+        return;
+      default:
+        assertNever(this.state);
+    }
+  }
+
+  onIdle(): void {
+    switch (this.state.kind) {
+      case "retained":
+        if (this.state.pendingSubmits === 0 && this.state.commands.activeCount === 0) {
+          this.state.retain.dispose();
+          this.state = { kind: "idle", commands: this.state.commands };
+        }
+
+        return;
+      case "uninitialized":
+      case "idle":
+      case "disposed":
+        return;
+      default:
+        assertNever(this.state);
+    }
+  }
+
+  async dispose(): Promise<void> {
+    switch (this.state.kind) {
+      case "uninitialized":
+      case "disposed":
+        this.state = { kind: "disposed" };
+
+        return;
+      case "idle": {
+        const { commands } = this.state;
+        this.state = { kind: "disposed" };
+        await commands.dispose();
+
+        return;
+      }
+
+      case "retained": {
+        const { commands, retain } = this.state;
+        this.state = { kind: "disposed" };
+        await commands.dispose();
+        retain.dispose();
+
+        return;
+      }
+
+      default:
+        assertNever(this.state);
+    }
+  }
 }
+
+const runtimePath = fileURLToPath(import.meta.url);
+
+const controller = new HostWorkerController(
+  (context, onIdle) => new CommandHost(context.experimental_paths.dataDir, runtimePath, onIdle),
+);
 
 export default experimental_defineHostEntry({
   contract: hostContract,
   handlers: {
     submitInvocation: async (input, context) => {
-      const instance = runner(context);
-      retain ??= context.experimental_retainWorker();
+      const instance = controller.beginSubmit(context);
 
       try {
         return await instance.submit(input);
       } finally {
-        if (!instance.activeCount) {
-          retain?.dispose();
-          retain = null;
-        }
+        controller.endSubmit();
       }
     },
-    inspectInvocation: (input, context) => runner(context).inspect(input.attemptId, input.specHash),
-    cancelInvocation: (input, context) => runner(context).cancel(input.attemptId, input.specHash),
-    ackInvocation: (input, context) => runner(context).acknowledge(input.attemptId, input.specHash),
+    inspectInvocation: (input, context) =>
+      controller.ensure(context).inspect(input.attemptId, input.specHash),
+    cancelInvocation: (input, context) =>
+      controller.ensure(context).cancel(input.attemptId, input.specHash),
+    ackInvocation: (input, context) =>
+      controller.ensure(context).acknowledge(input.attemptId, input.specHash),
     readInvocationLog: async (input, context) => {
-      await runner(context).inspect(input.attemptId, input.specHash);
+      const instance = controller.ensure(context);
+      await instance.inspect(input.attemptId, input.specHash);
 
-      return runner(context).log(input.attemptId, input.cursor, input.limit);
+      return instance.log(input.attemptId, input.cursor, input.limit);
     },
   },
-  async dispose() {
-    await commands?.dispose();
-    retain?.dispose();
-  },
+  dispose: () => controller.dispose(),
 });

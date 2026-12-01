@@ -18,6 +18,7 @@ import { SentryStore } from "./store";
 import { isActiveRun } from "./run-state";
 import { assertRequiredChecks } from "./repair-result-contract";
 import { assertPublishable, renderPullRequest } from "./report";
+import { assertNever } from "./state-machine";
 
 export type Connection = {
   apiOrigin: string;
@@ -103,18 +104,45 @@ type TurnOutcome = {
 
 const unavailableTurn: TurnOutcome = { status: "unavailable", reason: null, seq: null };
 
+type SyncJob = {
+  routeIds: ReadonlySet<string> | null;
+  work: Promise<{ candidates: Incident[]; scanned: number; dryRun: boolean }>;
+};
+
+type FinishEntry = {
+  controller: AbortController;
+  work: Promise<Run>;
+};
+
+type RunnerLifecycle =
+  | {
+      kind: "running";
+      sync: SyncJob | null;
+      launchingRunId: string | null;
+      finishes: Map<string, FinishEntry>;
+      idles: Map<string, Promise<void>>;
+    }
+  | {
+      kind: "disposing";
+      sync: SyncJob | null;
+      launchingRunId: string | null;
+      finishes: Map<string, FinishEntry>;
+      idles: Map<string, Promise<void>>;
+      done: Promise<void>;
+    }
+  | { kind: "disposed" };
+
 export class SentryRunner {
   readonly store: SentryStore;
   readonly host;
   private serial: Promise<void> = Promise.resolve();
-  private launchingRunId: string | null = null;
-  private syncing: {
-    routeIds: ReadonlySet<string> | null;
-    work: Promise<{ candidates: Incident[]; scanned: number; dryRun: boolean }>;
-  } | null = null;
-  private disposed = false;
-  private finishControllers = new Map<string, AbortController>();
-  private idleThreads = new Set<string>();
+  private lifecycle: RunnerLifecycle = {
+    kind: "running",
+    sync: null,
+    launchingRunId: null,
+    finishes: new Map(),
+    idles: new Map(),
+  };
 
   constructor(
     readonly api: PluginApi,
@@ -123,6 +151,9 @@ export class SentryRunner {
   ) {
     this.store = new SentryStore(api.storage);
     this.host = api.hosts.experimental_client({ contract: hostContract });
+  }
+  private currentLifecycle(): RunnerLifecycle {
+    return this.lifecycle;
   }
   changed() {
     this.api.realtime.publish("changed", { at: Date.now() });
@@ -185,7 +216,8 @@ export class SentryRunner {
         throw new Error("Configured workflow model is unavailable");
 
       if (run.threadId && !run.environmentId)
-        run = this.store.updateRun(id, {
+        run = this.store.transitionRun(id, {
+          type: "environment.attached",
           environmentId: await this.workflowWorkspace(run, run.threadId),
         });
 
@@ -230,10 +262,10 @@ export class SentryRunner {
     });
 
     if (!review)
-      this.store.updateRun(id, {
+      this.store.transitionRun(id, {
+        type: "workflow.workerStarted",
         threadId: spawned.id,
-        environmentId: spawned.environmentId ?? this.store.getRun(id).environmentId,
-        state: "investigating",
+        environmentId: spawned.environmentId,
       });
     this.changed();
 
@@ -268,7 +300,7 @@ export class SentryRunner {
 
     return {
       connected: Boolean(config.apiToken),
-      syncing: this.syncing !== null,
+      syncing: this.lifecycle.kind !== "disposed" && this.lifecycle.sync !== null,
       apiOrigin: config.apiOrigin,
       lastError: routes.map((route) => this.store.sync(route.id).error).find(Boolean) ?? null,
       routes,
@@ -377,9 +409,9 @@ export class SentryRunner {
       const config = await this.connection();
 
       if (!config.apiToken) throw new Error("Connect Sentry in plugin settings");
-    } else {
+    } else if (this.lifecycle.kind !== "disposed") {
       for (const run of this.store.listRuns())
-        if (run.route.id === id) this.finishControllers.get(run.id)?.abort();
+        if (run.route.id === id) this.lifecycle.finishes.get(run.id)?.controller.abort();
     }
 
     const result = this.store.saveRoute({ ...route, enabled });
@@ -421,12 +453,16 @@ export class SentryRunner {
   }
 
   async sync(dryRun: boolean, routeIds?: string[]) {
-    if (this.disposed) throw new Error("Sentry is stopping");
+    if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
 
     if (dryRun) return this.scan(true, routeIds);
 
-    while (this.syncing) {
-      const current = this.syncing;
+    while (
+      this.currentLifecycle().kind === "running" &&
+      this.lifecycle.kind === "running" &&
+      this.lifecycle.sync
+    ) {
+      const current = this.lifecycle.sync;
       const covered = current.routeIds;
 
       if (!covered || routeIds?.every((id) => covered.has(id))) return current.work;
@@ -436,12 +472,13 @@ export class SentryRunner {
         () => {},
       );
 
-      if (this.disposed) throw new Error("Sentry is stopping");
+      if (this.currentLifecycle().kind !== "running") throw new Error("Sentry is stopping");
     }
 
+    if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
     const work = this.scan(false, routeIds);
-    const current = { routeIds: routeIds ? new Set(routeIds) : null, work };
-    this.syncing = current;
+    const current: SyncJob = { routeIds: routeIds ? new Set(routeIds) : null, work };
+    this.lifecycle.sync = current;
     this.changed();
 
     try {
@@ -455,7 +492,9 @@ export class SentryRunner {
 
       throw cause;
     } finally {
-      if (this.syncing === current) this.syncing = null;
+      const state = this.currentLifecycle();
+
+      if (state.kind !== "disposed" && state.sync === current) state.sync = null;
       this.changed();
     }
   }
@@ -473,7 +512,7 @@ export class SentryRunner {
   }
 
   startSync() {
-    if (this.disposed) throw new Error("Sentry is stopping");
+    if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
     void this.sync(false).catch(() =>
       this.api.log.warn("Sentry scan failed; the last known inbox and error are retained"),
     );
@@ -638,7 +677,7 @@ export class SentryRunner {
 
     const run =
       model && queued.state === "queued" && !queued.threadId && !queued.spawnRequestedAt
-        ? this.store.updateRun(queued.id, { model })
+        ? this.store.transitionRun(queued.id, { type: "run.modelSelected", model })
         : queued;
 
     this.changed();
@@ -649,11 +688,11 @@ export class SentryRunner {
 
   async dispatch() {
     const next = this.serial.then(async () => {
-      if (this.disposed) return;
+      if (this.lifecycle.kind !== "running") return;
       const run = this.store.claimNext();
 
       if (!run) return;
-      this.launchingRunId = run.id;
+      this.lifecycle.launchingRunId = run.id;
 
       let submitted = false;
 
@@ -673,9 +712,10 @@ export class SentryRunner {
         if (availability !== "ready")
           throw new Error("The requested model or reasoning level is unavailable");
 
-        if (this.disposed) return;
+        if (this.currentLifecycle().kind !== "running") return;
 
-        const prepared = this.store.updateRun(run.id, {
+        const prepared = this.store.transitionRun(run.id, {
+          type: "spawn.requested",
           spawnRequestedAt: new Date().toISOString(),
           model: selection,
         });
@@ -702,19 +742,14 @@ export class SentryRunner {
         });
 
         this.store.bindThread(run.id, spawned.id, spawned.environmentId);
-
-        // Environment binding exposes completion before the spawn response returns.
-        // Preserve a fast worker's verified or terminal state.
-        if (this.store.getRun(run.id).state === "preparing")
-          this.store.updateRun(run.id, { state: "investigating" });
       } catch (cause) {
-        if (this.disposed) return;
+        if (this.currentLifecycle().kind !== "running") return;
         const current = this.store.getRun(run.id);
 
         if (!submitted) {
           const missing = cause instanceof MissingProject;
-          this.store.updateRun(run.id, {
-            state: "failed",
+          this.store.transitionRun(run.id, {
+            type: "preflight.failed",
             reason: missing
               ? missingProjectReason + " No worker was submitted."
               : "The selected machine or model (" +
@@ -731,15 +766,19 @@ export class SentryRunner {
                 : ": selected host/model is unavailable"),
           );
         } else if (current.threadId)
-          this.store.updateRun(run.id, {
+          this.store.transitionRun(run.id, {
+            type: "run.noteReason",
             reason: "Worker exists; reconcile its actual state before retrying",
           });
         else
-          this.store.updateRun(run.id, {
+          this.store.transitionRun(run.id, {
+            type: "run.noteReason",
             reason: "Dispatch outcome needs reconciliation; no replacement worker will be spawned",
           });
       } finally {
-        this.launchingRunId = null;
+        const state = this.currentLifecycle();
+
+        if (state.kind !== "disposed") state.launchingRunId = null;
       }
 
       this.changed();
@@ -836,7 +875,8 @@ export class SentryRunner {
         const branch = "sentry/" + run.id;
         const baseSha = run.baseSha ?? source.baseSha;
         const restore = run.worktreePath === destination.path;
-        this.store.updateRun(run.id, {
+        this.store.transitionRun(run.id, {
+          type: "worktree.configured",
           worktreePath: destination.path,
           branch,
           baseSha,
@@ -881,7 +921,8 @@ export class SentryRunner {
           true,
         );
 
-        this.store.updateRun(run.id, {
+        this.store.transitionRun(run.id, {
+          type: "worktree.restored",
           worktreePath: result.path,
           environmentKey: context.pathKey,
         });
@@ -924,7 +965,10 @@ export class SentryRunner {
         );
 
         if (currentResource && removed.preservedSha !== null)
-          this.store.updateRun(run.id, { preservedSha: removed.preservedSha });
+          this.store.transitionRun(run.id, {
+            type: "worktree.preserved",
+            preservedSha: removed.preservedSha,
+          });
 
         return { status: "removed" };
       },
@@ -932,6 +976,7 @@ export class SentryRunner {
   }
 
   async finish(threadId: string, projectId: string, proposal: Completion, signal: AbortSignal) {
+    if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
     const owned = this.store.ownedThread(threadId);
 
     if (!owned || owned.route.projectId !== projectId)
@@ -960,23 +1005,24 @@ export class SentryRunner {
         throw new Error("Fixed package members require a verified repair");
     }
 
-    // The bound chat may report until its owner, its project solve or a newer run revokes it.
     const revoked = this.revocation(owned);
 
     if (revoked) throw new Error(revoked + nothingRecorded);
 
-    if (this.finishControllers.has(owned.id)) throw new Error("Completion is already running");
+    if (this.lifecycle.finishes.has(owned.id)) throw new Error("Completion is already running");
 
-    // Recording a report has no host, Git or provider effect, so it needs no execution slot.
-    // An unrecorded publish attempt may already have opened a draft PR.
     if (proposal.outcome !== "fix-ready") {
       if (owned.publishAttemptedAt) throw new Error(publishUncertainRefusal);
 
-      const value = this.store.updateRun(owned.id, {
+      const value = this.store.transitionRun(owned.id, {
+        type: "finish.reported",
         result: proposal,
         state: proposal.outcome === "no-fix" ? "no-fix" : "needs-evidence",
         reason: proposal.summary.slice(0, 500),
       });
+
+      if (value.state === "cancelled")
+        throw new Error("This Sentry run was stopped by its owner." + nothingRecorded);
 
       this.changed();
 
@@ -992,101 +1038,156 @@ export class SentryRunner {
           " in this worktree.",
       );
     const controller = new AbortController();
-    this.finishControllers.set(owned.id, controller);
     const abort = AbortSignal.any([signal, controller.signal]);
+    const finishes = this.lifecycle.finishes;
 
-    try {
-      this.store.updateRun(owned.id, { result: proposal });
+    const work = (async () => {
+      try {
+        const recorded = this.store.transitionRun(owned.id, {
+          type: "finish.proposalRecorded",
+          result: proposal,
+        });
 
-      if (
-        proposal.classification === "Hypothesis" ||
-        !proposal.reproduction ||
-        !proposal.commit ||
-        !owned.worktreePath ||
-        !owned.baseSha ||
-        !owned.branch
-      )
-        throw new Error("A proven repair, original proof and owned worktree identity are required");
-      this.store.updateRun(owned.id, { state: "verifying", reason: null, verification: null });
+        if (recorded.state === "cancelled")
+          throw new Error("This Sentry run was stopped by its owner.");
 
-      const verification = await this.host.call(
-        "verify",
-        {
-          runId: owned.id,
-          path: owned.worktreePath,
-          baseSha: owned.baseSha,
-          head: proposal.commit,
-          changedFiles: proposal.changedFiles,
-          checks: owned.route.checks,
-        },
-        {
-          hostId: owned.route.hostId,
-          signal: abort,
-          timeoutMs: Math.min(
-            1800000,
-            owned.route.checks.reduce((total, check) => total + check.timeoutMs, 60000),
-          ),
-        },
-      );
+        if (
+          proposal.classification === "Hypothesis" ||
+          !proposal.reproduction ||
+          !proposal.commit ||
+          !owned.worktreePath ||
+          !owned.baseSha ||
+          !owned.branch
+        )
+          throw new Error(
+            "A proven repair, original proof and owned worktree identity are required",
+          );
 
-      const verifiedProposal = completionSchema.parse({ ...proposal, checks: verification.checks });
-      this.store.updateRun(owned.id, { result: verifiedProposal });
-      assertRequiredChecks(owned.route, verification);
-      this.store.updateRun(owned.id, { verification });
+        const startedVerify = this.store.transitionRun(owned.id, {
+          type: "finish.verifyStarted",
+        });
 
-      if (owned.route.delivery === "local")
-        return this.store.updateRun(owned.id, { state: "local-ready" });
-      const live = this.store.getRoute(owned.route.id);
+        if (startedVerify.state !== "verifying")
+          throw new Error("This Sentry run was stopped by its owner.");
 
-      if (
-        live.version !== owned.route.version ||
-        live.githubRepository !== owned.route.githubRepository ||
-        live.baseRef !== owned.route.baseRef
-      )
-        throw new Error("The route changed; publication needs owner review");
-      assertPublishable(live, verifiedProposal, verification);
-      const repository = live.githubRepository;
+        const verification = await this.host.call(
+          "verify",
+          {
+            runId: owned.id,
+            path: owned.worktreePath,
+            baseSha: owned.baseSha,
+            head: proposal.commit,
+            changedFiles: proposal.changedFiles,
+            checks: owned.route.checks,
+          },
+          {
+            hostId: owned.route.hostId,
+            signal: abort,
+            timeoutMs: Math.min(
+              1800000,
+              owned.route.checks.reduce((total, check) => total + check.timeoutMs, 60000),
+            ),
+          },
+        );
 
-      if (!repository) throw new Error("No publication repository");
-      this.store.updateRun(owned.id, {
-        state: "publishing",
-        publishAttemptedAt: new Date().toISOString(),
-      });
+        const verifiedProposal = completionSchema.parse({
+          ...proposal,
+          checks: verification.checks,
+        });
 
-      const publication = await this.host.call(
-        "publish",
-        {
-          path: owned.worktreePath,
-          repository,
-          head: proposal.commit,
-          branch: owned.branch,
-          baseBranch: live.baseRef.replace(/^origin\//u, ""),
-          runId: owned.id,
-          title: owned.incident.shortId + ": " + proposal.summary,
-          body: renderPullRequest(
-            owned.incident,
-            owned.id,
-            verifiedProposal,
-            owned.relatedIncidents,
-          ),
-        },
-        { hostId: live.hostId, signal: abort, timeoutMs: 240000 },
-      );
+        if (
+          this.store.transitionRun(owned.id, {
+            type: "finish.checksRecorded",
+            result: verifiedProposal,
+          }).state !== "verifying"
+        )
+          throw new Error("This Sentry run was stopped by its owner.");
 
-      return this.store.updateRun(owned.id, { state: "pr-open", publication });
-    } catch {
-      // A Stop during an in-flight completion stays cancelled.
-      if (this.store.getRun(owned.id).state !== "cancelled")
-        this.store.updateRun(owned.id, {
-          state: "investigating",
+        assertRequiredChecks(owned.route, verification);
+
+        if (
+          this.store.transitionRun(owned.id, {
+            type: "finish.verified",
+            verification,
+          }).state !== "verifying"
+        )
+          throw new Error("This Sentry run was stopped by its owner.");
+
+        if (owned.route.delivery === "local") {
+          const localReady = this.store.transitionRun(owned.id, { type: "finish.localReady" });
+
+          if (localReady.state !== "local-ready")
+            throw new Error("This Sentry run was stopped by its owner.");
+
+          return localReady;
+        }
+
+        const live = this.store.getRoute(owned.route.id);
+
+        if (
+          live.version !== owned.route.version ||
+          live.githubRepository !== owned.route.githubRepository ||
+          live.baseRef !== owned.route.baseRef
+        )
+          throw new Error("The route changed; publication needs owner review");
+        assertPublishable(live, verifiedProposal, verification);
+        const repository = live.githubRepository;
+
+        if (!repository) throw new Error("No publication repository");
+
+        const publishing = this.store.transitionRun(owned.id, {
+          type: "finish.publishStarted",
+          publishAttemptedAt: new Date().toISOString(),
+        });
+
+        if (publishing.state !== "publishing")
+          throw new Error("This Sentry run was stopped by its owner.");
+
+        const publication = await this.host.call(
+          "publish",
+          {
+            path: owned.worktreePath,
+            repository,
+            head: proposal.commit,
+            branch: owned.branch,
+            baseBranch: live.baseRef.replace(/^origin\//u, ""),
+            runId: owned.id,
+            title: owned.incident.shortId + ": " + proposal.summary,
+            body: renderPullRequest(
+              owned.incident,
+              owned.id,
+              verifiedProposal,
+              owned.relatedIncidents,
+            ),
+          },
+          { hostId: live.hostId, signal: abort, timeoutMs: 240000 },
+        );
+
+        const published = this.store.transitionRun(owned.id, {
+          type: "finish.published",
+          publication,
+        });
+
+        if (published.state !== "pr-open")
+          throw new Error("This Sentry run was stopped by its owner.");
+
+        return published;
+      } catch {
+        this.store.transitionRun(owned.id, {
+          type: "finish.failed",
           reason:
             "Completion did not pass. Inspect current checks, route authority and any existing remote branch/PR before a targeted retry.",
         });
-      throw new Error("Completion did not pass; source and ownership are preserved");
-    } finally {
-      this.finishControllers.delete(owned.id);
-      this.changed();
-    }
+        throw new Error("Completion did not pass; source and ownership are preserved");
+      } finally {
+        finishes.delete(owned.id);
+        this.changed();
+      }
+    })();
+
+    finishes.set(owned.id, { controller, work });
+
+    return work;
   }
 
   private revocation(run: Run) {
@@ -1201,137 +1302,147 @@ export class SentryRunner {
   }
 
   private async failRun(id: string, reason: string, lastTurnSeq: number | null) {
-    this.store.updateRun(id, { state: "failed", reason, lastTurnSeq });
+    this.store.transitionRun(id, { type: "run.failed", reason, lastTurnSeq });
     this.store.release(id);
     await this.dispatch();
   }
 
   async idle(threadId: string) {
+    if (this.lifecycle.kind !== "running") return;
     const run = this.store.ownedThread(threadId);
 
-    if (!run || !this.store.hasClaim(run.id) || this.idleThreads.has(threadId)) return;
-    this.idleThreads.add(threadId);
+    if (!run || !this.store.hasClaim(run.id) || this.lifecycle.idles.has(threadId)) return;
+    const idles = this.lifecycle.idles;
 
-    try {
-      let thread;
-
+    const work = (async () => {
       try {
-        thread = await this.api.sdk.threads.get({ threadId });
-      } catch (error) {
-        await this.markThreadReadFailure(run.id, deletedChat.safeParse(error).success);
-        this.changed();
+        let thread;
 
-        return;
-      }
-
-      if (
-        thread.status !== "idle" ||
-        thread.queuedMessageCount !== 0 ||
-        thread.activeBackgroundAgentCount !== 0
-      )
-        return;
-      const current = this.store.getRun(run.id);
-
-      if (!isActiveRun(current.state)) {
-        if (!current.result && !["failed", "cancelled"].includes(current.state)) {
-          this.store.updateRun(run.id, {
-            reason:
-              "The settled worker has no validated completion; preserve its execution ownership",
-          });
-          this.changed();
-
-          return;
-        }
-
-        // This is an execution claim, not a lease on an idle provider runtime
-        // or a request to retire its source. Completion and the native work
-        // counts prove no work remains; workspace preservation is independent.
-        this.store.release(run.id);
-        await this.dispatch();
-        this.changed();
-
-        return;
-      }
-
-      // A machine removed after the pause emits no new event; the hold ends here.
-      // An unreadable machine list keeps the pause.
-      if (current.interruptedAt) {
-        const removed = await this.machineRemoved(current.route.hostId);
-
-        if (removed === null) return;
-        const paused = this.unsettledClaim(run.id);
-
-        if (!paused) return;
-
-        if (removed) {
-          await this.failRun(run.id, machineRemovedReason, paused.lastTurnSeq);
-          this.changed();
-
-          return;
-        }
-      }
-
-      const turn = await this.latestTurn(threadId);
-      const latest = this.unsettledClaim(run.id);
-
-      if (!latest) return;
-
-      if (turn.status === "unavailable") {
-        if (latest.reason !== unavailableReason)
-          this.store.updateRun(run.id, { reason: unavailableReason });
-      } else if (turn.status === "interrupted") {
-        if (turn.reason === "host-removed")
-          await this.failRun(run.id, machineRemovedReason, turn.seq);
-        // An unreadable read in between may have replaced the pause guidance.
-        else if (!latest.interruptedAt || latest.reason !== interruptedReason)
-          this.store.updateRun(run.id, {
-            interruptedAt: latest.interruptedAt ?? new Date().toISOString(),
-            reason: interruptedReason,
-            lastTurnSeq: turn.seq,
-          });
-      } else if (turn.seq === latest.lastTurnSeq) return;
-      else if (latest.reportRequests === 0) {
         try {
-          await this.api.sdk.threads.send({
-            threadId,
-            mode: "auto",
-            input: [{ type: "text", text: reminder, mentions: [] }],
-          });
-        } catch {
-          // A removed machine refuses every send and Stop, so only removal ends this hold.
-          // An unreadable machine list keeps the visible reason.
-          const removed = await this.machineRemoved(latest.route.hostId);
-          const failed = this.unsettledClaim(run.id);
-
-          if (failed && removed) await this.failRun(run.id, machineRemovedReason, turn.seq);
-          else if (failed) this.store.updateRun(run.id, { reason: reminderFailedReason });
+          thread = await this.api.sdk.threads.get({ threadId });
+        } catch (error) {
+          await this.markThreadReadFailure(run.id, deletedChat.safeParse(error).success);
           this.changed();
 
           return;
         }
 
-        if (this.unsettledClaim(run.id))
-          this.store.updateRun(run.id, {
-            reportRequests: 1,
-            lastTurnSeq: turn.seq,
-            reason: "Requesting the missing structured completion from the existing worker",
-          });
-      } else await this.failRun(run.id, endedTwiceReason, turn.seq);
+        if (
+          thread.status !== "idle" ||
+          thread.queuedMessageCount !== 0 ||
+          thread.activeBackgroundAgentCount !== 0
+        )
+          return;
+        const current = this.store.getRun(run.id);
 
-      this.changed();
-    } finally {
-      this.idleThreads.delete(threadId);
-    }
+        if (!isActiveRun(current.state)) {
+          if (!current.result && !["failed", "cancelled"].includes(current.state)) {
+            this.store.transitionRun(run.id, {
+              type: "run.noteReason",
+              reason:
+                "The settled worker has no validated completion; preserve its execution ownership",
+            });
+            this.changed();
+
+            return;
+          }
+
+          this.store.release(run.id);
+          await this.dispatch();
+          this.changed();
+
+          return;
+        }
+
+        if (current.interruptedAt) {
+          const removed = await this.machineRemoved(current.route.hostId);
+
+          if (removed === null) return;
+          const paused = this.unsettledClaim(run.id);
+
+          if (!paused) return;
+
+          if (removed) {
+            await this.failRun(run.id, machineRemovedReason, paused.lastTurnSeq);
+            this.changed();
+
+            return;
+          }
+        }
+
+        const turn = await this.latestTurn(threadId);
+        const latest = this.unsettledClaim(run.id);
+
+        if (!latest) return;
+
+        if (turn.status === "unavailable") {
+          if (latest.reason !== unavailableReason)
+            this.store.transitionRun(run.id, {
+              type: "run.noteReason",
+              reason: unavailableReason,
+            });
+        } else if (turn.status === "interrupted") {
+          if (turn.reason === "host-removed")
+            await this.failRun(run.id, machineRemovedReason, turn.seq);
+          else if (!latest.interruptedAt || latest.reason !== interruptedReason)
+            this.store.transitionRun(run.id, {
+              type: "run.interrupted",
+              interruptedAt: latest.interruptedAt ?? new Date().toISOString(),
+              reason: interruptedReason,
+              lastTurnSeq: turn.seq,
+            });
+        } else if (turn.seq === latest.lastTurnSeq) return;
+        else if (latest.reportRequests === 0) {
+          try {
+            await this.api.sdk.threads.send({
+              threadId,
+              mode: "auto",
+              input: [{ type: "text", text: reminder, mentions: [] }],
+            });
+          } catch {
+            const removed = await this.machineRemoved(latest.route.hostId);
+            const failed = this.unsettledClaim(run.id);
+
+            if (failed && removed) await this.failRun(run.id, machineRemovedReason, turn.seq);
+            else if (failed)
+              this.store.transitionRun(run.id, {
+                type: "run.noteReason",
+                reason: reminderFailedReason,
+              });
+            this.changed();
+
+            return;
+          }
+
+          if (this.unsettledClaim(run.id))
+            this.store.transitionRun(run.id, {
+              type: "run.reminded",
+              lastTurnSeq: turn.seq,
+              reason: "Requesting the missing structured completion from the existing worker",
+            });
+        } else await this.failRun(run.id, endedTwiceReason, turn.seq);
+
+        this.changed();
+      } finally {
+        idles.delete(threadId);
+      }
+    })();
+
+    idles.set(threadId, work);
+
+    return work;
   }
 
   async reconcile() {
     for (const run of this.store.claimedRuns()) {
-      if (run.id === this.launchingRunId || this.store.workflow.hasRun(run.id)) continue;
+      const launching = this.lifecycle.kind === "disposed" ? null : this.lifecycle.launchingRunId;
+
+      if (run.id === launching || this.store.workflow.hasRun(run.id)) continue;
 
       if (!run.threadId) {
         if (!run.spawnRequestedAt) {
-          this.store.updateRun(run.id, {
-            state: "queued",
+          this.store.transitionRun(run.id, {
+            type: "preflight.interrupted",
             reason: "Preflight was interrupted before any worker submission",
           });
           this.store.release(run.id);
@@ -1373,7 +1484,8 @@ export class SentryRunner {
         if (matches.length === 1 && matches[0])
           this.store.bindThread(run.id, matches[0].id, matches[0].environmentId);
         else {
-          this.store.updateRun(run.id, {
+          this.store.transitionRun(run.id, {
+            type: "run.noteReason",
             reason: "Dispatch outcome is uncertain; preserve the claim and inspect the core launch",
           });
           continue;
@@ -1389,7 +1501,8 @@ export class SentryRunner {
 
         if (thread.status === "idle") await this.idle(thread.id);
         else if (thread.status === "error")
-          this.store.updateRun(run.id, {
+          this.store.transitionRun(run.id, {
+            type: "run.noteReason",
             reason: "Worker failed; existing native retry or explicit owner recovery is required",
           });
       } catch (error) {
@@ -1406,7 +1519,7 @@ export class SentryRunner {
       return true;
     }
 
-    this.store.updateRun(runId, { reason: unavailableReason });
+    this.store.transitionRun(runId, { type: "run.noteReason", reason: unavailableReason });
 
     return false;
   }
@@ -1424,7 +1537,7 @@ export class SentryRunner {
         );
     }
 
-    this.finishControllers.get(id)?.abort();
+    if (this.lifecycle.kind !== "disposed") this.lifecycle.finishes.get(id)?.controller.abort();
     await this.host.call("stop", { runId: id }, { hostId: run.route.hostId });
 
     if (run.threadId)
@@ -1436,8 +1549,8 @@ export class SentryRunner {
 
     this.store.release(id);
 
-    const result = this.store.updateRun(id, {
-      state: "cancelled",
+    const result = this.store.transitionRun(id, {
+      type: "run.stopped",
       reason: "Stopped by owner; source and evidence retained",
     });
 
@@ -1453,7 +1566,7 @@ export class SentryRunner {
     if (run.publication || run.state === "local-ready") return run;
 
     if (run.state === "queued" && !run.threadId && !run.spawnRequestedAt) {
-      this.store.updateRun(id, { manual: true });
+      this.store.transitionRun(id, { type: "run.markedManual" });
       this.store.requestStart(id);
       this.changed();
       await this.dispatch();
@@ -1462,7 +1575,6 @@ export class SentryRunner {
     }
 
     if (run.threadId) {
-      // Its chat could never report, so the slot and a continue turn would be wasted.
       const superseded = this.supersession(run);
 
       if (superseded) throw new Error(superseded);
@@ -1489,7 +1601,7 @@ export class SentryRunner {
         ],
       });
 
-      return this.store.updateRun(id, { state: "investigating", reason: null });
+      return this.store.transitionRun(id, { type: "run.resumed" });
     }
 
     const next = this.store.enqueue(run.incident, this.store.getRoute(run.route.id), true, true);
@@ -1515,10 +1627,37 @@ export class SentryRunner {
   }
 
   async dispose() {
-    this.disposed = true;
+    switch (this.lifecycle.kind) {
+      case "disposed":
+        return;
+      case "disposing":
+        return this.lifecycle.done;
+      case "running": {
+        const current = this.lifecycle;
 
-    for (const controller of this.finishControllers.values()) controller.abort();
-    await this.syncing?.work.catch(() => {});
-    await this.serial;
+        const done = (async () => {
+          for (const entry of current.finishes.values()) entry.controller.abort();
+          await current.sync?.work.catch(() => {});
+          await this.serial;
+          await Promise.allSettled([...current.finishes.values()].map((entry) => entry.work));
+          await Promise.allSettled(current.idles.values());
+          this.lifecycle = { kind: "disposed" };
+        })();
+
+        this.lifecycle = {
+          kind: "disposing",
+          sync: current.sync,
+          launchingRunId: current.launchingRunId,
+          finishes: current.finishes,
+          idles: current.idles,
+          done,
+        };
+
+        return done;
+      }
+
+      default:
+        return assertNever(this.lifecycle);
+    }
   }
 }

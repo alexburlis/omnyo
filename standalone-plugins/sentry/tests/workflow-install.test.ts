@@ -83,6 +83,9 @@ function fixture() {
     install: () => {
       installed = true;
     },
+    uninstall: () => {
+      installed = false;
+    },
     lose: () => {
       lost = true;
     },
@@ -156,6 +159,20 @@ describe("Core-owned plugin workflow installation", () => {
     ]);
 
     expect(outcomes.map((value) => value.status)).toEqual(["pending", "pending"]);
+    expect(f.calls()).toBe(1);
+  });
+
+  it("blocks without replaying when a previously installed source is later deactivated", async () => {
+    const f = fixture();
+    await f.installer.run(input, f.targets, "host_one");
+    f.install();
+    expect((await f.installer.run(input, f.targets, "host_one")).status).toBe("complete");
+    expect(f.calls()).toBe(1);
+
+    f.uninstall();
+    const blocked = await new WorkflowInstall(f.api).run(input, f.targets, "host_one");
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.reason).toContain("no longer active");
     expect(f.calls()).toBe(1);
   });
 });

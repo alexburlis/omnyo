@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import { definePluginApp, experimental_usePluginId, useRpc } from "@omnyo/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import {
-  DEFAULT_CONFIG,
   EVENT_KINDS,
   EVENT_LABELS,
+  SOUND_IDS,
   SOUND_LABELS,
   THEME_DESCRIPTIONS,
   THEME_IDS,
@@ -13,8 +13,10 @@ import {
   matchingTheme,
   themeSoundOptions,
   type ChimeConfig,
+  type DeliveryMode,
   type EventKind,
   type SoundId,
+  type ThemeId,
 } from "./domain";
 import { audioActivationStatus, playClientSound, startAudioClient } from "./client-audio";
 import { Button } from "@omnyo/shared-ui/button";
@@ -23,6 +25,134 @@ import "./app.css";
 interface ProjectOption {
   id: string;
   name: string;
+}
+
+type SaveState = { kind: "idle" } | { kind: "saving"; requestId: number; savedRev: number };
+
+type SettingsState =
+  | { kind: "loading" }
+  | { kind: "load_failed"; message: string }
+  | {
+      kind: "ready";
+      config: ChimeConfig;
+      projects: ProjectOption[];
+      serverAvailable: boolean;
+      audioStatus: "active" | "blocked" | "unknown";
+      editRev: number;
+      save: SaveState;
+      feedback: string;
+    };
+
+type SettingsEvent =
+  | {
+      type: "LOAD_SUCCEEDED";
+      config: ChimeConfig;
+      projects: ProjectOption[];
+      serverAvailable: boolean;
+    }
+  | { type: "LOAD_FAILED"; message: string }
+  | { type: "UPDATE_CONFIG"; updater: (current: ChimeConfig) => ChimeConfig }
+  | { type: "SAVE_STARTED"; requestId: number }
+  | { type: "SAVE_SUCCEEDED"; requestId: number; config: ChimeConfig }
+  | { type: "SAVE_FAILED"; requestId: number; message: string }
+  | { type: "SET_FEEDBACK"; feedback: string; audioStatus?: "active" | "blocked" };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled settings state/event: ${JSON.stringify(value)}`);
+}
+
+function transitionSettings(state: SettingsState, event: SettingsEvent): SettingsState {
+  switch (event.type) {
+    case "LOAD_SUCCEEDED":
+      return {
+        kind: "ready",
+        config: event.config,
+        projects: event.projects,
+        serverAvailable: event.serverAvailable,
+        audioStatus: audioActivationStatus(),
+        editRev: 0,
+        save: { kind: "idle" },
+        feedback: "",
+      };
+    case "LOAD_FAILED":
+      return { kind: "load_failed", message: event.message };
+    case "UPDATE_CONFIG":
+      if (state.kind !== "ready") return state;
+
+      return {
+        ...state,
+        config: event.updater(state.config),
+        editRev: state.editRev + 1,
+      };
+    case "SAVE_STARTED":
+      if (state.kind !== "ready" || state.save.kind === "saving") return state;
+
+      return {
+        ...state,
+        save: { kind: "saving", requestId: event.requestId, savedRev: state.editRev },
+        feedback: "Saving…",
+      };
+    case "SAVE_SUCCEEDED": {
+      if (
+        state.kind !== "ready" ||
+        state.save.kind !== "saving" ||
+        state.save.requestId !== event.requestId
+      ) {
+        return state;
+      }
+
+      if (state.editRev !== state.save.savedRev) {
+        return {
+          ...state,
+          save: { kind: "idle" },
+          feedback: "",
+        };
+      }
+
+      return {
+        ...state,
+        config: event.config,
+        save: { kind: "idle" },
+        feedback: "Saved",
+      };
+    }
+    case "SAVE_FAILED":
+      if (
+        state.kind !== "ready" ||
+        state.save.kind !== "saving" ||
+        state.save.requestId !== event.requestId
+      ) {
+        return state;
+      }
+
+      return {
+        ...state,
+        save: { kind: "idle" },
+        feedback: event.message,
+      };
+    case "SET_FEEDBACK":
+      if (state.kind !== "ready") return state;
+
+      return {
+        ...state,
+        audioStatus: event.audioStatus ?? state.audioStatus,
+        feedback: event.feedback,
+      };
+    default:
+      return assertNever(event);
+  }
+}
+
+function parseDeliveryMode(value: string): DeliveryMode | null {
+  return value === "client" || value === "server" ? value : null;
+}
+
+function parseThemeId(value: string): ThemeId | null {
+  return THEME_IDS.find((id) => id === value) ?? null;
+}
+
+function parseSoundId(value: string): SoundId | null {
+  return SOUND_IDS.find((id) => id === value) ?? null;
 }
 
 function SelectChevron() {
@@ -45,76 +175,114 @@ function SelectShell({ children, className }: { children: ReactNode; className?:
 function Settings() {
   const pluginId = experimental_usePluginId();
   const rpc = useRpc<typeof rpcContract>();
-  const [config, setConfig] = useState<ChimeConfig | null>(null);
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [serverAvailable, setServerAvailable] = useState(false);
-  const [status, setStatus] = useState("Loading settings…");
-  const [audioStatus, setAudioStatus] = useState(audioActivationStatus());
+  const [state, dispatch] = useReducer(transitionSettings, { kind: "loading" });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const mountedRef = useRef(true);
+  const nextSaveRequestId = useRef(0);
 
   useEffect(() => {
-    let live = true;
+    mountedRef.current = true;
     void rpc
       .call("getConfig")
       .then((result) => {
-        if (!live) return;
-        setConfig(result.config);
-        setProjects(result.projects);
-        setServerAvailable(result.serverPlaybackAvailable);
-        setStatus("");
+        if (!mountedRef.current) return;
+        dispatch({
+          type: "LOAD_SUCCEEDED",
+          config: result.config,
+          projects: result.projects,
+          serverAvailable: result.serverPlaybackAvailable,
+        });
       })
       .catch((error: unknown) => {
-        if (live) setStatus(error instanceof Error ? error.message : String(error));
+        if (!mountedRef.current) return;
+        dispatch({
+          type: "LOAD_FAILED",
+          message: error instanceof Error ? error.message : String(error),
+        });
       });
     return () => {
-      live = false;
+      mountedRef.current = false;
     };
   }, [rpc]);
 
-  if (!config) return <p className="chime-muted">{status}</p>;
+  if (state.kind === "loading") return <p className="chime-muted">Loading settings…</p>;
+  if (state.kind === "load_failed") return <p className="chime-muted">{state.message}</p>;
+
+  const { config, projects, serverAvailable, audioStatus, save: saveState, feedback } = state;
+
+  const updateConfig = (updater: (current: ChimeConfig) => ChimeConfig) => {
+    dispatch({ type: "UPDATE_CONFIG", updater });
+  };
 
   const patchEvent = (kind: EventKind, patch: { enabled?: boolean; sound?: SoundId }) => {
-    setConfig(
-      (current) =>
-        current && {
-          ...current,
-          eventEnabled: {
-            ...current.eventEnabled,
-            ...(patch.enabled === undefined ? {} : { [kind]: patch.enabled }),
-          },
-          eventSounds: {
-            ...current.eventSounds,
-            ...(patch.sound === undefined ? {} : { [kind]: patch.sound }),
-          },
-        },
-    );
+    updateConfig((current) => ({
+      ...current,
+      eventEnabled: {
+        ...current.eventEnabled,
+        ...(patch.enabled === undefined ? {} : { [kind]: patch.enabled }),
+      },
+      eventSounds: {
+        ...current.eventSounds,
+        ...(patch.sound === undefined ? {} : { [kind]: patch.sound }),
+      },
+    }));
   };
 
   const save = async () => {
-    setStatus("Saving…");
+    const current = stateRef.current;
+    if (current.kind !== "ready" || current.save.kind === "saving") return;
+    const requestId = ++nextSaveRequestId.current;
+    const snapshot = current.config;
+    dispatch({ type: "SAVE_STARTED", requestId });
     try {
-      const result = await rpc.call("updateConfig", config);
-      setConfig(result.config);
-      setStatus("Saved");
+      const result = await rpc.call("updateConfig", snapshot);
+      if (!mountedRef.current) return;
+      dispatch({ type: "SAVE_SUCCEEDED", requestId, config: result.config });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      if (!mountedRef.current) return;
+      dispatch({
+        type: "SAVE_FAILED",
+        requestId,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   };
 
   const preview = async (soundId: SoundId) => {
     if (config.deliveryMode === "server") {
-      const result = await rpc.call("previewServer", { soundId });
-      setStatus(result.ok ? "Played on the server" : (result.error ?? "Playback failed"));
+      try {
+        const result = await rpc.call("previewServer", { soundId });
+        if (!mountedRef.current) return;
+        dispatch({
+          type: "SET_FEEDBACK",
+          feedback: result.ok ? "Played on the server" : (result.error ?? "Playback failed"),
+        });
+      } catch (error) {
+        if (!mountedRef.current) return;
+        dispatch({
+          type: "SET_FEEDBACK",
+          feedback: error instanceof Error ? error.message : String(error),
+        });
+      }
       return;
     }
     try {
       await playClientSound(pluginId, soundId, config.volume);
-      setAudioStatus("active");
-      setStatus("Client audio enabled");
+      if (!mountedRef.current) return;
+      dispatch({
+        type: "SET_FEEDBACK",
+        audioStatus: "active",
+        feedback: "Client audio enabled",
+      });
     } catch {
-      setAudioStatus("blocked");
-      setStatus(
-        "The browser blocked audio. Click this button again after interacting with the page.",
-      );
+      if (!mountedRef.current) return;
+      dispatch({
+        type: "SET_FEEDBACK",
+        audioStatus: "blocked",
+        feedback:
+          "The browser blocked audio. Click this button again after interacting with the page.",
+      });
     }
   };
 
@@ -130,7 +298,10 @@ function Settings() {
           <input
             type="checkbox"
             checked={config.enabled}
-            onChange={(event) => setConfig({ ...config, enabled: event.target.checked })}
+            onChange={(event) => {
+              const enabled = event.target.checked;
+              updateConfig((current) => ({ ...current, enabled }));
+            }}
           />
         </label>
         <label className="chime-stack">
@@ -138,12 +309,10 @@ function Settings() {
           <SelectShell>
             <select
               value={config.deliveryMode}
-              onChange={(event) =>
-                setConfig({
-                  ...config,
-                  deliveryMode: event.target.value as ChimeConfig["deliveryMode"],
-                })
-              }
+              onChange={(event) => {
+                const deliveryMode = parseDeliveryMode(event.target.value);
+                if (deliveryMode) updateConfig((current) => ({ ...current, deliveryMode }));
+              }}
             >
               <option value="client">This browser or Omnyo window</option>
               <option value="server" disabled={!serverAvailable}>
@@ -160,7 +329,10 @@ function Settings() {
             max="1"
             step="0.05"
             value={config.volume}
-            onChange={(event) => setConfig({ ...config, volume: Number(event.target.value) })}
+            onChange={(event) => {
+              const volume = Number(event.target.value);
+              updateConfig((current) => ({ ...current, volume }));
+            }}
           />
         </label>
         <label className="chime-row">
@@ -168,7 +340,10 @@ function Settings() {
           <input
             type="checkbox"
             checked={config.muteVisibleThread}
-            onChange={(event) => setConfig({ ...config, muteVisibleThread: event.target.checked })}
+            onChange={(event) => {
+              const muteVisibleThread = event.target.checked;
+              updateConfig((current) => ({ ...current, muteVisibleThread }));
+            }}
           />
         </label>
         <div className="chime-actions">
@@ -196,12 +371,12 @@ function Settings() {
                 aria-label="Sound theme"
                 value={matchingTheme(config.eventSounds)}
                 onChange={(event) => {
-                  const themeId = event.target.value;
-                  if (themeId === "custom") return;
-                  setConfig({
-                    ...config,
-                    eventSounds: { ...THEME_SOUNDS[themeId as keyof typeof THEME_SOUNDS] },
-                  });
+                  const themeId = parseThemeId(event.target.value);
+                  if (!themeId) return;
+                  updateConfig((current) => ({
+                    ...current,
+                    eventSounds: { ...THEME_SOUNDS[themeId] },
+                  }));
                 }}
               >
                 {matchingTheme(config.eventSounds) === "custom" && (
@@ -238,7 +413,10 @@ function Settings() {
                 <select
                   aria-label={`${EVENT_LABELS[kind]} sound`}
                   value={config.eventSounds[kind]}
-                  onChange={(event) => patchEvent(kind, { sound: event.target.value as SoundId })}
+                  onChange={(event) => {
+                    const sound = parseSoundId(event.target.value);
+                    if (sound) patchEvent(kind, { sound });
+                  }}
                 >
                   {THEME_IDS.map((themeId) => (
                     <optgroup key={themeId} label={THEME_LABELS[themeId]}>
@@ -278,14 +456,15 @@ function Settings() {
               <input
                 type="checkbox"
                 checked={config.mutedProjectIds.includes(project.id)}
-                onChange={(event) =>
-                  setConfig({
-                    ...config,
-                    mutedProjectIds: event.target.checked
-                      ? [...config.mutedProjectIds, project.id]
-                      : config.mutedProjectIds.filter((id) => id !== project.id),
-                  })
-                }
+                onChange={(event) => {
+                  const muted = event.target.checked;
+                  updateConfig((current) => ({
+                    ...current,
+                    mutedProjectIds: muted
+                      ? [...current.mutedProjectIds, project.id]
+                      : current.mutedProjectIds.filter((id) => id !== project.id),
+                  }));
+                }}
               />
             </label>
           ))
@@ -294,9 +473,9 @@ function Settings() {
 
       <div className="chime-savebar">
         <span className="chime-muted" role="status">
-          {status}
+          {feedback}
         </span>
-        <Button type="button" onClick={() => void save()}>
+        <Button type="button" disabled={saveState.kind === "saving"} onClick={() => void save()}>
           Save settings
         </Button>
       </div>

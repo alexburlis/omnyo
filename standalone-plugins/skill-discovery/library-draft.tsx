@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import {
   experimental_Icon as Icon,
   experimental_NewThreadComposer as NewThreadComposer,
@@ -7,6 +7,14 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { NewThreadRequest } from "@omnyo/plugin-sdk/app";
 import type { SourceLocator } from "./library-contract";
+import {
+  draftError,
+  draftFocusRequest,
+  draftTransition,
+  initialDraftPhase,
+  isDraftComposerOpen,
+  isDraftHandedOff,
+} from "./ui-fsm";
 import type { SkillWorkspaceState } from "./use-skill-workspace";
 
 export type DraftPart =
@@ -67,13 +75,21 @@ export function SkillDraft({
 }) {
   const navigate = experimental_useAppNavigate();
   const sdk = useSdk();
-  const [open, setOpen] = useState(false);
-  const [handedOff, setHandedOff] = useState(false);
-  const [focus, setFocus] = useState(0);
-  const [error, setError] = useState("");
+  const [phase, dispatch] = useReducer(draftTransition, undefined, initialDraftPhase);
+  const mounted = useRef(true);
+  const submitting = useRef(false);
   const { projectId, environmentId } = state.workspace;
   const trigger = providerOptions.find((provider) => provider.id === providerId)?.trigger ?? null;
   const body = formatDraft(parts, providerId, trigger);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      submitting.current = false;
+    };
+  }, []);
 
   const defaultEnvironment: NewThreadRequest["environment"] | undefined = environmentId
     ? { type: "reuse", environmentId }
@@ -82,7 +98,9 @@ export function SkillDraft({
       : undefined;
 
   async function submit(request: NewThreadRequest) {
-    setError("");
+    if (phase.kind !== "composer_open" || submitting.current) return;
+    submitting.current = true;
+    dispatch({ type: "start_submit" });
 
     try {
       if (request.projectId !== projectId || request.providerId !== providerId)
@@ -106,18 +124,32 @@ export function SkillDraft({
         throw new Error("Select the project source checkout where the skill was reviewed.");
 
       const thread = await sdk.threads.spawn({ ...request, visibility: "visible" });
-      setOpen(false);
-      setHandedOff(false);
+
+      if (!mounted.current) return;
+      dispatch({ type: "submit_succeeded" });
       onOpenChange(false);
       onSent();
       navigate.toThread(thread.id);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "The chat could not open.");
+      if (mounted.current) {
+        dispatch({
+          type: "submit_failed",
+          error: reason instanceof Error ? reason.message : "The chat could not open.",
+        });
+      }
+
       throw reason;
+    } finally {
+      submitting.current = false;
     }
   }
 
   if (parts.length === 0 || projectId === null) return null;
+
+  const open = isDraftComposerOpen(phase);
+  const handedOff = isDraftHandedOff(phase);
+  const focus = draftFocusRequest(phase);
+  const error = draftError(phase);
 
   return (
     <section className="sd-draft" aria-label="Chat draft">
@@ -141,7 +173,12 @@ export function SkillDraft({
         <span className="sd-draft-spacer" />
         <span className="sd-muted">Not sent</span>
         {open && (
-          <button className="sd-button sd-quiet" type="button" onClick={() => setOpen(false)}>
+          <button
+            className="sd-button sd-quiet"
+            type="button"
+            disabled={phase.kind === "submitting"}
+            onClick={() => dispatch({ type: "hide_composer" })}
+          >
             Hide composer
           </button>
         )}
@@ -168,10 +205,8 @@ export function SkillDraft({
             type="button"
             disabled={providerId === "" || body.trim() === ""}
             onClick={() => {
-              setOpen(true);
-              setHandedOff(true);
+              dispatch({ type: "open_composer" });
               onOpenChange(true);
-              setFocus((value) => value + 1);
             }}
           >
             {handedOff ? "Resume composer" : "Open in chat"}{" "}

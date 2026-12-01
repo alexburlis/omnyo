@@ -168,6 +168,140 @@ it("adds another project through stable discovery without losing its draft and s
   expect(solved).toEqual(["proj_app"]);
 });
 
+it("avoids empty-project RPC, preserves orthogonal errors, and guards double-submit and unmount", async () => {
+  let repoCalls = 0;
+  let saveCalls = 0;
+  let closeCalls = 0;
+  let resolveSave!: (ok: boolean) => void;
+
+  const view = render(
+    <ProjectSetup
+      organization="acme"
+      projects={[{ id: "proj_app", name: "App" }]}
+      onCatalog={async () => []}
+      onRepositories={async (projectId) => {
+        repoCalls++;
+
+        return [
+          {
+            name: projectId,
+            path: "/projects/app",
+            hostId: "host_one",
+            baseRef: "main",
+            githubRepository: null,
+            checks: [{ name: "Tests", command: "pnpm", args: ["test"], timeoutMs: 30000 }],
+            instructionPaths: [],
+          },
+        ];
+      }}
+      onSave={() => {
+        saveCalls++;
+
+        return new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        });
+      }}
+      onClose={() => {
+        closeCalls++;
+      }}
+      onInteractOutside={noop}
+      targetsError={null}
+      onRetryTargets={noop}
+    />,
+  );
+
+  await act(async () => {});
+  expect(screen.getByText("No Sentry projects found in this organization.")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Omnyo project"), { target: { value: "proj_app" } });
+  await act(async () => {});
+  expect(repoCalls).toBe(1);
+  expect(screen.getByText("No Sentry projects found in this organization.")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Omnyo project"), { target: { value: "" } });
+  await act(async () => {});
+  expect(repoCalls).toBe(1);
+
+  view.unmount();
+
+  let resolveRepo!: (
+    repos: Array<{
+      name: string;
+      path: string;
+      hostId: string;
+      baseRef: string;
+      githubRepository: string | null;
+      checks: Array<{ name: string; command: string; args: string[]; timeoutMs: number }>;
+      instructionPaths: string[];
+    }>,
+  ) => void;
+
+  const repoGate = new Promise<
+    Array<{
+      name: string;
+      path: string;
+      hostId: string;
+      baseRef: string;
+      githubRepository: string | null;
+      checks: Array<{ name: string; command: string; args: string[]; timeoutMs: number }>;
+      instructionPaths: string[];
+    }>
+  >((resolve) => {
+    resolveRepo = resolve;
+  });
+
+  const view2 = render(
+    <ProjectSetup
+      organization="acme"
+      projects={[{ id: "proj_app", name: "App" }]}
+      onCatalog={async () => [{ id: "200", name: "App", slug: "app" }]}
+      onRepositories={() => repoGate}
+      onSave={() => {
+        saveCalls++;
+
+        return new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        });
+      }}
+      onClose={() => {
+        closeCalls++;
+      }}
+      onInteractOutside={noop}
+      targetsError={null}
+      onRetryTargets={noop}
+    />,
+  );
+
+  await act(async () => {});
+  fireEvent.change(screen.getByLabelText("Sentry project"), { target: { value: "200" } });
+  fireEvent.change(screen.getByLabelText("Omnyo project"), { target: { value: "proj_app" } });
+  await act(async () =>
+    resolveRepo([
+      {
+        name: "app",
+        path: "/projects/app",
+        hostId: "host_one",
+        baseRef: "main",
+        githubRepository: null,
+        checks: [{ name: "Tests", command: "pnpm", args: ["test"], timeoutMs: 30000 }],
+        instructionPaths: [],
+      },
+    ]),
+  );
+
+  const option = screen.getByRole<HTMLOptionElement>("option", { name: "app · main" });
+  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: option.value } });
+
+  const form = screen.getByRole("button", { name: "Save and watch" }).closest("form")!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(saveCalls).toBe(1);
+
+  view2.unmount();
+  await act(async () => resolveSave(true));
+  expect(closeCalls).toBe(0);
+});
+
 beforeEach(() => {
   const runtime = installTestPluginResourceRuntime();
 

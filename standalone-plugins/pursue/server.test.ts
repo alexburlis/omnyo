@@ -980,3 +980,47 @@ test("Canvas plan goal producer failure preserves absent goal and uninitialized 
   assert.deepEqual(f.state.spawned, []);
   assert.deepEqual(f.state.sent, []);
 });
+
+for (const phase of ["spawning", "sending"] as const) {
+  test(`stopUncertain clears evaluation and never loops across two restarts (${phase})`, async (t) => {
+    const f = await setup(t, {
+      ...goal(),
+      iterations: phase === "sending" ? 1 : 0,
+      evaluation: pending(phase),
+    });
+
+    await f.start();
+    const stopped = await f.stored();
+    assert.equal(stopped?.status, "stopped");
+    assert.equal(stopped?.evaluation, undefined);
+    assert.equal(f.state.settled.length, 1);
+
+    await f.reload();
+    let readsAfterFirstReload = 0;
+    const originalGet = f.host.harness.sdk.callsTo("threads.get").length;
+    await f.start();
+    readsAfterFirstReload = f.host.harness.sdk.callsTo("threads.get").length - originalGet;
+    assert.equal(readsAfterFirstReload, 0);
+
+    await f.reload();
+    const callsBeforeSecondRestart = f.host.harness.sdk.callsTo("threads.get").length;
+    await f.start();
+    assert.equal(f.host.harness.sdk.callsTo("threads.get").length, callsBeforeSecondRestart);
+    assert.equal(f.state.settled.length, 1);
+    assertEffects(f, { sent: [], spawned: [], deleted: [] });
+  });
+}
+
+test("legacy stopped goal with lingering uncertain evaluation never triggers evaluation on startup", async (t) => {
+  const f = await setup(t, {
+    ...goal(),
+    status: "stopped",
+    lastVerdict: "continuation delivery outcome uncertain; automatic retry withheld",
+    iterations: 1,
+    evaluation: pending("sending"),
+  });
+
+  await f.start();
+  assert.equal(f.state.settled.length, 0);
+  assertEffects(f, { sent: [], spawned: [], deleted: [] });
+});

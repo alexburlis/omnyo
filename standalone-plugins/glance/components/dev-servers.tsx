@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   UrlLink,
@@ -162,58 +162,196 @@ function ServerRow({
   );
 }
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type DevServersData =
+  | { kind: "empty" }
+  | { kind: "fresh"; shelf: DevServerShelf; expiresAt: number }
+  | { kind: "stale"; shelf: DevServerShelf; error: string | null }
+  | { kind: "failed"; error: string };
+
+type PollPhase =
+  | { kind: "stopped" }
+  | { kind: "fetching"; generation: number }
+  | { kind: "waiting"; generation: number; timer: ReturnType<typeof setTimeout> };
+
+interface DevServersViewState {
+  data: DevServersData;
+  restarts: ReadonlyMap<string, string>;
+}
+
+type DevServersEvent =
+  | { type: "RESUME_STALE" }
+  | { type: "FETCH_SUCCEEDED"; shelf: DevServerShelf }
+  | { type: "FETCH_FAILED"; error: string }
+  | { type: "EXPIRED" }
+  | { type: "RESTART_STARTED"; previewId: string; requestId: string }
+  | { type: "RESTART_SUCCEEDED"; previewId: string; shelf: DevServerShelf }
+  | { type: "RESTART_FAILED"; previewId: string; error: string };
+
+function shelfRows(shelf: DevServerShelf): DevServerRow[] {
+  return [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
+}
+
+function freshData(shelf: DevServerShelf): DevServersData {
+  const rows = shelfRows(shelf);
+
+  if (rows.length === 0) return { kind: "empty" };
+
+  return {
+    kind: "fresh",
+    shelf,
+    expiresAt: Math.min(...rows.map((row) => row.status.checkedAt)) + 15000,
+  };
+}
+
+function staleOrFailed(data: DevServersData, error: string): DevServersData {
+  if (data.kind === "fresh" || data.kind === "stale")
+    return { kind: "stale", shelf: data.shelf, error };
+
+  return { kind: "failed", error };
+}
+
+function devServersReducer(
+  state: DevServersViewState,
+  event: DevServersEvent,
+): DevServersViewState {
+  switch (event.type) {
+    case "RESUME_STALE":
+      return state.data.kind === "fresh"
+        ? { ...state, data: { kind: "stale", shelf: state.data.shelf, error: null } }
+        : state;
+    case "FETCH_SUCCEEDED":
+      return { ...state, data: freshData(event.shelf) };
+    case "FETCH_FAILED":
+      return { ...state, data: staleOrFailed(state.data, event.error) };
+    case "EXPIRED":
+      return state.data.kind === "fresh"
+        ? {
+            ...state,
+            data: {
+              kind: "stale",
+              shelf: state.data.shelf,
+              error: "Server status expired. Retry to check it.",
+            },
+          }
+        : state;
+    case "RESTART_STARTED": {
+      const restarts = new Map(state.restarts);
+      restarts.set(event.previewId, event.requestId);
+
+      return { ...state, restarts };
+    }
+
+    case "RESTART_SUCCEEDED": {
+      const restarts = new Map(state.restarts);
+      restarts.delete(event.previewId);
+
+      return { data: freshData(event.shelf), restarts };
+    }
+
+    case "RESTART_FAILED": {
+      const restarts = new Map(state.restarts);
+      restarts.delete(event.previewId);
+
+      return { data: staleOrFailed(state.data, event.error), restarts };
+    }
+
+    default:
+      return assertNever(event);
+  }
+}
+
 function useDevServers(threadId: string) {
   const rpc = useRpc<GlanceRpcContract>();
   const connection = useRealtimeConnectionState();
-  const [shelf, setShelf] = useState<DevServerShelf | null>(null);
-  const [fresh, setFresh] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [restarting, setRestarting] = useState<ReadonlySet<string>>(new Set());
-  const pending = useRef(new Map<string, string>());
-  const sequence = useRef(0);
-  const mounted = useRef(false);
-  const latest = useRef(shelf);
-  latest.current = shelf;
+
+  const [state, dispatch] = useReducer(devServersReducer, {
+    data: { kind: "empty" },
+    restarts: new Map(),
+  });
+
+  const pendingRef = useRef(new Map<string, string>());
+  const pollRef = useRef<PollPhase>({ kind: "stopped" });
+  const pollGenerationRef = useRef(0);
+  const mountedRef = useRef(false);
+
+  const shelf =
+    state.data.kind === "fresh" || state.data.kind === "stale" ? state.data.shelf : null;
+
+  const latestShelfRef = useRef<DevServerShelf | null>(shelf);
+  latestShelfRef.current = shelf;
+
+  const stopPoll = useCallback(() => {
+    if (pollRef.current.kind === "waiting") clearTimeout(pollRef.current.timer);
+    pollRef.current = { kind: "stopped" };
+    pollGenerationRef.current += 1;
+  }, []);
+
+  const scheduleNext = useCallback((generation: number, poll: (gen: number) => Promise<void>) => {
+    if (!mountedRef.current || document.hidden || generation !== pollGenerationRef.current) {
+      pollRef.current = { kind: "stopped" };
+
+      return;
+    }
+
+    const starting =
+      latestShelfRef.current?.active.some((row) => row.status.state === "starting") ?? false;
+
+    const timer = setTimeout(() => void poll(generation), starting ? 1000 : 10000);
+    pollRef.current = { kind: "waiting", generation, timer };
+  }, []);
+
+  const runPoll = useCallback(
+    async (generation: number) => {
+      if (!mountedRef.current || document.hidden || generation !== pollGenerationRef.current) {
+        pollRef.current = { kind: "stopped" };
+
+        return;
+      }
+
+      if (pendingRef.current.size > 0) {
+        scheduleNext(generation, runPoll);
+
+        return;
+      }
+
+      pollRef.current = { kind: "fetching", generation };
+
+      try {
+        const result = await rpc.call("servers.read", { threadId });
+
+        if (!mountedRef.current || generation !== pollGenerationRef.current) return;
+        latestShelfRef.current = result;
+        dispatch({ type: "FETCH_SUCCEEDED", shelf: result });
+      } catch {
+        if (!mountedRef.current || generation !== pollGenerationRef.current) return;
+        dispatch({ type: "FETCH_FAILED", error: "Could not check dev servers." });
+      } finally {
+        if (mountedRef.current && generation === pollGenerationRef.current)
+          scheduleNext(generation, runPoll);
+      }
+    },
+    [rpc, scheduleNext, threadId],
+  );
 
   const refresh = useCallback(async () => {
-    if (document.hidden || pending.current.size > 0) return;
-    const current = ++sequence.current;
-
-    try {
-      const result = await rpc.call("servers.read", { threadId });
-
-      if (!mounted.current || current !== sequence.current) return;
-      setShelf(result);
-      setFresh(true);
-      setError(null);
-    } catch {
-      if (!mounted.current || current !== sequence.current) return;
-      setFresh(false);
-      setError("Could not check dev servers.");
-    }
-  }, [rpc, threadId]);
+    if (document.hidden || pendingRef.current.size > 0) return;
+    stopPoll();
+    const generation = pollGenerationRef.current;
+    await runPoll(generation);
+  }, [runPoll, stopPoll]);
 
   useEffect(() => {
-    mounted.current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
-    let pollGeneration = 0;
-
-    const poll = async (generation: number) => {
-      await refresh();
-
-      if (disposed || generation !== pollGeneration) return;
-      const starting = latest.current?.active.some((row) => row.status.state === "starting");
-      timer = setTimeout(() => void poll(generation), starting ? 1000 : 10000);
-    };
+    mountedRef.current = true;
 
     const resume = () => {
-      setFresh(false);
+      dispatch({ type: "RESUME_STALE" });
+      stopPoll();
 
-      if (timer !== undefined) clearTimeout(timer);
-      pollGeneration += 1;
-
-      if (!document.hidden) void poll(pollGeneration);
+      if (!document.hidden) void runPoll(pollGenerationRef.current);
     };
 
     resume();
@@ -222,68 +360,66 @@ function useDevServers(threadId: string) {
     document.addEventListener("visibilitychange", resume);
 
     return () => {
-      mounted.current = false;
-      disposed = true;
-      sequence.current += 1;
-
-      if (timer !== undefined) clearTimeout(timer);
+      mountedRef.current = false;
+      stopPoll();
       window.removeEventListener("focus", resume);
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [refresh]);
+  }, [runPoll, stopPoll]);
 
   useEffect(() => {
     if (connection === "connected") void refresh();
   }, [connection, refresh]);
 
-  useEffect(() => {
-    const rows =
-      shelf === null ? [] : [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
+  const freshExpiresAt = state.data.kind === "fresh" ? state.data.expiresAt : null;
 
-    if (rows.length === 0) return;
-    const expiresAt = Math.min(...rows.map((row) => row.status.checkedAt)) + 15000;
+  useEffect(() => {
+    if (freshExpiresAt === null) return;
 
     const timer = setTimeout(
-      () => {
-        setFresh(false);
-        setError("Server status expired. Retry to check it.");
-      },
-      Math.max(0, expiresAt - Date.now()),
+      () => dispatch({ type: "EXPIRED" }),
+      Math.max(0, freshExpiresAt - Date.now()),
     );
 
     return () => clearTimeout(timer);
-  }, [shelf]);
+  }, [freshExpiresAt]);
 
   const restart = async (previewId: string) => {
-    if (pending.current.has(previewId)) return;
+    if (pendingRef.current.has(previewId)) return;
     const requestId = crypto.randomUUID();
-    pending.current.set(previewId, requestId);
-    setRestarting(new Set(pending.current.keys()));
-    const current = ++sequence.current;
+    pendingRef.current.set(previewId, requestId);
+    stopPoll();
+    dispatch({ type: "RESTART_STARTED", previewId, requestId });
 
     try {
       const result = await rpc.call("servers.restart", { threadId, previewId, requestId });
 
-      if (!mounted.current || current !== sequence.current) return;
-      setShelf(result);
-      setFresh(true);
-      setError(null);
+      if (!mountedRef.current) return;
+      latestShelfRef.current = result;
+      dispatch({ type: "RESTART_SUCCEEDED", previewId, shelf: result });
     } catch {
-      if (!mounted.current || current !== sequence.current) return;
-      setFresh(false);
-      setError("Could not start the dev server. Retry checks its current state.");
+      if (!mountedRef.current) return;
+      dispatch({
+        type: "RESTART_FAILED",
+        previewId,
+        error: "Could not start the dev server. Retry checks its current state.",
+      });
     } finally {
-      pending.current.delete(previewId);
+      pendingRef.current.delete(previewId);
 
-      if (mounted.current) setRestarting(new Set(pending.current.keys()));
+      if (mountedRef.current && pendingRef.current.size === 0)
+        scheduleNext(pollGenerationRef.current, runPoll);
     }
   };
 
-  const rows =
-    shelf === null ? [] : [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
+  const rows = shelf === null ? [] : shelfRows(shelf);
+  const fresh = state.data.kind === "fresh";
 
-  return { shelf, rows, fresh, error, restarting, restart, refresh };
+  const error =
+    state.data.kind === "stale" || state.data.kind === "failed" ? state.data.error : null;
+
+  return { shelf, rows, fresh, error, restarting: state.restarts, restart, refresh };
 }
 
 export function DevServers({

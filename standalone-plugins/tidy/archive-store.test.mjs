@@ -70,3 +70,25 @@ test("does not retain a hidden chat when readiness drops it before the response"
   store.release(["a"]);
   assert.deepEqual(hidden(store), []);
 });
+
+test("preserves an earlier concurrent failure when a sibling archive succeeds", async () => {
+  const store = createArchiveStore();
+  const first = deferred();
+  const second = deferred();
+  const firstDone = store.archive(["a"], () => first.promise);
+  const secondDone = store.archive(["b"], () => second.promise);
+
+  assert.deepEqual(hidden(store), ["a", "b"]);
+  first.reject(new Error("offline"));
+  await firstDone;
+  assert.equal(store.getSnapshot().failure, "Could not archive: offline");
+  assert.deepEqual(hidden(store), ["b"]);
+
+  second.resolve({ failures: [] });
+  await secondDone;
+  assert.equal(store.getSnapshot().failure, "Could not archive: offline");
+  assert.deepEqual(hidden(store), ["b"]);
+
+  store.dismissFailure();
+  assert.equal(store.getSnapshot().failure, null);
+});

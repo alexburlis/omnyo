@@ -195,3 +195,118 @@ it("uses exact project and environment telemetry for commit-addressed releases",
   await f.reconcile();
   expect(f.writes.at(-1)).toEqual({ status: "unresolved" });
 });
+
+it("clears until when an active diagnostics pause becomes interrupted", async () => {
+  const f = await fixture();
+  const paused = JSON.parse(String(await f.wait()));
+  expect(paused).toMatchObject({ state: "paused", until: expect.any(String) });
+  f.replaceArchive();
+  await f.reconcile();
+  expect(f.store.diagnosticsHold(f.issue.key)).toMatchObject({
+    state: "interrupted",
+    until: null,
+  });
+});
+
+it("reconciles a hold created by begin while another reconcile pass is already running", async () => {
+  const f = await fixture();
+  const secondIssue = incident("102");
+
+  const secondRoute = f.store.saveRoute({
+    ...route(),
+    id: "other",
+    sentryProjectId: "102",
+    githubRepository: "fixture/other",
+    enabled: false,
+  });
+
+  const secondRun = f.store.enqueue(secondIssue, secondRoute, true, true);
+  f.store.bindThread(secondRun.id, "thr_other", "env_other");
+  f.store.saveDiagnosticsHold({
+    runId: secondRun.id,
+    issue: secondIssue,
+    route: secondRoute,
+    apiOrigin: "https://de.sentry.io",
+    release,
+    commit: head,
+    state: "pending",
+    until: null,
+    checkedAt: 0,
+    reason: null,
+  });
+
+  let enteredFirstCheck!: () => void;
+
+  const firstCheckEntered = new Promise<void>((resolve) => {
+    enteredFirstCheck = resolve;
+  });
+
+  let releaseFirstCheck!: () => void;
+
+  const gate = new Promise<void>((resolve) => {
+    releaseFirstCheck = resolve;
+  });
+
+  const futureUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  const { DiagnosticsReleaseFlow } = await import("../src/diagnostics-release");
+  const { SentryRunner } = await import("../src/runner");
+
+  const testRunner = new SentryRunner(f.api, async () => ({
+    apiOrigin: "https://de.sentry.io",
+    apiToken: "fixture-token",
+  }));
+
+  let firstCall = true;
+  let pausedWrite = false;
+
+  const flow = new DiagnosticsReleaseFlow(
+    testRunner,
+    async () => ({ apiOrigin: "https://de.sentry.io", apiToken: "fixture-token" }),
+    async (url, init) => {
+      const targetUrl = new URL(String(url));
+      const path = decodeURIComponent(targetUrl.pathname);
+
+      if (path.endsWith("/issues/102/")) {
+        if (firstCall) {
+          firstCall = false;
+          enteredFirstCheck();
+          await gate;
+        }
+
+        return Response.json({ ...sentryIssue("102"), status: "ignored", statusDetails: {} });
+      }
+
+      if (path.endsWith("/issues/101/") && init?.method === "PUT") {
+        pausedWrite = true;
+
+        return Response.json({
+          ...sentryIssue("101"),
+          status: "ignored",
+          statusDetails: { ignoreUntil: futureUntil },
+        });
+      }
+
+      if (path.endsWith("/issues/101/"))
+        return Response.json({
+          ...sentryIssue("101"),
+          status: pausedWrite ? "ignored" : "unresolved",
+          statusDetails: pausedWrite ? { ignoreUntil: futureUntil } : {},
+        });
+
+      if (path.endsWith("/releases/" + release + "/")) return new Response(null, { status: 404 });
+
+      return Response.json([]);
+    },
+  );
+
+  const background = flow.reconcile();
+  await firstCheckEntered;
+  const beginPromise = flow.begin("thr_logging", "proj_app", f.issue.key);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  releaseFirstCheck();
+  await background;
+  const result = await beginPromise;
+  expect(result).toMatchObject({ state: "paused", until: futureUntil });
+  await flow.dispose();
+});

@@ -16,7 +16,7 @@
     "lint:anti-slop": "oxlint --deny-warnings --format=agent",
     "lint": "npm run lint:anti-slop",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test server.test.ts plans.test.ts goal-menu.test.ts"
+    "test": "node --experimental-strip-types --test server.test.ts plans.test.ts goal-menu.test.ts goal-state.test.ts plan-settings-state.test.ts"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",

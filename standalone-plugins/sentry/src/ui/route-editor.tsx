@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { routeSchema, type Route } from "../../contract";
 import type { InboxTargets } from "./projection";
 import { ProjectChoicesError } from "./project-choices-error";
+
+type EditorSubmitState = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
 
 export function RouteEditor({
   route,
@@ -20,15 +22,30 @@ export function RouteEditor({
   targetsError: string | null;
   onRetryTargets: () => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [submitState, setSubmitState] = useState<EditorSubmitState>({ kind: "idle" });
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const saving = submitState.kind === "saving";
+  const error = submitState.kind === "error" ? submitState.message : null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (submitState.kind === "saving") return;
     const data = new FormData(event.currentTarget);
 
+    let value: Route;
+
     try {
-      const value = routeSchema.parse({
+      value = routeSchema.parse({
         ...route,
         id: data.get("id"),
         name: data.get("name"),
@@ -44,24 +61,40 @@ export function RouteEditor({
         checks: JSON.parse(String(data.get("checks"))),
         releases: String(data.get("releases"))
           .split(",")
-          .map((value) => value.trim())
+          .map((item) => item.trim())
           .filter(Boolean),
         service: data.get("service") || null,
         channel: data.get("channel") || null,
         query: data.get("query") || "is:unresolved",
         instructionPaths: String(data.get("instructionPaths"))
           .split("\n")
-          .map((value) => value.trim())
+          .map((item) => item.trim())
           .filter(Boolean),
       });
-
-      setSaving(true);
-
-      if (await onSave(value)) onClose();
     } catch {
-      setError("Check the route fields and verification command JSON.");
-    } finally {
-      setSaving(false);
+      setSubmitState({
+        kind: "error",
+        message: "Check the route fields and verification command JSON.",
+      });
+
+      return;
+    }
+
+    setSubmitState({ kind: "saving" });
+
+    try {
+      const saved = await onSave(value);
+
+      if (!mounted.current) return;
+      setSubmitState({ kind: "idle" });
+
+      if (saved) onClose();
+    } catch {
+      if (!mounted.current) return;
+      setSubmitState({
+        kind: "error",
+        message: "Check the route fields and verification command JSON.",
+      });
     }
   }
 

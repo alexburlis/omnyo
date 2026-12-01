@@ -1,6 +1,6 @@
 import { CuaResources } from "./cua-resources";
 import { inspectionStatus, inspectionSummary } from "../lib/inspection";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { experimental_useAppNavigate, type PluginNavPanelProps } from "@omnyo/plugin-sdk/app";
 import type {
   HistoryEntry,
@@ -351,6 +351,42 @@ function ErrorNotice({ children, action }: { children: string; action?: ReactNod
   );
 }
 
+export type ActionState =
+  | { kind: "idle" }
+  | { kind: "running"; key: string; requestId: number }
+  | { kind: "failed"; message: string };
+
+export type ActionEvent =
+  | { type: "start"; key: string; requestId: number }
+  | { type: "succeeded"; requestId: number }
+  | { type: "failed"; requestId: number; message: string };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export function transitionAction(state: ActionState, event: ActionEvent): ActionState {
+  switch (event.type) {
+    case "start":
+      if (state.kind === "running") return state;
+
+      return { kind: "running", key: event.key, requestId: event.requestId };
+
+    case "succeeded":
+      if (state.kind !== "running" || state.requestId !== event.requestId) return state;
+
+      return { kind: "idle" };
+
+    case "failed":
+      if (state.kind !== "running" || state.requestId !== event.requestId) return state;
+
+      return { kind: "failed", message: event.message };
+
+    default:
+      return assertNever(event);
+  }
+}
+
 export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
   const threadId = subPath.split("/")[0] || null;
   const navigate = experimental_useAppNavigate();
@@ -360,27 +396,68 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
     withHistory: true,
   });
 
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionState, setActionState] = useState<ActionState>({ kind: "idle" });
+  const actionRef = useRef(actionState);
+  const nextActionId = useRef(0);
+  const mountedRef = useRef(false);
 
-  async function run(key: string, task: () => Promise<string | null>): Promise<void> {
-    setBusyKey(key);
-    setActionError(null);
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  function dispatchAction(event: ActionEvent): ActionState {
+    const prev = actionRef.current;
+    const next = transitionAction(prev, event);
+
+    if (next !== prev) {
+      actionRef.current = next;
+      setActionState(next);
+    }
+
+    return next;
+  }
+
+  async function runAction(
+    key: string,
+    task: () => Promise<string | null>,
+    fallbackError = "That did not work.",
+  ): Promise<void> {
+    const requestId = nextActionId.current + 1;
+    const next = dispatchAction({ type: "start", key, requestId });
+
+    if (next.kind !== "running" || next.requestId !== requestId) return;
+
+    nextActionId.current = requestId;
+
+    let failureMessage: string | null;
 
     try {
-      setActionError(await task());
+      failureMessage = await task();
     } catch (failure) {
-      setActionError(failure instanceof Error ? failure.message : "That did not work.");
-    } finally {
-      setBusyKey(null);
-      void load(false);
+      failureMessage = failure instanceof Error ? failure.message : fallbackError;
     }
+
+    if (!mountedRef.current) return;
+
+    dispatchAction(
+      failureMessage === null
+        ? { type: "succeeded", requestId }
+        : { type: "failed", requestId, message: failureMessage },
+    );
+    void load(false);
   }
+
+  const busyKey = actionState.kind === "running" ? actionState.key : null;
+  const actionError = actionState.kind === "failed" ? actionState.message : null;
 
   const actions: RowActions = {
     busyKey,
     stop: (row) => {
-      void run(rowKey(row), async () => {
+      void runAction(rowKey(row), async () => {
         const response = await rpc.call("stop", {
           hostId: row.hostId,
           identities: [{ pid: row.pid, startedAt: row.startedAt }],
@@ -390,7 +467,7 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
       });
     },
     keep: (row) => {
-      void run(`keep:${rowKey(row)}`, async () => {
+      void runAction(`keep:${rowKey(row)}`, async () => {
         const result = await rpc.call("keep", {
           hostId: row.hostId,
           identity: { pid: row.pid, startedAt: row.startedAt },
@@ -400,7 +477,7 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
       });
     },
     unkeep: (row) => {
-      void run(`keep:${rowKey(row)}`, async () => {
+      void runAction(`keep:${rowKey(row)}`, async () => {
         const result = await rpc.call("unkeep", {
           hostId: row.hostId,
           identity: { pid: row.pid, startedAt: row.startedAt },
@@ -510,26 +587,19 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
             busyKey={busyKey}
             onOpenThread={(id) => navigate.toThread(id)}
             onKeep={(resource) => {
-              setBusyKey(`cua:${resource.id}`);
-              setActionError(null);
-              void (async () => {
-                try {
+              void runAction(
+                `cua:${resource.id}`,
+                async () => {
                   await rpc.call("cuaKeep", {
                     resourceId: resource.id,
                     ownerThreadId: resource.ownerThreadId,
                     keep: !resource.keepRequested,
                   });
-                  await load(false);
-                } catch (failure) {
-                  setActionError(
-                    failure instanceof Error
-                      ? failure.message
-                      : "The runtime could not be updated.",
-                  );
-                } finally {
-                  setBusyKey(null);
-                }
-              })();
+
+                  return null;
+                },
+                "The runtime could not be updated.",
+              );
             }}
           />
         )}

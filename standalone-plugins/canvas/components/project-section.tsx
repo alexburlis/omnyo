@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import type { Board, CanvasNode, CanvasRpcContract } from "../contract";
 import type { ProjectSection } from "../project-contract";
@@ -11,6 +11,12 @@ import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 
 export type ProjectLayerModel = ReturnType<typeof useBoardLayer>;
+
+type SectionSourcesState =
+  | { kind: "empty" }
+  | { kind: "loading"; bound: string; sources: readonly SourceState[] }
+  | { kind: "ready"; bound: string; sources: readonly SourceState[] }
+  | { kind: "error"; bound: string; sources: readonly SourceState[]; message: string };
 
 export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   section,
@@ -47,74 +53,119 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
 }) {
   const rpc = useRpc<CanvasRpcContract>();
   const [sectionWorkspace, setSectionWorkspace] = useState(workspace);
-  const [sectionSources, setSectionSources] = useState<readonly SourceState[]>(sources);
+  const [sourcesState, setSourcesState] = useState<SectionSourcesState>({ kind: "empty" });
   const bound = boundSourceSignature(board.nodes);
-  const [loadedFor, setLoadedFor] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [sourceRevision, setSourceRevision] = useState(0);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
   useRealtime(sourceRealtimeChannel, (payload) => {
     const event = z.object({ threadId: z.string() }).safeParse(payload);
 
     if (event.success && event.data.threadId === section.id)
       setSourceRevision((revision) => revision + 1);
   });
-  const loaded = bound === "" || loadedFor === bound;
+
+  const loaded =
+    bound === "" ||
+    ((sourcesState.kind === "ready" || sourcesState.kind === "error") &&
+      sourcesState.bound === bound);
+
+  const sectionSources = sourcesState.kind === "empty" ? sources : sourcesState.sources;
+
+  const effectiveSources = sources.length > 0 ? sources : sectionSources;
 
   useEffect(() => {
-    if (loaded) onSources(section.id, sources.length > 0 ? sources : sectionSources);
-  }, [section.id, sources, sectionSources, onSources, loaded]);
+    if (loaded) onSources(section.id, effectiveSources);
+  }, [section.id, effectiveSources, onSources, loaded]);
 
   useEffect(() => {
     let active = true;
 
-    if (section.originThreadId)
-      void rpc.call("workspace.get", { threadId: section.originThreadId }).then(
-        (value) => {
-          if (active) setSectionWorkspace(value);
-        },
-        (reason) => {
-          if (active)
-            setLoadError(
-              reason instanceof Error ? reason.message : "The section workspace could not load.",
-            );
-        },
-      );
+    if (!section.originThreadId) {
+      setSectionWorkspace(workspace);
 
-    if (bound !== "")
-      void rpc.call("source.list", { board: { sectionId: section.id } }).then(
-        (value) => {
-          if (active) {
-            setSectionSources(value.sources);
-            setLoadedFor(bound);
-            setLoadError(null);
-          }
-        },
-        (reason) => {
-          if (active) {
-            setLoadedFor(bound);
-            setLoadError(
-              reason instanceof Error ? reason.message : "Section sources could not load.",
-            );
-          }
-        },
-      );
+      return;
+    }
+
+    void rpc.call("workspace.get", { threadId: section.originThreadId }).then(
+      (value) => {
+        if (active) setSectionWorkspace(value);
+      },
+      (reason) => {
+        if (active)
+          setActionError(
+            reason instanceof Error ? reason.message : "The section workspace could not load.",
+          );
+      },
+    );
 
     return () => {
       active = false;
     };
-  }, [rpc, section.id, section.originThreadId, board.revision, sourceRevision, bound]);
+  }, [rpc, section.originThreadId]);
+
+  useEffect(() => {
+    if (bound === "") {
+      setSourcesState({ kind: "empty" });
+
+      return;
+    }
+
+    let active = true;
+    setSourcesState((current) => ({
+      kind: "loading",
+      bound,
+      sources: current.kind === "empty" ? [] : current.sources,
+    }));
+
+    void rpc.call("source.list", { board: { sectionId: section.id } }).then(
+      (value) => {
+        if (active) {
+          setSourcesState({ kind: "ready", bound, sources: value.sources });
+          setActionError(null);
+        }
+      },
+      (reason) => {
+        if (active) {
+          const message =
+            reason instanceof Error ? reason.message : "Section sources could not load.";
+
+          setSourcesState((current) => ({
+            kind: "error",
+            bound,
+            sources: current.kind === "empty" ? [] : current.sources,
+            message,
+          }));
+        }
+      },
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [rpc, section.id, board.revision, sourceRevision, bound]);
 
   const tilesOnly = detail === "map";
 
   useEffect(() => {
     if (!inView || tilesOnly || board.revision <= board.seenRevision) return;
+    let active = true;
+
     void rpc
       .call("board.markSeen", { board: { sectionId: section.id }, revision: board.revision })
-      .catch((reason) =>
-        setLoadError(
-          reason instanceof Error ? reason.message : "The section could not be marked as read.",
-        ),
-      );
+      .catch((reason) => {
+        if (active)
+          setActionError(
+            reason instanceof Error ? reason.message : "The section could not be marked as read.",
+          );
+      });
+
+    return () => {
+      active = false;
+    };
   }, [rpc, section.id, board.revision, board.seenRevision, inView, tilesOnly]);
 
   const layer = useBoardLayer({ board, origin: { x: section.x, y: section.y } });
@@ -127,14 +178,25 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   function drag(event: React.PointerEvent<HTMLElement>, id: string, rect: Rect, island: boolean) {
     if (event.button !== 0) return;
     event.stopPropagation();
+    dragCleanupRef.current?.();
     const start = { x: event.clientX, y: event.clientY };
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
 
-    const finish = (next: PointerEvent) => {
+    const cleanupDrag = () => {
       target.removeEventListener("pointerup", finish);
+      target.removeEventListener("pointercancel", cancel);
+      target.removeEventListener("lostpointercapture", cancel);
+      dragCleanupRef.current = null;
+    };
 
+    const cancel = (next: PointerEvent) => {
+      if (next.pointerId === event.pointerId) cleanupDrag();
+    };
+
+    const finish = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
+      cleanupDrag();
       const x = Math.round(rect.x + (next.clientX - start.x) / zoom);
       const y = Math.round(rect.y + (next.clientY - start.y) / zoom);
 
@@ -144,10 +206,15 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
       else onMoveNode?.(section.id, id, { x: x - section.x, y: y - section.y });
     };
 
+    dragCleanupRef.current = cleanupDrag;
     target.addEventListener("pointerup", finish);
+    target.addEventListener("pointercancel", cancel);
+    target.addEventListener("lostpointercapture", cancel);
   }
 
   if (zoom <= 0.12 && !showContentAtAnyZoom) return null;
+
+  const loadError = sourcesState.kind === "error" ? sourcesState.message : actionError;
 
   return (
     <>
@@ -173,7 +240,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
         layer={layer}
         zoom={zoom}
         showContentAtAnyZoom={showContentAtAnyZoom}
-        sources={sources.length > 0 ? sources : sectionSources}
+        sources={effectiveSources}
         eager
         sourcesLoaded={loaded}
         onSelectIsland={(id) => {

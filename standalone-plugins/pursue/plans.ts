@@ -44,7 +44,121 @@ const recordSchema = z.object({
   phase: z.enum(["starting", "started", "uncertain"]),
 });
 
-type RunRecord = z.infer<typeof recordSchema>;
+type StoredRunRecord = z.infer<typeof recordSchema>;
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type PlanRunLifecycle =
+  | { kind: "starting" }
+  | { kind: "uncertain" }
+  | { kind: "started-uninitialized"; threadId: string }
+  | { kind: "ready"; threadId: string };
+
+type PlanRunBase = {
+  key: string;
+  sourceThreadId: string;
+  projectId: string;
+  environmentId: string;
+  hostId: string;
+  path: string;
+  sha256: string;
+  objective: string;
+  selection: Selection;
+  requestId: string;
+  createdAt: string;
+};
+
+type PlanRun = PlanRunBase & { lifecycle: PlanRunLifecycle };
+
+type PlanRunEvent =
+  | { kind: "spawn-succeeded"; threadId: string }
+  | { kind: "spawn-uncertain" }
+  | { kind: "goal-initialized"; threadId: string };
+
+type LegacyCacheState =
+  | { kind: "unloaded" }
+  | { kind: "loading"; promise: Promise<PlanRun[]> }
+  | { kind: "loaded"; records: PlanRun[] };
+
+function decodePlanRun(stored: StoredRunRecord): PlanRun {
+  const { goalInitialized, threadId, phase, ...base } = stored;
+  let lifecycle: PlanRunLifecycle;
+
+  if (threadId !== null) {
+    lifecycle = goalInitialized
+      ? { kind: "ready", threadId }
+      : { kind: "started-uninitialized", threadId };
+  } else {
+    lifecycle = phase === "uncertain" ? { kind: "uncertain" } : { kind: "starting" };
+  }
+
+  return { ...base, lifecycle };
+}
+
+function encodePlanRun(run: PlanRun): StoredRunRecord {
+  const { lifecycle, ...base } = run;
+
+  switch (lifecycle.kind) {
+    case "starting":
+      return { ...base, goalInitialized: false, threadId: null, phase: "starting" };
+    case "uncertain":
+      return { ...base, goalInitialized: false, threadId: null, phase: "uncertain" };
+    case "started-uninitialized":
+      return { ...base, goalInitialized: false, threadId: lifecycle.threadId, phase: "started" };
+    case "ready":
+      return { ...base, goalInitialized: true, threadId: lifecycle.threadId, phase: "started" };
+    default:
+      return assertNever(lifecycle);
+  }
+}
+
+function transitionPlanRun(run: PlanRun, event: PlanRunEvent): PlanRun {
+  switch (event.kind) {
+    case "spawn-succeeded":
+      switch (run.lifecycle.kind) {
+        case "starting":
+        case "uncertain":
+          return {
+            ...run,
+            lifecycle: { kind: "started-uninitialized", threadId: event.threadId },
+          };
+        case "started-uninitialized":
+        case "ready":
+          return run;
+        default:
+          return assertNever(run.lifecycle);
+      }
+
+    case "spawn-uncertain":
+      switch (run.lifecycle.kind) {
+        case "starting":
+          return { ...run, lifecycle: { kind: "uncertain" } };
+        case "uncertain":
+        case "started-uninitialized":
+        case "ready":
+          return run;
+        default:
+          return assertNever(run.lifecycle);
+      }
+
+    case "goal-initialized":
+      switch (run.lifecycle.kind) {
+        case "starting":
+        case "uncertain":
+        case "started-uninitialized":
+          return { ...run, lifecycle: { kind: "ready", threadId: event.threadId } };
+        case "ready":
+          return run;
+        default:
+          return assertNever(run.lifecycle);
+      }
+
+    default:
+      return assertNever(event);
+  }
+}
 
 type Thread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["get"]>>;
 
@@ -258,7 +372,7 @@ export function planObjective(path: string) {
   return `Execute the implementation or experiment described in ${path}, complete its implementation phases and execution acceptance checks, and retain concrete result evidence. A plan file or planning-readiness check alone does not meet this goal.`;
 }
 
-function executionPrompt(record: RunRecord) {
+function executionPrompt(record: PlanRun) {
   return [
     `Execute the implementation or experiment described in this saved plan: ${JSON.stringify(record.path)}.`,
     `Plan SHA-256 at selection: ${record.sha256}. Source conversation: @thread:${record.sourceThreadId}.`,
@@ -291,10 +405,10 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     }
   }
 
-  const readRecord = async (key: string) => {
+  const readRecord = async (key: string): Promise<PlanRun | null> => {
     const stored = await api.storage.kv.get(`plan-run:${key}`);
 
-    return stored == null ? null : recordSchema.parse(stored);
+    return stored == null ? null : decodePlanRun(recordSchema.parse(stored));
   };
 
   const fileIdentity = (hostId: string, path: string) =>
@@ -303,29 +417,62 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       windowsPath(path) ? win32.normalize(path).toLowerCase() : posix.normalize(path),
     ]);
 
-  let legacyRecords: Promise<RunRecord[]> | undefined;
+  let legacyCache: LegacyCacheState = { kind: "unloaded" };
 
-  async function existingRecord(plan: { key: string; hostId: string; path: string }) {
-    const current = await readRecord(plan.key);
-    legacyRecords ??= (async () => {
-      const keys = await api.storage.kv.list("plan-run:");
-      const records: RunRecord[] = [];
+  async function readLegacyRecords(): Promise<PlanRun[]> {
+    switch (legacyCache.kind) {
+      case "loaded":
+        return legacyCache.records;
+      case "loading":
+        return legacyCache.promise;
+      case "unloaded": {
+        const promise = (async () => {
+          const keys = await api.storage.kv.list("plan-run:");
+          const records: PlanRun[] = [];
 
-      for (let offset = 0; offset < keys.length; offset += 16) {
-        const batch = await Promise.all(
-          keys.slice(offset, offset + 16).map((key) => api.storage.kv.get(key)),
-        );
+          for (let offset = 0; offset < keys.length; offset += 16) {
+            const batch = await Promise.all(
+              keys.slice(offset, offset + 16).map((key) => api.storage.kv.get(key)),
+            );
 
-        for (const value of batch) {
-          if (value != null) records.push(recordSchema.parse(value));
+            for (const value of batch) {
+              if (value != null) records.push(decodePlanRun(recordSchema.parse(value)));
+            }
+          }
+
+          return records;
+        })();
+
+        legacyCache = { kind: "loading", promise };
+
+        try {
+          const records = await promise;
+
+          if (legacyCache.kind === "loading" && legacyCache.promise === promise) {
+            legacyCache = { kind: "loaded", records };
+          }
+
+          return records;
+        } catch (error) {
+          if (legacyCache.kind === "loading" && legacyCache.promise === promise) {
+            legacyCache = { kind: "unloaded" };
+          }
+
+          throw error;
         }
       }
 
-      return records;
-    })();
+      default:
+        return assertNever(legacyCache);
+    }
+  }
+
+  async function existingRecord(plan: { key: string; hostId: string; path: string }) {
+    const current = await readRecord(plan.key);
+    const records = await readLegacyRecords();
     const identity = fileIdentity(plan.hostId, plan.path);
 
-    const matches = (await legacyRecords).filter(
+    const matches = records.filter(
       (record) => fileIdentity(record.hostId, record.path) === identity && record.key !== plan.key,
     );
 
@@ -337,7 +484,8 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     return current ?? (matches.length === 1 ? await readRecord(matches[0].key) : null);
   }
 
-  const writeRecord = (record: RunRecord) => api.storage.kv.set(`plan-run:${record.key}`, record);
+  const writeRecord = (record: PlanRun) =>
+    api.storage.kv.set(`plan-run:${record.key}`, encodePlanRun(record));
 
   async function defaults(): Promise<PlanDefaults> {
     const stored = await api.storage.kv.get("plan-defaults");
@@ -480,21 +628,29 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       if (record === null || !ownedBy(record, thread))
         throw new Error("The execution thread does not match its saved plan.");
 
-      if (record.threadId !== null && record.threadId !== thread.id)
-        throw new Error("A different thread already owns this plan execution.");
+      switch (record.lifecycle.kind) {
+        case "ready":
+          if (record.lifecycle.threadId !== thread.id)
+            throw new Error("A different thread already owns this plan execution.");
 
-      if (record.goalInitialized) return;
+          return;
+        case "started-uninitialized":
+          if (record.lifecycle.threadId !== thread.id)
+            throw new Error("A different thread already owns this plan execution.");
+          break;
+        case "starting":
+        case "uncertain":
+          break;
+        default:
+          return assertNever(record.lifecycle);
+      }
+
       await installGoal(thread.id, thread.projectId, record.objective);
-      await writeRecord({
-        ...record,
-        threadId: thread.id,
-        phase: "started",
-        goalInitialized: true,
-      });
+      await writeRecord(transitionPlanRun(record, { kind: "goal-initialized", threadId: thread.id }));
     });
   }
 
-  function ownedBy(record: RunRecord, thread: Thread) {
+  function ownedBy(record: PlanRunBase, thread: Thread) {
     return (
       record.projectId === thread.projectId &&
       thread.parentThreadId === record.sourceThreadId &&
@@ -502,8 +658,17 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     );
   }
 
-  async function recover(record: RunRecord) {
-    if (record.threadId !== null) return record;
+  async function recover(record: PlanRun): Promise<PlanRun> {
+    switch (record.lifecycle.kind) {
+      case "started-uninitialized":
+      case "ready":
+        return record;
+      case "starting":
+      case "uncertain":
+        break;
+      default:
+        return assertNever(record.lifecycle);
+    }
 
     const candidates = await api.sdk.threads.list({
       parentThreadId: record.sourceThreadId,
@@ -536,14 +701,25 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     return record;
   }
 
-  function runResult(record: RunRecord) {
-    return record.threadId === null
-      ? {
+  function runResult(record: PlanRun) {
+    switch (record.lifecycle.kind) {
+      case "starting":
+      case "uncertain":
+        return {
           kind: "pending" as const,
           message:
             "Execution start is unconfirmed. Check again to reconcile the existing request; no duplicate run will be started.",
-        }
-      : { kind: "started" as const, threadId: record.threadId, selection: record.selection };
+        };
+      case "started-uninitialized":
+      case "ready":
+        return {
+          kind: "started" as const,
+          threadId: record.lifecycle.threadId,
+          selection: record.selection,
+        };
+      default:
+        return assertNever(record.lifecycle);
+    }
   }
 
   function ownerExecution(owner: Thread): LiveExecution | null {
@@ -581,7 +757,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
   // Idle, archived and deleted runs drop out; the plan's file card keeps them.
   async function runs({ sourceThreadId }: { sourceThreadId: string }): Promise<PlanRuns> {
     const keys = await api.storage.kv.list("plan-run:");
-    const records: RunRecord[] = [];
+    const records: PlanRun[] = [];
 
     for (let offset = 0; offset < keys.length; offset += 16) {
       const batch = await Promise.all(
@@ -592,7 +768,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         const record = recordSchema.safeParse(value);
 
         if (record.success && record.data.sourceThreadId === sourceThreadId)
-          records.push(record.data);
+          records.push(decodePlanRun(record.data));
       }
     }
 
@@ -708,7 +884,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
 
       if (previous !== null) return { created: false, record: previous };
 
-      const record: RunRecord = {
+      const record: PlanRun = {
         key: plan.key,
         sourceThreadId: input.sourceThreadId,
         projectId: plan.thread.projectId,
@@ -720,9 +896,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         selection,
         requestId: input.requestId,
         createdAt: new Date().toISOString(),
-        goalInitialized: false,
-        threadId: null,
-        phase: "starting",
+        lifecycle: { kind: "starting" },
       };
 
       await writeRecord(record);
@@ -750,8 +924,10 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       const started = await locked(plan.key, async () => {
         const record = await readRecord(plan.key);
 
-        if (record === null || record.threadId !== null) return record;
-        const next: RunRecord = { ...record, threadId: child.id, phase: "started" };
+        if (record === null) return null;
+        const next = transitionPlanRun(record, { kind: "spawn-succeeded", threadId: child.id });
+
+        if (next === record) return record;
         await writeRecord(next);
 
         return next;
@@ -766,8 +942,11 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       await locked(plan.key, async () => {
         const record = await readRecord(plan.key);
 
-        if (record !== null && record.threadId === null)
-          await writeRecord({ ...record, phase: "uncertain" });
+        if (record !== null) {
+          const next = transitionPlanRun(record, { kind: "spawn-uncertain" });
+
+          if (next !== record) await writeRecord(next);
+        }
       });
       const record = (await readRecord(plan.key)) ?? reservation.record;
 

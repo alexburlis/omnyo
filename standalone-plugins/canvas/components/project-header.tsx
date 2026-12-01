@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   experimental_Icon as Icon,
@@ -80,18 +80,20 @@ export function useProjectHeader(
     ],
   );
   useEffect(() => () => publishHeader(projectId, closedHeader), [projectId]);
+  const actionRef = useRef(onAction);
+  actionRef.current = onAction;
   useEffect(() => {
     const receive = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const value = headerAction.safeParse(event.detail);
 
-      if (value.success && value.data.projectId === projectId) onAction(value.data.action);
+      if (value.success && value.data.projectId === projectId) actionRef.current(value.data.action);
     };
 
     window.addEventListener("canvas-project-action", receive);
 
     return () => window.removeEventListener("canvas-project-action", receive);
-  });
+  }, [projectId]);
 }
 
 function headerCommand(projectId: string, action: z.infer<typeof headerAction>["action"]) {
@@ -125,10 +127,19 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
       return;
     }
 
+    let live = true;
     void rpc.call("project.info", { projectId }).then(
-      (value) => setName(value.name),
-      () => setName(null),
+      (value) => {
+        if (live) setName(value.name);
+      },
+      () => {
+        if (live) setName(null);
+      },
     );
+
+    return () => {
+      live = false;
+    };
   }, [rpc, projectId]);
 
   const tools: Array<{

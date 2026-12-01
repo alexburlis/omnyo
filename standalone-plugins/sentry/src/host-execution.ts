@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { CheckReceipt } from "./repair-result-contract";
+import { assertNever } from "./state-machine";
 
 export type Execution = {
   exitCode: number | null;
@@ -9,6 +10,16 @@ export type Execution = {
   signal?: NodeJS.Signals;
   termination?: NonNullable<CheckReceipt["termination"]>;
 };
+
+type TerminationReason = NonNullable<Execution["termination"]>;
+
+type ActiveTermination = Exclude<TerminationReason, "spawn-error">;
+
+type ExecPhase =
+  | { kind: "running"; timer: ReturnType<typeof setTimeout> }
+  | { kind: "terminating"; reason: ActiveTermination; grace: ReturnType<typeof setTimeout> }
+  | { kind: "spawn-failed" }
+  | { kind: "closed" };
 
 function childEnvironment() {
   const result: NodeJS.ProcessEnv = {
@@ -59,32 +70,38 @@ export async function execute(
 
     let output = "";
     let bytes = 0;
-    let termination: Execution["termination"];
-    let grace: ReturnType<typeof setTimeout> | undefined;
 
-    const stop = (reason: NonNullable<Execution["termination"]>) => {
-      if (termination) return;
-      termination = reason;
-
+    const killChild = (sig: NodeJS.Signals) => {
       try {
-        if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGTERM");
-        else child.kill("SIGTERM");
+        if (child.pid && process.platform !== "win32") process.kill(-child.pid, sig);
+        else child.kill(sig);
       } catch {}
+    };
 
-      grace = setTimeout(() => {
-        try {
-          if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-          else child.kill("SIGKILL");
-        } catch {}
+    const stop = (reason: ActiveTermination) => {
+      if (phase.kind !== "running") return;
+      clearTimeout(phase.timer);
+      killChild("SIGTERM");
+
+      const grace = setTimeout(() => {
+        killChild("SIGKILL");
       }, 1500);
+
       grace.unref();
+      phase = { kind: "terminating", reason, grace };
+    };
+
+    let phase: ExecPhase = {
+      kind: "running",
+      timer: setTimeout(() => stop("timeout"), timeoutMs),
     };
 
     const abort = () => stop("cancelled");
-    const timer = setTimeout(() => stop("timeout"), timeoutMs);
 
     const collect = (data: Buffer) => {
       bytes += data.byteLength;
+
+      if (phase.kind !== "running") return;
 
       if (capture && bytes > 4 * 1024 * 1024) {
         stop("output-limit");
@@ -100,13 +117,35 @@ export async function execute(
     signal?.addEventListener("abort", abort, { once: true });
 
     if (signal?.aborted) abort();
-    child.on("error", () => {
-      termination ??= "spawn-error";
-    });
-    child.on("close", (code, childSignal) => {
-      clearTimeout(timer);
 
-      if (grace) clearTimeout(grace);
+    child.on("error", () => {
+      if (phase.kind === "running") {
+        clearTimeout(phase.timer);
+        phase = { kind: "spawn-failed" };
+      }
+    });
+
+    child.on("close", (code, childSignal) => {
+      let termination: Execution["termination"];
+
+      switch (phase.kind) {
+        case "running":
+          clearTimeout(phase.timer);
+          break;
+        case "terminating":
+          clearTimeout(phase.grace);
+          termination = phase.reason;
+          break;
+        case "spawn-failed":
+          termination = "spawn-error";
+          break;
+        case "closed":
+          return;
+        default:
+          assertNever(phase);
+      }
+
+      phase = { kind: "closed" };
       signal?.removeEventListener("abort", abort);
 
       if (capture && termination) {

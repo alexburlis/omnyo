@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 import {
   definePluginApp,
@@ -10,17 +10,29 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import {
   CHANGED,
+  assertNever,
   dimensionSchema,
   dimensions,
   type Dimension,
-  type Filters,
   type Group,
-  type Report,
   type ReportInput,
   type SpeedGroup,
-  type Summary,
   type rpcContract,
 } from "./contract";
+import {
+  deferHiddenCoalescer,
+  initialStatsPanelState,
+  isReportLoading,
+  queryInput,
+  reportError,
+  reportSnapshot,
+  resolveStyleLoadState,
+  scheduleVisibleCoalescer,
+  statsPanelReducer,
+  type CoalesceMode,
+  type CoalescerState,
+  type StyleLoadState,
+} from "./lib/panel-state";
 import { Button } from "@omnyo/shared-ui/button";
 import { StatsSummary } from "./components/stats-summary";
 import { StatsOverview } from "./components/stats-overview";
@@ -33,13 +45,6 @@ import "./app.css";
 
 interface StatsPanelProps {
   subPath: string;
-}
-
-interface ReportState {
-  key: string;
-  report: Report;
-  groupBy: Dimension;
-  offset: number;
 }
 
 interface RangeOption {
@@ -63,11 +68,10 @@ const shortcuts: Dimension[] = ["model", "chatRole", "agentRole", "effort", "pro
 function StatsStyledPanel(props: StatsPanelProps) {
   const pluginId = experimental_usePluginId();
 
-  const [styles, setStyles] = useState<{
-    pluginId: string;
-    ready: boolean;
-    error: Error | null;
-  } | null>(null);
+  const [styleState, setStyleState] = useState<StyleLoadState>(() => ({
+    kind: "loading",
+    pluginId,
+  }));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -76,12 +80,12 @@ function StatsStyledPanel(props: StatsPanelProps) {
       try {
         await waitForStatsStyles(pluginId, controller.signal);
 
-        if (!controller.signal.aborted) setStyles({ pluginId, ready: true, error: null });
+        if (!controller.signal.aborted) setStyleState({ kind: "ready", pluginId });
       } catch (error) {
         if (!controller.signal.aborted)
-          setStyles({
+          setStyleState({
+            kind: "failed",
             pluginId,
-            ready: false,
             error: error instanceof Error ? error : new Error("Stats stylesheet could not load."),
           });
       }
@@ -92,82 +96,92 @@ function StatsStyledPanel(props: StatsPanelProps) {
     return () => controller.abort();
   }, [pluginId]);
 
-  if (styles?.pluginId === pluginId && styles.error) throw styles.error;
+  const activeState = resolveStyleLoadState(styleState, pluginId);
 
-  if (styles?.pluginId !== pluginId || !styles.ready)
-    return (
-      <div
-        data-testid="stats-style-pending"
-        aria-label="Stats"
-        aria-busy="true"
-        style={{
-          width: "100%",
-          height: "100%",
-          minHeight: 0,
-          overflowY: "auto",
-          scrollbarGutter: "stable",
-        }}
-      />
-    );
+  switch (activeState.kind) {
+    case "failed":
+      throw activeState.error;
 
-  return <StatsPanel {...props} />;
+    case "loading":
+      return (
+        <div
+          data-testid="stats-style-pending"
+          aria-label="Stats"
+          aria-busy="true"
+          style={{
+            width: "100%",
+            height: "100%",
+            minHeight: 0,
+            overflowY: "auto",
+            scrollbarGutter: "stable",
+          }}
+        />
+      );
+
+    case "ready":
+      return <StatsPanel {...props} />;
+
+    default:
+      return assertNever(activeState);
+  }
 }
 
 function StatsPanel({ subPath }: StatsPanelProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = experimental_useAppNavigate();
   const connection = useRealtimeConnectionState();
-  const [range, setRange] = useState<ReportInput["range"]>("day");
-  const [groupBy, setGroupBy] = useState<Dimension>("model");
-  const [filters, setFilters] = useState<Filters>({});
-  const [filterLabels, setFilterLabels] = useState<Filters>({});
-  const [offset, setOffset] = useState(0);
-  const [searchDraft, setSearchDraft] = useState("");
-  const [search, setSearch] = useState("");
-  const [state, setState] = useState<ReportState | null>(null);
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [liveError, setLiveError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [panel, dispatch] = useReducer(statsPanelReducer, initialStatsPanelState);
   const [refreshing, setRefreshing] = useState(false);
   const sequence = useRef(0);
   const liveSequence = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingReport = useRef(false);
+  const coalescerRef = useRef<CoalescerState>({ kind: "idle" });
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const refreshingRef = useRef(false);
   const previousConnection = useRef(connection);
+  const { query, load: loadState, summary, liveError } = panel;
+  const { range, groupBy, activeFilters, offset, searchDraft, search } = query;
 
   const input = useMemo<ReportInput>(
-    () => ({ range, groupBy, filters, offset, limit: 50, search }),
-    [range, groupBy, filters, offset, search],
+    () => queryInput({ range, groupBy, activeFilters, offset, searchDraft: "", search }),
+    [range, groupBy, activeFilters, offset, search],
   );
 
   const key = JSON.stringify(input);
-  const report = state?.report ?? null;
-  const current = state?.key === key;
+  const snapshot = reportSnapshot(loadState);
+  const report = snapshot?.report ?? null;
+  const current = snapshot?.key === key;
+  const loading = isReportLoading(loadState);
+  const error = reportError(loadState);
   const view = subPath === "speed" ? "speed" : subPath === "coverage" ? "coverage" : "overview";
+
+  const cancelSearchDebounce = useCallback(() => {
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const request = ++sequence.current;
-    setLoading(true);
+    dispatch({ type: "REPORT_LOAD_STARTED" });
 
     try {
       const result = await rpc.call("report", input);
 
-      if (request !== sequence.current) return;
-      setState({
-        key: JSON.stringify(input),
-        report: result,
-        groupBy: input.groupBy,
-        offset: input.offset,
+      if (request !== sequence.current || !mountedRef.current) return;
+      dispatch({
+        type: "REPORT_LOADED",
+        snapshot: {
+          key: JSON.stringify(input),
+          report: result,
+          groupBy: input.groupBy,
+          offset: input.offset,
+        },
       });
-      setSummary((current) =>
-        !current || current.asOf <= result.summary.asOf ? result.summary : current,
-      );
-      setError(null);
     } catch {
-      if (request === sequence.current) setError("Could not load Stats. Refresh to retry.");
-    } finally {
-      if (request === sequence.current) setLoading(false);
+      if (request === sequence.current && mountedRef.current)
+        dispatch({ type: "REPORT_LOAD_FAILED", error: "Could not load Stats. Refresh to retry." });
     }
   }, [rpc, input]);
 
@@ -177,53 +191,68 @@ function StatsPanel({ subPath }: StatsPanelProps) {
     try {
       const result = await rpc.call("summary", null);
 
-      if (request === liveSequence.current) {
-        setSummary((current) => (!current || current.asOf <= result.asOf ? result : current));
-        setLiveError(null);
-      }
+      if (request === liveSequence.current && mountedRef.current)
+        dispatch({ type: "SUMMARY_LOADED", summary: result });
     } catch {
-      if (request === liveSequence.current)
-        setLiveError("Could not update live Stats. Refresh to retry.");
+      if (request === liveSequence.current && mountedRef.current)
+        dispatch({
+          type: "SUMMARY_FAILED",
+          error: "Could not update live Stats. Refresh to retry.",
+        });
     }
   }, [rpc]);
 
-  const schedule = useCallback(
-    (data: boolean) => {
-      pendingReport.current ||= data;
+  const clearCoalescer = useCallback(() => {
+    if (coalescerRef.current.kind === "scheduled") clearTimeout(coalescerRef.current.timer);
+    coalescerRef.current = { kind: "idle" };
+  }, []);
 
-      if (document.hidden || timer.current !== null) return;
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        const fullReport = pendingReport.current;
-        pendingReport.current = false;
-        void (fullReport ? load() : loadSummary());
-      }, 750);
+  const schedule = useCallback(
+    (requestedMode: CoalesceMode) => {
+      if (document.hidden) {
+        coalescerRef.current = deferHiddenCoalescer(
+          coalescerRef.current,
+          requestedMode,
+          clearTimeout,
+        );
+
+        return;
+      }
+
+      coalescerRef.current = scheduleVisibleCoalescer(coalescerRef.current, requestedMode, () =>
+        setTimeout(() => {
+          const currentCoalescer = coalescerRef.current;
+          coalescerRef.current = { kind: "idle" };
+
+          if (currentCoalescer.kind === "scheduled")
+            void (currentCoalescer.mode === "report" ? load() : loadSummary());
+        }, 750),
+      );
     },
     [load, loadSummary],
   );
 
-  const scheduleLoad = useCallback(() => schedule(true), [schedule]);
+  const scheduleLoad = useCallback(() => schedule("report"), [schedule]);
 
   useEffect(() => {
-    const searchTimer = setTimeout(() => {
-      setSearch(searchDraft.trim());
-      setOffset(0);
-    }, 250);
+    mountedRef.current = true;
 
-    return () => clearTimeout(searchTimer);
-  }, [searchDraft]);
+    return () => {
+      mountedRef.current = false;
+      cancelSearchDebounce();
+      clearCoalescer();
+      liveSequence.current += 1;
+    };
+  }, [cancelSearchDebounce, clearCoalescer]);
 
   useEffect(() => {
     void load();
 
     return () => {
       sequence.current += 1;
-
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
-      pendingReport.current = false;
+      clearCoalescer();
     };
-  }, [load]);
+  }, [load, clearCoalescer]);
 
   useEffect(() => {
     if (connection === "connected" && previousConnection.current === "reconnecting") scheduleLoad();
@@ -232,92 +261,83 @@ function StatsPanel({ subPath }: StatsPanelProps) {
 
   useEffect(() => {
     const visibilityChanged = () => {
-      if (!document.hidden) scheduleLoad();
+      if (!document.hidden && coalescerRef.current.kind === "deferred_hidden")
+        schedule(coalescerRef.current.mode);
     };
 
     document.addEventListener("visibilitychange", visibilityChanged);
 
-    return () => {
-      document.removeEventListener("visibilitychange", visibilityChanged);
-      liveSequence.current += 1;
-    };
-  }, [scheduleLoad]);
+    return () => document.removeEventListener("visibilitychange", visibilityChanged);
+  }, [schedule]);
 
   useRealtime(CHANGED, (payload) => {
     const signal = signalSchema.safeParse(payload);
-    schedule(!signal.success || signal.data.data || !signal.data.live);
+    schedule(!signal.success || signal.data.data || !signal.data.live ? "report" : "summary");
   });
 
   const refresh = async () => {
+    if (refreshingRef.current || !mountedRef.current) return;
+    refreshingRef.current = true;
     setRefreshing(true);
 
     try {
       await rpc.call("refresh", null);
+
+      if (!mountedRef.current) return;
       await load();
+
+      if (!mountedRef.current) return;
       await loadSummary();
     } catch {
-      setError("Could not reconcile Stats. Refresh to retry.");
+      if (mountedRef.current)
+        dispatch({ type: "REFRESH_FAILED", error: "Could not reconcile Stats. Refresh to retry." });
     } finally {
-      setRefreshing(false);
+      refreshingRef.current = false;
+
+      if (mountedRef.current) setRefreshing(false);
     }
   };
 
+  const onSearchChange = (value: string) => {
+    dispatch({ type: "SET_SEARCH_DRAFT", searchDraft: value });
+    cancelSearchDebounce();
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      dispatch({ type: "COMMIT_SEARCH" });
+    }, 250);
+  };
+
   const addFilter = (group: Group) => {
-    setFilters((current) => ({ ...current, [groupBy]: group.key }));
-    setFilterLabels((current) => ({
-      ...current,
-      [groupBy]: report ? groupLabel(group, groupBy, report.health) : group.label,
-    }));
-    setOffset(0);
-    setSearchDraft("");
+    cancelSearchDebounce();
+    dispatch({
+      type: "ADD_FILTER",
+      dimension: groupBy,
+      key: group.key,
+      label: report ? groupLabel(group, groupBy, report.health) : group.label,
+    });
   };
 
   const removeFilter = (dimension: Dimension) => {
-    setFilters((current) => {
-      const next = { ...current };
-      delete next[dimension];
-
-      return next;
-    });
-    setFilterLabels((current) => {
-      const next = { ...current };
-      delete next[dimension];
-
-      return next;
-    });
-    setOffset(0);
+    dispatch({ type: "REMOVE_FILTER", dimension });
   };
 
   const inspectSpeed = (group: SpeedGroup) => {
-    setFilters((current) => ({
-      ...current,
-      provider: group.provider,
-      model: group.model,
-      effort: group.effort,
-      mode: group.mode,
-    }));
-    setFilterLabels((current) => ({
-      ...current,
-      provider: group.provider,
-      model: group.model,
-      effort: group.effort,
-      mode: group.mode,
-    }));
-    setGroupBy("model");
-    setOffset(0);
-    setSearchDraft("");
+    cancelSearchDebounce();
+    dispatch({ type: "INSPECT_SPEED", group });
     navigate.toPluginPanel("stats");
   };
 
-  const inspectFacet = (dimension: Dimension, key: string, label: string) => {
-    setFilters((current) => ({ ...current, [dimension]: key }));
-    setFilterLabels((current) => ({ ...current, [dimension]: label }));
-    setGroupBy(dimension);
-    setOffset(0);
-    setSearchDraft("");
+  const inspectFacet = (dimension: Dimension, facetKey: string, label: string) => {
+    cancelSearchDebounce();
+    dispatch({ type: "INSPECT_FACET", dimension, key: facetKey, label });
   };
 
-  const filtered = dimensions.some((dimension) => filters[dimension] !== undefined);
+  const setGroupByAtomic = (nextGroupBy: Dimension) => {
+    cancelSearchDebounce();
+    dispatch({ type: "SET_GROUP_BY", groupBy: nextGroupBy });
+  };
+
+  const filtered = dimensions.some((dimension) => activeFilters[dimension] !== undefined);
 
   return (
     <div
@@ -431,10 +451,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                   onChange={(event) => {
                     const next = ranges.find((option) => option.key === event.target.value);
 
-                    if (next) {
-                      setRange(next.key);
-                      setOffset(0);
-                    }
+                    if (next) dispatch({ type: "SET_RANGE", range: next.key });
                   }}
                 >
                   {ranges.map((option) => (
@@ -455,11 +472,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                       onChange={(event) => {
                         const next = dimensionSchema.safeParse(event.target.value);
 
-                        if (next.success) {
-                          setGroupBy(next.data);
-                          setOffset(0);
-                          setSearchDraft("");
-                        }
+                        if (next.success) setGroupByAtomic(next.data);
                       }}
                     >
                       {dimensions.map((dimension) => (
@@ -478,7 +491,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                       className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
                       placeholder={`Search ${dimensionLabels[groupBy].toLowerCase()}…`}
                       value={searchDraft}
-                      onChange={(event) => setSearchDraft(event.target.value)}
+                      onChange={(event) => onSearchChange(event.target.value)}
                     />
                   </label>
                 </>
@@ -492,11 +505,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                     key={dimension}
                     type="button"
                     aria-pressed={groupBy === dimension}
-                    onClick={() => {
-                      setGroupBy(dimension);
-                      setOffset(0);
-                      setSearchDraft("");
-                    }}
+                    onClick={() => setGroupByAtomic(dimension)}
                   >
                     {dimensionLabels[dimension]}
                   </button>
@@ -517,8 +526,10 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                   All agents · all machines
                 </span>
               )}
-              {dimensions.map((dimension) =>
-                filters[dimension] === undefined ? null : (
+              {dimensions.map((dimension) => {
+                const entry = activeFilters[dimension];
+
+                return entry === undefined ? null : (
                   <Button
                     key={dimension}
                     variant="outline"
@@ -526,19 +537,15 @@ function StatsPanel({ subPath }: StatsPanelProps) {
                     aria-label={`Remove ${dimensionLabels[dimension]} filter`}
                     onClick={() => removeFilter(dimension)}
                   >
-                    {dimensionLabels[dimension]}: {filterLabels[dimension] ?? filters[dimension]} ×
+                    {dimensionLabels[dimension]}: {entry.label} ×
                   </Button>
-                ),
-              )}
+                );
+              })}
               {filtered && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    setFilters({});
-                    setFilterLabels({});
-                    setOffset(0);
-                  }}
+                  onClick={() => dispatch({ type: "CLEAR_FILTERS" })}
                 >
                   Clear filters
                 </Button>
@@ -552,11 +559,11 @@ function StatsPanel({ subPath }: StatsPanelProps) {
             {view === "overview" && (
               <StatsOverview
                 report={report}
-                groupBy={state?.groupBy ?? groupBy}
-                offset={state?.offset ?? offset}
+                groupBy={snapshot?.groupBy ?? groupBy}
+                offset={snapshot?.offset ?? offset}
                 loading={loading || !current}
                 onFilter={addFilter}
-                onPage={setOffset}
+                onPage={(nextOffset) => dispatch({ type: "SET_OFFSET", offset: nextOffset })}
                 onOpenChat={(id) => navigate.toThread(id)}
                 onFacet={inspectFacet}
               />

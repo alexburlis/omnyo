@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
 import type { JsonObject, JsonValue } from "../data/contract.js";
@@ -14,6 +14,10 @@ function valueText(value: JsonValue | undefined): string {
 
   return String(value);
 }
+
+type StartSubmitState =
+  | { kind: "idle"; requestId: string; error: SmError | null }
+  | { kind: "submitting"; requestId: string };
 
 export function StartInstanceDialog({
   machineId,
@@ -35,18 +39,40 @@ export function StartInstanceDialog({
   const [versionId, setVersionId] = useState<string | null>(initialVersionId);
   const [environmentId, setEnvironmentId] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
-  const [error, setError] = useState<SmError | null>(null);
-  const [pending, setPending] = useState(false);
-  const [requestId] = useState(newRequestId);
+
+  const [submitState, setSubmitState] = useState<StartSubmitState>(() => ({
+    kind: "idle",
+    requestId: newRequestId(),
+    error: null,
+  }));
+
+  const submitStateRef = useRef(submitState);
+  submitStateRef.current = submitState;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const versionField = useId();
   const environmentField = useId();
   const chosenVersion = versionId ?? latest?.versionId ?? null;
   const version = useVersion(machineId, chosenVersion);
   const definition = version.data?.definition;
 
-  useEffect(() => {
-    if (versionId === null && latest !== undefined) setVersionId(latest.versionId);
-  }, [latest, versionId]);
+  const rotateRequestOnEdit = () => {
+    setSubmitState((previous) =>
+      previous.kind === "idle" && previous.error !== null
+        ? { kind: "idle", requestId: newRequestId(), error: null }
+        : previous.kind === "idle"
+          ? { ...previous, requestId: newRequestId() }
+          : previous,
+    );
+  };
 
   const properties = useMemo(
     () => Object.entries(definition?.contextSchema.properties ?? {}),
@@ -75,10 +101,17 @@ export function StartInstanceDialog({
   };
 
   const start = async () => {
-    if (chosenVersion === null || environmentId === null) return;
+    if (
+      chosenVersion === null ||
+      environmentId === null ||
+      submitStateRef.current.kind === "submitting"
+    )
+      return;
 
-    setPending(true);
-    setError(null);
+    const { requestId } = submitStateRef.current;
+    const next: StartSubmitState = { kind: "submitting", requestId };
+    submitStateRef.current = next;
+    setSubmitState(next);
 
     try {
       const created = await client.call("sm_instance_start", {
@@ -88,6 +121,8 @@ export function StartInstanceDialog({
         context: context(),
         requestId,
       });
+
+      if (!mountedRef.current) return;
 
       store.refetchMatching("machines:");
       store.refetchMatching(`instances:${machineId}`);
@@ -100,10 +135,18 @@ export function StartInstanceDialog({
         selection: null,
       });
     } catch (caught) {
-      setError(errorFromCatch(caught instanceof Error ? caught : null));
-      setPending(false);
+      if (!mountedRef.current) return;
+
+      setSubmitState({
+        kind: "idle",
+        requestId,
+        error: errorFromCatch(caught instanceof Error ? caught : null),
+      });
     }
   };
+
+  const error = submitState.kind === "idle" ? submitState.error : null;
+  const pending = submitState.kind === "submitting";
 
   return (
     <Dialog
@@ -137,7 +180,10 @@ export function StartInstanceDialog({
             id={versionField}
             className="stm-input"
             value={chosenVersion ?? ""}
-            onChange={(event) => setVersionId(event.target.value)}
+            onChange={(event) => {
+              setVersionId(event.target.value);
+              rotateRequestOnEdit();
+            }}
           >
             {[...versions.data]
               .sort((a, b) => b.number - a.number)
@@ -160,9 +206,10 @@ export function StartInstanceDialog({
           id={environmentField}
           className="stm-input"
           value={environmentId ?? ""}
-          onChange={(event) =>
-            setEnvironmentId(event.target.value.length > 0 ? event.target.value : null)
-          }
+          onChange={(event) => {
+            setEnvironmentId(event.target.value.length > 0 ? event.target.value : null);
+            rotateRequestOnEdit();
+          }}
         >
           <option value="">
             {environments.data === undefined ? "Loading environments…" : "Choose an environment"}
@@ -189,9 +236,11 @@ export function StartInstanceDialog({
               <input
                 className="stm-input"
                 value={overrides[key] ?? valueText(definition?.initialContext[key])}
-                onChange={(event) =>
-                  setOverrides((current) => ({ ...current, [key]: event.target.value }))
-                }
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setOverrides((current) => ({ ...current, [key]: next }));
+                  rotateRequestOnEdit();
+                }}
                 disabled={schema.type === "object" || schema.type === "array"}
               />
             </label>

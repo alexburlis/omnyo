@@ -564,4 +564,92 @@ describe("Mobile dev servers", () => {
     await screen.findByText("This chat hasn't started a dev server yet.");
     expect(screen.queryByRole("link")).toBeNull();
   });
+
+  it("does not clobber a restart or refresh error when the 15s freshness window elapses", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+
+    const read = vi.fn(() => {
+      reads += 1;
+
+      if (reads === 1) return { active: [], recent: server("saved", "stopped") };
+
+      return new Promise<DevServerShelf>(() => {});
+    });
+
+    const restart = vi.fn(() => {
+      throw new Error("Restart failed");
+    });
+
+    renderDevServers(read, restart);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Restart/u }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByText("Could not start the dev server. Retry checks its current state."),
+    ).toBeTruthy();
+
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(
+      screen.getByText("Could not start the dev server. Retry checks its current state."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Server status expired. Retry to check it.")).toBeNull();
+  });
+
+  it("applies both concurrent restarts without dropping the first result", async () => {
+    const first = deferred<DevServerShelf>();
+    const second = deferred<DevServerShelf>();
+
+    const restart = vi.fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"]>((input) =>
+      input.previewId === "one" ? first.promise : second.promise,
+    );
+
+    const rowOne = server("one", "stopped");
+    const rowTwo = server("two", "stopped");
+
+    renderDevServers(() => ({ active: [rowOne, rowTwo], recent: null }), restart);
+
+    const buttonOne = await screen.findByRole("button", {
+      name: "Restart localhost:4310/one?fixture=1#ready",
+    });
+
+    const buttonTwo = screen.getByRole("button", {
+      name: "Restart localhost:4310/two?fixture=1#ready",
+    });
+
+    fireEvent.click(buttonOne);
+    fireEvent.click(buttonTwo);
+
+    await act(async () => {
+      first.resolve({
+        active: [server("one", "online", Date.now()), rowTwo],
+        recent: null,
+      });
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/one?fixture=1#ready" }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Restart localhost:4310/two?fixture=1#ready" })
+        .getAttribute("aria-busy"),
+    ).toBe("true");
+
+    await act(async () => {
+      second.resolve({
+        active: [server("one", "online", Date.now()), server("two", "online", Date.now())],
+        recent: null,
+      });
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/two?fixture=1#ready" }),
+    ).toBeTruthy();
+  });
 });

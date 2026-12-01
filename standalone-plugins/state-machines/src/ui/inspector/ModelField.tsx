@@ -4,7 +4,7 @@ import {
   experimental_useProviders as useProviders,
   type ExperimentalProviderModelPickerRouting,
 } from "@omnyo/plugin-sdk/app";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { Execution, PermissionMode } from "../data/contract.js";
 import { Button } from "../primitives.js";
@@ -14,6 +14,10 @@ export function routingFor(
 ): ExperimentalProviderModelPickerRouting | undefined {
   return environmentId === null ? undefined : { kind: "environment", environmentId };
 }
+
+type ModelPickState =
+  | { kind: "idle"; error: string | null }
+  | { kind: "picking"; candidate: Execution };
 
 export function ModelField({
   value,
@@ -28,34 +32,32 @@ export function ModelField({
   error: string | null;
   onCommit(value: Execution): void;
 }) {
-  const [candidate, setCandidate] = useState<Execution | null>(null);
-  const [seedError, setSeedError] = useState<string | null>(null);
+  const [pick, setPick] = useState<ModelPickState>({ kind: "idle", error: null });
   const providers = useProviders();
   const routing = routingFor(environmentId);
 
   const begin = () => {
-    setSeedError(null);
-
     const provider = providers.providers.find((item) => item.available);
 
     if (provider === undefined) {
-      setSeedError(
-        providers.status === "loading"
-          ? "Loading providers…"
-          : "No available provider on this machine.",
-      );
+      setPick({
+        kind: "idle",
+        error:
+          providers.status === "loading"
+            ? "Loading providers…"
+            : "No available provider on this machine.",
+      });
 
       return;
     }
 
-    setCandidate({ providerId: provider.id, model: "", reasoningLevel: "" });
+    setPick({
+      kind: "picking",
+      candidate: { providerId: provider.id, model: "", reasoningLevel: "" },
+    });
   };
 
-  useEffect(() => {
-    if (value !== null) setCandidate(null);
-  }, [value]);
-
-  if (value !== null && candidate === null)
+  if (value !== null)
     return (
       <div className="stm-field">
         <span className="text-xs font-medium text-muted-foreground p-0">Model</span>
@@ -68,25 +70,29 @@ export function ModelField({
       </div>
     );
 
-  if (candidate !== null)
+  if (pick.kind === "picking")
     return (
       <div className="stm-field">
         <span className="text-xs font-medium text-muted-foreground p-0">Model</span>
         <ProviderModelPicker
-          value={candidate}
-          onChange={setCandidate}
+          value={pick.candidate}
+          onChange={(candidate) => setPick({ kind: "picking", candidate })}
           routing={routing}
           disabled={disabled}
         />
         <div className="flex flex-wrap items-center gap-1">
           <Button
             variant="primary"
-            disabled={candidate.model.length === 0 || disabled}
-            onClick={() => onCommit(candidate)}
+            disabled={pick.candidate.model.length === 0 || disabled}
+            onClick={() => {
+              const chosen = pick.candidate;
+              setPick({ kind: "idle", error: null });
+              onCommit(chosen);
+            }}
           >
             Use this model
           </Button>
-          <Button variant="ghost" onClick={() => setCandidate(null)}>
+          <Button variant="ghost" onClick={() => setPick({ kind: "idle", error: null })}>
             Cancel
           </Button>
         </div>
@@ -95,6 +101,8 @@ export function ModelField({
         </p>
       </div>
     );
+
+  const seedError = pick.error;
 
   return (
     <div className={`stm-field${error ? " stm-field--error" : ""}`}>

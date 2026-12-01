@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertNever } from "./assert-never.js";
 
 const failureMessage = z
   .unknown()
@@ -10,21 +11,116 @@ type Snapshot<Value> = {
   refreshing: boolean;
 };
 
+type EntryPhase<Value> =
+  | { kind: "idle"; dirty: boolean }
+  | { kind: "loading"; pending: Promise<void> | null; dirty: boolean }
+  | { kind: "ready"; value: Value; valueBytes: number; freshUntil: number; dirty: boolean }
+  | { kind: "failed"; error: string; errorBytes: number; dirty: boolean }
+  | {
+      kind: "refreshing";
+      value: Value;
+      valueBytes: number;
+      pending: Promise<void> | null;
+      dirty: boolean;
+    }
+  | {
+      kind: "refresh_failed";
+      value: Value;
+      valueBytes: number;
+      error: string;
+      errorBytes: number;
+      dirty: boolean;
+    };
+
 type Entry<Value> = {
+  phase: EntryPhase<Value>;
   snapshot: Snapshot<Value>;
   listeners: Set<() => void>;
   load: (() => Promise<Value>) | null;
-  pending: Promise<void> | null;
   revision: number;
-  dirty: boolean;
   scheduled: boolean;
-  bytes: number;
-  valueBytes: number;
-  freshUntil: number;
 };
+
+function projectSnapshot<Value>(phase: EntryPhase<Value>): Snapshot<Value> {
+  switch (phase.kind) {
+    case "idle":
+      return { value: null, error: null, refreshing: false };
+    case "loading":
+      return { value: null, error: null, refreshing: true };
+    case "ready":
+      return { value: phase.value, error: null, refreshing: false };
+    case "failed":
+      return { value: null, error: phase.error, refreshing: false };
+    case "refreshing":
+      return { value: phase.value, error: null, refreshing: true };
+    case "refresh_failed":
+      return { value: phase.value, error: phase.error, refreshing: false };
+    default:
+      return assertNever(phase);
+  }
+}
+
+function entryBytes<Value>(phase: EntryPhase<Value>): number {
+  switch (phase.kind) {
+    case "idle":
+    case "loading":
+      return 0;
+    case "ready":
+    case "refreshing":
+      return phase.valueBytes;
+    case "failed":
+      return phase.errorBytes;
+    case "refresh_failed":
+      return phase.valueBytes + phase.errorBytes;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function isPending<Value>(phase: EntryPhase<Value>): boolean {
+  return (phase.kind === "loading" || phase.kind === "refreshing") && phase.pending !== null;
+}
+
+function isDirty<Value>(phase: EntryPhase<Value>): boolean {
+  return phase.dirty;
+}
+
+function markDirty<Value>(phase: EntryPhase<Value>): EntryPhase<Value> {
+  switch (phase.kind) {
+    case "idle":
+    case "loading":
+    case "ready":
+    case "failed":
+    case "refreshing":
+    case "refresh_failed":
+      return { ...phase, dirty: true };
+    default:
+      return assertNever(phase);
+  }
+}
+
+function settledFallback<Value>(
+  phase: Extract<EntryPhase<Value>, { kind: "loading" | "refreshing" }>,
+): EntryPhase<Value> {
+  switch (phase.kind) {
+    case "loading":
+      return { kind: "idle", dirty: phase.dirty };
+    case "refreshing":
+      return {
+        kind: "ready",
+        value: phase.value,
+        valueBytes: phase.valueBytes,
+        freshUntil: 0,
+        dirty: phase.dirty,
+      };
+    default:
+      return assertNever(phase);
+  }
+}
 
 export class ReadModels<Value> {
   private entries = new Map<string, Entry<Value>>();
+  private idleSnapshot: Snapshot<Value> = { value: null, error: null, refreshing: false };
 
   constructor(
     private maxEntries = 32,
@@ -32,21 +128,17 @@ export class ReadModels<Value> {
     private freshForMs = 0,
   ) {}
 
-  private entry(key: string): Entry<Value> {
+  private ensureEntry(key: string): Entry<Value> {
     let entry = this.entries.get(key);
 
     if (!entry) {
       entry = {
-        snapshot: { value: null, error: null, refreshing: false },
+        phase: { kind: "idle", dirty: false },
+        snapshot: this.idleSnapshot,
         listeners: new Set(),
         load: null,
-        pending: null,
         revision: 0,
-        dirty: false,
         scheduled: false,
-        bytes: 0,
-        valueBytes: 0,
-        freshUntil: 0,
       };
       this.entries.set(key, entry);
     }
@@ -54,12 +146,21 @@ export class ReadModels<Value> {
     return entry;
   }
 
+  private commit(entry: Entry<Value>, nextPhase: EntryPhase<Value>): void {
+    entry.phase = nextPhase;
+    entry.snapshot = projectSnapshot(nextPhase);
+  }
+
+  private notify(entry: Entry<Value>): void {
+    for (const listener of entry.listeners) listener();
+  }
+
   getSnapshot(key: string): Snapshot<Value> {
-    return this.entry(key).snapshot;
+    return this.entries.get(key)?.snapshot ?? this.idleSnapshot;
   }
 
   subscribe(key: string, listener: () => void): () => void {
-    const entry = this.entry(key);
+    const entry = this.ensureEntry(key);
     entry.listeners.add(listener);
     this.entries.delete(key);
     this.entries.set(key, entry);
@@ -67,80 +168,144 @@ export class ReadModels<Value> {
     return () => {
       entry.listeners.delete(listener);
 
-      if (entry.listeners.size === 0) entry.load = null;
+      if (entry.listeners.size === 0) {
+        entry.load = null;
+
+        if (
+          (entry.phase.kind === "loading" || entry.phase.kind === "refreshing") &&
+          entry.phase.pending === null
+        ) {
+          this.commit(entry, settledFallback(entry.phase));
+        }
+      }
+
       this.trim();
     };
   }
 
-  private emit(entry: Entry<Value>, snapshot: Snapshot<Value>): void {
-    entry.snapshot = snapshot;
-
-    for (const listener of entry.listeners) listener();
-  }
-
   refresh(key: string, load: () => Promise<Value>): Promise<void> {
-    const entry = this.entry(key);
+    const entry = this.ensureEntry(key);
     entry.load = load;
+    const current = entry.phase;
 
-    if (entry.pending) return entry.pending;
+    switch (current.kind) {
+      case "loading":
+      case "refreshing":
+        if (current.pending !== null) return current.pending;
+        break;
+      case "ready":
+        if (!current.dirty && Date.now() < current.freshUntil) return Promise.resolve();
+        break;
+      case "idle":
+      case "failed":
+      case "refresh_failed":
+        break;
+      default:
+        return assertNever(current);
+    }
 
-    if (
-      !entry.dirty &&
-      entry.snapshot.value !== null &&
-      entry.snapshot.error === null &&
-      Date.now() < entry.freshUntil
-    )
-      return Promise.resolve();
     const revision = entry.revision;
-    entry.dirty = false;
-    entry.bytes = entry.valueBytes;
-    this.emit(entry, { ...entry.snapshot, error: null, refreshing: true });
 
     const pending = Promise.resolve()
       .then(load)
       .then(
         (value) => {
           if (revision !== entry.revision) return;
-          entry.freshUntil = Date.now() + this.freshForMs;
-          entry.valueBytes = JSON.stringify(value).length * 2;
-          entry.bytes = entry.valueBytes;
-          this.emit(entry, { value, error: null, refreshing: false });
+          const valueBytes = JSON.stringify(value).length * 2;
+          const freshUntil = Date.now() + this.freshForMs;
+          this.commit(entry, { kind: "ready", value, valueBytes, freshUntil, dirty: false });
+          this.notify(entry);
         },
         (error) => {
           if (revision !== entry.revision) return;
-
           const message = failureMessage(error);
+          const errorBytes = message.length * 2;
 
-          entry.bytes = entry.valueBytes + message.length * 2;
-          this.emit(entry, {
-            ...entry.snapshot,
-            error: message,
-            refreshing: false,
-          });
+          if (entry.phase.kind === "refreshing") {
+            this.commit(entry, {
+              kind: "refresh_failed",
+              value: entry.phase.value,
+              valueBytes: entry.phase.valueBytes,
+              error: message,
+              errorBytes,
+              dirty: false,
+            });
+          } else {
+            this.commit(entry, {
+              kind: "failed",
+              error: message,
+              errorBytes,
+              dirty: false,
+            });
+          }
+
+          this.notify(entry);
         },
       )
       .finally(() => {
-        entry.pending = null;
+        if (
+          (entry.phase.kind === "loading" || entry.phase.kind === "refreshing") &&
+          entry.phase.pending === pending
+        ) {
+          if (entry.phase.dirty && entry.listeners.size > 0 && entry.load !== null) {
+            this.commit(
+              entry,
+              entry.phase.kind === "loading"
+                ? { kind: "loading", pending: null, dirty: true }
+                : {
+                    kind: "refreshing",
+                    value: entry.phase.value,
+                    valueBytes: entry.phase.valueBytes,
+                    pending: null,
+                    dirty: true,
+                  },
+            );
+            this.schedule(key, entry);
+          } else {
+            this.commit(entry, settledFallback(entry.phase));
+            this.notify(entry);
+          }
+        }
 
-        if (entry.dirty) this.schedule(key, entry);
-        else if (entry.snapshot.refreshing)
-          this.emit(entry, { ...entry.snapshot, refreshing: false });
         this.trim();
       });
 
-    entry.pending = pending;
+    const nextPhase: EntryPhase<Value> =
+      current.kind === "ready" || current.kind === "refreshing" || current.kind === "refresh_failed"
+        ? {
+            kind: "refreshing",
+            value: current.value,
+            valueBytes: current.valueBytes,
+            pending,
+            dirty: false,
+          }
+        : { kind: "loading", pending, dirty: false };
+
+    this.commit(entry, nextPhase);
+    this.notify(entry);
 
     return pending;
   }
 
   invalidate(key?: string): void {
-    const entries = key === undefined ? this.entries : new Map([[key, this.entry(key)]]);
+    if (key !== undefined) {
+      const existing = this.entries.get(key);
 
-    for (const [id, entry] of entries) {
-      entry.revision++;
-      entry.dirty = true;
-      this.schedule(id, entry);
+      if (existing === undefined) return;
+      this.invalidateEntry(key, existing);
+
+      return;
     }
+
+    for (const [id, entry] of this.entries) {
+      this.invalidateEntry(id, entry);
+    }
+  }
+
+  private invalidateEntry(key: string, entry: Entry<Value>): void {
+    entry.revision++;
+    this.commit(entry, markDirty(entry.phase));
+    this.schedule(key, entry);
   }
 
   private schedule(key: string, entry: Entry<Value>): void {
@@ -149,19 +314,35 @@ export class ReadModels<Value> {
     queueMicrotask(() => {
       entry.scheduled = false;
 
-      if (entry.dirty && !entry.pending && entry.listeners.size > 0 && entry.load)
+      if (
+        isDirty(entry.phase) &&
+        !isPending(entry.phase) &&
+        entry.listeners.size > 0 &&
+        entry.load !== null
+      ) {
         void this.refresh(key, entry.load);
+      } else if (
+        (entry.phase.kind === "loading" || entry.phase.kind === "refreshing") &&
+        entry.phase.pending === null &&
+        (entry.listeners.size === 0 || entry.load === null)
+      ) {
+        this.commit(entry, settledFallback(entry.phase));
+        this.trim();
+      }
     });
   }
 
   private trim(): void {
-    let bytes = [...this.entries.values()].reduce((total, entry) => total + entry.bytes, 0);
+    let bytes = [...this.entries.values()].reduce(
+      (total, entry) => total + entryBytes(entry.phase),
+      0,
+    );
 
     for (const [key, entry] of this.entries) {
       if (this.entries.size <= this.maxEntries && bytes <= this.maxBytes) break;
 
-      if (entry.listeners.size > 0 || entry.pending) continue;
-      bytes -= entry.bytes;
+      if (entry.listeners.size > 0 || isPending(entry.phase)) continue;
+      bytes -= entryBytes(entry.phase);
       this.entries.delete(key);
     }
   }

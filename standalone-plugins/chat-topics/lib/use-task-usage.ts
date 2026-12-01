@@ -22,99 +22,129 @@ export type TaskUsage =
       titles: ReadonlyMap<string, string>;
     };
 
-const OFF = { kind: "off" } as const;
-
-const listeners = new Set<() => void>();
-
-const titles = new Map<string, string>();
-
-let sidebarTitles = new Map<string, string>();
-
-const requestedTitles = new Set<string>();
-
-let state: TaskUsage = OFF;
-
-let consumers = 0;
-
-let owner: ReturnType<typeof useSdk> | null = null;
-
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-let inFlight = false;
-
-let generation = 0;
-
-let history = new Map<string, readonly UsageSample[]>();
-
-function allTitles() {
-  return new Map([...titles, ...sidebarTitles]);
-}
-
-function notify() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-
-  return () => {
-    listeners.delete(listener);
+export interface TaskUsageSdk {
+  plugins: {
+    callRpc: (options: {
+      pluginId: string;
+      method: string;
+      input: Record<string, never>;
+      outputSchema: typeof usageSchema;
+    }) => Promise<UsageSnapshot>;
+  };
+  threads: {
+    list: (options: {
+      threadIds: string[];
+      includeHidden: boolean;
+      limit: number;
+    }) => Promise<readonly { id: string; title?: string | null }[]>;
   };
 }
 
-async function resolveTitles(sdk: ReturnType<typeof useSdk>, snapshot: UsageSnapshot, run: number) {
-  const threadIds = [
-    ...new Set(snapshot.hosts.flatMap((host) => host.threads.map((thread) => thread.threadId))),
-  ].filter((id) => !titles.has(id) && !sidebarTitles.has(id) && !requestedTitles.has(id));
+export type UsageRunner =
+  | { kind: "stopped"; generation: number }
+  | { kind: "polling"; generation: number; consumers: Map<symbol, TaskUsageSdk> }
+  | {
+      kind: "waiting";
+      generation: number;
+      consumers: Map<symbol, TaskUsageSdk>;
+      timer: ReturnType<typeof setTimeout>;
+    };
 
-  if (threadIds.length === 0) return;
-
-  for (const id of threadIds) requestedTitles.add(id);
-
-  try {
-    const batches: string[][] = [];
-
-    for (let offset = 0; offset < threadIds.length; offset += 200)
-      batches.push(threadIds.slice(offset, offset + 200));
-
-    const results = await Promise.all(
-      batches.map((ids) =>
-        sdk.threads.list({ threadIds: ids, includeHidden: true, limit: ids.length }),
-      ),
-    );
-
-    const threads = results.flat();
-
-    if (run !== generation || consumers === 0) return;
-
-    for (const thread of threads) if (thread.title) titles.set(thread.id, thread.title);
-
-    if (state.kind === "ready") {
-      state = { ...state, titles: allTitles() };
-      notify();
-    }
-  } catch {
-    if (run !== generation) return;
-
-    for (const id of threadIds) requestedTitles.delete(id);
-  }
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
 
-async function refresh() {
-  if (inFlight || consumers === 0 || owner === null) return;
-  inFlight = true;
-  const run = generation;
-  const sdk = owner;
+const OFF = { kind: "off" } as const;
 
-  try {
-    const snapshot = await sdk.plugins.callRpc({
-      pluginId: "leftover-processes",
-      method: "usage",
-      input: {},
-      outputSchema: usageSchema,
-    });
+const POLL_INTERVAL_MS = 5000;
 
-    if (run === generation && consumers > 0) {
+export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
+  const listeners = new Set<() => void>();
+  const titles = new Map<string, string>();
+  let sidebarTitles = new Map<string, string>();
+  const requestedTitles = new Set<string>();
+  let state: TaskUsage = OFF;
+  let runner: UsageRunner = { kind: "stopped", generation: 0 };
+  let history = new Map<string, readonly UsageSample[]>();
+
+  const allTitles = () => new Map([...titles, ...sidebarTitles]);
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  const resolveTitles = async (sdk: TaskUsageSdk, snapshot: UsageSnapshot, generation: number) => {
+    const threadIds = [
+      ...new Set(snapshot.hosts.flatMap((host) => host.threads.map((thread) => thread.threadId))),
+    ].filter((id) => !titles.has(id) && !sidebarTitles.has(id) && !requestedTitles.has(id));
+
+    if (threadIds.length === 0) return;
+
+    for (const id of threadIds) requestedTitles.add(id);
+
+    try {
+      const batches: string[][] = [];
+
+      for (let offset = 0; offset < threadIds.length; offset += 200)
+        batches.push(threadIds.slice(offset, offset + 200));
+
+      const results = await Promise.all(
+        batches.map((ids) =>
+          sdk.threads.list({ threadIds: ids, includeHidden: true, limit: ids.length }),
+        ),
+      );
+
+      const threads = results.flat();
+
+      if (runner.kind === "stopped" || runner.generation !== generation) return;
+
+      for (const thread of threads) if (thread.title) titles.set(thread.id, thread.title);
+
+      if (state.kind === "ready") {
+        state = { ...state, titles: allTitles() };
+        notify();
+      }
+    } catch {
+      if (runner.kind === "stopped" || runner.generation !== generation) return;
+
+      for (const id of threadIds) requestedTitles.delete(id);
+    }
+  };
+
+  const scheduleNext = (generation: number) => {
+    if (runner.kind !== "polling" || runner.generation !== generation) return;
+    const consumers = runner.consumers;
+
+    const timer = setTimeout(() => {
+      if (runner.kind !== "waiting" || runner.generation !== generation) return;
+      const nextSdk = runner.consumers.values().next().value;
+
+      if (nextSdk === undefined) return;
+      runner = { kind: "polling", generation, consumers: runner.consumers };
+      void poll(generation, nextSdk);
+    }, pollIntervalMs);
+
+    runner = { kind: "waiting", generation, consumers, timer };
+  };
+
+  const poll = async (generation: number, sdk: TaskUsageSdk) => {
+    try {
+      const snapshot = await sdk.plugins.callRpc({
+        pluginId: "leftover-processes",
+        method: "usage",
+        input: {},
+        outputSchema: usageSchema,
+      });
+
+      if (runner.kind !== "polling" || runner.generation !== generation) return;
       const at = Date.now();
 
       const currentIds = new Set(
@@ -138,10 +168,10 @@ async function refresh() {
         titles: allTitles(),
       };
       notify();
-      void resolveTitles(sdk, snapshot, run);
-    }
-  } catch {
-    if (run === generation && consumers > 0) {
+      void resolveTitles(sdk, snapshot, generation);
+      scheduleNext(generation);
+    } catch {
+      if (runner.kind !== "polling" || runner.generation !== generation) return;
       history = new Map(
         [...history].map(([id, samples]) => [
           id,
@@ -150,34 +180,48 @@ async function refresh() {
       );
       state = { kind: "failed" };
       notify();
+      scheduleNext(generation);
     }
-  } finally {
-    inFlight = false;
+  };
 
-    if (consumers > 0) timer = setTimeout(() => void refresh(), run === generation ? 5000 : 0);
-  }
-}
+  const acquire = (sdk: TaskUsageSdk) => {
+    const token = Symbol();
 
-export function useTaskUsage(
-  enabled: boolean,
-  threads?: readonly PluginSidebarThread[],
-): TaskUsage {
-  const sdk = useSdk();
+    switch (runner.kind) {
+      case "stopped": {
+        const generation = runner.generation + 1;
+        const consumers = new Map([[token, sdk]]);
+        runner = { kind: "polling", generation, consumers };
+        state = { kind: "loading" };
+        notify();
+        void poll(generation, sdk);
+        break;
+      }
 
-  const subscribeUsage = useCallback(
-    (listener: () => void) => (enabled ? subscribe(listener) : () => {}),
-    [enabled],
-  );
+      case "polling":
+      case "waiting":
+        runner.consumers.set(token, sdk);
+        break;
+      default:
+        return assertNever(runner);
+    }
 
-  const usage = useSyncExternalStore(
-    subscribeUsage,
-    () => (enabled ? state : OFF),
-    () => OFF,
-  );
+    return () => {
+      if (runner.kind === "stopped" || !runner.consumers.delete(token)) return;
 
-  useEffect(() => {
-    if (!threads) return;
+      if (runner.consumers.size > 0) return;
 
+      if (runner.kind === "waiting") clearTimeout(runner.timer);
+      runner = { kind: "stopped", generation: runner.generation + 1 };
+      state = OFF;
+      history = new Map();
+      titles.clear();
+      requestedTitles.clear();
+      notify();
+    };
+  };
+
+  const setSidebarThreads = (threads: readonly { id: string; title?: string | null }[]) => {
     const next = new Map(
       threads.flatMap((thread) => (thread.title ? [[thread.id, thread.title] as const] : [])),
     );
@@ -192,35 +236,39 @@ export function useTaskUsage(
       state = { ...state, titles: allTitles() };
       notify();
     }
-  }, [threads]);
+  };
+
+  const snapshot = () => state;
+
+  const inspect = () => ({ kind: runner.kind, generation: runner.generation });
+
+  return { acquire, subscribe, snapshot, setSidebarThreads, inspect };
+}
+
+const defaultStore = createTaskUsageStore();
+
+export function useTaskUsage(
+  enabled: boolean,
+  threads?: readonly PluginSidebarThread[],
+): TaskUsage {
+  const sdk = useSdk();
+
+  const subscribeUsage = useCallback(
+    (listener: () => void) => (enabled ? defaultStore.subscribe(listener) : () => {}),
+    [enabled],
+  );
+
+  const usage = useSyncExternalStore(
+    subscribeUsage,
+    () => (enabled ? defaultStore.snapshot() : OFF),
+    () => OFF,
+  );
 
   useEffect(() => {
-    if (!enabled) return;
-    owner = sdk;
-    consumers += 1;
+    if (threads !== undefined) defaultStore.setSidebarThreads(threads);
+  }, [threads]);
 
-    if (consumers === 1) {
-      generation += 1;
-      state = { kind: "loading" };
-      notify();
-      clearTimeout(timer);
-      void refresh();
-    }
-
-    return () => {
-      consumers -= 1;
-
-      if (consumers !== 0) return;
-      generation += 1;
-      clearTimeout(timer);
-      owner = null;
-      state = OFF;
-      history = new Map();
-      titles.clear();
-      requestedTitles.clear();
-      notify();
-    };
-  }, [enabled, sdk]);
+  useEffect(() => (enabled ? defaultStore.acquire(sdk) : undefined), [enabled, sdk]);
 
   return enabled ? usage : OFF;
 }

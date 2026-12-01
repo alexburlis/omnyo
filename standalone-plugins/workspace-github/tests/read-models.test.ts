@@ -85,3 +85,69 @@ it("evicts inactive payloads under count and byte budgets while retaining mounte
   });
   expect(failures.getSnapshot("offline").error).toBeNull();
 });
+
+it("commits loading phase before notifying listeners to prevent re-entrant double-fetch", async () => {
+  const models = new ReadModels<string>();
+  const first = deferred<string>();
+  let calls = 0;
+
+  const load = () => {
+    calls++;
+
+    return first.promise;
+  };
+
+  let reentered = false;
+
+  const release = models.subscribe("item", () => {
+    if (!reentered) {
+      reentered = true;
+      void models.refresh("item", load);
+    }
+  });
+
+  const pending = models.refresh("item", load);
+  await Promise.resolve();
+  expect(calls).toBe(1);
+  first.resolve("value");
+  await pending;
+  expect(calls).toBe(1);
+  expect(models.getSnapshot("item")).toEqual({
+    value: "value",
+    error: null,
+    refreshing: false,
+  });
+  release();
+});
+
+it("resets refreshing when zero listeners remain on invalidated settle and ignores unknown invalidate", async () => {
+  const models = new ReadModels<string>(1, 1024);
+  const first = deferred<string>();
+  let calls = 0;
+
+  const load = () => {
+    calls++;
+
+    return first.promise;
+  };
+
+  const release = models.subscribe("item", () => {});
+  const pending = models.refresh("item", load);
+  await Promise.resolve();
+  models.invalidate("item");
+  release();
+  first.resolve("stale");
+  await pending;
+  await Promise.resolve();
+
+  expect(calls).toBe(1);
+  expect(models.getSnapshot("item")).toEqual({
+    value: null,
+    error: null,
+    refreshing: false,
+  });
+
+  const before = models.getSnapshot("never-seen");
+  models.invalidate("never-seen");
+  expect(models.getSnapshot("never-seen")).toBe(before);
+});

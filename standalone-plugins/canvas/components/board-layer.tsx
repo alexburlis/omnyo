@@ -132,14 +132,32 @@ export function useBoardLayer({
     [measure],
   );
 
-  const [realization, setRealization] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [realizationState, setRealizationState] = useState(() => ({
+    boardId: board.threadId,
+    map: new Map<string, boolean>(),
+  }));
+
+  const realization: ReadonlyMap<string, boolean> =
+    realizationState.boardId === board.threadId ? realizationState.map : new Map();
+
+  if (realizationState.boardId !== board.threadId)
+    setRealizationState({ boardId: board.threadId, map: new Map() });
 
   const observe = useCallback(
     (id: string, realized: boolean) =>
-      setRealization((current) =>
-        current.get(id) === realized ? current : new Map(current).set(id, realized),
-      ),
-    [],
+      setRealizationState((current) => {
+        if (current.boardId !== board.threadId)
+          return { boardId: board.threadId, map: new Map([[id, realized]]) };
+
+        if (current.map.get(id) === realized) return current;
+
+        const next = new Map(current.map);
+
+        next.set(id, realized);
+
+        return { boardId: current.boardId, map: next };
+      }),
+    [board.threadId],
   );
 
   return {

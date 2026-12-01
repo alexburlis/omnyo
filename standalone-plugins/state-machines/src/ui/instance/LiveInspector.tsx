@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { AttentionCard } from "../attention/AttentionCard.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
@@ -224,44 +224,133 @@ function InstancePanel({
   );
 }
 
+type OlderVisitsState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; error: SmError };
+
+type VisitsState =
+  | { kind: "loading"; generation: number }
+  | { kind: "error"; generation: number; error: SmError }
+  | {
+      kind: "ready";
+      generation: number;
+      visits: StateVisit[];
+      cursor: number | null;
+      retainedSince: number | null;
+      older: OlderVisitsState;
+    };
+
 function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: string }) {
   const client = useSmClient();
-  const [visits, setVisits] = useState<StateVisit[] | null>(null);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const [retainedSince, setRetainedSince] = useState<number | null>(null);
-  const [error, setError] = useState<SmError | null>(null);
-
-  const load = useCallback(
-    async (before: number | null) => {
-      try {
-        const page = await client.call("sm_state_history", {
-          instanceId,
-          stateId,
-          before,
-          limit: 10,
-        });
-
-        setVisits((previous) =>
-          before === null ? page.visits : [...(previous ?? []), ...page.visits],
-        );
-        setCursor(page.nextCursor);
-        setRetainedSince(page.retainedSince);
-        setError(null);
-      } catch (caught) {
-        setError(errorFromCatch(caught instanceof Error ? caught : null));
-      }
-    },
-    [client, instanceId, stateId],
-  );
+  const [state, setState] = useState<VisitsState>({ kind: "loading", generation: 0 });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setVisits(null);
-    void load(null);
-  }, [load]);
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadInitial = useCallback(async () => {
+    const generation = ++generationRef.current;
+    setState({ kind: "loading", generation });
+
+    try {
+      const page = await client.call("sm_state_history", {
+        instanceId,
+        stateId,
+        before: null,
+        limit: 10,
+      });
+
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      setState({
+        kind: "ready",
+        generation,
+        visits: page.visits,
+        cursor: page.nextCursor,
+        retainedSince: page.retainedSince,
+        older: { kind: "idle" },
+      });
+    } catch (caught) {
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      setState({
+        kind: "error",
+        generation,
+        error: errorFromCatch(caught instanceof Error ? caught : null),
+      });
+    }
+  }, [client, instanceId, stateId]);
+
+  useEffect(() => {
+    void loadInitial();
+  }, [loadInitial]);
+
+  const loadOlder = async () => {
+    const active = stateRef.current;
+
+    if (active.kind !== "ready" || active.cursor === null || active.older.kind === "loading")
+      return;
+
+    const { generation, cursor } = active;
+
+    setState((previous) =>
+      previous.kind === "ready" && previous.generation === generation
+        ? { ...previous, older: { kind: "loading" } }
+        : previous,
+    );
+
+    try {
+      const page = await client.call("sm_state_history", {
+        instanceId,
+        stateId,
+        before: cursor,
+        limit: 10,
+      });
+
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      setState((previous) =>
+        previous.kind === "ready" && previous.generation === generation
+          ? {
+              ...previous,
+              visits: [...previous.visits, ...page.visits],
+              cursor: page.nextCursor,
+              retainedSince: page.retainedSince,
+              older: { kind: "idle" },
+            }
+          : previous,
+      );
+    } catch (caught) {
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      const error = errorFromCatch(caught instanceof Error ? caught : null);
+
+      setState((previous) =>
+        previous.kind === "ready" && previous.generation === generation
+          ? { ...previous, older: { kind: "error", error } }
+          : previous,
+      );
+    }
+  };
+
+  const visits = state.kind === "ready" ? state.visits : null;
+  const cursor = state.kind === "ready" ? state.cursor : null;
+  const retainedSince = state.kind === "ready" ? state.retainedSince : null;
+
+  const olderError =
+    state.kind === "ready" && state.older.kind === "error" ? state.older.error : null;
 
   return (
     <Section title="Recent visits" defaultOpen={false}>
-      {error === null ? null : <ErrorAlert error={error} onRetry={() => void load(null)} />}
+      {state.kind === "error" ? (
+        <ErrorAlert error={state.error} onRetry={() => void loadInitial()} />
+      ) : null}
       {visits !== null && visits.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">No visits in retained history.</p>
       ) : null}
@@ -287,7 +376,17 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
           compacted.
         </p>
       )}
-      {cursor === null ? null : <Button onClick={() => void load(cursor)}>Load older</Button>}
+      {olderError === null ? null : (
+        <ErrorAlert error={olderError} onRetry={() => void loadOlder()} />
+      )}
+      {cursor === null ? null : (
+        <Button
+          pending={state.kind === "ready" && state.older.kind === "loading"}
+          onClick={() => void loadOlder()}
+        >
+          Load older
+        </Button>
+      )}
     </Section>
   );
 }
@@ -323,6 +422,12 @@ function PersonActions({ instance, stateId }: { instance: InstanceView; stateId:
   );
 }
 
+type SignalSendState =
+  | { kind: "idle"; scopeKey: string; requestId: string }
+  | { kind: "sending"; scopeKey: string; requestId: string }
+  | { kind: "sent"; scopeKey: string; requestId: string }
+  | { kind: "failed"; scopeKey: string; requestId: string; error: SmError };
+
 function PersonActionButton({
   instance,
   entry,
@@ -334,16 +439,42 @@ function PersonActionButton({
 }) {
   const client = useSmClient();
   const store = useQueryStore();
-  const [requestId, setRequestId] = useState(newRequestId);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<SmError | null>(null);
-  const [sent, setSent] = useState(false);
+  const scopeKey = `${instance.instanceId}:${instance.entryId}:${entry.subscriptionId ?? ""}:${entry.epoch ?? ""}`;
+
+  const [state, setState] = useState<SignalSendState>(() => ({
+    kind: "idle",
+    scopeKey,
+    requestId: newRequestId(),
+  }));
+
+  const currentState: SignalSendState =
+    state.scopeKey === scopeKey ? state : { kind: "idle", scopeKey, requestId: newRequestId() };
+
+  const stateRef = useRef(currentState);
+  stateRef.current = currentState;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const send = async () => {
-    if (entry.subscriptionId === null || entry.epoch === null) return;
+    const active = stateRef.current;
 
-    setPending(true);
-    setError(null);
+    if (active.kind === "sending" || entry.subscriptionId === null || entry.epoch === null) return;
+
+    const sendingState: SignalSendState = {
+      kind: "sending",
+      scopeKey: active.scopeKey,
+      requestId: active.requestId,
+    };
+
+    stateRef.current = sendingState;
+    setState(sendingState);
 
     try {
       await client.call("sm_instance_signal", {
@@ -353,32 +484,39 @@ function PersonActionButton({
         epoch: entry.epoch,
         eventType: entry.eventType,
         payload: null,
-        requestId,
+        requestId: active.requestId,
       });
-      setSent(true);
-      setRequestId(newRequestId());
+
+      if (!mountedRef.current || stateRef.current.scopeKey !== active.scopeKey) return;
+
+      setState({ kind: "sent", scopeKey: active.scopeKey, requestId: newRequestId() });
       void store.fetch(`instance:${instance.instanceId}`);
     } catch (caught) {
+      if (!mountedRef.current || stateRef.current.scopeKey !== active.scopeKey) return;
+
       const failure = errorFromCatch(caught instanceof Error ? caught : null);
+      const expired = failure.code === "STALE_SUBSCRIPTION" || failure.code === "EXPIRED_RECEIPT";
 
-      setError(failure);
+      setState({
+        kind: "failed",
+        scopeKey: active.scopeKey,
+        requestId: expired ? newRequestId() : active.requestId,
+        error: failure,
+      });
 
-      if (failure.code === "STALE_SUBSCRIPTION" || failure.code === "EXPIRED_RECEIPT") {
-        setRequestId(newRequestId());
-        onExpired();
-      }
-    } finally {
-      setPending(false);
+      if (expired) onExpired();
     }
   };
 
   return (
     <div className="stm-field">
-      <Button pending={pending} onClick={() => void send()}>
+      <Button pending={currentState.kind === "sending"} onClick={() => void send()}>
         Request {entry.label.toLowerCase()}
       </Button>
-      {sent ? <p className="m-0 text-sm text-muted-foreground">Request sent.</p> : null}
-      {error === null ? null : <ErrorAlert error={error} />}
+      {currentState.kind === "sent" ? (
+        <p className="m-0 text-sm text-muted-foreground">Request sent.</p>
+      ) : null}
+      {currentState.kind === "failed" ? <ErrorAlert error={currentState.error} /> : null}
     </div>
   );
 }

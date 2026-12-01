@@ -13,7 +13,13 @@ import {
   experimental_setChatSelection,
   experimental_useChatSelection,
 } from "@omnyo/plugin-sdk/app";
-import { adoptsHostClear, orderedSelection, sameSelection } from "../lib/selection-sync.ts";
+import {
+  adoptsHostClear,
+  orderedSelection,
+  sameSelection,
+  transitionPointerGesture,
+  type PointerGesture,
+} from "../lib/selection-sync.ts";
 
 const THREAD_LINK = "a[data-chat-selection-id]";
 
@@ -146,14 +152,6 @@ function isSelectionClick(event: MouseEvent): boolean {
   return event.button === 0 && !event.altKey && (event.shiftKey || event.metaKey || event.ctrlKey);
 }
 
-interface RangeDrag {
-  pointerId: number;
-  start: string;
-  order: readonly string[];
-  base: ReadonlySet<string> | null;
-  last: string;
-}
-
 export function ChatSelection({
   activeThreadId,
   visibleOrder,
@@ -168,35 +166,42 @@ export function ChatSelection({
 }) {
   const [store] = useState(createSelectionStore);
   const anchor = useRef<string | undefined>(undefined);
-  const drag = useRef<RangeDrag | null>(null);
-  const suppressClick = useRef(false);
+  const gesture = useRef<PointerGesture>({ kind: "idle" });
 
   useHostSelection(store, ref, visibleOrder);
 
   useEffect(() => {
     anchor.current = undefined;
-    drag.current = null;
-    suppressClick.current = false;
+    gesture.current = transitionPointerGesture(gesture.current, { type: "RESET" });
     store.set(null);
   }, [scope, store]);
 
   useEffect(() => {
     const finishDrag = (event: PointerEvent) => {
-      if (drag.current?.pointerId === event.pointerId) drag.current = null;
+      gesture.current = transitionPointerGesture(gesture.current, {
+        type: "POINTER_UP",
+        pointerId: event.pointerId,
+      });
+    };
+
+    const cancelPointer = (event: PointerEvent) => {
+      gesture.current = transitionPointerGesture(gesture.current, {
+        type: "POINTER_CANCEL",
+        pointerId: event.pointerId,
+      });
     };
 
     const cancelDrag = () => {
-      drag.current = null;
-      suppressClick.current = false;
+      gesture.current = transitionPointerGesture(gesture.current, { type: "RESET" });
     };
 
     window.addEventListener("pointerup", finishDrag, true);
-    window.addEventListener("pointercancel", finishDrag, true);
+    window.addEventListener("pointercancel", cancelPointer, true);
     window.addEventListener("blur", cancelDrag);
 
     return () => {
       window.removeEventListener("pointerup", finishDrag, true);
-      window.removeEventListener("pointercancel", finishDrag, true);
+      window.removeEventListener("pointercancel", cancelPointer, true);
       window.removeEventListener("blur", cancelDrag);
     };
   }, []);
@@ -207,8 +212,7 @@ export function ChatSelection({
         {...props}
         ref={ref}
         onPointerDownCapture={(event) => {
-          suppressClick.current = false;
-          drag.current = null;
+          gesture.current = transitionPointerGesture(gesture.current, { type: "RESET" });
 
           if (event.pointerType === "touch" || !isSelectionClick(event)) return;
 
@@ -222,37 +226,44 @@ export function ChatSelection({
           link.focus({ preventScroll: true });
 
           if (event.shiftKey) {
-            drag.current = {
+            gesture.current = transitionPointerGesture(gesture.current, {
+              type: "START_DRAG",
               pointerId: event.pointerId,
               start: id,
               order: visibleOrder ?? displayedIds(event.currentTarget),
               base: event.metaKey || event.ctrlKey ? store.get() : null,
-              last: id,
-            };
+            });
           }
         }}
         onPointerMoveCapture={(event) => {
-          const currentDrag = drag.current;
+          const current = gesture.current;
 
           if (
-            currentDrag === null ||
-            event.pointerId !== currentDrag.pointerId ||
+            current.kind !== "dragging" ||
+            event.pointerId !== current.pointerId ||
             (event.buttons & 1) === 0
           )
             return;
 
           const id = threadLink(event.currentTarget, event.target)?.dataset.chatSelectionId;
 
-          if (!id || id === currentDrag.last) return;
+          if (!id) return;
 
-          currentDrag.last = id;
-          suppressClick.current = true;
-          anchor.current = currentDrag.start;
-          store.set(rangeSelection(currentDrag.order, currentDrag.start, id, currentDrag.base));
+          const next = transitionPointerGesture(current, {
+            type: "MOVE",
+            pointerId: event.pointerId,
+            id,
+          });
+
+          if (next === current || next.kind !== "dragging") return;
+
+          gesture.current = next;
+          anchor.current = next.start;
+          store.set(rangeSelection(next.order, next.start, id, next.base));
         }}
         onClickCapture={(event) => {
-          if (event.detail > 0 && suppressClick.current) {
-            suppressClick.current = false;
+          if (event.detail > 0 && gesture.current.kind === "swallow-click") {
+            gesture.current = transitionPointerGesture(gesture.current, { type: "SWALLOW_CLICK" });
             event.preventDefault();
             event.stopPropagation();
 

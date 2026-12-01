@@ -1,21 +1,36 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import { linkInputSchema, type Board, type CanvasRpcContract } from "../contract";
 import { useUndoable } from "./undo";
+
+type ConnectionSaveState = { kind: "idle"; error: string | null } | { kind: "saving" };
 
 export function Connections({ board, id }: { board: Board; id: string }) {
   const rpc = useRpc<CanvasRpcContract>();
   const undoable = useUndoable(board.threadId);
   const [target, setTarget] = useState("");
   const [label, setLabel] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<ConnectionSaveState>({ kind: "idle", error: null });
+  const savingLock = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const edges = board.edges.filter((edge) => edge.from === id || edge.to === id);
+  const busy = saveState.kind === "saving";
+  const error = saveState.kind === "idle" ? saveState.error : null;
 
   async function save(from: string, to: string, value: string, remove: boolean) {
-    setBusy(true);
-    setError(null);
+    if (savingLock.current || saveState.kind === "saving") return;
+    savingLock.current = true;
+    setSaveState({ kind: "saving" });
 
     try {
       const parameters: z.input<typeof linkInputSchema> & { threadId: string } = {
@@ -27,15 +42,21 @@ export function Connections({ board, id }: { board: Board; id: string }) {
       };
 
       if (value) parameters.label = value;
-      undoable(
-        `${remove ? "Remove" : "Connect"} ${from} → ${to}`,
-        await rpc.call("board.link", parameters),
-      );
-      setLabel("");
+      const result = await rpc.call("board.link", parameters);
+      undoable(`${remove ? "Remove" : "Connect"} ${from} → ${to}`, result);
+
+      if (mountedRef.current) {
+        setLabel("");
+        setSaveState({ kind: "idle", error: null });
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Connection could not be saved");
+      if (mountedRef.current)
+        setSaveState({
+          kind: "idle",
+          error: reason instanceof Error ? reason.message : "Connection could not be saved",
+        });
     } finally {
-      setBusy(false);
+      savingLock.current = false;
     }
   }
 

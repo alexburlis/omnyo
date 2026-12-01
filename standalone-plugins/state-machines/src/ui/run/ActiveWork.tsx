@@ -14,6 +14,11 @@ function stateTitle(instance: InstanceView, stateId: string): string {
   return instance.definition.states.find((state) => state.id === stateId)?.title ?? stateId;
 }
 
+type StepDialog =
+  | { kind: "none" }
+  | { kind: "cancel"; step: StepView }
+  | { kind: "mark-unknown"; step: StepView };
+
 export function ActiveWork({
   instance,
   control,
@@ -28,8 +33,7 @@ export function ActiveWork({
   onOpenOutput(step: StepView): void;
 }) {
   const navigate = experimental_useAppNavigate();
-  const [cancelling, setCancelling] = useState<StepView | null>(null);
-  const [marking, setMarking] = useState<StepView | null>(null);
+  const [dialog, setDialog] = useState<StepDialog>({ kind: "none" });
   const steps = activeSteps(instance);
 
   return (
@@ -90,14 +94,14 @@ export function ActiveWork({
                 {display !== "cancelling" &&
                 display !== "uncertain" &&
                 instance.lifecycle !== "stopped" ? (
-                  <Button variant="ghost" onClick={() => setCancelling(step)}>
+                  <Button variant="ghost" onClick={() => setDialog({ kind: "cancel", step })}>
                     Cancel step
                   </Button>
                 ) : null}
                 {instance.lifecycle === "stopping" &&
                 step.markUnknownAllowed &&
                 !step.confirmedLive ? (
-                  <Button variant="ghost" onClick={() => setMarking(step)}>
+                  <Button variant="ghost" onClick={() => setDialog({ kind: "mark-unknown", step })}>
                     Mark outcome unknown…
                   </Button>
                 ) : null}
@@ -106,22 +110,22 @@ export function ActiveWork({
           );
         })}
       </ul>
-      {cancelling === null ? null : (
+      {dialog.kind === "cancel" ? (
         <CancelStepDialog
           instance={instance}
-          step={cancelling}
+          step={dialog.step}
           control={control}
-          onClose={() => setCancelling(null)}
+          onClose={() => setDialog({ kind: "none" })}
         />
-      )}
-      {marking === null ? null : (
+      ) : null}
+      {dialog.kind === "mark-unknown" ? (
         <MarkUnknownDialog
           instance={instance}
-          step={marking}
+          step={dialog.step}
           control={control}
-          onClose={() => setMarking(null)}
+          onClose={() => setDialog({ kind: "none" })}
         />
-      )}
+      ) : null}
     </section>
   );
 }

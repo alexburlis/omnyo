@@ -1,5 +1,61 @@
 import { z } from "zod";
-import type { InboxEntry, InboxSnapshot } from "./inbox.ts";
+import type { ChoiceItem, InboxEntry, InboxSnapshot } from "./inbox.ts";
+
+export type FeedOverlay =
+  | { kind: "choose"; key: string; items: readonly ChoiceItem[] }
+  | { kind: "wait"; key: string; step: "menu" | "date" | "event" }
+  | { kind: "stop"; key: string }
+  | { kind: "bulk"; entries: readonly InboxEntry[] };
+
+export function deriveActiveOverlay(
+  overlay: FeedOverlay | null,
+  cursorKey: string | null,
+): FeedOverlay | null {
+  return overlay === null || overlay.kind === "bulk" || overlay.key === cursorKey ? overlay : null;
+}
+
+export type ToastState =
+  | { kind: "none" }
+  | {
+      kind: "undoable";
+      id: symbol;
+      move: InboxFlight;
+      restore: ((snapshot: InboxSnapshot) => InboxSnapshot) | null;
+      text: string;
+    }
+  | { kind: "confirmed"; id: symbol; text: string };
+
+export type ToastEvent =
+  | { type: "SHOW"; toast: Exclude<ToastState, { kind: "none" }> }
+  | { type: "DOWNGRADE_TO_CONFIRMED"; id: symbol }
+  | { type: "UPDATE_TOAST"; id: symbol; toast: Exclude<ToastState, { kind: "none" }> }
+  | { type: "CLEAR_IF"; id: symbol }
+  | { type: "CLEAR" };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export function transitionToast(state: ToastState, event: ToastEvent): ToastState {
+  switch (event.type) {
+    case "SHOW":
+      return event.toast;
+    case "DOWNGRADE_TO_CONFIRMED":
+      if (state.kind !== "undoable" || state.id !== event.id) return state;
+
+      return { kind: "confirmed", id: state.id, text: state.text };
+    case "UPDATE_TOAST":
+      if (state.kind === "none" || state.id !== event.id) return state;
+
+      return event.toast;
+    case "CLEAR_IF":
+      return state.kind !== "none" && state.id === event.id ? { kind: "none" } : state;
+    case "CLEAR":
+      return state.kind === "none" ? state : { kind: "none" };
+    default:
+      return assertNever(event);
+  }
+}
 
 export type InboxLoad =
   | { status: "loading" }
@@ -37,25 +93,58 @@ export function inboxLoad(shared: SharedInboxSnapshot): InboxLoad {
 
 export type InboxFlight = Promise<InboxOutcome | null>;
 
-export function createInboxFlights(onIdle: (threadId: string) => void) {
+export interface InboxFlights {
+  has: (threadId: string) => boolean;
+  start: (threadId: string, run: () => Promise<InboxOutcome>, chained: boolean) => InboxFlight;
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => ReadonlySet<string>;
+}
+
+export function createInboxFlights(onIdle?: (threadId: string) => void): InboxFlights {
   const flights = new Map<string, InboxFlight>();
+  const listeners = new Set<() => void>();
+  let pendingIds: ReadonlySet<string> = new Set();
+
+  const notify = () => {
+    pendingIds = new Set(flights.keys());
+
+    for (const listener of listeners) listener();
+  };
 
   return {
     has: (threadId: string) => flights.has(threadId),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    snapshot: () => pendingIds,
     start(threadId: string, run: () => Promise<InboxOutcome>, chained: boolean): InboxFlight {
       const before = flights.get(threadId);
+      const had = before !== undefined;
 
       const flight: InboxFlight =
         before === undefined || !chained
           ? run()
-          : before.then((outcome) => (outcome?.kind === "done" ? run() : null));
+          : before.then(
+              (outcome) => (outcome?.kind === "done" ? run() : null),
+              () => null,
+            );
 
       flights.set(threadId, flight);
-      void flight.then(() => {
-        if (flights.get(threadId) !== flight) return;
-        flights.delete(threadId);
-        onIdle(threadId);
-      });
+
+      if (!had) notify();
+
+      void flight
+        .finally(() => {
+          if (flights.get(threadId) !== flight) return;
+          flights.delete(threadId);
+          notify();
+          onIdle?.(threadId);
+        })
+        .catch(() => {});
 
       return flight;
     },

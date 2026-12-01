@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
   experimental_Icon as Icon,
@@ -276,7 +276,9 @@ export function CanvasOverview() {
 
   const showScene = !loading && groups.length > 0;
 
-  if (showScene && !hasOpened) setHasOpened(true);
+  useEffect(() => {
+    if (showScene && !hasOpened) setHasOpened(true);
+  }, [showScene, hasOpened]);
 
   return (
     <div className="cnv-panel cnv-project" role="region" aria-label="Canvas overview">

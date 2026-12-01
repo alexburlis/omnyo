@@ -24,7 +24,13 @@ import {
   inboxPageSize,
 } from "../contract";
 import { routeOverlaps, scanScope } from "./route-scope";
-import { isActiveRun } from "./run-state";
+import {
+  applyBatchEvent,
+  applyRunEvent,
+  isActiveRun,
+  type BatchEvent,
+  type RunEvent,
+} from "./run-state";
 import { WorkflowStore, workflowTableDefinitions } from "./workflow-store";
 import { diagnosticsHoldSchema, type DiagnosticsHold } from "./diagnostics-release";
 
@@ -201,13 +207,22 @@ export class SentryStore {
       updatedAt: new Date().toISOString(),
     });
   }
+  transitionBatch(id: string, event: BatchEvent): ProjectBatch {
+    return this.db.transaction(() => {
+      const previous = this.getBatch(id);
+      const next = applyBatchEvent(previous, event);
+
+      if (!next) return previous;
+
+      return this.saveBatch({
+        ...next,
+        id,
+        updatedAt: new Date().toISOString(),
+      });
+    })();
+  }
   bindBatchThread(id: string, threadId: string) {
-    const batch = this.getBatch(id);
-
-    if (batch.threadId && batch.threadId !== threadId)
-      throw new Error("Project investigation already owns a thread");
-
-    return this.updateBatch(id, { threadId });
+    return this.transitionBatch(id, { type: "thread.bound", threadId });
   }
   ownedBatch(threadId: string) {
     return this.listBatches().find((batch) => batch.threadId === threadId) ?? null;
@@ -497,9 +512,9 @@ export class SentryStore {
 
         if (selectable) {
           if (JSON.stringify(existing.route) === JSON.stringify(routeSchema.parse(route)))
-            return this.updateRun(existing.id, { manual: true, reason: null });
-          this.updateRun(existing.id, {
-            state: "cancelled",
+            return this.transitionRun(existing.id, { type: "run.markedManual", clearReason: true });
+          this.transitionRun(existing.id, {
+            type: "run.replacedByRoute",
             reason: "Replaced by the owner's explicit selection of the current route",
           });
         } else if (!retry || isActiveRun(existing.state) || this.hasClaim(existing.id))
@@ -577,13 +592,28 @@ export class SentryStore {
 
     return value;
   }
+  transitionRun(id: string, event: RunEvent): Run {
+    return this.db.transaction(() => {
+      const previous = this.getRun(id);
+      const next = applyRunEvent(previous, event);
+
+      if (!next) return previous;
+
+      const value = runSchema.parse({
+        ...next,
+        id,
+        updatedAt: new Date().toISOString(),
+      });
+
+      this.db
+        .prepare("UPDATE runs SET state=?,thread_id=?,payload=? WHERE id=?")
+        .run(value.state, value.threadId, JSON.stringify(value), id);
+
+      return value;
+    })();
+  }
   bindThread(id: string, threadId: string, environmentId: string | null) {
-    const run = this.getRun(id);
-
-    if (run.threadId && run.threadId !== threadId)
-      throw new Error("Run already owns another thread");
-
-    return this.updateRun(id, { threadId, environmentId: environmentId ?? run.environmentId });
+    return this.transitionRun(id, { type: "thread.bound", threadId, environmentId });
   }
   requestStart(id: string): Run {
     const run = this.getRun(id);
@@ -599,8 +629,9 @@ export class SentryStore {
         "Only an unsubmitted manual queued owner can request the next execution slot",
       );
 
-    return this.updateRun(id, {
-      manualStartRequestedAt: run.manualStartRequestedAt ?? new Date().toISOString(),
+    return this.transitionRun(id, {
+      type: "run.startRequested",
+      requestedAt: new Date().toISOString(),
     });
   }
   claimNext(): Run | null {
@@ -618,15 +649,16 @@ export class SentryStore {
         const live = this.getRoute(run.route.id);
 
         if (run.batchId && ["stopping", "cancelled"].includes(this.getBatch(run.batchId).state)) {
-          this.updateRun(run.id, {
-            state: "cancelled",
+          this.transitionRun(run.id, {
+            type: "run.stopped",
             reason: "Project investigation stopped before this package started",
           });
           continue;
         }
 
         if (live.version !== run.route.version) {
-          this.updateRun(run.id, {
+          this.transitionRun(run.id, {
+            type: "run.noteReason",
             reason: "Route changed; stop and retry this queued run to use current settings",
           });
           continue;
@@ -644,7 +676,7 @@ export class SentryStore {
                 : null;
 
           if (reason) {
-            this.updateRun(run.id, { reason });
+            this.transitionRun(run.id, { type: "run.noteReason", reason });
             continue;
           }
 
@@ -656,7 +688,7 @@ export class SentryStore {
         const repository = run.route.hostId + ":" + run.route.repositoryPath;
         this.db.prepare("INSERT INTO repo_claims VALUES (?,?)").run(repository, run.id);
 
-        return this.updateRun(run.id, { state: "preparing", reason: null });
+        return this.transitionRun(run.id, { type: "run.claimed" });
       }
 
       return null;
@@ -688,13 +720,7 @@ export class SentryStore {
         .prepare("INSERT INTO repo_claims VALUES (?,?)")
         .run(run.route.hostId + ":" + run.route.repositoryPath, run.id);
 
-      return this.updateRun(id, {
-        state: "preparing",
-        reason: null,
-        reportRequests: 0,
-        lastTurnSeq: null,
-        interruptedAt: null,
-      });
+      return this.transitionRun(id, { type: "run.reclaimed" });
     })();
   }
 

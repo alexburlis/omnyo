@@ -48,6 +48,27 @@ function groupNotices(warnings: string[], notices: string[], error: string | nul
   );
 }
 
+type NoticePresentation =
+  | { kind: "empty" }
+  | { kind: "dismissed" }
+  | { kind: "collapsed" }
+  | { kind: "expanded" };
+
+function deriveNoticePresentation(
+  count: number,
+  dismissed: string | null,
+  expanded: string | null,
+  signature: string,
+): NoticePresentation {
+  if (count === 0) return { kind: "empty" };
+
+  if (dismissed === signature) return { kind: "dismissed" };
+
+  if (expanded === signature) return { kind: "expanded" };
+
+  return { kind: "collapsed" };
+}
+
 export function SyncNotice({
   warnings,
   notices,
@@ -91,10 +112,12 @@ export function SyncNotice({
     if (loaded && count === 0 && dismissed !== null) saveDismissed(null);
   }, [count, dismissed, loaded]);
 
-  if (count === 0) return null;
+  const presentation = deriveNoticePresentation(count, dismissed, expanded, signature);
 
-  const hidden = dismissed === signature;
-  const open = !hidden && expanded === signature;
+  if (presentation.kind === "empty") return null;
+
+  const hidden = presentation.kind === "dismissed";
+  const open = presentation.kind === "expanded";
   const hasWarnings = warnings.length > 0 || error !== null;
 
   const title =

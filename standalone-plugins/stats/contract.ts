@@ -111,6 +111,12 @@ export const cohortSchema = z.object({
 
 export type Cohort = z.infer<typeof cohortSchema>;
 
+export type RoleProbeStatus = "unchecked" | "checked" | "failed";
+
+export function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
 export interface ChatInfo {
   id: string;
   title: string;
@@ -119,7 +125,7 @@ export interface ChatInfo {
   deleted: boolean;
   archived: boolean;
   chatRole?: Cohort["chatRole"];
-  roleChecked?: 0 | 1 | 2;
+  roleProbeStatus?: RoleProbeStatus;
 }
 
 export interface Observation {

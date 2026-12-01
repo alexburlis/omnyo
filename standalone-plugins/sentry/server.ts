@@ -428,12 +428,14 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       const batch = runner.store.ownedBatch(thread.id);
 
       if (batch)
-        runner.store.updateBatch(batch.id, {
+        runner.store.transitionBatch(batch.id, {
+          type: "batch.threadFailed",
           reason: "Coordinator failed; resume its existing chat",
         });
 
       if (run) {
-        runner.store.updateRun(run.id, {
+        runner.store.transitionRun(run.id, {
+          type: "thread.failed",
           reason: "Worker failed; preserve its native retry and source",
         });
         runner.changed();
@@ -445,22 +447,22 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
 
       const batch = runner.store.ownedBatch(thread.id);
 
-      if (
-        run &&
-        runner.store.hasClaim(run.id) &&
-        !["local-ready", "pr-open", "no-fix", "needs-evidence", "cancelled"].includes(run.state)
-      ) {
-        runner.store.updateRun(run.id, {
-          state: "investigating",
-          reason: null,
-          interruptedAt: null,
-        });
-        runner.changed();
+      if (run && runner.store.hasClaim(run.id)) {
+        const previous = run;
+        const next = runner.store.transitionRun(run.id, { type: "thread.active" });
+
+        if (next !== previous) runner.changed();
       }
 
-      if (batch?.reason === coordinatorInterrupted) {
-        runner.store.updateBatch(batch.id, { reason: null });
-        runner.changed();
+      if (batch) {
+        const previous = batch;
+
+        const next = runner.store.transitionBatch(batch.id, {
+          type: "batch.threadActive",
+          interruptedReason: coordinatorInterrupted,
+        });
+
+        if (next !== previous) runner.changed();
       }
     });
     api.events.on("thread.archived", ({ thread }) => {

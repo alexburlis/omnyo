@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
+  assertNever,
   dimensions,
   facetDimensions,
   emptyCounters,
@@ -19,6 +20,7 @@ import {
   type Point,
   type Report,
   type ReportInput,
+  type RoleProbeStatus,
   type SpeedGroup,
   type Summary,
   type TurnScope,
@@ -288,6 +290,30 @@ function rangeWindow(range: ReportInput["range"], asOf: number, start: number): 
   };
 }
 
+function decodeRoleProbeStatus(value: number): RoleProbeStatus {
+  if (value === 1) return "checked";
+
+  if (value === 2) return "failed";
+
+  return "unchecked";
+}
+
+function encodeRoleProbeStatus(status: RoleProbeStatus): 0 | 1 | 2 {
+  switch (status) {
+    case "unchecked":
+      return 0;
+
+    case "checked":
+      return 1;
+
+    case "failed":
+      return 2;
+
+    default:
+      return assertNever(status);
+  }
+}
+
 export class StatsStore {
   private readonly db: Database;
   private readonly insertCohort;
@@ -528,6 +554,10 @@ export class StatsStore {
   }
 
   touchChat(info: ChatInfo): void {
+    const probeStatus: RoleProbeStatus =
+      info.roleProbeStatus ??
+      (info.chatRole && info.chatRole !== "unknown" ? "checked" : "unchecked");
+
     this.db.transaction(() => {
       this.db
         .prepare<SqlParameter[]>(
@@ -541,20 +571,22 @@ export class StatsStore {
           info.deleted ? 1 : 0,
           info.archived ? 1 : 0,
           info.chatRole ?? "unknown",
-          info.roleChecked ?? (info.chatRole && info.chatRole !== "unknown" ? 1 : 0),
+          encodeRoleProbeStatus(probeStatus),
         );
       this.db.prepare<[string]>("INSERT OR IGNORE INTO cursors(threadId) VALUES(?)").run(info.id);
     })();
   }
 
-  chatRole(threadId: string): { chatRole: Cohort["chatRole"]; roleChecked: number } {
-    return (
-      this.db
-        .prepare<[string], { chatRole: Cohort["chatRole"]; roleChecked: number }>(
-          "SELECT chatRole,roleChecked FROM chats WHERE id=?",
-        )
-        .get(threadId) ?? { chatRole: "unknown", roleChecked: 0 }
-    );
+  chatRole(threadId: string): { chatRole: Cohort["chatRole"]; roleProbeStatus: RoleProbeStatus } {
+    const row = this.db
+      .prepare<[string], { chatRole: Cohort["chatRole"]; roleChecked: number }>(
+        "SELECT chatRole,roleChecked FROM chats WHERE id=?",
+      )
+      .get(threadId);
+
+    return row
+      ? { chatRole: row.chatRole, roleProbeStatus: decodeRoleProbeStatus(row.roleChecked) }
+      : { chatRole: "unknown", roleProbeStatus: "unchecked" };
   }
 
   retryRoleFailures(): void {

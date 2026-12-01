@@ -8,17 +8,24 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
+import { assertNever } from "../assert-never.js";
 import type { githubRpcContract } from "../server.js";
 
 type Counts = PluginRpcResult<(typeof githubRpcContract)["counts"]>;
 
-type Snapshot = { counts: Counts | null; failed: boolean };
+type NavCountsState =
+  | { kind: "loading" }
+  | { kind: "awaiting_sync" }
+  | { kind: "ready"; counts: Counts }
+  | { kind: "failed" };
 
-let snapshot: Snapshot = { counts: null, failed: false };
+let navCountsState: NavCountsState = { kind: "loading" };
+
+let navCountsSequence = 0;
 
 const listeners = new Set<() => void>();
 
-const readSnapshot = () => snapshot;
+const readSnapshot = () => navCountsState;
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -26,23 +33,73 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-function publish(next: Snapshot): void {
-  snapshot = next;
+function publish(next: NavCountsState): void {
+  navCountsState = next;
 
   for (const listener of listeners) listener();
 }
 
-function countLabel({ counts, failed }: Snapshot): string {
-  if (failed) return "GitHub counts unavailable; open GitHub to check sync status";
-
-  if (counts === null || counts.lastSyncedAt === null)
-    return "GitHub counts unavailable until the first sync";
-
-  return `${counts.prs} open pull requests · ${counts.issues} open issues${counts.stale ? " · may be out of date" : ""}`;
+function resetCountsStore(): void {
+  navCountsSequence += 1;
+  publish({ kind: "loading" });
 }
 
-// Registered icons mount outside the plugin SDK context. The app overlay owns
-// the RPC subscription while the icon observes this window's count snapshot.
+function invalidateCountsRequests(): void {
+  navCountsSequence += 1;
+}
+
+function beginCountsRequest(): number {
+  navCountsSequence += 1;
+
+  return navCountsSequence;
+}
+
+function resolveCountsRequest(sequence: number, counts: Counts, connected: boolean): void {
+  if (sequence !== navCountsSequence) return;
+
+  if (counts.lastSyncedAt === null) {
+    publish({ kind: "awaiting_sync" });
+
+    return;
+  }
+
+  publish({
+    kind: "ready",
+    counts: {
+      ...counts,
+      stale: counts.stale || !connected,
+    },
+  });
+}
+
+function failCountsRequest(sequence: number): void {
+  if (sequence !== navCountsSequence) return;
+  publish({ kind: "failed" });
+}
+
+function markCountsDisconnected(): void {
+  if (navCountsState.kind === "ready" && !navCountsState.counts.stale) {
+    publish({
+      kind: "ready",
+      counts: { ...navCountsState.counts, stale: true },
+    });
+  }
+}
+
+function countLabel(state: NavCountsState): string {
+  switch (state.kind) {
+    case "loading":
+    case "awaiting_sync":
+      return "GitHub counts unavailable until the first sync";
+    case "failed":
+      return "GitHub counts unavailable; open GitHub to check sync status";
+    case "ready":
+      return `${state.counts.prs} open pull requests · ${state.counts.issues} open issues${state.counts.stale ? " · may be out of date" : ""}`;
+    default:
+      return assertNever(state);
+  }
+}
+
 export function GithubNavCounts() {
   const rpc = useRpc<typeof githubRpcContract>();
   const connection = useRealtimeConnectionState();
@@ -54,31 +111,27 @@ export function GithubNavCounts() {
 
   useEffect(() => {
     let disposed = false;
-    let sequence = 0;
+
     refresh.current = () => {
-      const request = ++sequence;
+      const request = beginCountsRequest();
       rpc.call("counts", null).then(
         (counts) => {
-          if (!disposed && request === sequence)
-            publish({
-              counts: {
-                ...counts,
-                stale: counts.stale || currentConnection.current !== "connected",
-              },
-              failed: false,
-            });
+          if (!disposed) {
+            resolveCountsRequest(request, counts, currentConnection.current === "connected");
+          }
         },
         () => {
-          if (!disposed && request === sequence) publish({ counts: null, failed: true });
+          if (!disposed) failCountsRequest(request);
         },
       );
     };
 
-    publish({ counts: null, failed: false });
+    resetCountsStore();
     refresh.current();
 
     return () => {
       disposed = true;
+      invalidateCountsRequests();
       refresh.current = null;
     };
   }, [rpc]);
@@ -87,8 +140,7 @@ export function GithubNavCounts() {
   useEffect(() => {
     if (connection === "connected" && previousConnection.current !== "connected")
       refresh.current?.();
-    else if (connection !== "connected" && snapshot.counts !== null)
-      publish({ ...snapshot, counts: { ...snapshot.counts, stale: true } });
+    else if (connection !== "connected") markCountsDisconnected();
     previousConnection.current = connection;
   }, [connection]);
 
@@ -101,12 +153,26 @@ export function GithubNavCounts() {
 
 export function GithubNavIcon({ className }: { className?: string }) {
   const state = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
-  const { counts } = state;
-  const known = counts !== null && counts.lastSyncedAt !== null;
-  const total = counts === null ? 0 : counts.prs + counts.issues;
   const label = countLabel(state);
-  const count = known ? `${total > 99 ? "99+" : total}` : "—";
-  const stale = known && counts.stale;
+
+  let count = "—";
+  let stale = false;
+
+  switch (state.kind) {
+    case "loading":
+    case "awaiting_sync":
+    case "failed":
+      break;
+    case "ready": {
+      const total = state.counts.prs + state.counts.issues;
+      count = total > 99 ? "99+" : `${total}`;
+      stale = state.counts.stale;
+      break;
+    }
+
+    default:
+      return assertNever(state);
+  }
 
   return (
     <TooltipProvider delayDuration={300}>

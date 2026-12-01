@@ -380,6 +380,65 @@ describe("owned Cua resources", () => {
     await w.service.settled();
   });
 
+  it("allows acquire to resume into a new VM when racing with a finishing sweep", async () => {
+    const w = world();
+    const resource = await w.register();
+    await w.service.release(consumer(resource.id));
+    w.advance(60_000);
+    let finish = () => {};
+
+    w.pause(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const stopping = w.service.sweep({ allowStop: true });
+
+    while (w.calls.length === 0) await Promise.resolve();
+
+    const resumed = inventory();
+
+    resumed.vm = { pid: 124, startedAt: "Thu Nov 12 20:11:00 2026" };
+    resumed.sandboxes = [
+      {
+        ...SANDBOX,
+        processes: [{ pid: 22, startedAt: "Thu Nov 12 20:11:00 2026", executable: "cua-spacesd" }],
+      },
+    ];
+    w.observe(resumed);
+
+    const acquiring = w.service.acquire(consumer(resource.id, "resumed_during_sweep"));
+
+    finish();
+    await stopping;
+
+    const acquired = await acquiring;
+
+    expect(acquired.vm).toEqual(resumed.vm);
+    expect(acquired.retentionReason).toBe("consumer-active");
+    expect(acquired.idleSince).toBeNull();
+  });
+
+  it("clears idleSince when reconcile confirms a stopped resource", async () => {
+    const w = world();
+    const resource = await w.register();
+    await w.service.release(consumer(resource.id));
+    w.advance(60_000);
+    w.outcome({ kind: "uncertain", reason: "lost response" });
+    await w.service.sweep({ allowStop: true });
+    w.reconcile("stopped");
+
+    const reconciled = await w.service.reconcile({
+      resourceId: resource.id,
+      ownerThreadId: "thr_owner",
+    });
+
+    expect(reconciled.transition.kind).toBe("stopped");
+    expect(reconciled.idleSince).toBeNull();
+    expect(w.store.get(resource.id)?.idleSince).toBeNull();
+  });
+
   it("holds interrupted persisted shutdowns after a service restart", async () => {
     const w = world();
     const resource = await w.register();

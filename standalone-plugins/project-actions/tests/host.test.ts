@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
-import host, { buildSafeChildEnv, parseActivity } from "../host";
+import host, { buildSafeChildEnv, parseActivity, transitionCheck, transitionExec } from "../host";
 import type { Action } from "../contract";
 
 const action = {
@@ -224,4 +224,99 @@ test("spawned commands and checks receive only an allowlisted environment withou
     else process.env[secretKey] = previous;
     await harness.experimental_dispose();
   }
+});
+
+test("pre-aborted signal terminates execute and check promptly without waiting for timeout", async () => {
+  const harness = harnessFor();
+
+  const execController = new AbortController();
+  execController.abort();
+  const execStartedAt = Date.now();
+
+  const execResult = await harness.experimental_call(
+    "execute",
+    {
+      runId: "pre-aborted-exec",
+      action: { ...node("setInterval(()=>{},1000)"), timeoutMs: 10000 },
+    },
+    { signal: execController.signal },
+  );
+
+  assert.ok(Date.now() - execStartedAt < 4000);
+  assert.equal(execResult.stopped, false);
+
+  const checkController = new AbortController();
+  checkController.abort();
+  const checkStartedAt = Date.now();
+
+  const checkResult = await harness.experimental_call(
+    "check",
+    {
+      cwd: "/private/tmp",
+      argv: [process.execPath, "-e", "setInterval(()=>{},1000)"],
+      timeoutMs: 5000,
+    },
+    { signal: checkController.signal },
+  );
+
+  assert.ok(Date.now() - checkStartedAt < 2000);
+  assert.equal(checkResult.startError, null);
+  assert.deepEqual(
+    readdirSync(tempDir).filter((name) => name.startsWith("activity-")),
+    [],
+  );
+  await harness.experimental_dispose();
+});
+
+test("transitionExec and transitionCheck ignore duplicate settles and late POLL_DONE once settled", () => {
+  const dummyGrace = () => {
+    const timer = setTimeout(() => {}, 1000);
+    clearTimeout(timer);
+
+    return timer;
+  };
+
+  const firstClose = transitionExec(
+    { kind: "running", reading: true, reported: "" },
+    { type: "CHILD_CLOSE", exitCode: 0, exitSignal: null },
+    dummyGrace,
+  );
+
+  assert.equal(firstClose.state.kind, "settled");
+  assert.equal(firstClose.effects.length, 2);
+
+  const duplicateClose = transitionExec(
+    firstClose.state,
+    { type: "CHILD_CLOSE", exitCode: 1, exitSignal: null },
+    dummyGrace,
+  );
+
+  assert.equal(duplicateClose.state.kind, "settled");
+  assert.deepEqual(duplicateClose.effects, []);
+
+  const latePollDone = transitionExec(
+    firstClose.state,
+    {
+      type: "POLL_DONE",
+      activity: { text: "Late status", progress: null },
+      serialized: JSON.stringify({ text: "Late status", progress: null }),
+    },
+    dummyGrace,
+  );
+
+  assert.equal(latePollDone.state.kind, "settled");
+  assert.deepEqual(latePollDone.effects, []);
+
+  const checkError = transitionCheck({ kind: "running" }, { type: "CHILD_ERROR", code: "ENOENT" });
+  assert.equal(checkError.state.kind, "settled");
+  assert.equal(checkError.effects.length, 2);
+
+  const checkDuplicateClose = transitionCheck(checkError.state, {
+    type: "CHILD_CLOSE",
+    exitCode: 1,
+    exitSignal: null,
+  });
+
+  assert.equal(checkDuplicateClose.state.kind, "settled");
+  assert.deepEqual(checkDuplicateClose.effects, []);
 });

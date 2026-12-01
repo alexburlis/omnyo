@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import type { FocusEvent, ReactNode } from "react";
+import { transitionHint } from "../lib/ui-machines.ts";
 
 const OPEN_DELAY_MS = 350;
 
@@ -22,22 +23,19 @@ export interface Hint<T extends HTMLElement> {
 }
 
 export function useHint<T extends HTMLElement>(text: string): Hint<T> {
-  const [open, setOpen] = useState(false);
+  const [state, dispatch] = useReducer(transitionHint, "closed");
+  const open = state === "open";
   const anchor = useRef<T | null>(null);
   const bubble = useRef<HTMLSpanElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const cancel = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
+  const hide = useCallback(() => dispatch({ type: "HIDE" }), []);
 
-  const hide = useCallback(() => {
-    cancel();
-    setOpen(false);
-  }, [cancel]);
+  useEffect(() => {
+    if (state !== "pending") return;
+    const timer = setTimeout(() => dispatch({ type: "TIMER_FIRED" }), OPEN_DELAY_MS);
 
-  useEffect(() => cancel, [cancel]);
+    return () => clearTimeout(timer);
+  }, [state]);
 
   useEffect(() => {
     if (!open) return;
@@ -89,15 +87,11 @@ export function useHint<T extends HTMLElement>(text: string): Hint<T> {
   return {
     ref,
     trigger: {
-      onPointerEnter: () => {
-        cancel();
-        timer.current = setTimeout(() => setOpen(true), OPEN_DELAY_MS);
-      },
+      onPointerEnter: () => dispatch({ type: "POINTER_ENTER" }),
       onPointerLeave: hide,
       onPointerDown: hide,
-      onFocus: (event) => {
-        if (event.currentTarget.matches(":focus-visible")) setOpen(true);
-      },
+      onFocus: (event) =>
+        dispatch({ type: "FOCUS", focusVisible: event.currentTarget.matches(":focus-visible") }),
       onBlur: hide,
     },
     hint: open ? (

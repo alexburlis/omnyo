@@ -1,120 +1,128 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import {
   experimental_ProviderModelPicker as ProviderModelPicker,
   useRpc,
-  type ExperimentalProviderModelPickerValue,
 } from "@omnyo/plugin-sdk/app";
-import { planRpcContract, type PlanDefaults } from "./plan-contract";
+import { planRpcContract } from "./plan-contract";
+import {
+  executeSavePlanDefaults,
+  reduceSettingsState,
+  type SettingsAction,
+  type SettingsState,
+} from "./plan-settings-state.ts";
 import { Button } from "@omnyo/shared-ui/button";
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
 
 export function PlanSettings() {
   const rpc = useRpc<typeof planRpcContract>();
-  const [config, setConfig] = useState<PlanDefaults | null>(null);
+  const [state, dispatch] = useReducer(reduceSettingsState, { kind: "loading" });
+  const stateRef = useRef<SettingsState>(state);
+  const mountedRef = useRef(true);
 
-  const [selection, setSelection] = useState<ExperimentalProviderModelPickerValue>({
-    providerId: "",
-    model: "",
-    reasoningLevel: "ultra",
-    serviceTier: "default",
-  });
+  const dispatchSynced = (action: SettingsAction) => {
+    stateRef.current = reduceSettingsState(stateRef.current, action);
 
-  const [status, setStatus] = useState<
-    { kind: "idle" } | { kind: "saving" } | { kind: "message"; text: string }
-  >({ kind: "idle" });
+    if (mountedRef.current) dispatch(action);
+  };
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
 
     void rpc
       .call("pursue_plan_defaults", null)
       .then((value) => {
-        if (!active) return;
-        setConfig(value);
-
-        if (value.kind === "fixed") setSelection(value.selection);
+        if (!mountedRef.current) return;
+        dispatchSynced({ kind: "loaded", defaults: value });
       })
       .catch(() => {
-        if (active) setStatus({ kind: "message", text: "Could not load plan execution defaults." });
+        if (!mountedRef.current) return;
+        dispatchSynced({
+          kind: "load-failed",
+          message: "Could not load plan execution defaults.",
+        });
       });
 
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, [rpc]);
 
-  if (config === null)
-    return (
-      <p role="status">
-        {status.kind === "message" ? status.text : "Loading plan execution defaults…"}
-      </p>
-    );
+  switch (state.kind) {
+    case "loading":
+      return <p role="status">Loading plan execution defaults…</p>;
+    case "load-error":
+      return <p role="status">{state.message}</p>;
+    case "ready": {
+      const saving = state.save.kind === "saving";
 
-  return (
-    <form
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setStatus({ kind: "saving" });
-
-        try {
-          const value = config.kind === "fixed" ? { kind: "fixed" as const, selection } : config;
-          setConfig(await rpc.call("pursue_plan_save_defaults", value));
-          setStatus({ kind: "message", text: "Plan execution defaults saved." });
-        } catch {
-          setStatus({
-            kind: "message",
-            text: "Could not save defaults. Choose an available model and try again.",
-          });
-        }
-      }}
-    >
-      <p className="text-sm text-muted-foreground">
-        Execute opens a dedicated run in the plan’s workspace.
-      </p>
-      <label className="flex flex-col gap-2 text-sm">
-        Default execution model
-        <select
-          aria-label="Default execution model"
-          className="rounded-md border border-input bg-background p-2"
-          value={config.kind}
-          disabled={status.kind === "saving"}
-          onChange={(event) =>
-            setConfig(
-              event.target.value === "fixed"
-                ? { kind: "fixed", selection }
-                : { kind: "current-chat-ultra" },
-            )
-          }
+      return (
+        <form
+          className="flex max-w-xl flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void executeSavePlanDefaults({
+              stateRef,
+              mountedRef,
+              dispatch,
+              save: (defaults) => rpc.call("pursue_plan_save_defaults", defaults),
+            });
+          }}
         >
-          <option value="current-chat-ultra">Current chat model · Ultra when supported</option>
-          <option value="fixed">Choose a default model</option>
-        </select>
-      </label>
-      {config.kind === "fixed" ? (
-        <ProviderModelPicker
-          value={selection}
-          onChange={setSelection}
-          disabled={status.kind === "saving"}
-        />
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Uses the highest supported reasoning level when Ultra is unavailable, at standard speed.
-        </p>
-      )}
-      <Button
-        type="submit"
-        disabled={
-          status.kind === "saving" ||
-          (config.kind === "fixed" && (!selection.providerId || !selection.model))
-        }
-      >
-        {status.kind === "saving" ? "Saving…" : "Save plan defaults"}
-      </Button>
-      {status.kind === "message" ? (
-        <p role="status" className="text-sm">
-          {status.text}
-        </p>
-      ) : null}
-    </form>
-  );
+          <p className="text-sm text-muted-foreground">
+            Execute opens a dedicated run in the plan’s workspace.
+          </p>
+          <label className="flex flex-col gap-2 text-sm">
+            Default execution model
+            <select
+              aria-label="Default execution model"
+              className="rounded-md border border-input bg-background p-2"
+              value={state.mode}
+              disabled={saving}
+              onChange={(event) =>
+                dispatchSynced({
+                  kind: "set-mode",
+                  mode: event.target.value === "fixed" ? "fixed" : "current-chat-ultra",
+                })
+              }
+            >
+              <option value="current-chat-ultra">Current chat model · Ultra when supported</option>
+              <option value="fixed">Choose a default model</option>
+            </select>
+          </label>
+          {state.mode === "fixed" ? (
+            <ProviderModelPicker
+              value={state.selection}
+              onChange={(selection) => dispatchSynced({ kind: "set-selection", selection })}
+              disabled={saving}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Uses the highest supported reasoning level when Ultra is unavailable, at standard
+              speed.
+            </p>
+          )}
+          <Button
+            type="submit"
+            disabled={
+              saving ||
+              (state.mode === "fixed" && (!state.selection.providerId || !state.selection.model))
+            }
+          >
+            {saving ? "Saving…" : "Save plan defaults"}
+          </Button>
+          {state.save.kind === "saved" || state.save.kind === "save-error" ? (
+            <p role="status" className="text-sm">
+              {state.save.message}
+            </p>
+          ) : null}
+        </form>
+      );
+    }
+
+    default:
+      return assertNever(state);
+  }
 }

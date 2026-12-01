@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import type { CuaResourceView } from "../cua-contract";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
@@ -360,6 +361,149 @@ describe("refreshing", () => {
     await waitFor(() => expect(slot.inspection.rpcCalls.length).toBeGreaterThan(before));
   });
 
+  it("performs the fast read before refresh when switching threads while a scan is pending", async () => {
+    const panel = app.navPanels[0];
+
+    if (panel === undefined) throw new Error("The panel must be registered");
+
+    const Panel = panel.component;
+    let releaseSlowScan: () => void = () => {};
+
+    let slowScanStarted = false;
+    const listCalls: Array<{ threadId?: string; refresh?: boolean }> = [];
+
+    const slot = mountPanel(
+      {
+        list: (input) => {
+          listCalls.push(input);
+
+          if (input.threadId === "thr_one" && input.refresh) {
+            slowScanStarted = true;
+
+            return new Promise<ListResult>((resolve) => {
+              releaseSlowScan = () => resolve(listOf([host([thread([row()])])]));
+            });
+          }
+
+          if (input.threadId === "thr_two")
+            return listOf([
+              host([
+                thread([row({ pid: 99, threadId: "thr_two", executable: "node" })], {
+                  threadId: "thr_two",
+                  title: "Two",
+                }),
+              ]),
+            ]);
+
+          return listOf([]);
+        },
+        history: () => ({ entries: [] }),
+      },
+      "thr_one",
+    );
+
+    await waitFor(() => expect(slowScanStarted).toBe(true));
+
+    slot.rerender(<Panel subPath="thr_two" />);
+
+    await waitFor(() => {
+      const twoCalls = listCalls.filter((call) => call.threadId === "thr_two");
+
+      expect(twoCalls).toEqual([
+        { threadId: "thr_two", refresh: false },
+        { threadId: "thr_two", refresh: true },
+      ]);
+    });
+
+    await act(async () => {
+      releaseSlowScan();
+    });
+
+    expect(await screen.findByText("node")).toBeTruthy();
+    expect(screen.queryByText("python3")).toBeNull();
+  });
+
+  it("runs both fast read and refreshOnOpen when mounted hidden and later shown", async () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+
+    const slot = mountPanel({
+      list: () => listOf([]),
+      history: () => ({ entries: [] }),
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(slot.inspection.rpcCalls).toEqual([]);
+
+    await visibility("visible");
+
+    await waitFor(() => {
+      const listInputs: unknown[] = [];
+
+      for (const call of slot.inspection.rpcCalls) {
+        if (call.method === "list") listInputs.push(call.input);
+      }
+
+      expect(listInputs).toEqual([{ refresh: false }, { refresh: true }]);
+    });
+  });
+
+  it("ignores stale pending work and stale queue across StrictMode remount", async () => {
+    const panel = app.navPanels[0];
+
+    if (panel === undefined) throw new Error("The panel must be registered");
+
+    const Panel = panel.component;
+
+    const StrictPanel = (props: PluginNavPanelProps) => (
+      <StrictMode>
+        <Panel {...props} />
+      </StrictMode>
+    );
+
+    let releaseFirst: () => void = () => {};
+
+    let listCalls = 0;
+
+    const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(
+      { ...panel, component: StrictPanel },
+      { subPath: "" },
+      {
+        rpc: handlers({
+          list: () => {
+            listCalls += 1;
+
+            if (listCalls === 1)
+              return new Promise<ListResult>((resolve) => {
+                releaseFirst = () =>
+                  resolve(listOf([host([thread([row({ executable: "stale" })])])]));
+              });
+
+            return listOf([]);
+          },
+          history: () => ({ entries: [] }),
+        }),
+      },
+    );
+
+    await act(async () => {
+      releaseFirst();
+    });
+
+    expect(await screen.findByText("Nothing left running.")).toBeTruthy();
+    expect(screen.queryByText("stale")).toBeNull();
+
+    const listInputs: unknown[] = [];
+
+    for (const call of slot.inspection.rpcCalls) {
+      if (call.method === "list") listInputs.push(call.input);
+    }
+
+    expect(listInputs.slice(-2)).toEqual([{ refresh: false }, { refresh: true }]);
+  });
+
   it("does not poll while visible", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout"] });
 
@@ -495,6 +639,112 @@ describe("actions", () => {
     expect(screen.queryByRole("button", { name: "Keep covered 2" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unkeep launch 3" })).toBeNull();
     expect(screen.getByRole("button", { name: "Stop launch 3" })).toBeTruthy();
+  });
+
+  it("ignores a double-click on Stop while a stop is already running", async () => {
+    let finishStop: () => void = () => {};
+
+    const stop = vi.fn(
+      (input: { hostId: string; identities: Array<{ pid: number; startedAt: string }> }) =>
+        new Promise<{
+          results: Array<{
+            pid: number;
+            startedAt: string;
+            outcome: "terminated";
+            detail: null;
+          }>;
+        }>((resolve) => {
+          finishStop = () =>
+            resolve({
+              results: input.identities.map((identity) => ({
+                ...identity,
+                outcome: "terminated",
+                detail: null,
+              })),
+            });
+        }),
+    );
+
+    mountPanel({
+      list: () => listOf([host([thread([row()])])]),
+      history: () => ({ entries: [] }),
+      stop,
+    });
+
+    const button = await screen.findByRole("button", { name: "Stop python3 4242" });
+
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishStop();
+    });
+  });
+
+  it("ignores a double-click on Cua Keep running while cuaKeep is already running", async () => {
+    const resource: CuaResourceView = {
+      id: "00000000-0000-4000-8000-000000000001",
+      hostId: "host_mac",
+      ownerThreadId: "thr_owner",
+      ownership: "managed",
+      config: {
+        cuaExecutable: "/tools/cua",
+        colimaExecutable: "/tools/colima",
+        dockerExecutable: "/tools/docker",
+        home: "/cua",
+      },
+      vm: { pid: 123, startedAt: "Thu Nov 12 12:00:00 2026" },
+      sandbox: {
+        name: "test-desktop",
+        containerId: "a".repeat(64),
+        createdAt: "2026-11-12T17:00:00Z",
+        processes: [],
+      },
+      consumers: [],
+      keepRequested: false,
+      idleGraceMs: 300_000,
+      idleSince: Date.now(),
+      lastHoldReason: null,
+      lastObserved: { at: Date.now(), memory: { kind: "footprint", bytes: 2 * GIB } },
+      transition: { kind: "stable" },
+      registeredAt: Date.now(),
+      retentionReason: "idle-grace",
+      nextStopAt: Date.now() + 300_000,
+    };
+
+    let finishKeep: () => void = () => {};
+
+    const keep = vi.fn(
+      (input: { resourceId: string; ownerThreadId: string; keep: boolean }) =>
+        new Promise<CuaResourceView>((resolve) => {
+          finishKeep = () =>
+            resolve({
+              ...resource,
+              keepRequested: input.keep,
+              retentionReason: "kept",
+              nextStopAt: null,
+            });
+        }),
+    );
+
+    mountPanel({ list: () => listOf([], { cuaResources: [resource] }), cuaKeep: keep });
+
+    const button = await screen.findByRole("button", { name: "Keep running" });
+
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(keep).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishKeep();
+    });
   });
 });
 

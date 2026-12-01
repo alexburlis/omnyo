@@ -25,6 +25,7 @@ import {
   type DatasetPushInput,
   type SourceCredentialInput,
   type SourceInput,
+  type SourceRecord,
   type SourceState,
 } from "../source-contract";
 
@@ -964,10 +965,133 @@ const API_ORIGIN_DESCRIPTION = "Scheme and host only, without a path";
 const ONE_PASSWORD_REFERENCE_DESCRIPTION =
   "Lets agents fill in the key from this exact 1Password item; they never see it";
 
+type SourceLifecycle =
+  | {
+      kind: "idle";
+      lastAttemptAt: number | null;
+      lastSuccessAt: number | null;
+      nextRefreshAt: number | null;
+    }
+  | {
+      kind: "refreshing";
+      lastAttemptAt: number;
+      lastSuccessAt: number | null;
+      nextRefreshAt: number | null;
+      failures: number;
+    }
+  | {
+      kind: "ready";
+      lastAttemptAt: number | null;
+      lastSuccessAt: number | null;
+      nextRefreshAt: number | null;
+    }
+  | {
+      kind: "error";
+      error: string;
+      lastAttemptAt: number | null;
+      lastSuccessAt: number | null;
+      nextRefreshAt: number | null;
+      failures: number;
+    };
+
+type ActiveRefresh = {
+  controller: AbortController;
+  promise: Promise<SourceState>;
+};
+
+type RunnerState = { kind: "running"; jobs: Map<string, ActiveRefresh> } | { kind: "disposed" };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled source state: ${JSON.stringify(value)}`);
+}
+
+function decodeSourceLifecycle(record: SourceRecord): SourceLifecycle {
+  switch (record.status) {
+    case "idle":
+      return {
+        kind: "idle",
+        lastAttemptAt: record.lastAttemptAt,
+        lastSuccessAt: record.lastSuccessAt,
+        nextRefreshAt: record.nextRefreshAt,
+      };
+    case "refreshing":
+      return {
+        kind: "refreshing",
+        lastAttemptAt: record.lastAttemptAt ?? Date.now(),
+        lastSuccessAt: record.lastSuccessAt,
+        nextRefreshAt: record.nextRefreshAt,
+        failures: record.failures,
+      };
+    case "ready":
+      return {
+        kind: "ready",
+        lastAttemptAt: record.lastAttemptAt,
+        lastSuccessAt: record.lastSuccessAt,
+        nextRefreshAt: record.nextRefreshAt,
+      };
+    case "error":
+      return {
+        kind: "error",
+        error: record.error ?? "Source refresh failed; check the connection and declared columns",
+        lastAttemptAt: record.lastAttemptAt,
+        lastSuccessAt: record.lastSuccessAt,
+        nextRefreshAt: record.nextRefreshAt,
+        failures: record.failures,
+      };
+    default:
+      return assertNever(record.status);
+  }
+}
+
+function encodeSourceLifecycle(definition: SourceInput, lifecycle: SourceLifecycle): SourceRecord {
+  switch (lifecycle.kind) {
+    case "idle":
+      return {
+        definition,
+        status: "idle",
+        error: null,
+        lastAttemptAt: lifecycle.lastAttemptAt,
+        lastSuccessAt: lifecycle.lastSuccessAt,
+        nextRefreshAt: lifecycle.nextRefreshAt,
+        failures: 0,
+      };
+    case "refreshing":
+      return {
+        definition,
+        status: "refreshing",
+        error: null,
+        lastAttemptAt: lifecycle.lastAttemptAt,
+        lastSuccessAt: lifecycle.lastSuccessAt,
+        nextRefreshAt: lifecycle.nextRefreshAt,
+        failures: lifecycle.failures,
+      };
+    case "ready":
+      return {
+        definition,
+        status: "ready",
+        error: null,
+        lastAttemptAt: lifecycle.lastAttemptAt,
+        lastSuccessAt: lifecycle.lastSuccessAt,
+        nextRefreshAt: lifecycle.nextRefreshAt,
+        failures: 0,
+      };
+    case "error":
+      return {
+        definition,
+        status: "error",
+        error: lifecycle.error,
+        lastAttemptAt: lifecycle.lastAttemptAt,
+        lastSuccessAt: lifecycle.lastSuccessAt,
+        nextRefreshAt: lifecycle.nextRefreshAt,
+        failures: lifecycle.failures,
+      };
+    default:
+      return assertNever(lifecycle);
+  }
+}
+
 export class SourceService {
-  private readonly active = new Map<string, Promise<SourceState>>();
-  private readonly controller = new AbortController();
-  private readonly controllers = new Map<string, AbortController>();
+  private runner: RunnerState = { kind: "running", jobs: new Map() };
   private readonly settings;
   private lastPollAt: number | undefined;
   constructor(
@@ -975,8 +1099,12 @@ export class SourceService {
     private readonly loader: SourceLoader = loadSource,
   ) {
     api.onDispose(async () => {
-      this.controller.abort();
-      await Promise.allSettled(this.active.values());
+      if (this.runner.kind === "disposed") return;
+      const pending = [...this.runner.jobs.values()];
+      this.runner = { kind: "disposed" };
+
+      for (const job of pending) job.controller.abort();
+      await Promise.allSettled(pending.map((job) => job.promise));
     });
 
     const apiSlotFields = (placeholder: string, section: (typeof API_SECTIONS)[number]) =>
@@ -1135,6 +1263,25 @@ export class SourceService {
 
     return state;
   }
+  private cancelJob(key: string): void {
+    if (this.runner.kind !== "running") return;
+    const job = this.runner.jobs.get(key);
+
+    if (job === undefined) return;
+    this.runner.jobs.delete(key);
+    job.controller.abort();
+  }
+
+  private cancelThreadJobs(threadId: string): void {
+    if (this.runner.kind !== "running") return;
+
+    for (const [key, job] of this.runner.jobs) {
+      if (!key.startsWith(`${threadId}:`)) continue;
+      this.runner.jobs.delete(key);
+      job.controller.abort();
+    }
+  }
+
   upsert(threadId: string, input: SourceInput): SourceState {
     const definition = sourceInputSchema.parse(input);
 
@@ -1149,20 +1296,21 @@ export class SourceService {
     if (!existing && this.list(threadId).length >= 30)
       throw new SourceError("A board supports up to 30 data sources");
 
+    this.cancelJob(`${threadId}:${definition.id}`);
+
     return this.database().transaction(() => {
+      const lifecycle: SourceLifecycle = {
+        kind: "idle",
+        lastAttemptAt: existing?.source.lastAttemptAt ?? null,
+        lastSuccessAt: existing?.source.lastSuccessAt ?? null,
+        nextRefreshAt:
+          !definition.paused && definition.intervalSeconds
+            ? Date.now() + definition.intervalSeconds * 1000
+            : null,
+      };
+
       const result = this.save(threadId, {
-        source: {
-          definition,
-          status: "idle",
-          error: null,
-          lastAttemptAt: existing?.source.lastAttemptAt ?? null,
-          lastSuccessAt: existing?.source.lastSuccessAt ?? null,
-          failures: 0,
-          nextRefreshAt:
-            !definition.paused && definition.intervalSeconds
-              ? Date.now() + definition.intervalSeconds * 1000
-              : null,
-        },
+        source: encodeSourceLifecycle(definition, lifecycle),
         dataset: existing?.dataset ?? null,
       });
 
@@ -1182,7 +1330,9 @@ export class SourceService {
   }
   private bumpGeneration(threadId: string, id: string): void {
     this.database()
-      .prepare("UPDATE canvas_sources SET generation=generation+1 WHERE thread_id=? AND id=?")
+      .prepare(
+        "UPDATE canvas_sources SET generation=generation+1,lease_until=0 WHERE thread_id=? AND id=?",
+      )
       .run(threadId, id);
   }
   push(threadId: string, input: DatasetPushInput): SourceState {
@@ -1207,16 +1357,15 @@ export class SourceService {
     });
 
     this.validateDataset(dataset);
+    const now = Date.now();
 
     return this.save(threadId, {
-      source: {
-        ...state.source,
-        status: "ready",
-        error: null,
-        lastAttemptAt: Date.now(),
-        lastSuccessAt: Date.now(),
-        failures: 0,
-      },
+      source: encodeSourceLifecycle(state.source.definition, {
+        kind: "ready",
+        lastAttemptAt: now,
+        lastSuccessAt: now,
+        nextRefreshAt: state.source.nextRefreshAt,
+      }),
       dataset,
     });
   }
@@ -1226,18 +1375,20 @@ export class SourceService {
     if (!state) throw new SourceError("Source not found");
 
     const definition = { ...state.source.definition, paused };
+    const lifecycle = decodeSourceLifecycle(state.source);
+
+    this.cancelJob(`${threadId}:${id}`);
 
     return this.database().transaction(() => {
       const result = this.save(threadId, {
         ...state,
-        source: {
-          ...state.source,
-          definition,
+        source: encodeSourceLifecycle(definition, {
+          ...lifecycle,
           nextRefreshAt:
             !paused && definition.intervalSeconds
               ? Date.now() + definition.intervalSeconds * 1000
               : null,
-        },
+        }),
       });
 
       this.bumpGeneration(threadId, id);
@@ -1246,22 +1397,35 @@ export class SourceService {
     })();
   }
   invalidate(threadId: string): void {
-    for (const [key, controller] of this.controllers)
-      if (key.startsWith(`${threadId}:`)) controller.abort();
+    this.cancelThreadJobs(threadId);
     this.database()
       .prepare("UPDATE canvas_sources SET generation=generation+1,lease_until=0 WHERE thread_id=?")
       .run(threadId);
 
-    for (const state of this.list(threadId))
-      if (state.source.status === "refreshing")
+    for (const state of this.list(threadId)) {
+      const lifecycle = decodeSourceLifecycle(state.source);
+
+      if (lifecycle.kind === "refreshing")
         this.save(threadId, {
           ...state,
-          source: {
-            ...state.source,
-            status: state.dataset === null ? "idle" : "ready",
-            error: null,
-          },
+          source: encodeSourceLifecycle(
+            state.source.definition,
+            state.dataset === null
+              ? {
+                  kind: "idle",
+                  lastAttemptAt: lifecycle.lastAttemptAt,
+                  lastSuccessAt: lifecycle.lastSuccessAt,
+                  nextRefreshAt: lifecycle.nextRefreshAt,
+                }
+              : {
+                  kind: "ready",
+                  lastAttemptAt: lifecycle.lastAttemptAt,
+                  lastSuccessAt: lifecycle.lastSuccessAt,
+                  nextRefreshAt: lifecycle.nextRefreshAt,
+                },
+          ),
         });
+    }
   }
 
   move(from: string, to: string): number {
@@ -1288,8 +1452,7 @@ export class SourceService {
   }
 
   remove(threadId: string): void {
-    for (const [key, controller] of this.controllers)
-      if (key.startsWith(`${threadId}:`)) controller.abort();
+    this.cancelThreadJobs(threadId);
     this.database().prepare("DELETE FROM canvas_sources WHERE thread_id=?").run(threadId);
   }
 
@@ -1410,31 +1573,31 @@ export class SourceService {
     return bearer(token);
   }
   refresh(threadId: string, id: string, signal?: AbortSignal): Promise<SourceState> {
+    if (this.runner.kind === "disposed")
+      return Promise.reject(new SourceError("Source service has been disposed"));
+
+    const jobs = this.runner.jobs;
     const key = `${threadId}:${id}`;
-    const active = this.active.get(key);
+    const active = jobs.get(key);
 
-    if (active) return active;
+    if (active) return active.promise;
 
-    if (this.active.size >= 3)
+    if (jobs.size >= 3)
       return Promise.reject(new SourceError("At most three sources can refresh at once"));
 
     const controller = new AbortController();
-    this.controllers.set(key, controller);
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+    let activeEntry: ActiveRefresh;
 
-    const combined = AbortSignal.any([
-      controller.signal,
-      this.controller.signal,
-      ...(signal ? [signal] : []),
-    ]);
-
-    const job = this.performRefresh(threadId, id, combined).finally(() => {
-      this.active.delete(key);
-      this.controllers.delete(key);
+    const promise = this.performRefresh(threadId, id, combined).finally(() => {
+      if (this.runner.kind === "running" && this.runner.jobs.get(key) === activeEntry)
+        this.runner.jobs.delete(key);
     });
 
-    this.active.set(key, job);
+    activeEntry = { controller, promise };
+    jobs.set(key, activeEntry);
 
-    return job;
+    return promise;
   }
   private archived(threadId: string): boolean {
     if (
@@ -1482,7 +1645,13 @@ export class SourceService {
     if (lease.changes !== 1) throw new SourceError("This source is already refreshing");
     this.save(threadId, {
       ...initial,
-      source: { ...initial.source, status: "refreshing", error: null, lastAttemptAt: Date.now() },
+      source: encodeSourceLifecycle(initial.source.definition, {
+        kind: "refreshing",
+        lastAttemptAt: Date.now(),
+        lastSuccessAt: initial.source.lastSuccessAt,
+        nextRefreshAt: initial.source.nextRefreshAt,
+        failures: initial.source.failures,
+      }),
     });
 
     try {
@@ -1521,19 +1690,18 @@ export class SourceService {
 
       this.validateDataset(dataset);
       const definition = current.source.definition;
+      const now = Date.now();
 
       return this.save(threadId, {
-        source: {
-          ...current.source,
-          status: "ready",
-          error: null,
-          lastSuccessAt: Date.now(),
-          failures: 0,
+        source: encodeSourceLifecycle(definition, {
+          kind: "ready",
+          lastAttemptAt: current.source.lastAttemptAt,
+          lastSuccessAt: now,
           nextRefreshAt:
             !definition.paused && definition.intervalSeconds
-              ? Date.now() + definition.intervalSeconds * 1000
+              ? now + definition.intervalSeconds * 1000
               : null,
-        },
+        }),
         dataset,
       });
     } catch (error) {
@@ -1543,33 +1711,44 @@ export class SourceService {
 
       const generation = this.generationOf(threadId, id);
 
-      const failed: SourceState = {
-        ...current,
-        source: {
-          ...current.source,
-          status: "error",
-          error:
-            error instanceof SourceError
-              ? error.message.slice(0, 400)
-              : "Source refresh failed; check the connection and declared columns",
-        },
-      };
+      const errorMessage =
+        generation !== initialGeneration && !(error instanceof SourceError)
+          ? "Source changed during refresh; refresh the updated configuration"
+          : error instanceof SourceError
+            ? error.message.slice(0, 400)
+            : "Source refresh failed; check the connection and declared columns";
 
-      if (generation !== initialGeneration) return failed;
+      if (generation !== initialGeneration) {
+        return {
+          ...current,
+          source: encodeSourceLifecycle(current.source.definition, {
+            kind: "error",
+            error: errorMessage,
+            lastAttemptAt: current.source.lastAttemptAt,
+            lastSuccessAt: current.source.lastSuccessAt,
+            nextRefreshAt: current.source.nextRefreshAt,
+            failures: current.source.failures,
+          }),
+        };
+      }
+
       const failures = current.source.failures + 1;
       const definition = current.source.definition;
 
       return this.save(threadId, {
-        ...failed,
-        source: {
-          ...failed.source,
+        ...current,
+        source: encodeSourceLifecycle(definition, {
+          kind: "error",
+          error: errorMessage,
+          lastAttemptAt: current.source.lastAttemptAt,
+          lastSuccessAt: current.source.lastSuccessAt,
           failures,
           nextRefreshAt:
             !definition.paused && definition.intervalSeconds
               ? Date.now() +
                 Math.min(3600000, definition.intervalSeconds * 1000 * 2 ** Math.min(6, failures))
               : null,
-        },
+        }),
       });
     } finally {
       this.database()
@@ -1588,10 +1767,17 @@ export class SourceService {
       const row = pollRow.parse(value);
       const state = this.get(row.thread_id, row.id);
 
-      if (state?.source.status === "error")
+      if (state === null) continue;
+      const lifecycle = decodeSourceLifecycle(state.source);
+
+      if (lifecycle.kind === "error")
         this.save(row.thread_id, {
           ...state,
-          source: { ...state.source, failures: 0, nextRefreshAt: now },
+          source: encodeSourceLifecycle(state.source.definition, {
+            ...lifecycle,
+            failures: 0,
+            nextRefreshAt: now,
+          }),
         });
     }
   }

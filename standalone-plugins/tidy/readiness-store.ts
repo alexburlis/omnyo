@@ -115,3 +115,87 @@ export function broadcastReadiness(
 export function canShowReadiness(thread: PluginSidebarThread | undefined): boolean {
   return thread === undefined || thread.experimental_work?.archive.recommended === true;
 }
+
+export type QueueLoadState<T> =
+  | { kind: "loading"; seq: number; queue: T | null }
+  | { kind: "loaded"; seq: number; queue: T }
+  | { kind: "failed"; seq: number; error: string; queue: T | null };
+
+export type QueueLoadEvent<T> =
+  | { type: "FETCH_START"; seq: number }
+  | { type: "FETCH_OK"; seq: number; queue: T }
+  | { type: "FETCH_ERR"; seq: number; error: string };
+
+export type DismissEvent =
+  | { type: "START"; threadId: string }
+  | { type: "SETTLE"; threadId: string };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export function transitionQueueLoad<T>(
+  state: QueueLoadState<T>,
+  event: QueueLoadEvent<T>,
+): QueueLoadState<T> {
+  switch (event.type) {
+    case "FETCH_START":
+      if (event.seq <= state.seq) return state;
+
+      return { kind: "loading", seq: event.seq, queue: state.queue };
+    case "FETCH_OK":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "loading":
+          return { kind: "loaded", seq: event.seq, queue: event.queue };
+        case "loaded":
+        case "failed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "FETCH_ERR":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "loading":
+          return { kind: "failed", seq: event.seq, error: event.error, queue: state.queue };
+        case "loaded":
+        case "failed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    default:
+      return assertNever(event);
+  }
+}
+
+export function transitionDismissing(
+  state: ReadonlySet<string>,
+  event: DismissEvent,
+): ReadonlySet<string> {
+  switch (event.type) {
+    case "START": {
+      if (state.has(event.threadId)) return state;
+      const next = new Set(state);
+      next.add(event.threadId);
+
+      return next;
+    }
+
+    case "SETTLE": {
+      if (!state.has(event.threadId)) return state;
+      const next = new Set(state);
+      next.delete(event.threadId);
+
+      return next;
+    }
+
+    default:
+      return assertNever(event);
+  }
+}

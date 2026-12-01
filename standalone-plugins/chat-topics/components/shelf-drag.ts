@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import type { DropPlace } from "../lib/inbox-order.ts";
 
@@ -19,6 +19,37 @@ export interface ShelfDrop {
 
 export type ShelfRowDrag = "dragged" | DropPlace | null;
 
+export type ShelfDragView =
+  | { kind: "idle" }
+  | { kind: "dragging"; draggedId: string; drop: ShelfDrop | null };
+
+export type ShelfGesture =
+  | { kind: "idle" }
+  | {
+      kind: "pressing";
+      list: string;
+      id: string;
+      pointerId: number;
+      startX: number;
+      startY: number;
+      cleanup: () => void;
+    }
+  | {
+      kind: "dragging";
+      list: string;
+      id: string;
+      pointerId: number;
+      x: number;
+      y: number;
+      drop: ShelfDrop | null;
+      frame: number;
+      cleanup: () => void;
+    };
+
+type ClickSwallowState =
+  | { kind: "idle" }
+  | { kind: "armed"; timer: ReturnType<typeof setTimeout>; cleanup: () => void };
+
 export interface ShelfDrag {
   begin: (event: ReactPointerEvent<HTMLElement>) => void;
   stateOf: (id: string) => ShelfRowDrag;
@@ -31,6 +62,37 @@ export type ShelfDropHandler = (
   place: DropPlace,
 ) => void;
 
+export interface ShelfDragStart {
+  list: string;
+  id: string;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+}
+
+export interface ShelfDragEnvironment {
+  windowTarget: {
+    addEventListener: typeof window.addEventListener;
+    removeEventListener: typeof window.removeEventListener;
+  };
+  requestFrame: (callback: () => void) => number;
+  cancelFrame: (frame: number) => void;
+  clearSelection: () => void;
+  setGrabbingCursor: (active: boolean) => void;
+  scrollerBox: () => { left: number; right: number; top: number; bottom: number } | undefined;
+  scrollStep: (delta: number) => boolean;
+  rowDropAt: (
+    x: number,
+    y: number,
+    list: string,
+    draggedId: string,
+  ) => ShelfDrop | null | undefined;
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
 function sameDrop(left: ShelfDrop | null, right: ShelfDrop | null): boolean {
   return left?.id === right?.id && left?.place === right?.place;
 }
@@ -41,15 +103,264 @@ function rowAt(x: number, y: number, list: string): HTMLElement | null {
   return row !== null && row.dataset.shelfList === list ? row : null;
 }
 
-function swallowNextClick() {
-  const swallow = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    window.removeEventListener("click", swallow, true);
+function defaultEnvironment(scroller: RefObject<HTMLElement | null>): ShelfDragEnvironment {
+  return {
+    windowTarget: window,
+    requestFrame: (callback) => requestAnimationFrame(callback),
+    cancelFrame: (frame) => cancelAnimationFrame(frame),
+    clearSelection: () => window.getSelection()?.removeAllRanges(),
+    setGrabbingCursor: (active) => {
+      document.body.style.cursor = active ? "grabbing" : "";
+    },
+    scrollerBox: () => scroller.current?.getBoundingClientRect(),
+    scrollStep: (delta) => {
+      const element = scroller.current;
+
+      if (element === null) return false;
+      const before = element.scrollTop;
+      element.scrollTop += delta;
+
+      return element.scrollTop !== before;
+    },
+    rowDropAt: (x, y, list, draggedId) => {
+      const over = rowAt(x, y, list);
+
+      if (over === null) return undefined;
+      const overId = over.dataset.shelfRow;
+
+      if (overId === undefined || overId === draggedId) return null;
+      const rect = over.getBoundingClientRect();
+
+      return { id: overId, place: y < rect.top + rect.height / 2 ? "before" : "after" };
+    },
+  };
+}
+
+export function createShelfDragController(
+  env: ShelfDragEnvironment,
+  setView: (view: ShelfDragView) => void,
+  getConfig: () => { enabled: boolean; onDrop: ShelfDropHandler },
+) {
+  let gesture: ShelfGesture = { kind: "idle" };
+  let swallow: ClickSwallowState = { kind: "idle" };
+
+  const clearClickSwallow = () => {
+    if (swallow.kind !== "armed") return;
+    clearTimeout(swallow.timer);
+    swallow.cleanup();
+    swallow = { kind: "idle" };
   };
 
-  window.addEventListener("click", swallow, true);
-  window.setTimeout(() => window.removeEventListener("click", swallow, true), CLICK_GUARD_MS);
+  const armClickSwallow = () => {
+    clearClickSwallow();
+
+    const swallowClick = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      clearClickSwallow();
+    };
+
+    env.windowTarget.addEventListener("click", swallowClick, true);
+
+    const timer = setTimeout(clearClickSwallow, CLICK_GUARD_MS);
+
+    swallow = {
+      kind: "armed",
+      timer,
+      cleanup: () => env.windowTarget.removeEventListener("click", swallowClick, true),
+    };
+  };
+
+  const aim = () => {
+    if (gesture.kind !== "dragging") return;
+    const overDrop = env.rowDropAt(gesture.x, gesture.y, gesture.list, gesture.id);
+    const box = env.scrollerBox();
+
+    const inside =
+      box !== undefined &&
+      gesture.x >= box.left &&
+      gesture.x <= box.right &&
+      gesture.y >= box.top &&
+      gesture.y <= box.bottom;
+
+    let next = gesture.drop;
+
+    if (overDrop !== undefined) next = overDrop;
+    else if (!inside) next = null;
+
+    if (sameDrop(next, gesture.drop)) return;
+    gesture.drop = next;
+    setView({ kind: "dragging", draggedId: gesture.id, drop: next });
+  };
+
+  const scroll = () => {
+    if (gesture.kind !== "dragging") return;
+    gesture.frame = 0;
+    const box = env.scrollerBox();
+
+    if (box === undefined) return;
+
+    const step =
+      gesture.y < box.top + EDGE_PX ? -EDGE_STEP : gesture.y > box.bottom - EDGE_PX ? EDGE_STEP : 0;
+
+    if (step === 0 || !env.scrollStep(step)) return;
+    aim();
+
+    if (gesture.kind === "dragging" && gesture.frame === 0)
+      gesture.frame = env.requestFrame(scroll);
+  };
+
+  const abort = () => {
+    switch (gesture.kind) {
+      case "idle":
+        return;
+      case "pressing":
+        gesture.cleanup();
+        gesture = { kind: "idle" };
+
+        return;
+      case "dragging":
+        env.cancelFrame(gesture.frame);
+        gesture.cleanup();
+        env.setGrabbingCursor(false);
+        gesture = { kind: "idle" };
+        setView({ kind: "idle" });
+
+        return;
+      default:
+        return assertNever(gesture);
+    }
+  };
+
+  const start = (input: ShelfDragStart) => {
+    if (!getConfig().enabled || gesture.kind !== "idle") return;
+
+    const move = (moved: PointerEvent) => {
+      switch (gesture.kind) {
+        case "idle":
+          return;
+        case "pressing": {
+          if (moved.pointerId !== gesture.pointerId) return;
+          const dx = Math.abs(moved.clientX - gesture.startX);
+          const dy = Math.abs(moved.clientY - gesture.startY);
+
+          if (dy < ENGAGE_PX || dy <= dx) return;
+          env.clearSelection();
+          env.setGrabbingCursor(true);
+          const id = gesture.id;
+          gesture = {
+            kind: "dragging",
+            list: gesture.list,
+            id,
+            pointerId: gesture.pointerId,
+            x: moved.clientX,
+            y: moved.clientY,
+            drop: null,
+            frame: 0,
+            cleanup: gesture.cleanup,
+          };
+          setView({ kind: "dragging", draggedId: id, drop: null });
+          aim();
+
+          if (gesture.kind === "dragging" && gesture.frame === 0)
+            gesture.frame = env.requestFrame(scroll);
+
+          return;
+        }
+
+        case "dragging":
+          if (moved.pointerId !== gesture.pointerId) return;
+          gesture.x = moved.clientX;
+          gesture.y = moved.clientY;
+          aim();
+
+          if (gesture.frame === 0) gesture.frame = env.requestFrame(scroll);
+
+          return;
+        default:
+          return assertNever(gesture);
+      }
+    };
+
+    const up = (released: PointerEvent) => {
+      if (gesture.kind === "idle" || released.pointerId !== gesture.pointerId) return;
+
+      if (gesture.kind === "pressing") {
+        abort();
+
+        return;
+      }
+
+      const { list, id, drop } = gesture;
+      abort();
+      armClickSwallow();
+
+      if (drop !== null) getConfig().onDrop(list, id, drop.id, drop.place);
+    };
+
+    const cancel = () => abort();
+
+    const key = (pressed: KeyboardEvent) => {
+      if (pressed.key !== "Escape") return;
+
+      if (gesture.kind === "dragging") pressed.preventDefault();
+      abort();
+    };
+
+    const noDrag = (started: DragEvent) => started.preventDefault();
+
+    const noSelect = (started: Event) => {
+      if (gesture.kind === "dragging") started.preventDefault();
+    };
+
+    env.windowTarget.addEventListener("pointermove", move);
+    env.windowTarget.addEventListener("pointerup", up);
+    env.windowTarget.addEventListener("pointercancel", cancel);
+    env.windowTarget.addEventListener("blur", cancel);
+    env.windowTarget.addEventListener("keydown", key, true);
+    env.windowTarget.addEventListener("dragstart", noDrag);
+    env.windowTarget.addEventListener("selectstart", noSelect);
+
+    const cleanup = () => {
+      env.windowTarget.removeEventListener("pointermove", move);
+      env.windowTarget.removeEventListener("pointerup", up);
+      env.windowTarget.removeEventListener("pointercancel", cancel);
+      env.windowTarget.removeEventListener("blur", cancel);
+      env.windowTarget.removeEventListener("keydown", key, true);
+      env.windowTarget.removeEventListener("dragstart", noDrag);
+      env.windowTarget.removeEventListener("selectstart", noSelect);
+    };
+
+    gesture = {
+      kind: "pressing",
+      list: input.list,
+      id: input.id,
+      pointerId: input.pointerId,
+      startX: input.clientX,
+      startY: input.clientY,
+      cleanup,
+    };
+  };
+
+  const dispose = () => {
+    abort();
+    clearClickSwallow();
+  };
+
+  const inspect = () => ({ gesture: gesture.kind, swallow: swallow.kind });
+
+  return { start, abort, dispose, inspect };
+}
+
+export function shelfRowDragOf(view: ShelfDragView, id: string): ShelfRowDrag {
+  switch (view.kind) {
+    case "idle":
+      return null;
+    case "dragging":
+      return view.draggedId === id ? "dragged" : view.drop?.id === id ? view.drop.place : null;
+    default:
+      return assertNever(view);
+  }
 }
 
 export function useShelfDrag(
@@ -57,16 +368,23 @@ export function useShelfDrag(
   scroller: RefObject<HTMLElement | null>,
   onDrop: ShelfDropHandler,
 ): ShelfDrag {
-  const [dragged, setDragged] = useState<string | null>(null);
-  const [drop, setDrop] = useState<ShelfDrop | null>(null);
+  const [view, setView] = useState<ShelfDragView>({ kind: "idle" });
   const latest = useRef({ enabled, onDrop });
-  const stop = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     latest.current = { enabled, onDrop };
   });
 
-  useEffect(() => () => stop.current?.(), []);
+  const controller = useMemo(
+    () => createShelfDragController(defaultEnvironment(scroller), setView, () => latest.current),
+    [scroller],
+  );
+
+  useEffect(() => {
+    if (!enabled) controller.abort();
+  }, [enabled, controller]);
+
+  useEffect(() => () => controller.dispose(), [controller]);
 
   const begin = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -80,140 +398,22 @@ export function useShelfDrag(
         id === undefined ||
         event.button !== 0 ||
         event.pointerType === "touch" ||
-        stop.current !== null ||
         (handle !== null && row.contains(handle))
       )
         return;
 
-      const pointerId = event.pointerId;
-      const startX = event.clientX;
-      const startY = event.clientY;
-      let x = startX;
-      let y = startY;
-      let engaged = false;
-      let target: ShelfDrop | null = null;
-      let frame = 0;
-
-      const aim = () => {
-        const over = rowAt(x, y, list);
-        const box = scroller.current?.getBoundingClientRect();
-
-        const inside =
-          box !== undefined && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-
-        let next = target;
-
-        if (over !== null) {
-          const overId = over.dataset.shelfRow;
-          const rect = over.getBoundingClientRect();
-
-          next =
-            overId === undefined || overId === id
-              ? null
-              : { id: overId, place: y < rect.top + rect.height / 2 ? "before" : "after" };
-        } else if (!inside) next = null;
-
-        if (sameDrop(next, target)) return;
-        target = next;
-        setDrop(next);
-      };
-
-      const scroll = () => {
-        frame = 0;
-        const element = scroller.current;
-
-        if (!engaged || element === null) return;
-        const box = element.getBoundingClientRect();
-        const step = y < box.top + EDGE_PX ? -EDGE_STEP : y > box.bottom - EDGE_PX ? EDGE_STEP : 0;
-        const before = element.scrollTop;
-
-        if (step === 0) return;
-        element.scrollTop += step;
-
-        if (element.scrollTop === before) return;
-        aim();
-        frame = requestAnimationFrame(scroll);
-      };
-
-      const teardown = () => {
-        stop.current = null;
-        cancelAnimationFrame(frame);
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", teardown);
-        window.removeEventListener("blur", teardown);
-        window.removeEventListener("keydown", key, true);
-        window.removeEventListener("dragstart", noDrag);
-        window.removeEventListener("selectstart", noSelect);
-
-        if (engaged) document.body.style.cursor = "";
-        setDragged(null);
-        setDrop(null);
-      };
-
-      const move = (moved: PointerEvent) => {
-        if (moved.pointerId !== pointerId) return;
-        x = moved.clientX;
-        y = moved.clientY;
-
-        if (!engaged) {
-          const dx = Math.abs(x - startX);
-          const dy = Math.abs(y - startY);
-
-          if (dy < ENGAGE_PX || dy <= dx) return;
-          engaged = true;
-          window.getSelection()?.removeAllRanges();
-          document.body.style.cursor = "grabbing";
-          setDragged(id);
-        }
-
-        aim();
-
-        if (frame === 0) frame = requestAnimationFrame(scroll);
-      };
-
-      const up = (released: PointerEvent) => {
-        if (released.pointerId !== pointerId) return;
-        const wasEngaged = engaged;
-        const dropped = target;
-        teardown();
-
-        if (!wasEngaged) return;
-        swallowNextClick();
-
-        if (dropped !== null) latest.current.onDrop(list, id, dropped.id, dropped.place);
-      };
-
-      const key = (pressed: KeyboardEvent) => {
-        if (pressed.key !== "Escape") return;
-
-        if (engaged) pressed.preventDefault();
-        teardown();
-      };
-
-      const noDrag = (started: DragEvent) => started.preventDefault();
-
-      const noSelect = (started: Event) => {
-        if (engaged) started.preventDefault();
-      };
-
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", teardown);
-      window.addEventListener("blur", teardown);
-      window.addEventListener("keydown", key, true);
-      window.addEventListener("dragstart", noDrag);
-      window.addEventListener("selectstart", noSelect);
-      stop.current = teardown;
+      controller.start({
+        list,
+        id,
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
     },
-    [scroller],
+    [controller],
   );
 
-  const stateOf = useCallback(
-    (id: string): ShelfRowDrag =>
-      dragged === id ? "dragged" : drop?.id === id ? drop.place : null,
-    [dragged, drop],
-  );
+  const stateOf = useCallback((id: string): ShelfRowDrag => shelfRowDragOf(view, id), [view]);
 
   return { begin, stateOf };
 }

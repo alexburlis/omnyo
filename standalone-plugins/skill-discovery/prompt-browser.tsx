@@ -1,6 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { experimental_Icon as Icon, Markdown, useRpc } from "@omnyo/plugin-sdk/app";
-import type { PromptRow, promptLibraryRpcContract } from "./prompt-contract";
+import type { promptLibraryRpcContract } from "./prompt-contract";
+import {
+  initialPromptAction,
+  initialPromptSearch,
+  promptActionTransition,
+  promptSearchTransition,
+} from "./ui-fsm";
 
 export function PromptHistoryBrowser({
   query,
@@ -17,25 +23,47 @@ export function PromptHistoryBrowser({
 }) {
   const rpc = useRpc<typeof promptLibraryRpcContract>();
   const [allProjects, setAllProjects] = useState(false);
-  const [rows, setRows] = useState<PromptRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+
+  const [searchState, dispatchSearch] = useReducer(
+    promptSearchTransition,
+    undefined,
+    initialPromptSearch,
+  );
+
+  const [actionState, dispatchAction] = useReducer(
+    promptActionTransition,
+    undefined,
+    initialPromptAction,
+  );
+
   const [revision, setRevision] = useState(0);
+  const mounted = useRef(true);
+  const actionInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      actionInFlight.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError("");
+    dispatchSearch({ type: "debounce" });
 
     const deadline = window.setTimeout(() => {
       if (!active) return;
       active = false;
-      setLoading(false);
-      setError("Loading prompts timed out. Try again.");
+      dispatchSearch({ type: "failed", error: "Loading prompts timed out. Try again." });
     }, 5_000);
 
     const timer = window.setTimeout(() => {
+      if (!active) return;
+      dispatchSearch({ type: "start" });
+
       void rpc
         .call("search", {
           query,
@@ -46,16 +74,18 @@ export function PromptHistoryBrowser({
           composer: "follow-up",
         })
         .then((result) => {
-          if (active) setRows(result.prompts);
+          if (active && mounted.current) {
+            window.clearTimeout(deadline);
+            dispatchSearch({ type: "succeeded", rows: result.prompts });
+          }
         })
         .catch((reason) => {
-          if (active)
-            setError(reason instanceof Error ? reason.message : "Could not load prompts.");
-        })
-        .finally(() => {
-          if (active) {
+          if (active && mounted.current) {
             window.clearTimeout(deadline);
-            setLoading(false);
+            dispatchSearch({
+              type: "failed",
+              error: reason instanceof Error ? reason.message : "Could not load prompts.",
+            });
           }
         });
     }, 60);
@@ -67,12 +97,18 @@ export function PromptHistoryBrowser({
     };
   }, [rpc, query, allProjects, projectId, environmentId, revision]);
 
+  const rows = searchState.kind === "failed" ? [] : searchState.rows;
+  const loading = searchState.kind === "debouncing" || searchState.kind === "loading";
+  const searchError = searchState.kind === "failed" ? searchState.error : "";
   const row = rows.find((item) => `${item.kind}:${item.id}` === selected) ?? rows[0];
   const starred = row?.kind === "starred" || row?.starredId != null;
+  const actionBusy = actionState.kind !== "idle";
+  const actionError = actionState.kind === "idle" ? actionState.error : "";
 
   async function toggleStar() {
-    if (!row) return;
-    setError("");
+    if (!row || actionState.kind !== "idle" || actionInFlight.current) return;
+    actionInFlight.current = true;
+    dispatchAction({ type: "start_star", rowKey: `${row.kind}:${row.id}` });
 
     try {
       const id = row.kind === "starred" ? row.id : row.starredId;
@@ -82,20 +118,42 @@ export function PromptHistoryBrowser({
         await rpc.call("star", {
           prompt: { text: row.prompt.text, mentions: row.prompt.mentions },
         });
+
+      if (!mounted.current) return;
+      dispatchAction({ type: "settled" });
       setRevision((value) => value + 1);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save the prompt.");
+      if (mounted.current) {
+        dispatchAction({
+          type: "failed",
+          error: reason instanceof Error ? reason.message : "Could not save the prompt.",
+        });
+      }
+    } finally {
+      actionInFlight.current = false;
     }
   }
 
   async function usePrompt() {
-    if (!row) return;
+    if (!row || actionState.kind !== "idle" || actionInFlight.current) return;
+    actionInFlight.current = true;
+    dispatchAction({ type: "start_use", rowKey: `${row.kind}:${row.id}` });
 
     try {
       if (row.kind === "starred") await rpc.call("markUsed", { id: row.id });
+
+      if (!mounted.current) return;
+      dispatchAction({ type: "settled" });
       addDraft(row.prompt.text);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not use the prompt.");
+      if (mounted.current) {
+        dispatchAction({
+          type: "failed",
+          error: reason instanceof Error ? reason.message : "Could not use the prompt.",
+        });
+      }
+    } finally {
+      actionInFlight.current = false;
     }
   }
 
@@ -117,9 +175,9 @@ export function PromptHistoryBrowser({
           All projects
         </label>
       </div>
-      {error && (
+      {searchError && (
         <p className="sd-notice" role="alert">
-          {error}{" "}
+          {searchError}{" "}
           <button
             className="sd-link-button"
             type="button"
@@ -142,7 +200,10 @@ export function PromptHistoryBrowser({
               type="button"
               key={`${item.kind}:${item.id}`}
               aria-current={item === row ? "true" : undefined}
-              onClick={() => setSelected(`${item.kind}:${item.id}`)}
+              onClick={() => {
+                setSelected(`${item.kind}:${item.id}`);
+                dispatchAction({ type: "clear_error" });
+              }}
             >
               <Icon
                 name={
@@ -166,7 +227,7 @@ export function PromptHistoryBrowser({
               </span>
             </button>
           ))}
-          {!loading && !error && rows.length === 0 && (
+          {searchState.kind === "loaded" && rows.length === 0 && (
             <p className="sd-muted">No matching prompts.</p>
           )}
         </div>
@@ -176,6 +237,7 @@ export function PromptHistoryBrowser({
               <button
                 className="sd-button sd-primary"
                 type="button"
+                disabled={actionBusy}
                 onClick={() => void usePrompt()}
               >
                 Use in chat
@@ -184,12 +246,18 @@ export function PromptHistoryBrowser({
                 className="sd-button"
                 type="button"
                 aria-pressed={starred}
+                disabled={actionBusy}
                 onClick={() => void toggleStar()}
               >
                 <Icon name="Star" aria-hidden="true" />
                 {starred ? "Starred" : "Star"}
               </button>
             </div>
+            {actionError && (
+              <p className="sd-notice" role="alert">
+                {actionError}
+              </p>
+            )}
             <Markdown content={row.prompt.text} className="sd-markdown" />
           </div>
         )}

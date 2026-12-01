@@ -64,6 +64,21 @@ import type {
   InvocationResult,
   StateMachineAdapter,
 } from "./runtime/adapter.js";
+import { DispatcherLoop } from "./runtime/dispatcher-loop.js";
+import {
+  applyInstanceRunState,
+  decodeInstanceRunState,
+  transitionInstanceRun,
+  type InstanceRunEvent,
+} from "./runtime/instance-lifecycle.js";
+import {
+  decodeInvocation,
+  encodeInvocation,
+  isInvocationTerminal,
+  transitionInvocation,
+  type CancelReason,
+  type InvocationEvent,
+} from "./runtime/invocation-lifecycle.js";
 
 export type StartHome =
   | { kind: "new"; title: string | null }
@@ -128,8 +143,6 @@ export interface InstanceView extends Omit<
   quarantined: { code: string; reference: string } | null;
 }
 
-const terminal = new Set<AttemptStatus>(["succeeded", "failed", "timed-out", "cancelled"]);
-
 function id(prefix: string): string {
   return `${prefix}_${randomUUID()}`;
 }
@@ -160,8 +173,7 @@ export class StateMachineService {
   private readonly clock: () => number;
   private readonly generation: number;
   private readonly onChange: ServiceOptions["onChange"];
-  private wakeResolver: (() => void) | null = null;
-  private ticking = false;
+  private readonly loop = new DispatcherLoop();
   constructor(options: ServiceOptions) {
     this.db = options.database;
     this.adapter = options.adapter;
@@ -178,6 +190,12 @@ export class StateMachineService {
       ).value;
     })();
     this.reconcileStoppedGates();
+  }
+  private transitionRun(instance: Instance, event: InstanceRunEvent): void {
+    applyInstanceRunState(instance, transitionInstanceRun(decodeInstanceRunState(instance), event));
+  }
+  private stepInvocation(invocation: Invocation, event: InvocationEvent): Invocation {
+    return encodeInvocation(transitionInvocation(decodeInvocation(invocation), event));
   }
   private resolveStoppedGates(instance: Instance): boolean {
     if (instance.lifecycle !== "stopped") return false;
@@ -774,16 +792,19 @@ export class StateMachineService {
     this.query(
       "INSERT INTO sm_entries(id,instance_id,state_id,sequence,closed_at,document) VALUES(?,?,?,?,NULL,?)",
     ).run(entry.entryId, instance.instanceId, entry.stateId, entry.sequence, JSON.stringify(entry));
-    instance.phase =
-      state.kind === "manual"
-        ? "needs-person"
-        : state.kind === "agent" || state.kind === "command"
-          ? "queued"
-          : "waiting";
 
     if (state.kind === "end") {
-      instance.lifecycle = state.outcome === "success" ? "completed" : "failed";
-      instance.phase = null;
+      this.transitionRun(instance, { kind: "enter-end", outcome: state.outcome });
+    } else {
+      this.transitionRun(instance, {
+        kind: "enter-state",
+        phase:
+          state.kind === "manual"
+            ? "needs-person"
+            : state.kind === "agent" || state.kind === "command"
+              ? "queued"
+              : "waiting",
+      });
     }
 
     if (state.kind === "manual")
@@ -811,7 +832,7 @@ export class StateMachineService {
       );
 
     if (state.kind === "agent" || state.kind === "command") {
-      const invocation: Invocation = {
+      const invocation = encodeInvocation({
         instanceId: instance.instanceId,
         entryId: instance.entryId,
         invocationId: id("inv"),
@@ -822,28 +843,12 @@ export class StateMachineService {
         environmentId: state.action.environmentId,
         state,
         context: instance.context,
-        dispatchedAt: 0,
-        deadlineAt: 0,
-        threadId: null,
-        status: "pending",
-        owned: false,
-        retired: false,
-        retainedBytes: 0,
-        confirmedLive: false,
         attempt: 1,
         maxAttempts: Math.min(3, state.maxAttempts),
-        nextRetryAt: null,
-        admissionReason: null,
-        candidate: null,
-        receivedAt: null,
-        quiescentAt: null,
-        cancelReason: null,
-        unknownAcknowledged: false,
-        authority: null,
-        retrySafe: false,
-        dueAt: this.clock(),
+        retainedBytes: 0,
         homeThreadId: instance.homeThreadId,
-      };
+        phase: { kind: "queued", admissionReason: null, dueAt: this.clock() },
+      });
 
       if (invocation.environmentId !== instance.environmentId)
         fail("SCOPE_MISMATCH", "Every action must use the instance environment.");
@@ -934,7 +939,10 @@ export class StateMachineService {
     this.query(
       "INSERT INTO sm_attention(id,instance_id,entry_id,resolved_at,document) VALUES(?,?,?,NULL,?)",
     ).run(item.attentionId, item.instanceId, item.entryId, JSON.stringify(item));
-    instance.phase = kind === "uncertain" ? "uncertain" : "needs-person";
+    this.transitionRun(instance, {
+      kind: "set-phase",
+      phase: kind === "uncertain" ? "uncertain" : "needs-person",
+    });
 
     this.history(instance, "problem", {
       attentionId: item.attentionId,
@@ -1173,7 +1181,8 @@ export class StateMachineService {
 
           const active = this.invocations(instance.instanceId).filter(
             (invocation) =>
-              invocation.entryId === instance.entryId && !terminal.has(invocation.status),
+              invocation.entryId === instance.entryId &&
+              !isInvocationTerminal(decodeInvocation(invocation).phase),
           );
 
           const invocation = input.invocationId
@@ -1183,62 +1192,57 @@ export class StateMachineService {
           if (input.operation === "pause") {
             if (instance.lifecycle !== "running")
               fail("VALIDATION_FAILED", "Only a running instance can pause.");
-            instance.lifecycle = "paused";
-            instance.pauseAfterStep = false;
+            this.transitionRun(instance, { kind: "pause" });
           }
 
           if (input.operation === "pause-after-step") {
             if (instance.lifecycle !== "running")
               fail("VALIDATION_FAILED", "Only a running instance can pause.");
-            instance.pauseAfterStep = active.some((item) => item.owned);
-
-            if (!instance.pauseAfterStep) instance.lifecycle = "paused";
+            this.transitionRun(instance, {
+              kind: "pause-after-step",
+              hasOwnedWork: active.some((item) => item.owned),
+            });
           }
 
           if (input.operation === "resume") {
             if (instance.lifecycle !== "paused")
               fail("VALIDATION_FAILED", "Only a paused instance can resume.");
-            instance.lifecycle = "running";
-            instance.pauseAfterStep = false;
+            this.transitionRun(instance, { kind: "resume" });
           }
 
           if (input.operation === "stop") {
             if (["completed", "failed", "stopped"].includes(instance.lifecycle))
               fail("VALIDATION_FAILED", "This instance has ended.");
-            instance.lifecycle = "stopping";
-            instance.pauseAfterStep = false;
+            const hasOwnedWork = active.some((item) => item.owned);
 
             for (const item of active) {
-              if (item.owned) {
-                item.status = "cancel-requested";
-                item.cancelReason = "stop";
-                item.dueAt = this.clock();
-              } else {
-                item.status = "cancelled";
-                item.retired = true;
-                item.quiescentAt = this.clock();
-              }
-
-              this.saveInvocation(item);
+              this.saveInvocation(
+                this.stepInvocation(item, {
+                  kind: "request-cancel",
+                  reason: "stop",
+                  at: this.clock(),
+                  setQuiescent: !item.owned,
+                }),
+              );
             }
 
-            if (!active.some((item) => item.owned)) {
-              instance.lifecycle = "stopped";
-              instance.phase = null;
-            }
+            this.transitionRun(instance, { kind: "stop", hasOwnedWork });
           }
 
           if (input.operation === "cancel-step") {
             if (!invocation || !input.invocationId || !input.entryId)
               fail("STALE_ENTRY", "Select the exact active step.");
-            invocation.status = invocation.owned ? "cancel-requested" : "cancelled";
+            const wasOwned = invocation.owned;
 
-            if (!invocation.owned) invocation.retired = true;
-            invocation.cancelReason = "cancel";
-            invocation.dueAt = this.clock();
+            const next = this.stepInvocation(invocation, {
+              kind: "request-cancel",
+              reason: "cancel",
+              at: this.clock(),
+              setQuiescent: false,
+            });
 
-            if (!invocation.owned) this.enqueue(instance, "cancelled", {}, invocation.invocationId);
-            this.saveInvocation(invocation);
+            if (!wasOwned) this.enqueue(instance, "cancelled", {}, next.invocationId);
+            this.saveInvocation(next);
           }
 
           if (input.operation === "mark-unknown") {
@@ -1263,18 +1267,20 @@ export class StateMachineService {
               fail("STOP_PENDING", "The step is confirmed running. Wait for it to stop.");
             needString(input.reason ?? "", "reason");
             needString(input.evidence ?? "", "evidence");
-            invocation.status = "uncertain";
-            invocation.unknownAcknowledged = true;
-            invocation.owned = true;
-            this.saveInvocation(invocation);
-            instance.lifecycle = "stopped";
-            instance.phase = "uncertain";
+
+            const marked = this.stepInvocation(invocation, {
+              kind: "mark-unknown",
+              acknowledge: true,
+            });
+
+            this.saveInvocation(marked);
+            this.transitionRun(instance, { kind: "mark-unknown" });
             this.attention(
               instance,
               "uncertain",
               "Outcome unknown",
               input.reason ?? "",
-              invocation.invocationId,
+              marked.invocationId,
               [
                 {
                   name: "reconcile",
@@ -1426,8 +1432,9 @@ export class StateMachineService {
             );
 
             if (!invocation) fail("NOT_FOUND", "Step not found.");
-            invocation.unknownAcknowledged = false;
-            this.applyObservation(instance, invocation, observation);
+            this.applyObservation(instance, invocation, observation, {
+              clearUnknownAcknowledged: true,
+            });
           } else
             this.enqueue(
               instance,
@@ -1511,30 +1518,30 @@ export class StateMachineService {
         };
       }
 
-      if (terminal.has(invocation.status)) fail("STALE_ENTRY", "The step has already ended.");
-      invocation.candidate = candidate;
-      invocation.receivedAt = this.clock();
+      if (isInvocationTerminal(decodeInvocation(invocation).phase))
+        fail("STALE_ENTRY", "The step has already ended.");
+      const receivedAt = this.clock();
 
-      if (
-        invocation.cancelReason === null &&
-        invocation.status !== "cancel-requested" &&
-        invocation.status !== "uncertain"
-      )
-        invocation.status = "result-ready";
-      invocation.dueAt = this.clock();
-      this.saveInvocation(invocation);
+      const updated = this.stepInvocation(invocation, {
+        kind: "submit-result",
+        candidate,
+        receivedAt,
+        dueAt: receivedAt,
+      });
+
+      this.saveInvocation(updated);
       instance.revision++;
       this.saveInstance(instance);
       this.history(instance, "result-ready", {
-        invocationId: invocation.invocationId,
-        attemptId: invocation.attemptId,
-        receivedAt: invocation.receivedAt,
+        invocationId: updated.invocationId,
+        attemptId: updated.attemptId,
+        receivedAt,
       });
 
       return {
         accepted: true as const,
         status: "result-ready" as const,
-        receivedAt: invocation.receivedAt,
+        receivedAt,
       };
     });
 
@@ -1789,83 +1796,62 @@ export class StateMachineService {
     return true;
   }
   wake(): void {
-    this.wakeResolver?.();
-    this.wakeResolver = null;
+    this.loop.wake();
   }
   async run(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      await this.tick();
-
-      if (signal.aborted) break;
-      await new Promise<void>((resolve) => {
-        const done = (): void => {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", done);
-          this.wakeResolver = null;
-          resolve();
-        };
-
-        const timer = setTimeout(done, 1_000);
-        this.wakeResolver = done;
-        signal.addEventListener("abort", done, { once: true });
-      });
-    }
+    return this.loop.run(signal, () => this.tickBody());
   }
   async tick(): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
+    return this.loop.tick(() => this.tickBody());
+  }
+  private async tickBody(): Promise<void> {
+    const owned = this.activeRows(
+      invocationSchema,
+      this.query(
+        "SELECT instance_id,document FROM sm_invocations WHERE owned=1 AND due_at<=? AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_invocations.instance_id) ORDER BY due_at,id LIMIT 100",
+      ).all(this.clock()),
+    );
 
-    try {
-      const owned = this.activeRows(
-        invocationSchema,
-        this.query(
-          "SELECT instance_id,document FROM sm_invocations WHERE owned=1 AND due_at<=? AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_invocations.instance_id) ORDER BY due_at,id LIMIT 100",
-        ).all(this.clock()),
-      );
+    for (const invocation of owned) await this.reconcile(invocation);
 
-      for (const invocation of owned) await this.reconcile(invocation);
+    await this.retireClosed();
 
-      await this.retireClosed();
+    const active = this.activeRows(
+      instanceSchema,
+      this.query(
+        "SELECT id AS instance_id,document FROM sm_instances WHERE lifecycle IN ('running','paused','stopping') AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_instances.id) ORDER BY updated_at,id LIMIT 100",
+      ).all(),
+    );
 
-      const active = this.activeRows(
-        instanceSchema,
-        this.query(
-          "SELECT id AS instance_id,document FROM sm_instances WHERE lifecycle IN ('running','paused','stopping') AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_instances.id) ORDER BY updated_at,id LIMIT 100",
-        ).all(),
-      );
+    for (const original of active) {
+      try {
+        await this.observeDue(original);
 
-      for (const original of active) {
-        try {
-          await this.observeDue(original);
+        const revision = this.tx(() => {
+          const instance = this.instance(original.instanceId);
+          const before = instance.revision;
 
-          const revision = this.tx(() => {
-            const instance = this.instance(original.instanceId);
-            const before = instance.revision;
+          if (instance.lifecycle === "running") this.reduce(instance);
+          this.rotateSubscriptions(instance);
+          this.saveInstance(instance);
+          this.compact(instance);
 
-            if (instance.lifecycle === "running") this.reduce(instance);
-            this.rotateSubscriptions(instance);
-            this.saveInstance(instance);
-            this.compact(instance);
+          return instance.revision === before ? null : instance.revision;
+        });
 
-            return instance.revision === before ? null : instance.revision;
-          });
+        if (revision !== null) this.changed("instance", original.instanceId, revision);
 
-          if (revision !== null) this.changed("instance", original.instanceId, revision);
+        const pending = this.invocations(original.instanceId).find(
+          (invocation) =>
+            invocation.status === "pending" &&
+            (!invocation.nextRetryAt || invocation.nextRetryAt <= this.clock()),
+        );
 
-          const pending = this.invocations(original.instanceId).find(
-            (invocation) =>
-              invocation.status === "pending" &&
-              (!invocation.nextRetryAt || invocation.nextRetryAt <= this.clock()),
-          );
-
-          if (pending) await this.dispatch(pending);
-        } catch (error) {
-          if (error instanceof StateMachineError && error.message.includes("replaced")) throw error;
-          this.quarantine(original.instanceId);
-        }
+        if (pending) await this.dispatch(pending);
+      } catch (error) {
+        if (error instanceof StateMachineError && error.message.includes("replaced")) throw error;
+        this.quarantine(original.instanceId);
       }
-    } finally {
-      this.ticking = false;
     }
   }
   private scheduleRetirement(invocation: Invocation): void {
@@ -1925,10 +1911,8 @@ export class StateMachineService {
           this.query("SELECT document FROM sm_invocations WHERE id=?").get(invocation.invocationId),
         );
 
-        if (current?.attemptId === invocation.attemptId && !current.owned) {
-          current.retired = true;
-          this.saveInvocation(current);
-        }
+        if (current?.attemptId === invocation.attemptId && !current.owned)
+          this.saveInvocation(this.stepInvocation(current, { kind: "retire" }));
 
         this.query("DELETE FROM sm_retirements WHERE attempt_id=?").run(invocation.attemptId);
         const instance = this.instance(invocation.instanceId);
@@ -2132,7 +2116,7 @@ export class StateMachineService {
       const active = this.invocations(instance.instanceId).find(
         (invocation) =>
           invocation.entryId === instance.entryId &&
-          (invocation.owned || !terminal.has(invocation.status)),
+          (invocation.owned || !isInvocationTerminal(decodeInvocation(invocation).phase)),
       );
 
       if (active && !stale) break;
@@ -2177,7 +2161,7 @@ export class StateMachineService {
           error instanceof Error ? error.message : "Guard evaluation failed.",
           null,
         );
-        instance.lifecycle = "paused";
+        this.transitionRun(instance, { kind: "pause-on-fault" });
         break;
       }
 
@@ -2189,7 +2173,7 @@ export class StateMachineService {
           "The machine did not yield within its transition limit.",
           null,
         );
-        instance.lifecycle = "paused";
+        this.transitionRun(instance, { kind: "pause-on-fault" });
         instance.revision++;
         break;
       }
@@ -2236,11 +2220,7 @@ export class StateMachineService {
             this.causeOf(instance, state, event),
           );
           instance.revision++;
-
-          if (instance.pauseAfterStep) {
-            instance.pauseAfterStep = false;
-            instance.lifecycle = "paused";
-          }
+          this.transitionRun(instance, { kind: "complete-pause-after-step" });
 
           break;
         }
@@ -2253,7 +2233,7 @@ export class StateMachineService {
             "Add a default choice transition.",
             null,
           );
-          instance.lifecycle = "paused";
+          this.transitionRun(instance, { kind: "pause-on-fault" });
           break;
         }
 
@@ -2277,7 +2257,7 @@ export class StateMachineService {
           error instanceof Error ? error.message : "Invalid context.",
           null,
         );
-        instance.lifecycle = "paused";
+        this.transitionRun(instance, { kind: "pause-on-fault" });
         break;
       }
 
@@ -2323,9 +2303,7 @@ export class StateMachineService {
       this.enter(instance, transition.to, cause);
 
       if (instance.pauseAfterStep) {
-        instance.pauseAfterStep = false;
-
-        if (instance.lifecycle === "running") instance.lifecycle = "paused";
+        this.transitionRun(instance, { kind: "complete-pause-after-step" });
         break;
       }
 
@@ -2405,9 +2383,8 @@ export class StateMachineService {
 
       if (reason) {
         if (current.admissionReason !== reason || latest.phase !== "queued") latest.revision++;
-        current.admissionReason = reason;
-        this.saveInvocation(current);
-        latest.phase = "queued";
+        this.saveInvocation(this.stepInvocation(current, { kind: "defer-admission", reason }));
+        this.transitionRun(latest, { kind: "set-phase", phase: "queued" });
         this.saveInstance(latest);
 
         return null;
@@ -2458,9 +2435,7 @@ export class StateMachineService {
         const used = latest.budget[subject] ?? 0;
 
         if (used >= this.definition(latest).limits.repairAttemptsPerSubject) {
-          current.status = "cancelled";
-          current.retired = true;
-          this.saveInvocation(current);
+          this.saveInvocation(this.stepInvocation(current, { kind: "exhaust-budget" }));
           this.enqueue(latest, "budget-exhausted", { subject, used }, current.invocationId);
           latest.revision++;
           this.saveInstance(latest);
@@ -2484,31 +2459,31 @@ export class StateMachineService {
         );
       }
 
-      current.status = "dispatching";
-      current.owned = true;
-      current.dispatchedAt = this.clock();
-      current.deadlineAt = this.clock() + current.state.deadlineMs;
-      current.generation = this.generation;
-      current.admissionReason = null;
-      current.nextRetryAt = null;
-      current.dueAt = this.clock() + 1_000;
-      current.authority =
-        authority.reference && authority.scope
-          ? { reference: authority.reference, scope: authority.scope }
-          : null;
+      const admitted = this.stepInvocation(current, {
+        kind: "admit",
+        dispatchedAt: this.clock(),
+        deadlineAt: this.clock() + current.state.deadlineMs,
+        generation: this.generation,
+        dueAt: this.clock() + 1_000,
+        authority:
+          authority.reference && authority.scope
+            ? { reference: authority.reference, scope: authority.scope }
+            : null,
+      });
+
       latest.starts.push(this.clock());
-      latest.phase = "executing";
+      this.transitionRun(latest, { kind: "set-phase", phase: "executing" });
       latest.revision++;
-      this.saveInvocation(current);
+      this.saveInvocation(admitted);
       this.saveInstance(latest);
       this.history(latest, "dispatch", {
-        invocationId: current.invocationId,
-        attemptId: current.attemptId,
-        deadlineAt: current.deadlineAt,
+        invocationId: admitted.invocationId,
+        attemptId: admitted.attemptId,
+        deadlineAt: admitted.deadlineAt,
         generation: this.generation,
       });
 
-      return current;
+      return admitted;
     });
 
     if (!invocation) {
@@ -2590,24 +2565,28 @@ export class StateMachineService {
       const phase = instance.phase;
       const lifecycle = instance.lifecycle;
 
-      if (timedOut && !current.cancelReason) current.cancelReason = "timeout";
+      const cancelReason: CancelReason | null =
+        timedOut && !current.cancelReason
+          ? "timeout"
+          : graceElapsed && !current.cancelReason
+            ? "grace"
+            : null;
 
-      if (graceElapsed && !current.cancelReason) current.cancelReason = "grace";
-      this.applyObservation(instance, current, observation);
+      let updated = this.applyObservation(instance, current, observation, { cancelReason });
 
       if (graceElapsed && observation.status !== "quiescent")
-        this.makeUncertain(
+        updated = this.makeUncertain(
           instance,
-          current,
+          updated,
           "The result was submitted, but the worker has not stopped within 60 seconds.",
         );
 
       if (
         instance.revision === before &&
-        (current.status !== status ||
-          current.threadId !== threadId ||
-          current.confirmedLive !== live ||
-          current.candidate !== candidate ||
+        (updated.status !== status ||
+          updated.threadId !== threadId ||
+          updated.confirmedLive !== live ||
+          updated.candidate !== candidate ||
           instance.phase !== phase ||
           instance.lifecycle !== lifecycle)
       )
@@ -2660,66 +2639,67 @@ export class StateMachineService {
       at: invocation.quiescentAt ?? this.clock(),
     };
   }
-  private makeUncertain(instance: Instance, invocation: Invocation, reason: string): void {
-    invocation.status = "uncertain";
-    invocation.owned = true;
-    invocation.dueAt = this.clock() + limits.reconcileMs;
-    instance.phase = "uncertain";
+  private makeUncertain(instance: Instance, invocation: Invocation, reason: string): Invocation {
+    const uncertain = this.stepInvocation(invocation, {
+      kind: "mark-unknown",
+      acknowledge: false,
+      dueAt: this.clock() + limits.reconcileMs,
+    });
+
+    this.transitionRun(instance, { kind: "set-phase", phase: "uncertain" });
     this.attention(
       instance,
       "uncertain",
       "Outcome unknown",
       reason,
-      invocation.invocationId,
+      uncertain.invocationId,
       [
         {
           name: "reconcile",
           label: "Check outcome",
           targetStateId: null,
           evidenceRequired: false,
-          disabledReason: invocation.confirmedLive ? "The step is confirmed running." : null,
+          disabledReason: uncertain.confirmedLive ? "The step is confirmed running." : null,
         },
       ],
       null,
       {
-        stateId: invocation.state.id,
-        stateTitle: invocation.state.title,
+        stateId: uncertain.state.id,
+        stateTitle: uncertain.state.title,
         outcome: "uncertain",
         reason,
-        invocationId: invocation.invocationId,
-        threadId: invocation.threadId,
+        invocationId: uncertain.invocationId,
+        threadId: uncertain.threadId,
         at: this.clock(),
       },
     );
-    this.saveInvocation(invocation);
+    this.saveInvocation(uncertain);
+    this.transitionRun(instance, { kind: "complete-pause-after-step" });
 
-    if (instance.pauseAfterStep) {
-      instance.pauseAfterStep = false;
-      instance.lifecycle = "paused";
-    }
+    return uncertain;
   }
   private updateAgentInput(
     instance: Instance,
     invocation: Invocation,
     observation: InvocationObservation,
-  ): boolean {
+    threadId: string | null,
+  ): { ok: true } | { ok: false; invocation: Invocation } {
     const waiting = observation.waitingForPerson;
 
-    if (invocation.state.kind !== "agent" && !waiting) return true;
+    if (invocation.state.kind !== "agent" && !waiting) return { ok: true };
 
     if (
       waiting &&
-      (invocation.state.kind !== "agent" ||
-        waiting.threadId !== invocation.threadId ||
-        !waiting.interactionId)
+      (invocation.state.kind !== "agent" || waiting.threadId !== threadId || !waiting.interactionId)
     ) {
-      this.makeUncertain(
-        instance,
-        invocation,
-        "The pending question could not be linked to the exact owned worker.",
-      );
-
-      return false;
+      return {
+        ok: false,
+        invocation: this.makeUncertain(
+          instance,
+          invocation,
+          "The pending question could not be linked to the exact owned worker.",
+        ),
+      };
     }
 
     const questions = rows(
@@ -2766,66 +2746,97 @@ export class StateMachineService {
         "SELECT id FROM sm_attention WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL LIMIT 1",
       ).get(instance.instanceId, instance.entryId)
     ) {
-      instance.phase = "executing";
+      this.transitionRun(instance, { kind: "set-phase", phase: "executing" });
     }
 
-    return true;
+    return { ok: true };
   }
   private applyObservation(
     instance: Instance,
     invocation: Invocation,
     observation: InvocationObservation,
-  ): void {
-    invocation.threadId = observation.threadId ?? invocation.threadId;
-    invocation.confirmedLive = observation.confirmedLive;
-    invocation.retrySafe = observation.retrySafe ?? invocation.retrySafe;
-    invocation.retainedBytes = observation.retainedBytes ?? invocation.retainedBytes;
-    invocation.dueAt = this.clock() + 1_000;
+    options: { clearUnknownAcknowledged?: boolean; cancelReason?: CancelReason | null } = {},
+  ): Invocation {
+    const threadId = observation.threadId ?? invocation.threadId;
+    const confirmedLive = observation.confirmedLive;
+    const retrySafe = observation.retrySafe ?? invocation.retrySafe;
+    const retainedBytes = observation.retainedBytes ?? invocation.retainedBytes;
+    const dueAt = this.clock() + 1_000;
 
     if (observation.status === "uncertain" || observation.status === "not-found") {
-      this.makeUncertain(
+      const observed = this.stepInvocation(invocation, {
+        kind: "observe-uncertain",
+        threadId,
+        confirmedLive,
+        retrySafe,
+        retainedBytes,
+        dueAt,
+      });
+
+      return this.makeUncertain(
         instance,
-        invocation,
+        observed,
         observation.reason ?? "The submission may have started. It will not be submitted again.",
       );
-
-      return;
     }
 
-    if (!this.updateAgentInput(instance, invocation, observation)) return;
+    const inputCheck = this.updateAgentInput(instance, invocation, observation, threadId);
 
-    if (observation.result && !invocation.candidate) {
+    if (!inputCheck.ok) return inputCheck.invocation;
+
+    let candidate = invocation.candidate;
+    let receivedAt = invocation.receivedAt;
+
+    if (observation.result && !candidate) {
       boundJson(observation.result, 16_384);
-      invocation.candidate = observation.result;
-      invocation.receivedAt = this.clock();
+      candidate = observation.result;
+      receivedAt = this.clock();
     }
 
-    if (observation.status === "running" || observation.confirmedLive) {
-      if (invocation.status !== "cancel-requested")
-        invocation.status = invocation.candidate ? "result-ready" : "running";
-      this.saveInvocation(invocation);
+    if (observation.status === "running" || confirmedLive) {
+      let next = invocation;
 
-      return;
+      if (options.cancelReason)
+        next = this.stepInvocation(next, {
+          kind: "request-cancel",
+          reason: options.cancelReason,
+          at: dueAt,
+          setQuiescent: false,
+          preserveExistingReason: true,
+        });
+
+      next = this.stepInvocation(next, {
+        kind: "observe-running",
+        threadId,
+        confirmedLive,
+        retrySafe,
+        retainedBytes,
+        dueAt,
+        candidate,
+        receivedAt,
+      });
+      this.saveInvocation(next);
+
+      return next;
     }
 
-    invocation.confirmedLive = false;
-    invocation.quiescentAt = this.clock();
-    invocation.owned = false;
+    const effectiveCancelReason = invocation.cancelReason ?? options.cancelReason ?? null;
 
-    let result: InvocationResult = invocation.candidate ?? {
+    let result: InvocationResult = candidate ?? {
       type: invocation.state.kind === "agent" ? "no-result" : "failed",
       payload: {},
     };
 
-    if (invocation.receivedAt !== null && invocation.receivedAt > invocation.deadlineAt)
+    if (receivedAt !== null && receivedAt > invocation.deadlineAt)
       result = { type: "timed-out", payload: {} };
 
-    if (invocation.cancelReason === "timeout") result = { type: "timed-out", payload: {} };
+    if (effectiveCancelReason === "timeout") result = { type: "timed-out", payload: {} };
 
-    if (invocation.cancelReason === "cancel" || invocation.cancelReason === "stop")
+    if (effectiveCancelReason === "cancel" || effectiveCancelReason === "stop")
       result = { type: "cancelled", payload: {} };
     const success = result.type === "succeeded" || result.type === "result";
-    invocation.status = success
+
+    const status = success
       ? "succeeded"
       : result.type === "timed-out"
         ? "timed-out"
@@ -2833,53 +2844,61 @@ export class StateMachineService {
           ? "cancelled"
           : "failed";
 
-    this.scheduleRetirement(invocation);
+    const settled = this.stepInvocation(invocation, {
+      kind: "observe-quiescent",
+      at: this.clock(),
+      threadId,
+      retrySafe,
+      retainedBytes,
+      status,
+      candidate,
+      receivedAt,
+      dueAt,
+      clearUnknownAcknowledged: options.clearUnknownAcknowledged,
+    });
+
+    this.scheduleRetirement(settled);
 
     const retry =
       result.type === "failed" &&
-      invocation.retrySafe &&
-      invocation.attempt < invocation.maxAttempts &&
+      settled.retrySafe &&
+      settled.attempt < settled.maxAttempts &&
       instance.lifecycle === "running" &&
       !instance.pauseAfterStep &&
-      (invocation.state.kind === "agent" ||
-        invocation.state.action.retrySafety === "adapter-verified");
+      (settled.state.kind === "agent" || settled.state.action.retrySafety === "adapter-verified");
 
     this.history(instance, "attempt-ended", {
-      invocationId: invocation.invocationId,
-      attemptId: invocation.attemptId,
-      status: invocation.status,
-      quiescentAt: invocation.quiescentAt,
+      invocationId: settled.invocationId,
+      attemptId: settled.attemptId,
+      status: settled.status,
+      quiescentAt: settled.quiescentAt,
     });
 
+    let finalInvocation = settled;
+
     if (retry) {
-      invocation.attempt++;
-      invocation.attemptId = id("try");
-      invocation.status = "pending";
-      invocation.nextRetryAt =
-        this.clock() + (limits.retryBackoffsMs[invocation.attempt - 2] ?? 30_000);
-      invocation.candidate = null;
-      invocation.receivedAt = null;
-      invocation.cancelReason = null;
-      invocation.threadId = null;
-      invocation.dueAt = invocation.nextRetryAt;
-      instance.phase = "retry-wait";
-    } else if (instance.lifecycle === "stopping") {
-      if (
-        !this.invocations(instance.instanceId).some(
-          (other) => other.invocationId !== invocation.invocationId && other.owned,
-        )
-      ) {
-        instance.lifecycle = "stopped";
-        instance.phase = null;
-      }
-    } else if (instance.lifecycle === "stopped") {
-      instance.phase = null;
-    } else if (instance.entryId === invocation.entryId && !invocation.unknownAcknowledged) {
+      const nextRetryAt = this.clock() + (limits.retryBackoffsMs[settled.attempt - 1] ?? 30_000);
+
+      finalInvocation = this.stepInvocation(settled, {
+        kind: "schedule-retry",
+        attemptId: id("try"),
+        attempt: settled.attempt + 1,
+        nextRetryAt,
+      });
+      this.transitionRun(instance, { kind: "set-phase", phase: "retry-wait" });
+    } else if (instance.lifecycle === "stopping" || instance.lifecycle === "stopped") {
+      this.transitionRun(instance, {
+        kind: "owned-work-quiescent",
+        remainingOwned: this.invocations(instance.instanceId).some(
+          (other) => other.invocationId !== settled.invocationId && other.owned,
+        ),
+      });
+    } else if (instance.entryId === settled.entryId && !settled.unknownAcknowledged) {
       const event = this.enqueue(
         instance,
         result.type === "result" ? `result.${result.outcome ?? ""}` : result.type,
         result.payload,
-        invocation.invocationId,
+        settled.invocationId,
       );
 
       if (result.outcome) {
@@ -2893,7 +2912,9 @@ export class StateMachineService {
 
     this.resolveStoppedGates(instance);
     instance.revision++;
-    this.saveInvocation(invocation);
+    this.saveInvocation(finalInvocation);
+
+    return finalInvocation;
   }
   private rotateSubscriptions(instance: Instance): void {
     for (const subscription of this.subscriptions(instance.instanceId, instance.entryId)) {

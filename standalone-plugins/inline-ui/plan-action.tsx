@@ -18,7 +18,7 @@ import {
 
 type Plan = Extract<PlanPreview, { kind: "plan" }>;
 
-type Snapshot =
+export type Snapshot =
   | { kind: "loading" }
   | { kind: "not-plan" }
   | { kind: "unavailable" }
@@ -27,14 +27,231 @@ type Snapshot =
 
 type Load = (reference: PlanReference) => Promise<PlanPreview>;
 
+export type SyncTimer = ReturnType<typeof setTimeout>;
+
+export type SyncPhase =
+  | { kind: "idle"; generation: number }
+  | { kind: "scheduled"; generation: number; timer: SyncTimer }
+  | { kind: "loading"; generation: number; rerun: boolean };
+
+export type SyncEvent =
+  | { type: "SCHEDULE"; createTimer: () => SyncTimer }
+  | { type: "TIMER_FIRED"; timer: SyncTimer }
+  | { type: "REVALIDATE"; force: boolean }
+  | { type: "SETTLE"; snapshot: Snapshot }
+  | { type: "LAST_LISTENER_LEFT" }
+  | { type: "LOAD_COMPLETED"; generation: number; snapshot: Snapshot; hasListeners: boolean };
+
+export type SyncEffect =
+  | { kind: "clear-timer"; timer: SyncTimer }
+  | { kind: "start-load"; generation: number }
+  | { kind: "publish"; snapshot: Snapshot };
+
+export interface SyncTransition {
+  phase: SyncPhase;
+  effects: SyncEffect[];
+}
+
+export interface ExecuteKey {
+  sha256: string;
+  requestId: string;
+}
+
+export type ExecuteState =
+  | { kind: "idle"; lastKey: ExecuteKey | null }
+  | { kind: "starting"; key: ExecuteKey }
+  | { kind: "failed"; message: string; lastKey: ExecuteKey };
+
+export type ExecuteEvent =
+  | { type: "START"; sha256: string; createRequestId: () => string }
+  | { type: "SUCCEED" }
+  | { type: "FAIL"; message: string }
+  | { type: "DISMISS" };
+
 interface Entry {
   snapshot: Snapshot;
   loadedAt: number;
-  generation: number;
-  loading: boolean;
-  again: boolean;
-  scheduled: ReturnType<typeof setTimeout> | null;
+  phase: SyncPhase;
   listeners: Set<() => void>;
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export function transitionSyncPhase(phase: SyncPhase, event: SyncEvent): SyncTransition {
+  switch (phase.kind) {
+    case "idle":
+      switch (event.type) {
+        case "SCHEDULE":
+          return {
+            phase: { kind: "scheduled", generation: phase.generation, timer: event.createTimer() },
+            effects: [],
+          };
+        case "TIMER_FIRED":
+          return { phase, effects: [] };
+        case "REVALIDATE":
+          return {
+            phase: { kind: "loading", generation: phase.generation, rerun: false },
+            effects: [{ kind: "start-load", generation: phase.generation }],
+          };
+        case "SETTLE":
+          return {
+            phase: { kind: "idle", generation: phase.generation + 1 },
+            effects: [{ kind: "publish", snapshot: event.snapshot }],
+          };
+        case "LAST_LISTENER_LEFT":
+          return { phase, effects: [] };
+        case "LOAD_COMPLETED":
+          return { phase, effects: [] };
+        default:
+          return assertNever(event);
+      }
+
+    case "scheduled":
+      switch (event.type) {
+        case "SCHEDULE":
+          return { phase, effects: [] };
+        case "TIMER_FIRED":
+          if (event.timer !== phase.timer) return { phase, effects: [] };
+
+          return {
+            phase: { kind: "loading", generation: phase.generation, rerun: false },
+            effects: [{ kind: "start-load", generation: phase.generation }],
+          };
+        case "REVALIDATE":
+          return {
+            phase: { kind: "loading", generation: phase.generation, rerun: false },
+            effects: [
+              { kind: "clear-timer", timer: phase.timer },
+              { kind: "start-load", generation: phase.generation },
+            ],
+          };
+        case "SETTLE":
+          return {
+            phase: { kind: "idle", generation: phase.generation + 1 },
+            effects: [
+              { kind: "clear-timer", timer: phase.timer },
+              { kind: "publish", snapshot: event.snapshot },
+            ],
+          };
+        case "LAST_LISTENER_LEFT":
+          return {
+            phase: { kind: "idle", generation: phase.generation },
+            effects: [{ kind: "clear-timer", timer: phase.timer }],
+          };
+        case "LOAD_COMPLETED":
+          return { phase, effects: [] };
+        default:
+          return assertNever(event);
+      }
+
+    case "loading":
+      switch (event.type) {
+        case "SCHEDULE":
+          return phase.rerun
+            ? { phase, effects: [] }
+            : {
+                phase: { kind: "loading", generation: phase.generation, rerun: true },
+                effects: [],
+              };
+        case "TIMER_FIRED":
+          return { phase, effects: [] };
+        case "REVALIDATE":
+          return event.force && !phase.rerun
+            ? { phase: { kind: "loading", generation: phase.generation, rerun: true }, effects: [] }
+            : { phase, effects: [] };
+        case "SETTLE":
+          return {
+            phase: { kind: "loading", generation: phase.generation + 1, rerun: phase.rerun },
+            effects: [{ kind: "publish", snapshot: event.snapshot }],
+          };
+        case "LAST_LISTENER_LEFT":
+          return phase.rerun
+            ? {
+                phase: { kind: "loading", generation: phase.generation, rerun: false },
+                effects: [],
+              }
+            : { phase, effects: [] };
+        case "LOAD_COMPLETED": {
+          const effects: SyncEffect[] = [];
+
+          if (event.generation === phase.generation) {
+            effects.push({ kind: "publish", snapshot: event.snapshot });
+
+            if (!phase.rerun || !event.hasListeners) {
+              return { phase: { kind: "idle", generation: phase.generation }, effects };
+            }
+          } else if (!event.hasListeners) {
+            return { phase: { kind: "idle", generation: phase.generation }, effects };
+          }
+
+          effects.push({ kind: "start-load", generation: phase.generation });
+
+          return {
+            phase: { kind: "loading", generation: phase.generation, rerun: false },
+            effects,
+          };
+        }
+
+        default:
+          return assertNever(event);
+      }
+
+    default:
+      return assertNever(phase);
+  }
+}
+
+export function transitionExecuteState(state: ExecuteState, event: ExecuteEvent): ExecuteState {
+  switch (state.kind) {
+    case "idle":
+      switch (event.type) {
+        case "START": {
+          const key =
+            state.lastKey !== null && state.lastKey.sha256 === event.sha256
+              ? state.lastKey
+              : { sha256: event.sha256, requestId: event.createRequestId() };
+
+          return { kind: "starting", key };
+        }
+
+        case "SUCCEED":
+        case "FAIL":
+        case "DISMISS":
+          return state;
+        default:
+          return assertNever(event);
+      }
+
+    case "starting":
+      switch (event.type) {
+        case "START":
+        case "DISMISS":
+          return state;
+        case "SUCCEED":
+          return { kind: "idle", lastKey: null };
+        case "FAIL":
+          return { kind: "failed", message: event.message, lastKey: state.key };
+        default:
+          return assertNever(event);
+      }
+
+    case "failed":
+      switch (event.type) {
+        case "START":
+        case "SUCCEED":
+        case "FAIL":
+          return state;
+        case "DISMISS":
+          return { kind: "idle", lastKey: state.lastKey };
+        default:
+          return assertNever(event);
+      }
+
+    default:
+      return assertNever(state);
+  }
 }
 
 const freshForMs = 5_000;
@@ -61,10 +278,7 @@ function entryFor(key: string): Entry {
   const entry: Entry = {
     snapshot: { kind: "loading" },
     loadedAt: 0,
-    generation: 0,
-    loading: false,
-    again: false,
-    scheduled: null,
+    phase: { kind: "idle", generation: 0 },
     listeners: new Set(),
   };
 
@@ -73,12 +287,7 @@ function entryFor(key: string): Entry {
   for (const [other, candidate] of entries) {
     if (entries.size <= retainedEntries) break;
 
-    if (
-      other !== key &&
-      candidate.listeners.size === 0 &&
-      !candidate.loading &&
-      candidate.scheduled === null
-    )
+    if (other !== key && candidate.listeners.size === 0 && candidate.phase.kind === "idle")
       entries.delete(other);
   }
 
@@ -92,57 +301,89 @@ function publish(entry: Entry, snapshot: Snapshot) {
   for (const listener of entry.listeners) listener();
 }
 
+function dispatchSync(
+  entry: Entry,
+  event: SyncEvent,
+  context?: { reference: PlanReference; load: Load },
+) {
+  const { phase, effects } = transitionSyncPhase(entry.phase, event);
+  entry.phase = phase;
+
+  for (const effect of effects) {
+    switch (effect.kind) {
+      case "clear-timer":
+        clearTimeout(effect.timer);
+        break;
+      case "publish":
+        publish(entry, effect.snapshot);
+        break;
+      case "start-load":
+        if (context === undefined) break;
+
+        void context
+          .load(context.reference)
+          .then(
+            (preview): Snapshot =>
+              preview.kind === "plan" ? { kind: "ready", plan: preview } : preview,
+            (cause: unknown): Snapshot =>
+              pursueAbsent(cause)
+                ? { kind: "unavailable" }
+                : {
+                    kind: "error",
+                    message: cause instanceof Error ? cause.message : "Plan actions unavailable.",
+                  },
+          )
+          .then((snapshot) => {
+            dispatchSync(
+              entry,
+              {
+                type: "LOAD_COMPLETED",
+                generation: effect.generation,
+                snapshot,
+                hasListeners: entry.listeners.size > 0,
+              },
+              context,
+            );
+          });
+        break;
+      default:
+        assertNever(effect);
+    }
+  }
+}
+
 function settle(key: string, snapshot: Snapshot) {
-  const entry = entryFor(key);
-  entry.generation += 1;
-  publish(entry, snapshot);
+  dispatchSync(entryFor(key), { type: "SETTLE", snapshot });
 }
 
 function revalidate(key: string, reference: PlanReference, load: Load, maxAgeMs = 0) {
   const entry = entryFor(key);
+  const force = maxAgeMs === 0;
 
-  if (entry.loading) {
-    if (maxAgeMs === 0) entry.again = true;
+  if (!force && Date.now() - entry.loadedAt < maxAgeMs) return;
 
-    return;
-  }
-
-  if (maxAgeMs > 0 && Date.now() - entry.loadedAt < maxAgeMs) return;
-  entry.loading = true;
-  const generation = entry.generation;
-
-  void load(reference)
-    .then(
-      (preview): Snapshot => (preview.kind === "plan" ? { kind: "ready", plan: preview } : preview),
-      (cause: unknown): Snapshot =>
-        pursueAbsent(cause)
-          ? { kind: "unavailable" }
-          : {
-              kind: "error",
-              message: cause instanceof Error ? cause.message : "Plan actions unavailable.",
-            },
-    )
-    .then((snapshot) => {
-      entry.loading = false;
-
-      if (generation === entry.generation) publish(entry, snapshot);
-      else entry.again = true;
-
-      if (!entry.again) return;
-      entry.again = false;
-      revalidate(key, reference, load);
-    });
+  dispatchSync(entry, { type: "REVALIDATE", force }, { reference, load });
 }
 
 function schedule(key: string, reference: PlanReference, load: Load) {
   const entry = entryFor(key);
 
-  if (entry.scheduled !== null) return;
+  if (entry.listeners.size === 0) return;
 
-  entry.scheduled = setTimeout(() => {
-    entry.scheduled = null;
-    revalidate(key, reference, load);
-  }, coalesceMs);
+  dispatchSync(
+    entry,
+    {
+      type: "SCHEDULE",
+      createTimer: () => {
+        const timer = setTimeout(() => {
+          dispatchSync(entry, { type: "TIMER_FIRED", timer }, { reference, load });
+        }, coalesceMs);
+
+        return timer;
+      },
+    },
+    { reference, load },
+  );
 }
 
 const labels = {
@@ -161,10 +402,27 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
   const key = `${sourceThreadId}\n${href}`;
   const reference = useMemo(() => ({ sourceThreadId, href }), [sourceThreadId, href]);
   const [choice, setChoice] = useState<Selection | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const startingNow = useRef(false);
-  const requestId = useRef<string | null>(null);
+  const [executeState, setExecuteState] = useState<ExecuteState>({ kind: "idle", lastKey: null });
+  const executeStateRef = useRef<ExecuteState>(executeState);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const dispatchExecute = useCallback((event: ExecuteEvent): ExecuteState => {
+    const prev = executeStateRef.current;
+    const next = transitionExecuteState(prev, event);
+    executeStateRef.current = next;
+
+    if (mountedRef.current && next !== prev) setExecuteState(next);
+
+    return next;
+  }, []);
 
   const load = useCallback<Load>(
     (input) =>
@@ -184,6 +442,10 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
 
       return () => {
         entry.listeners.delete(listener);
+
+        if (entry.listeners.size === 0) {
+          dispatchSync(entry, { type: "LAST_LISTENER_LEFT" });
+        }
       };
     },
     [key],
@@ -227,6 +489,9 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
       schedule(key, reference, load);
   });
 
+  const starting = executeState.kind === "starting";
+  const failure = executeState.kind === "failed" ? executeState.message : null;
+
   if (failure !== null || snapshot.kind === "error")
     return (
       <div className="omnyo-inline-file__actions" role="status">
@@ -236,7 +501,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
         <button
           className="omnyo-inline-file__execute"
           onClick={() => {
-            setFailure(null);
+            dispatchExecute({ type: "DISMISS" });
             refresh();
           }}
         >
@@ -260,7 +525,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
   const actionable = execution.kind === "actionable" && run === null && selection !== null;
 
   const execute = async () => {
-    if (startingNow.current) return;
+    if (executeStateRef.current.kind === "starting") return;
 
     if (run?.kind === "started") {
       navigate.toThread(run.threadId);
@@ -276,9 +541,13 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
 
     if (!actionable || selection === null) return;
 
-    startingNow.current = true;
-    setStarting(true);
-    requestId.current ??= crypto.randomUUID();
+    const next = dispatchExecute({
+      type: "START",
+      sha256: plan.sha256,
+      createRequestId: () => crypto.randomUUID(),
+    });
+
+    if (next.kind !== "starting") return;
 
     try {
       const result = await sdk.plugins.callRpc({
@@ -290,7 +559,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
           sha256: plan.sha256,
           environmentId: plan.environmentId,
           selection,
-          requestId: requestId.current,
+          requestId: next.key.requestId,
         },
         outputSchema: runSchema,
       });
@@ -308,12 +577,14 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
         },
       });
 
-      if (result.kind === "started") navigate.toThread(result.threadId);
+      dispatchExecute({ type: "SUCCEED" });
+
+      if (mountedRef.current && result.kind === "started") navigate.toThread(result.threadId);
     } catch (cause) {
-      setFailure(cause instanceof Error ? cause.message : "Could not start the plan.");
-    } finally {
-      startingNow.current = false;
-      setStarting(false);
+      dispatchExecute({
+        type: "FAIL",
+        message: cause instanceof Error ? cause.message : "Could not start the plan.",
+      });
     }
   };
 
@@ -324,7 +595,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
           routing={{ kind: "environment", environmentId: plan.environmentId }}
           value={selection}
           onChange={(next) => {
-            if (!startingNow.current) setChoice(next);
+            if (executeStateRef.current.kind !== "starting") setChoice(next);
           }}
           align="end"
           disabled={starting}

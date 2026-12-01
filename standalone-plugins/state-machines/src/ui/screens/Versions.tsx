@@ -1,6 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
+import {
+  errorFromCatch,
+  newRequestId,
+  type SmError,
+  TRANSPORT_ERROR,
+  useSmClient,
+} from "../data/client.js";
 import type { MachineDefinition } from "../data/contract.js";
 import { useMachines, useVersion, useVersions } from "../data/hooks.js";
 import { useQueryStore } from "../data/query.js";
@@ -123,6 +129,12 @@ export function diffDefinitions(
   return marks;
 }
 
+type CopyDialogState =
+  | { kind: "closed" }
+  | { kind: "confirming"; versionId: string; requestId: string }
+  | { kind: "copying"; versionId: string; requestId: string; attemptEpoch: number }
+  | { kind: "failed"; versionId: string; requestId: string; error: SmError };
+
 export function VersionScreen({
   machineId,
   versionId,
@@ -142,10 +154,35 @@ export function VersionScreen({
   const go = useGo();
   const client = useSmClient();
   const store = useQueryStore();
-  const [copyOpen, setCopyOpen] = useState(false);
-  const [copyError, setCopyError] = useState<SmError | null>(null);
-  const [copying, setCopying] = useState(false);
-  const [requestId] = useState(newRequestId);
+  const [copyDialog, setCopyDialog] = useState<CopyDialogState>({ kind: "closed" });
+  const copyDialogRef = useRef(copyDialog);
+  copyDialogRef.current = copyDialog;
+  const epochRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      epochRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    epochRef.current += 1;
+    setCopyDialog({ kind: "closed" });
+  }, [versionId]);
+
+  const openCopyDialog = () => {
+    epochRef.current += 1;
+    setCopyDialog({ kind: "confirming", versionId, requestId: newRequestId() });
+  };
+
+  const closeCopyDialog = () => {
+    epochRef.current += 1;
+    setCopyDialog({ kind: "closed" });
+  };
 
   const diff = useMemo(
     () =>
@@ -172,13 +209,28 @@ export function VersionScreen({
     );
 
   const copyToDraft = async () => {
-    if (version.data === undefined) return;
+    const active = copyDialogRef.current;
 
-    setCopying(true);
-    setCopyError(null);
+    if (version.data === undefined || (active.kind !== "confirming" && active.kind !== "failed"))
+      return;
+
+    const attemptEpoch = ++epochRef.current;
+    const { requestId } = active;
+
+    const next: CopyDialogState = {
+      kind: "copying",
+      versionId,
+      requestId,
+      attemptEpoch,
+    };
+
+    copyDialogRef.current = next;
+    setCopyDialog(next);
 
     try {
       const draft = await client.call("sm_machine_draft_get", { machineId });
+
+      if (!mountedRef.current || epochRef.current !== attemptEpoch) return;
 
       await client.call("sm_machine_draft_save", {
         machineId,
@@ -186,13 +238,23 @@ export function VersionScreen({
         document: version.data.definition,
         requestId,
       });
+
+      if (!mountedRef.current || epochRef.current !== attemptEpoch) return;
+
       store.refetchMatching(`draft:${machineId}`);
-      setCopyOpen(false);
+      setCopyDialog({ kind: "closed" });
       go({ screen: "draft", machineId, selection: null });
     } catch (caught) {
-      setCopyError(errorFromCatch(caught instanceof Error ? caught : null));
-    } finally {
-      setCopying(false);
+      if (!mountedRef.current || epochRef.current !== attemptEpoch) return;
+
+      const failure = errorFromCatch(caught instanceof Error ? caught : null);
+
+      setCopyDialog({
+        kind: "failed",
+        versionId,
+        requestId: failure.code === TRANSPORT_ERROR ? requestId : newRequestId(),
+        error: failure,
+      });
     }
   };
 
@@ -270,7 +332,7 @@ export function VersionScreen({
                 </option>
               ))}
           </select>
-          <Button onClick={() => setCopyOpen(true)}>Copy to draft</Button>
+          <Button onClick={openCopyDialog}>Copy to draft</Button>
         </>
       }
       banner={
@@ -339,22 +401,26 @@ export function VersionScreen({
         )}
       </div>
       <Dialog
-        open={copyOpen}
-        onOpenChange={setCopyOpen}
+        open={copyDialog.kind !== "closed"}
+        onOpenChange={(open) => (open ? openCopyDialog() : closeCopyDialog())}
         title={`Replace the draft with v${version.data.number}?`}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCopyOpen(false)}>
+            <Button variant="ghost" onClick={closeCopyDialog}>
               Cancel
             </Button>
-            <Button variant="destructive" pending={copying} onClick={() => void copyToDraft()}>
+            <Button
+              variant="destructive"
+              pending={copyDialog.kind === "copying"}
+              onClick={() => void copyToDraft()}
+            >
               Replace draft
             </Button>
           </>
         }
       >
         <p className="m-0 text-sm">Current draft changes are lost.</p>
-        {copyError === null ? null : <ErrorAlert error={copyError} />}
+        {copyDialog.kind === "failed" ? <ErrorAlert error={copyDialog.error} /> : null}
       </Dialog>
     </Page>
   );

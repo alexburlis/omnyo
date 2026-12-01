@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -28,11 +29,16 @@ import {
   inboxRoots,
   rootAttention,
   type ChatNode,
-  type ChatState,
 } from "../lib/grouping.ts";
 import { DOT_OF_STATE, StateDot } from "./state-dot.tsx";
 import { openFromClick } from "./feed.tsx";
 import { chatTapOptions } from "../lib/chat-tap.ts";
+import {
+  transitionCapsuleAlert,
+  transitionCapsulePanel,
+  type CapsuleAlertData as Alert,
+  type PanelPosition,
+} from "../lib/ui-machines.ts";
 
 const ALERT_TIME = 4500;
 
@@ -40,35 +46,12 @@ const NEED_ALERT_TIME = 15_000;
 
 const PANEL_GAP = 8;
 
-interface Alert {
-  id: string;
-  projectId: string;
-  title: string;
-  line: string | null;
-  state: ChatState;
-  label: string;
-  duration: number;
-  raisedAt: number;
-}
-
-interface PanelPosition {
-  left: number;
-  bottom: number;
-  originX: number;
-}
-
-type PanelState = "closed" | "open" | "closing";
-
 function inputKeys(node: ChatNode): string[] {
   const work = node.thread.work;
 
   return [...(work?.requiredInput ?? []), ...(work?.optionalInput ?? [])].map(
     (input) => `${node.thread.id}:${input.id}`,
   );
-}
-
-function dismiss(state: PanelState): PanelState {
-  return state === "open" ? "closing" : state;
 }
 
 function Fold({ children }: { children: ReactNode }) {
@@ -93,12 +76,12 @@ export function LiveCapsule({
   const previous = useRef<ReadonlySet<string> | null>(null);
   const previousNeed = useRef<ReadonlySet<string> | null>(null);
   const previousInputs = useRef<ReadonlySet<string> | null>(null);
-  const alertDeadline = useRef<{ remaining: number; startedAt: number } | null>(null);
-  const [panel, setPanel] = useState<PanelState>("closed");
-  const [position, setPosition] = useState<PanelPosition | null>(null);
-  const [alert, setAlert] = useState<Alert | null>(null);
-  const [alertPaused, setAlertPaused] = useState(false);
+  const [panel, dispatchPanel] = useReducer(transitionCapsulePanel, { kind: "closed" });
+  const [capsuleAlert, dispatchAlert] = useReducer(transitionCapsuleAlert, { kind: "none" });
   const [now, setNow] = useState(() => Date.now());
+
+  const alert = capsuleAlert.kind === "none" ? null : capsuleAlert.alert;
+  const alertPaused = capsuleAlert.kind === "paused";
 
   const visible = useMemo(
     () => threads.filter((thread) => !thread.isHidden && !thread.isArchived),
@@ -187,39 +170,28 @@ export function LiveCapsule({
       next = alertOf(node);
     }
 
-    if (next !== null) setAlert(next);
+    if (next !== null) dispatchAlert({ type: "RAISE", alert: next, now: Date.now() });
   }, [running, tree, glance.cards]);
 
   useEffect(() => {
-    setAlertPaused(false);
-    alertDeadline.current = alert === null ? null : { remaining: alert.duration, startedAt: 0 };
-  }, [alert]);
+    if (capsuleAlert.kind !== "running") return;
+    const timer = setTimeout(() => dispatchAlert({ type: "CLEAR" }), capsuleAlert.remainingMs);
+
+    return () => clearTimeout(timer);
+  }, [capsuleAlert]);
 
   useEffect(() => {
-    const deadline = alertDeadline.current;
-
-    if (alert === null || alertPaused || deadline === null) return;
-    deadline.startedAt = Date.now();
-    const timer = setTimeout(() => setAlert(null), deadline.remaining);
-
-    return () => {
-      clearTimeout(timer);
-      deadline.remaining = Math.max(0, deadline.remaining - (Date.now() - deadline.startedAt));
-    };
-  }, [alert, alertPaused]);
-
-  useEffect(() => {
-    if (panel === "closed") return;
+    if (panel.kind === "closed") return;
     const timer = setInterval(() => setNow(Date.now()), 30_000);
 
     return () => clearInterval(timer);
-  }, [panel]);
+  }, [panel.kind]);
 
   useEffect(() => {
-    if (panel !== "open") return;
+    if (panel.kind !== "open") return;
 
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPanel(dismiss);
+      if (event.key === "Escape") dispatchPanel({ type: "DISMISS" });
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -230,7 +202,7 @@ export function LiveCapsule({
         !pillRef.current?.contains(target) &&
         !panelRef.current?.contains(target)
       )
-        setPanel(dismiss);
+        dispatchPanel({ type: "DISMISS" });
     };
 
     window.addEventListener("keydown", onKey);
@@ -240,40 +212,40 @@ export function LiveCapsule({
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [panel]);
+  }, [panel.kind]);
 
   useLayoutEffect(() => {
-    if (panel !== "closing") return;
+    if (panel.kind !== "closing") return;
     const exits = panelRef.current?.getAnimations() ?? [];
     let current = true;
 
     void Promise.allSettled(exits.map((animation) => animation.finished)).then(() => {
-      if (current) setPanel("closed");
+      if (current) dispatchPanel({ type: "EXIT_DONE" });
     });
 
     return () => {
       current = false;
     };
-  }, [panel]);
+  }, [panel.kind]);
 
-  const place = useCallback(() => {
+  const measurePosition = useCallback((): PanelPosition | null => {
     const rect = pillRef.current?.getBoundingClientRect();
 
-    if (rect === undefined) return;
+    if (rect === undefined) return null;
     const width = Math.min(420, window.innerWidth - 24);
     const center = rect.left + rect.width / 2;
     const left = Math.max(12, Math.min(center - width / 2, window.innerWidth - width - 12));
 
-    setPosition({
+    return {
       left,
       bottom: window.innerHeight - rect.top + PANEL_GAP,
       originX: center - left,
-    });
+    };
   }, []);
 
   const openThread = useCallback(
     (node: ChatNode, split: boolean) => {
-      setPanel(dismiss);
+      dispatchPanel({ type: "DISMISS" });
       navigate.toThread(node.thread.id, chatTapOptions(split));
     },
     [navigate],
@@ -283,7 +255,7 @@ export function LiveCapsule({
   const live = status === "ready" && !empty;
 
   useEffect(() => {
-    if (!live) setPanel("closed");
+    if (!live) dispatchPanel({ type: "FORCE_CLOSE" });
   }, [live]);
 
   if (!live) return null;
@@ -303,7 +275,7 @@ export function LiveCapsule({
   const onPillClick = () => {
     if (alert !== null) {
       const node = tree.nodes.get(alert.id);
-      setAlert(null);
+      dispatchAlert({ type: "CLEAR" });
 
       if (node !== undefined) openThread(node, false);
 
@@ -312,19 +284,18 @@ export function LiveCapsule({
 
     if (!full && inboxMounted && inboxShowsRunning) {
       revealRunningSection();
-      setPanel(dismiss);
+      dispatchPanel({ type: "DISMISS" });
 
       return;
     }
 
-    if (panel === "open") {
-      setPanel(dismiss);
+    if (panel.kind === "open") {
+      dispatchPanel({ type: "DISMISS" });
 
       return;
     }
 
-    place();
-    setPanel("open");
+    dispatchPanel({ type: "OPEN", position: measurePosition() });
   };
 
   const groups = new Map<string, ChatNode[]>();
@@ -345,15 +316,19 @@ export function LiveCapsule({
       data-live-capsule=""
       data-placement={placement}
       data-alert={alert !== null}
-      onPointerEnter={alert === null ? undefined : () => setAlertPaused(true)}
-      onPointerLeave={alert === null ? undefined : () => setAlertPaused(false)}
+      onPointerEnter={
+        alert === null ? undefined : () => dispatchAlert({ type: "PAUSE", now: Date.now() })
+      }
+      onPointerLeave={
+        alert === null ? undefined : () => dispatchAlert({ type: "RESUME", now: Date.now() })
+      }
     >
       <button
         ref={pillRef}
         type="button"
         className="ctl-pill"
         aria-label={label}
-        aria-expanded={full ? panel === "open" : undefined}
+        aria-expanded={full ? panel.kind === "open" : undefined}
         onClick={onPillClick}
       >
         {alert === null ? null : (
@@ -405,19 +380,19 @@ export function LiveCapsule({
           />
         )}
       </button>
-      {panel !== "closed" && position !== null
+      {panel.kind !== "closed"
         ? createPortal(
             <div
               ref={panelRef}
               className="ctl-panel"
               role="dialog"
               aria-label="Live chats"
-              data-state={panel}
-              inert={panel === "closing"}
+              data-state={panel.kind}
+              inert={panel.kind === "closing"}
               style={{
-                left: position.left,
-                bottom: position.bottom,
-                transformOrigin: `${position.originX}px calc(100% + ${PANEL_GAP}px)`,
+                left: panel.position.left,
+                bottom: panel.position.bottom,
+                transformOrigin: `${panel.position.originX}px calc(100% + ${PANEL_GAP}px)`,
               }}
             >
               <div className="ctl-panel-head">

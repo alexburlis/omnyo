@@ -533,3 +533,151 @@ test("agent tool cannot add or modify executable check.argv, target unregistered
 
   await harness.lifecycle.dispose();
 });
+
+test("url action transitions directly to succeeded with a single changed event", async () => {
+  const harness = startPlugin();
+
+  await harness.behavior.callRpc("replace", {
+    projectId: "a",
+    revision: 0,
+    actions: [{ id: "docs", label: "Docs", kind: "url", url: "https://example.com" }],
+  });
+
+  const before = harness.realtimeSignals.length;
+
+  const result = runSchema.parse(
+    await harness.behavior.callRpc("run", { projectId: "a", id: "docs" }),
+  );
+
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.url, "https://example.com");
+  assert.equal(harness.realtimeSignals.length - before, 1);
+  await harness.lifecycle.dispose();
+});
+
+test("stale stop rejection from an earlier runId does not restore a newer stopping run", async () => {
+  const finishExecute = new Map<string, () => void>();
+  const rejectStop = new Map<string, (error: Error) => void>();
+  const runIds: string[] = [];
+
+  const { api, harness } = createFakePluginHost({
+    pluginId: "project-actions",
+    sdk: defaultSdk,
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "execute") {
+        const { runId } = hostContract.execute.input.parse(call.input);
+        runIds.push(runId);
+        await new Promise<void>((resolve) => {
+          finishExecute.set(runId, resolve);
+        });
+
+        return { exitCode: 0, signal: null, stopped: false };
+      }
+
+      if (call.method === "stop") {
+        const { runId } = hostContract.stop.input.parse(call.input);
+
+        return new Promise<{ stopped: boolean }>((_, reject) => {
+          rejectStop.set(runId, reject);
+        });
+      }
+
+      throw new Error(`Unexpected method ${call.method}`);
+    },
+  });
+
+  plugin(api);
+  await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
+
+  const run1 = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const stop1 = harness.behavior.callRpc("stop", { projectId: "a", id: "launch" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const runId1 = runIds[0]!;
+
+  finishExecute.get(runId1)?.();
+  await run1;
+
+  const run2 = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const stop2 = harness.behavior.callRpc("stop", { projectId: "a", id: "launch" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const runId2 = runIds[1]!;
+
+  rejectStop.get(runId1)?.(new Error("stale stop failed"));
+  await assert.rejects(stop1);
+
+  const listed = configSchema
+    .extend({ runs: runSchema.array() })
+    .parse(await harness.behavior.callRpc("list", { projectId: "a" }));
+
+  assert.equal(listed.runs[0]?.status, "stopping");
+
+  rejectStop.get(runId2)?.(new Error("current stop failed"));
+  await assert.rejects(stop2);
+  finishExecute.get(runId2)?.();
+  await run2;
+  await harness.lifecycle.dispose();
+});
+
+test("post-exit activity signal is ignored", async () => {
+  let finish: (() => void) | undefined;
+  let runId = "";
+
+  const { api, harness } = createFakePluginHost({
+    pluginId: "project-actions",
+    sdk: defaultSdk,
+    experimental_callHostRpc: async (call) => {
+      runId = hostContract.execute.input.parse(call.input).runId;
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+
+      return { exitCode: 0, signal: null, stopped: false };
+    },
+  });
+
+  plugin(api);
+  await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
+  const pending = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
+  await new Promise((resolve) => setImmediate(resolve));
+  finish?.();
+  await pending;
+
+  const before = harness.realtimeSignals.length;
+  await harness.behavior.experimental_emitHostSignal("host-a", "activity", {
+    runId,
+    text: "Late activity",
+    progress: null,
+  });
+
+  assert.equal(harness.realtimeSignals.length, before);
+  await harness.lifecycle.dispose();
+});
+
+test("disposing mid-check skips queued rerun and replacing a command check with a url prunes its check", async () => {
+  const { harness, call, checks, holdChecks } = checkedHost();
+  await call("replace", { projectId: "a", revision: 0, actions: [checked] });
+
+  const release = holdChecks();
+  await call("list", { projectId: "a" });
+  await call("run", { projectId: "a", id: "launch" });
+  assert.equal(checks.length, 1);
+
+  await harness.lifecycle.dispose();
+  release();
+  await answered();
+  assert.equal(checks.length, 1);
+
+  const second = checkedHost();
+  await second.call("replace", { projectId: "a", revision: 0, actions: [checked] });
+  await second.states();
+  await second.call("replace", {
+    projectId: "a",
+    revision: 1,
+    actions: [{ id: "launch", label: "Launch", kind: "url", url: "https://example.com" }],
+  });
+  await second.call("replace", { projectId: "a", revision: 2, actions: [checked] });
+  assert.deepEqual(listing.parse(await second.call("list", { projectId: "a" })).states, []);
+  await second.harness.lifecycle.dispose();
+});

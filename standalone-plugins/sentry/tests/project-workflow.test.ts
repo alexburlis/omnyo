@@ -985,3 +985,78 @@ it("stops a project investigation whose coordinator chat was deleted", async () 
     reason: "Stopped; existing source, branches and evidence are preserved",
   });
 });
+
+it("does not overwrite a cancelled batch reason when a late progress read fails", async () => {
+  const f = await solving();
+  const run = await f.queueOne();
+  f.runner.store.updateRun(run.id, { state: "no-fix" });
+  f.runner.store.release(run.id);
+
+  let releaseGet!: () => void;
+
+  const getGate = new Promise<void>((resolve) => {
+    releaseGet = resolve;
+  });
+
+  f.harness.inspection.sdk.stub("threads.get", async () => {
+    await getGate;
+
+    throw new Error("Coordinator read failed after stop");
+  });
+
+  const progressPromise = f.batches.progress();
+  await Promise.resolve();
+  await f.batches.stop(f.batchId);
+  const stoppedReason = f.runner.store.getBatch(f.batchId).reason;
+  releaseGet();
+  await progressPromise;
+  expect(f.runner.store.getBatch(f.batchId)).toMatchObject({
+    state: "cancelled",
+    reason: stoppedReason,
+  });
+});
+
+it("reruns progress when another progress callback arrives mid-flight instead of dropping it", async () => {
+  const f = await solving();
+  const run = await f.queueOne();
+
+  const secondBatch = f.runner.store.saveBatch({
+    ...f.runner.store.getBatch(f.batchId),
+    id: "batch_second",
+    projectId: "proj_other",
+    threadId: "thr_second",
+    runIds: [],
+  });
+
+  let releaseFirstGet!: () => void;
+
+  const firstGetGate = new Promise<void>((resolve) => {
+    releaseFirstGet = resolve;
+  });
+
+  let calls = 0;
+
+  f.harness.inspection.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+    calls++;
+
+    if (threadId === secondBatch.threadId && calls === 1) await firstGetGate;
+
+    return {
+      id: threadId,
+      status: "idle",
+      queuedMessageCount: 0,
+      activeBackgroundAgentCount: 0,
+    };
+  });
+
+  const firstProgress = f.batches.progress();
+  await Promise.resolve();
+
+  f.runner.store.updateRun(run.id, { state: "no-fix" });
+  f.runner.store.release(run.id);
+  const secondProgress = f.batches.progress();
+
+  releaseFirstGet();
+  await Promise.all([firstProgress, secondProgress]);
+  expect(f.runner.store.getBatch(f.batchId).state).toBe("summarizing");
+});

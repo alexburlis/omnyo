@@ -61,6 +61,172 @@ const storedCamera = z.object({
 
 type Geometry = { board: Board; layer: ProjectLayerModel };
 
+type RightPanelState =
+  | { kind: "none" }
+  | { kind: "journal" }
+  | { kind: "workbench"; mode: "inspect" | "sources" }
+  | { kind: "workbench"; mode: "changes"; historyChat: string | null };
+
+interface PanelLayoutState {
+  contentsOpen: boolean;
+  search: string;
+  right: RightPanelState;
+}
+
+type PanelLayoutEvent =
+  | { type: "SET_CONTENTS"; open: boolean; compact: boolean }
+  | { type: "TOGGLE_CONTENTS"; compact: boolean }
+  | { type: "SET_SEARCH"; search: string }
+  | { type: "SET_JOURNAL"; open: boolean; compact: boolean }
+  | { type: "TOGGLE_JOURNAL"; compact: boolean }
+  | { type: "OPEN_WORKBENCH"; mode: WorkbenchMode; historyChat?: string | null; compact: boolean }
+  | { type: "TOGGLE_SOURCES"; compact: boolean }
+  | { type: "CLOSE_WORKBENCH" }
+  | { type: "SET_HISTORY_CHAT"; threadId: string | null }
+  | { type: "SYNC_OPEN_CHAT"; openChat: string | null }
+  | { type: "COLLAPSE_EMPTY_COMPACT" };
+
+type PendingNavigation =
+  | { kind: "idle" }
+  | { kind: "view"; title: string; sectionId: string }
+  | { kind: "node"; sectionId: string; nodeId: string };
+
+type SectionLoadState = "loading" | "reloading";
+
+type CanvasSelection =
+  | { kind: "none" }
+  | { kind: "section"; sectionId: string }
+  | { kind: "node"; sectionId: string; nodeId: string }
+  | { kind: "island"; sectionId: string; islandId: string };
+
+type FormDraft =
+  | { kind: "section"; title: string; placeHere: boolean }
+  | { kind: "view"; title: string; id?: string }
+  | { kind: "rename"; title: string; id: string }
+  | { kind: "rename-view"; title: string; id: string };
+
+type FormModalState =
+  | { kind: "closed" }
+  | { kind: "editing"; draft: FormDraft }
+  | { kind: "saving"; draft: FormDraft; requestId: number };
+
+type SectionMenuState =
+  | { kind: "closed" }
+  | {
+      kind: "open";
+      sectionId: string;
+      point: { x: number; y: number; align: "start" | "end" } | null;
+      anchor: { kind: "node" | "island"; id: string } | null;
+    };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled project state/event: ${JSON.stringify(value)}`);
+}
+
+function transitionPanelLayout(state: PanelLayoutState, event: PanelLayoutEvent): PanelLayoutState {
+  switch (event.type) {
+    case "SET_CONTENTS":
+      return event.open
+        ? {
+            contentsOpen: true,
+            search: state.search,
+            right: event.compact ? state.right : { kind: "none" },
+          }
+        : {
+            contentsOpen: false,
+            search: "",
+            right: state.right,
+          };
+
+    case "TOGGLE_CONTENTS":
+      return transitionPanelLayout(state, {
+        type: "SET_CONTENTS",
+        open: !state.contentsOpen,
+        compact: event.compact,
+      });
+
+    case "SET_SEARCH":
+      return state.search === event.search ? state : { ...state, search: event.search };
+
+    case "SET_JOURNAL":
+      return event.open
+        ? {
+            contentsOpen: event.compact ? state.contentsOpen : false,
+            search: event.compact ? state.search : "",
+            right: { kind: "journal" },
+          }
+        : state.right.kind === "journal"
+          ? { ...state, right: { kind: "none" } }
+          : state;
+
+    case "TOGGLE_JOURNAL":
+      return transitionPanelLayout(state, {
+        type: "SET_JOURNAL",
+        open: state.right.kind !== "journal",
+        compact: event.compact,
+      });
+
+    case "OPEN_WORKBENCH": {
+      const nextRight: RightPanelState =
+        event.mode === "changes"
+          ? {
+              kind: "workbench",
+              mode: "changes",
+              historyChat:
+                event.historyChat !== undefined
+                  ? event.historyChat
+                  : state.right.kind === "workbench" && state.right.mode === "changes"
+                    ? state.right.historyChat
+                    : null,
+            }
+          : { kind: "workbench", mode: event.mode };
+
+      return {
+        contentsOpen: event.compact ? state.contentsOpen : false,
+        search: event.compact ? state.search : "",
+        right: nextRight,
+      };
+    }
+
+    case "TOGGLE_SOURCES":
+      return state.right.kind === "workbench" && state.right.mode === "sources"
+        ? { ...state, right: { kind: "none" } }
+        : transitionPanelLayout(state, {
+            type: "OPEN_WORKBENCH",
+            mode: "sources",
+            compact: event.compact,
+          });
+
+    case "CLOSE_WORKBENCH":
+      return state.right.kind === "workbench" ? { ...state, right: { kind: "none" } } : state;
+
+    case "SET_HISTORY_CHAT":
+      return state.right.kind === "workbench" && state.right.mode === "changes"
+        ? {
+            ...state,
+            right: { kind: "workbench", mode: "changes", historyChat: event.threadId },
+          }
+        : state;
+
+    case "SYNC_OPEN_CHAT":
+      return state.right.kind === "workbench" &&
+        state.right.mode === "changes" &&
+        state.right.historyChat !== null &&
+        state.right.historyChat !== event.openChat
+        ? {
+            ...state,
+            right: { kind: "workbench", mode: "changes", historyChat: null },
+          }
+        : state;
+
+    case "COLLAPSE_EMPTY_COMPACT":
+      return state.contentsOpen ? { ...state, contentsOpen: false, search: "" } : state;
+
+    default:
+      return assertNever(event);
+  }
+}
+
 const emptyWorkspace = { hostId: null, environmentId: null };
 
 const emptySources: readonly SourceState[] = [];
@@ -166,6 +332,18 @@ function ProjectCanvasBody({
   const remember = useProjectHistory(setProject);
   const [error, setError] = useState<string | null>(null);
   const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(new Map());
+  const boardsRef = useRef(boards);
+  boardsRef.current = boards;
+
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [sectionSources, setSectionSources] = useState<ReadonlyMap<string, readonly SourceState[]>>(
     new Map(),
@@ -180,14 +358,41 @@ function ProjectCanvasBody({
   );
 
   const [geometry, setGeometry] = useState<ReadonlyMap<string, Geometry>>(new Map());
-  const requests = useRef(new Set<string>());
+  const requests = useRef(new Map<string, SectionLoadState>());
+  const projectRequestRef = useRef(0);
+  const journalRequestRef = useRef(0);
+  const boardsRequestRef = useRef(0);
+  const formRequestRef = useRef(0);
+  const adoptingRef = useRef(false);
   const [camera, setCamera] = useState(() => remembered(projectId) ?? { x: 40, y: 80, zoom: 0.8 });
   const cameraDetail = useSemanticDetail(camera.zoom);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const commands = useRef<BoardCommands | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const compact = useIsCompactViewport();
-  const [contents, setContentsState] = useState(() => compact || rememberedContents());
+
+  const [panelLayout, setPanelLayout] = useState<PanelLayoutState>(() => ({
+    contentsOpen: compact || rememberedContents(),
+    search: "",
+    right: { kind: "none" },
+  }));
+
+  const dispatchPanel = useCallback(
+    (event: PanelLayoutEvent) => setPanelLayout((current) => transitionPanelLayout(current, event)),
+    [],
+  );
+
+  const contents = panelLayout.contentsOpen;
+  const search = panelLayout.search;
+  const showJournal = panelLayout.right.kind === "journal";
+
+  const mode: WorkbenchMode | null =
+    panelLayout.right.kind === "workbench" ? panelLayout.right.mode : null;
+
+  const historyChat =
+    panelLayout.right.kind === "workbench" && panelLayout.right.mode === "changes"
+      ? panelLayout.right.historyChat
+      : null;
 
   const persistContents = useCallback(
     (value: boolean) => {
@@ -200,51 +405,59 @@ function ProjectCanvasBody({
   );
 
   const setContents = useCallback(
-    (value: boolean) => {
-      setContentsState(value);
-      persistContents(value);
+    (open: boolean) => {
+      dispatchPanel({ type: "SET_CONTENTS", open, compact });
+      persistContents(open);
     },
-    [persistContents],
+    [compact, dispatchPanel, persistContents],
   );
 
-  const toggleContents = useCallback(
-    () =>
-      setContentsState((open) => {
-        persistContents(!open);
+  const toggleContents = useCallback(() => {
+    setPanelLayout((current) => {
+      const next = transitionPanelLayout(current, { type: "TOGGLE_CONTENTS", compact });
+      persistContents(next.contentsOpen);
 
-        return !open;
-      }),
-    [persistContents],
-  );
+      return next;
+    });
+  }, [compact, persistContents]);
 
   const [compactMode, setCompactMode] = useState<"outline" | "board">("outline");
   const outlineVisible = compact && compactMode === "outline";
   const [outlineWorkspace, setOutlineWorkspace] = useState<NodeWorkspace>(emptyWorkspace);
-  const [selectedSection, setSelectedSection] = useState<string | null>(null);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
-  const [selectedIsland, setSelectedIsland] = useState<string | null>(null);
+  const [selection, setSelection] = useState<CanvasSelection>({ kind: "none" });
+  const selectedSection = selection.kind === "none" ? null : selection.sectionId;
+  const selectedNode = selection.kind === "node" ? selection.nodeId : null;
+  const selectedIsland = selection.kind === "island" ? selection.islandId : null;
 
-  const [pendingView, setPendingView] = useState<string | null>(null);
-  const [pendingViewSection, setPendingViewSection] = useState<string | null>(null);
+  const [pendingNavigation, setPendingNavigation] = useState<PendingNavigation>({ kind: "idle" });
+  const pendingView = pendingNavigation.kind === "view" ? pendingNavigation.title : null;
+  const pendingViewSection = pendingNavigation.kind === "view" ? pendingNavigation.sectionId : null;
+
+  const pendingNode =
+    pendingNavigation.kind === "node"
+      ? { sectionId: pendingNavigation.sectionId, nodeId: pendingNavigation.nodeId }
+      : null;
+
   const [navigationRevision, setNavigationRevision] = useState(0);
-
-  const [pendingNode, setPendingNode] = useState<{ sectionId: string; nodeId: string } | null>(
-    null,
-  );
 
   const [openChat, setOpenChat] = useState<string | null>(
     routeKind === "c" ? (routeId ?? null) : null,
   );
 
+  const [syncedOpenChat, setSyncedOpenChat] = useState(openChat);
+
+  if (syncedOpenChat !== openChat) {
+    setSyncedOpenChat(openChat);
+    const synced = transitionPanelLayout(panelLayout, { type: "SYNC_OPEN_CHAT", openChat });
+
+    if (synced !== panelLayout) setPanelLayout(synced);
+  }
+
   const [chatChanges, setChatChanges] = useState<
     Array<{ sectionId: string; nodeId: string; changeId: string }>
   >([]);
 
-  const [historyChat, setHistoryChat] = useState<string | null>(null);
   const attributionRequest = useRef(0);
-  useEffect(() => {
-    setHistoryChat((current) => (current === openChat ? current : null));
-  }, [openChat]);
 
   const refreshChatChanges = useCallback(() => {
     const request = ++attributionRequest.current;
@@ -257,10 +470,10 @@ function ProjectCanvasBody({
 
     void rpc.call("project.chat.changes", { projectId, threadId: openChat }).then(
       (value) => {
-        if (request === attributionRequest.current) setChatChanges(value);
+        if (mountedRef.current && request === attributionRequest.current) setChatChanges(value);
       },
       (reason) => {
-        if (request === attributionRequest.current)
+        if (mountedRef.current && request === attributionRequest.current)
           setError(reason instanceof Error ? reason.message : "Chat changes could not load.");
       },
     );
@@ -271,16 +484,10 @@ function ProjectCanvasBody({
   useEffect(() => {
     if (routeKind === "c" && routeId) setOpenChat(routeId);
   }, [routeKind, routeId]);
-  const [mode, setMode] = useState<WorkbenchMode | null>(null);
 
-  const [form, setForm] = useState<{
-    kind: "section" | "view" | "rename" | "rename-view";
-    title: string;
-    id?: string;
-  } | null>(null);
-
-  const [placeHere, setPlaceHere] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [formModal, setFormModal] = useState<FormModalState>({ kind: "closed" });
+  const form = formModal.kind === "closed" ? null : formModal.draft;
+  const saving = formModal.kind === "saving";
 
   const [journal, setJournal] = useState<
     Array<{
@@ -292,41 +499,16 @@ function ProjectCanvasBody({
     }>
   >([]);
 
-  const [showJournal, setShowJournal] = useState(false);
-
-  useEffect(() => {
-    if (!compact && (showJournal || mode !== null)) setContentsState(false);
-  }, [compact, showJournal, mode]);
-
-  useEffect(() => {
-    if (compact || !contents) return;
-    setShowJournal(false);
-    setMode(null);
-  }, [compact, contents]);
-
-  const lastPanels = useRef({ journal: showJournal, mode });
-
-  useEffect(() => {
-    const previous = lastPanels.current;
-    lastPanels.current = { journal: showJournal, mode };
-
-    if (showJournal && !previous.journal && mode !== null) setMode(null);
-    else if (mode !== null && previous.mode === null && showJournal) setShowJournal(false);
-  }, [showJournal, mode]);
-
-  const [menu, setMenu] = useState<string | null>(null);
-
-  const [menuPoint, setMenuPoint] = useState<{
-    x: number;
-    y: number;
-    align: "start" | "end";
-  } | null>(null);
+  const [sectionMenuState, setSectionMenuState] = useState<SectionMenuState>({ kind: "closed" });
+  const menu = sectionMenuState.kind === "open" ? sectionMenuState.sectionId : null;
+  const menuPoint = sectionMenuState.kind === "open" ? sectionMenuState.point : null;
+  const viewAnchor = sectionMenuState.kind === "open" ? sectionMenuState.anchor : null;
 
   const menuElement = useRef<HTMLDivElement>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!menu) return;
+    if (sectionMenuState.kind !== "open") return;
 
     const outside = (event: PointerEvent) => {
       if (
@@ -334,53 +516,55 @@ function ProjectCanvasBody({
         !menuElement.current?.contains(event.target) &&
         !(event.target instanceof Element && event.target.closest("[data-section-menu-trigger]"))
       )
-        setMenu(null);
+        setSectionMenuState({ kind: "closed" });
     };
 
     document.addEventListener("pointerdown", outside, true);
 
     return () => document.removeEventListener("pointerdown", outside, true);
-  }, [menu]);
+  }, [sectionMenuState.kind]);
 
-  function openMenu(sectionId: string, anchor: Element, point?: { x: number; y: number }) {
-    const board = anchor.closest(".cnv-board")?.getBoundingClientRect();
-    const rect = anchor.getBoundingClientRect();
+  function openMenu(
+    sectionId: string,
+    anchorElement: Element,
+    anchor: { kind: "node" | "island"; id: string } | null,
+    point?: { x: number; y: number },
+  ) {
+    const board = anchorElement.closest(".cnv-board")?.getBoundingClientRect();
+    const rect = anchorElement.getBoundingClientRect();
 
-    setMenuPoint(
-      board
+    setSectionMenuState({
+      kind: "open",
+      sectionId,
+      anchor,
+      point: board
         ? point
           ? { x: point.x - board.left, y: point.y - board.top, align: "start" }
           : { x: rect.right - board.left, y: rect.bottom - board.top + 6, align: "end" }
         : null,
-    );
-    setMenu(sectionId);
+    });
     window.requestAnimationFrame(() =>
       menuElement.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(),
     );
   }
 
-  const [viewAnchor, setViewAnchor] = useState<{ kind: "node" | "island"; id: string } | null>(
-    null,
-  );
-
   const [crossfade, setCrossfade] = useState(false);
   const fadeTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(fadeTimer.current), []);
-  const [search, setSearch] = useState("");
   const others = useOtherCanvases(projectId, search);
 
   const projectName = experimental_useSidebarThreads().projects.find(
     (entry) => entry.id === projectId,
   )?.name;
 
-  useEffect(() => {
-    if (!contents) setSearch("");
-  }, [contents]);
   const [fullScreen, setFullScreen] = useState(false);
 
   const [sectionDraft, setSectionDraft] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
+
+  const sectionDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => sectionDragCleanupRef.current?.(), []);
 
   const initialized = useRef(false);
   const hadRemembered = useRef(remembered(projectId) !== undefined);
@@ -405,20 +589,27 @@ function ProjectCanvasBody({
     if (project === null || settledEmpty.current) return;
     settledEmpty.current = true;
 
-    if (emptyCanvas && compact) setContentsState(false);
-  }, [project, emptyCanvas, compact]);
+    if (emptyCanvas && compact) dispatchPanel({ type: "COLLAPSE_EMPTY_COMPACT" });
+  }, [project, emptyCanvas, compact, dispatchPanel]);
 
   useEffect(() => {
-    if (picker || emptyCanvas)
-      void rpc
-        .call("project.boards", { projectId })
-        .then(setBoardOptions, (reason) =>
-          setError(reason instanceof Error ? reason.message : "Chat boards could not load."),
-        );
+    if (!(picker || emptyCanvas)) return;
+    const requestId = ++boardsRequestRef.current;
+
+    void rpc.call("project.boards", { projectId }).then(
+      (value) => {
+        if (mountedRef.current && requestId === boardsRequestRef.current) setBoardOptions(value);
+      },
+      (reason) => {
+        if (mountedRef.current && requestId === boardsRequestRef.current)
+          setError(reason instanceof Error ? reason.message : "Chat boards could not load.");
+      },
+    );
   }, [rpc, projectId, picker, emptyCanvas]);
 
   function adopt(threadId: string, title: string) {
-    if (adopting) return;
+    if (adoptingRef.current) return;
+    adoptingRef.current = true;
     setAdopting(true);
     void rpc
       .call("project.adopt", {
@@ -429,7 +620,10 @@ function ProjectCanvasBody({
         expectedRevision: project?.revision,
       })
       .then(async (value) => {
+        if (!mountedRef.current) return;
         await remember(value);
+
+        if (!mountedRef.current) return;
         const section = value.sections.find((entry) => entry.originThreadId === threadId);
 
         if (section) {
@@ -439,18 +633,29 @@ function ProjectCanvasBody({
 
         setPicker(false);
       })
-      .catch((reason) =>
-        setError(reason instanceof Error ? reason.message : "The board could not be added."),
-      )
-      .finally(() => setAdopting(false));
+      .catch((reason) => {
+        if (mountedRef.current)
+          setError(reason instanceof Error ? reason.message : "The board could not be added.");
+      })
+      .finally(() => {
+        adoptingRef.current = false;
+
+        if (mountedRef.current) setAdopting(false);
+      });
   }
 
   const refresh = useCallback(() => {
-    void rpc
-      .call("project.get", { projectId })
-      .then(setProject, (reason) =>
-        setError(reason instanceof Error ? reason.message : "Canvas could not load."),
-      );
+    const requestId = ++projectRequestRef.current;
+
+    void rpc.call("project.get", { projectId }).then(
+      (value) => {
+        if (mountedRef.current && requestId === projectRequestRef.current) setProject(value);
+      },
+      (reason) => {
+        if (mountedRef.current && requestId === projectRequestRef.current)
+          setError(reason instanceof Error ? reason.message : "Canvas could not load.");
+      },
+    );
   }, [rpc, projectId]);
 
   useEffect(refresh, [refresh]);
@@ -461,25 +666,44 @@ function ProjectCanvasBody({
   });
 
   const refreshBoard = useCallback(
-    (sectionId: string) => {
-      if (requests.current.has(sectionId)) return;
-      requests.current.add(sectionId);
+    (sectionId: string, force = false) => {
+      const existing = requests.current.get(sectionId);
+
+      if (existing !== undefined) {
+        if (force && existing === "loading") requests.current.set(sectionId, "reloading");
+
+        return;
+      }
+
+      requests.current.set(sectionId, "loading");
       void rpc
         .call("board.get", { board: { sectionId } })
         .then(
           ({ board }) => {
+            if (!mountedRef.current) return;
+
             if (board) setBoards((current) => new Map(current).set(sectionId, board));
             else {
-              setPendingView(null);
+              setPendingNavigation((current) =>
+                current.kind === "view" ? { kind: "idle" } : current,
+              );
               setError("That canvas section is no longer available.");
             }
           },
           (reason) => {
-            setPendingView(null);
+            if (!mountedRef.current) return;
+            setPendingNavigation((current) =>
+              current.kind === "view" ? { kind: "idle" } : current,
+            );
             setError(reason instanceof Error ? reason.message : "Section could not load.");
           },
         )
-        .finally(() => requests.current.delete(sectionId));
+        .finally(() => {
+          const status = requests.current.get(sectionId);
+          requests.current.delete(sectionId);
+
+          if (status === "reloading" && mountedRef.current) refreshBoard(sectionId);
+        });
     },
     [rpc],
   );
@@ -487,7 +711,11 @@ function ProjectCanvasBody({
   useRealtime("canvas.changed", (payload) => {
     const value = z.object({ threadId: z.string() }).safeParse(payload);
 
-    if (value.success && boards.has(value.data.threadId)) refreshBoard(value.data.threadId);
+    if (
+      value.success &&
+      (boardsRef.current.has(value.data.threadId) || requests.current.has(value.data.threadId))
+    )
+      refreshBoard(value.data.threadId, true);
   });
 
   const sections = useMemo(
@@ -650,10 +878,8 @@ function ProjectCanvasBody({
   );
 
   const selectBoardNode = (sectionId: string, nodeId: string) => {
-    setSelectedSection(sectionId);
-    setSelectedNode(nodeId);
-    setSelectedIsland(null);
-    setPendingNode(null);
+    setSelection({ kind: "node", sectionId, nodeId });
+    setPendingNavigation((current) => (current.kind === "node" ? { kind: "idle" } : current));
   };
 
   const jumpNode = useCallback(
@@ -671,8 +897,8 @@ function ProjectCanvasBody({
         show(rect);
         selectBoardNode(sectionId, nodeId);
       } else {
-        setPendingNode({ sectionId, nodeId });
-        setSelectedSection(sectionId);
+        setPendingNavigation({ kind: "node", sectionId, nodeId });
+        setSelection({ kind: "section", sectionId });
         refreshBoard(sectionId);
       }
     },
@@ -680,16 +906,16 @@ function ProjectCanvasBody({
   );
 
   useEffect(() => {
-    if (!pendingNode) return;
-    const value = geometry.get(pendingNode.sectionId);
-    const rect = value?.layer.layout.nodes.get(pendingNode.nodeId);
+    if (pendingNavigation.kind !== "node") return;
+    const value = geometry.get(pendingNavigation.sectionId);
+    const rect = value?.layer.layout.nodes.get(pendingNavigation.nodeId);
 
-    if (rect) jumpNode(pendingNode.sectionId, pendingNode.nodeId);
-    else if (value && !requests.current.has(pendingNode.sectionId)) {
-      setPendingNode(null);
+    if (rect) jumpNode(pendingNavigation.sectionId, pendingNavigation.nodeId);
+    else if (value && !requests.current.has(pendingNavigation.sectionId)) {
+      setPendingNavigation({ kind: "idle" });
       setError("That canvas module is no longer available.");
     }
-  }, [pendingNode, geometry, jumpNode]);
+  }, [pendingNavigation, geometry, jumpNode]);
 
   useEffect(() => {
     const element = root.current;
@@ -720,7 +946,7 @@ function ProjectCanvasBody({
         setContents(false);
 
         if (kind === "s") {
-          setSelectedSection(id);
+          setSelection({ kind: "section", sectionId: id });
           refreshBoard(id);
         }
       }
@@ -800,20 +1026,29 @@ function ProjectCanvasBody({
         ? project?.chats.find((chat) => chat.threadId === view.anchorId)?.regionId
         : view.regionId;
 
-    if (sectionId) setSelectedSection(sectionId);
+    if (sectionId)
+      setSelection((current) =>
+        current.kind !== "none" && current.sectionId === sectionId
+          ? current
+          : { kind: "section", sectionId },
+      );
     const target = targetRect(view);
 
     if (target.kind === "loading") {
-      setPendingView(view.title);
-      setPendingViewSection(target.sectionId);
+      setPendingNavigation((current) =>
+        current.kind === "view" &&
+        current.title === view.title &&
+        current.sectionId === target.sectionId
+          ? current
+          : { kind: "view", title: view.title, sectionId: target.sectionId },
+      );
 
       if (!boards.has(target.sectionId)) refreshBoard(target.sectionId);
 
       return false;
     }
 
-    setPendingView(null);
-    setPendingViewSection(null);
+    setPendingNavigation((current) => (current.kind === "view" ? { kind: "idle" } : current));
 
     if (target.kind === "missing") setError(target.message);
     else {
@@ -836,7 +1071,8 @@ function ProjectCanvasBody({
         ? project.views.find((entry) => entry.id === routeId)
         : undefined;
 
-    if (routeKind === "u" && view) setForm({ kind: "view", title: view.title, id: view.id });
+    if (routeKind === "u" && view)
+      setFormModal({ kind: "editing", draft: { kind: "view", title: view.title, id: view.id } });
 
     const sectionId =
       routeKind === "s"
@@ -849,7 +1085,11 @@ function ProjectCanvasBody({
 
     if (sectionId && sections.some((section) => section.id === sectionId)) {
       lastCompactRoute.current = key;
-      setSelectedSection(sectionId);
+      setSelection((current) =>
+        current.kind !== "none" && current.sectionId === sectionId
+          ? current
+          : { kind: "section", sectionId },
+      );
       setCompactMode("outline");
       refreshBoard(sectionId);
       setContents(false);
@@ -861,34 +1101,49 @@ function ProjectCanvasBody({
     const key = `${routeKind ?? ""}/${routeId ?? ""}`;
 
     if (lastRoute.current === key && initialized.current) return;
-    setPendingView(null);
+
+    const clearPendingView = () =>
+      setPendingNavigation((current) => (current.kind === "view" ? { kind: "idle" } : current));
 
     if (outlineVisible && routeKind === "v" && routeId) {
       const view = project.views.find((entry) => entry.id === routeId);
 
-      if (!view) setError("That view is no longer available.");
-      else if (!openView(view)) return;
+      if (!view) {
+        clearPendingView();
+        setError("That view is no longer available.");
+      } else if (!openView(view)) return;
       lastRoute.current = key;
       initialized.current = true;
 
       return;
     }
 
-    if (size.width === 0 || !commands.current) return;
+    if (size.width === 0 || !commands.current) {
+      clearPendingView();
+
+      return;
+    }
 
     if (routeKind === "s" && routeId) {
+      clearPendingView();
       const section = sections.find((entry) => entry.id === routeId);
 
       if (section) {
-        setSelectedSection(section.id);
+        setSelection((current) =>
+          current.kind !== "none" && current.sectionId === section.id
+            ? current
+            : { kind: "section", sectionId: section.id },
+        );
 
         if (compact) refreshBoard(section.id);
         show(sectionRect(section));
       } else setError("That section is no longer available.");
     } else if (routeKind === "u" && routeId) {
+      clearPendingView();
       const view = project.views.find((entry) => entry.id === routeId);
 
-      if (view) setForm({ kind: "view", title: view.title, id: view.id });
+      if (view)
+        setFormModal({ kind: "editing", draft: { kind: "view", title: view.title, id: view.id } });
       else setError("That view is no longer available.");
     } else if (routeKind === "v" && routeId) {
       const view = project.views.find((entry) => entry.id === routeId);
@@ -896,10 +1151,11 @@ function ProjectCanvasBody({
       if (view) {
         if (!openView(view)) return;
       } else {
-        setPendingView(null);
+        clearPendingView();
         setError("That view is no longer available.");
       }
     } else if (routeKind === "c" && routeId) {
+      clearPendingView();
       const chat = project.chats.find((entry) => entry.threadId === routeId);
 
       if (!chat) {
@@ -922,7 +1178,12 @@ function ProjectCanvasBody({
 
       if (home) {
         if (!openView(home)) return;
-      } else show(bounds);
+      } else {
+        clearPendingView();
+        show(bounds);
+      }
+    } else {
+      clearPendingView();
     }
 
     lastRoute.current = key;
@@ -964,15 +1225,18 @@ function ProjectCanvasBody({
     (operation: Promise<ProjectCanvas>, keepHistory = true): Promise<boolean> =>
       operation
         .then(async (value) => {
+          if (!mountedRef.current) return false;
           setProject(value);
 
           if (keepHistory) await remember(value);
-          setError(null);
+
+          if (mountedRef.current) setError(null);
 
           return true;
         })
         .catch((reason) => {
-          setError(reason instanceof Error ? reason.message : "The change could not be saved.");
+          if (mountedRef.current)
+            setError(reason instanceof Error ? reason.message : "The change could not be saved.");
 
           return false;
         }),
@@ -1053,32 +1317,37 @@ function ProjectCanvasBody({
   );
 
   function saveView(id?: string) {
-    setForm({ kind: "view", title: centerSection?.title ?? "Overview", id });
+    setFormModal({
+      kind: "editing",
+      draft: { kind: "view", title: centerSection?.title ?? "Overview", id },
+    });
   }
 
   function save() {
-    const title = form?.title.trim() ?? "";
+    if (formModal.kind !== "editing") return;
+    const draft = formModal.draft;
+    const title = draft.title.trim();
 
-    if (!form || !title || saving) return;
+    if (!title) return;
     let operation: Promise<ProjectCanvas> | null = null;
 
-    if (form.kind === "section")
+    if (draft.kind === "section")
       operation = rpc.call("project.section.create", {
         ...mutation,
         title,
-        x: placeHere ? viewportRect.x + viewportRect.width / 2 : undefined,
-        y: placeHere ? viewportRect.y + viewportRect.height / 2 : undefined,
+        x: draft.placeHere ? viewportRect.x + viewportRect.width / 2 : undefined,
+        y: draft.placeHere ? viewportRect.y + viewportRect.height / 2 : undefined,
       });
 
-    if (form.kind === "rename" && form.id)
+    if (draft.kind === "rename")
       operation = rpc.call("project.section.update", {
         ...mutation,
-        sectionId: form.id,
+        sectionId: draft.id,
         title,
       });
 
-    if (form.kind === "rename-view" && form.id) {
-      const original = project?.views.find((view) => view.id === form.id);
+    if (draft.kind === "rename-view") {
+      const original = project?.views.find((view) => view.id === draft.id);
 
       if (original)
         operation = rpc.call("project.view.put", {
@@ -1092,7 +1361,7 @@ function ProjectCanvasBody({
         });
     }
 
-    if (form.kind === "view") {
+    if (draft.kind === "view") {
       const overlap = centerSection ? sectionRect(centerSection) : null;
 
       const area = overlap
@@ -1115,7 +1384,7 @@ function ProjectCanvasBody({
 
       operation = rpc.call("project.view.put", {
         ...mutation,
-        id: form.id,
+        id: draft.id,
         title,
         anchorKind: anchor ? "section" : "free",
         regionId: anchor?.id ?? null,
@@ -1129,16 +1398,21 @@ function ProjectCanvasBody({
     }
 
     if (operation === null) {
-      setForm(null);
+      setFormModal({ kind: "closed" });
 
       return;
     }
 
-    setSaving(true);
+    const requestId = ++formRequestRef.current;
+    setFormModal({ kind: "saving", draft, requestId });
     void run(operation).then((saved) => {
-      setSaving(false);
+      if (!mountedRef.current) return;
 
-      if (saved) setForm(null);
+      setFormModal((current) => {
+        if (current.kind !== "saving" || current.requestId !== requestId) return current;
+
+        return saved ? { kind: "closed" } : { kind: "editing", draft: current.draft };
+      });
     });
   }
 
@@ -1167,12 +1441,17 @@ function ProjectCanvasBody({
           );
           break;
         case "changes":
-          setShowJournal((open) => !open);
+          dispatchPanel({ type: "TOGGLE_JOURNAL", compact });
           break;
-        case "sources":
-          setMode((current) => (current === "sources" ? null : "sources"));
-          setSelectedSection((current) => current ?? centerSection?.id ?? sections[0]?.id ?? null);
+        case "sources": {
+          const fallbackSection = selectedSection ?? centerSection?.id ?? sections[0]?.id ?? null;
+
+          if (selectedSection === null && fallbackSection !== null)
+            setSelection({ kind: "section", sectionId: fallbackSection });
+          dispatchPanel({ type: "TOGGLE_SOURCES", compact });
           break;
+        }
+
         case "fit":
           show(bounds);
           break;
@@ -1184,76 +1463,85 @@ function ProjectCanvasBody({
   );
 
   useEffect(() => {
-    if (showJournal)
-      void rpc
-        .call("project.journal", { projectId })
-        .then(setJournal, (reason) =>
-          setError(reason instanceof Error ? reason.message : "Changes could not load."),
-        );
+    if (!showJournal) return;
+    const requestId = ++journalRequestRef.current;
+
+    void rpc.call("project.journal", { projectId }).then(
+      (value) => {
+        if (mountedRef.current && requestId === journalRequestRef.current) setJournal(value);
+      },
+      (reason) => {
+        if (mountedRef.current && requestId === journalRequestRef.current)
+          setError(reason instanceof Error ? reason.message : "Changes could not load.");
+      },
+    );
   }, [rpc, projectId, showJournal, project?.revision]);
 
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+  const escapeHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
 
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
+  escapeHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
 
-      if (
-        !(
-          target === document.body ||
-          (target instanceof Element &&
-            (root.current?.contains(target) || target.closest(".cnv-project-toolbar") !== null))
-        )
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+
+    if (
+      !(
+        target === document.body ||
+        (target instanceof Element &&
+          (root.current?.contains(target) || target.closest(".cnv-project-toolbar") !== null))
       )
-        return;
+    )
+      return;
 
-      const close = (action: () => void) => {
-        event.preventDefault();
-        event.stopPropagation();
-        action();
-      };
-
-      const rowMenu = root.current?.querySelector<HTMLDetailsElement>(
-        "details.cnv-project-row-menu[open]",
-      );
-
-      if (menu)
-        close(() => {
-          const trigger = root.current?.querySelector<HTMLElement>(
-            `[data-section-menu-trigger="${CSS.escape(menu)}"]`,
-          );
-
-          setMenu(null);
-          trigger?.focus();
-        });
-      else if (rowMenu)
-        close(() => {
-          rowMenu.open = false;
-          rowMenu.querySelector<HTMLElement>("summary")?.focus();
-        });
-      else if (form) close(() => setForm(null));
-      else if (returnSection) close(() => setReturnSection(null));
-      else if (contents && !compact) close(() => setContents(false));
-      else if (showJournal) close(() => setShowJournal(false));
-      else if (mode !== null)
-        close(() => {
-          setMode(null);
-          setHistoryChat(null);
-        });
-      else if (openChat) return;
-      else if (selectedNode || selectedIsland)
-        close(() => {
-          setSelectedNode(null);
-          setSelectedIsland(null);
-        });
-      else if (fullScreen) close(() => setFullScreen(false));
+    const close = (action: () => void) => {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
     };
+
+    const rowMenu = root.current?.querySelector<HTMLDetailsElement>(
+      "details.cnv-project-row-menu[open]",
+    );
+
+    if (menu)
+      close(() => {
+        const trigger = root.current?.querySelector<HTMLElement>(
+          `[data-section-menu-trigger="${CSS.escape(menu)}"]`,
+        );
+
+        setSectionMenuState({ kind: "closed" });
+        trigger?.focus();
+      });
+    else if (rowMenu)
+      close(() => {
+        rowMenu.open = false;
+        rowMenu.querySelector<HTMLElement>("summary")?.focus();
+      });
+    else if (form) close(() => setFormModal({ kind: "closed" }));
+    else if (returnSection) close(() => setReturnSection(null));
+    else if (contents && !compact) close(() => setContents(false));
+    else if (showJournal) close(() => dispatchPanel({ type: "SET_JOURNAL", open: false, compact }));
+    else if (mode !== null) close(() => dispatchPanel({ type: "CLOSE_WORKBENCH" }));
+    else if (openChat) return;
+    else if (selectedNode || selectedIsland)
+      close(() =>
+        setSelection((current) =>
+          current.kind === "node" || current.kind === "island"
+            ? { kind: "section", sectionId: current.sectionId }
+            : current,
+        ),
+      );
+    else if (fullScreen) close(() => setFullScreen(false));
+  };
+
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => escapeHandlerRef.current(event);
 
     window.addEventListener("keydown", escape, true);
 
     return () => window.removeEventListener("keydown", escape, true);
-  });
+  }, []);
 
   useEffect(() => {
     const outside = (event: PointerEvent) => {
@@ -1288,86 +1576,89 @@ function ProjectCanvasBody({
     return () => window.cancelAnimationFrame(frame);
   }, [contents, showJournal, mode, form, menu, returnSection]);
 
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("input,textarea,select,[contenteditable=true]")
+    )
+      return;
+
+    if (!(event.target instanceof Node) || !root.current?.contains(event.target)) return;
+
+    if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Escape") return;
+
+    if (event.target instanceof Element && event.target.closest('[role="tree"], button, summary'))
+      return;
+
+    if (["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key) && currentBoard) {
+      const nodes = readingGroups(currentBoard).flatMap((group) => group.nodes);
+      const current = nodes.findIndex((node) => node.id === selectedNode);
+      const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+      const next = nodes[Math.max(0, Math.min(nodes.length - 1, current + direction))];
+
+      if (next && selectedSection) {
+        event.preventDefault();
+        setSelection({ kind: "node", sectionId: selectedSection, nodeId: next.id });
+
+        if (!outlineVisible) jumpNode(selectedSection, next.id);
+        root.current?.querySelectorAll<HTMLElement>("[data-node-id]").forEach((element) => {
+          if (element.dataset.nodeId === next.id && element.offsetParent !== null) element.focus();
+        });
+      }
+    }
+
+    if (event.key.toLowerCase() === "c") toggleContents();
+
+    if (event.key.toLowerCase() === "b") saveView();
+
+    if (event.key.toLowerCase() === "f") {
+      const rect =
+        selectedNode && selectedSection
+          ? geometry.get(selectedSection)?.layer.layout.nodes.get(selectedNode)
+          : centerSection
+            ? sectionRect(centerSection)
+            : undefined;
+
+      show(rect ?? bounds);
+    }
+
+    if (event.key === "0") {
+      const overview = project?.views.find((view) => view.id === projectOverviewId(projectId));
+
+      if (overview) jump("v", overview.id);
+    }
+
+    if (/^[1-9]$/u.test(event.key)) {
+      const view = project?.views[Number(event.key) - 1];
+
+      if (view) jump("v", view.id);
+    }
+
+    if (event.key === "[" || event.key === "]") {
+      const views = project?.views ?? [];
+      const index = views.findIndex((view) => view.id === routeId);
+      const forward = event.key === "]";
+
+      const view =
+        index === -1
+          ? forward
+            ? views[0]
+            : views.at(-1)
+          : views[(index + (forward ? 1 : -1) + views.length) % views.length];
+
+      if (view) jump("v", view.id);
+    }
+  };
+
   useEffect(() => {
-    const keys = (event: KeyboardEvent) => {
-      if (
-        event.target instanceof Element &&
-        event.target.closest("input,textarea,select,[contenteditable=true]")
-      )
-        return;
-
-      if (!(event.target instanceof Node) || !root.current?.contains(event.target)) return;
-
-      if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Escape") return;
-
-      if (event.target instanceof Element && event.target.closest('[role="tree"], button, summary'))
-        return;
-
-      if (["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key) && currentBoard) {
-        const nodes = readingGroups(currentBoard).flatMap((group) => group.nodes);
-        const current = nodes.findIndex((node) => node.id === selectedNode);
-        const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-        const next = nodes[Math.max(0, Math.min(nodes.length - 1, current + direction))];
-
-        if (next && selectedSection) {
-          event.preventDefault();
-          setSelectedNode(next.id);
-
-          if (!outlineVisible) jumpNode(selectedSection, next.id);
-          root.current?.querySelectorAll<HTMLElement>("[data-node-id]").forEach((element) => {
-            if (element.dataset.nodeId === next.id && element.offsetParent !== null)
-              element.focus();
-          });
-        }
-      }
-
-      if (event.key.toLowerCase() === "c") toggleContents();
-
-      if (event.key.toLowerCase() === "b") saveView();
-
-      if (event.key.toLowerCase() === "f") {
-        const rect =
-          selectedNode && selectedSection
-            ? geometry.get(selectedSection)?.layer.layout.nodes.get(selectedNode)
-            : centerSection
-              ? sectionRect(centerSection)
-              : undefined;
-
-        show(rect ?? bounds);
-      }
-
-      if (event.key === "0") {
-        const overview = project?.views.find((view) => view.id === projectOverviewId(projectId));
-
-        if (overview) jump("v", overview.id);
-      }
-
-      if (/^[1-9]$/u.test(event.key)) {
-        const view = project?.views[Number(event.key) - 1];
-
-        if (view) jump("v", view.id);
-      }
-
-      if (event.key === "[" || event.key === "]") {
-        const views = project?.views ?? [];
-        const index = views.findIndex((view) => view.id === routeId);
-        const forward = event.key === "]";
-
-        const view =
-          index === -1
-            ? forward
-              ? views[0]
-              : views.at(-1)
-            : views[(index + (forward ? 1 : -1) + views.length) % views.length];
-
-        if (view) jump("v", view.id);
-      }
-    };
+    const keys = (event: KeyboardEvent) => keyHandlerRef.current(event);
 
     window.addEventListener("keydown", keys);
 
     return () => window.removeEventListener("keydown", keys);
-  });
+  }, []);
 
   const targetSection = sections.find((section) => section.id === selectedSection) ?? centerSection;
   const targetLayer = targetSection ? geometry.get(targetSection.id)?.layer : undefined;
@@ -1430,19 +1721,21 @@ function ProjectCanvasBody({
     return { nodes, layout };
   }, [sections, geometry, bounds]);
 
-  const selectLayerIsland = useCallback((sectionId: string, islandId: string) => {
-    setSelectedSection(sectionId);
-    setSelectedIsland(islandId);
-    setSelectedNode(null);
-    setMode("inspect");
-  }, []);
+  const selectLayerIsland = useCallback(
+    (sectionId: string, islandId: string) => {
+      setSelection({ kind: "island", sectionId, islandId });
+      dispatchPanel({ type: "OPEN_WORKBENCH", mode: "inspect", compact });
+    },
+    [compact, dispatchPanel],
+  );
 
-  const selectLayerNode = useCallback((sectionId: string, node: CanvasNode) => {
-    setSelectedSection(sectionId);
-    setSelectedNode(node.id);
-    setSelectedIsland(null);
-    setMode("inspect");
-  }, []);
+  const selectLayerNode = useCallback(
+    (sectionId: string, node: CanvasNode) => {
+      setSelection({ kind: "node", sectionId, nodeId: node.id });
+      dispatchPanel({ type: "OPEN_WORKBENCH", mode: "inspect", compact });
+    },
+    [compact, dispatchPanel],
+  );
 
   const moveLayerNode = useCallback(
     (sectionId: string, id: string, position: { x: number; y: number }) => {
@@ -1477,6 +1770,7 @@ function ProjectCanvasBody({
     if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button")))
       return;
     event.stopPropagation();
+    sectionDragCleanupRef.current?.();
     const start = { x: event.clientX, y: event.clientY };
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
@@ -1490,11 +1784,17 @@ function ProjectCanvasBody({
         });
     };
 
-    const stop = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId) return;
+    const cleanupDrag = () => {
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", stop);
       target.removeEventListener("pointercancel", cancel);
+      target.removeEventListener("lostpointercapture", cancel);
+      sectionDragCleanupRef.current = null;
+    };
+
+    const stop = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      cleanupDrag();
       const x = Math.round((section.x + (next.clientX - start.x) / camera.zoom) / 40) * 40;
       const y = Math.round((section.y + (next.clientY - start.y) / camera.zoom) / 40) * 40;
       setSectionDraft(null);
@@ -1504,15 +1804,15 @@ function ProjectCanvasBody({
     };
 
     const cancel = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", stop);
-      target.removeEventListener("pointercancel", cancel);
+      cleanupDrag();
       setSectionDraft(null);
     };
 
+    sectionDragCleanupRef.current = cleanupDrag;
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", stop);
     target.addEventListener("pointercancel", cancel);
+    target.addEventListener("lostpointercapture", cancel);
   }
 
   function sectionMenu(section: ProjectSection) {
@@ -1528,7 +1828,7 @@ function ProjectCanvasBody({
         data-tone={destructive ? "destructive" : undefined}
         onClick={() => {
           onClick();
-          setMenu(null);
+          setSectionMenuState({ kind: "closed" });
         }}
       >
         <Icon name={icon} className="cnv-project-icon" aria-hidden />
@@ -1544,7 +1844,10 @@ function ProjectCanvasBody({
         onPointerDown={(event) => event.stopPropagation()}
       >
         {menuButton("Edit", "Rename", () =>
-          setForm({ kind: "rename", id: section.id, title: section.title }),
+          setFormModal({
+            kind: "editing",
+            draft: { kind: "rename", id: section.id, title: section.title },
+          }),
         )}
         {menuButton(
           "Pin",
@@ -1593,8 +1896,12 @@ function ProjectCanvasBody({
             value === "sources" ? "Plug02" : "Clock",
             value === "sources" ? "Sources" : "Section changes",
             () => {
-              setSelectedSection(section.id);
-              setMode(value);
+              setSelection((current) =>
+                current.kind !== "none" && current.sectionId === section.id
+                  ? current
+                  : { kind: "section", sectionId: section.id },
+              );
+              dispatchPanel({ type: "OPEN_WORKBENCH", mode: value, compact });
             },
           ),
         )}
@@ -1663,7 +1970,12 @@ function ProjectCanvasBody({
       <button
         type="button"
         className="cnv-project-quiet-button"
-        onClick={() => setForm({ kind: "section", title: "New section" })}
+        onClick={() =>
+          setFormModal({
+            kind: "editing",
+            draft: { kind: "section", title: "New section", placeHere: false },
+          })
+        }
       >
         <Icon name="Plus" className="cnv-project-icon" aria-hidden />
         Add an empty section instead
@@ -1819,7 +2131,15 @@ function ProjectCanvasBody({
             workspace={outlineWorkspace}
             sources={editor.sources}
             selected={selectedNode}
-            onSelect={setSelectedNode}
+            onSelect={(nodeId) =>
+              setSelection((current) =>
+                current.kind === "none"
+                  ? current
+                  : nodeId === null
+                    ? { kind: "section", sectionId: current.sectionId }
+                    : { kind: "node", sectionId: current.sectionId, nodeId },
+              )
+            }
             anchor={{
               kind:
                 routeKind === "v"
@@ -1884,7 +2204,9 @@ function ProjectCanvasBody({
           initialViewport={camera}
           onViewportChange={updateCamera}
           onSelect={() => {
-            setSelectedNode(null);
+            setSelection((current) =>
+              current.kind === "node" ? { kind: "section", sectionId: current.sectionId } : current,
+            );
           }}
           onCommands={(value) => {
             commands.current = value;
@@ -1911,15 +2233,18 @@ function ProjectCanvasBody({
                         ?.closest("[data-island-id]")
                         ?.getAttribute("data-island-id");
 
-                      setViewAnchor(
-                        nodeId
-                          ? { kind: "node", id: nodeId }
-                          : islandId
-                            ? { kind: "island", id: islandId }
-                            : null,
+                      const anchor = nodeId
+                        ? { kind: "node" as const, id: nodeId }
+                        : islandId
+                          ? { kind: "island" as const, id: islandId }
+                          : null;
+
+                      setSelection((current) =>
+                        current.kind !== "none" && current.sectionId === section.id
+                          ? current
+                          : { kind: "section", sectionId: section.id },
                       );
-                      setSelectedSection(section.id);
-                      openMenu(section.id, event.currentTarget, {
+                      openMenu(section.id, event.currentTarget, anchor, {
                         x: event.clientX,
                         y: event.clientY,
                       });
@@ -1999,11 +2324,14 @@ function ProjectCanvasBody({
                           aria-expanded={menu === section.id}
                           title="Section options"
                           onClick={(event) => {
-                            setSelectedSection(section.id);
-                            setViewAnchor(null);
+                            setSelection((current) =>
+                              current.kind !== "none" && current.sectionId === section.id
+                                ? current
+                                : { kind: "section", sectionId: section.id },
+                            );
 
-                            if (menu === section.id) setMenu(null);
-                            else openMenu(section.id, event.currentTarget);
+                            if (menu === section.id) setSectionMenuState({ kind: "closed" });
+                            else openMenu(section.id, event.currentTarget, null);
                           }}
                         >
                           <Icon name="MoreHorizontal" className="cnv-project-icon" aria-hidden />
@@ -2062,7 +2390,11 @@ function ProjectCanvasBody({
                         }}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={() => {
-                          setSelectedSection(section.id);
+                          setSelection((current) =>
+                            current.kind !== "none" && current.sectionId === section.id
+                              ? current
+                              : { kind: "section", sectionId: section.id },
+                          );
                           show(frame.rect);
                         }}
                       >
@@ -2147,9 +2479,17 @@ function ProjectCanvasBody({
         }}
         onJumpNode={jumpNode}
         onChanges={(sectionId, threadId) => {
-          setSelectedSection(sectionId);
-          setHistoryChat((current) => (current === threadId ? null : threadId));
-          setMode("changes");
+          setSelection((current) =>
+            current.kind !== "none" && current.sectionId === sectionId
+              ? current
+              : { kind: "section", sectionId },
+          );
+          dispatchPanel({
+            type: "OPEN_WORKBENCH",
+            mode: "changes",
+            historyChat: historyChat === threadId ? null : threadId,
+            compact,
+          });
         }}
       />
       <ProjectDrawer
@@ -2176,7 +2516,7 @@ function ProjectCanvasBody({
             aria-label="Find a section, view or canvas"
             placeholder="Find a section, view or canvas"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => dispatchPanel({ type: "SET_SEARCH", search: event.target.value })}
           />
         </label>
         <ProjectContentsTree>
@@ -2235,7 +2575,10 @@ function ProjectCanvasBody({
                       type="button"
                       className="cnv-project-menu-item"
                       onClick={() =>
-                        setForm({ kind: "rename-view", id: view.id, title: view.title })
+                        setFormModal({
+                          kind: "editing",
+                          draft: { kind: "rename-view", id: view.id, title: view.title },
+                        })
                       }
                     >
                       <Icon name="Edit" className="cnv-project-icon" aria-hidden />
@@ -2244,7 +2587,12 @@ function ProjectCanvasBody({
                     <button
                       type="button"
                       className="cnv-project-menu-item"
-                      onClick={() => setForm({ kind: "view", id: view.id, title: view.title })}
+                      onClick={() =>
+                        setFormModal({
+                          kind: "editing",
+                          draft: { kind: "view", id: view.id, title: view.title },
+                        })
+                      }
                     >
                       <Icon name="Target" className="cnv-project-icon" aria-hidden />
                       Update to current position
@@ -2360,8 +2708,7 @@ function ProjectCanvasBody({
                       type="button"
                       className="cnv-project-row"
                       onClick={() => {
-                        setSelectedSection(section.id);
-                        setSelectedIsland(frame.id);
+                        setSelection({ kind: "island", sectionId: section.id, islandId: frame.id });
 
                         if (compact) {
                           setCompactMode("outline");
@@ -2419,7 +2766,12 @@ function ProjectCanvasBody({
           <button
             type="button"
             className="cnv-project-quiet-button"
-            onClick={() => setForm({ kind: "section", title: "New section" })}
+            onClick={() =>
+              setFormModal({
+                kind: "editing",
+                draft: { kind: "section", title: "New section", placeHere: false },
+              })
+            }
           >
             <Icon name="Plus" className="cnv-project-icon" aria-hidden />
             Add section
@@ -2516,7 +2868,7 @@ function ProjectCanvasBody({
       <ProjectDrawer
         open={form !== null}
         onOpenChange={(open) => {
-          if (!open) setForm(null);
+          if (!open) setFormModal({ kind: "closed" });
         }}
         label="Save canvas item"
         className="cnv-project-form"
@@ -2551,7 +2903,13 @@ function ProjectCanvasBody({
                 value={form.title}
                 autoFocus
                 onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) => setForm({ ...form, title: event.target.value })}
+                onChange={(event) =>
+                  setFormModal((current) =>
+                    current.kind === "editing"
+                      ? { kind: "editing", draft: { ...current.draft, title: event.target.value } }
+                      : current,
+                  )
+                }
                 maxLength={200}
                 required
               />
@@ -2560,8 +2918,17 @@ function ProjectCanvasBody({
               <label className="flex items-center gap-2 text-muted-foreground cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={placeHere}
-                  onChange={(event) => setPlaceHere(event.target.checked)}
+                  checked={form.placeHere}
+                  onChange={(event) =>
+                    setFormModal((current) =>
+                      current.kind === "editing" && current.draft.kind === "section"
+                        ? {
+                            kind: "editing",
+                            draft: { ...current.draft, placeHere: event.target.checked },
+                          }
+                        : current,
+                    )
+                  }
                 />
                 Place it where I am looking
               </label>
@@ -2570,7 +2937,7 @@ function ProjectCanvasBody({
               <button
                 type="button"
                 className="cnv-project-quiet-button"
-                onClick={() => setForm(null)}
+                onClick={() => setFormModal({ kind: "closed" })}
               >
                 Cancel
               </button>
@@ -2588,7 +2955,7 @@ function ProjectCanvasBody({
       </ProjectDrawer>
       <ProjectDrawer
         open={showJournal}
-        onOpenChange={setShowJournal}
+        onOpenChange={(open) => dispatchPanel({ type: "SET_JOURNAL", open, compact })}
         label="Project changes"
         className="cnv-project-journal"
       >
@@ -2598,7 +2965,7 @@ function ProjectCanvasBody({
             type="button"
             className="cnv-project-icon-button"
             aria-label="Close Project Changes"
-            onClick={() => setShowJournal(false)}
+            onClick={() => dispatchPanel({ type: "SET_JOURNAL", open: false, compact })}
           >
             <Icon name="X" className="cnv-project-icon" aria-hidden />
           </button>
@@ -2655,10 +3022,7 @@ function ProjectCanvasBody({
       <ProjectDrawer
         open={mode !== null && currentBoard !== null && selectedSection !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setMode(null);
-            setHistoryChat(null);
-          }
+          if (!open) dispatchPanel({ type: "CLOSE_WORKBENCH" });
         }}
         label={
           mode === "sources" ? "Sources" : mode === "changes" ? "Section changes" : "Module details"
@@ -2669,11 +3033,10 @@ function ProjectCanvasBody({
           <EditorWorkbench
             threadId={selectedSection}
             mode={mode}
-            onMode={setMode}
-            onClose={() => {
-              setMode(null);
-              setHistoryChat(null);
-            }}
+            onMode={(nextMode) =>
+              dispatchPanel({ type: "OPEN_WORKBENCH", mode: nextMode, compact })
+            }
+            onClose={() => dispatchPanel({ type: "CLOSE_WORKBENCH" })}
             board={currentBoard}
             historyError={editor.historyError}
             selectedNode={currentBoard.nodes.find((node) => node.id === selectedNode) ?? null}
@@ -2700,7 +3063,13 @@ function ProjectCanvasBody({
             }
             busy={editor.busy}
             actions={editor.actions}
-            onSelectNode={setSelectedNode}
+            onSelectNode={(nodeId) =>
+              setSelection((current) =>
+                current.kind === "none"
+                  ? current
+                  : { kind: "node", sectionId: current.sectionId, nodeId },
+              )
+            }
           />
         ) : null}
       </ProjectDrawer>

@@ -41,14 +41,15 @@ interface Lease {
 
 function readLease(): Lease | null {
   try {
-    const parsed = JSON.parse(localStorage.getItem(LEASE_KEY) ?? "null") as Partial<Lease> | null;
-    return parsed && typeof parsed.owner === "string" && typeof parsed.expiresAt === "number"
-      ? {
-          owner: parsed.owner,
-          expiresAt: parsed.expiresAt,
-          priority: typeof parsed.priority === "number" ? parsed.priority : 0,
-        }
-      : null;
+    const raw: unknown = JSON.parse(localStorage.getItem(LEASE_KEY) ?? "null");
+    if (!raw || typeof raw !== "object") return null;
+    const owner = "owner" in raw && typeof raw.owner === "string" ? raw.owner : null;
+    const expiresAt =
+      "expiresAt" in raw && typeof raw.expiresAt === "number" ? raw.expiresAt : null;
+    if (owner === null || expiresAt === null) return null;
+    const priority = "priority" in raw && typeof raw.priority === "number" ? raw.priority : 0;
+
+    return { owner, expiresAt, priority };
   } catch {
     return null;
   }
@@ -91,15 +92,28 @@ export function audioActivationStatus(): "active" | "blocked" | "unknown" {
   return status === "active" || status === "blocked" ? status : "unknown";
 }
 
+type AudioClientState =
+  | { kind: "polling"; controller: AbortController }
+  | { kind: "waiting"; controller: AbortController; timer: ReturnType<typeof setTimeout> }
+  | { kind: "stopped" };
+
 export function startAudioClient(pluginId: string, signal: AbortSignal): () => void {
+  if (signal.aborted) return () => {};
+
+  const controller = new AbortController();
+  const clientSignal = controller.signal;
   const clientId = crypto.randomUUID();
+  let state: AudioClientState = { kind: "polling", controller };
   let cursor = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let latestConfig = normalizeConfig(null);
   const highlights = new Map<HTMLElement, Animation>();
 
+  function isStopped(): boolean {
+    return state.kind === "stopped" || clientSignal.aborted;
+  }
+
   function highlightChat(threadId: string): void {
-    if (signal.aborted || document.visibilityState !== "visible") return;
+    if (isStopped() || document.visibilityState !== "visible") return;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     for (const link of document.querySelectorAll<HTMLElement>("a[data-sidebar-thread-id]")) {
       if (link.dataset.sidebarThreadId !== threadId) continue;
@@ -133,26 +147,34 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
       ),
     (notification) =>
       void (async () => {
+        if (isStopped()) return;
         if (notification.kind === "completed") {
           if (notification.turnSeq === undefined) return;
           const response = await fetch(
             `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/completion?threadId=${encodeURIComponent(notification.threadId)}&turnSeq=${notification.turnSeq}`,
-            { cache: "no-store", signal },
+            { cache: "no-store", signal: clientSignal },
           );
+          if (isStopped()) return;
           if (!response.ok) throw new Error(`completion verification returned ${response.status}`);
-          if ((await response.json()).play !== true) return;
+          const verification = await response.json();
+          if (isStopped()) return;
+          if (verification.play !== true) return;
         }
-        if (signal.aborted) return;
+        if (isStopped()) return;
         const { eventSounds, volume } = latestConfig;
         await playClientSound(pluginId, eventSounds[notification.kind], volume);
-        if (volume > 0) highlightChat(notification.threadId);
+        if (volume > 0 && !isStopped()) highlightChat(notification.threadId);
       })().catch((error: unknown) => {
-        if (!signal.aborted) console.warn("[plugin:chime-local] playback failed", error);
+        if (!isStopped()) console.warn("[plugin:chime-local] playback failed", error);
       }),
   );
 
-  const poll = async () => {
-    if (signal.aborted) return;
+  const poll = async (): Promise<void> => {
+    if (isStopped()) return;
+    if (state.kind === "waiting") {
+      clearTimeout(state.timer);
+      state = { kind: "polling", controller: state.controller };
+    }
     try {
       const visibleThread =
         document.visibilityState === "visible"
@@ -160,17 +182,20 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
           : "";
       await fetch(
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/presence?client=${encodeURIComponent(clientId)}&visibleThread=${encodeURIComponent(visibleThread)}`,
-        { cache: "no-store", signal },
+        { cache: "no-store", signal: clientSignal },
       );
+      if (isStopped()) return;
       if (
         claimAudioLeadership(clientId, Date.now(), document.visibilityState === "visible" ? 1 : 0)
       ) {
         const response = await fetch(
           `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/events?after=${cursor}`,
-          { cache: "no-store", signal },
+          { cache: "no-store", signal: clientSignal },
         );
+        if (isStopped()) return;
         if (response.ok) {
-          const payload = (await response.json()) as PollResponse;
+          const payload: PollResponse = await response.json();
+          if (isStopped()) return;
           cursor = payload.cursor;
           latestConfig = normalizeConfig(payload.config);
           rememberSoundVersions(payload.soundVersions);
@@ -178,9 +203,14 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
         }
       }
     } catch (error) {
-      if (!signal.aborted) console.warn("[plugin:chime-local] event poll failed", error);
+      if (!isStopped()) console.warn("[plugin:chime-local] event poll failed", error);
     } finally {
-      if (!signal.aborted) timer = setTimeout(() => void poll(), POLL_MS);
+      if (state.kind === "polling" && !clientSignal.aborted) {
+        const timer = setTimeout(() => {
+          void poll();
+        }, POLL_MS);
+        state = { kind: "waiting", controller: state.controller, timer };
+      }
     }
   };
 
@@ -193,16 +223,31 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
       .then(() => localStorage.setItem(AUDIO_STATUS_KEY, "active"))
       .catch(() => localStorage.setItem(AUDIO_STATUS_KEY, "blocked"));
   };
-  document.addEventListener("pointerdown", attemptAudioActivation, { once: true, signal });
-  document.addEventListener("keydown", attemptAudioActivation, { once: true, signal });
-  void poll();
 
-  return () => {
-    if (timer) clearTimeout(timer);
+  const stop = () => {
+    if (state.kind === "stopped") return;
+    const prev = state;
+    state = { kind: "stopped" };
+    if (prev.kind === "waiting") clearTimeout(prev.timer);
+    prev.controller.abort();
+    signal.removeEventListener("abort", stop);
     storm.dispose();
     for (const highlight of highlights.values()) highlight.cancel();
     highlights.clear();
     const lease = readLease();
     if (lease?.owner === clientId) localStorage.removeItem(LEASE_KEY);
   };
+
+  signal.addEventListener("abort", stop, { once: true });
+  document.addEventListener("pointerdown", attemptAudioActivation, {
+    once: true,
+    signal: clientSignal,
+  });
+  document.addEventListener("keydown", attemptAudioActivation, {
+    once: true,
+    signal: clientSignal,
+  });
+  void poll();
+
+  return stop;
 }

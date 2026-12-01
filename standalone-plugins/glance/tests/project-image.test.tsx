@@ -119,4 +119,34 @@ describe("project image delivery", () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     await screen.findByRole("img", { name: image.alt });
   });
+
+  it("resets scoped state and revokes the previous object URL when the image key changes", async () => {
+    const urls = objectUrls();
+
+    const read = vi.fn(async () => ({
+      bytes,
+      sizeBytes: bytes.length,
+      mimeType: "image/png",
+    }));
+
+    const nextImage: ProjectImage = {
+      ...image,
+      path: "uploads/other.png",
+      alt: "Next preview",
+    };
+
+    const view = renderSlot(
+      { component: () => <ProjectImagePreview image={image} title="Result" /> },
+      {},
+      { sdk: { projects: { attachments: { read } } } },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View image" }));
+    await screen.findByRole("img", { name: image.alt });
+    expect(urls.create).toHaveBeenCalledTimes(1);
+
+    view.rerender(<ProjectImagePreview image={nextImage} title="Result" />);
+    expect(urls.revoke).toHaveBeenCalledWith("blob:http://localhost/image-1");
+    expect(screen.getByRole("button", { name: "View image" })).toBeTruthy();
+  });
 });

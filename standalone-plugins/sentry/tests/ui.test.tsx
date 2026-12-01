@@ -767,6 +767,132 @@ describe("Sentry inbox header", () => {
   });
 });
 
+describe("InboxClient atomic emissions and RouteEditor submit lifecycle", () => {
+  it("emits at most twice per refresh and per badge refresh without torn snapshots", async () => {
+    const snapshots: Array<ReturnType<InboxClient["getSnapshot"]>> = [];
+
+    // SAFETY: InboxClient calls only status, targets, and badge here and each branch returns that method's shape.
+    const call = (async (method: string) => {
+      if (method === "targets") return { projects: [{ id: "proj_app", name: "App" }], hosts: [] };
+
+      if (method === "badge") return { ...status.badge, count: 7 };
+
+      return status;
+    }) as PluginRpcClient<typeof rpcContract>["call"];
+
+    const client = new InboxClient({ call });
+    client.subscribe(() => {
+      snapshots.push(client.getSnapshot());
+    });
+
+    await client.refresh();
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]?.refreshing).toBe(true);
+    expect(snapshots[1]?.refreshing).toBe(false);
+    expect(snapshots[1]?.status).not.toBeNull();
+    expect(snapshots[1]?.targetsLoaded).toBe(true);
+    expect(snapshots[1]?.badge).toEqual(status.badge);
+
+    snapshots.length = 0;
+    await client.refreshBadge();
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]?.badgeRefreshing).toBe(true);
+    expect(snapshots[1]?.badgeRefreshing).toBe(false);
+    expect(snapshots[1]?.badge?.count).toBe(7);
+  });
+
+  it("prevents stale targets from overwriting newer targets or drifting targetsLoaded", async () => {
+    let resolveFirstTargets!: (value: {
+      projects: Array<{ id: string; name: string }>;
+      hosts: [];
+    }) => void;
+
+    let resolveSecondTargets!: (value: {
+      projects: Array<{ id: string; name: string }>;
+      hosts: [];
+    }) => void;
+
+    let targetCall = 0;
+
+    // SAFETY: InboxClient calls only status and targets here and each branch returns that method's shape.
+    const call = (async (method: string) => {
+      if (method === "targets") {
+        targetCall++;
+
+        if (targetCall === 1)
+          return new Promise((resolve) => {
+            resolveFirstTargets = resolve;
+          });
+
+        return new Promise((resolve) => {
+          resolveSecondTargets = resolve;
+        });
+      }
+
+      return status;
+    }) as PluginRpcClient<typeof rpcContract>["call"];
+
+    const client = new InboxClient({ call });
+    client.loadTargets();
+    const refreshWork = client.refresh();
+    await Promise.resolve();
+
+    resolveFirstTargets({ projects: [{ id: "proj_stale", name: "Stale" }], hosts: [] });
+    await Promise.resolve();
+    resolveSecondTargets({ projects: [{ id: "proj_fresh", name: "Fresh" }], hosts: [] });
+    await refreshWork;
+
+    expect(client.getSnapshot().targets.projects).toEqual([{ id: "proj_fresh", name: "Fresh" }]);
+    expect(client.getSnapshot().targetsLoaded).toBe(true);
+  });
+
+  it("ignores duplicate submit and unmounted completion in RouteEditor", async () => {
+    let saves = 0;
+    let closes = 0;
+    let resolveSave!: (saved: boolean) => void;
+
+    const mapping = status.routes[0];
+
+    const view = render(
+      <SentryView
+        {...inboxViewProps(status, {
+          snapshot: {
+            targets: {
+              projects: [{ id: mapping.projectId, name: "App" }],
+              hosts: [{ id: mapping.hostId, name: "Mac" }],
+            },
+          },
+          client: {
+            saveRoute: () => {
+              saves++;
+
+              return new Promise<boolean>((resolve) => {
+                resolveSave = resolve;
+              });
+            },
+          },
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("button", { name: "Save route" }).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(saves).toBe(1);
+
+    const closeButton = screen.getByRole("button", { name: "Close repository mapping" });
+    closeButton.addEventListener("click", () => {
+      closes++;
+    });
+
+    view.unmount();
+    await act(async () => resolveSave(true));
+    expect(closes).toBe(0);
+  });
+});
+
 beforeEach(() => {
   const runtime = installTestPluginResourceRuntime();
 

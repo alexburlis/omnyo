@@ -20,6 +20,10 @@ import {
 
 import { captureRefreshFailure } from "./refresh-diagnostics";
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
 interface CardState {
   view: CardView | null;
   conversationSeq: number | null;
@@ -29,16 +33,46 @@ interface CardState {
   error: string | null;
 }
 
+type CardPhase =
+  | { kind: "bootstrap-pending"; view: CardView | null; loaded: boolean }
+  | {
+      kind: "loading";
+      view: CardView | null;
+      loaded: boolean;
+      current: boolean;
+      generation: number;
+    }
+  | { kind: "ready"; view: CardView | null; current: boolean }
+  | { kind: "failed"; view: CardView | null; loaded: boolean; error: string };
+
+type DiffState =
+  | { kind: "idle"; diff: CardDiff | null }
+  | { kind: "loading"; generation: number; diff: CardDiff | null }
+  | { kind: "loaded"; diff: CardDiff | null; conversationSeq: number }
+  | { kind: "failed"; diff: CardDiff | null; error: string };
+
 interface CardResource {
+  phase: CardPhase;
+  diffState: DiffState;
   state: CardState;
   listeners: Map<symbol, () => void>;
   generation: number;
-  pending: Promise<void> | null;
-  reading: boolean;
-  loaded: boolean;
   bootstrapKey: string | null;
   bootstrapUpdatedAt: number | null;
 }
+
+type CardEvent =
+  | { type: "BOOTSTRAP_PENDING" }
+  | { type: "BOOTSTRAP_FAILED"; error: string }
+  | { type: "BOOTSTRAP_KEEP_LOADING"; view: CardView | null }
+  | { type: "BOOTSTRAP_READY_SEEDED"; view: CardView | null; generation: number }
+  | { type: "BOOTSTRAP_REVALIDATE"; view: CardView | null; generation: number }
+  | { type: "LOAD_STARTED"; generation: number }
+  | { type: "READ_SUCCEEDED"; generation: number; view: CardView | null }
+  | { type: "READ_FAILED"; generation: number; error: string }
+  | { type: "DIFF_SUCCEEDED"; generation: number; diff: CardDiff; view: CardView | null }
+  | { type: "DIFF_FAILED"; generation: number; error: string }
+  | { type: "LAST_LISTENER_UNMOUNT" };
 
 const retainedCards = new Map<string, CardResource>();
 
@@ -73,27 +107,78 @@ function indexedView(entry: CardIndexEntry): CardView {
   };
 }
 
+function deriveCardState(phase: CardPhase, diffState: DiffState): CardState {
+  switch (phase.kind) {
+    case "bootstrap-pending":
+      return {
+        view: phase.view,
+        conversationSeq: null,
+        current: false,
+        loading: true,
+        diff: diffState.diff,
+        error: null,
+      };
+    case "loading":
+      return {
+        view: phase.view,
+        conversationSeq: null,
+        current: phase.current,
+        loading: true,
+        diff: diffState.diff,
+        error: null,
+      };
+    case "ready":
+      return {
+        view: phase.view,
+        conversationSeq:
+          phase.current && diffState.kind === "loaded" ? diffState.conversationSeq : null,
+        current: phase.current,
+        loading: false,
+        diff: diffState.diff,
+        error: diffState.kind === "failed" ? diffState.error : null,
+      };
+    case "failed":
+      return {
+        view: phase.view,
+        conversationSeq: null,
+        current: false,
+        loading: false,
+        diff: diffState.diff,
+        error: phase.error,
+      };
+    default:
+      return assertNever(phase);
+  }
+}
+
+function isCardPending(resource: CardResource): boolean {
+  return resource.phase.kind === "loading" || resource.diffState.kind === "loading";
+}
+
+function isPhaseLoaded(phase: CardPhase): boolean {
+  return phase.kind === "ready" ? true : phase.loaded;
+}
+
+function retainedDiff(diff: CardDiff | null, view: CardView | null): CardDiff | null {
+  return diff?.revision === view?.revision ? diff : null;
+}
+
 function resourceFor(key: string): CardResource {
   const existing = retainedCards.get(key);
 
   if (existing) return existing;
 
   const indexed = indexedCards.get(key);
+  const initialView = indexed === undefined ? null : indexedView(indexed);
+  const phase: CardPhase = { kind: "bootstrap-pending", view: initialView, loaded: false };
+  const diffState: DiffState = { kind: "idle", diff: null };
 
   const resource: CardResource = {
-    state: {
-      view: indexed === undefined ? null : indexedView(indexed),
-      conversationSeq: null,
-      current: false,
-      loading: true,
-      diff: null,
-      error: null,
-    },
+    phase,
+    diffState,
+    state: deriveCardState(phase, diffState),
     listeners: new Map(),
     generation: 0,
-    pending: null,
-    reading: false,
-    loaded: false,
     bootstrapKey: null,
     bootstrapUpdatedAt: null,
   };
@@ -103,89 +188,187 @@ function resourceFor(key: string): CardResource {
   for (const [candidate, value] of retainedCards) {
     if (retainedCards.size <= 32) break;
 
-    if (candidate !== key && value.listeners.size === 0 && value.pending === null)
+    if (candidate !== key && value.listeners.size === 0 && !isCardPending(value))
       retainedCards.delete(candidate);
   }
 
   return resource;
 }
 
-function update(resource: CardResource, patch: Partial<CardState>) {
-  resource.state = { ...resource.state, ...patch };
-
-  for (const listener of resource.listeners.values()) listener();
-}
-
-function bootstrapAdoption(
-  resource: CardResource,
-  bootstrap: ExperimentalThreadBootstrapData,
-  threadId: string,
-) {
-  const bootstrapCurrent = "current" in bootstrap && bootstrap.current === true;
-
-  const key =
-    bootstrap.status === "ready"
-      ? `ready:${bootstrap.updatedAt}:${bootstrapCurrent}`
-      : bootstrap.status === "error"
-        ? `error:${bootstrap.updatedAt}`
-        : bootstrap.status;
-
-  if (resource.bootstrapKey === key) return null;
-  const state = { ...resource.state, current: false, conversationSeq: null };
-
-  if (bootstrap.status === "ready") {
-    const result = rpcContract["card.read"].output.safeParse(bootstrap.result);
-
-    if (!result.success || (result.data.view !== null && result.data.view.threadId !== threadId)) {
-      return {
-        key,
-        state: {
-          ...state,
-          loading: false,
-          error: "Glance returned an invalid card with the conversation. Retry to load it again.",
-        },
-        result: null,
+function transitionCard(resource: CardResource, event: CardEvent): void {
+  switch (event.type) {
+    case "BOOTSTRAP_PENDING":
+      resource.phase = {
+        kind: "bootstrap-pending",
+        view: resource.phase.view,
+        loaded: isPhaseLoaded(resource.phase),
       };
+      resource.diffState = { kind: "idle", diff: resource.diffState.diff };
+      break;
+    case "BOOTSTRAP_FAILED":
+      resource.phase = {
+        kind: "failed",
+        view: resource.phase.view,
+        loaded: isPhaseLoaded(resource.phase),
+        error: event.error,
+      };
+      resource.diffState = { kind: "idle", diff: resource.diffState.diff };
+      break;
+    case "BOOTSTRAP_KEEP_LOADING": {
+      if (resource.phase.kind !== "loading") return;
+
+      const nextView = !resource.phase.loaded ? event.view : resource.phase.view;
+      const nextDiff = retainedDiff(resource.diffState.diff, nextView);
+      const shouldEmit = !resource.phase.current;
+
+      resource.phase = {
+        ...resource.phase,
+        view: nextView,
+        loaded: true,
+      };
+
+      resource.diffState =
+        resource.diffState.kind === "loading"
+          ? { ...resource.diffState, diff: nextDiff }
+          : { kind: "idle", diff: nextDiff };
+
+      if (!shouldEmit) return;
+      break;
     }
 
-    const current =
-      bootstrapCurrent &&
-      (resource.bootstrapUpdatedAt === null || bootstrap.updatedAt >= resource.bootstrapUpdatedAt);
+    case "BOOTSTRAP_READY_SEEDED":
+      resource.phase = {
+        kind: "ready",
+        view: event.view,
+        current: resource.listeners.size > 0,
+      };
+      resource.diffState = {
+        kind: "loading",
+        generation: event.generation,
+        diff: retainedDiff(resource.diffState.diff, event.view),
+      };
+      break;
+    case "BOOTSTRAP_REVALIDATE":
+      resource.phase = {
+        kind: "loading",
+        view: event.view,
+        loaded: true,
+        current: false,
+        generation: event.generation,
+      };
+      resource.diffState = {
+        kind: "loading",
+        generation: event.generation,
+        diff: retainedDiff(resource.diffState.diff, event.view),
+      };
+      break;
+    case "LOAD_STARTED": {
+      const keepCurrent =
+        (resource.phase.kind === "ready" || resource.phase.kind === "loading") &&
+        resource.phase.current &&
+        resource.phase.view !== null;
 
-    const view = current || !resource.loaded ? result.data.view : state.view;
+      resource.phase = {
+        kind: "loading",
+        view: resource.phase.view,
+        loaded: isPhaseLoaded(resource.phase),
+        current: keepCurrent,
+        generation: event.generation,
+      };
+      resource.diffState = {
+        kind: "loading",
+        generation: event.generation,
+        diff: resource.diffState.diff,
+      };
+      break;
+    }
 
-    return {
-      key,
-      keep: !current && resource.reading,
-      state: {
-        ...state,
-        view,
-        current,
-        loading: !current,
-        error: null,
-        diff: state.diff?.revision === view?.revision ? state.diff : null,
-      },
-      result: result.data,
-    };
+    case "READ_SUCCEEDED":
+      if (event.generation !== resource.generation) return;
+      resource.phase = {
+        kind: "ready",
+        view: event.view,
+        current: resource.listeners.size > 0,
+      };
+      resource.diffState =
+        resource.diffState.kind === "loading"
+          ? {
+              ...resource.diffState,
+              diff: retainedDiff(resource.diffState.diff, event.view),
+            }
+          : { kind: "idle", diff: retainedDiff(resource.diffState.diff, event.view) };
+      break;
+    case "READ_FAILED":
+      if (event.generation !== resource.generation) return;
+      resource.phase = {
+        kind: "failed",
+        view: resource.phase.view,
+        loaded: isPhaseLoaded(resource.phase),
+        error: event.error,
+      };
+      resource.diffState = { kind: "idle", diff: resource.diffState.diff };
+      break;
+    case "DIFF_SUCCEEDED": {
+      if (event.generation !== resource.generation) return;
+      const change = event.diff;
+      const previous = resource.diffState.diff;
+
+      if (change.revision === event.view?.revision) {
+        const nextDiff =
+          change.changes.length > 0 ||
+          change.newReplies > 0 ||
+          change.moreActivity ||
+          previous === null ||
+          previous.revision !== event.view?.revision
+            ? change
+            : previous;
+
+        resource.diffState = {
+          kind: "loaded",
+          diff: nextDiff,
+          conversationSeq: change.conversationSeq,
+        };
+      } else {
+        resource.diffState = {
+          kind: "idle",
+          diff: retainedDiff(previous, event.view),
+        };
+      }
+
+      break;
+    }
+
+    case "DIFF_FAILED":
+      if (event.generation !== resource.generation) return;
+      resource.diffState = {
+        kind: "failed",
+        diff: resource.diffState.diff,
+        error: event.error,
+      };
+      break;
+    case "LAST_LISTENER_UNMOUNT":
+      resource.bootstrapKey = null;
+
+      if (resource.phase.kind === "loading") {
+        resource.phase = { ...resource.phase, current: false };
+      } else {
+        resource.generation += 1;
+
+        if (resource.phase.kind === "ready")
+          resource.phase = { kind: "ready", view: resource.phase.view, current: false };
+
+        if (resource.diffState.kind === "loading")
+          resource.diffState = { kind: "idle", diff: resource.diffState.diff };
+      }
+
+      break;
+    default:
+      assertNever(event);
   }
 
-  if (bootstrap.status === "error") {
-    return {
-      key,
-      state: {
-        ...state,
-        loading: false,
-        error: `Glance could not load with the conversation. ${bootstrap.message}`,
-      },
-      result: null,
-    };
-  }
+  resource.state = deriveCardState(resource.phase, resource.diffState);
 
-  return {
-    key,
-    state: bootstrap.status === "pending" ? { ...state, loading: true, error: null } : state,
-    result: null,
-  };
+  for (const listener of resource.listeners.values()) listener();
 }
 
 function useReconnect(refresh: () => void) {
@@ -196,6 +379,18 @@ function useReconnect(refresh: () => void) {
     if (connection === "connected" && previous.current !== "connected") refresh();
     previous.current = connection;
   }, [connection, refresh]);
+}
+
+function bootstrapKeyOf(bootstrap: ExperimentalThreadBootstrapData): string {
+  if (bootstrap.status === "ready") {
+    const bootstrapCurrent = "current" in bootstrap && bootstrap.current === true;
+
+    return `ready:${bootstrap.updatedAt}:${bootstrapCurrent}`;
+  }
+
+  if (bootstrap.status === "error") return `error:${bootstrap.updatedAt}`;
+
+  return bootstrap.status;
 }
 
 export function useCard(threadId: string) {
@@ -214,10 +409,8 @@ export function useCard(threadId: string) {
       return () => {
         resource.listeners.delete(token.current);
 
-        if (resource.listeners.size === 0) {
-          resource.bootstrapKey = null;
-          update(resource, { current: false });
-        }
+        if (resource.listeners.size === 0)
+          transitionCard(resource, { type: "LAST_LISTENER_UNMOUNT" });
       };
     },
     [resource],
@@ -226,84 +419,60 @@ export function useCard(threadId: string) {
   const snapshot = useCallback(() => resource.state, [resource]);
   const state = useSyncExternalStore(subscribe, snapshot);
 
-  const load = useCallback(
-    (seed?: { view: CardView | null }) => {
-      const generation = ++resource.generation;
-      update(resource, {
-        error: null,
-        current: seed !== undefined || (resource.state.current && resource.state.view !== null),
-        loading: seed === undefined,
-        conversationSeq: null,
-      });
-      const card = seed === undefined ? rpc.call("card.read", { threadId }) : Promise.resolve(seed);
-      const changes = rpc.call("card.diff", { threadId });
-      resource.reading = seed === undefined;
-
-      const cardPending = card.then(
-        (result) => {
-          if (generation !== resource.generation) return;
-          resource.pending = null;
-          resource.reading = false;
-          resource.loaded = true;
-          update(resource, {
-            view: result.view,
-            current: resource.listeners.size > 0,
-            loading: false,
-            diff:
-              resource.state.diff?.revision === result.view?.revision ? resource.state.diff : null,
-          });
-        },
-        () => {
-          if (generation !== resource.generation) return;
-          resource.pending = null;
-          resource.reading = false;
-          update(resource, {
-            current: false,
-            loading: false,
-            error: "Glance could not load the latest card. Retry to check for updates.",
-          });
-        },
-      );
-
-      const pending = Promise.allSettled([card, changes]).then(([cardResult, changeResult]) => {
+  const settleDiff = useCallback(
+    (generation: number, card: Promise<{ view: CardView | null }>, changes: Promise<CardDiff>) => {
+      return Promise.allSettled([card, changes]).then(([cardResult, changeResult]) => {
         if (generation !== resource.generation) return;
-        resource.pending = null;
 
         if (cardResult.status === "rejected") return;
 
         if (changeResult.status === "rejected") {
-          update(resource, {
+          transitionCard(resource, {
+            type: "DIFF_FAILED",
+            generation,
             error: "Glance loaded the card, but could not refresh its history. Try again.",
           });
 
           return;
         }
 
-        const result = cardResult.value;
-        const change = changeResult.value;
-
-        if (change.revision === result.view?.revision) {
-          const previous = resource.state.diff;
-          update(resource, {
-            conversationSeq: change.conversationSeq,
-            diff:
-              change.changes.length > 0 ||
-              change.newReplies > 0 ||
-              change.moreActivity ||
-              previous === null ||
-              previous.revision !== result.view?.revision
-                ? change
-                : previous,
-          });
-        }
+        transitionCard(resource, {
+          type: "DIFF_SUCCEEDED",
+          generation,
+          diff: changeResult.value,
+          view: cardResult.value.view,
+        });
       });
-
-      resource.pending = cardPending;
-
-      return pending;
     },
-    [resource, rpc, threadId],
+    [resource],
   );
+
+  const load = useCallback(() => {
+    const generation = ++resource.generation;
+    transitionCard(resource, { type: "LOAD_STARTED", generation });
+
+    const card = rpc.call("card.read", { threadId });
+    const changes = rpc.call("card.diff", { threadId });
+
+    void card.then(
+      (result) => {
+        transitionCard(resource, {
+          type: "READ_SUCCEEDED",
+          generation,
+          view: result.view,
+        });
+      },
+      () => {
+        transitionCard(resource, {
+          type: "READ_FAILED",
+          generation,
+          error: "Glance could not load the latest card. Retry to check for updates.",
+        });
+      },
+    );
+
+    return settleDiff(generation, card, changes);
+  }, [resource, rpc, settleDiff, threadId]);
 
   const refresh = useCallback(() => {
     if (bootstrapRef.current.status === "pending") return Promise.resolve();
@@ -311,44 +480,107 @@ export function useCard(threadId: string) {
     return load();
   }, [load]);
 
-  const adoption = bootstrapAdoption(resource, bootstrap, threadId);
-
   useEffect(() => {
-    if (resource.listeners.keys().next().value !== token.current || adoption === null) return;
-    resource.bootstrapKey = adoption.key;
+    if (resource.listeners.keys().next().value !== token.current) return;
 
-    if ("keep" in adoption && adoption.keep && bootstrap.status === "ready") {
-      resource.bootstrapUpdatedAt = bootstrap.updatedAt;
-      resource.loaded = true;
+    const key = bootstrapKeyOf(bootstrap);
 
-      if (!resource.state.current) update(resource, adoption.state);
-
-      return;
-    }
+    if (resource.bootstrapKey === key) return;
+    resource.bootstrapKey = key;
 
     if (bootstrap.status === "unavailable") {
-      if (resource.pending === null) load();
+      if (!isCardPending(resource)) void load();
 
       return;
     }
 
-    resource.generation += 1;
-    resource.pending = null;
-    resource.reading = false;
-    update(resource, adoption.state);
+    if (bootstrap.status === "pending") {
+      resource.generation += 1;
+      transitionCard(resource, { type: "BOOTSTRAP_PENDING" });
 
-    if (bootstrap.status === "pending") return;
+      return;
+    }
+
+    if (bootstrap.status === "error") {
+      resource.generation += 1;
+      resource.bootstrapUpdatedAt = bootstrap.updatedAt;
+      transitionCard(resource, {
+        type: "BOOTSTRAP_FAILED",
+        error: `Glance could not load with the conversation. ${bootstrap.message}`,
+      });
+
+      return;
+    }
+
+    const parsed = rpcContract["card.read"].output.safeParse(bootstrap.result);
+
+    if (!parsed.success || (parsed.data.view !== null && parsed.data.view.threadId !== threadId)) {
+      resource.generation += 1;
+      transitionCard(resource, {
+        type: "BOOTSTRAP_FAILED",
+        error: "Glance returned an invalid card with the conversation. Retry to load it again.",
+      });
+
+      return;
+    }
+
+    const bootstrapCurrent = "current" in bootstrap && bootstrap.current === true;
+
+    const current =
+      bootstrapCurrent &&
+      (resource.bootstrapUpdatedAt === null || bootstrap.updatedAt >= resource.bootstrapUpdatedAt);
+
+    if (!current && resource.phase.kind === "loading") {
+      resource.bootstrapUpdatedAt = bootstrap.updatedAt;
+      transitionCard(resource, { type: "BOOTSTRAP_KEEP_LOADING", view: parsed.data.view });
+
+      return;
+    }
 
     resource.bootstrapUpdatedAt = bootstrap.updatedAt;
+    const generation = ++resource.generation;
 
-    if (bootstrap.status === "ready" && adoption.result !== null) {
-      resource.loaded = true;
-      load(adoption.state.current ? adoption.result : undefined);
+    if (current) {
+      transitionCard(resource, {
+        type: "BOOTSTRAP_READY_SEEDED",
+        view: parsed.data.view,
+        generation,
+      });
+
+      const changes = rpc.call("card.diff", { threadId });
+      void settleDiff(generation, Promise.resolve(parsed.data), changes);
+
+      return;
     }
-  }, [adoption, bootstrap, load, resource]);
+
+    const view = !isPhaseLoaded(resource.phase) ? parsed.data.view : resource.phase.view;
+    transitionCard(resource, { type: "BOOTSTRAP_REVALIDATE", view, generation });
+
+    const card = rpc.call("card.read", { threadId });
+    const changes = rpc.call("card.diff", { threadId });
+
+    void card.then(
+      (result) => {
+        transitionCard(resource, {
+          type: "READ_SUCCEEDED",
+          generation,
+          view: result.view,
+        });
+      },
+      () => {
+        transitionCard(resource, {
+          type: "READ_FAILED",
+          generation,
+          error: "Glance could not load the latest card. Retry to check for updates.",
+        });
+      },
+    );
+
+    void settleDiff(generation, card, changes);
+  }, [bootstrap, load, resource, rpc, settleDiff, threadId]);
 
   const reconcile = useCallback(() => {
-    if (resource.listeners.keys().next().value === token.current) refresh();
+    if (resource.listeners.keys().next().value === token.current) void refresh();
   }, [refresh, resource]);
 
   useRealtime(realtimeChannel, (payload) => {
@@ -358,15 +590,19 @@ export function useCard(threadId: string) {
   });
   useReconnect(reconcile);
 
-  return { ...(adoption?.state ?? state), refresh };
+  return { ...state, refresh };
 }
+
+type IndexViewState =
+  | { kind: "loading" }
+  | { kind: "loaded"; cards: CardIndexEntry[] }
+  | { kind: "failed"; error: string };
 
 export function useIndex() {
   const rpc = useRpc<GlanceRpcContract>();
   const pluginId = experimental_usePluginId();
   const request = useRef(0);
-  const [cards, setCards] = useState<CardIndexEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<IndexViewState>({ kind: "loading" });
   const failure = useRef<ReturnType<typeof captureRefreshFailure> | null>(null);
 
   const refresh = useCallback(() => {
@@ -384,15 +620,13 @@ export function useIndex() {
           if (key.startsWith(`${pluginId}:`)) indexedCards.delete(key);
 
         for (const card of result.cards) indexedCards.set(`${pluginId}:${card.threadId}`, card);
-        setCards(result.cards);
-        setError(null);
+        setView({ kind: "loaded", cards: result.cards });
       },
       (cause) => {
         failure.current ??= captureRefreshFailure(cause, startedAt);
 
         if (current !== request.current) return;
-        setCards(null);
-        setError("Glance could not refresh. Try again.");
+        setView({ kind: "failed", error: "Glance could not refresh. Try again." });
       },
     );
   }, [pluginId, rpc]);
@@ -409,5 +643,9 @@ export function useIndex() {
   useRealtime(realtimeChannel, refresh);
   useReconnect(refresh);
 
-  return { cards, error, refresh };
+  return {
+    cards: view.kind === "loaded" ? view.cards : null,
+    error: view.kind === "failed" ? view.error : null,
+    refresh,
+  };
 }

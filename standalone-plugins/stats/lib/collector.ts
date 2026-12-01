@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   CHANGED,
+  assertNever,
   type ActiveCohort,
   type Cohort,
   type CommitPart,
@@ -11,10 +12,19 @@ import {
   type Health,
   type Report,
   type ReportInput,
+  type RoleProbeStatus,
   type Summary,
   type TurnScope,
 } from "../contract.ts";
-import { fold, initialState, stateSchema, type EventRow, type State, type Thread } from "./fold.ts";
+import {
+  encodeStateV2,
+  fold,
+  initialState,
+  parseStateV2,
+  type EventRow,
+  type State,
+  type Thread,
+} from "./fold.ts";
 import { StatsStore } from "./store.ts";
 
 const types: readonly [EventRow["type"], ...EventRow["type"][]] = [
@@ -31,6 +41,22 @@ const types: readonly [EventRow["type"], ...EventRow["type"][]] = [
   "thread/contextWindowUsage/updated",
 ];
 
+const threadLifecycleEvents: readonly (
+  | "thread.created"
+  | "thread.active"
+  | "thread.idle"
+  | "thread.failed"
+  | "thread.archived"
+  | "thread.unarchived"
+)[] = [
+  "thread.created",
+  "thread.active",
+  "thread.idle",
+  "thread.failed",
+  "thread.archived",
+  "thread.unarchived",
+];
+
 const poolSchema = z.object({
   accounts: z.array(
     z.object({ id: z.string(), label: z.string().nullable(), provider: z.string() }),
@@ -41,21 +67,83 @@ const errorStatus = z.object({ status: z.number() });
 
 type ListThread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["list"]>>[number];
 
+interface Acknowledgment {
+  done: Promise<void>;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
 interface Pending {
   thread: Thread | ListThread | null;
   target: number;
   fresh: boolean;
-  acknowledgment: {
-    done: Promise<void>;
-    resolve: () => void;
-    reject: (error: Error) => void;
-  };
+  acknowledgments: Acknowledgment[];
 }
 
 interface Live {
   cohort: Cohort;
   chats: number;
   native: number;
+}
+
+type InventoryState =
+  | { kind: "scanning_active"; generation: number; offset: number; liveReady: boolean }
+  | { kind: "scanning_archived"; generation: number; offset: number }
+  | { kind: "complete"; rescanRequested: boolean };
+
+type WorkerActivity = "maintenance" | "discovering" | "reading" | "loop";
+
+type WorkerState =
+  | { kind: "idle" }
+  | { kind: "initializing"; run: Promise<void> }
+  | {
+      kind: "working";
+      run: Promise<void>;
+      activity: WorkerActivity;
+      reading: { id: string; pending: Pending } | null;
+    }
+  | { kind: "waiting"; run: Promise<void>; wake: () => void }
+  | { kind: "failed"; error: string }
+  | { kind: "disposed" };
+
+type AccountRosterState =
+  | { kind: "unread" }
+  | { kind: "disabled" }
+  | { kind: "connected"; accounts: Health["accounts"] }
+  | { kind: "unavailable" };
+
+function rosterText(roster: AccountRosterState): string {
+  switch (roster.kind) {
+    case "unread":
+      return "Account roster has not been read. Usage-to-account mapping is unavailable.";
+
+    case "disabled":
+      return "Account Pooler is not enabled. Usage is not attributed to accounts; token attribution is Unknown.";
+
+    case "connected":
+      return "Account Pooler connected. Its current API provides no usage-to-account mapping; token attribution is Unknown.";
+
+    case "unavailable":
+      return "Account Pooler roster unavailable. No usage-to-account mapping is exposed; token attribution is Unknown.";
+
+    default:
+      return assertNever(roster);
+  }
+}
+
+function rosterAccounts(roster: AccountRosterState): Health["accounts"] {
+  switch (roster.kind) {
+    case "connected":
+      return roster.accounts;
+
+    case "unread":
+    case "disabled":
+    case "unavailable":
+      return [];
+
+    default:
+      return assertNever(roster);
+  }
 }
 
 function spawnRole(row: EventRow, createdAt: number): Cohort["chatRole"] {
@@ -74,17 +162,32 @@ function spawnRole(row: EventRow, createdAt: number): Cohort["chatRole"] {
   return "unknown";
 }
 
+function resolveAll(acknowledgments: readonly Acknowledgment[]): void {
+  for (const ack of acknowledgments) ack.resolve();
+}
+
+function rejectAll(acknowledgments: readonly Acknowledgment[], error: Error): void {
+  for (const ack of acknowledgments) ack.reject(error);
+}
+
 export class Collector {
   readonly store: StatsStore;
   private readonly lifetime = new AbortController();
   private readonly pending = new Map<string, Pending>();
-  private reading: { id: string; pending: Pending } | null = null;
   private readonly live = new Map<string, Live>();
   private readonly hostNames = new Map<string, string>();
   private readonly projectNames = new Map<string, string>();
   private readonly environments = new Map<string, string>();
-  private wake: (() => void) | null = null;
-  private inventory = { archived: false, offset: 0, done: false };
+  private inventoryGeneration = 1;
+  private overflowedGeneration: number | null = null;
+  private inventory: InventoryState = {
+    kind: "scanning_active",
+    generation: 1,
+    offset: 0,
+    liveReady: false,
+  };
+  private worker: WorkerState = { kind: "idle" };
+  private accountRoster: AccountRosterState = { kind: "unread" };
   private coveredFrom = Date.now();
   private lastMaintenanceAt: number | null = null;
   private maintenancePending = false;
@@ -92,16 +195,8 @@ export class Collector {
   private sourcePages = 0;
   private sourceEvents = 0;
   private lastPageMs = 0;
-  private error: string | null = null;
   private readonly readErrors = new Map<string, string>();
   private readonly deleted = new Set<string>();
-  private accountState =
-    "Account roster has not been read. Usage-to-account mapping is unavailable.";
-  private accounts: Health["accounts"] = [];
-  private indexing = false;
-  private liveReady = false;
-  private reconcileAgain = false;
-  private runPromise: Promise<void> | null = null;
 
   constructor(private readonly api: PluginApi) {
     this.store = new StatsStore(api);
@@ -117,14 +212,7 @@ export class Collector {
       },
     );
 
-    for (const event of [
-      "thread.created",
-      "thread.active",
-      "thread.idle",
-      "thread.failed",
-      "thread.archived",
-      "thread.unarchived",
-    ] as const) {
+    for (const event of threadLifecycleEvents) {
       api.events.on(event, ({ thread }) => {
         this.updateLive(thread);
 
@@ -133,6 +221,7 @@ export class Collector {
     }
 
     api.events.on("thread.deleted", ({ thread }) => {
+      if (this.worker.kind === "disposed") return;
       this.flushConcurrency();
       this.live.delete(thread.id);
       this.publishLive();
@@ -144,10 +233,15 @@ export class Collector {
         if (first !== undefined) this.deleted.delete(first);
       }
 
-      this.pending.get(thread.id)?.acknowledgment.resolve();
-      this.pending.delete(thread.id);
+      const queued = this.pending.get(thread.id);
 
-      if (this.reading?.id === thread.id) this.reading.pending.acknowledgment.resolve();
+      if (queued) {
+        resolveAll(queued.acknowledgments);
+        this.pending.delete(thread.id);
+      }
+
+      if (this.worker.kind === "working" && this.worker.reading?.id === thread.id)
+        resolveAll(this.worker.reading.pending.acknowledgments);
       this.readErrors.delete(thread.id);
       this.store.markDeleted(thread.id);
       this.store.markComplete(thread.id);
@@ -155,26 +249,93 @@ export class Collector {
     });
     api.onDispose(async () => {
       this.lifetime.abort();
+      const previousWorker = this.worker;
+      this.worker = { kind: "disposed" };
 
       const error = new Error(
         "Stats collector was disposed before its queued history read finished",
       );
 
-      for (const pending of this.pending.values()) pending.acknowledgment.reject(error);
-      this.reading?.pending.acknowledgment.reject(error);
-      this.pending.clear();
-      this.wake?.();
+      for (const pending of this.pending.values()) rejectAll(pending.acknowledgments, error);
 
-      try {
-        await this.runPromise;
-      } catch {
-        if (!this.lifetime.signal.aborted) throw new Error("Stats collector stopped unexpectedly");
+      if (previousWorker.kind === "working" && previousWorker.reading)
+        rejectAll(previousWorker.reading.pending.acknowledgments, error);
+      this.pending.clear();
+
+      if (previousWorker.kind === "waiting") previousWorker.wake();
+
+      if (
+        previousWorker.kind === "initializing" ||
+        previousWorker.kind === "working" ||
+        previousWorker.kind === "waiting"
+      ) {
+        try {
+          await previousWorker.run;
+        } catch {
+          if (!this.lifetime.signal.aborted)
+            throw new Error("Stats collector stopped unexpectedly");
+        }
       }
     });
   }
 
+  private isDisposed(): boolean {
+    return this.worker.kind === "disposed";
+  }
+
+  private isLiveReady(): boolean {
+    switch (this.inventory.kind) {
+      case "scanning_active":
+        return this.inventory.liveReady;
+
+      case "scanning_archived":
+      case "complete":
+        return true;
+
+      default:
+        return assertNever(this.inventory);
+    }
+  }
+
+  private markRescanNeeded(): void {
+    switch (this.inventory.kind) {
+      case "complete":
+        this.inventory = { kind: "complete", rescanRequested: true };
+        break;
+
+      case "scanning_active":
+      case "scanning_archived":
+        this.overflowedGeneration = this.inventory.generation;
+        break;
+
+      default:
+        assertNever(this.inventory);
+    }
+  }
+
+  private setWorking(
+    activity: WorkerActivity,
+    reading: { id: string; pending: Pending } | null,
+  ): void {
+    switch (this.worker.kind) {
+      case "initializing":
+      case "working":
+      case "waiting":
+        this.worker = { kind: "working", run: this.worker.run, activity, reading };
+        break;
+
+      case "idle":
+      case "failed":
+      case "disposed":
+        break;
+
+      default:
+        assertNever(this.worker);
+    }
+  }
+
   private changed(force = false, live = false): void {
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || this.worker.kind === "disposed") return;
     const now = Date.now();
 
     if (!force && now - this.lastSignalAt < 1000) return;
@@ -182,7 +343,7 @@ export class Collector {
     this.api.realtime.publish(CHANGED, { asOf: now, live, data: !live });
   }
 
-  private acknowledgment(): Pending["acknowledgment"] {
+  private acknowledgment(): Acknowledgment {
     let resolve = () => {};
 
     let reject = (_error: Error) => {};
@@ -206,37 +367,73 @@ export class Collector {
     target: number,
     fresh: boolean,
   ): Promise<void> {
-    const previous = this.pending.get(id);
-    const reading = this.reading?.id === id ? this.reading.pending : null;
+    if (this.worker.kind === "disposed") {
+      const ack = this.acknowledgment();
+      ack.reject(new Error("Stats collector was disposed before queuing history read"));
 
-    const acknowledgment =
-      previous?.acknowledgment ?? reading?.acknowledgment ?? this.acknowledgment();
-
-    if (!previous && !fresh && this.pending.size >= 1000) {
-      this.reconcileAgain = true;
-      acknowledgment.reject(
-        new Error("Stats history queue is full; reconciliation remains queued"),
-      );
-
-      return acknowledgment.done;
+      return ack.done;
     }
+
+    const previous = this.pending.get(id);
+
+    if (!previous && this.pending.size >= 1000) {
+      this.markRescanNeeded();
+      const ack = this.acknowledgment();
+      ack.reject(new Error("Stats history queue is full; reconciliation remains queued"));
+
+      return ack.done;
+    }
+
+    const ack = this.acknowledgment();
 
     this.pending.set(id, {
       thread: thread ?? previous?.thread ?? null,
       target: Math.max(target, previous?.target ?? 0),
       fresh: fresh || (previous?.fresh ?? false),
-      acknowledgment,
+      acknowledgments: previous ? [...previous.acknowledgments, ack] : [ack],
     });
-    this.wake?.();
 
-    return acknowledgment.done;
+    if (this.worker.kind === "waiting") this.worker.wake();
+
+    return ack.done;
+  }
+
+  private requeueContinuation(id: string, thread: Thread | ListThread, pending: Pending): void {
+    if (this.worker.kind === "disposed") {
+      rejectAll(pending.acknowledgments, new Error("Stats collector was disposed"));
+
+      return;
+    }
+
+    const previous = this.pending.get(id);
+
+    if (!previous && this.pending.size >= 1000) {
+      this.markRescanNeeded();
+      rejectAll(
+        pending.acknowledgments,
+        new Error("Stats history queue is full; reconciliation remains queued"),
+      );
+
+      return;
+    }
+
+    this.pending.set(id, {
+      thread: previous?.thread ?? thread,
+      target: Math.max(pending.target, previous?.target ?? 0),
+      fresh: pending.fresh || (previous?.fresh ?? false),
+      acknowledgments: previous
+        ? [...pending.acknowledgments, ...previous.acknowledgments]
+        : [...pending.acknowledgments],
+    });
+
+    if (this.worker.kind === "waiting") this.worker.wake();
   }
 
   private parseState(id: string, cohort: Cohort): State {
     const cursor = this.store.cursor(id);
 
     if (!cursor.state) return initialState(cohort);
-    const state = stateSchema.parse(JSON.parse(cursor.state));
+    const state = parseStateV2(cursor.state);
     state.cohort = {
       ...state.cohort,
       machine: cohort.machine,
@@ -246,14 +443,22 @@ export class Collector {
       chatRole: cohort.chatRole,
     };
 
-    if (state.turn)
+    if (state.turn) {
+      const turnAttributed =
+        state.turn.kind === "measuring" ||
+        state.turn.cohort.agentRole !== "unknown" ||
+        state.turn.cohort.model !== "" ||
+        state.turn.cohort.effort !== "" ||
+        state.turn.cohort.mode !== "";
+
       state.turn.cohort = {
         ...state.turn.cohort,
         machine: cohort.machine,
         project: cohort.project,
         chatRole: cohort.chatRole,
-        agentRole: state.turn.attributed ? cohort.chatRole : state.turn.cohort.agentRole,
+        agentRole: turnAttributed ? cohort.chatRole : state.turn.cohort.agentRole,
       };
+    }
 
     return state;
   }
@@ -285,8 +490,6 @@ export class Collector {
   }
 
   private metadataRole(thread: Thread | ListThread): Cohort["chatRole"] {
-    // Parent assignment is editable and cannot prove who controls a chat.
-    // Ambiguous child chats need their original public spawn author evidence.
     if (
       !("parentThreadId" in thread) ||
       !("lifecycleOwnerThreadId" in thread) ||
@@ -301,7 +504,11 @@ export class Collector {
     return thread.parentThreadId ? "unknown" : "main";
   }
 
-  private touch(thread: Thread | ListThread, cohort: Cohort, roleChecked?: 0 | 1 | 2): void {
+  private touch(
+    thread: Thread | ListThread,
+    cohort: Cohort,
+    roleProbeStatus?: RoleProbeStatus,
+  ): void {
     this.store.touchChat({
       id: thread.id,
       title: thread.title ?? thread.titleFallback ?? thread.id,
@@ -310,11 +517,13 @@ export class Collector {
       deleted: thread.deletedAt !== null,
       archived: thread.archivedAt !== null,
       chatRole: cohort.chatRole,
-      roleChecked,
+      roleProbeStatus,
     });
   }
 
   private updateLive(thread: Thread | ListThread, knownCohort?: Cohort): void {
+    if (this.worker.kind === "disposed") return;
+
     const chats =
       thread.status === "active" && thread.archivedAt === null && thread.deletedAt === null ? 1 : 0;
 
@@ -331,7 +540,7 @@ export class Collector {
     if (!knownCohort && !previous) {
       const cursor = this.store.cursor(thread.id);
 
-      if (cursor.state) cohort = stateSchema.parse(JSON.parse(cursor.state)).cohort;
+      if (cursor.state) cohort = parseStateV2(cursor.state).cohort;
     }
 
     cohort = { ...cohort, chatRole: this.chatRole(thread) };
@@ -353,6 +562,8 @@ export class Collector {
   }
 
   private active(): ActiveCohort[] {
+    const subagentRole: Cohort["agentRole"] = "subagent";
+
     return [...this.live.values()].flatMap((value) => [
       { cohort: { ...value.cohort, agentRole: value.cohort.chatRole }, count: value.chats },
       {
@@ -361,18 +572,20 @@ export class Collector {
           model: "",
           effort: "",
           mode: "",
-          agentRole: "subagent" as const,
+          agentRole: subagentRole,
         },
         count: value.native,
       },
     ]);
   }
+
   private flushConcurrency(): void {
     const now = Date.now();
 
-    if (this.liveReady) this.store.recordConcurrency(now, this.active(), this.coveredFrom);
+    if (this.isLiveReady()) this.store.recordConcurrency(now, this.active(), this.coveredFrom);
     this.coveredFrom = now;
   }
+
   private publishLive(): void {
     const now = Date.now();
     this.store.recordConcurrency(now, this.active(), now);
@@ -389,37 +602,52 @@ export class Collector {
       roles[value.cohort.chatRole] += value.chats;
     }
 
-    return this.store.summary(Date.now(), chats + native, chats, native, this.liveReady, roles);
+    return this.store.summary(Date.now(), chats + native, chats, native, this.isLiveReady(), roles);
   }
+
   health(): Health {
     const stored = this.store.health();
+    const workerError = this.worker.kind === "failed" ? this.worker.error : null;
 
     return {
       ...stored,
       queueDepth: this.pending.size,
-      indexing: this.indexing || !this.inventory.done,
+      indexing:
+        this.inventory.kind !== "complete" ||
+        this.worker.kind === "working" ||
+        this.pending.size > 0,
       error:
         this.readErrors.values().next().value ??
-        this.error ??
+        workerError ??
         (stored.roleReadFailures > 0
           ? `Could not resolve ${stored.roleReadFailures} chat roles. Refresh to retry; token collection continues.`
           : null),
-      accountState: this.accountState,
-      accounts: this.accounts,
+      accountState: rosterText(this.accountRoster),
+      accounts: rosterAccounts(this.accountRoster),
       lastMaintenanceAt: this.lastMaintenanceAt,
       sourcePages: this.sourcePages,
       sourceEvents: this.sourceEvents,
       lastPageMs: this.lastPageMs,
     };
   }
+
   report(input: ReportInput): Report {
     return this.store.report(input, this.summary(), this.health());
   }
+
   refresh(): void {
+    if (this.worker.kind === "disposed") return;
     this.store.retryRoleFailures();
-    this.inventory = { archived: false, offset: 0, done: false };
-    this.reconcileAgain = false;
-    this.wake?.();
+    this.inventoryGeneration += 1;
+    this.overflowedGeneration = null;
+    this.inventory = {
+      kind: "scanning_active",
+      generation: this.inventoryGeneration,
+      offset: 0,
+      liveReady: this.isLiveReady(),
+    };
+
+    if (this.worker.kind === "waiting") this.worker.wake();
   }
 
   private async metadata(signal: AbortSignal): Promise<void> {
@@ -444,9 +672,7 @@ export class Collector {
       const { plugins } = await this.api.sdk.plugins.list({ signal });
 
       if (!plugins.some((plugin) => plugin.id === "account-pool" && plugin.enabled)) {
-        this.accounts = [];
-        this.accountState =
-          "Account Pooler is not enabled. Usage is not attributed to accounts; token attribution is Unknown.";
+        this.accountRoster = { kind: "disabled" };
 
         return;
       }
@@ -458,30 +684,45 @@ export class Collector {
         outputSchema: poolSchema,
       });
 
-      this.accounts = status.accounts.map((account) => ({
-        id: account.id,
-        label: account.label ?? account.id,
-        provider: account.provider,
-      }));
-      this.accountState =
-        "Account Pooler connected. Its current API provides no usage-to-account mapping; token attribution is Unknown.";
+      this.accountRoster = {
+        kind: "connected",
+        accounts: status.accounts.map((account) => ({
+          id: account.id,
+          label: account.label ?? account.id,
+          provider: account.provider,
+        })),
+      };
     } catch {
-      this.accountState =
-        "Account Pooler roster unavailable. No usage-to-account mapping is exposed; token attribution is Unknown.";
+      this.accountRoster = { kind: "unavailable" };
       this.api.log.warn("Stats account roster read failed; no account attribution was inferred.");
     }
   }
 
   private async discover(signal: AbortSignal): Promise<void> {
+    const snapshot = this.inventory;
+
+    if (snapshot.kind === "complete") return;
+    const archived = snapshot.kind === "scanning_archived";
+
     const page = await this.api.sdk.threads.list({
-      archived: this.inventory.archived,
+      archived,
       includeHidden: true,
       limit: 100,
-      offset: this.inventory.offset,
+      offset: snapshot.offset,
       signal,
     });
 
+    if (
+      this.isDisposed() ||
+      signal.aborted ||
+      this.inventory.kind !== snapshot.kind ||
+      this.inventory.generation !== snapshot.generation ||
+      this.inventory.offset !== snapshot.offset
+    )
+      return;
+
     for (const thread of page) {
+      if (this.isDisposed()) return;
       const cohort = this.cohort(thread);
 
       if (thread.environmentId && "environmentHostId" in thread && thread.environmentHostId)
@@ -495,25 +736,36 @@ export class Collector {
 
       this.updateLive(thread, this.live.get(thread.id)?.cohort ?? undefined);
       this.touch(thread, cohort);
-      this.enqueue(thread.id, thread, 0, false);
+      void this.enqueue(thread.id, thread, 0, false);
     }
 
-    this.inventory.offset += page.length;
+    if (
+      this.inventory.kind !== snapshot.kind ||
+      this.inventory.generation !== snapshot.generation ||
+      this.inventory.offset !== snapshot.offset
+    )
+      return;
 
-    if (page.length < 100) {
-      if (!this.inventory.archived) {
-        this.inventory = { archived: true, offset: 0, done: false };
+    if (page.length >= 100) {
+      this.inventory = { ...snapshot, offset: snapshot.offset + page.length };
 
-        if (!this.liveReady) {
-          this.coveredFrom = Date.now();
-          this.liveReady = true;
-        }
+      return;
+    }
 
-        this.publishLive();
-      } else {
-        this.inventory.done = true;
-        this.changed(true);
-      }
+    if (snapshot.kind === "scanning_active") {
+      if (!snapshot.liveReady) this.coveredFrom = Date.now();
+      this.inventory = {
+        kind: "scanning_archived",
+        generation: snapshot.generation,
+        offset: 0,
+      };
+      this.publishLive();
+    } else {
+      this.inventory = {
+        kind: "complete",
+        rescanRequested: this.overflowedGeneration === snapshot.generation,
+      };
+      this.changed(true);
     }
   }
 
@@ -545,8 +797,11 @@ export class Collector {
 
     if (!this.deleted.has(id)) this.touch(thread, cohort);
 
-    if (this.metadataRole(thread) === "unknown" && this.store.chatRole(id).roleChecked === 0) {
-      let roleChecked: 1 | 2 = 1;
+    if (
+      this.metadataRole(thread) === "unknown" &&
+      this.store.chatRole(id).roleProbeStatus === "unchecked"
+    ) {
+      let roleProbeStatus: RoleProbeStatus = "checked";
 
       try {
         const requests = await this.api.sdk.threads.events.list({
@@ -566,14 +821,14 @@ export class Collector {
         if (signal.aborted) throw error;
 
         if (errorStatus.safeParse(error).data?.status !== 404) {
-          roleChecked = 2;
+          roleProbeStatus = "failed";
           this.api.log.warn(
             `Stats could not read spawn provenance for ${id}; its role remains Unknown.`,
           );
         }
       }
 
-      this.touch(thread, cohort, roleChecked);
+      this.touch(thread, cohort, roleProbeStatus);
 
       if (!this.deleted.has(id)) this.updateLive(thread, cohort);
     }
@@ -632,12 +887,20 @@ export class Collector {
         if (role !== "unknown") {
           state.cohort.chatRole = role;
 
-          if (state.turn?.attributed) {
+          if (state.turn) {
             state.turn.cohort.chatRole = role;
-            state.turn.cohort.agentRole = role;
+
+            if (
+              state.turn.kind === "measuring" ||
+              state.turn.cohort.agentRole !== "unknown" ||
+              state.turn.cohort.model !== "" ||
+              state.turn.cohort.effort !== "" ||
+              state.turn.cohort.mode !== ""
+            )
+              state.turn.cohort.agentRole = role;
           }
 
-          this.touch(thread, state.cohort, 1);
+          this.touch(thread, state.cohort, "checked");
 
           if (!this.deleted.has(id)) this.updateLive(thread, state.cohort);
         }
@@ -651,7 +914,7 @@ export class Collector {
     this.store.commit({
       threadId: id,
       seq: exhausted ? Math.max(seq, pending.target) : seq,
-      state: JSON.stringify(state),
+      state: JSON.stringify(encodeStateV2(state)),
       parts: [...parts.values()],
       ledger: {
         scopes: [...scopes].map(([turnId, value]) => ({ turnId, value })),
@@ -671,7 +934,7 @@ export class Collector {
       this.publishLive();
     }
 
-    if (!exhausted) void this.enqueue(id, thread, pending.target, pending.fresh);
+    if (!exhausted) this.requeueContinuation(id, thread, pending);
     else this.store.markComplete(id);
     this.changed();
 
@@ -679,44 +942,68 @@ export class Collector {
   }
 
   private async wait(signal: AbortSignal, ms: number): Promise<void> {
+    if (
+      signal.aborted ||
+      this.worker.kind !== "working" ||
+      this.pending.size > 0 ||
+      this.inventory.kind !== "complete" ||
+      this.maintenancePending
+    )
+      return;
+
+    const run = this.worker.run;
+
     await new Promise<void>((resolve) => {
       const done = (): void => {
         clearTimeout(timer);
         signal.removeEventListener("abort", done);
 
-        if (this.wake === done) this.wake = null;
+        if (this.worker.kind === "waiting" && this.worker.wake === done)
+          this.worker = { kind: "working", run, activity: "loop", reading: null };
         resolve();
       };
 
       const timer = setTimeout(done, ms);
-      this.wake = done;
+      this.worker = { kind: "waiting", run, wake: done };
       signal.addEventListener("abort", done, { once: true });
-
-      if (
-        signal.aborted ||
-        this.pending.size > 0 ||
-        !this.inventory.done ||
-        this.maintenancePending
-      )
-        done();
     });
   }
 
   start(signal: AbortSignal): Promise<void> {
-    this.runPromise = this.run(AbortSignal.any([signal, this.lifetime.signal]));
+    switch (this.worker.kind) {
+      case "disposed":
+        return Promise.resolve();
 
-    return this.runPromise;
+      case "initializing":
+      case "working":
+      case "waiting":
+        return this.worker.run;
+
+      case "idle":
+      case "failed": {
+        const run = this.run(AbortSignal.any([signal, this.lifetime.signal]));
+        this.worker = { kind: "initializing", run };
+
+        return run;
+      }
+
+      default:
+        return assertNever(this.worker);
+    }
   }
 
   private async run(signal: AbortSignal): Promise<void> {
-    await this.metadata(signal);
-    this.indexing = true;
     let sinceDiscovery = 0;
     let freshPages = 0;
 
     try {
-      while (!signal.aborted) {
-        if (this.liveReady && Date.now() - this.coveredFrom >= 15000) {
+      await this.metadata(signal);
+
+      if (signal.aborted || this.isDisposed()) return;
+      this.setWorking("loop", null);
+
+      while (!signal.aborted && !this.isDisposed()) {
+        if (this.isLiveReady() && Date.now() - this.coveredFrom >= 15000) {
           this.flushConcurrency();
           this.changed(false, true);
         }
@@ -726,6 +1013,7 @@ export class Collector {
           this.lastMaintenanceAt === null ||
           Date.now() - this.lastMaintenanceAt > 3_600_000
         ) {
+          this.setWorking("maintenance", null);
           this.maintenancePending = this.store.maintenance(Date.now());
 
           if (!this.maintenancePending) this.lastMaintenanceAt = Date.now();
@@ -733,10 +1021,11 @@ export class Collector {
         }
 
         if (
-          !this.inventory.done &&
+          this.inventory.kind !== "complete" &&
           (this.pending.size === 0 || sinceDiscovery >= 5) &&
           this.pending.size < 900
         ) {
+          this.setWorking("discovering", null);
           await this.discover(signal);
           sinceDiscovery = 0;
         }
@@ -754,20 +1043,20 @@ export class Collector {
           const [id, pending] = entry;
           freshPages = fresh(id, pending) ? freshPages + 1 : 0;
           this.pending.delete(id);
-          this.reading = { id, pending };
+          this.setWorking("reading", { id, pending });
 
           try {
             const exhausted = await this.page(id, pending, signal);
             this.readErrors.delete(id);
-            this.error = null;
 
-            if (exhausted && !this.pending.has(id)) pending.acknowledgment.resolve();
+            if (exhausted) resolveAll(pending.acknowledgments);
           } catch (error) {
-            pending.acknowledgment.reject(
+            rejectAll(
+              pending.acknowledgments,
               error instanceof Error ? error : new Error("Stats history read failed"),
             );
 
-            if (signal.aborted) break;
+            if (signal.aborted || this.isDisposed()) break;
 
             if (errorStatus.safeParse(error).data?.status === 404) {
               this.flushConcurrency();
@@ -790,19 +1079,18 @@ export class Collector {
               );
             }
           } finally {
-            this.reading = null;
+            this.setWorking("loop", null);
           }
 
           sinceDiscovery += 1;
           await delay(10, undefined, { signal });
         } else {
-          this.indexing = false;
-
-          if (this.reconcileAgain) {
+          if (this.inventory.kind === "complete" && this.inventory.rescanRequested) {
             this.refresh();
             continue;
           }
 
+          if (this.inventory.kind !== "complete") continue;
           this.flushConcurrency();
           this.changed(false, true);
 
@@ -810,14 +1098,19 @@ export class Collector {
         }
       }
     } catch (error) {
-      if (!signal.aborted) {
-        this.error =
-          "Stats collection stopped unexpectedly. The collector will retry from its saved cursor.";
+      if (!signal.aborted && this.worker.kind !== "disposed") {
+        this.worker = {
+          kind: "failed",
+          error:
+            "Stats collection stopped unexpectedly. The collector will retry from its saved cursor.",
+        };
         throw error;
       }
     } finally {
       this.flushConcurrency();
-      this.indexing = false;
+
+      if (this.worker.kind !== "disposed" && this.worker.kind !== "failed")
+        this.worker = { kind: "idle" };
     }
   }
 }

@@ -25,34 +25,41 @@ const missingSourceSchema = z.object({ status: z.literal(404) });
 
 type ReadyIds = z.infer<typeof readyIdsSchema>;
 
-interface ReadinessState {
-  status: "loading" | "loaded" | "unavailable" | "absent";
-  ids: ReadonlySet<string>;
-  revision: number;
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
 
-const initialState: ReadinessState = { status: "loading", ids: new Set(), revision: -1 };
+type ReadinessData =
+  | { status: "loading"; ids: ReadonlySet<string>; revision: number }
+  | { status: "loaded"; ids: ReadonlySet<string>; revision: number }
+  | { status: "unavailable"; ids: ReadonlySet<string>; revision: number }
+  | { status: "absent"; ids: ReadonlySet<string>; revision: number };
 
-const unavailable: ReadinessState = { status: "unavailable", ids: new Set(), revision: -1 };
+type RunnerPhase =
+  | { kind: "stopped"; generation: number }
+  | { kind: "idle"; generation: number }
+  | { kind: "fetching"; generation: number; queued: boolean };
 
-const absent: ReadinessState = { status: "absent", ids: new Set(), revision: -1 };
+const initialData: ReadinessData = { status: "loading", ids: new Set(), revision: -1 };
+
+const unavailableData: ReadinessData = { status: "unavailable", ids: new Set(), revision: -1 };
+
+const absentData: ReadinessData = { status: "absent", ids: new Set(), revision: -1 };
 
 export function createTidyReadiness(target: EventTarget, load: () => Promise<ReadyIds>) {
-  let state = initialState;
+  let data: ReadinessData = initialData;
+  let runner: RunnerPhase = { kind: "stopped", generation: 0 };
   const listeners = new Set<() => void>();
-  let inflight = false;
-  let again = false;
-  let generation = 0;
   let heard = 0;
 
-  const emit = (next: ReadinessState) => {
-    state = next;
+  const emit = (next: ReadinessData) => {
+    data = next;
 
     for (const listener of listeners) listener();
   };
 
   const accept = (value: ReadyIds) => {
-    if (value.revision < state.revision) return;
+    if (runner.kind === "stopped" || value.revision < data.revision) return;
     emit({
       status: value.stale === true ? "unavailable" : "loaded",
       ids: new Set(value.threadIds),
@@ -68,7 +75,20 @@ export function createTidyReadiness(target: EventTarget, load: () => Promise<Rea
     accept(parsed.data);
   };
 
-  const onEnded = () => emit(unavailable);
+  const onEnded = () => {
+    switch (runner.kind) {
+      case "stopped":
+        return;
+      case "idle":
+      case "fetching":
+        runner = { kind: "idle", generation: runner.generation + 1 };
+        emit(unavailableData);
+
+        return;
+      default:
+        assertNever(runner);
+    }
+  };
 
   const requestSnapshot = () => {
     const before = heard;
@@ -78,38 +98,50 @@ export function createTidyReadiness(target: EventTarget, load: () => Promise<Rea
   };
 
   const refresh = (): Promise<void> => {
-    if (inflight) {
-      again = true;
+    switch (runner.kind) {
+      case "stopped":
+        return Promise.resolve();
+      case "fetching":
+        runner = { kind: "fetching", generation: runner.generation, queued: true };
 
-      return Promise.resolve();
+        return Promise.resolve();
+      case "idle": {
+        const requested = runner.generation;
+        runner = { kind: "fetching", generation: requested, queued: false };
+
+        return Promise.resolve()
+          .then(load)
+          .then(
+            (result) => {
+              if (runner.kind === "fetching" && runner.generation === requested)
+                accept(readyIdsSchema.parse(result));
+            },
+            (error) => {
+              if (
+                runner.kind !== "fetching" ||
+                runner.generation !== requested ||
+                requestSnapshot()
+              )
+                return;
+              emit(missingSourceSchema.safeParse(error).success ? absentData : unavailableData);
+            },
+          )
+          .finally(() => {
+            if (runner.kind !== "fetching" || runner.generation !== requested) return;
+            const shouldResync = runner.queued;
+            runner = { kind: "idle", generation: runner.generation };
+
+            if (shouldResync) void refresh();
+          });
+      }
+
+      default:
+        assertNever(runner);
     }
-
-    inflight = true;
-    const requested = generation;
-
-    return Promise.resolve()
-      .then(load)
-      .then(
-        (result) => {
-          if (requested === generation) accept(readyIdsSchema.parse(result));
-        },
-        (error) => {
-          if (requested !== generation || requestSnapshot()) return;
-          emit(missingSourceSchema.safeParse(error).success ? absent : unavailable);
-        },
-      )
-      .finally(() => {
-        inflight = false;
-
-        if (again) {
-          again = false;
-          void refresh();
-        }
-      });
   };
 
   return {
-    getSnapshot: () => state,
+    getSnapshot: () => data,
     subscribe(listener: () => void) {
       listeners.add(listener);
 
@@ -118,21 +150,26 @@ export function createTidyReadiness(target: EventTarget, load: () => Promise<Rea
       };
     },
     resync() {
+      if (runner.kind === "stopped") return Promise.resolve();
       requestSnapshot();
 
       return refresh();
     },
     start() {
-      target.addEventListener(READINESS_EVENT, onReadiness);
-      target.addEventListener(READINESS_ENDED_EVENT, onEnded);
+      if (runner.kind === "stopped") {
+        runner = { kind: "idle", generation: runner.generation + 1 };
+        target.addEventListener(READINESS_EVENT, onReadiness);
+        target.addEventListener(READINESS_ENDED_EVENT, onEnded);
+      }
 
       return this.resync();
     },
     stop() {
+      if (runner.kind === "stopped") return;
       target.removeEventListener(READINESS_EVENT, onReadiness);
       target.removeEventListener(READINESS_ENDED_EVENT, onEnded);
-      generation += 1;
-      state = initialState;
+      runner = { kind: "stopped", generation: runner.generation + 1 };
+      emit(initialData);
     },
   };
 }
@@ -215,7 +252,7 @@ export function hasOpenWork(thread: PluginSidebarThread | undefined) {
   );
 }
 
-function readinessOf(current: ReadinessState, ready: boolean): Readiness {
+function readinessOf(current: ReadinessData, ready: boolean): Readiness {
   if (current.status !== "loaded") return current.status;
 
   return ready ? "ready" : "not-ready";

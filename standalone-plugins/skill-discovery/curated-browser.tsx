@@ -1,9 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import type { z } from "zod";
 import { curatedRpc, searchCurated, type CuratedEntry } from "./curated-contract";
 import type { Workspace } from "./library-contract";
 import type { InstalledSource } from "./library-view";
+import {
+  curatedActionTransition,
+  curatedWorkspaceMatches,
+  initialCuratedAction,
+  isCuratedBusy,
+  isCuratedPending,
+  type CatalogState,
+} from "./ui-fsm";
 
 type Review = z.infer<(typeof curatedRpc)["catalogReview"]["output"]>;
 
@@ -33,80 +41,22 @@ export function CuratedBrowser({
   close?(): void;
 }) {
   const rpc = useRpc<typeof curatedRpc>();
-
-  const [catalog, setCatalog] = useState<z.infer<
-    (typeof curatedRpc)["catalogGet"]["output"]
-  > | null>(null);
-
-  const [catalogError, setCatalogError] = useState("");
+  const [catalogState, setCatalogState] = useState<CatalogState>({ kind: "loading" });
+  const [action, dispatch] = useReducer(curatedActionTransition, undefined, initialCuratedAction);
   const [reload, setReload] = useState(0);
   const [query, setQuery] = useState(initialQuery);
   const [highlight, setHighlight] = useState(0);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
-  const [review, setReview] = useState<{ entry: CuratedEntry; value: Review } | null>(null);
   const mounted = useRef(true);
   const request = useRef(0);
-  const running = useRef(false);
+  const activeTicket = useRef<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const resultList = useRef<HTMLDivElement>(null);
   const searchId = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const selectedId = useRef<string | null>(null);
+  const onBusyRef = useRef(onBusy);
+  onBusyRef.current = onBusy;
   const workspaceKey = JSON.stringify(workspace);
-
-  useEffect(() => {
-    mounted.current = true;
-
-    return () => {
-      mounted.current = false;
-      request.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    setCatalogError("");
-    void rpc
-      .call("catalogGet", {})
-      .then((value) => {
-        if (active) {
-          setCatalog(value);
-
-          if (selectedId.current) {
-            const index = searchCurated(value.entries, query).findIndex(
-              (entry) => entry.id === selectedId.current,
-            );
-
-            if (index >= 0) setHighlight(installedMatches.length + index);
-          }
-        }
-      })
-      .catch((cause) => {
-        if (active)
-          setCatalogError(cause instanceof Error ? cause.message : "The catalog could not load.");
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [rpc, reload]);
-
-  useEffect(() => {
-    request.current += 1;
-    setReview(null);
-    setPending(null);
-    setError("");
-  }, [workspaceKey]);
-
-  const matches = useMemo(
-    () =>
-      searchCurated(catalog?.entries ?? [], query).filter(
-        (entry) => !installed.some(({ source }) => source.registrySkillId === entry.id),
-      ),
-    [catalog, query, installed],
-  );
 
   const installedMatches = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -120,38 +70,124 @@ export function CuratedBrowser({
       .slice(0, 30);
   }, [installed, query]);
 
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const installedCountRef = useRef(installedMatches.length);
+  installedCountRef.current = installedMatches.length;
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      request.current += 1;
+      activeTicket.current = null;
+      onBusyRef.current?.(false);
+    };
+  }, []);
+
+  const installingBusy = isCuratedBusy(action);
+
+  useEffect(() => {
+    onBusyRef.current?.(installingBusy);
+  }, [installingBusy]);
+
+  useEffect(() => {
+    let active = true;
+    setCatalogState({ kind: "loading" });
+    void rpc
+      .call("catalogGet", {})
+      .then((value) => {
+        if (!active) return;
+        setCatalogState({ kind: "ready", catalog: value });
+
+        if (selectedId.current) {
+          const index = searchCurated(value.entries, queryRef.current).findIndex(
+            (entry) => entry.id === selectedId.current,
+          );
+
+          if (index >= 0) setHighlight(installedCountRef.current + index);
+        }
+      })
+      .catch((cause) => {
+        if (active) {
+          setCatalogState({
+            kind: "failed",
+            error: cause instanceof Error ? cause.message : "The catalog could not load.",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [rpc, reload]);
+
+  useEffect(() => {
+    request.current += 1;
+    activeTicket.current = null;
+    dispatch({ type: "workspace_changed" });
+  }, [workspaceKey]);
+
+  const catalog = catalogState.kind === "ready" ? catalogState.catalog : null;
+
+  const matches = useMemo(
+    () =>
+      searchCurated(catalog?.entries ?? [], query).filter(
+        (entry) => !installed.some(({ source }) => source.registrySkillId === entry.id),
+      ),
+    [catalog, query, installed],
+  );
+
   const count = installedMatches.length + matches.length;
   const highlighted = Math.min(highlight, Math.max(0, count - 1));
 
+  const reviewId =
+    action.kind === "reviewing" || action.kind === "installing" ? action.value.reviewId : null;
+
   useEffect(() => {
-    if (review) reviewHeading.current?.focus();
-  }, [review]);
+    if (reviewId !== null) reviewHeading.current?.focus();
+  }, [reviewId]);
 
   function focusSearch() {
     requestAnimationFrame(() => input.current?.focus());
   }
 
   function back() {
+    if (action.kind !== "reviewing") return;
     request.current += 1;
-    setReview(null);
-    setError("");
+    activeTicket.current = null;
+    dispatch({ type: "back" });
     focusSearch();
   }
 
   async function activate(entry: CuratedEntry, install: boolean) {
-    if (!catalog || running.current || (install && !workspace)) return;
+    if (
+      catalog === null ||
+      action.kind !== "browsing" ||
+      activeTicket.current !== null ||
+      (install && !workspace)
+    )
+      return;
     selectedId.current = entry.id;
-    running.current = true;
     const ticket = ++request.current;
-    setPending(entry.id);
-    setError("");
-    setStatus(
-      install ? `Preparing ${entry.name} for review…` : `Preparing ${entry.name} for one-time use…`,
-    );
+    activeTicket.current = ticket;
+    dispatch({
+      type: "start_prepare",
+      ticket,
+      entryId: entry.id,
+      status: install
+        ? `Preparing ${entry.name} for review…`
+        : `Preparing ${entry.name} for one-time use…`,
+    });
 
     try {
       if (!install && chooseCurated && entry.useOnce) {
         await chooseCurated(entry, catalog.generation);
+
+        if (mounted.current && ticket === request.current) {
+          dispatch({ type: "prepare_use_once_succeeded", ticket });
+        }
       } else if (workspace) {
         onReviewStart?.();
 
@@ -162,8 +198,7 @@ export function CuratedBrowser({
         });
 
         if (mounted.current && ticket === request.current) {
-          setStatus("");
-          setReview({ entry, value });
+          dispatch({ type: "prepare_review_succeeded", ticket, entry, value });
         }
       }
     } catch (cause) {
@@ -171,62 +206,70 @@ export function CuratedBrowser({
         const message =
           cause instanceof Error ? cause.message : "The skill could not load. Try again.";
 
-        setError(message);
-        setStatus("");
+        const staleCatalog = /stale|catalog.*updated|generation/iu.test(message);
 
-        if (/stale|catalog.*updated|generation/iu.test(message)) {
-          setReload((value) => value + 1);
-          setStatus("The catalog was updated. Review the results and choose the skill again.");
-        }
+        dispatch({
+          type: "prepare_failed",
+          ticket,
+          error: message,
+          staleCatalog,
+        });
+
+        if (staleCatalog) setReload((value) => value + 1);
       }
     } finally {
-      running.current = false;
-
-      if (mounted.current && ticket === request.current) {
-        setPending(null);
-      }
+      if (activeTicket.current === ticket) activeTicket.current = null;
     }
   }
 
   async function confirm() {
     if (
-      !review ||
-      running.current ||
-      JSON.stringify({
-        projectId: review.value.projectId,
-        environmentId: review.value.environmentId,
-      }) !== workspaceKey
+      action.kind !== "reviewing" ||
+      activeTicket.current !== null ||
+      !curatedWorkspaceMatches(action.value, workspaceKey)
     )
       return;
-    running.current = true;
+    const currentEntry = action.entry;
+    const currentReview = action.value;
     const ticket = ++request.current;
-    setPending(review.entry.id);
-    setError("");
-    onBusy?.(true);
+    activeTicket.current = ticket;
+    dispatch({ type: "start_confirm", ticket, workspaceKey });
 
     try {
       const receipt = await rpc.call("catalogConfirm", {
-        reviewId: review.value.reviewId,
-        digest: review.value.digest,
+        reviewId: currentReview.reviewId,
+        digest: currentReview.digest,
       });
 
+      if (!mounted.current || ticket !== request.current) return;
+
+      await onInstalled(receipt, currentEntry, currentReview);
+
       if (mounted.current && ticket === request.current) {
-        await onInstalled(receipt, review.entry, review.value);
-        setReview(null);
-        setStatus(`Installed ${review.entry.name}.`);
+        dispatch({ type: "confirm_succeeded", ticket });
       }
     } catch (cause) {
-      if (mounted.current && ticket === request.current)
-        setError(
-          cause instanceof Error ? cause.message : "The skill could not install. Try again.",
-        );
+      if (mounted.current && ticket === request.current) {
+        dispatch({
+          type: "confirm_failed",
+          ticket,
+          error: cause instanceof Error ? cause.message : "The skill could not install. Try again.",
+        });
+      }
     } finally {
-      running.current = false;
-      onBusy?.(false);
-
-      if (mounted.current) setPending(null);
+      if (activeTicket.current === ticket) activeTicket.current = null;
     }
   }
+
+  const pending = isCuratedPending(action);
+  const pendingEntryId = action.kind === "preparing" ? action.entryId : null;
+  const error = action.kind === "browsing" || action.kind === "reviewing" ? action.error : "";
+  const status = action.kind === "browsing" || action.kind === "preparing" ? action.status : "";
+
+  const review =
+    action.kind === "reviewing" || action.kind === "installing"
+      ? { entry: action.entry, value: action.value }
+      : null;
 
   return (
     <div
@@ -263,7 +306,7 @@ export function CuratedBrowser({
     >
       {review ? (
         <>
-          <button type="button" className="sd-button" onClick={back} disabled={pending !== null}>
+          <button type="button" className="sd-button" onClick={back} disabled={pending}>
             Back to results
           </button>
           <h2 ref={reviewHeading} tabIndex={-1}>
@@ -309,10 +352,14 @@ export function CuratedBrowser({
           <button
             className="sd-button sd-primary"
             type="button"
-            disabled={pending !== null}
+            disabled={pending}
             onClick={() => void confirm()}
           >
-            {pending ? "Installing…" : chooseCurated ? "Install and use" : "Install"}
+            {action.kind === "installing"
+              ? "Installing…"
+              : chooseCurated
+                ? "Install and use"
+                : "Install"}
           </button>
         </>
       ) : (
@@ -331,7 +378,7 @@ export function CuratedBrowser({
             onChange={(event) => {
               setQuery(event.target.value);
               setHighlight(0);
-              setStatus("");
+              dispatch({ type: "query_changed" });
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -352,7 +399,10 @@ export function CuratedBrowser({
                   ];
 
                 option?.scrollIntoView({ block: "nearest" });
-                setStatus(option?.getAttribute("aria-label") ?? "");
+                dispatch({
+                  type: "status_announced",
+                  status: option?.getAttribute("aria-label") ?? "",
+                });
               } else if (event.key === "Enter") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -379,7 +429,7 @@ export function CuratedBrowser({
                   type="button"
                   data-curated-primary
                   className="sd-curated-primary"
-                  disabled={pending !== null || disabledReason !== null}
+                  disabled={pending || disabledReason !== null}
                   onFocus={() => setHighlight(index)}
                   aria-label={`Insert ${source.name}`}
                   onClick={() => chooseInstalled?.(source)}
@@ -394,10 +444,10 @@ export function CuratedBrowser({
               </div>
             ))}
             <h3>Curated</h3>
-            {!catalog && !catalogError && <p role="status">Loading curated skills…</p>}
-            {catalogError && (
+            {catalogState.kind === "loading" && <p role="status">Loading curated skills…</p>}
+            {catalogState.kind === "failed" && (
               <div role="alert">
-                <p>{catalogError}</p>
+                <p>{catalogState.error}</p>
                 <button
                   type="button"
                   className="sd-button"
@@ -417,7 +467,7 @@ export function CuratedBrowser({
                   type="button"
                   data-curated-primary
                   className="sd-curated-primary"
-                  disabled={pending !== null || ((!entry.useOnce || !chooseCurated) && !workspace)}
+                  disabled={pending || ((!entry.useOnce || !chooseCurated) && !workspace)}
                   onFocus={() => setHighlight(index + installedMatches.length)}
                   aria-label={
                     chooseCurated && entry.useOnce
@@ -431,14 +481,14 @@ export function CuratedBrowser({
                   <small>
                     {entry.publisher} ·{" "}
                     {chooseCurated && entry.useOnce ? "Use once" : "Requires installation"}
-                    {pending === entry.id ? " · Preparing…" : ""}
+                    {pendingEntryId === entry.id ? " · Preparing…" : ""}
                   </small>
                 </button>
                 {chooseCurated && (
                   <button
                     type="button"
                     className="sd-button sd-curated-install"
-                    disabled={!workspace || pending !== null}
+                    disabled={!workspace || pending}
                     aria-label={`Install ${entry.name}`}
                     title={
                       workspace ? `Install ${entry.name}` : "Choose a workspace to install skills"

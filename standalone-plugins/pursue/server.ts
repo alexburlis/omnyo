@@ -52,6 +52,381 @@ const goalSchema = z.object({
 
 type Goal = z.infer<typeof goalSchema>;
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type GoalBase = {
+  threadId: string;
+  projectId: string;
+  objective: string;
+  iterations: number;
+  maxIterations: number;
+  lastVerdict: string | null;
+  createdAt: string;
+  revision: number;
+  producerId: string | null;
+};
+
+type EvaluationMeta = {
+  ownerThreadId: string;
+  goalCreatedAt: string;
+  goalRevision: number;
+  iteration: number;
+  judgeAttempt: 1 | 2;
+};
+
+type GoalWork =
+  | { kind: "idle" }
+  | { kind: "spawning-judge"; meta: EvaluationMeta }
+  | { kind: "judging"; meta: EvaluationMeta; judgeThreadId: string }
+  | { kind: "sending-continuation"; meta: EvaluationMeta; judgeThreadId: string | null };
+
+type GoalDomainState =
+  | { kind: "active"; base: GoalBase; work: GoalWork }
+  | {
+      kind: "stopping-at-limit";
+      base: GoalBase;
+      meta: EvaluationMeta;
+      judgeThreadId: string | null;
+    }
+  | { kind: "stopped"; base: GoalBase };
+
+type EvaluationBinding = {
+  meta: EvaluationMeta;
+  phase: Evaluation["phase"];
+  judgeThreadId: string | null;
+};
+
+type GoalEvent =
+  | { kind: "attach-producer"; producerId: string | null }
+  | { kind: "begin-spawning-judge"; retry: boolean }
+  | { kind: "judge-spawned"; judgeThreadId: string }
+  | { kind: "begin-sending"; reason: string; atLimit: boolean }
+  | { kind: "continuation-sent" }
+  | { kind: "stop"; lastVerdict: string }
+  | { kind: "edit"; objective: string; producerId: string | null }
+  | { kind: "met" }
+  | { kind: "clear" };
+
+function uncertainDiagnostic(action: "judge creation" | "continuation delivery"): string {
+  return `${action} outcome uncertain; automatic retry withheld`;
+}
+
+function isUncertainDiagnostic(lastVerdict: string | null): boolean {
+  return (
+    lastVerdict === uncertainDiagnostic("judge creation") ||
+    lastVerdict === uncertainDiagnostic("continuation delivery")
+  );
+}
+
+function decodeEvaluationMeta(evaluation: Evaluation): EvaluationMeta {
+  return {
+    ownerThreadId: evaluation.ownerThreadId,
+    goalCreatedAt: evaluation.goalCreatedAt,
+    goalRevision: evaluation.goalRevision,
+    iteration: evaluation.iteration,
+    judgeAttempt: evaluation.judgeAttempt === 2 ? 2 : 1,
+  };
+}
+
+function decodeGoal(raw: Goal): GoalDomainState {
+  const base: GoalBase = {
+    threadId: raw.threadId,
+    projectId: raw.projectId,
+    objective: raw.objective,
+    iterations: raw.iterations,
+    maxIterations: raw.maxIterations,
+    lastVerdict: raw.lastVerdict,
+    createdAt: raw.createdAt,
+    revision: raw.revision,
+    producerId: raw.producerId ?? null,
+  };
+
+  if (raw.status === "complete") return { kind: "stopped", base };
+
+  if (raw.status === "stopped") {
+    if (
+      raw.evaluation !== undefined &&
+      raw.evaluation.phase === "sending" &&
+      !isUncertainDiagnostic(raw.lastVerdict)
+    ) {
+      return {
+        kind: "stopping-at-limit",
+        base,
+        meta: decodeEvaluationMeta(raw.evaluation),
+        judgeThreadId: raw.evaluation.judgeThreadId,
+      };
+    }
+
+    return { kind: "stopped", base };
+  }
+
+  if (raw.evaluation === undefined) {
+    return { kind: "active", base, work: { kind: "idle" } };
+  }
+
+  const meta = decodeEvaluationMeta(raw.evaluation);
+
+  switch (raw.evaluation.phase) {
+    case "spawning":
+      return { kind: "active", base, work: { kind: "spawning-judge", meta } };
+    case "judging":
+      return raw.evaluation.judgeThreadId === null
+        ? { kind: "active", base, work: { kind: "idle" } }
+        : {
+            kind: "active",
+            base,
+            work: { kind: "judging", meta, judgeThreadId: raw.evaluation.judgeThreadId },
+          };
+    case "sending":
+      return {
+        kind: "active",
+        base,
+        work: {
+          kind: "sending-continuation",
+          meta,
+          judgeThreadId: raw.evaluation.judgeThreadId,
+        },
+      };
+    default:
+      return assertNever(raw.evaluation.phase);
+  }
+}
+
+function encodeEvaluation(
+  meta: EvaluationMeta,
+  judgeThreadId: string | null,
+  phase: Evaluation["phase"],
+): Evaluation {
+  return {
+    ownerThreadId: meta.ownerThreadId,
+    goalCreatedAt: meta.goalCreatedAt,
+    goalRevision: meta.goalRevision,
+    iteration: meta.iteration,
+    judgeAttempt: meta.judgeAttempt,
+    judgeThreadId,
+    phase,
+  };
+}
+
+function encodeGoal(state: GoalDomainState): Goal {
+  switch (state.kind) {
+    case "stopped":
+      return {
+        ...state.base,
+        status: "stopped",
+      };
+    case "stopping-at-limit":
+      return {
+        ...state.base,
+        status: "stopped",
+        evaluation: encodeEvaluation(state.meta, state.judgeThreadId, "sending"),
+      };
+    case "active":
+      switch (state.work.kind) {
+        case "idle":
+          return {
+            ...state.base,
+            status: "active",
+          };
+        case "spawning-judge":
+          return {
+            ...state.base,
+            status: "active",
+            evaluation: encodeEvaluation(state.work.meta, null, "spawning"),
+          };
+        case "judging":
+          return {
+            ...state.base,
+            status: "active",
+            evaluation: encodeEvaluation(state.work.meta, state.work.judgeThreadId, "judging"),
+          };
+        case "sending-continuation":
+          return {
+            ...state.base,
+            status: "active",
+            evaluation: encodeEvaluation(state.work.meta, state.work.judgeThreadId, "sending"),
+          };
+        default:
+          return assertNever(state.work);
+      }
+
+    default:
+      return assertNever(state);
+  }
+}
+
+function transitionGoal(state: GoalDomainState, event: GoalEvent): GoalDomainState | null {
+  switch (event.kind) {
+    case "met":
+    case "clear":
+      return null;
+    case "edit":
+      return {
+        kind: "active",
+        base: {
+          ...state.base,
+          objective: event.objective,
+          iterations: 0,
+          lastVerdict: null,
+          revision: state.base.revision + 1,
+          producerId: event.producerId,
+        },
+        work: { kind: "idle" },
+      };
+    case "attach-producer":
+      if (state.kind !== "active") return state;
+
+      return {
+        kind: "active",
+        base: { ...state.base, producerId: event.producerId },
+        work: state.work,
+      };
+    case "begin-spawning-judge":
+      if (state.kind !== "active") return state;
+
+      return {
+        kind: "active",
+        base: state.base,
+        work: {
+          kind: "spawning-judge",
+          meta: {
+            ownerThreadId: state.base.threadId,
+            goalCreatedAt: state.base.createdAt,
+            goalRevision: state.base.revision,
+            iteration: state.base.iterations,
+            judgeAttempt: event.retry ? 2 : 1,
+          },
+        },
+      };
+    case "judge-spawned":
+      if (state.kind !== "active" || state.work.kind !== "spawning-judge") return state;
+
+      return {
+        kind: "active",
+        base: state.base,
+        work: {
+          kind: "judging",
+          meta: state.work.meta,
+          judgeThreadId: event.judgeThreadId,
+        },
+      };
+    case "begin-sending": {
+      if (state.kind !== "active" || state.work.kind !== "judging") return state;
+      const iterations = state.base.iterations + 1;
+
+      const nextBase: GoalBase = {
+        ...state.base,
+        iterations,
+        lastVerdict: event.atLimit
+          ? `iteration limit (${state.base.maxIterations}) reached: ${event.reason}`
+          : event.reason,
+      };
+
+      if (event.atLimit) {
+        return {
+          kind: "stopping-at-limit",
+          base: nextBase,
+          meta: state.work.meta,
+          judgeThreadId: state.work.judgeThreadId,
+        };
+      }
+
+      return {
+        kind: "active",
+        base: nextBase,
+        work: {
+          kind: "sending-continuation",
+          meta: state.work.meta,
+          judgeThreadId: state.work.judgeThreadId,
+        },
+      };
+    }
+
+    case "continuation-sent":
+      switch (state.kind) {
+        case "active":
+          if (state.work.kind !== "sending-continuation") return state;
+
+          return { kind: "active", base: state.base, work: { kind: "idle" } };
+        case "stopping-at-limit":
+          return { kind: "stopped", base: state.base };
+        case "stopped":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "stop":
+      switch (state.kind) {
+        case "active":
+        case "stopping-at-limit":
+          return {
+            kind: "stopped",
+            base: { ...state.base, lastVerdict: event.lastVerdict },
+          };
+        case "stopped":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    default:
+      return assertNever(event);
+  }
+}
+
+function goalBinding(goal: GoalDomainState): EvaluationBinding | undefined {
+  switch (goal.kind) {
+    case "stopped":
+      return undefined;
+    case "stopping-at-limit":
+      return { meta: goal.meta, phase: "sending", judgeThreadId: goal.judgeThreadId };
+    case "active":
+      switch (goal.work.kind) {
+        case "idle":
+          return undefined;
+        case "spawning-judge":
+          return { meta: goal.work.meta, phase: "spawning", judgeThreadId: null };
+        case "judging":
+          return {
+            meta: goal.work.meta,
+            phase: "judging",
+            judgeThreadId: goal.work.judgeThreadId,
+          };
+        case "sending-continuation":
+          return {
+            meta: goal.work.meta,
+            phase: "sending",
+            judgeThreadId: goal.work.judgeThreadId,
+          };
+        default:
+          return assertNever(goal.work);
+      }
+
+    default:
+      return assertNever(goal);
+  }
+}
+
+function sameBinding(
+  left: EvaluationBinding | undefined,
+  right: EvaluationBinding | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+
+  return (
+    left.meta.ownerThreadId === right.meta.ownerThreadId &&
+    left.meta.goalCreatedAt === right.meta.goalCreatedAt &&
+    left.meta.goalRevision === right.meta.goalRevision &&
+    left.meta.iteration === right.meta.iteration &&
+    left.meta.judgeAttempt === right.meta.judgeAttempt &&
+    left.judgeThreadId === right.judgeThreadId &&
+    left.phase === right.phase
+  );
+}
+
 /** A loop as stored: its settings and the Omnyo check wait that carries it. */
 type Loop = {
   threadId: string;
@@ -312,21 +687,24 @@ export default async function plugin(api: PluginApi) {
   const defaultMax = parsedMax.success ? Math.floor(parsedMax.data) : DEFAULT_MAX_ITERATIONS;
 
   const plans = createPlanService(api, async (threadId, projectId, objective) => {
-    await mutateGoal(
-      threadId,
-      async (current) =>
-        current ?? {
-          threadId,
-          projectId,
-          objective,
-          iterations: 0,
-          maxIterations: defaultMax,
-          status: "active",
-          lastVerdict: null,
-          createdAt: new Date().toISOString(),
-          revision: 0,
-          producerId: await startGoalProducer(threadId, objective),
-        },
+    await mutateGoal(threadId, async (current) =>
+      current !== undefined
+        ? null
+        : {
+            kind: "active",
+            base: {
+              threadId,
+              projectId,
+              objective,
+              iterations: 0,
+              maxIterations: defaultMax,
+              lastVerdict: null,
+              createdAt: new Date().toISOString(),
+              revision: 0,
+              producerId: await startGoalProducer(threadId, objective),
+            },
+            work: { kind: "idle" },
+          },
     );
   });
 
@@ -361,29 +739,32 @@ export default async function plugin(api: PluginApi) {
 
   // ---------------------------------------------------------------- storage
 
-  async function readGoals(): Promise<Record<string, Goal>> {
+  async function readGoals(): Promise<Record<string, GoalDomainState>> {
     await goalMutation;
+    const raw = (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
 
-    return (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
+    return Object.fromEntries(Object.entries(raw).map(([id, goal]) => [id, decodeGoal(goal)]));
   }
 
   function mutateGoal(
     threadId: string,
     change: (
-      current: Goal | undefined,
-    ) => Goal | undefined | null | Promise<Goal | undefined | null>,
+      current: GoalDomainState | undefined,
+    ) => GoalDomainState | undefined | null | Promise<GoalDomainState | undefined | null>,
   ): Promise<boolean> {
     const mutation = goalMutation.then(async () => {
       if (lifetime.signal.aborted) return false;
       const goals = (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
 
       if (lifetime.signal.aborted) return false;
-      const next = await change(goals[threadId]);
+      const stored = goals[threadId];
+      const current = stored === undefined ? undefined : decodeGoal(stored);
+      const next = await change(current);
 
       if (next === null) return false;
 
       if (next === undefined) delete goals[threadId];
-      else goals[threadId] = next;
+      else goals[threadId] = encodeGoal(next);
       await api.storage.kv.set(GOALS_KEY, goals);
 
       if (!lifetime.signal.aborted) api.realtime.publish(PURSUE_CHANGED, { threadId });
@@ -399,27 +780,27 @@ export default async function plugin(api: PluginApi) {
     return mutation;
   }
 
-  function sameGoal(current: Goal | undefined, expected: Goal): boolean {
+  function sameGoal(current: GoalDomainState | undefined, expected: GoalDomainState): boolean {
     return (
       current !== undefined &&
-      current.threadId === expected.threadId &&
-      current.createdAt === expected.createdAt &&
-      current.revision === expected.revision &&
-      current.iterations === expected.iterations &&
-      current.status === expected.status &&
-      current.objective === expected.objective &&
-      current.maxIterations === expected.maxIterations &&
-      sameEvaluation(current.evaluation, expected.evaluation)
+      current.kind === expected.kind &&
+      current.base.threadId === expected.base.threadId &&
+      current.base.createdAt === expected.base.createdAt &&
+      current.base.revision === expected.base.revision &&
+      current.base.iterations === expected.base.iterations &&
+      current.base.objective === expected.base.objective &&
+      current.base.maxIterations === expected.base.maxIterations &&
+      sameBinding(goalBinding(current), goalBinding(expected))
     );
   }
 
-  function writeGoal(goal: Goal, expected?: Goal): Promise<boolean> {
-    return mutateGoal(goal.threadId, (current) =>
+  function writeGoal(goal: GoalDomainState, expected?: GoalDomainState): Promise<boolean> {
+    return mutateGoal(goal.base.threadId, (current) =>
       expected !== undefined && !sameGoal(current, expected) ? null : goal,
     );
   }
 
-  function removeGoal(threadId: string, expected?: Goal): Promise<boolean> {
+  function removeGoal(threadId: string, expected?: GoalDomainState): Promise<boolean> {
     return mutateGoal(threadId, (current) =>
       current === undefined || (expected !== undefined && !sameGoal(current, expected))
         ? null
@@ -534,11 +915,11 @@ export default async function plugin(api: PluginApi) {
   // A verdict Omnyo fails to record leaves the held result to surface on its own
   // after 15 minutes, so the error is logged rather than retried.
   async function settleGoal(
-    goal: Goal,
+    goal: GoalBase,
     verdict: GoalVerdict,
     summary: string,
   ): Promise<"active" | "ended" | null> {
-    const producerId = goal.producerId ?? null;
+    const producerId = goal.producerId;
 
     if (producerId === null) return null;
 
@@ -560,7 +941,7 @@ export default async function plugin(api: PluginApi) {
 
   // ------------------------------------------------------------------ judge
 
-  function judgePrompt(goal: Goal, lastAssistantText: string | null): string {
+  function judgePrompt(goal: GoalBase, lastAssistantText: string | null): string {
     return [
       "You are judging whether another agent has met an objective. You are read-only:",
       "inspect the workspace if it helps, but change nothing and create nothing.",
@@ -582,135 +963,108 @@ export default async function plugin(api: PluginApi) {
     ].join("\n");
   }
 
-  function withoutEvaluation(goal: Goal): Goal {
-    const updated = { ...goal };
-    delete updated.evaluation;
-
-    return updated;
-  }
-
-  function sameEvaluation(left: Evaluation | undefined, right: Evaluation | undefined): boolean {
-    if (left === undefined || right === undefined) return left === right;
-
-    return (
-      left.ownerThreadId === right.ownerThreadId &&
-      left.goalCreatedAt === right.goalCreatedAt &&
-      left.goalRevision === right.goalRevision &&
-      left.iteration === right.iteration &&
-      left.judgeAttempt === right.judgeAttempt &&
-      left.judgeThreadId === right.judgeThreadId &&
-      left.phase === right.phase
-    );
-  }
-
-  async function boundGoal(evaluation: Evaluation): Promise<Goal | undefined> {
+  async function boundGoal(binding: EvaluationBinding): Promise<GoalDomainState | undefined> {
     if (lifetime.signal.aborted) return undefined;
-    const goal = (await readGoals())[evaluation.ownerThreadId];
+    const goal = (await readGoals())[binding.meta.ownerThreadId];
 
     if (lifetime.signal.aborted) return undefined;
-    const iterations = evaluation.iteration + (evaluation.phase === "sending" ? 1 : 0);
+    const iterations = binding.meta.iteration + (binding.phase === "sending" ? 1 : 0);
 
     if (
       goal === undefined ||
-      goal.threadId !== evaluation.ownerThreadId ||
-      goal.createdAt !== evaluation.goalCreatedAt ||
-      goal.revision !== evaluation.goalRevision ||
-      goal.iterations !== iterations ||
-      !sameEvaluation(goal.evaluation, evaluation)
+      goal.base.threadId !== binding.meta.ownerThreadId ||
+      goal.base.createdAt !== binding.meta.goalCreatedAt ||
+      goal.base.revision !== binding.meta.goalRevision ||
+      goal.base.iterations !== iterations ||
+      !sameBinding(goalBinding(goal), binding)
     )
       return undefined;
 
     return goal;
   }
 
-  async function applicableGoal(evaluation: Evaluation): Promise<Goal | undefined> {
-    const goal = await boundGoal(evaluation);
+  async function applicableGoal(
+    binding: EvaluationBinding,
+  ): Promise<Extract<GoalDomainState, { kind: "active" }> | undefined> {
+    const goal = await boundGoal(binding);
 
-    if (goal?.status !== "active") return undefined;
-    const owner = await api.sdk.threads.get({ threadId: goal.threadId });
+    if (goal?.kind !== "active") return undefined;
+    const owner = await api.sdk.threads.get({ threadId: goal.base.threadId });
 
     if (lifetime.signal.aborted || owner.status !== "idle") return undefined;
-    const current = await boundGoal(evaluation);
+    const current = await boundGoal(binding);
 
-    return current?.status === "active" ? current : undefined;
+    return current?.kind === "active" ? current : undefined;
   }
 
-  async function stopUncertain(evaluation: Evaluation): Promise<void> {
-    const goal = await boundGoal(evaluation);
-    const action = evaluation.phase === "spawning" ? "judge creation" : "continuation delivery";
-    const diagnostic = `${action} outcome uncertain; automatic retry withheld`;
+  async function stopUncertain(binding: EvaluationBinding): Promise<void> {
+    const goal = await boundGoal(binding);
 
-    if (goal === undefined || (goal.status === "stopped" && goal.lastVerdict === diagnostic))
-      return;
+    if (goal === undefined || goal.kind === "stopped") return;
+    const action = binding.phase === "spawning" ? "judge creation" : "continuation delivery";
+    const diagnostic = uncertainDiagnostic(action);
+    const stopped = transitionGoal(goal, { kind: "stop", lastVerdict: diagnostic });
 
-    if (
-      await writeGoal(
-        {
-          ...goal,
-          status: "stopped",
-          lastVerdict: diagnostic,
-        },
-        goal,
-      )
-    )
-      await settleGoal(goal, "failed", `Goal stopped: ${diagnostic}`);
-    api.log.error(`${action} outcome uncertain on ${goal.threadId}; not repeated`);
+    if (stopped !== null && (await writeGoal(stopped, goal))) {
+      await settleGoal(goal.base, "failed", `Goal stopped: ${diagnostic}`);
+    }
+
+    api.log.error(`${action} outcome uncertain on ${goal.base.threadId}; not repeated`);
   }
 
-  /** Bind a judge before waiting, and retain its history across reloads. */
   async function runJudge(
-    goal: Goal,
+    goal: Extract<GoalDomainState, { kind: "active" }>,
     lastAssistantText: string | null,
     retry = false,
-  ): Promise<{ evaluation: Evaluation; verdict: Verdict | null } | undefined> {
-    let evaluation = goal.evaluation;
+  ): Promise<{ binding: EvaluationBinding; judgeAttempt: 1 | 2; verdict: Verdict | null } | undefined> {
+    let activeGoal = goal;
 
-    if (evaluation === undefined || retry) {
-      const worker = await api.sdk.threads.get({ threadId: goal.threadId });
+    if (activeGoal.work.kind === "idle" || retry) {
+      const worker = await api.sdk.threads.get({ threadId: activeGoal.base.threadId });
 
       if (lifetime.signal.aborted || worker.status !== "idle") return undefined;
-      const current = (await readGoals())[goal.threadId];
+      const current = (await readGoals())[activeGoal.base.threadId];
 
-      if (
-        current?.status !== "active" ||
-        current.createdAt !== goal.createdAt ||
-        current.revision !== goal.revision ||
-        current.iterations !== goal.iterations ||
-        (goal.evaluation !== undefined && !sameEvaluation(current.evaluation, goal.evaluation))
-      )
+      if (current === undefined || current.kind !== "active" || !sameGoal(current, activeGoal)) {
         return undefined;
+      }
 
       if (worker.environmentId === null) {
-        if (
-          await writeGoal(
-            { ...current, status: "stopped", lastVerdict: "judge unavailable: no environment" },
-            current,
-          )
-        )
-          await settleGoal(current, "failed", "Goal stopped: judge unavailable: no environment");
+        const stopped = transitionGoal(current, {
+          kind: "stop",
+          lastVerdict: "judge unavailable: no environment",
+        });
+
+        if (stopped !== null && (await writeGoal(stopped, current))) {
+          await settleGoal(current.base, "failed", "Goal stopped: judge unavailable: no environment");
+        }
 
         return undefined;
       }
 
-      evaluation = {
-        ownerThreadId: goal.threadId,
-        goalCreatedAt: goal.createdAt,
-        goalRevision: goal.revision,
-        iteration: goal.iterations,
-        judgeAttempt: retry ? 2 : 1,
-        judgeThreadId: null,
-        phase: "spawning",
-      };
+      const spawning = transitionGoal(current, { kind: "begin-spawning-judge", retry });
 
-      if (!(await writeGoal({ ...current, evaluation }, current))) return undefined;
+      if (
+        spawning === null ||
+        spawning.kind !== "active" ||
+        spawning.work.kind !== "spawning-judge"
+      ) {
+        return undefined;
+      }
+
+      if (!(await writeGoal(spawning, current))) return undefined;
+
+      const spawningBinding = goalBinding(spawning);
+
+      if (spawningBinding === undefined) return undefined;
 
       try {
         const input: JudgeSpawnInput = {
-          projectId: goal.projectId,
+          projectId: current.base.projectId,
           environment: { type: "reuse", environmentId: worker.environmentId },
-          prompt: judgePrompt(goal, lastAssistantText),
+          prompt: judgePrompt(current.base, lastAssistantText),
           visibility: "hidden",
-          title: `pursue judge: ${goal.objective.slice(0, 40)}`,
+          title: `pursue judge: ${current.base.objective.slice(0, 40)}`,
         };
 
         if (judgeModel !== "") input.model = judgeModel;
@@ -718,64 +1072,75 @@ export default async function plugin(api: PluginApi) {
 
         if (lifetime.signal.aborted) return undefined;
         await rememberJudge(judge.id);
-        const bound = await boundGoal(evaluation);
+        const bound = await boundGoal(spawningBinding);
 
-        if (bound?.status !== "active") return undefined;
-        evaluation = { ...evaluation, judgeThreadId: judge.id, phase: "judging" };
+        if (bound === undefined || bound.kind !== "active") return undefined;
+        const judging = transitionGoal(bound, { kind: "judge-spawned", judgeThreadId: judge.id });
 
-        if (!(await writeGoal({ ...bound, evaluation }, bound))) return undefined;
+        if (judging === null || judging.kind !== "active" || judging.work.kind !== "judging") {
+          return undefined;
+        }
+
+        if (!(await writeGoal(judging, bound))) return undefined;
+        activeGoal = judging;
       } catch (error) {
         if (lifetime.signal.aborted) return undefined;
-        api.log.error(`judge creation failed on ${goal.threadId}: ${String(error)}`);
-        await stopUncertain(evaluation);
+        api.log.error(`judge creation failed on ${current.base.threadId}: ${String(error)}`);
+        await stopUncertain(spawningBinding);
 
         return undefined;
       }
     }
 
-    if (evaluation.phase !== "judging" || evaluation.judgeThreadId === null) return undefined;
+    if (activeGoal.work.kind !== "judging") return undefined;
+    const binding = goalBinding(activeGoal);
+
+    if (binding === undefined) return undefined;
+    const { judgeThreadId } = activeGoal.work;
+    const { judgeAttempt } = activeGoal.work.meta;
 
     try {
-      // Idle alone is not completion: a newly spawned judge may not have begun.
       const deadline = Date.now() + JUDGE_TIMEOUT_MS;
 
       while (!lifetime.signal.aborted && Date.now() < deadline) {
-        const judge = await api.sdk.threads.get({ threadId: evaluation.judgeThreadId });
+        const judge = await api.sdk.threads.get({ threadId: judgeThreadId });
 
         if (lifetime.signal.aborted) return undefined;
 
-        if (judge.status === "error") return { evaluation, verdict: null };
+        if (judge.status === "error") return { binding, judgeAttempt, verdict: null };
 
         if (judge.status === "idle") {
           const output = (await api.sdk.threads.output({ threadId: judge.id })).output ?? "";
 
           if (lifetime.signal.aborted) return undefined;
 
-          if (output.trim() !== "") return { evaluation, verdict: parseVerdict(output) };
+          if (output.trim() !== "") return { binding, judgeAttempt, verdict: parseVerdict(output) };
         }
 
         await sleep(JUDGE_POLL_MS, lifetime.signal);
       }
 
-      return lifetime.signal.aborted ? undefined : { evaluation, verdict: null };
+      return lifetime.signal.aborted ? undefined : { binding, judgeAttempt, verdict: null };
     } catch (error) {
       if (lifetime.signal.aborted) return undefined;
-      api.log.error(`judge read failed on ${goal.threadId}: ${String(error)}`);
+      api.log.error(`judge read failed on ${activeGoal.base.threadId}: ${String(error)}`);
 
-      return { evaluation, verdict: null };
+      return { binding, judgeAttempt, verdict: null };
     }
   }
 
-  // Shared by idle events and the one startup pass, never by a second timer.
   const evaluating = new Set<string>();
 
-  async function evaluateGoal(goal: Goal, lastAssistantText: string | null): Promise<void> {
+  async function evaluateGoal(
+    goal: Extract<GoalDomainState, { kind: "active" }>,
+    lastAssistantText: string | null,
+  ): Promise<void> {
     let result = await runJudge(goal, lastAssistantText);
 
     if (result === undefined) return;
 
-    if (result.verdict?.kind === "unreadable" && result.evaluation.judgeAttempt === 1) {
-      const current = await applicableGoal(result.evaluation);
+    if (result.verdict?.kind === "unreadable" && result.judgeAttempt === 1) {
+      const current = await applicableGoal(result.binding);
 
       if (current === undefined) return;
       result = await runJudge(current, lastAssistantText, true);
@@ -783,97 +1148,85 @@ export default async function plugin(api: PluginApi) {
       if (result === undefined) return;
     }
 
-    const current = await applicableGoal(result.evaluation);
+    const current = await applicableGoal(result.binding);
 
     if (current === undefined) return;
-    const { verdict, evaluation } = result;
+    const { verdict } = result;
 
     if (verdict === null || verdict.kind === "unreadable") {
       const lastVerdict =
         verdict === null ? "judge unavailable" : "judge returned no clear verdict twice";
 
-      if (
-        await writeGoal(
-          {
-            ...withoutEvaluation(current),
-            status: "stopped",
-            lastVerdict,
-          },
-          current,
-        )
-      )
-        await settleGoal(current, "failed", `Goal stopped: ${lastVerdict}`);
+      const stopped = transitionGoal(current, { kind: "stop", lastVerdict });
 
-      return;
-    }
-
-    if (verdict.kind === "met") {
-      if (await removeGoal(current.threadId, current)) {
-        api.log.info(`goal met on ${current.threadId}, cleared`);
-        await settleGoal(current, "met", `Goal met: ${current.objective}`);
+      if (stopped !== null && (await writeGoal(stopped, current))) {
+        await settleGoal(current.base, "failed", `Goal stopped: ${lastVerdict}`);
       }
 
       return;
     }
 
-    const iterations = current.iterations + 1;
-    const atLimit = iterations >= current.maxIterations;
-
-    const ruled = await settleGoal(
-      current,
-      atLimit ? "limit" : "unmet",
-      atLimit
-        ? `Goal stopped after ${current.maxIterations} checks: ${verdict.reason}`
-        : verdict.reason,
-    );
-
-    // Omnyo ended the producer itself, so a continuation would start work nobody owns.
-    if (!atLimit && ruled === "ended") {
-      await writeGoal(
-        { ...withoutEvaluation(current), status: "stopped", lastVerdict: "goal ended in Omnyo" },
-        current,
-      );
+    if (verdict.kind === "met") {
+      if (await removeGoal(current.base.threadId, current)) {
+        api.log.info(`goal met on ${current.base.threadId}, cleared`);
+        await settleGoal(current.base, "met", `Goal met: ${current.base.objective}`);
+      }
 
       return;
     }
 
-    const sending: Evaluation = { ...evaluation, phase: "sending" };
+    const iterations = current.base.iterations + 1;
+    const atLimit = iterations >= current.base.maxIterations;
 
-    // SDK send has no idempotency key. Persist intent first; a crash or an
-    // ambiguous error leaves a visible stop instead of a duplicate model turn.
-    if (
-      !(await writeGoal(
-        {
-          ...current,
-          iterations,
-          status: atLimit ? "stopped" : "active",
-          lastVerdict: atLimit
-            ? `iteration limit (${current.maxIterations}) reached: ${verdict.reason}`
-            : verdict.reason,
-          evaluation: sending,
-        },
-        current,
-      ))
-    )
+    const ruled = await settleGoal(
+      current.base,
+      atLimit ? "limit" : "unmet",
+      atLimit
+        ? `Goal stopped after ${current.base.maxIterations} checks: ${verdict.reason}`
+        : verdict.reason,
+    );
+
+    if (!atLimit && ruled === "ended") {
+      const stopped = transitionGoal(current, {
+        kind: "stop",
+        lastVerdict: "goal ended in Omnyo",
+      });
+
+      if (stopped !== null) await writeGoal(stopped, current);
+
       return;
+    }
 
-    if (lifetime.signal.aborted || (await boundGoal(sending)) === undefined) return;
+    const sending = transitionGoal(current, {
+      kind: "begin-sending",
+      reason: verdict.reason,
+      atLimit,
+    });
+
+    if (sending === null) return;
+    const sendingBinding = goalBinding(sending);
+
+    if (sendingBinding === undefined) return;
+
+    if (!(await writeGoal(sending, current))) return;
+
+    if (lifetime.signal.aborted || (await boundGoal(sendingBinding)) === undefined) return;
 
     try {
       await api.sdk.threads.send({
-        threadId: current.threadId,
+        threadId: current.base.threadId,
         mode: "auto",
         input: [
           {
             type: "text",
             mentions: [],
             text: atLimit
-              ? `[pursue] Goal stopped after ${current.maxIterations} iterations without being met. Still missing: ${verdict.reason}. Report where you got to and what is blocking it — do not keep going.`
+              ? `[pursue] Goal stopped after ${current.base.maxIterations} iterations without being met. Still missing: ${verdict.reason}. Report where you got to and what is blocking it — do not keep going.`
               : [
-                  `[pursue] Goal not met yet (check ${iterations}/${current.maxIterations}).`,
+                  `[pursue] Goal not met yet (check ${iterations}/${current.base.maxIterations}).`,
                   `Still missing: ${verdict.reason}`,
                   "",
-                  `Keep working toward: ${current.objective}`,
+                  `Keep working toward: ${current.base.objective}`,
                   "Stop and say so if you are blocked on something only the user can resolve.",
                 ].join("\n"),
           },
@@ -881,15 +1234,19 @@ export default async function plugin(api: PluginApi) {
       });
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      api.log.error(`goal send failed on ${current.threadId}: ${String(error)}`);
-      await stopUncertain(sending);
+      api.log.error(`goal send failed on ${current.base.threadId}: ${String(error)}`);
+      await stopUncertain(sendingBinding);
 
       return;
     }
 
-    const sentGoal = await boundGoal(sending);
+    const sentGoal = await boundGoal(sendingBinding);
 
-    if (sentGoal !== undefined) await writeGoal(withoutEvaluation(sentGoal), sentGoal);
+    if (sentGoal !== undefined) {
+      const next = transitionGoal(sentGoal, { kind: "continuation-sent" });
+
+      if (next !== null) await writeGoal(next, sentGoal);
+    }
   }
 
   async function evaluateThread(threadId: string, lastAssistantText: string | null): Promise<void> {
@@ -901,17 +1258,45 @@ export default async function plugin(api: PluginApi) {
 
       if (goal === undefined) return;
 
-      if (goal.evaluation?.phase === "spawning" || goal.evaluation?.phase === "sending") {
-        await stopUncertain(goal.evaluation);
+      switch (goal.kind) {
+        case "stopped":
+          return;
+        case "stopping-at-limit": {
+          const binding = goalBinding(goal);
 
-        return;
+          if (binding !== undefined) await stopUncertain(binding);
+
+          return;
+        }
+
+        case "active":
+          switch (goal.work.kind) {
+            case "spawning-judge":
+            case "sending-continuation": {
+              const binding = goalBinding(goal);
+
+              if (binding !== undefined) await stopUncertain(binding);
+
+              return;
+            }
+
+            case "idle":
+            case "judging": {
+              const owner = await api.sdk.threads.get({ threadId });
+
+              if (lifetime.signal.aborted || owner.status !== "idle") return;
+              await evaluateGoal(goal, lastAssistantText);
+
+              return;
+            }
+
+            default:
+              return assertNever(goal.work);
+          }
+
+        default:
+          return assertNever(goal);
       }
-
-      if (goal.status !== "active") return;
-      const owner = await api.sdk.threads.get({ threadId });
-
-      if (lifetime.signal.aborted || owner.status !== "idle") return;
-      await evaluateGoal(goal, lastAssistantText);
     } catch (error) {
       if (!lifetime.signal.aborted)
         api.log.error(`goal evaluation failed on ${threadId}: ${String(error)}`);
@@ -922,19 +1307,38 @@ export default async function plugin(api: PluginApi) {
 
   async function reconcileGoals(): Promise<void> {
     for (const goal of Object.values(await readGoals())) {
-      // A goal set before Omnyo held iterations for verdicts gets its producer now.
-      if (goal.status === "active" && (goal.producerId ?? null) === null) {
-        try {
-          const producerId = await startGoalProducer(goal.threadId, goal.objective);
-          await writeGoal({ ...goal, producerId }, goal);
-        } catch (error) {
-          api.log.error(`goal producer not started on ${goal.threadId}: ${String(error)}`);
-        }
-      }
+      switch (goal.kind) {
+        case "stopped":
+          break;
+        case "stopping-at-limit":
+          void evaluateThread(goal.base.threadId, null);
+          break;
+        case "active": {
+          let currentGoal: GoalDomainState = goal;
 
-      // A pre-repair goal has no trustworthy owner/revision → judge binding.
-      // Its legacy recovery requires an exact approved binding, never a title guess.
-      if (goal.evaluation !== undefined) void evaluateThread(goal.threadId, null);
+          if (goal.base.producerId === null) {
+            try {
+              const producerId = await startGoalProducer(goal.base.threadId, goal.base.objective);
+              const updated = transitionGoal(goal, { kind: "attach-producer", producerId });
+
+              if (updated !== null && (await writeGoal(updated, goal))) {
+                currentGoal = updated;
+              }
+            } catch (error) {
+              api.log.error(`goal producer not started on ${goal.base.threadId}: ${String(error)}`);
+            }
+          }
+
+          if (currentGoal.kind === "active" && currentGoal.work.kind !== "idle") {
+            void evaluateThread(currentGoal.base.threadId, null);
+          }
+
+          break;
+        }
+
+        default:
+          return assertNever(goal);
+      }
     }
   }
 
@@ -1118,28 +1522,29 @@ export default async function plugin(api: PluginApi) {
   // -------------------------------------------------------------------- RPC
 
   async function threadState(threadId: string) {
+    const goal = (await readGoals())[threadId];
+
     return {
-      goal: (await readGoals())[threadId] ?? null,
+      goal: goal === undefined ? null : encodeGoal(goal),
       loop: await currentLoop(threadId),
     };
   }
 
-  // The removal queues behind any write in flight, so a verdict being applied
-  // re-reads the goal after it and cannot send a continuation for it.
   async function clearGoal(threadId: string): Promise<boolean> {
-    let cleared: Goal | undefined;
+    let cleared: GoalDomainState | undefined;
 
     const removed = await mutateGoal(threadId, (current) => {
       if (current === undefined) return null;
       cleared = current;
 
-      return undefined;
+      return transitionGoal(current, { kind: "clear" }) ?? undefined;
     });
 
     if (!removed || cleared === undefined) return false;
 
-    if (cleared.status === "active")
-      await settleGoal(cleared, "stopped", `Goal cleared: ${cleared.objective}`);
+    if (cleared.kind === "active") {
+      await settleGoal(cleared.base, "stopped", `Goal cleared: ${cleared.base.objective}`);
+    }
 
     return true;
   }
@@ -1189,37 +1594,25 @@ export default async function plugin(api: PluginApi) {
 
       return {
         goals: Object.fromEntries(
-          threadIds.flatMap((id) => (stored[id] === undefined ? [] : [[id, stored[id]]])),
+          threadIds.flatMap((id) => {
+            const goal = stored[id];
+
+            return goal === undefined ? [] : [[id, encodeGoal(goal)]];
+          }),
         ),
       };
     },
 
-    // Editing never touches the thread's turn: the objective lives in plugin
-    // state, so a running turn keeps running and the next judgement uses the
-    // new text. The revision bump discards any verdict already in flight for
-    // the old one.
     pursue_edit_goal: async ({ threadId, objective }) => {
       const goal = (await readGoals())[threadId];
 
       if (goal === undefined) throw new Error("No goal on this thread.");
 
-      // A retarget is a fresh objective, so it gets a fresh budget. Without
-      // this, resuming a goal that stopped at its limit would stop again on
-      // the very next unmet verdict.
       const producerId = await startGoalProducer(threadId, objective);
+      const next = transitionGoal(goal, { kind: "edit", objective, producerId });
 
-      const updated = await writeGoal(
-        {
-          ...withoutEvaluation(goal),
-          objective,
-          iterations: 0,
-          status: "active",
-          lastVerdict: null,
-          revision: goal.revision + 1,
-          producerId,
-        },
-        goal,
-      );
+      if (next === null) throw new Error("Goal changed while editing; refresh before editing again.");
+      const updated = await writeGoal(next, goal);
 
       if (!updated) throw new Error("Goal changed while editing; refresh before editing again.");
       await nudgeIfIdle(
@@ -1287,10 +1680,13 @@ export default async function plugin(api: PluginApi) {
     "twice as long, up to a day.",
   ].join("\n");
 
-  function describeGoal(goal: Goal): string {
-    const verdict = goal.lastVerdict === null ? "" : ` — last check: ${goal.lastVerdict}`;
+  function describeGoal(goal: GoalDomainState): string {
+    const verdict =
+      goal.base.lastVerdict === null ? "" : ` — last check: ${goal.base.lastVerdict}`;
 
-    return `goal [${goal.status}] ${goal.iterations}/${goal.maxIterations}  ${goal.objective}${verdict}`;
+    const status = goal.kind === "active" ? "active" : "stopped";
+
+    return `goal [${status}] ${goal.base.iterations}/${goal.base.maxIterations}  ${goal.base.objective}${verdict}`;
   }
 
   function describeLoop(loop: LoopView): string {
@@ -1469,17 +1865,20 @@ export default async function plugin(api: PluginApi) {
           const thread = await api.sdk.threads.get({ threadId });
           const producerId = await startGoalProducer(threadId, objective);
 
-          const goal: Goal = {
-            threadId,
-            projectId: thread.projectId,
-            objective,
-            iterations: 0,
-            maxIterations: max ?? defaultMax,
-            status: "active",
-            lastVerdict: null,
-            createdAt: new Date().toISOString(),
-            revision: 0,
-            producerId,
+          const goal: GoalDomainState = {
+            kind: "active",
+            base: {
+              threadId,
+              projectId: thread.projectId,
+              objective,
+              iterations: 0,
+              maxIterations: max ?? defaultMax,
+              lastVerdict: null,
+              createdAt: new Date().toISOString(),
+              revision: 0,
+              producerId,
+            },
+            work: { kind: "idle" },
           };
 
           await writeGoal(goal);
@@ -1487,8 +1886,8 @@ export default async function plugin(api: PluginApi) {
           return {
             exitCode: 0,
             stdout: json
-              ? JSON.stringify(goal)
-              : `Goal set (max ${goal.maxIterations} checks): ${objective}\nA judge will check after each turn; clear it with "omnyo pursue goal clear".`,
+              ? JSON.stringify(encodeGoal(goal))
+              : `Goal set (max ${goal.base.maxIterations} checks): ${objective}\nA judge will check after each turn; clear it with "omnyo pursue goal clear".`,
           };
         }
 
@@ -1557,7 +1956,10 @@ export default async function plugin(api: PluginApi) {
           if (json)
             return {
               exitCode: 0,
-              stdout: JSON.stringify({ goal: goal ?? null, loop: loop ?? null }),
+              stdout: JSON.stringify({
+                goal: goal === undefined ? null : encodeGoal(goal),
+                loop: loop ?? null,
+              }),
             };
 
           const lines = [
@@ -1578,14 +1980,18 @@ export default async function plugin(api: PluginApi) {
             if (loop !== null) loops.push(loop);
           }
 
-          if (json) return { exitCode: 0, stdout: JSON.stringify({ goals, loops }) };
+          if (json)
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({ goals: goals.map(encodeGoal), loops }),
+            };
 
           if (goals.length === 0 && loops.length === 0) {
             return { exitCode: 0, stdout: "Nothing being pursued." };
           }
 
           const lines = [
-            ...goals.map((goal) => `${goal.threadId}  ${describeGoal(goal)}`),
+            ...goals.map((goal) => `${goal.base.threadId}  ${describeGoal(goal)}`),
             ...loops.map((loop) => `${loop.threadId}  ${describeLoop(loop)}`),
           ];
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   experimental_useAppNavigate,
   useRealtime,
@@ -8,6 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import type { Item } from "./app-logic.js";
+import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { ReadModels } from "./read-models.js";
 
@@ -97,44 +98,74 @@ export function useItems(model: ReadModels<Item[]>) {
   return { items: value, error, reload };
 }
 
+type LinksState =
+  | { kind: "loading"; links: LinksMap }
+  | { kind: "ready"; links: LinksMap }
+  | { kind: "failed"; links: LinksMap };
+
 export function useLinks() {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [links, setLinks] = useState<LinksMap>({});
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<LinksState>({ kind: "loading", links: {} });
+  const requestSeqRef = useRef(0);
 
   const refetch = useCallback(() => {
+    const requestId = ++requestSeqRef.current;
+
     rpc.call("listLinks").then(
       (result) => {
-        setLinks(result.links);
-        setFailed(false);
+        if (requestSeqRef.current !== requestId) return;
+        setState({ kind: "ready", links: result.links });
       },
-      () => setFailed(true),
+      () => {
+        if (requestSeqRef.current !== requestId) return;
+        setState((prev) => ({ kind: "failed", links: prev.links }));
+      },
     );
   }, [rpc]);
 
   useEffect(() => {
     refetch();
+
+    return () => {
+      requestSeqRef.current++;
+    };
   }, [refetch]);
   useRealtime("links-changed", refetch);
 
-  return { links, failed };
+  return { links: state.links, failed: state.kind === "failed" };
 }
 
 export function useSpawn() {
   const rpc = useRpc<typeof githubRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [spawningKey, setSpawningKey] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const spawn = useCallback(
     (kind: "issue" | "pr", repo: string, number: number) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
       setSpawningKey(`${kind}:${repo}#${number}`);
       rpc
         .call(kind === "issue" ? "startWork" : "startReview", { repo, number })
         .then((result) => {
-          navigate.toThread(result.threadId);
+          if (mountedRef.current) navigate.toThread(result.threadId);
         })
         .catch((error) => toast.error(errorText(error)))
-        .finally(() => setSpawningKey(null));
+        .finally(() => {
+          busyRef.current = false;
+
+          if (mountedRef.current) setSpawningKey(null);
+        });
     },
     [rpc, navigate],
   );
@@ -142,25 +173,83 @@ export function useSpawn() {
   return { spawn, spawningKey };
 }
 
-let viewerLogin: string | null = null;
+type RpcClient = ReturnType<typeof useRpc<typeof githubRpcContract>>;
+
+type ViewerState =
+  | { kind: "idle" }
+  | { kind: "loading"; promise: Promise<void> }
+  | { kind: "ready"; login: string }
+  | { kind: "failed" };
+
+type ViewerStore = {
+  state: ViewerState;
+  listeners: Set<() => void>;
+};
+
+const viewerStores = new WeakMap<RpcClient, ViewerStore>();
+
+function getViewerStore(rpc: RpcClient): ViewerStore {
+  let store = viewerStores.get(rpc);
+
+  if (store === undefined) {
+    store = { state: { kind: "idle" }, listeners: new Set() };
+    viewerStores.set(rpc, store);
+  }
+
+  return store;
+}
+
+function setViewerState(store: ViewerStore, next: ViewerState): void {
+  store.state = next;
+
+  for (const listener of store.listeners) listener();
+}
+
+function loadViewer(rpc: RpcClient, store: ViewerStore): void {
+  if (store.state.kind === "loading" || store.state.kind === "ready") return;
+
+  const promise = rpc.call("viewer").then(
+    (result) => {
+      setViewerState(store, { kind: "ready", login: result.login });
+    },
+    () => {
+      setViewerState(store, { kind: "failed" });
+    },
+  );
+
+  setViewerState(store, { kind: "loading", promise });
+}
 
 export function useViewer() {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [login, setLogin] = useState<string | null>(viewerLogin);
-  const [failed, setFailed] = useState(false);
+  const store = getViewerStore(rpc);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      store.listeners.add(listener);
+
+      return () => store.listeners.delete(listener);
+    },
+    [store],
+  );
+
+  const state = useSyncExternalStore(subscribe, () => store.state);
 
   useEffect(() => {
-    if (viewerLogin !== null) return;
-    rpc.call("viewer").then(
-      (result) => {
-        viewerLogin = result.login;
-        setLogin(result.login);
-      },
-      () => setFailed(true),
-    );
-  }, [rpc]);
+    loadViewer(rpc, store);
+  }, [rpc, store]);
 
-  return { login, failed };
+  switch (state.kind) {
+    case "idle":
+    case "loading":
+      return { login: null, failed: false };
+    case "ready":
+      return { login: state.login, failed: false };
+    case "failed":
+      return { login: null, failed: true };
+    default:
+      return assertNever(state);
+  }
 }
 
 export function useStatus() {
@@ -189,9 +278,9 @@ export function useIssueMutations() {
   return { setAssignees, setLabels };
 }
 
-type RefreshState = { syncing: boolean; failure: string | null };
+type RefreshState = { kind: "idle" } | { kind: "syncing" } | { kind: "failed"; failure: string };
 
-let refreshState: RefreshState = { syncing: false, failure: null };
+let refreshState: RefreshState = { kind: "idle" };
 
 const refreshListeners = new Set<() => void>();
 
@@ -207,26 +296,41 @@ function subscribeRefresh(listener: () => void) {
   return () => refreshListeners.delete(listener);
 }
 
+type RefreshProjection = { syncing: boolean; failure: string | null };
+
+function projectRefresh(state: RefreshState): RefreshProjection {
+  switch (state.kind) {
+    case "idle":
+      return { syncing: false, failure: null };
+    case "syncing":
+      return { syncing: true, failure: null };
+    case "failed":
+      return { syncing: false, failure: state.failure };
+    default:
+      return assertNever(state);
+  }
+}
+
 export function useGithubRefresh() {
   const rpc = useRpc<typeof githubRpcContract>();
   const state = useSyncExternalStore(subscribeRefresh, () => refreshState);
 
   const refresh = useCallback(() => {
-    if (refreshState.syncing) return;
-    setRefreshState({ syncing: true, failure: null });
+    if (refreshState.kind === "syncing") return;
+    setRefreshState({ kind: "syncing" });
     rpc
       .call("refresh")
       .then(() => {
         pullModels.invalidate();
         statusModels.invalidate();
-        setRefreshState({ syncing: false, failure: null });
+        setRefreshState({ kind: "idle" });
       })
       .catch((error) => {
         const failure = errorText(error);
-        setRefreshState({ syncing: false, failure });
+        setRefreshState({ kind: "failed", failure });
         toast.error(`GitHub refresh failed: ${failure}`);
       });
   }, [rpc]);
 
-  return { ...state, refresh };
+  return { ...projectRefresh(state), refresh };
 }

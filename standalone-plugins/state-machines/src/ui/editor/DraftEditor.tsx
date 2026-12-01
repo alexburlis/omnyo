@@ -86,6 +86,12 @@ const SAVE_LABEL = {
   conflict: "Not saved — conflict",
 } as const;
 
+type DraftModal =
+  | { kind: "none" }
+  | { kind: "publish" }
+  | { kind: "confirm-load-latest" }
+  | { kind: "confirm-delete"; ids: string[]; transitions: number };
+
 function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selection: Selection }) {
   const editor = useDraftEditor(initial);
   const go = useGo();
@@ -98,15 +104,9 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
   const draft = editor.state.draft;
   const [view, setView] = useState<"graph" | "outline">(compact ? "outline" : "graph");
   const [multi, setMulti] = useState<ReadonlySet<string>>(new Set());
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [modal, setModal] = useState<DraftModal>({ kind: "none" });
   const [published, setPublished] = useState<number | null>(null);
   const [reapplyFailed, setReapplyFailed] = useState<string[] | null>(null);
-  const [confirmLoadLatest, setConfirmLoadLatest] = useState(false);
-
-  const [confirmDelete, setConfirmDelete] = useState<{ ids: string[]; transitions: number } | null>(
-    null,
-  );
-
   const [infoOpen, setInfoOpen] = useState(false);
   const panelOpen = selection !== null || infoOpen;
   const titleInput = useRef<HTMLInputElement | null>(null);
@@ -178,7 +178,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
     ).length;
 
     if (transitions > 2) {
-      setConfirmDelete({ ids, transitions });
+      setModal({ kind: "confirm-delete", ids, transitions });
 
       return;
     }
@@ -325,7 +325,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
                 ? "Fix the errors in the problem list first."
                 : "Resolve the save conflict first."
             }
-            onClick={() => setPublishOpen(true)}
+            onClick={() => setModal({ kind: "publish" })}
           >
             Publish…
           </Button>
@@ -362,7 +362,9 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
                   >
                     Reapply my changes
                   </Button>
-                  <Button onClick={() => setConfirmLoadLatest(true)}>Load latest</Button>
+                  <Button onClick={() => setModal({ kind: "confirm-load-latest" })}>
+                    Load latest
+                  </Button>
                 </>
               }
             />
@@ -478,15 +480,15 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
           </FloatingPanel>
         ) : null}
       </div>
-      {publishOpen ? (
+      {modal.kind === "publish" ? (
         <PublishDialog
           machineId={initial.machineId}
           flush={editor.flush}
           getRevision={editor.getRevision}
           externalWriteSteps={externalWriteSteps}
-          onClose={() => setPublishOpen(false)}
+          onClose={() => setModal({ kind: "none" })}
           onPublished={(number) => {
-            setPublishOpen(false);
+            setModal({ kind: "none" });
             setPublished(number);
             announce(`Published v${number}.`);
             void editor.loadLatest();
@@ -494,18 +496,18 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         />
       ) : null}
       <Dialog
-        open={confirmLoadLatest}
-        onOpenChange={setConfirmLoadLatest}
+        open={modal.kind === "confirm-load-latest"}
+        onOpenChange={(open) => setModal(open ? { kind: "confirm-load-latest" } : { kind: "none" })}
         title="Load the latest draft?"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmLoadLatest(false)}>
+            <Button variant="ghost" onClick={() => setModal({ kind: "none" })}>
               Cancel
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                setConfirmLoadLatest(false);
+                setModal({ kind: "none" });
                 void editor.loadLatest();
               }}
             >
@@ -520,25 +522,25 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         </p>
       </Dialog>
       <Dialog
-        open={confirmDelete !== null}
-        onOpenChange={(open) => !open && setConfirmDelete(null)}
+        open={modal.kind === "confirm-delete"}
+        onOpenChange={(open) => !open && setModal({ kind: "none" })}
         title={
-          confirmDelete === null
+          modal.kind !== "confirm-delete"
             ? ""
-            : `Delete ${confirmDelete.ids.length === 1 ? (stateTitles.get(confirmDelete.ids[0] ?? "") ?? "state") : `${confirmDelete.ids.length} states`} and ${confirmDelete.transitions} transitions?`
+            : `Delete ${modal.ids.length === 1 ? (stateTitles.get(modal.ids[0] ?? "") ?? "state") : `${modal.ids.length} states`} and ${modal.transitions} transitions?`
         }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmDelete(null)}>
+            <Button variant="ghost" onClick={() => setModal({ kind: "none" })}>
               Cancel
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                if (confirmDelete !== null)
-                  editor.dispatch(deleteStatesOperation(confirmDelete.ids));
+                if (modal.kind === "confirm-delete")
+                  editor.dispatch(deleteStatesOperation(modal.ids));
 
-                setConfirmDelete(null);
+                setModal({ kind: "none" });
                 select(null);
               }}
             >

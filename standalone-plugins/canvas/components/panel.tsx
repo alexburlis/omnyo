@@ -90,31 +90,63 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
   return <Notice state={state} composer={composer} onRetry={refresh} />;
 }
 
+type MovedNoticeState =
+  | { kind: "chat"; chat: string }
+  | { kind: "loading"; chat: string }
+  | {
+      kind: "ready";
+      chat: string;
+      section: { projectId: string; sectionId: string; title: string };
+    }
+  | { kind: "error"; chat: string; message: string };
+
+type BoardSelection =
+  | { kind: "none" }
+  | { kind: "node"; id: string }
+  | { kind: "island"; id: string };
+
+type ProjectLinkState =
+  | { kind: "unlinked" }
+  | { kind: "linked"; projectId: string; sectionId: string; title: string; justAdded: boolean }
+  | { kind: "returning"; projectId: string; sectionId: string; title: string; justAdded: boolean };
+
+function initialMovedNotice(chat: string): MovedNoticeState {
+  return chat.startsWith("sec_") ? { kind: "loading", chat } : { kind: "chat", chat };
+}
+
 function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
   const navigate = experimental_useAppNavigate();
   const rpc = useRpc<CanvasRpcContract>();
+  const [rawState, setRawState] = useState<MovedNoticeState>(() => initialMovedNotice(chat));
+  const state = rawState.chat === chat ? rawState : initialMovedNotice(chat);
 
-  const [section, setSection] = useState<{
-    projectId: string;
-    sectionId: string;
-    title: string;
-  } | null>(null);
+  if (state !== rawState) setRawState(state);
 
-  const [error, setError] = useState<string | null>(null);
   const inProject = chat.startsWith("sec_");
+
   useEffect(() => {
     if (!inProject) return;
     let live = true;
     void rpc.call("project.link", { threadId: chat }).then(
       (value) => {
         if (!live) return;
-        setSection(value);
 
-        if (value === null) setError("This section moved or is no longer available.");
+        if (value === null)
+          setRawState({
+            kind: "error",
+            chat,
+            message: "This section moved or is no longer available.",
+          });
+        else setRawState({ kind: "ready", chat, section: value });
       },
       (reason) => {
         if (live)
-          setError(reason instanceof Error ? reason.message : "The project canvas could not load.");
+          setRawState({
+            kind: "error",
+            chat,
+            message:
+              reason instanceof Error ? reason.message : "The project canvas could not load.",
+          });
       },
     );
 
@@ -122,6 +154,9 @@ function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
       live = false;
     };
   }, [chat, inProject, rpc]);
+
+  const section = state.kind === "ready" ? state.section : null;
+  const error = state.kind === "error" ? state.message : null;
 
   return (
     <div className="cnv-notice">
@@ -266,45 +301,68 @@ export function BoardView({
   const commands = useRef<BoardCommands | null>(null);
   const pendingPrompt = useRef<string | null>(null);
   const [baseline, setBaseline] = useState<number | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection, setSelection] = useState<BoardSelection>({ kind: "none" });
+  const selected = selection.kind === "node" ? selection.id : null;
+  const selectedIsland = selection.kind === "island" ? selection.id : null;
   const [workbench, setWorkbench] = useState<WorkbenchMode | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const navigateProject = experimental_useAppNavigate();
-  const [justAdded, setJustAdded] = useState(false);
-  const [confirmReturn, setConfirmReturn] = useState(false);
+  const [linkState, setLinkState] = useState<ProjectLinkState>({ kind: "unlinked" });
+  const linkRequestRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const [projectLink, setProjectLink] = useState<{
-    projectId: string;
-    sectionId: string;
-    title: string;
-  } | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshProjectLink = useCallback(() => {
-    void rpc
-      .call("project.link", { threadId })
-      .then(setProjectLink, (reason) =>
-        setActionError(
-          reason instanceof Error ? reason.message : "The project link could not load.",
-        ),
-      );
+    const requestId = ++linkRequestRef.current;
+
+    void rpc.call("project.link", { threadId }).then(
+      (value) => {
+        if (!mountedRef.current || requestId !== linkRequestRef.current) return;
+
+        if (value === null) {
+          setLinkState({ kind: "unlinked" });
+
+          return;
+        }
+
+        setLinkState((current) => {
+          const sameSection = current.kind !== "unlinked" && current.sectionId === value.sectionId;
+          const justAdded = sameSection ? current.justAdded : false;
+
+          if (current.kind === "returning" && sameSection)
+            return { kind: "returning", ...value, justAdded };
+
+          return { kind: "linked", ...value, justAdded };
+        });
+      },
+      (reason) => {
+        if (mountedRef.current && requestId === linkRequestRef.current)
+          setActionError(
+            reason instanceof Error ? reason.message : "The project link could not load.",
+          );
+      },
+    );
   }, [rpc, threadId]);
 
   useEffect(refreshProjectLink, [refreshProjectLink, board?.revision]);
   useRealtime("canvas.project.changed", refreshProjectLink);
 
-  const [selectedIsland, setSelectedIsland] = useState<string | null>(null);
-
   const select = useCallback((id: string | null) => {
-    setSelected(id);
-    setSelectedIsland(null);
+    setSelection(id === null ? { kind: "none" } : { kind: "node", id });
 
     if (id !== null) setWorkbench((current) => (current === null ? null : "inspect"));
   }, []);
 
   const selectIsland = useCallback((id: string | null) => {
-    setSelectedIsland(id);
-    setSelected(null);
+    setSelection(id === null ? { kind: "none" } : { kind: "island", id });
 
     if (id !== null) setWorkbench("inspect");
   }, []);
@@ -429,8 +487,7 @@ export function BoardView({
 
       const before = {
         viewport: commands.current?.capture(),
-        selected,
-        selectedIsland,
+        selection,
         scrollTop: root?.scrollTop ?? 0,
         scrollLeft: root?.scrollLeft ?? 0,
       };
@@ -441,8 +498,7 @@ export function BoardView({
 
       const go = () => {
         commands.current?.focus([`node:${id}`]);
-        setSelected(id);
-        setSelectedIsland(null);
+        setSelection({ kind: "node", id });
         body.current?.focus({ preventScroll: true });
 
         if (compact)
@@ -457,8 +513,7 @@ export function BoardView({
         label: `Jump to ${node.title ?? id}`,
         undo: async () => {
           if (before.viewport) commands.current?.restore(before.viewport);
-          setSelected(before.selected);
-          setSelectedIsland(before.selectedIsland);
+          setSelection(before.selection);
 
           if (compact) root?.scrollTo({ top: before.scrollTop, left: before.scrollLeft, behavior });
         },
@@ -469,7 +524,7 @@ export function BoardView({
         },
       });
     },
-    [board, compact, ledger.record, selected, selectedIsland],
+    [board, compact, ledger.record, selection],
   );
 
   useEffect(() => {
@@ -717,13 +772,13 @@ export function BoardView({
         ) : null}
       </div>
       <div className="cnv-toolbar-tools">
-        {projectLink === null ? (
+        {linkState.kind === "unlinked" ? (
           <>
             <AddBoardToProject
               threadId={threadId}
               onLinked={(link) => {
-                setProjectLink(link);
-                setJustAdded(true);
+                linkRequestRef.current += 1;
+                setLinkState({ kind: "linked", ...link, justAdded: true });
               }}
             />
             <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
@@ -853,20 +908,23 @@ export function BoardView({
           </button>
         </div>
       ) : null}
-      {projectLink && confirmReturn ? (
+      {linkState.kind === "returning" ? (
         <ReturnBoard
-          projectId={projectLink.projectId}
-          sectionId={projectLink.sectionId}
-          onClose={() => setConfirmReturn(false)}
+          projectId={linkState.projectId}
+          sectionId={linkState.sectionId}
+          onClose={() =>
+            setLinkState((current) =>
+              current.kind === "returning" ? { ...current, kind: "linked" } : current,
+            )
+          }
           onReturned={() => {
-            setConfirmReturn(false);
-            setProjectLink(null);
-            setJustAdded(false);
+            linkRequestRef.current += 1;
+            setLinkState({ kind: "unlinked" });
             refresh();
           }}
         />
       ) : null}
-      {projectLink ? (
+      {linkState.kind !== "unlinked" ? (
         <div className="cnv-toolbar cnv-project-link" role="status">
           <span>This board lives in the project canvas.</span>
           <button
@@ -874,14 +932,22 @@ export function BoardView({
             className="cnv-button"
             onClick={() =>
               navigateProject.toPluginPanel("p", {
-                subPath: `${projectLink.projectId}/s/${projectLink.sectionId}`,
+                subPath: `${linkState.projectId}/s/${linkState.sectionId}`,
               })
             }
           >
-            Open {projectLink.title}
+            Open {linkState.title}
           </button>
-          {justAdded ? (
-            <button type="button" className="cnv-button" onClick={() => setConfirmReturn(true)}>
+          {linkState.justAdded ? (
+            <button
+              type="button"
+              className="cnv-button"
+              onClick={() =>
+                setLinkState((current) =>
+                  current.kind === "linked" ? { ...current, kind: "returning" } : current,
+                )
+              }
+            >
               Return to chat
             </button>
           ) : null}

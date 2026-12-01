@@ -23,6 +23,15 @@ import {
   goalThreadAction,
   type ThreadGoal,
 } from "./goal-menu.js";
+import {
+  deriveGoalViews,
+  executeGoalDialogSubmit,
+  executeLoadGoalStates,
+  reduceGoalStates,
+  reduceSubmitState,
+  type SubmitState,
+  type ThreadGoalEntry,
+} from "./goal-state.ts";
 import { PlanRunBar } from "./plan-runs";
 import { PlanSettings } from "./plan-settings";
 import { Button } from "@omnyo/shared-ui/button";
@@ -41,27 +50,36 @@ const goalDialog = createGoalDialogStore();
 
 function useGoalStates(threadIds: readonly string[]) {
   const rpc = useRpc<typeof rpcContract>();
-  const [goals, setGoals] = React.useState<ReadonlyMap<string, ThreadGoal | null>>(new Map());
-  const [failed, setFailed] = React.useState<ReadonlySet<string>>(new Set());
+
+  const [entries, dispatch] = React.useReducer(
+    reduceGoalStates,
+    new Map<string, ThreadGoalEntry>(),
+  );
+
   const requested = React.useRef(new Set<string>());
+  const seqRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
   const key = threadIds.join("\n");
 
+  React.useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      requested.current.clear();
+    };
+  }, []);
+
   const load = React.useCallback(
-    async (ids: readonly string[]) => {
-      try {
-        const loaded = await rpc.call("pursue_goals", { threadIds: [...ids] });
-
-        setFailed((current) => new Set([...current].filter((id) => !ids.includes(id))));
-
-        setGoals(
-          (current) =>
-            new Map([...current, ...ids.map((id) => [id, loaded.goals[id] ?? null] as const)]),
-        );
-      } catch {
-        for (const id of ids) requested.current.delete(id);
-        setFailed((current) => new Set([...current, ...ids]));
-      }
-    },
+    (ids: readonly string[]) =>
+      executeLoadGoalStates({
+        threadIds: ids,
+        seqRef,
+        mountedRef,
+        dispatch,
+        fetchGoals: async (batch) =>
+          (await rpc.call("pursue_goals", { threadIds: [...batch] })).goals,
+      }),
     [rpc],
   );
 
@@ -73,8 +91,6 @@ function useGoalStates(threadIds: readonly string[]) {
     if (missing.length > 0) void load(missing);
   }, [key, load]);
 
-  // The backend publishes on every mutation, including the ones it makes
-  // itself after each judgement, so progress stays live.
   useRealtime("pursue-changed", (payload) => {
     const changed = z.object({ threadId: z.string() }).safeParse(payload);
 
@@ -84,8 +100,12 @@ function useGoalStates(threadIds: readonly string[]) {
   });
 
   const apply = React.useCallback((threadId: string, goal: ThreadGoal | null) => {
-    setGoals((current) => new Map([...current, [threadId, goal]]));
+    if (!mountedRef.current) return;
+    const seq = (seqRef.current += 1);
+    dispatch({ kind: "apply", threadId, goal, seq });
   }, []);
+
+  const { goals, failed } = React.useMemo(() => deriveGoalViews(entries), [entries]);
 
   return { goals, failed, apply };
 }
@@ -137,23 +157,31 @@ function GoalDialogContent({
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [draft, setDraft] = React.useState(goal.objective);
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [submitState, dispatchSubmit] = React.useReducer(reduceSubmitState, { kind: "idle" });
+  const submitStateRef = React.useRef<SubmitState>(submitState);
+  const mountedRef = React.useRef(true);
   const stoppedGoal = goal.status !== "active";
+  const busy = submitState.kind === "submitting";
+  const error = submitState.kind === "failed" ? submitState.message : null;
 
-  const run = async (action: () => Promise<{ goal: ThreadGoal | null }>) => {
-    setBusy(true);
-    setError(null);
+  React.useEffect(() => {
+    mountedRef.current = true;
 
-    try {
-      apply(threadId, (await action()).goal);
-      goalDialog.close();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const run = (action: () => Promise<{ goal: ThreadGoal | null }>) =>
+    executeGoalDialogSubmit({
+      threadId,
+      stateRef: submitStateRef,
+      mountedRef,
+      dispatch: dispatchSubmit,
+      action,
+      apply,
+      closeDialog: () => goalDialog.close(),
+    });
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : goalDialog.close())}>

@@ -27,6 +27,20 @@ export interface CanvasChatTarget {
   label: string;
 }
 
+type ChatDragState =
+  | { kind: "idle" }
+  | { kind: "dragging"; threadId: string; x: number; y: number }
+  | {
+      kind: "saving";
+      threadId: string;
+      x: number;
+      y: number;
+      savedAtRevision: number;
+      requestId: number;
+    };
+
+type ChatComposerState = { kind: "collapsed"; recipient: string | null } | { kind: "composing" };
+
 export function ProjectChatSurface({
   project,
   camera,
@@ -66,34 +80,56 @@ export function ProjectChatSurface({
     experimental_lifecycles: ["active", "archived", "shelved"],
   });
 
-  const [expanded, setExpanded] = useState(false);
+  const emptyCanvas = !project.sections.some((section) => section.archivedAt === null);
+
+  const [composer, setComposer] = useState<ChatComposerState>(() =>
+    emptyCanvas ? { kind: "composing" } : { kind: "collapsed", recipient: openThreadId },
+  );
+
   const [initialPrompt, setInitialPrompt] = useState("");
   const [wholeCanvas, setWholeCanvas] = useState(false);
-  const [recipient, setRecipient] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [focusRequest, setFocusRequest] = useState(0);
+  const targetKey = `${target.regionId ?? ""}:${target.kind}:${target.id ?? ""}`;
+  const [syncedTargetKey, setSyncedTargetKey] = useState(targetKey);
 
-  const [drag, setDrag] = useState<{
-    threadId: string;
-    x: number;
-    y: number;
-    savedAtRevision: number | null;
-  } | null>(null);
+  if (syncedTargetKey !== targetKey) {
+    setSyncedTargetKey(targetKey);
+
+    if (wholeCanvas) setWholeCanvas(false);
+  }
+
+  const [syncedOpenThreadId, setSyncedOpenThreadId] = useState(openThreadId);
+
+  if (syncedOpenThreadId !== openThreadId) {
+    setSyncedOpenThreadId(openThreadId);
+
+    if (openThreadId !== null) setComposer({ kind: "collapsed", recipient: openThreadId });
+    else if (composer.kind === "collapsed") setComposer({ kind: "collapsed", recipient: null });
+  }
+
+  const expanded = composer.kind === "composing";
+  const recipient = composer.kind === "collapsed" ? composer.recipient : null;
+  const [error, setError] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState(() => (emptyCanvas ? 1 : 0));
+
+  const [drag, setDrag] = useState<ChatDragState>({ kind: "idle" });
+
+  if (drag.kind === "saving" && drag.savedAtRevision !== project.revision)
+    setDrag({ kind: "idle" });
 
   const [openCardHeight, setOpenCardHeight] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
+  const dragRequestRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => dragCleanup.current?.(), []);
-  useEffect(
-    () =>
-      setDrag((current) =>
-        current?.savedAtRevision != null && current.savedAtRevision !== project.revision
-          ? null
-          : current,
-      ),
-    [project.revision],
-  );
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      dragCleanup.current?.();
+    };
+  }, []);
 
   const measureOpenCard = useCallback((element: HTMLElement) => {
     const measure = () => setOpenCardHeight(element.offsetHeight || null);
@@ -107,62 +143,57 @@ export function ProjectChatSurface({
     };
   }, []);
 
-  useEffect(() => {
-    if (!project.sections.some((section) => section.archivedAt === null)) {
-      setExpanded(true);
-      setFocusRequest(1);
-    }
-  }, []);
-  useEffect(() => setWholeCanvas(false), [target.regionId, target.kind, target.id]);
-  useEffect(() => {
-    setRecipient(openThreadId);
-  }, [openThreadId]);
-
   function focus() {
     setFocusRequest((value) => value + 1);
 
     if (recipient) {
       onOpen(recipient);
-      setExpanded(false);
-    } else setExpanded(true);
+      setComposer({ kind: "collapsed", recipient });
+    } else setComposer({ kind: "composing" });
   }
 
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    const eventTarget = event.target;
+
+    if (
+      !(
+        eventTarget === document.body ||
+        (eventTarget instanceof Element &&
+          eventTarget.closest(".cnv-project, .cnv-project-toolbar") !== null)
+      )
+    )
+      return;
+
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      setComposer((current) =>
+        current.kind === "composing" ? { kind: "collapsed", recipient: null } : current,
+      );
+      onClose();
+
+      return;
+    }
+
+    if (
+      eventTarget instanceof Element &&
+      eventTarget.closest("input,textarea,select,[contenteditable=true]")
+    )
+      return;
+
+    if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      focus();
+    }
+  };
+
   useEffect(() => {
-    const keyboard = (event: KeyboardEvent) => {
-      const target = event.target;
-
-      if (
-        !(
-          target === document.body ||
-          (target instanceof Element &&
-            target.closest(".cnv-project, .cnv-project-toolbar") !== null)
-        )
-      )
-        return;
-
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        setExpanded(false);
-        onClose();
-
-        return;
-      }
-
-      if (
-        target instanceof Element &&
-        target.closest("input,textarea,select,[contenteditable=true]")
-      )
-        return;
-
-      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        event.preventDefault();
-        focus();
-      }
-    };
+    const keyboard = (event: KeyboardEvent) => keyHandlerRef.current(event);
 
     window.addEventListener("keydown", keyboard);
 
     return () => window.removeEventListener("keydown", keyboard);
-  });
+  }, []);
 
   const connectors = useMemo(
     () => [
@@ -179,7 +210,7 @@ export function ProjectChatSurface({
   );
 
   function worldPoint(chat: ProjectChat) {
-    if (drag?.threadId === chat.threadId) return drag;
+    if (drag.kind !== "idle" && drag.threadId === chat.threadId) return drag;
     const section = project.sections.find((entry) => entry.id === chat.regionId);
 
     return { x: chat.x + (section?.x ?? 0), y: chat.y + (section?.y ?? 0) };
@@ -226,24 +257,34 @@ export function ProjectChatSurface({
 
     const move = (next: PointerEvent) => {
       if (next.pointerId === event.pointerId)
-        setDrag({ threadId: chat.threadId, ...dropPoint(next), savedAtRevision: null });
+        setDrag({ kind: "dragging", threadId: chat.threadId, ...dropPoint(next) });
+    };
+
+    const cancel = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      dragCleanup.current?.();
+      setDrag({ kind: "idle" });
     };
 
     const stop = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
       dragCleanup.current?.();
 
-      if (
-        next.type === "pointercancel" ||
-        Math.hypot(next.clientX - start.x, next.clientY - start.y) < 4
-      ) {
-        setDrag(null);
+      if (Math.hypot(next.clientX - start.x, next.clientY - start.y) < 4) {
+        setDrag({ kind: "idle" });
 
         return;
       }
 
       const world = dropPoint(next);
-      setDrag({ threadId: chat.threadId, ...world, savedAtRevision: project.revision });
+      const requestId = ++dragRequestRef.current;
+      setDrag({
+        kind: "saving",
+        threadId: chat.threadId,
+        ...world,
+        savedAtRevision: project.revision,
+        requestId,
+      });
 
       const section = project.sections.find((entry) => {
         const rect = sectionRects.get(entry.id);
@@ -272,7 +313,12 @@ export function ProjectChatSurface({
         })
         .then(remember)
         .catch((reason) => {
-          setDrag(null);
+          if (!mountedRef.current) return;
+          setDrag((current) =>
+            current.kind === "saving" && current.requestId === requestId
+              ? { kind: "idle" }
+              : current,
+          );
           setError(reason instanceof Error ? reason.message : "The chat card could not move.");
         });
     };
@@ -280,17 +326,18 @@ export function ProjectChatSurface({
     dragCleanup.current = () => {
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", stop);
-      element.removeEventListener("pointercancel", stop);
+      element.removeEventListener("pointercancel", cancel);
+      element.removeEventListener("lostpointercapture", cancel);
       dragCleanup.current = null;
     };
 
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", stop);
-    element.addEventListener("pointercancel", stop);
+    element.addEventListener("pointercancel", cancel);
+    element.addEventListener("lostpointercapture", cancel);
   }
 
   const focusLabel = target.label.split(" › ").at(-1) ?? target.label;
-  const emptyCanvas = !project.sections.some((section) => section.archivedAt === null);
 
   const placeholder = recipient
     ? "Reply in this chat…"
@@ -543,13 +590,12 @@ export function ProjectChatSurface({
                 value={recipient ?? ""}
                 onChange={(event) => {
                   const value = event.target.value || null;
-                  setRecipient(value);
 
                   if (value) {
+                    setComposer({ kind: "collapsed", recipient: value });
                     onOpen(value);
-                    setExpanded(false);
                   } else {
-                    setExpanded(true);
+                    setComposer({ kind: "composing" });
                     setFocusRequest((current) => current + 1);
                   }
                 }}
@@ -580,7 +626,7 @@ export function ProjectChatSurface({
               className="cnv-project-icon-button"
               aria-label="Collapse chat box"
               title="Collapse (Esc)"
-              onClick={() => setExpanded(false)}
+              onClick={() => setComposer({ kind: "collapsed", recipient: null })}
             >
               <Icon name="ChevronDown" className="cnv-project-icon" aria-hidden />
             </button>
@@ -624,9 +670,8 @@ export function ProjectChatSurface({
                     },
                   });
 
-                  setExpanded(false);
+                  setComposer({ kind: "collapsed", recipient: thread.id });
                   setInitialPrompt("");
-                  setRecipient(thread.id);
                   setError(null);
                   onCreated(thread.id);
                 } catch (reason) {

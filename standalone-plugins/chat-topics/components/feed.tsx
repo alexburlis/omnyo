@@ -4,8 +4,10 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import {
@@ -111,8 +113,15 @@ import {
 import type { ShelfPages } from "../lib/plugin-sdk-shelf.ts";
 import { familyChildCount } from "../lib/subagents.ts";
 import type { Tag } from "../lib/tags.ts";
-import { createInboxFlights, undoAfter, type InboxFlight } from "../lib/inbox-store.ts";
-import { useInbox, type InboxOutcome, type InboxPrediction } from "../lib/use-inbox.ts";
+import {
+  createInboxFlights,
+  deriveActiveOverlay,
+  transitionToast,
+  undoAfter,
+  type FeedOverlay as Overlay,
+  type ToastState,
+} from "../lib/inbox-store.ts";
+import { useInbox, type InboxOutcome } from "../lib/use-inbox.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
@@ -231,18 +240,6 @@ interface Item {
   family: ChatNode | null;
   nested: boolean;
   ready: boolean;
-}
-
-type Overlay =
-  | { kind: "choose"; key: string; items: readonly ChoiceItem[] }
-  | { kind: "wait"; key: string; step: "menu" | "date" | "event" }
-  | { kind: "stop"; key: string }
-  | { kind: "bulk"; entries: readonly InboxEntry[] };
-
-interface Toast {
-  move: InboxFlight | null;
-  restore: InboxPrediction | null;
-  text: string;
 }
 
 interface FeedContext {
@@ -1447,26 +1444,19 @@ export function InboxFeed({
   const [memory, setMemory] = useState<InboxLayout | null>(null);
   const [statusOrder, setStatusOrder] = useState(readInboxStatusOrder);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [toast, dispatchToast] = useReducer(transitionToast, { kind: "none" });
   const [notice, setNotice] = useState<string | null>(null);
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [composerFor, setComposerFor] = useState<string | null>(null);
   const [changes, setChanges] = useState<ReadonlyMap<string, number>>(NO_CHANGES);
   const latches = useRef<ReadonlyMap<string, string> | null>(null);
   const cursorIndex = useRef(-1);
 
-  const [flights] = useState(() =>
-    createInboxFlights((threadId) =>
-      setPending((previous) => {
-        const next = new Set(previous);
-        next.delete(threadId);
-
-        return next;
-      }),
-    ),
-  );
+  const [flights] = useState(() => createInboxFlights());
+  const pending = useSyncExternalStore(flights.subscribe, flights.snapshot, flights.snapshot);
 
   useEffect(() => markInboxMounted(), []);
+
+  useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -1475,8 +1465,8 @@ export function InboxFeed({
   }, []);
 
   useEffect(() => {
-    if (toast === null) return;
-    const timer = setTimeout(() => setToast(null), UNDO_TOAST_MS);
+    if (toast.kind === "none") return;
+    const timer = setTimeout(() => dispatchToast({ type: "CLEAR" }), UNDO_TOAST_MS);
 
     return () => clearTimeout(timer);
   }, [toast]);
@@ -1739,6 +1729,7 @@ export function InboxFeed({
   );
 
   const cursorKey = cursor === null ? null : keyOf(cursor.section, cursor.threadId);
+  const activeOverlay = deriveActiveOverlay(overlay, cursorKey);
   const current = items.find((item) => item.key === cursorKey) ?? null;
   const itemsRef = useRef(items);
   const cursorRef = useRef(cursor);
@@ -1759,18 +1750,27 @@ export function InboxFeed({
 
     if (match === undefined || cursorRef.current?.threadId === activeThreadId) return;
     setCursor({ section: match.section, threadId: activeThreadId });
+    setOverlay(null);
   }, [activeThreadId]);
-
-  useEffect(() => {
-    setOverlay((previous) =>
-      previous === null || previous.kind === "bulk" || previous.key === cursorKey ? previous : null,
-    );
-  }, [cursorKey]);
 
   const elementOf = useCallback(
     (key: string) =>
       rootRef.current?.querySelector<HTMLElement>(`[data-inbox-item="${CSS.escape(key)}"]`) ?? null,
     [],
+  );
+
+  const scheduleFocus = useCallback(
+    (key: string, skipIfRenaming: boolean) => {
+      cancelAnimationFrame(focusFrame.current);
+      focusFrame.current = requestAnimationFrame(() => {
+        focusFrame.current = 0;
+
+        if (skipIfRenaming && document.activeElement?.closest("[data-sidebar-rename-editor]"))
+          return;
+        elementOf(key)?.focus();
+      });
+    },
+    [elementOf],
   );
 
   useEffect(() => {
@@ -1779,6 +1779,7 @@ export function InboxFeed({
 
     if (next === undefined) {
       setCursor(null);
+      setOverlay(null);
 
       return;
     }
@@ -1788,9 +1789,10 @@ export function InboxFeed({
     const focused = active === document.body || rootRef.current?.contains(active) === true;
 
     setCursor({ section: next.section, threadId: itemThreadId(next) });
+    setOverlay(null);
 
-    if (focused) requestAnimationFrame(() => elementOf(key)?.focus());
-  }, [snapshot, cursor, current, items, elementOf]);
+    if (focused) scheduleFocus(key, false);
+  }, [snapshot, cursor, current, items, scheduleFocus]);
 
   const select = useCallback(
     (item: Item, show: boolean, split: boolean, userInitiated = true) => {
@@ -1809,13 +1811,9 @@ export function InboxFeed({
         onNavigate();
       }
 
-      cancelAnimationFrame(focusFrame.current);
-      focusFrame.current = requestAnimationFrame(() => {
-        if (document.activeElement?.closest("[data-sidebar-rename-editor]")) return;
-        elementOf(keyOf(section, threadId))?.focus();
-      });
+      scheduleFocus(keyOf(section, threadId), true);
     },
-    [navigate, onNavigate, elementOf, threads],
+    [navigate, onNavigate, scheduleFocus, threads],
   );
 
   const advance = (key: string) => {
@@ -1825,32 +1823,31 @@ export function InboxFeed({
     if (index < 0) return;
     const next = list[index + 1] ?? list[index - 1];
 
-    if (next === undefined) setCursor(null);
-    else select(next, !touch, false, false);
+    if (next === undefined) {
+      setCursor(null);
+      setOverlay(null);
+    } else select(next, !touch, false, false);
   };
 
-  const fly = (threadId: string, run: () => Promise<InboxOutcome>, chained: boolean) => {
-    setPending((previous) => (previous.has(threadId) ? previous : new Set(previous).add(threadId)));
-
-    return flights.start(threadId, run, chained);
-  };
+  const fly = (threadId: string, run: () => Promise<InboxOutcome>, chained: boolean) =>
+    flights.start(threadId, run, chained);
 
   const settle = (
     item: Item,
-    placed: Toast,
+    placed: Exclude<ToastState, { kind: "none" }>,
     outcome: InboxOutcome | null,
     advanceOnExit: boolean,
   ) => {
     const threadId = item.entry.threadId;
 
     if (outcome === null) {
-      setToast((current) => (current === placed ? null : current));
+      dispatchToast({ type: "CLEAR_IF", id: placed.id });
 
       return;
     }
 
     if (outcome.kind !== "done") {
-      setToast((current) => (current === placed ? null : current));
+      dispatchToast({ type: "CLEAR_IF", id: placed.id });
 
       if (outcome.kind === "updated") {
         setNotice(CHANGED_TEXT);
@@ -1863,8 +1860,8 @@ export function InboxFeed({
     const entry = outcome.entry;
     const moveId = outcome.moveId;
 
-    if (moveId === null && placed.move !== null)
-      setToast((current) => (current === placed ? { ...placed, move: null } : current));
+    if (moveId === null && placed.kind === "undoable")
+      dispatchToast({ type: "DOWNGRADE_TO_CONFIRMED", id: placed.id });
 
     if (entry !== null && latches.current !== null)
       latches.current = new Map(latches.current).set(threadId, entry.latch);
@@ -1945,6 +1942,7 @@ export function InboxFeed({
     else if (nextId !== undefined) openThread(nextId, false, false);
     else {
       setCursor(null);
+      setOverlay(null);
       navigate.toCompose({ projectId: item.entry.projectId });
       onNavigate();
     }
@@ -1978,14 +1976,25 @@ export function InboxFeed({
         : [request.threadId],
     );
 
-    const placed: Toast = {
-      move: offersUndo(request) ? move : null,
-      restore:
-        before === null ? null : (snapshot) => restoreThreadRows(snapshot, before, threadIds),
-      text: moveLabel(request, Date.now()),
-    };
+    const toastId = Symbol();
+    const toastText = moveLabel(request, Date.now());
 
-    setToast(placed);
+    const placed: Exclude<ToastState, { kind: "none" }> = offersUndo(request)
+      ? {
+          kind: "undoable",
+          id: toastId,
+          move,
+          restore:
+            before === null ? null : (snapshot) => restoreThreadRows(snapshot, before, threadIds),
+          text: toastText,
+        }
+      : {
+          kind: "confirmed",
+          id: toastId,
+          text: toastText,
+        };
+
+    dispatchToast({ type: "SHOW", toast: placed });
     const advancedMove = advanceAfterMove(item, request);
 
     if (!advancedMove) advanceIfLeaving(item, (snapshot) => predictAct(snapshot, request));
@@ -2163,21 +2172,21 @@ export function InboxFeed({
     const card = current.entry.card;
 
     if (
-      overlay !== null &&
-      overlay.kind !== "bulk" &&
-      overlay.key === current.key &&
+      activeOverlay !== null &&
+      activeOverlay.kind !== "bulk" &&
+      activeOverlay.key === current.key &&
       card !== null
     ) {
-      if (overlay.kind === "choose") {
-        const choice = overlay.items.find((entry) => entry.digit === digit);
+      if (activeOverlay.kind === "choose") {
+        const choice = activeOverlay.items.find((entry) => entry.digit === digit);
 
         if (choice !== undefined) {
           setOverlay(null);
           command(choice.command, current, true);
         }
-      } else if (overlay.kind === "stop") {
+      } else if (activeOverlay.kind === "stop") {
         if (digit === 1) void send(current, archiveRequest(current.entry, true, true));
-      } else if (overlay.step === "menu") {
+      } else if (activeOverlay.step === "menu") {
         const choice = waitChoices(card, now).find((entry) => entry.digit === digit);
 
         if (choice !== undefined) pickWait(current, card, choice);
@@ -2190,14 +2199,11 @@ export function InboxFeed({
   };
 
   const undoLast = (): boolean => {
-    const move = toast?.move ?? null;
+    if (toast.kind !== "undoable") return false;
+    const move = toast.move;
+    const finish = toast.restore === null ? null : inbox.preview(toast.restore);
 
-    if (move === null) return false;
-
-    const finish =
-      toast?.restore === null || toast?.restore === undefined ? null : inbox.preview(toast.restore);
-
-    setToast(null);
+    dispatchToast({ type: "CLEAR" });
 
     void (async () => {
       const outcome = await undoAfter(move, (moveId) => {
@@ -2210,7 +2216,8 @@ export function InboxFeed({
 
       if (outcome === null) return;
 
-      if (outcome.kind === "done") setToast({ move: null, restore: null, text: "Undone" });
+      if (outcome.kind === "done")
+        dispatchToast({ type: "SHOW", toast: { kind: "confirmed", id: Symbol(), text: "Undone" } });
       else setNotice(outcome.kind === "refused" ? outcome.message : "Couldn't undo. Try again.");
     })();
 
@@ -2223,13 +2230,15 @@ export function InboxFeed({
 
     if (entries.length === 0) return;
 
-    const placed: Toast = {
-      move: null,
-      restore: null,
+    const id = Symbol();
+
+    const placed: Exclude<ToastState, { kind: "none" }> = {
+      kind: "confirmed",
+      id,
       text: `Archived ${plural(entries.length, "chat")}`,
     };
 
-    setToast(placed);
+    dispatchToast({ type: "SHOW", toast: placed });
 
     const outcomes = await Promise.all(
       entries.map((entry) => inbox.act(archiveRequest(entry, true, false))),
@@ -2239,7 +2248,7 @@ export function InboxFeed({
     const archived = done.length;
 
     if (archived === 0) {
-      setToast((current) => (current === placed ? null : current));
+      dispatchToast({ type: "CLEAR_IF", id });
       setNotice(FAILED_TEXT);
 
       return;
@@ -2247,17 +2256,24 @@ export function InboxFeed({
 
     const single = archived === 1 ? (done[0] ?? null) : null;
 
-    setToast((current) => {
-      if (current !== placed) return current;
+    const nextText =
+      archived === entries.length
+        ? `Archived ${plural(archived, "chat")}`
+        : `Archived ${archived} of ${entries.length}`;
 
-      return {
-        move: single === null ? null : Promise.resolve(single),
-        restore: null,
-        text:
-          archived === entries.length
-            ? `Archived ${plural(archived, "chat")}`
-            : `Archived ${archived} of ${entries.length}`,
-      };
+    dispatchToast({
+      type: "UPDATE_TOAST",
+      id,
+      toast:
+        single === null
+          ? { kind: "confirmed", id, text: nextText }
+          : {
+              kind: "undoable",
+              id,
+              move: Promise.resolve(single),
+              restore: null,
+              text: nextText,
+            },
     });
   };
 
@@ -2303,7 +2319,7 @@ export function InboxFeed({
   };
 
   const escape = (): boolean => {
-    if (overlay !== null) {
+    if (activeOverlay !== null) {
       setOverlay(null);
 
       return true;
@@ -2340,8 +2356,8 @@ export function InboxFeed({
 
         return true;
       case "primary":
-        if (overlay?.kind === "bulk") {
-          void archiveBulk(overlay.entries);
+        if (activeOverlay?.kind === "bulk") {
+          void archiveBulk(activeOverlay.entries);
 
           return true;
         }
@@ -2359,7 +2375,7 @@ export function InboxFeed({
     if (!(target instanceof HTMLElement)) return;
 
     if (target.closest("input, textarea, select, [contenteditable]") !== null) {
-      if (event.key === "Escape" && overlay !== null) {
+      if (event.key === "Escape" && activeOverlay !== null) {
         event.preventDefault();
         setOverlay(null);
       }
@@ -2397,7 +2413,7 @@ export function InboxFeed({
     activeThreadId,
     pending,
     changes,
-    overlay,
+    overlay: activeOverlay,
     threads,
     byId,
     projectNames,
@@ -2506,7 +2522,7 @@ export function InboxFeed({
 
   const toolbar = (
     <>
-      {toast === null ? null : (
+      {toast.kind === "none" ? null : (
         <div className="ctf-bar" role="status">
           <Icon
             name={toast.text === "Undone" ? "RotateCcw" : "CircleCheck"}
@@ -2514,7 +2530,7 @@ export function InboxFeed({
             className="ctf-bar-icon"
           />
           <span className="ctf-bar-text">{toast.text}</span>
-          {toast.move === null ? null : (
+          {toast.kind !== "undoable" ? null : (
             <button type="button" className="ctf-row-act" aria-keyshortcuts="Z" onClick={undoLast}>
               Undo
               <kbd>Z</kbd>
@@ -2588,11 +2604,11 @@ export function InboxFeed({
     finished: block("finished", "Finished", finishedCount, members(finishedItems)),
     ready: block("ready", "Ready to archive", readyCount, members(readyItems), {
       actions:
-        overlay?.kind === "bulk" ? (
+        activeOverlay?.kind === "bulk" ? (
           <span
             className="ctf-heading-action ctf-heading-confirm"
             role="group"
-            aria-label={`Archive ${plural(overlay.entries.length, "finished chat")}?`}
+            aria-label={`Archive ${plural(activeOverlay.entries.length, "finished chat")}?`}
           >
             <button type="button" className="ctf-row-act" onClick={() => setOverlay(null)}>
               Cancel
@@ -2602,9 +2618,9 @@ export function InboxFeed({
               className="ctf-row-act"
               data-confirm=""
               aria-keyshortcuts="Enter"
-              onClick={() => void archiveBulk(overlay.entries)}
+              onClick={() => void archiveBulk(activeOverlay.entries)}
             >
-              Archive {overlay.entries.length}?
+              Archive {activeOverlay.entries.length}?
             </button>
           </span>
         ) : bulkReady.length === 0 ? null : (

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   bentoColumns,
   flowLeaves,
@@ -398,6 +398,18 @@ function changeTarget(board: Board, target: string): string {
   return target === "board" ? "Board" : target;
 }
 
+type HistorySelection = { kind: "auto" } | { kind: "selected"; id: string } | { kind: "collapsed" };
+
+type HistoryDetailState =
+  | { kind: "idle" }
+  | { kind: "loading"; changeId: string }
+  | { kind: "ready"; entry: HistoryEntry }
+  | { kind: "failed"; changeId: string; error: string };
+
+type RestoreState =
+  | { kind: "idle"; error: string | null }
+  | { kind: "restoring"; changeId: string };
+
 function Changes({
   board,
   history,
@@ -411,31 +423,54 @@ function Changes({
   busy: boolean;
   actions: EditorActions;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [processing, setProcessing] = useState(false);
+  const [selection, setSelection] = useState<HistorySelection>({ kind: "auto" });
+  const [detailState, setDetailState] = useState<HistoryDetailState>({ kind: "idle" });
+  const [restoreState, setRestoreState] = useState<RestoreState>({ kind: "idle", error: null });
+  const restoringLock = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const entries = [...(history?.entries ?? [])].sort(
     (left, right) => right.lastActivityAt - left.lastActivityAt || right.revision - left.revision,
   );
 
-  const active = selected ?? entries[0]?.id;
+  const active =
+    selection.kind === "collapsed"
+      ? undefined
+      : selection.kind === "selected"
+        ? selection.id
+        : entries[0]?.id;
+
   const activeAt = entries.find((entry) => entry.id === active)?.lastActivityAt;
-  const [detail, setDetail] = useState<HistoryEntry | null>(null);
 
   useEffect(() => {
-    let live = true;
-    setDetail(null);
-    setError(null);
+    if (!active) {
+      setDetailState({ kind: "idle" });
 
-    if (!active) return;
+      return;
+    }
+
+    let live = true;
+    setDetailState({ kind: "loading", changeId: active });
 
     actions.readHistory(active).then(
       (value) => {
-        if (live) setDetail(value);
+        if (live && mountedRef.current) setDetailState({ kind: "ready", entry: value });
       },
       (reason) => {
-        if (live) setError(failureText(errorSchema.parse(reason)));
+        if (live && mountedRef.current)
+          setDetailState({
+            kind: "failed",
+            changeId: active,
+            error: failureText(errorSchema.parse(reason)),
+          });
       },
     );
 
@@ -445,26 +480,36 @@ function Changes({
   }, [active, activeAt, actions.readHistory]);
 
   async function restore(id: string, action: "undo" | "redo") {
-    setError(null);
-    setProcessing(true);
+    if (restoringLock.current) return;
+    restoringLock.current = true;
+    setRestoreState({ kind: "restoring", changeId: id });
 
     try {
       await actions[action](id);
+
+      if (mountedRef.current) setRestoreState({ kind: "idle", error: null });
     } catch (failure) {
-      setError(failureText(errorSchema.parse(failure)));
+      if (mountedRef.current)
+        setRestoreState({ kind: "idle", error: failureText(errorSchema.parse(failure)) });
     } finally {
-      setProcessing(false);
+      restoringLock.current = false;
     }
   }
 
+  const processing = restoreState.kind === "restoring";
+
+  const visibleError =
+    (restoreState.kind === "idle" ? restoreState.error : null) ??
+    (detailState.kind === "failed" ? detailState.error : null);
+
   return (
     <div>
-      {error ? (
+      {visibleError ? (
         <p
           className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
           role="alert"
         >
-          {error}
+          {visibleError}
         </p>
       ) : null}
       {historyError ? (
@@ -498,7 +543,13 @@ function Changes({
               <button
                 type="button"
                 aria-expanded={active === entry.id}
-                onClick={() => setSelected(active === entry.id ? "" : entry.id)}
+                onClick={() =>
+                  setSelection(
+                    active === entry.id
+                      ? { kind: "collapsed" }
+                      : { kind: "selected", id: entry.id },
+                  )
+                }
               >
                 <strong>{entry.label}</strong>
                 <br />
@@ -533,9 +584,11 @@ function Changes({
               {active === entry.id ? (
                 <>
                   <div className="grid gap-3 mt-3 text-xs">
-                    {detail === null ? <p aria-busy="true">Loading change…</p> : null}
-                    {detail?.id === entry.id
-                      ? detail.fields.map((field) => (
+                    {detailState.kind === "loading" && detailState.changeId === entry.id ? (
+                      <p aria-busy="true">Loading change…</p>
+                    ) : null}
+                    {detailState.kind === "ready" && detailState.entry.id === entry.id
+                      ? detailState.entry.fields.map((field) => (
                           <div key={`${field.target}:${field.field}`}>
                             <strong>
                               {changeTarget(board, field.target)} · {field.field}

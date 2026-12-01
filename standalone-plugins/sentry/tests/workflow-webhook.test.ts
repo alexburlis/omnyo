@@ -69,4 +69,46 @@ describe("signed Sentry webhook intake", () => {
     expect(recovered).toHaveBeenCalledWith(["456"]);
     await host.harness.lifecycle.dispose();
   });
+
+  it("drains a second webhook that arrives while the first scan is in flight", async () => {
+    const host = createFakePluginHost({ pluginId: "sentry" });
+    let releaseFirst: () => void = () => {};
+
+    let scans = 0;
+
+    const scan = vi.fn(async () => {
+      scans++;
+
+      if (scans === 1)
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+    });
+
+    const receiver = new WorkflowWebhook(host.api, async () => secret, scan);
+    expect((await receiver.receive(request())).status).toBe(202);
+    expect(scan).toHaveBeenCalledTimes(1);
+
+    const secondBody = JSON.stringify({
+      action: "created",
+      data: { issue: { id: "124", project: { id: "789" } } },
+    });
+
+    const secondRequest = new Request("http://localhost/webhook", {
+      method: "POST",
+      body: secondBody,
+      headers: {
+        "request-id": "evt_two",
+        "sentry-hook-signature": createHmac("sha256", secret).update(secondBody).digest("hex"),
+      },
+    });
+
+    expect((await receiver.receive(secondRequest)).status).toBe(202);
+    releaseFirst();
+    await receiver.drain();
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(scan).toHaveBeenNthCalledWith(1, ["456"]);
+    expect(scan).toHaveBeenNthCalledWith(2, ["789"]);
+    await host.harness.lifecycle.dispose();
+  });
 });

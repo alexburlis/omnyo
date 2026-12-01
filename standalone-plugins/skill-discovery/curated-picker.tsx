@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { toast } from "sonner";
 import {
   useComposer,
@@ -11,12 +11,10 @@ import {
 import { curatedMentionProviderId, curatedRpc, type CuratedEntry } from "./curated-contract";
 import { CuratedBrowser, type InstalledChoice } from "./curated-browser";
 import { nativeSkillMention, replaceSkillMention, sameSkillPath } from "./curated-draft";
-import type { Workspace } from "./library-contract";
 import type { InstalledSource } from "./library-view";
+import { initialPickerState, pickerTransition, type PickerContext } from "./ui-fsm";
 
 export const curatedPopupId = "find-skills";
-
-type Context = { workspace: Workspace; providerId: string; canInstall: boolean };
 
 export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: string } = {}) {
   const composer = useComposer();
@@ -24,10 +22,9 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
   const rpc = useRpc<typeof curatedRpc>();
   const providers = experimental_useProviders();
   const pluginId = experimental_usePluginId();
-  const [context, setContext] = useState<Context | null>(null);
-  const [sources, setSources] = useState<InstalledSource[]>([]);
-  const [error, setError] = useState("");
+  const [picker, dispatch] = useReducer(pickerTransition, undefined, initialPickerState);
   const mounted = useRef(true);
+  const installAbort = useRef<AbortController | null>(null);
   const selectionKey = JSON.stringify([composer.key, composer.scope, composer.selection]);
   const currentKey = useRef(selectionKey);
   currentKey.current = selectionKey;
@@ -37,17 +34,20 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
 
     return () => {
       mounted.current = false;
+      installAbort.current?.abort();
+      installAbort.current = null;
     };
   }, []);
 
   useEffect(() => {
+    installAbort.current?.abort();
+    installAbort.current = null;
+
     const abort = new AbortController();
-    setError("");
-    setContext(null);
-    setSources([]);
+    dispatch({ type: "load_start" });
 
     async function load() {
-      let next: Context | null = null;
+      let next: PickerContext | null = null;
 
       if (composer.scope.kind === "new-thread") {
         const projectId = composer.selection?.projectId ?? composer.scope.projectId;
@@ -112,32 +112,46 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       }
 
       if (abort.signal.aborted) return;
-      setContext(next);
 
-      if (next) {
+      let loadedSources: InstalledSource[] = [];
+
+      if (next !== null) {
         const inventory = await sdk.skills.list({ ...next.workspace, signal: abort.signal });
 
-        if (!abort.signal.aborted)
-          setSources(
-            next.canInstall
-              ? inventory.skills
-              : inventory.skills.filter(
-                  (source) =>
-                    source.scope.endsWith("user") ||
-                    source.scope === "omnyo-builtin" ||
-                    source.scope === "plugin",
-                ),
-          );
+        if (abort.signal.aborted) return;
+
+        loadedSources = next.canInstall
+          ? inventory.skills
+          : inventory.skills.filter(
+              (source) =>
+                source.scope.endsWith("user") ||
+                source.scope === "omnyo-builtin" ||
+                source.scope === "plugin",
+            );
+      }
+
+      if (!abort.signal.aborted) {
+        dispatch({ type: "load_succeeded", context: next, sources: loadedSources });
       }
     }
 
     void load().catch((cause) => {
-      if (!abort.signal.aborted)
-        setError(cause instanceof Error ? cause.message : "Installed skills could not load.");
+      if (!abort.signal.aborted) {
+        dispatch({
+          type: "load_failed",
+          error: cause instanceof Error ? cause.message : "Installed skills could not load.",
+        });
+      }
     });
 
     return () => abort.abort();
   }, [sdk, composer, selectionKey]);
+
+  const context = picker.kind === "ready" ? picker.context : null;
+  const sources = picker.kind === "ready" ? picker.sources : [];
+
+  const error =
+    picker.kind === "failed" ? picker.error : picker.kind === "ready" ? picker.actionError : "";
 
   const trigger =
     providers.providers
@@ -166,14 +180,18 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
     composer.focus();
   }
 
-  function insertInstalled(source: InstalledSource, useOnceReference?: string | null) {
+  function insertInstalled(
+    source: InstalledSource,
+    useOnceReference?: string | null,
+    currentSources: InstalledSource[] = sources,
+  ) {
     if (trigger === null)
       throw new Error(
         "This provider does not support skill pills. Open Skill Library to use the exact source.",
       );
 
     if (
-      sources.some(
+      currentSources.some(
         (other) =>
           other.name === source.name &&
           other.id !== source.id &&
@@ -267,7 +285,10 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
           try {
             insertInstalled(source);
           } catch (cause) {
-            setError(cause instanceof Error ? cause.message : "The skill could not be inserted.");
+            dispatch({
+              type: "action_failed",
+              error: cause instanceof Error ? cause.message : "The skill could not be inserted.",
+            });
           }
         }}
         chooseCurated={chooseCurated}
@@ -279,34 +300,43 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
 
           if (!unchanged(expected.draft, expected.key)) return;
 
-          const inventory = await sdk.skills.list({
-            projectId: receipt.projectId,
-            environmentId: receipt.environmentId,
-          });
+          installAbort.current?.abort();
+          const abort = new AbortController();
+          installAbort.current = abort;
 
-          if (!unchanged(expected.draft, expected.key)) return;
-          setSources(inventory.skills);
-          const skill = receipt.pack.skills[0];
-          const expectedPath = `${review.workspacePath}/.omnyo/skills/${skill?.id}/SKILL.md`;
+          try {
+            const inventory = await sdk.skills.list({
+              projectId: receipt.projectId,
+              environmentId: receipt.environmentId,
+              signal: abort.signal,
+            });
 
-          const source = inventory.skills.find((item) =>
-            sameSkillPath(item.filePath, expectedPath),
-          );
+            if (abort.signal.aborted || !unchanged(expected.draft, expected.key)) return;
+            dispatch({ type: "sources_updated", sources: inventory.skills });
+            const skill = receipt.pack.skills[0];
+            const expectedPath = `${review.workspacePath}/.omnyo/skills/${skill?.id}/SKILL.md`;
 
-          if (!source)
-            throw new Error(
-              "The skill was installed. Refresh Skill Library to choose its exact source.",
+            const source = inventory.skills.find((item) =>
+              sameSkillPath(item.filePath, expectedPath),
             );
 
-          if (
-            inventory.skills.filter(
-              (item) =>
-                item.name === source.name &&
-                (item.provider === null || item.provider === context?.providerId),
-            ).length !== 1
-          )
-            throw new Error("The skill was installed. Choose its exact source in Skill Library.");
-          insertInstalled(source, review.useOnceReference);
+            if (!source)
+              throw new Error(
+                "The skill was installed. Refresh Skill Library to choose its exact source.",
+              );
+
+            if (
+              inventory.skills.filter(
+                (item) =>
+                  item.name === source.name &&
+                  (item.provider === null || item.provider === context?.providerId),
+              ).length !== 1
+            )
+              throw new Error("The skill was installed. Choose its exact source in Skill Library.");
+            insertInstalled(source, review.useOnceReference, inventory.skills);
+          } finally {
+            if (installAbort.current === abort) installAbort.current = null;
+          }
         }}
         close={() => composer.experimental_closePopup()}
       />

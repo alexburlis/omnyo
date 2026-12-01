@@ -12,10 +12,229 @@ import {
   replaceSchema,
   rpcContract,
   type Action,
+  type Activity,
   type Config,
   type Run,
   type State,
 } from "./contract";
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type RunState =
+  | {
+      id: string;
+      status: "running";
+      projectId: string;
+      runId: string;
+      hostId: string;
+      detail: "Running";
+      startedAt: number;
+      activity: Activity | null;
+    }
+  | {
+      id: string;
+      status: "stopping";
+      projectId: string;
+      runId: string;
+      hostId: string;
+      detail: "Force quitting";
+      startedAt: number;
+      activity: Activity | null;
+    }
+  | {
+      id: string;
+      status: "succeeded";
+      detail: string;
+      url: string | null;
+    }
+  | {
+      id: string;
+      status: "failed";
+      detail: string;
+    }
+  | {
+      id: string;
+      status: "stopped";
+      detail: "Force quit";
+    };
+
+type TerminalRunState = Extract<RunState, { status: "succeeded" | "failed" | "stopped" }>;
+
+type RunEvent =
+  | { type: "OPEN_URL"; projectId: string; id: string; url: string }
+  | {
+      type: "START_COMMAND";
+      projectId: string;
+      id: string;
+      runId: string;
+      hostId: string;
+      startedAt: number;
+    }
+  | { type: "ACTIVITY"; runId: string; hostId: string; activity: Activity }
+  | { type: "REQUEST_STOP"; runId: string }
+  | { type: "STOP_REJECTED"; runId: string }
+  | { type: "EXECUTE_SETTLED"; runId: string; result: TerminalRunState };
+
+type RunIndexAction =
+  | { type: "none" }
+  | { type: "bind"; runId: string }
+  | { type: "unbind"; runId: string };
+
+function isRunBusy(state: RunState | undefined): boolean {
+  if (!state) return false;
+
+  switch (state.status) {
+    case "running":
+    case "stopping":
+      return true;
+    case "succeeded":
+    case "failed":
+    case "stopped":
+      return false;
+    default:
+      return assertNever(state);
+  }
+}
+
+function toPublicRun(state: RunState): Run {
+  switch (state.status) {
+    case "running":
+    case "stopping":
+      return {
+        id: state.id,
+        status: state.status,
+        detail: state.detail,
+        url: null,
+        startedAt: state.startedAt,
+        activity: state.activity,
+      };
+    case "succeeded":
+      return {
+        id: state.id,
+        status: "succeeded",
+        detail: state.detail,
+        url: state.url,
+        startedAt: null,
+        activity: null,
+      };
+    case "failed":
+      return {
+        id: state.id,
+        status: "failed",
+        detail: state.detail,
+        url: null,
+        startedAt: null,
+        activity: null,
+      };
+    case "stopped":
+      return {
+        id: state.id,
+        status: "stopped",
+        detail: state.detail,
+        url: null,
+        startedAt: null,
+        activity: null,
+      };
+    default:
+      return assertNever(state);
+  }
+}
+
+type RunTransition = {
+  state: RunState | undefined;
+  changedProjectId: string | null;
+  indexAction: RunIndexAction;
+};
+
+function transitionRun(state: RunState | undefined, event: RunEvent): RunTransition {
+  switch (event.type) {
+    case "OPEN_URL":
+      if (isRunBusy(state)) return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: { id: event.id, status: "succeeded", detail: "Ready to open", url: event.url },
+        changedProjectId: event.projectId,
+        indexAction: { type: "none" },
+      };
+    case "START_COMMAND":
+      if (isRunBusy(state)) return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: {
+          id: event.id,
+          status: "running",
+          projectId: event.projectId,
+          runId: event.runId,
+          hostId: event.hostId,
+          detail: "Running",
+          startedAt: event.startedAt,
+          activity: null,
+        },
+        changedProjectId: event.projectId,
+        indexAction: { type: "bind", runId: event.runId },
+      };
+    case "ACTIVITY":
+      if (
+        !state ||
+        (state.status !== "running" && state.status !== "stopping") ||
+        state.runId !== event.runId ||
+        state.hostId !== event.hostId
+      )
+        return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: { ...state, activity: event.activity },
+        changedProjectId: state.projectId,
+        indexAction: { type: "none" },
+      };
+    case "REQUEST_STOP":
+      if (!state || state.status !== "running" || state.runId !== event.runId)
+        return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: { ...state, status: "stopping", detail: "Force quitting" },
+        changedProjectId: state.projectId,
+        indexAction: { type: "none" },
+      };
+    case "STOP_REJECTED":
+      if (!state || state.status !== "stopping" || state.runId !== event.runId)
+        return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: { ...state, status: "running", detail: "Running" },
+        changedProjectId: state.projectId,
+        indexAction: { type: "none" },
+      };
+    case "EXECUTE_SETTLED":
+      if (
+        !state ||
+        (state.status !== "running" && state.status !== "stopping") ||
+        state.runId !== event.runId
+      )
+        return { state, changedProjectId: null, indexAction: { type: "none" } };
+
+      return {
+        state: event.result,
+        changedProjectId: state.projectId,
+        indexAction: { type: "unbind", runId: event.runId },
+      };
+    default:
+      return assertNever(event);
+  }
+}
+
+type CheckPhase =
+  | { kind: "idle" }
+  | { kind: "checking"; token: symbol; pending: Promise<void>; rerun: boolean };
+
+type CheckEntry = {
+  signature: string;
+  state: State | null;
+  startedAt: number;
+  phase: CheckPhase;
+};
 
 type CommandAction = Extract<Action, { kind: "command" }>;
 
@@ -119,102 +338,118 @@ export default function plugin(api: PluginApi) {
   });
 
   const lifetime = new AbortController();
-  const runs = new Map<string, Run>();
-  const active = new Map<string, { runId: string; hostId: string; projectId: string }>();
-  const busy = (run: Run | undefined) => run?.status === "running" || run?.status === "stopping";
+  const runs = new Map<string, RunState>();
+  const runKeyByRunId = new Map<string, string>();
   const key = (projectId: string, id: string) => JSON.stringify([projectId, id]);
   const changed = (projectId: string) => api.realtime.publish("changed", { projectId });
 
-  const finished = (id: string, status: Run["status"], detail: string, url: string | null = null) =>
-    ({ id, status, detail, url, startedAt: null, activity: null }) satisfies Run;
+  function dispatchRun(runKey: string, event: RunEvent): RunState | undefined {
+    const current = runs.get(runKey);
+    const transition = transitionRun(current, event);
 
-  // Each check's last result, kept while its machine, folder and settings stay the same.
-  // `startedAt` is when the latest check started, so the interval runs start to start.
-  const checks = new Map<
-    string,
-    {
-      signature: string;
-      state: State | null;
-      startedAt: number;
-      pending: Promise<void> | null;
-      again: boolean;
+    if (transition.state) runs.set(runKey, transition.state);
+
+    switch (transition.indexAction.type) {
+      case "none":
+        break;
+      case "bind":
+        runKeyByRunId.set(transition.indexAction.runId, runKey);
+        break;
+      case "unbind":
+        runKeyByRunId.delete(transition.indexAction.runId);
+        break;
+      default:
+        assertNever(transition.indexAction);
     }
-  >();
+
+    if (transition.changedProjectId !== null) changed(transition.changedProjectId);
+
+    return transition.state;
+  }
+
+  const checks = new Map<string, CheckEntry>();
 
   const signatureOf = (action: CommandAction) =>
     JSON.stringify([action.hostId, action.cwd, action.check]);
 
-  /**
-   * Runs the action's status check unless one started within its interval; `force` always
-   * runs it. Returns the check in flight, if any.
-   */
   function check(projectId: string, action: Action, force = false): Promise<void> | null {
-    if (action.kind !== "command" || !action.check) return null;
+    if (lifetime.signal.aborted || action.kind !== "command" || !action.check) return null;
     const settings = action.check;
     const checkKey = key(projectId, action.id);
     const signature = signatureOf(action);
     let entry = checks.get(checkKey);
 
     if (!entry || entry.signature !== signature) {
-      entry = { signature, state: null, startedAt: 0, pending: null, again: false };
+      entry = { signature, state: null, startedAt: 0, phase: { kind: "idle" } };
       checks.set(checkKey, entry);
     }
 
-    // A forced check that arrives mid-check runs again once the current one answers.
-    if (entry.pending) {
-      entry.again ||= force;
+    switch (entry.phase.kind) {
+      case "checking":
+        if (force && !entry.phase.rerun) entry.phase = { ...entry.phase, rerun: true };
 
-      return entry.pending;
+        return entry.phase.pending;
+      case "idle": {
+        if (!force && Date.now() - entry.startedAt < settings.intervalMs - CHECK_SLACK_MS)
+          return null;
+        const current = entry;
+        const startedAt = Date.now();
+        const token = Symbol("check");
+        current.startedAt = startedAt;
+
+        const pending = host
+          .call(
+            "check",
+            { cwd: action.cwd, argv: settings.argv, timeoutMs: CHECK_TIMEOUT_MS },
+            { hostId: action.hostId, timeoutMs: CHECK_TIMEOUT_MS + 5000, signal: lifetime.signal },
+          )
+          .catch(() => null)
+          .then((output) => {
+            if (
+              lifetime.signal.aborted ||
+              checks.get(checkKey) !== current ||
+              current.phase.kind !== "checking" ||
+              current.phase.token !== token
+            )
+              return;
+            const next = checkState(action.id, output);
+            const same = current.state?.tone === next.tone && current.state.text === next.text;
+            current.state = { ...next, checkedAt: startedAt };
+
+            if (!same) changed(projectId);
+          })
+          .finally(() => {
+            if (
+              checks.get(checkKey) !== current ||
+              current.phase.kind !== "checking" ||
+              current.phase.token !== token
+            )
+              return;
+            const shouldRerun = current.phase.rerun;
+            current.phase = { kind: "idle" };
+
+            if (shouldRerun && !lifetime.signal.aborted) void check(projectId, action, true);
+          });
+
+        current.phase = { kind: "checking", token, pending, rerun: false };
+
+        return pending;
+      }
+
+      default:
+        return assertNever(entry.phase);
     }
-
-    if (!force && Date.now() - entry.startedAt < settings.intervalMs - CHECK_SLACK_MS) return null;
-    const current = entry;
-    const startedAt = Date.now();
-    current.startedAt = startedAt;
-
-    current.pending = host
-      .call(
-        "check",
-        { cwd: action.cwd, argv: settings.argv, timeoutMs: CHECK_TIMEOUT_MS },
-        { hostId: action.hostId, timeoutMs: CHECK_TIMEOUT_MS + 5000, signal: lifetime.signal },
-      )
-      .catch(() => null)
-      .then((output) => {
-        if (lifetime.signal.aborted || checks.get(checkKey) !== current) return;
-        const next = checkState(action.id, output);
-        const same = current.state?.tone === next.tone && current.state.text === next.text;
-        current.state = { ...next, checkedAt: startedAt };
-
-        if (!same) changed(projectId);
-      })
-      .finally(() => {
-        current.pending = null;
-
-        if (!current.again || checks.get(checkKey) !== current) return;
-        current.again = false;
-        void check(projectId, action, true);
-      });
-
-    return current.pending;
   }
 
-  // A state older than this is not shown: nothing has polled it lately, so it may be wrong.
   const fresh = (state: State, intervalMs: number) =>
     Date.now() - state.checkedAt <= 2 * intervalMs + CHECK_TIMEOUT_MS;
 
   const stopActivity = host.experimental_onSignal("activity", ({ hostId, payload }) => {
     const { runId, ...activity } = payload;
+    const runKey = runKeyByRunId.get(runId);
 
-    for (const [runKey, target] of active) {
-      if (target.runId !== runId || target.hostId !== hostId) continue;
-      const current = runs.get(runKey);
-
-      if (!current || !busy(current)) return;
-      runs.set(runKey, { ...current, activity });
-      changed(target.projectId);
-
-      return;
-    }
+    if (!runKey) return;
+    dispatchRun(runKey, { type: "ACTIVITY", runId, hostId, activity });
   });
 
   api.onDispose(() => {
@@ -277,7 +512,7 @@ export default function plugin(api: PluginApi) {
 
       const config = replaceConfig(current, input.revision, parsedActions);
 
-      if (current.actions.some((action) => busy(runs.get(key(input.projectId, action.id)))))
+      if (current.actions.some((action) => isRunBusy(runs.get(key(input.projectId, action.id)))))
         throw new Error("Wait for the running action before editing.");
       db.prepare(
         "INSERT INTO project_actions VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET config = excluded.config",
@@ -286,10 +521,20 @@ export default function plugin(api: PluginApi) {
       return config;
     })();
 
-    for (const checkKey of checks.keys()) {
+    const nextById = new Map(next.actions.map((action) => [action.id, action]));
+
+    for (const [checkKey, entry] of checks) {
       const [projectId, id] = z.tuple([z.string(), z.string()]).parse(JSON.parse(checkKey));
 
-      if (projectId === input.projectId && !next.actions.some((action) => action.id === id))
+      if (projectId !== input.projectId) continue;
+      const matched = nextById.get(id);
+
+      if (
+        !matched ||
+        matched.kind !== "command" ||
+        !matched.check ||
+        signatureOf(matched) !== entry.signature
+      )
         checks.delete(checkKey);
     }
 
@@ -298,17 +543,15 @@ export default function plugin(api: PluginApi) {
     return next;
   }
 
-  // Listing also starts each status check whose interval has passed; a changed result
-  // publishes `changed`, so the header refreshes when it answers.
   function list(projectId: string) {
     const config = read(projectId);
 
     return {
       ...config,
       runs: config.actions.flatMap((action) => {
-        const run = runs.get(key(projectId, action.id));
+        const runState = runs.get(key(projectId, action.id));
 
-        return run ? [run] : [];
+        return runState ? [toPublicRun(runState)] : [];
       }),
       states: config.actions.flatMap((action) => {
         if (action.kind !== "command" || !action.check) return [];
@@ -337,97 +580,90 @@ export default function plugin(api: PluginApi) {
     if (!action) throw new Error("Project action not found.");
     const runKey = key(projectId, id);
 
-    if (busy(runs.get(runKey))) throw new Error("This action is already running.");
-    runs.set(runKey, {
-      id,
-      status: "running",
-      detail: "Running",
-      url: null,
-      startedAt: Date.now(),
-      activity: null,
-    });
-    changed(projectId);
-    let result: Run;
+    if (isRunBusy(runs.get(runKey))) throw new Error("This action is already running.");
 
-    try {
-      if (action.kind === "url") result = finished(id, "succeeded", "Ready to open", action.url);
-      else {
-        const runId = randomUUID();
-        active.set(runKey, { runId, hostId: action.hostId, projectId });
-
-        const output = await host
-          .call(
-            "execute",
-            { runId, action },
-            {
-              hostId: action.hostId,
-              timeoutMs: action.timeoutMs + 10000,
-              signal: lifetime.signal,
-            },
-          )
-          .finally(() => active.delete(runKey));
-
-        result = output.stopped
-          ? finished(id, "stopped", "Force quit")
-          : output.exitCode === 0
-            ? finished(id, "succeeded", "Command completed")
-            : finished(
-                id,
-                "failed",
-                `Command failed (${output.signal ?? output.exitCode ?? "unknown exit"})`,
-              );
-      }
-    } catch {
-      result = finished(
+    if (action.kind === "url") {
+      const fallback: TerminalRunState = {
         id,
-        "failed",
-        "Action failed. Check the machine, saved action and timeout.",
-      );
+        status: "succeeded",
+        detail: "Ready to open",
+        url: action.url,
+      };
+
+      const next = dispatchRun(runKey, { type: "OPEN_URL", projectId, id, url: action.url });
+
+      return toPublicRun(next ?? fallback);
     }
 
-    runs.set(runKey, result);
-    changed(projectId);
+    const runId = randomUUID();
+    dispatchRun(runKey, {
+      type: "START_COMMAND",
+      projectId,
+      id,
+      runId,
+      hostId: action.hostId,
+      startedAt: Date.now(),
+    });
 
-    // What the action manages has likely just changed.
+    let outcome: TerminalRunState;
+
+    try {
+      const output = await host.call(
+        "execute",
+        { runId, action },
+        {
+          hostId: action.hostId,
+          timeoutMs: action.timeoutMs + 10000,
+          signal: lifetime.signal,
+        },
+      );
+
+      outcome = output.stopped
+        ? { id, status: "stopped", detail: "Force quit" }
+        : output.exitCode === 0
+          ? { id, status: "succeeded", detail: "Command completed", url: null }
+          : {
+              id,
+              status: "failed",
+              detail: `Command failed (${output.signal ?? output.exitCode ?? "unknown exit"})`,
+            };
+    } catch {
+      outcome = {
+        id,
+        status: "failed",
+        detail: "Action failed. Check the machine, saved action and timeout.",
+      };
+    }
+
+    const next = dispatchRun(runKey, { type: "EXECUTE_SETTLED", runId, result: outcome });
     void check(projectId, action, true);
 
-    return result;
+    return toPublicRun(next ?? outcome);
   }
 
   async function stop(projectId: string, id: string): Promise<Run> {
     const runKey = key(projectId, id);
     const current = runs.get(runKey);
-    const target = active.get(runKey);
 
-    if (!current || !busy(current) || !target) throw new Error("This action is not running.");
-
-    if (current.status === "running") {
-      runs.set(runKey, { ...current, status: "stopping", detail: "Force quitting" });
-      changed(projectId);
-    }
-
-    const restore = () => {
-      const latest = runs.get(runKey);
-
-      if (latest?.status !== "stopping") return;
-      runs.set(runKey, { ...latest, status: "running", detail: "Running" });
-      changed(projectId);
-    };
+    if (!current || (current.status !== "running" && current.status !== "stopping"))
+      throw new Error("This action is not running.");
+    const { runId, hostId } = current;
+    dispatchRun(runKey, { type: "REQUEST_STOP", runId });
 
     try {
       const { stopped } = await host.call(
         "stop",
-        { runId: target.runId },
-        { hostId: target.hostId, timeoutMs: 15000, signal: lifetime.signal },
+        { runId },
+        { hostId, timeoutMs: 15000, signal: lifetime.signal },
       );
 
-      if (!stopped) restore();
+      if (!stopped) dispatchRun(runKey, { type: "STOP_REJECTED", runId });
     } catch (error) {
-      restore();
+      dispatchRun(runKey, { type: "STOP_REJECTED", runId });
       throw error;
     }
 
-    return runs.get(runKey) ?? current;
+    return toPublicRun(runs.get(runKey) ?? current);
   }
 
   api.rpc.register(rpcContract, {

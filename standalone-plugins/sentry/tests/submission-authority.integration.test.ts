@@ -740,4 +740,91 @@ describe("submission authority", () => {
     });
     expect(hostMethods(fixture)).toEqual(["verify", "publish", "verify", "publish"]);
   });
+
+  it("ignores thread.active while verifying or publishing without corrupting phase", async () => {
+    let releaseVerify!: (value: Awaited<ReturnType<typeof answerHost>>) => void;
+
+    const fixture = await setup((call) =>
+      call.method === "verify"
+        ? new Promise((resolve) => {
+            releaseVerify = resolve;
+          })
+        : answerHost(call),
+    );
+
+    const { runner, harness } = fixture;
+    const run = await launch(fixture);
+    const completion = harness.behavior.callAgentTool("sentry_finish_run", repair(), owner);
+    await settle();
+    expect(runner.store.getRun(run.id).state).toBe("verifying");
+
+    await harness.behavior.emitThreadEvent("thread.active", {
+      thread: makeThreadResponse({ id: "thr_owned", projectId: "proj_app", status: "active" }),
+    });
+    await settle();
+    expect(runner.store.getRun(run.id).state).toBe("verifying");
+
+    releaseVerify(
+      await answerHost({
+        method: "verify",
+        hostId: "host_mac",
+        input: {
+          runId: run.id,
+          path: "/worktrees/" + run.id,
+          baseSha,
+          head: repairCommit,
+          changedFiles: ["src/session.ts"],
+          checks: route().checks,
+        },
+        signal: new AbortController().signal,
+      }),
+    );
+    await completion;
+    expect(runner.store.getRun(run.id).state).toBe("local-ready");
+  });
+
+  it("keeps a run cancelled when stop finishes before an in-flight verify resolves normally", async () => {
+    let releaseVerify!: (value: Awaited<ReturnType<typeof answerHost>>) => void;
+
+    const fixture = await setup((call) =>
+      call.method === "verify"
+        ? new Promise((resolve) => {
+            releaseVerify = resolve;
+          })
+        : answerHost(call),
+    );
+
+    const { runner, harness } = fixture;
+    const run = await launch(fixture);
+
+    const completion = harness.behavior.callAgentTool("sentry_finish_run", repair(), owner).then(
+      () => "succeeded",
+      () => "rejected",
+    );
+
+    await settle();
+    expect(runner.store.getRun(run.id).state).toBe("verifying");
+
+    await harness.behavior.callRpc("runs.stop", { id: run.id });
+    expect(runner.store.getRun(run.id).state).toBe("cancelled");
+
+    releaseVerify(
+      await answerHost({
+        method: "verify",
+        hostId: "host_mac",
+        input: {
+          runId: run.id,
+          path: "/worktrees/" + run.id,
+          baseSha,
+          head: repairCommit,
+          changedFiles: ["src/session.ts"],
+          checks: route().checks,
+        },
+        signal: new AbortController().signal,
+      }),
+    );
+
+    expect(await completion).toBe("rejected");
+    expect(runner.store.getRun(run.id).state).toBe("cancelled");
+  });
 });

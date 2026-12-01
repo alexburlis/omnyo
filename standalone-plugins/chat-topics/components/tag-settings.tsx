@@ -1,8 +1,9 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
 import type { rpcContract } from "../lib/contract.ts";
 import { MAX_TAGS, type Tag, type TagPatch } from "../lib/tags.ts";
 import { useTagList } from "../lib/use-tags.ts";
+import { transitionSaveState, type SaveEvent, type SaveState } from "../lib/ui-machines.ts";
 
 interface TagDraft {
   icon: string;
@@ -171,31 +172,62 @@ export function TagSettings() {
   const rpc = useRpc<typeof rpcContract>();
   const { tags, failed, replace } = useTagList();
   const [draft, setDraft] = useState<TagDraft>(EMPTY_DRAFT);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
+  const saveStateRef = useRef<SaveState>(saveState);
+  const nextRequestIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  const dispatch = (event: SaveEvent) => {
+    const next = transitionSaveState(saveStateRef.current, event);
+    saveStateRef.current = next;
+    setSaveState(next);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const currentSaveState = () => saveStateRef.current;
 
   const save = async (work: () => Promise<{ tags: Tag[] }>): Promise<boolean> => {
-    setBusy(true);
-    setError(null);
+    if (currentSaveState().kind === "saving") return false;
+    const requestId = ++nextRequestIdRef.current;
+    dispatch({ type: "START", requestId });
 
     try {
-      replace((await work()).tags);
+      const result = await work();
+      const current = currentSaveState();
+
+      if (!mountedRef.current || current.kind !== "saving" || current.requestId !== requestId)
+        return false;
+
+      replace(result.tags);
+      dispatch({ type: "SUCCEEDED", requestId });
 
       return true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save the tags.");
+      if (!mountedRef.current) return false;
+
+      dispatch({
+        type: "FAILED",
+        requestId,
+        message: failure instanceof Error ? failure.message : "Could not save the tags.",
+      });
 
       return false;
-    } finally {
-      setBusy(false);
     }
   };
 
   const add = async () => {
+    if (saveStateRef.current.kind === "saving") return;
     const id = slugOf(draft.label);
 
     if (id === "") {
-      setError("Use a label with letters or digits.");
+      dispatch({ type: "VALIDATION_ERROR", message: "Use a label with letters or digits." });
 
       return;
     }
@@ -203,6 +235,8 @@ export function TagSettings() {
     if (await save(() => rpc.call("tags.add", { id, ...draft }))) setDraft(EMPTY_DRAFT);
   };
 
+  const busy = saveState.kind === "saving";
+  const error = saveState.kind === "error" ? saveState.message : null;
   const full = tags.length >= MAX_TAGS;
 
   return (

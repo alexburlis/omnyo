@@ -336,4 +336,48 @@ describe("real verifier process bounds and receipts", () => {
       expect(retained.publication).toBeNull();
     },
   );
+
+  it("stops appending to captured output after abort cancellation", async () => {
+    const controller = new AbortController();
+
+    const script = [
+      'process.stdout.write("before\\n");',
+      "setTimeout(() => {",
+      '  process.stdout.write("after-cancel\\n");',
+      "}, 40);",
+      "setTimeout(() => process.exit(0), 120);",
+    ].join("\n");
+
+    setTimeout(() => controller.abort(), 15);
+
+    const result = await execute(
+      process.execPath,
+      ["-e", script],
+      tmpdir(),
+      5000,
+      false,
+      controller.signal,
+    );
+
+    expect(result.termination).toBe("cancelled");
+    expect(result.output).toBe("");
+  });
+
+  it("does not capture chunks written after cancellation when capture is true", async () => {
+    const controller = new AbortController();
+
+    const script = [
+      'process.on("SIGTERM", () => {',
+      '  process.stdout.write("after-cancel-chunk\\n");',
+      "  setTimeout(() => process.exit(0), 20);",
+      "});",
+      'process.stdout.write("ready\\n");',
+      "setInterval(() => {}, 1000);",
+    ].join("\n");
+
+    setTimeout(() => controller.abort(), 60);
+    await expect(
+      execute(process.execPath, ["-e", script], tmpdir(), 5000, true, controller.signal),
+    ).rejects.toThrow("cancelled");
+  });
 });

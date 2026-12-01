@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc, type PluginRpcResult } from "@omnyo/plugin-sdk/app";
+import { assertNever } from "../assert-never.js";
 import type { githubRpcContract } from "../server.js";
 import { toast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
@@ -30,6 +31,36 @@ const methodNames: Record<MergeMethod, string> = {
   rebase: "Rebase and merge",
 };
 
+type ItemActionsState =
+  | { kind: "loading"; requestId: number }
+  | { kind: "load_failed"; error: string }
+  | { kind: "ready"; actions: Actions; method: MergeMethod }
+  | { kind: "rechecking_merge"; actions: Actions; method: MergeMethod; requestId: number }
+  | {
+      kind: "confirming_merge";
+      actions: Actions;
+      method: MergeMethod;
+      mergeError: string | null;
+    }
+  | { kind: "merging"; actions: Actions; method: MergeMethod; requestId: number }
+  | { kind: "changing_state"; actions: Actions; method: MergeMethod };
+
+function actionsOf(ui: ItemActionsState): Actions | null {
+  switch (ui.kind) {
+    case "loading":
+    case "load_failed":
+      return null;
+    case "ready":
+    case "rechecking_merge":
+    case "confirming_merge":
+    case "merging":
+    case "changing_state":
+      return ui.actions;
+    default:
+      return assertNever(ui);
+  }
+}
+
 export function ItemActions({
   kind,
   repo,
@@ -46,95 +77,162 @@ export function ItemActions({
   summary?: string[];
 }) {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [actions, setActions] = useState<Actions | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [changingState, setChangingState] = useState(false);
-  const [method, setMethod] = useState<MergeMethod>("squash");
-  const [mergeError, setMergeError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const [ui, setUi] = useState<ItemActionsState>(() => ({ kind: "loading", requestId: 0 }));
 
-  const load = useCallback(async () => {
-    const result = await rpc.call("itemActions", { kind, repo, number });
-    setActions(result);
-    setMethod(result.mergeMethods[0] ?? "squash");
+  const reloadActions = useCallback(
+    async (preferredMethod: MergeMethod) => {
+      const requestId = ++requestSeqRef.current;
 
-    return result;
-  }, [rpc, kind, repo, number]);
+      try {
+        const result = await rpc.call("itemActions", { kind, repo, number });
+
+        if (requestSeqRef.current !== requestId) return;
+
+        const method = result.mergeMethods.includes(preferredMethod)
+          ? preferredMethod
+          : (result.mergeMethods[0] ?? "squash");
+
+        setUi({ kind: "ready", actions: result, method });
+      } catch {}
+    },
+    [rpc, kind, repo, number],
+  );
 
   useEffect(() => {
-    let current = true;
-    setActions(null);
-    setError(null);
-    setConfirming(false);
+    const requestId = ++requestSeqRef.current;
+    setUi({ kind: "loading", requestId });
     rpc.call("itemActions", { kind, repo, number }).then(
       (result) => {
-        if (!current) return;
-        setActions(result);
-        setMethod(result.mergeMethods[0] ?? "squash");
+        if (requestSeqRef.current !== requestId) return;
+        setUi({
+          kind: "ready",
+          actions: result,
+          method: result.mergeMethods[0] ?? "squash",
+        });
       },
       (failure) => {
-        if (current)
-          setError(
-            failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
-          );
+        if (requestSeqRef.current !== requestId) return;
+        setUi({
+          kind: "load_failed",
+          error: failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
+        });
       },
     );
 
     return () => {
-      current = false;
+      requestSeqRef.current += 1;
     };
   }, [rpc, kind, repo, number, state]);
 
   const merge = async () => {
-    if (busy || actions === null) return;
-    setBusy(true);
-    setMergeError(null);
+    if (ui.kind !== "confirming_merge") return;
 
-    try {
-      if (actions.headOid === null) throw new Error("Reload the pull request before merging.");
-      await rpc.call("mergePull", { repo, number, method, headOid: actions.headOid });
-    } catch (failure) {
-      setMergeError(
-        failure instanceof Error ? failure.message : "GitHub could not complete this action.",
-      );
-      await load().catch(() => {});
-      setBusy(false);
+    const headOid = ui.actions.headOid;
+
+    if (headOid === null) {
+      setUi({ ...ui, mergeError: "Reload the pull request before merging." });
 
       return;
     }
 
-    toast.success(`#${number} merged`);
-    setConfirming(false);
-    setBusy(false);
-    onChanged();
-    void load().catch(() => {});
+    const requestId = ++requestSeqRef.current;
+    const chosenMethod = ui.method;
+    const currentActions = ui.actions;
+    setUi({ kind: "merging", actions: currentActions, method: chosenMethod, requestId });
+
+    try {
+      await rpc.call("mergePull", {
+        repo,
+        number,
+        method: chosenMethod,
+        headOid,
+      });
+
+      if (requestSeqRef.current !== requestId) return;
+      toast.success(`#${number} merged`);
+      setUi({ kind: "ready", actions: currentActions, method: chosenMethod });
+      onChanged();
+      void reloadActions(chosenMethod);
+    } catch (failure) {
+      if (requestSeqRef.current !== requestId) return;
+
+      const message =
+        failure instanceof Error ? failure.message : "GitHub could not complete this action.";
+
+      try {
+        const refreshed = await rpc.call("itemActions", { kind, repo, number });
+
+        if (requestSeqRef.current !== requestId) return;
+
+        const preservedMethod = refreshed.mergeMethods.includes(chosenMethod)
+          ? chosenMethod
+          : (refreshed.mergeMethods[0] ?? chosenMethod);
+
+        setUi({
+          kind: "confirming_merge",
+          actions: refreshed,
+          method: preservedMethod,
+          mergeError: message,
+        });
+      } catch {
+        if (requestSeqRef.current !== requestId) return;
+        setUi({
+          kind: "confirming_merge",
+          actions: currentActions,
+          method: chosenMethod,
+          mergeError: message,
+        });
+      }
+    }
   };
 
   const openMerge = () => {
-    if (busy) return;
-    setBusy(true);
-    setMergeError(null);
-    load().then(
+    if (ui.kind !== "ready" || !ui.actions.canMerge) return;
+    const requestId = ++requestSeqRef.current;
+    const prevMethod = ui.method;
+    setUi({ kind: "rechecking_merge", actions: ui.actions, method: prevMethod, requestId });
+    rpc.call("itemActions", { kind, repo, number }).then(
       (result) => {
-        setBusy(false);
+        if (requestSeqRef.current !== requestId) return;
 
-        if (result.canMerge) setConfirming(true);
+        const nextMethod = result.mergeMethods.includes(prevMethod)
+          ? prevMethod
+          : (result.mergeMethods[0] ?? "squash");
+
+        if (result.canMerge) {
+          setUi({
+            kind: "confirming_merge",
+            actions: result,
+            method: nextMethod,
+            mergeError: null,
+          });
+        } else {
+          setUi({ kind: "ready", actions: result, method: nextMethod });
+        }
       },
       (failure) => {
-        setBusy(false);
-        setError(
-          failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
-        );
+        if (requestSeqRef.current !== requestId) return;
+        setUi({
+          kind: "load_failed",
+          error: failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
+        });
       },
     );
   };
 
+  const actions = actionsOf(ui);
+  const busy = ui.kind === "rechecking_merge" || ui.kind === "merging";
   const canChangeState = state === "CLOSED" ? actions?.canReopen : actions?.canClose;
   const stateLabel = state === "CLOSED" ? "Reopen" : "Close";
   const noun = kind === "pr" ? "pull request" : "issue";
-
   const mergeable = kind === "pr" && state !== "CLOSED" && state !== "MERGED";
+  const mergeDialogOpen = ui.kind === "confirming_merge" || ui.kind === "merging";
+
+  const activeMethod =
+    ui.kind === "confirming_merge" || ui.kind === "merging" ? ui.method : "squash";
+
+  const mergeError = ui.kind === "confirming_merge" ? ui.mergeError : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -163,13 +261,17 @@ export function ItemActions({
             className="h-8 text-muted-foreground"
             aria-label={`${stateLabel} ${noun}`}
             disabled={busy || !canChangeState}
-            onClick={() => setChangingState(true)}
+            onClick={() => {
+              if (ui.kind === "ready") {
+                setUi({ kind: "changing_state", actions: ui.actions, method: ui.method });
+              }
+            }}
           >
             {`${stateLabel}…`}
           </Button>
         </div>
       ) : null}
-      {actions === null && error === null ? (
+      {ui.kind === "loading" ? (
         <p className="text-xs text-subtle-foreground">Checking GitHub permissions…</p>
       ) : null}
       {actions !== null && state !== "MERGED" && !canChangeState ? (
@@ -184,12 +286,11 @@ export function ItemActions({
         </p>
       ) : null}
       <Dialog
-        open={confirming && actions !== null}
+        open={mergeDialogOpen}
         onOpenChange={(next) => {
-          if (busy) return;
-          setConfirming(next);
-
-          if (!next) setMergeError(null);
+          if (!next && ui.kind === "confirming_merge") {
+            setUi({ kind: "ready", actions: ui.actions, method: ui.method });
+          }
         }}
       >
         <DialogContent hideCloseButton className="max-w-sm">
@@ -208,13 +309,14 @@ export function ItemActions({
             Commit {actions?.headOid?.slice(0, 7)}
           </p>
           <Select
-            value={method}
+            value={activeMethod}
             onValueChange={(value) => {
-              const allowed = actions?.mergeMethods.find((entry) => entry === value);
+              if (ui.kind !== "confirming_merge") return;
+              const allowed = ui.actions.mergeMethods.find((entry) => entry === value);
 
-              if (allowed) setMethod(allowed);
+              if (allowed) setUi({ ...ui, method: allowed });
             }}
-            disabled={busy}
+            disabled={ui.kind === "merging"}
           >
             <SelectTrigger aria-label="Merge method">
               <SelectValue />
@@ -236,23 +338,28 @@ export function ItemActions({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
+              disabled={ui.kind === "merging"}
               onClick={() => {
-                setConfirming(false);
-                setMergeError(null);
+                if (ui.kind === "confirming_merge") {
+                  setUi({ kind: "ready", actions: ui.actions, method: ui.method });
+                }
               }}
             >
               Cancel
             </Button>
-            <Button size="sm" disabled={busy} onClick={() => void merge()}>
-              {busy ? "Merging…" : "Confirm merge"}
+            <Button
+              size="sm"
+              disabled={ui.kind !== "confirming_merge"}
+              onClick={() => void merge()}
+            >
+              {ui.kind === "merging" ? "Merging…" : "Confirm merge"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {error !== null ? (
+      {ui.kind === "load_failed" ? (
         <p role="alert" className="text-sm text-destructive-text">
-          {error}
+          {ui.error}
         </p>
       ) : null}
       <StateChangeDialog
@@ -260,16 +367,29 @@ export function ItemActions({
         repo={repo}
         number={number}
         state={state}
-        open={changingState}
-        onOpenChange={setChangingState}
+        open={ui.kind === "changing_state"}
+        onOpenChange={(next) => {
+          if (!next && ui.kind === "changing_state") {
+            setUi({ kind: "ready", actions: ui.actions, method: ui.method });
+          }
+        }}
         onChanged={() => {
+          const preferred = ui.kind === "changing_state" ? ui.method : "squash";
           onChanged();
-          void load().catch(() => {});
+          void reloadActions(preferred);
         }}
       />
     </div>
   );
 }
+
+type StateChangeState =
+  | { kind: "closed" }
+  | { kind: "checking"; requestId: number }
+  | { kind: "check_failed"; error: string }
+  | { kind: "denied" }
+  | { kind: "ready"; error: string | null }
+  | { kind: "submitting"; requestId: number };
 
 export function StateChangeDialog({
   kind,
@@ -289,40 +409,46 @@ export function StateChangeDialog({
   onChanged?: () => void;
 }) {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const requestSeqRef = useRef(0);
+  const [dialogState, setDialogState] = useState<StateChangeState>({ kind: "closed" });
   const reopen = state === "CLOSED";
   const verb = reopen ? "Reopen" : "Close";
   const noun = kind === "pr" ? "pull request" : "issue";
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestSeqRef.current += 1;
+      setDialogState({ kind: "closed" });
 
-    let current = true;
-    setAllowed(null);
-    setError(null);
+      return;
+    }
+
+    const requestId = ++requestSeqRef.current;
+    setDialogState({ kind: "checking", requestId });
     rpc.call("itemActions", { kind, repo, number }).then(
       (result) => {
-        if (current) setAllowed(reopen ? result.canReopen : result.canClose);
+        if (requestSeqRef.current !== requestId) return;
+        const allowed = reopen ? result.canReopen : result.canClose;
+        setDialogState(allowed ? { kind: "ready", error: null } : { kind: "denied" });
       },
       (failure) => {
-        if (current)
-          setError(
-            failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
-          );
+        if (requestSeqRef.current !== requestId) return;
+        setDialogState({
+          kind: "check_failed",
+          error: failure instanceof Error ? failure.message : "Could not check GitHub permissions.",
+        });
       },
     );
 
     return () => {
-      current = false;
+      requestSeqRef.current += 1;
     };
   }, [rpc, open, kind, repo, number, reopen]);
 
   const confirm = async () => {
-    if (busy || allowed !== true) return;
-    setBusy(true);
-    setError(null);
+    if (dialogState.kind !== "ready") return;
+    const requestId = ++requestSeqRef.current;
+    setDialogState({ kind: "submitting", requestId });
 
     try {
       await rpc.call(kind === "pr" ? "setPullState" : "setIssueState", {
@@ -330,17 +456,29 @@ export function StateChangeDialog({
         number,
         state: reopen ? "open" : "closed",
       });
+
+      if (requestSeqRef.current !== requestId) return;
       toast.success(reopen ? `#${number} reopened` : `#${number} closed`);
       onOpenChange(false);
       onChanged?.();
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "GitHub could not complete this action.",
-      );
-    } finally {
-      setBusy(false);
+      if (requestSeqRef.current !== requestId) return;
+      setDialogState({
+        kind: "ready",
+        error:
+          failure instanceof Error ? failure.message : "GitHub could not complete this action.",
+      });
     }
   };
+
+  const busy = dialogState.kind === "submitting";
+
+  const errorMessage =
+    dialogState.kind === "check_failed"
+      ? dialogState.error
+      : dialogState.kind === "ready"
+        ? dialogState.error
+        : null;
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -351,24 +489,24 @@ export function StateChangeDialog({
           </DialogTitle>
           <DialogDescription>{repo}</DialogDescription>
         </DialogHeader>
-        {allowed === null && error === null ? (
+        {dialogState.kind === "checking" ? (
           <p className="text-xs text-muted-foreground">Checking GitHub permissions…</p>
         ) : null}
-        {allowed === false ? (
+        {dialogState.kind === "denied" ? (
           <p className="text-xs text-muted-foreground">
             Your GitHub account cannot {verb.toLowerCase()} this {noun}.
           </p>
         ) : null}
-        {error !== null ? (
+        {errorMessage !== null ? (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {errorMessage}
           </p>
         ) : null}
         <DialogFooter>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button size="sm" disabled={busy || allowed !== true} onClick={() => void confirm()}>
+          <Button size="sm" disabled={dialogState.kind !== "ready"} onClick={() => void confirm()}>
             {busy ? "Working…" : `${verb} ${noun}`}
           </Button>
         </DialogFooter>

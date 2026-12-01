@@ -733,3 +733,128 @@ test("report boundaries reject verbose copy rather than silently truncating scop
   });
   assert.match(r.details, /No other release/);
 });
+
+test("SM-001: exiting open states clears snoozedUntil, illegal edits reject, sources are stripped, and acknowledge wins decide race", async (t) => {
+  const h = await setup(t);
+  const future = new Date(Date.now() + 86400000).toISOString();
+
+  const a1 = await h.report({ ...action, key: "clear-snooze-done" });
+  await h.edit(a1.id, "snooze", { until: future });
+  const doneItem = (await h.edit(a1.id, "done")) as RecordItem;
+  assert.equal(doneItem.snoozedUntil, null);
+
+  const a2 = await h.report({ ...action, key: "clear-snooze-dismiss" });
+  await h.edit(a2.id, "snooze", { until: future });
+  const dismissedItem = (await h.edit(a2.id, "dismiss")) as RecordItem;
+  assert.equal(dismissedItem.snoozedUntil, null);
+
+  const a3 = await h.report({ ...action, key: "clear-snooze-resolve" });
+  await h.edit(a3.id, "snooze", { until: future });
+  const resolvedItem = await tool(h, "workdesk_resolve", {
+    id: a3.id,
+    revision: (await tool(h, "workdesk_context")).items.find(
+      (item: RecordItem) => item.id === a3.id,
+    ).revision,
+    evidence: "Completed in chat.",
+  });
+  assert.equal(resolvedItem.snoozedUntil, null);
+
+  const a4 = await h.report({ ...approval, key: "clear-snooze-approve" });
+  await h.edit(a4.id, "snooze", { until: future });
+  const snoozedApproval = (await h.list({ kind: "action", status: "snoozed" }))
+    .items[0];
+  h.harness.inspection.sdk.stub("threads.send", () => ({
+    ok: true,
+    delivery: "sent",
+  }));
+  const approvedItem = await h.decide(
+    a4.id,
+    snoozedApproval.revision,
+    "approved",
+  );
+  assert.equal(approvedItem.snoozedUntil, null);
+
+  await assert.rejects(h.edit(doneItem.id, "snooze", { until: future }));
+  await assert.rejects(h.edit(doneItem.id, "done"));
+  await assert.rejects(h.edit(dismissedItem.id, "dismiss"));
+  await assert.rejects(h.edit(dismissedItem.id, "snooze", { until: future }));
+
+  const aOpen = await h.report({ ...action, key: "still-open" });
+  await assert.rejects(h.edit(aOpen.id, "reopen"));
+
+  const w = await h.report(work);
+  await assert.rejects(h.edit(w.id, "done"));
+  await assert.rejects(h.edit(w.id, "dismiss"));
+  await assert.rejects(h.edit(w.id, "reopen"));
+  await assert.rejects(h.edit(w.id, "snooze", { until: future }));
+  await assert.rejects(h.edit(w.id, "priority", { priority: 0 }));
+
+  const race = await h.report({ ...approval, key: "ack-before-send-returns" });
+  let sendCalled = false;
+  h.harness.inspection.sdk.stub("threads.send", async () => {
+    sendCalled = true;
+    const current = (await h.list({ kind: "action" })).items.find(
+      (item) => item.id === race.id,
+    )!;
+    assert.equal(current.decision?.delivery, "unconfirmed");
+    const ackResult = await h.call.runCli(
+      [
+        "acknowledge",
+        JSON.stringify({ id: race.id, decisionId: current.decision!.id }),
+      ],
+      { threadId: "thread-a" },
+    );
+    assert.equal(ackResult.exitCode, 0);
+    return { ok: true, delivery: "queued" };
+  });
+  const racedResult = await h.decide(race.id, race.revision, "approved");
+  assert.equal(sendCalled, true);
+  assert.equal(racedResult.status, "done");
+  assert.equal(racedResult.decision?.delivery, "sent");
+  assert.match(racedResult.resolution?.evidence ?? "", /acknowledged/);
+
+  const rawRows = h.api.storage
+    .database()
+    .prepare("SELECT data FROM records")
+    .all() as Array<{ data: string }>;
+  for (const row of rawRows) {
+    assert.equal(Object.hasOwn(JSON.parse(row.data), "sources"), false);
+  }
+});
+
+test("SM-002: out-of-order thread.active and thread.idle resolution preserves idle coverage", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-09-21T10:00:00Z"),
+  });
+  const h = await setup(t);
+  let activeCalls = 0;
+  h.harness.inspection.sdk.stub("threads.get", async ({ threadId }: any) => {
+    activeCalls++;
+    if (activeCalls === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    return makeThreadResponse({
+      id: threadId,
+      projectId: "project-a",
+      title: `Chat ${threadId}`,
+    });
+  });
+
+  const thread = makeThreadResponse({ id: "thread-race" });
+  const pActive = h.call.emitThreadEvent("thread.active", { thread });
+  t.mock.timers.setTime(Date.now() + 1000);
+  const pIdle = h.call.emitThreadEvent("thread.idle", {
+    thread,
+    lastAssistantText: "Done",
+  });
+  await Promise.all([pActive, pIdle]);
+
+  const overview = (await h.call.callRpc("overview")) as {
+    missing: Array<{ threadId: string }>;
+  };
+  assert.equal(
+    overview.missing.some((m) => m.threadId === "thread-race"),
+    true,
+  );
+});

@@ -7,6 +7,8 @@ import {
   READINESS_ENDED_EVENT,
   READINESS_EVENT,
   READINESS_REQUEST_EVENT,
+  transitionDismissing,
+  transitionQueueLoad,
 } from "./readiness-store.ts";
 
 test("other plugins hear every readiness change and can request the current snapshot", async () => {
@@ -163,4 +165,50 @@ test("a failed refresh broadcasts stale readiness instead of endorsing the retai
   assert.equal(heard.at(-1).stale, true);
   assert.deepEqual(heard.at(-1).threadIds, ["done"]);
   stop();
+});
+
+test("transitionQueueLoad drops stale responses and errors by monotonic seq while preserving last queue", () => {
+  const initial = { kind: "loading", seq: 0, queue: null };
+  const s1 = transitionQueueLoad(initial, { type: "FETCH_START", seq: 1 });
+  const s2 = transitionQueueLoad(s1, { type: "FETCH_START", seq: 2 });
+
+  assert.equal(s2.kind, "loading");
+  assert.equal(s2.seq, 2);
+
+  const staleOk = transitionQueueLoad(s2, {
+    type: "FETCH_OK",
+    seq: 1,
+    queue: { entries: ["old"] },
+  });
+
+  assert.equal(staleOk, s2);
+
+  const staleErr = transitionQueueLoad(s2, { type: "FETCH_ERR", seq: 1, error: "old error" });
+  assert.equal(staleErr, s2);
+
+  const loaded = transitionQueueLoad(s2, { type: "FETCH_OK", seq: 2, queue: { entries: ["new"] } });
+  assert.equal(loaded.kind, "loaded");
+  assert.deepEqual(loaded.queue, { entries: ["new"] });
+
+  const s3 = transitionQueueLoad(loaded, { type: "FETCH_START", seq: 3 });
+  assert.equal(s3.kind, "loading");
+  assert.deepEqual(s3.queue, { entries: ["new"] });
+
+  const failed = transitionQueueLoad(s3, { type: "FETCH_ERR", seq: 3, error: "offline" });
+  assert.equal(failed.kind, "failed");
+  assert.equal(failed.error, "offline");
+  assert.deepEqual(failed.queue, { entries: ["new"] });
+});
+
+test("transitionDismissing tracks concurrent per-thread dismissals independently", () => {
+  const empty = new Set();
+  const withA = transitionDismissing(empty, { type: "START", threadId: "a" });
+  const withAB = transitionDismissing(withA, { type: "START", threadId: "b" });
+  assert.deepEqual([...withAB].sort(), ["a", "b"]);
+
+  const onlyB = transitionDismissing(withAB, { type: "SETTLE", threadId: "a" });
+  assert.deepEqual([...onlyB], ["b"]);
+
+  const none = transitionDismissing(onlyB, { type: "SETTLE", threadId: "b" });
+  assert.deepEqual([...none], []);
 });

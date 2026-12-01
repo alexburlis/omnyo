@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
 import {
@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { useWorkflowActivity } from "./workflow-activity";
+import { reduceArchive, reduceReveal, reduceViewToggle, type RevealState } from "./ui-machines";
 import "./app.css";
 
 const PROVIDER_KEY = "sidebar.threadListProvider";
@@ -57,25 +58,31 @@ function ViewToggle() {
   const sdk = useSdk();
   const pluginId = experimental_usePluginId();
   const groupedProvider = `${pluginId}/groups`;
-  const [provider, setProvider] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [state, dispatch] = useReducer(reduceViewToggle, { tag: "loading", requestId: 0 });
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
-    let live = true;
-    let request = 0;
+    mountedRef.current = true;
 
     const refresh = () => {
-      const current = ++request;
+      if (stateRef.current.tag === "saving") return;
+
+      const requestId = ++requestIdRef.current;
+      dispatch({ type: "REFRESH_START", requestId });
       sdk.system.uiPreferences.list().then(
         ({ preferences }) => {
-          if (live && request === current) {
-            setProvider(preferences[PROVIDER_KEY].value);
-            setFailed(false);
-          }
+          if (mountedRef.current)
+            dispatch({
+              type: "REFRESH_SUCCESS",
+              requestId,
+              provider: preferences[PROVIDER_KEY].value,
+            });
         },
         () => {
-          if (live && request === current) setFailed(true);
+          if (mountedRef.current) dispatch({ type: "REFRESH_ERROR", requestId });
         },
       );
     };
@@ -94,18 +101,22 @@ function ViewToggle() {
     ];
 
     return () => {
-      live = false;
+      mountedRef.current = false;
 
       for (const dispose of disposers) dispose();
     };
   }, [sdk]);
 
   const choose = async (next: string) => {
-    if (pending) return;
-    setPending(true);
+    if (stateRef.current.tag === "saving") return;
+
+    const requestId = ++requestIdRef.current;
+    dispatch({ type: "CHOOSE_START", requestId, target: next });
 
     try {
       const { preferences } = await sdk.system.uiPreferences.list();
+
+      if (!mountedRef.current) return;
 
       const result = await sdk.system.uiPreferences.set({
         key: PROVIDER_KEY,
@@ -113,14 +124,16 @@ function ViewToggle() {
         expectedRevision: preferences[PROVIDER_KEY].revision,
       });
 
-      setProvider(result.value);
-      setFailed(false);
+      if (mountedRef.current)
+        dispatch({ type: "CHOOSE_SUCCESS", requestId, provider: result.value });
     } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
+      if (mountedRef.current) dispatch({ type: "CHOOSE_ERROR", requestId });
     }
   };
+
+  const provider = state.tag === "loading" ? null : state.provider;
+  const pending = state.tag === "saving";
+  const failed = state.tag === "ready" && state.failed;
 
   return (
     <div
@@ -323,13 +336,30 @@ const ChatRow = memo(function ChatRow({
   const { hasUnsubmittedDraft } = useSidebarThreadDraft(thread.id);
   const shortcut = useSidebarThreadShortcut(thread.id);
   const { splitProps } = experimental_useSidebarThreadSplit(thread.id);
-  const [failed, setFailed] = useState(false);
-  const [archiving, setArchiving] = useState(false);
+  const [archiveState, dispatchArchive] = useReducer(reduceArchive, { tag: "idle" });
+  const archiveStateRef = useRef(archiveState);
+  archiveStateRef.current = archiveState;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const archiveSuggested =
     rowStatus?.icon === "Archive" &&
     rowStatus.label === "Ready to archive" &&
     (statusGroup === "ready" || statusGroup === "unread-ready");
+
+  useEffect(() => {
+    if (!archiveSuggested) dispatchArchive({ type: "SUGGESTION_CLEARED" });
+  }, [archiveSuggested]);
+
+  const archiving = archiveState.tag === "archiving";
+  const failed = archiveState.tag === "failed";
 
   const icon = childNeedsInput
     ? "MessageQuestion"
@@ -350,16 +380,15 @@ const ChatRow = memo(function ChatRow({
           : (thread.indicatorLabel ?? (statusGroup === "working" ? "Work in progress" : null))));
 
   const archive = async () => {
-    if (archiving) return;
-    setArchiving(true);
-    setFailed(false);
+    if (archiveStateRef.current.tag === "archiving") return;
+    dispatchArchive({ type: "ARCHIVE_START" });
 
     try {
       await onArchive(thread.id);
+
+      if (mountedRef.current) dispatchArchive({ type: "ARCHIVE_SUCCESS" });
     } catch {
-      setFailed(true);
-    } finally {
-      setArchiving(false);
+      if (mountedRef.current) dispatchArchive({ type: "ARCHIVE_ERROR" });
     }
   };
 
@@ -519,9 +548,7 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const navigate = experimental_useAppNavigate();
   const sdk = useSdk();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const lastActiveId = useRef(activeThreadId);
-  const pendingReveal = useRef<string | null>(null);
-  const initialReveal = useRef(true);
+  const revealRef = useRef<RevealState>({ tag: "awaiting_initial_ready" });
   const [collapsed, setCollapsed] = useState<ReadonlySet<GroupId>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<SectionId>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -596,6 +623,7 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
   );
 
   const toggleSection = useCallback((id: SectionId) => {
+    revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
     setCollapsedSections((previous) => {
       const next = new Set(previous);
 
@@ -606,7 +634,20 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
     });
   }, []);
 
+  const toggleGroup = useCallback((id: GroupId) => {
+    revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+
+      return next;
+    });
+  }, []);
+
   const toggleThread = useCallback((id: string) => {
+    revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
     setExpanded((previous) => {
       const next = new Set(previous);
 
@@ -710,23 +751,28 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
   });
 
   useEffect(() => {
-    if (initialReveal.current && status === "ready") {
-      initialReveal.current = false;
+    if (revealRef.current.tag === "awaiting_initial_ready") {
+      if (status !== "ready") return;
 
-      // Keep unread sections at the top on initial root navigation. A direct
-      // child URL still needs its ancestry expanded and revealed.
-      if (activeThreadId !== null && tree.nodes.get(activeThreadId)?.thread.parentThreadId)
-        pendingReveal.current = activeThreadId;
+      const isChild =
+        activeThreadId !== null && Boolean(tree.nodes.get(activeThreadId)?.thread.parentThreadId);
+
+      revealRef.current = reduceReveal(revealRef.current, {
+        type: "READY",
+        activeThreadId,
+        isChild,
+      });
+    } else if (revealRef.current.lastActiveId !== activeThreadId) {
+      revealRef.current = reduceReveal(revealRef.current, {
+        type: "ACTIVE_CHANGED",
+        activeThreadId,
+      });
     }
 
-    if (lastActiveId.current !== activeThreadId) {
-      lastActiveId.current = activeThreadId;
-      pendingReveal.current = activeThreadId;
-    }
+    if (revealRef.current.tag !== "pending") return;
 
-    if (pendingReveal.current === null) return;
-
-    let root = tree.nodes.get(pendingReveal.current);
+    const targetId = revealRef.current.targetId;
+    let root = tree.nodes.get(targetId);
 
     if (root === undefined) return;
     const ancestors: string[] = [];
@@ -763,15 +809,14 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
 
     if (missing.length > 0 || collapsed.has(group) || collapsedSections.has(sectionId)) return;
 
-    const index = items.findIndex(
-      (item) => item.kind === "chat" && item.thread.id === activeThreadId,
-    );
+    const index = items.findIndex((item) => item.kind === "chat" && item.thread.id === targetId);
 
     if (index >= 0) {
       virtualizer.scrollToIndex(index, { align: "auto" });
-      pendingReveal.current = null;
-
-      return;
+      revealRef.current = reduceReveal(revealRef.current, {
+        type: "REVEAL_COMPLETED",
+        targetId,
+      });
     }
   }, [activeThreadId, items, virtualizer, tree, collapsed, collapsedSections, expanded, status]);
 
@@ -873,16 +918,7 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
                         data-read-state={item.group.readState ?? undefined}
                         aria-label={`${item.group.readState ? `${item.group.readState} · ` : ""}${item.group.label} (${item.count})`}
                         aria-expanded={!collapsed.has(item.group.id)}
-                        onClick={() =>
-                          setCollapsed((previous) => {
-                            const next = new Set(previous);
-
-                            if (next.has(item.group.id)) next.delete(item.group.id);
-                            else next.add(item.group.id);
-
-                            return next;
-                          })
-                        }
+                        onClick={() => toggleGroup(item.group.id)}
                       >
                         <Icon
                           name={collapsed.has(item.group.id) ? "ChevronRight" : "ChevronDown"}

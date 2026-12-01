@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   experimental_useAppContext,
@@ -42,14 +42,24 @@ type RowMarkScope = {
   marked: Set<string>;
 };
 
-type RowMarkState = { scope: RowMarkScope | null; error: string | null };
+type RowMarkState =
+  | { kind: "unmounted" }
+  | { kind: "mounted"; scope: RowMarkScope }
+  | { kind: "unsupported"; error: string };
 
-let rowMarks: RowMarkState = { scope: null, error: null };
+type AdoptionTarget = z.infer<typeof adoptionInput>;
+
+type AdoptionOverlayState =
+  | { kind: "idle"; error: string | null }
+  | { kind: "adopted"; target: AdoptionTarget; error: string | null }
+  | { kind: "returning"; target: AdoptionTarget; error: string | null };
+
+let rowMarks: RowMarkState = { kind: "unmounted" };
 
 const rowMarkListeners = new Set<() => void>();
 
-function publishRowMarks(scope: RowMarkScope | null, error: string | null) {
-  rowMarks = { scope, error };
+function publishRowMarks(next: RowMarkState) {
+  rowMarks = next;
 
   for (const listener of rowMarkListeners) listener();
 }
@@ -66,7 +76,7 @@ export const projectRowMarksScript: PluginContentScriptRegistration = {
 
     if (!setStatus) {
       const message = "Canvas row marks require thread row status support in this Omnyo client.";
-      publishRowMarks(null, message);
+      publishRowMarks({ kind: "unsupported", error: message });
       throw new Error(message);
     }
 
@@ -76,12 +86,13 @@ export const projectRowMarksScript: PluginContentScriptRegistration = {
       clearRowMarks(scope);
       context.signal.removeEventListener("abort", dispose);
 
-      if (rowMarks.scope === scope) publishRowMarks(null, null);
+      if (rowMarks.kind === "mounted" && rowMarks.scope === scope)
+        publishRowMarks({ kind: "unmounted" });
     };
 
     if (context.signal.aborted) return dispose;
     context.signal.addEventListener("abort", dispose, { once: true });
-    publishRowMarks(scope, null);
+    publishRowMarks({ kind: "mounted", scope });
 
     return dispose;
   },
@@ -103,15 +114,15 @@ function useAdoptedChatMarks() {
 
   const actions = useProjectActions({
     threadIds:
-      state.scope === null
+      state.kind !== "mounted"
         ? []
         : threads.filter((thread) => !thread.isHidden).map((thread) => thread.id),
   });
 
-  useEffect(() => {
-    const scope = state.scope;
+  const activeScope = state.kind === "mounted" ? state.scope : null;
 
-    if (!scope || scope.context.signal.aborted || actions.rows === null) return;
+  useEffect(() => {
+    if (!activeScope || activeScope.context.signal.aborted || actions.rows === null) return;
 
     const linked = new Set(
       actions.rows
@@ -119,27 +130,25 @@ function useAdoptedChatMarks() {
         .map((row) => row.threadId),
     );
 
-    for (const threadId of scope.marked)
+    for (const threadId of activeScope.marked)
       if (!linked.has(threadId)) {
-        scope.setStatus(threadId, null);
-        scope.marked.delete(threadId);
+        activeScope.setStatus(threadId, null);
+        activeScope.marked.delete(threadId);
       }
 
     for (const threadId of linked)
-      if (!scope.marked.has(threadId)) {
-        scope.setStatus(threadId, { icon: "GridView", label: "In project canvas" });
-        scope.marked.add(threadId);
+      if (!activeScope.marked.has(threadId)) {
+        activeScope.setStatus(threadId, { icon: "GridView", label: "In project canvas" });
+        activeScope.marked.add(threadId);
       }
-  }, [state.scope, actions.rows]);
+  }, [activeScope, actions.rows]);
   useEffect(() => {
-    const scope = state.scope;
-
     return () => {
-      if (scope) clearRowMarks(scope);
+      if (activeScope) clearRowMarks(activeScope);
     };
-  }, [state.scope]);
+  }, [activeScope]);
 
-  return state.error ?? actions.error;
+  return state.kind === "unsupported" ? state.error : actions.error;
 }
 
 export const projectPaletteAction: PluginCommandRegistration = {
@@ -270,11 +279,19 @@ export function ProjectEntryPoints() {
   const navigate = experimental_useAppNavigate();
   const context = experimental_useAppContext();
   const rpc = useRpc<CanvasRpcContract>();
-  const [error, setError] = useState<string | null>(null);
   const rowMarkError = useAdoptedChatMarks();
-  const visibleError = error ?? rowMarkError;
-  const [adoption, setAdoption] = useState<z.infer<typeof adoptionInput> | null>(null);
-  const [returning, setReturning] = useState<z.infer<typeof adoptionInput> | null>(null);
+  const [overlay, setOverlay] = useState<AdoptionOverlayState>({ kind: "idle", error: null });
+  const visibleError = overlay.error ?? rowMarkError;
+  const resolveRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -288,7 +305,8 @@ export function ProjectEntryPoints() {
       if (!(event instanceof CustomEvent)) return;
       const input = adoptionInput.safeParse(event.detail);
 
-      if (input.success) setAdoption(input.data);
+      if (input.success)
+        setOverlay((current) => ({ kind: "adopted", target: input.data, error: current.error }));
     };
 
     window.addEventListener(openEvent, open);
@@ -323,6 +341,8 @@ export function ProjectEntryPoints() {
       event.preventDefault();
       event.stopPropagation();
 
+      const requestId = ++resolveRequestRef.current;
+
       const request =
         context.projectId === null
           ? rpc.call("project.view.resolve", { viewId })
@@ -330,19 +350,29 @@ export function ProjectEntryPoints() {
 
       void request.then(
         (view) => {
+          if (!mountedRef.current || requestId !== resolveRequestRef.current) return;
+
           if (view === null) {
-            setError("That canvas view is no longer available.");
+            setOverlay((current) => ({
+              ...current,
+              error: "That canvas view is no longer available.",
+            }));
 
             return;
           }
 
-          setError(null);
+          setOverlay((current) => ({ ...current, error: null }));
           navigate.toPluginPanel("p", {
             subPath: projectPath(view.projectId, { kind: "v", id: view.viewId }),
           });
         },
-        (reason) =>
-          setError(reason instanceof Error ? reason.message : "The canvas view could not open."),
+        (reason) => {
+          if (!mountedRef.current || requestId !== resolveRequestRef.current) return;
+          setOverlay((current) => ({
+            ...current,
+            error: reason instanceof Error ? reason.message : "The canvas view could not open.",
+          }));
+        },
       );
     };
 
@@ -351,20 +381,23 @@ export function ProjectEntryPoints() {
     return () => document.removeEventListener("click", click, true);
   }, [context.projectId, context.threadId, navigate, rpc]);
 
-  if (returning)
+  if (overlay.kind === "returning")
     return (
       <ReturnBoard
-        projectId={returning.projectId}
-        sectionId={returning.sectionId}
-        onClose={() => setReturning(null)}
-        onReturned={() => {
-          setAdoption(null);
-          setReturning(null);
-        }}
+        projectId={overlay.target.projectId}
+        sectionId={overlay.target.sectionId}
+        onClose={() =>
+          setOverlay((current) =>
+            current.kind === "returning"
+              ? { kind: "adopted", target: current.target, error: current.error }
+              : current,
+          )
+        }
+        onReturned={() => setOverlay({ kind: "idle", error: null })}
       />
     );
 
-  if (visibleError === null && adoption === null) return null;
+  if (visibleError === null && overlay.kind === "idle") return null;
 
   return (
     <>
@@ -380,18 +413,25 @@ export function ProjectEntryPoints() {
         }}
       >
         {visibleError ?? "Board added to the project canvas."}
-        {adoption ? (
-          <button type="button" className="cnv-button" onClick={() => setReturning(adoption)}>
+        {overlay.kind === "adopted" ? (
+          <button
+            type="button"
+            className="cnv-button"
+            onClick={() =>
+              setOverlay((current) =>
+                current.kind === "adopted"
+                  ? { kind: "returning", target: current.target, error: current.error }
+                  : current,
+              )
+            }
+          >
             Undo
           </button>
         ) : null}
         <button
           type="button"
           className="cnv-button"
-          onClick={() => {
-            setError(null);
-            setAdoption(null);
-          }}
+          onClick={() => setOverlay({ kind: "idle", error: null })}
         >
           Dismiss
         </button>

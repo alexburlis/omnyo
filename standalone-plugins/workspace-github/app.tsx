@@ -38,6 +38,7 @@ import {
   type TriageGroupId,
   type TriagedItem,
 } from "./launchpad.js";
+import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { ReadModels } from "./read-models.js";
 import { EmptyState } from "./components/empty-state.js";
@@ -432,6 +433,12 @@ function ListLoading() {
   );
 }
 
+type PanelDialog =
+  | { kind: "none" }
+  | { kind: "repositories" }
+  | { kind: "shortcuts" }
+  | { kind: "bulk-merge"; pulls: Item[] };
+
 function GithubPanel({ subPath }: PluginNavPanelProps) {
   const [route, navigate] = useSubPathRoute(subPath);
   const { status, error: statusError } = useStatus();
@@ -467,9 +474,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     noSavedViews,
   );
 
-  const [managing, setManaging] = useState(false);
-  const [showShortcuts, setShowShortcuts] = useState(false);
-  const [bulkPulls, setBulkPulls] = useState<Item[] | null>(null);
+  const [dialog, setDialog] = useState<PanelDialog>({ kind: "none" });
   const { syncing, refresh } = useGithubRefresh();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -690,7 +695,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
       if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
-        setShowShortcuts(true);
+        setDialog({ kind: "shortcuts" });
 
         return;
       }
@@ -933,7 +938,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           <button
             type="button"
             className="mt-auto flex h-9 shrink-0 items-center gap-2 border-t border-border-seam px-4 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => setManaging(true)}
+            onClick={() => setDialog({ kind: "repositories" })}
           >
             <Icon name="FolderGit" aria-hidden="true" className="size-3.5" />
             Manage repositories
@@ -1032,7 +1037,9 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
             viewer={viewer}
             emptyState={emptyState}
             heading={`${workViews.find((entry) => entry.id === view)?.label ?? "Launchpad"} · ${orderedRows.length} ${type === "pr" ? "pull requests" : type === "issue" ? "issues" : "items"}`}
-            onMergeAll={view === "launchpad" ? setBulkPulls : undefined}
+            onMergeAll={
+              view === "launchpad" ? (pulls) => setDialog({ kind: "bulk-merge", pulls }) : undefined
+            }
             onToggleGroup={(id) =>
               setCollapsed(
                 collapsed.includes(id)
@@ -1049,7 +1056,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
             incomplete={incomplete && status !== null}
             syncing={syncing}
             onSync={refresh}
-            onShowShortcuts={() => setShowShortcuts(true)}
+            onShowShortcuts={() => setDialog({ kind: "shortcuts" })}
           />
         </div>
 
@@ -1067,21 +1074,27 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         </div>
       </div>
 
-      <ShortcutSheet open={showShortcuts} onOpenChange={setShowShortcuts} />
+      <ShortcutSheet
+        open={dialog.kind === "shortcuts"}
+        onOpenChange={(open) => setDialog(open ? { kind: "shortcuts" } : { kind: "none" })}
+      />
       <BulkMergeDialog
-        pulls={bulkPulls ?? emptyItems}
-        open={bulkPulls !== null}
+        pulls={dialog.kind === "bulk-merge" ? dialog.pulls : emptyItems}
+        open={dialog.kind === "bulk-merge"}
         onOpenChange={(open) => {
-          if (!open) setBulkPulls(null);
+          if (!open) setDialog({ kind: "none" });
         }}
       />
-      <Dialog open={managing} onOpenChange={setManaging}>
+      <Dialog
+        open={dialog.kind === "repositories"}
+        onOpenChange={(open) => setDialog(open ? { kind: "repositories" } : { kind: "none" })}
+      >
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Repositories</DialogTitle>
             <DialogDescription>Choose which repositories appear in GitHub.</DialogDescription>
           </DialogHeader>
-          {managing ? <RepositorySettings /> : null}
+          {dialog.kind === "repositories" ? <RepositorySettings /> : null}
         </DialogContent>
       </Dialog>
     </div>
@@ -1121,29 +1134,38 @@ function PullPicker({ onPick }: { onPick: (repo: string, number: number) => void
   );
 }
 
+type SelectedPull = {
+  repo: string;
+  number: number;
+  environmentId: string | null;
+};
+
+type PullTabState =
+  | { kind: "loading"; threadId: string }
+  | { kind: "failed"; threadId: string }
+  | { kind: "unlinked"; threadId: string }
+  | { kind: "selected"; threadId: string; pull: SelectedPull };
+
 function PullPanelTab({ threadId }: PluginThreadPanelProps) {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [lookup, setLookup] = useState<"loading" | "failed" | "done">("loading");
   const [attempt, setAttempt] = useState(0);
-
-  const [selected, setSelected] = useState<{
-    repo: string;
-    number: number;
-    environmentId: string | null;
-  } | null>(null);
+  const [tab, setTab] = useState<PullTabState>(() => ({ kind: "loading", threadId }));
 
   useEffect(() => {
     let cancelled = false;
-    setLookup("loading");
+    setTab({ kind: "loading", threadId });
     rpc.call("pullForThread", { threadId }).then(
       (result) => {
         if (cancelled) return;
 
-        if (result.pull !== null) setSelected(result.pull);
-        setLookup("done");
+        if (result.pull !== null) {
+          setTab({ kind: "selected", threadId, pull: result.pull });
+        } else {
+          setTab({ kind: "unlinked", threadId });
+        }
       },
       () => {
-        if (!cancelled) setLookup("failed");
+        if (!cancelled) setTab({ kind: "failed", threadId });
       },
     );
 
@@ -1152,40 +1174,51 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
     };
   }, [rpc, threadId, attempt]);
 
-  if (lookup === "loading") return <ListLoading />;
+  const activeTab: PullTabState = tab.threadId === threadId ? tab : { kind: "loading", threadId };
 
-  if (lookup === "failed" && selected === null) {
-    return (
-      <div className="flex items-center justify-between gap-3 p-3">
-        <p role="alert" className="text-sm">
-          Couldn’t check which pull request this chat is linked to.
-        </p>
-        <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-          Retry
-        </Button>
-      </div>
-    );
+  switch (activeTab.kind) {
+    case "loading":
+      return <ListLoading />;
+    case "failed":
+      return (
+        <div className="flex items-center justify-between gap-3 p-3">
+          <p role="alert" className="text-sm">
+            Couldn’t check which pull request this chat is linked to.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+            Retry
+          </Button>
+        </div>
+      );
+    case "unlinked":
+      return (
+        <div className="flex flex-col gap-3 p-1">
+          <p className="text-xs text-muted-foreground">
+            No pull request is linked to this chat yet. Pick one:
+          </p>
+          <PullPicker
+            onPick={(repo, number) =>
+              setTab({ kind: "selected", threadId, pull: { repo, number, environmentId: null } })
+            }
+          />
+        </div>
+      );
+    case "selected":
+      return (
+        <PullInspector
+          repo={activeTab.pull.repo}
+          number={activeTab.pull.number}
+          workspaceEnvironmentId={activeTab.pull.environmentId}
+          navigation={{
+            layout: "thread",
+            backLabel: "All PRs",
+            onBack: () => setTab({ kind: "unlinked", threadId }),
+          }}
+        />
+      );
+    default:
+      return assertNever(activeTab);
   }
-
-  if (selected === null) {
-    return (
-      <div className="flex flex-col gap-3 p-1">
-        <p className="text-xs text-muted-foreground">
-          No pull request is linked to this chat yet. Pick one:
-        </p>
-        <PullPicker onPick={(repo, number) => setSelected({ repo, number, environmentId: null })} />
-      </div>
-    );
-  }
-
-  return (
-    <PullInspector
-      repo={selected.repo}
-      number={selected.number}
-      workspaceEnvironmentId={selected.environmentId}
-      navigation={{ layout: "thread", backLabel: "All PRs", onBack: () => setSelected(null) }}
-    />
-  );
 }
 
 function NavigationCounts() {

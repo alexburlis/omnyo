@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { experimental_Icon as Icon, Markdown, useSdk } from "@omnyo/plugin-sdk/app";
 import { canEditSource, type InstalledSource, type SkillWorkspace } from "./library-view";
+import { initialInspectorMode, inspectorTransition } from "./ui-fsm";
 
 type Content = { content: string; revision: string };
 
@@ -61,22 +62,21 @@ export function SkillInspector({
   const [fileContent, setFileContent] = useState<Read<Content> | null>(null);
   const [files, setFiles] = useState<Read<PackageFiles> | null>(null);
   const [reload, setReload] = useState(0);
-
-  const [editing, setEditing] = useState<{
-    prefix: string;
-    value: string;
-    revision: string;
-  } | null>(null);
-
-  const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
-  const [saveError, setSaveError] = useState("");
-  const [status, setStatus] = useState("");
+  const [mode, dispatch] = useReducer(inspectorTransition, undefined, initialInspectorMode);
+  const mounted = useRef(true);
+  const mutationBusy = useRef(false);
   const { projectId, environmentId } = workspace;
   const sourceKey = JSON.stringify([projectId, environmentId, source.id, reload]);
   const fileKey = JSON.stringify([sourceKey, file]);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      mutationBusy.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -188,43 +188,55 @@ export function SkillInspector({
   }
 
   async function saveInstructions() {
-    if (editing === null || saving || editing.value.trim() === "") return;
-    setSaving(true);
-    setSaveError("");
+    if (mode.kind !== "editing" || mutationBusy.current || mode.value.trim() === "") return;
+    mutationBusy.current = true;
+    const content = mode.prefix + mode.value;
+    const revision = mode.revision;
+    dispatch({ type: "start_save" });
 
     try {
-      const content = editing.prefix + editing.value;
-
       const result = await sdk.skills.update({
         projectId,
         environmentId,
         skillId: source.id,
-        revision: editing.revision,
+        revision,
         content,
       });
 
+      if (!mounted.current) return;
       setOverview({ key: sourceKey, value: { content, revision: result.revision } });
-      setEditing(null);
-      setStatus("Instructions saved.");
+      dispatch({ type: "save_succeeded" });
     } catch (reason) {
-      setSaveError(reason instanceof Error ? reason.message : "Try again.");
+      if (mounted.current) {
+        dispatch({
+          type: "save_failed",
+          error: reason instanceof Error ? reason.message : "Try again.",
+        });
+      }
     } finally {
-      setSaving(false);
+      mutationBusy.current = false;
     }
   }
 
   async function removeSkill() {
-    if (deleting) return;
-    setDeleting(true);
-    setDeleteError("");
+    if (mode.kind !== "confirm_delete" || mutationBusy.current) return;
+    mutationBusy.current = true;
+    dispatch({ type: "start_delete" });
 
     try {
       await sdk.skills.remove({ projectId, environmentId, skillId: source.id });
+
+      if (!mounted.current) return;
       onRemoved();
     } catch (reason) {
-      setDeleteError(reason instanceof Error ? reason.message : "The skill could not be deleted.");
+      if (mounted.current) {
+        dispatch({
+          type: "delete_failed",
+          error: reason instanceof Error ? reason.message : "The skill could not be deleted.",
+        });
+      }
     } finally {
-      setDeleting(false);
+      mutationBusy.current = false;
     }
   }
 
@@ -238,6 +250,7 @@ export function SkillInspector({
         : null;
 
   const packageFiles = files?.key === sourceKey ? files : null;
+  const isEditingOrSaving = mode.kind === "editing" || mode.kind === "saving";
 
   return (
     <>
@@ -249,7 +262,7 @@ export function SkillInspector({
               type="radio"
               name={sourceGroup}
               checked={candidate.id === source.id}
-              disabled={editing !== null || deleting || confirmDelete}
+              disabled={mode.kind !== "viewing"}
               onChange={() => onSource(candidate.id)}
             />
             <span>
@@ -261,13 +274,18 @@ export function SkillInspector({
         ))}
       </fieldset>
       <div className="sd-tabs" aria-label="Skill views">
-        <button type="button" aria-pressed={tab === "overview"} onClick={() => setTab("overview")}>
+        <button
+          type="button"
+          aria-pressed={tab === "overview"}
+          disabled={isEditingOrSaving}
+          onClick={() => setTab("overview")}
+        >
           Overview
         </button>
         <button
           type="button"
           aria-pressed={tab === "files"}
-          disabled={editing !== null}
+          disabled={mode.kind !== "viewing"}
           onClick={() => setTab("files")}
         >
           Files
@@ -295,7 +313,7 @@ export function SkillInspector({
             ) : null}
           </div>
         ))}
-      {editing !== null ? (
+      {mode.kind === "editing" || mode.kind === "saving" ? (
         <form
           className="sd-form"
           onSubmit={(event) => {
@@ -308,39 +326,39 @@ export function SkillInspector({
             <textarea
               autoFocus
               rows={14}
-              maxLength={1_000_000 - editing.prefix.length}
-              disabled={saving}
-              value={editing.value}
-              onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+              maxLength={1_000_000 - mode.prefix.length}
+              disabled={mode.kind === "saving"}
+              value={mode.value}
+              onChange={(event) => dispatch({ type: "edit_value", value: event.target.value })}
             />
           </label>
-          {saveError && (
+          {mode.kind === "editing" && mode.error && (
             <div role="alert" className="sd-notice">
               <strong>Instructions were not saved</strong>
-              <p>{saveError}</p>
+              <p>{mode.error}</p>
               <p>Copy your edit before reopening the latest instructions.</p>
             </div>
           )}
           <div className="sd-actions">
             <button
               className="sd-button sd-primary"
-              disabled={saving || editing.value.trim() === ""}
+              disabled={mode.kind === "saving" || mode.value.trim() === ""}
               type="submit"
             >
-              {saving ? "Saving…" : "Save instructions"}
+              {mode.kind === "saving" ? "Saving…" : "Save instructions"}
             </button>
             <button
               className="sd-button"
-              disabled={saving}
+              disabled={mode.kind === "saving"}
               type="button"
               onClick={() => {
-                setEditing(null);
-                setSaveError("");
+                const hadError = mode.kind === "editing" && mode.error !== "";
+                dispatch({ type: "cancel_edit" });
 
-                if (saveError) retry();
+                if (hadError) retry();
               }}
             >
-              {saveError ? "Discard and reload" : "Cancel"}
+              {mode.kind === "editing" && mode.error ? "Discard and reload" : "Cancel"}
             </button>
           </div>
         </form>
@@ -358,20 +376,21 @@ export function SkillInspector({
         <pre className="sd-file-content">{selectedContent.value.content}</pre>
       ) : (
         <>
-          {status && (
+          {mode.kind === "viewing" && mode.status && (
             <p role="status" className="sd-muted">
-              {status}
+              {mode.status}
             </p>
           )}
           {canEditSource(source) && (
             <button
               className="sd-button"
               type="button"
+              disabled={mode.kind !== "viewing"}
               onClick={() => {
                 const content = selectedContent.value.content;
                 const prefix = frontmatter.exec(content)?.[0] ?? "";
-                setStatus("");
-                setEditing({
+                dispatch({
+                  type: "enter_edit",
                   prefix,
                   value: content.slice(prefix.length),
                   revision: selectedContent.value.revision,
@@ -407,24 +426,24 @@ export function SkillInspector({
             <Icon name="Download" aria-hidden="true" /> Export Markdown
           </button>
           {canEditSource(source) &&
-            (confirmDelete ? (
+            (mode.kind === "confirm_delete" || mode.kind === "deleting" ? (
               <div className="sd-notice">
                 <p>Delete this skill and its package files from this workspace?</p>
-                {deleteError && <p role="alert">{deleteError}</p>}
+                {mode.kind === "confirm_delete" && mode.error && <p role="alert">{mode.error}</p>}
                 <div className="sd-actions">
                   <button
                     className="sd-button sd-danger"
                     type="button"
-                    disabled={deleting}
+                    disabled={mode.kind === "deleting"}
                     onClick={() => void removeSkill()}
                   >
-                    {deleting ? "Deleting…" : "Delete skill"}
+                    {mode.kind === "deleting" ? "Deleting…" : "Delete skill"}
                   </button>
                   <button
                     className="sd-button"
                     type="button"
-                    disabled={deleting}
-                    onClick={() => setConfirmDelete(false)}
+                    disabled={mode.kind === "deleting"}
+                    onClick={() => dispatch({ type: "cancel_delete" })}
                   >
                     Cancel
                   </button>
@@ -434,7 +453,7 @@ export function SkillInspector({
               <button
                 className="sd-button sd-quiet"
                 type="button"
-                onClick={() => setConfirmDelete(true)}
+                onClick={() => dispatch({ type: "prompt_delete" })}
               >
                 Delete…
               </button>

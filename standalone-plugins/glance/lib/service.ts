@@ -31,11 +31,19 @@ const storedPayloadSchema = cardSchema
   .safeExtend({ ask: z.unknown().optional() })
   .transform(({ ask: _ask, ...card }) => card);
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type BatcherState =
+  | { kind: "idle" }
+  | { kind: "scheduled"; timer: ReturnType<typeof setTimeout>; pending: Map<string, number> }
+  | { kind: "disposed" };
+
 export class GlanceService {
   private readonly deleted = new Set<string>();
-  private readonly pending = new Map<string, number>();
   private readonly reads = new Map<string, Promise<number>>();
-  private signalTimer: ReturnType<typeof setTimeout> | undefined;
+  private batcher: BatcherState = { kind: "idle" };
 
   constructor(private readonly api: PluginApi) {
     api.storage.migrate(api.storage.database(), [
@@ -48,8 +56,21 @@ export class GlanceService {
     ]);
     api.events.on("thread.active", ({ thread }) => this.activated(thread.id, thread.updatedAt));
     api.onDispose(() => {
-      if (this.signalTimer !== undefined) clearTimeout(this.signalTimer);
-      this.pending.clear();
+      switch (this.batcher.kind) {
+        case "scheduled":
+          clearTimeout(this.batcher.timer);
+          this.batcher.pending.clear();
+          this.batcher = { kind: "disposed" };
+          break;
+        case "idle":
+          this.batcher = { kind: "disposed" };
+          break;
+        case "disposed":
+          break;
+        default:
+          assertNever(this.batcher);
+      }
+
       this.reads.clear();
     });
   }
@@ -60,20 +81,38 @@ export class GlanceService {
 
   private notify(threadId: string, revision: number): void {
     this.reads.delete(threadId);
-    this.pending.set(threadId, revision);
 
-    if (this.signalTimer !== undefined) return;
-    this.signalTimer = setTimeout(() => {
-      this.signalTimer = undefined;
+    switch (this.batcher.kind) {
+      case "disposed":
+        return;
+      case "scheduled":
+        this.batcher.pending.set(threadId, revision);
 
-      for (const [id, value] of this.pending)
-        this.api.realtime.publish(realtimeChannel, {
-          threadId: id,
-          revision: value,
-          entry: this.entry(id),
-        });
-      this.pending.clear();
-    }, 50);
+        return;
+      case "idle": {
+        const pending = new Map<string, number>([[threadId, revision]]);
+
+        const timer = setTimeout(() => {
+          if (this.batcher.kind !== "scheduled") return;
+          const flushed = this.batcher.pending;
+          this.batcher = { kind: "idle" };
+
+          for (const [id, value] of flushed)
+            this.api.realtime.publish(realtimeChannel, {
+              threadId: id,
+              revision: value,
+              entry: this.entry(id),
+            });
+        }, 50);
+
+        this.batcher = { kind: "scheduled", timer, pending };
+
+        return;
+      }
+
+      default:
+        assertNever(this.batcher);
+    }
   }
 
   private current(threadId: string) {

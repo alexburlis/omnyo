@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { UrlLink, useRpc, useSdk } from "@omnyo/plugin-sdk/app";
 import type { z } from "zod";
 import {
@@ -10,10 +10,9 @@ import {
   type MarketplaceFilters,
   type MarketplaceItem,
 } from "./marketplace-contract";
+import { initialPluginLoad, pluginLoadTransition, type MarketplacePluginState } from "./ui-fsm";
 
 type Catalog = z.infer<(typeof marketplaceRpc)["marketplaceGet"]["output"]>;
-
-type PluginState = { id: string; enabled: boolean; hasSettings: boolean };
 
 type Load = { kind: "loading" } | { kind: "ready"; value: Catalog } | { kind: "error" };
 
@@ -25,7 +24,7 @@ function Item({
 }: {
   item: MarketplaceItem;
   reviewedId: string | undefined;
-  plugin: PluginState | undefined;
+  plugin: MarketplacePluginState | undefined;
   review(slug: string, digest: string): void;
 }) {
   const configure = item.kind === "connector" && plugin?.enabled && plugin.hasSettings;
@@ -91,9 +90,15 @@ export function MarketplacePage({
   const rpc = useRpc<typeof marketplaceRpc>();
   const sdk = useSdk();
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [reload, setReload] = useState(0);
-  const [plugins, setPlugins] = useState<PluginState[]>([]);
-  const [pluginError, setPluginError] = useState(false);
+  const [catalogReload, setCatalogReload] = useState(0);
+
+  const [pluginLoad, dispatchPlugin] = useReducer(
+    pluginLoadTransition,
+    undefined,
+    initialPluginLoad,
+  );
+
+  const [pluginReload, setPluginReload] = useState(0);
   const [visible, setVisible] = useState(36);
 
   const [filters, setFilters] = useState<MarketplaceFilters>({
@@ -130,29 +135,33 @@ export function MarketplacePage({
       active = false;
       clearTimeout(timeout);
     };
-  }, [rpc, reload]);
+  }, [rpc, catalogReload]);
 
   useEffect(() => {
-    if (filters.kind && filters.kind !== "connector") return;
+    if (filters.kind && filters.kind !== "connector") {
+      dispatchPlugin({ type: "skip" });
+
+      return;
+    }
+
     const request = new AbortController();
-    setPluginError(false);
-    setPlugins([]);
+    dispatchPlugin({ type: "start" });
 
     void sdk.plugins.list({ signal: request.signal }).then(
       (value) => {
-        if (!request.signal.aborted) setPlugins(value.plugins);
+        if (!request.signal.aborted) {
+          dispatchPlugin({ type: "succeeded", plugins: value.plugins });
+        }
       },
       () => {
-        if (!request.signal.aborted) {
-          setPlugins([]);
-          setPluginError(true);
-        }
+        if (!request.signal.aborted) dispatchPlugin({ type: "failed" });
       },
     );
 
     return () => request.abort();
-  }, [sdk, reload, filters.kind]);
+  }, [sdk, pluginReload, filters.kind]);
 
+  const plugins = pluginLoad.kind === "ready" ? pluginLoad.plugins : [];
   const items = load.kind === "ready" ? load.value.catalog.items : [];
   const matches = useMemo(() => filterMarketplace(items, filters), [items, filters]);
   const publishers = [...new Set(items.map((item) => item.publisher))].sort();
@@ -230,7 +239,7 @@ export function MarketplacePage({
           <button
             className="sd-button"
             type="button"
-            onClick={() => setReload((value) => value + 1)}
+            onClick={() => setCatalogReload((value) => value + 1)}
           >
             Retry
           </button>
@@ -240,13 +249,13 @@ export function MarketplacePage({
           <p className="sd-marketplace-meta" role="status">
             {matches.length} {matches.length === 1 ? "result" : "results"}
           </p>
-          {pluginError && (!filters.kind || filters.kind === "connector") && (
+          {pluginLoad.kind === "error" && (!filters.kind || filters.kind === "connector") && (
             <p className="sd-marketplace-meta">
               Installed connector status is unavailable.{" "}
               <button
                 className="sd-button"
                 type="button"
-                onClick={() => setReload((value) => value + 1)}
+                onClick={() => setPluginReload((value) => value + 1)}
               >
                 Retry
               </button>

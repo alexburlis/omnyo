@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvalReceiptTitle, approvalTitle, legacyProposalText } from "./archive-approval.ts";
+import {
+  INITIAL_APPROVAL_STATE,
+  approvalReceiptTitle,
+  approvalTitle,
+  legacyProposalText,
+  transitionApproval,
+} from "./archive-approval.ts";
 import { PROPOSAL_LIFETIME_MS, createArchiveProposals, proposalKey } from "./archive-proposals.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -166,4 +172,119 @@ test("a refresh running beside a proposal pins its approval once", async () => {
   await settle();
   assert.equal(ui.requests.length, 1);
   assert.equal(ui.requests[0].request.threadId, "source");
+});
+
+test("dispose aborts open controllers without deleting persisted proposals", async () => {
+  const baseUi = scriptedUi();
+  const signals = [];
+
+  const ui = {
+    ...baseUi,
+    requestInput: (request, options) => {
+      if (options?.signal) signals.push(options.signal);
+
+      return baseUi.requestInput(request, options);
+    },
+  };
+
+  const kv = memoryKv();
+  const proposals = createArchiveProposals(ui, kv, log);
+
+  await proposals.propose("source", chats);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, false);
+  proposals.dispose();
+  await settle();
+  assert.equal(signals[0].aborted, true);
+  assert.equal(kv.rows.size, 1);
+});
+
+test("propose persists to kv before calling ui.requestInput", async () => {
+  const ui = scriptedUi();
+  const kv = memoryKv();
+  const gate = Promise.withResolvers();
+
+  const gatedKv = {
+    ...kv,
+    set: async (key, value) => {
+      await gate.promise;
+      await kv.set(key, value);
+    },
+  };
+
+  const proposals = createArchiveProposals(ui, gatedKv, log);
+
+  const pending = proposals.propose("source", chats);
+  await settle();
+  assert.equal(ui.requests.length, 0);
+  gate.resolve();
+  assert.equal(await pending, "pinned");
+  assert.equal(ui.requests.length, 1);
+});
+
+test("approving(source, false) clears sticky approving flag for reconcile", async () => {
+  const ui = scriptedUi();
+  const kv = memoryKv();
+  const proposals = createArchiveProposals(ui, kv, log);
+
+  await proposals.propose("source", chats);
+  proposals.approving("source", true);
+  await proposals.reconcile(new Set());
+  await settle();
+  assert.equal(kv.rows.size, 1);
+
+  proposals.approving("source", false);
+  await proposals.reconcile(new Set());
+  await settle();
+  assert.equal(kv.rows.size, 0);
+});
+
+test("transitionApproval enforces loading, reviewing, archiving, error transitions and stale attempt guards", () => {
+  const review = {
+    chats: [
+      { threadId: "a", title: "A", basis: "b1", state: "ready", detail: null },
+      { threadId: "b", title: "B", basis: "b2", state: "ready", detail: null },
+    ],
+  };
+
+  assert.equal(
+    transitionApproval(INITIAL_APPROVAL_STATE, { type: "LOAD_OK", attempt: 1, review }),
+    INITIAL_APPROVAL_STATE,
+  );
+
+  const reviewing = transitionApproval(INITIAL_APPROVAL_STATE, {
+    type: "LOAD_OK",
+    attempt: 0,
+    review,
+  });
+
+  assert.equal(reviewing.kind, "reviewing");
+
+  const archiving = transitionApproval(reviewing, { type: "APPROVE" });
+  assert.equal(archiving.kind, "archiving");
+  assert.equal(transitionApproval(archiving, { type: "APPROVE" }), archiving);
+
+  const partial = transitionApproval(archiving, {
+    type: "ARCHIVE_PARTIAL",
+    totals: { archived: 1, failures: [{ threadId: "b", message: "changed" }] },
+    selectedIds: ["a", "b"],
+    failures: [{ threadId: "b", message: "changed" }],
+  });
+
+  assert.equal(partial.kind, "reviewing");
+  assert.equal(partial.totals.archived, 1);
+  assert.equal(partial.review.chats[0].state, "archived");
+  assert.equal(partial.review.chats[1].state, "failed");
+  assert.equal(partial.review.chats[1].detail, "changed");
+
+  const archivingAgain = transitionApproval(partial, { type: "APPROVE" });
+  const errored = transitionApproval(archivingAgain, { type: "ARCHIVE_ERR" });
+  assert.equal(errored.kind, "error");
+  assert.equal(errored.error, "uncertain");
+  assert.equal(errored.totals.archived, 1);
+
+  const retried = transitionApproval(errored, { type: "RETRY", attempt: 1 });
+  assert.equal(retried.kind, "loading");
+  assert.equal(retried.attempt, 1);
+  assert.equal(retried.totals.archived, 1);
 });

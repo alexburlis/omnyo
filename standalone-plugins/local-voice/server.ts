@@ -56,6 +56,67 @@ const stoppedEngine: EngineStatus = { loaded: false, busy: false, pid: null, dic
 
 class Unavailable extends Error {}
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type DownloadState =
+  | { kind: "idle" }
+  | { kind: "downloading"; promise: Promise<void> }
+  | { kind: "failed" }
+  | { kind: "disposed" };
+
+type DownloadEvent =
+  | { kind: "START"; promise: Promise<void> }
+  | { kind: "SUCCEEDED"; promise: Promise<void> }
+  | { kind: "FAILED"; promise: Promise<void> }
+  | { kind: "DISPOSE" };
+
+function transitionDownload(state: DownloadState, event: DownloadEvent): DownloadState {
+  switch (event.kind) {
+    case "DISPOSE":
+      return { kind: "disposed" };
+    case "START":
+      switch (state.kind) {
+        case "idle":
+        case "failed":
+          return { kind: "downloading", promise: event.promise };
+        case "downloading":
+        case "disposed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "SUCCEEDED":
+      switch (state.kind) {
+        case "downloading":
+          return state.promise === event.promise ? { kind: "idle" } : state;
+        case "idle":
+        case "failed":
+        case "disposed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "FAILED":
+      switch (state.kind) {
+        case "downloading":
+          return state.promise === event.promise ? { kind: "failed" } : state;
+        case "idle":
+        case "failed":
+        case "disposed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    default:
+      return assertNever(event);
+  }
+}
+
 export default async function plugin(api: PluginApi) {
   const settings = api.settings.define({
     dictionary: {
@@ -71,9 +132,12 @@ export default async function plugin(api: PluginApi) {
   const lifetime = new AbortController();
   let dictionary = (await settings.get()).dictionary;
   let primaryHostId: string | undefined;
-  let downloadRun: Promise<void> | undefined;
-  let downloadFailed = false;
-  api.onDispose(() => lifetime.abort());
+  let downloadState: DownloadState = { kind: "idle" };
+
+  api.onDispose(() => {
+    downloadState = transitionDownload(downloadState, { kind: "DISPOSE" });
+    lifetime.abort();
+  });
 
   function terms(): string[] {
     return [
@@ -113,28 +177,38 @@ export default async function plugin(api: PluginApi) {
   function describe(local: LocalEnvironment, engine: EngineStatus): VoiceStatus {
     if (local.problem !== null) return { ...engine, state: "unavailable", message: local.problem };
 
-    if (downloadRun) return { ...engine, state: "downloading", message: downloadingMessage };
-    const missing = missingModels(local);
+    switch (downloadState.kind) {
+      case "downloading":
+        return { ...engine, state: "downloading", message: downloadingMessage };
+      case "idle":
+      case "failed":
+      case "disposed": {
+        const missing = missingModels(local);
 
-    if (!missing.speech && !missing.dictionary)
-      return {
-        ...engine,
-        state: "ready",
-        message: "Speech model downloaded. Dictation runs on this Mac.",
-      };
+        if (!missing.speech && !missing.dictionary)
+          return {
+            ...engine,
+            state: "ready",
+            message: "Speech model downloaded. Dictation runs on this Mac.",
+          };
 
-    if (downloadFailed)
-      return {
-        ...engine,
-        state: "download_failed",
-        message: "The download stopped. Check your connection and try again.",
-      };
+        if (downloadState.kind === "failed")
+          return {
+            ...engine,
+            state: "download_failed",
+            message: "The download stopped. Check your connection and try again.",
+          };
 
-    const message = missing.speech
-      ? `Download the English speech model (about ${local.dictionaryModel ? 450 : 550} MB) to dictate on this Mac.`
-      : "Download the dictionary model (about 100 MB) to use your custom words.";
+        const message = missing.speech
+          ? `Download the English speech model (about ${local.dictionaryModel ? 450 : 550} MB) to dictate on this Mac.`
+          : "Download the dictionary model (about 100 MB) to use your custom words.";
 
-    return { ...engine, state: "download_required", message };
+        return { ...engine, state: "download_required", message };
+      }
+
+      default:
+        return assertNever(downloadState);
+    }
   }
 
   async function status(signal = lifetime.signal, withEngine = false): Promise<VoiceStatus> {
@@ -189,22 +263,21 @@ export default async function plugin(api: PluginApi) {
   }
 
   function startDownload(): void {
-    if (downloadRun) return;
-    downloadFailed = false;
+    if (downloadState.kind === "downloading" || downloadState.kind === "disposed") return;
 
-    const run = prepare(true, lifetime.signal)
-      .then(
-        () => undefined,
-        () => {
-          downloadFailed = true;
-          api.log.warn("model_download_failed");
-        },
-      )
-      .finally(() => {
-        if (downloadRun === run) downloadRun = undefined;
-      });
+    const run = prepare(true, lifetime.signal).then(
+      () => {
+        downloadState = transitionDownload(downloadState, { kind: "SUCCEEDED", promise: run });
+      },
+      () => {
+        if (downloadState.kind === "disposed") return;
+        downloadState = transitionDownload(downloadState, { kind: "FAILED", promise: run });
 
-    downloadRun = run;
+        if (downloadState.kind === "failed") api.log.warn("model_download_failed");
+      },
+    );
+
+    downloadState = transitionDownload(downloadState, { kind: "START", promise: run });
   }
 
   async function refresh(): Promise<void> {
@@ -228,8 +301,12 @@ export default async function plugin(api: PluginApi) {
   }
 
   settings.onChange((next) => {
+    if (downloadState.kind === "disposed" || lifetime.signal.aborted) return;
     dictionary = next.dictionary;
-    void refresh().catch(() => api.log.warn("local_engine_unavailable"));
+    void refresh().catch(() => {
+      if (downloadState.kind !== "disposed" && !lifetime.signal.aborted)
+        api.log.warn("local_engine_unavailable");
+    });
   });
 
   function record(

@@ -33,6 +33,13 @@ import {
 import { arrowHead, pathData, type RoutedEdge, routeEdges } from "./route.js";
 import { nearestInDirection, outlineOrder } from "./spatial-nav.js";
 import { findByData } from "./dom.js";
+import {
+  cancelPointerGesture,
+  type CanvasGesture,
+  connectPreview,
+  type FocusTarget,
+  hitTestRect,
+} from "./gesture-machine.js";
 import { nodeStatus, type NodeStatus } from "./status-style.js";
 import {
   fitViewport,
@@ -117,16 +124,9 @@ export function Canvas(props: CanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [size, setSize] = useState({ width: 800, height: 480 });
-  const [drag, setDrag] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
-
-  const [connect, setConnect] = useState<{
-    from: string;
-    pointer: Point | null;
-    target: string | null;
-  } | null>(null);
-
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [focusedEdge, setFocusedEdge] = useState<string | null>(null);
+  const [gesture, setGesture] = useState<CanvasGesture>({ kind: "idle" });
+  const gestureRef = useRef<CanvasGesture>(gesture);
+  const [focus, setFocus] = useState<FocusTarget>(null);
   const [addMenu, setAddMenu] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const lastUserPan = useRef(0);
@@ -134,6 +134,14 @@ export function Canvas(props: CanvasProps) {
   const interactive = mode !== "preview";
   const editable = mode === "edit" && edit !== undefined;
   const multi = props.multiSelection ?? new Set<string>();
+  const focusedId = focus?.kind === "node" ? focus.id : null;
+  const focusedEdge = focus?.kind === "edge" ? focus.id : null;
+  const drag = gesture.kind === "node-drag" ? gesture : null;
+
+  const updateGesture = useCallback((next: CanvasGesture) => {
+    gestureRef.current = next;
+    setGesture(next);
+  }, []);
 
   const baseRects = useMemo(() => nodeRects(definition, live !== undefined), [definition, live]);
 
@@ -374,15 +382,8 @@ export function Canvas(props: CanvasProps) {
     };
   }, [interactive]);
 
-  const panState = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origin: Viewport;
-  } | null>(null);
-
   const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!interactive || event.button !== 0) return;
+    if (!interactive || event.button !== 0 || gestureRef.current.kind !== "idle") return;
 
     if (
       event.target !== event.currentTarget &&
@@ -390,52 +391,46 @@ export function Canvas(props: CanvasProps) {
     )
       return;
 
-    panState.current = {
+    updateGesture({
+      kind: "panning",
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       origin: viewport,
-    };
+    });
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const onBackgroundPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const pan = panState.current;
+    const active = gestureRef.current;
 
-    if (pan !== null && pan.pointerId === event.pointerId) {
+    if (active.kind === "panning" && active.pointerId === event.pointerId) {
       lastUserPan.current = Date.now();
       userAdjusted.current = true;
       setViewport({
-        ...pan.origin,
-        x: pan.origin.x + event.clientX - pan.startX,
-        y: pan.origin.y + event.clientY - pan.startY,
+        ...active.origin,
+        x: active.origin.x + event.clientX - active.startX,
+        y: active.origin.y + event.clientY - active.startY,
       });
 
       return;
     }
 
-    if (connect !== null) {
+    if (active.kind === "pointer-connect" && active.pointerId === event.pointerId) {
       const point = toWorld(event.clientX, event.clientY);
 
-      const hit = [...rects.entries()].find(
-        ([, rect]) =>
-          point.x >= rect.x &&
-          point.x <= rect.x + rect.width &&
-          point.y >= rect.y &&
-          point.y <= rect.y + rect.height,
-      );
-
-      setConnect({ ...connect, pointer: point, target: hit?.[0] ?? null });
+      updateGesture({ ...active, pointer: point, target: hitTestRect(rects, point) });
     }
   };
 
   const onBackgroundPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const pan = panState.current;
+    const active = gestureRef.current;
 
-    if (pan !== null && pan.pointerId === event.pointerId) {
-      const moved = Math.abs(event.clientX - pan.startX) + Math.abs(event.clientY - pan.startY);
+    if (active.kind === "panning" && active.pointerId === event.pointerId) {
+      const moved =
+        Math.abs(event.clientX - active.startX) + Math.abs(event.clientY - active.startY);
 
-      panState.current = null;
+      updateGesture({ kind: "idle" });
 
       if (moved < 4) {
         onSelect(null);
@@ -445,82 +440,101 @@ export function Canvas(props: CanvasProps) {
       return;
     }
 
-    if (connect?.pointer != null) {
-      if (connect.target !== null && edit !== undefined)
-        edit.onConnect(connect.from, connect.target);
+    if (active.kind === "pointer-connect" && active.pointerId === event.pointerId) {
+      if (active.target !== null && edit !== undefined) edit.onConnect(active.from, active.target);
 
-      setConnect(null);
+      updateGesture({ kind: "idle" });
     }
   };
 
-  const nodeDrag = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    ids: string[];
-    moved: boolean;
-  } | null>(null);
+  const onBackgroundPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const next = cancelPointerGesture(gestureRef.current, event.pointerId);
+
+    if (next !== gestureRef.current) updateGesture(next);
+  };
 
   const onNodePointerDown = (event: ReactPointerEvent<HTMLButtonElement>, id: string) => {
     if (!interactive || event.button !== 0) return;
 
     event.stopPropagation();
 
-    if (!editable) return;
+    if (!editable || gestureRef.current.kind !== "idle") return;
 
     const ids = multi.has(id) && multi.size > 1 ? [...multi] : [id];
 
-    nodeDrag.current = {
+    updateGesture({
+      kind: "node-press",
       pointerId: event.pointerId,
+      id,
       startX: event.clientX,
       startY: event.clientY,
       ids,
-      moved: false,
-    };
+    });
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const onNodePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const current = nodeDrag.current;
+    const active = gestureRef.current;
 
-    if (current === null || current.pointerId !== event.pointerId) return;
+    if (
+      (active.kind !== "node-press" && active.kind !== "node-drag") ||
+      active.pointerId !== event.pointerId
+    )
+      return;
 
-    const dx = (event.clientX - current.startX) / viewport.zoom;
-    const dy = (event.clientY - current.startY) / viewport.zoom;
+    const dx = (event.clientX - active.startX) / viewport.zoom;
+    const dy = (event.clientY - active.startY) / viewport.zoom;
 
-    if (!current.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+    if (active.kind === "node-press" && Math.abs(dx) + Math.abs(dy) < 3) return;
 
-    current.moved = true;
-    setDrag({ ids: current.ids, dx, dy });
+    updateGesture({
+      kind: "node-drag",
+      pointerId: active.pointerId,
+      ids: active.ids,
+      startX: active.startX,
+      startY: active.startY,
+      dx,
+      dy,
+    });
   };
 
   const onNodePointerUp = (event: ReactPointerEvent<HTMLButtonElement>, id: string) => {
-    const current = nodeDrag.current;
+    const active = gestureRef.current;
 
-    nodeDrag.current = null;
+    if (
+      (active.kind !== "node-press" && active.kind !== "node-drag") ||
+      active.pointerId !== event.pointerId
+    )
+      return;
 
-    if (current?.moved === true && drag !== null && edit !== undefined) {
+    updateGesture({ kind: "idle" });
+
+    if (active.kind === "node-drag" && edit !== undefined) {
       const positions = new Map<string, Point>();
 
-      for (const dragged of drag.ids) {
+      for (const dragged of active.ids) {
         const rect = baseRects.get(dragged);
 
         if (rect !== undefined)
-          positions.set(dragged, { x: rect.x + drag.dx, y: rect.y + drag.dy });
+          positions.set(dragged, { x: rect.x + active.dx, y: rect.y + active.dy });
       }
 
-      setDrag(null);
       edit.onMove(positions);
 
       return;
     }
 
-    setDrag(null);
     selectNode(id, event.shiftKey);
   };
 
+  const onNodePointerCancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const next = cancelPointerGesture(gestureRef.current, event.pointerId);
+
+    if (next !== gestureRef.current) updateGesture(next);
+  };
+
   const selectNode = (id: string, additive: boolean) => {
-    setFocusedId(id);
+    setFocus({ kind: "node", id });
 
     if (additive && editable) {
       const next = new Set(multi);
@@ -542,24 +556,30 @@ export function Canvas(props: CanvasProps) {
   const startConnect = (event: ReactPointerEvent<HTMLSpanElement>, from: string) => {
     event.stopPropagation();
     event.preventDefault();
-    setConnect({ from, pointer: toWorld(event.clientX, event.clientY), target: null });
+
+    if (gestureRef.current.kind !== "idle") return;
+
+    updateGesture({
+      kind: "pointer-connect",
+      pointerId: event.pointerId,
+      from,
+      pointer: toWorld(event.clientX, event.clientY),
+      target: null,
+    });
     containerRef.current?.setPointerCapture(event.pointerId);
   };
 
   const focusNode = (id: string | null) => {
     if (id === null) return;
 
-    setFocusedId(id);
-    setFocusedEdge(null);
+    setFocus({ kind: "node", id });
     requestAnimationFrame(() => findByData(containerRef.current, "nodeId", id)?.focus());
   };
 
   const focusEdge = (id: string) => {
-    setFocusedEdge(id);
+    setFocus({ kind: "edge", id });
     requestAnimationFrame(() => findByData(containerRef.current, "edgeId", id)?.focus());
   };
-
-  const pendingAdd = useRef(false);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!interactive) return;
@@ -576,9 +596,10 @@ export function Canvas(props: CanvasProps) {
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key;
     const nodeId = focusedId ?? selection?.id ?? order[0] ?? null;
+    const active = gestureRef.current;
 
-    if (pendingAdd.current && editable) {
-      pendingAdd.current = false;
+    if (active.kind === "add-chord" && editable) {
+      updateGesture({ kind: "idle" });
 
       const kind = STATE_KINDS.find((candidate) => KIND_SHORTCUT[candidate] === key.toLowerCase());
 
@@ -593,18 +614,18 @@ export function Canvas(props: CanvasProps) {
       return;
     }
 
-    if (connect !== null && connect.pointer === null) {
+    if (active.kind === "keyboard-connect") {
       if (key === "Escape") {
         event.preventDefault();
-        setConnect(null);
+        updateGesture({ kind: "idle" });
 
         return;
       }
 
-      if (key === "Enter" && connect.target !== null && edit !== undefined) {
+      if (key === "Enter" && active.target !== null && edit !== undefined) {
         event.preventDefault();
-        edit.onConnect(connect.from, connect.target);
-        setConnect(null);
+        edit.onConnect(active.from, active.target);
+        updateGesture({ kind: "idle" });
 
         return;
       }
@@ -623,9 +644,9 @@ export function Canvas(props: CanvasProps) {
       if (direction !== null) {
         event.preventDefault();
 
-        const next = nearestInDirection(connect.target ?? connect.from, direction, rects);
+        const next = nearestInDirection(active.target ?? active.from, direction, rects);
 
-        if (next !== null) setConnect({ ...connect, target: next });
+        if (next !== null) updateGesture({ ...active, target: next });
       }
 
       return;
@@ -771,14 +792,14 @@ export function Canvas(props: CanvasProps) {
 
     if ((key === "n" || key === "N") && !meta) {
       event.preventDefault();
-      pendingAdd.current = true;
+      updateGesture({ kind: "add-chord" });
 
       return;
     }
 
     if ((key === "c" || key === "C") && !meta && nodeId !== null) {
       event.preventDefault();
-      setConnect({ from: nodeId, pointer: null, target: null });
+      updateGesture({ kind: "keyboard-connect", from: nodeId, target: null });
 
       return;
     }
@@ -811,7 +832,7 @@ export function Canvas(props: CanvasProps) {
       : `, current: ${definition.states.find((state) => state.id === currentId)?.title ?? currentId ?? "none"}, ${nodeStatus(live.instance, currentId ?? "", live.now, live.frozen).meta}`;
 
   const canvasLabel = `${props.label} graph, ${definition.states.length} state${definition.states.length === 1 ? "" : "s"}${statusSummary}`;
-  const connectLine = connect !== null ? connectPreview(connect, rects) : null;
+  const connectLine = connectPreview(gesture, rects);
 
   return (
     <div
@@ -827,6 +848,7 @@ export function Canvas(props: CanvasProps) {
         onPointerDown={onBackgroundPointerDown}
         onPointerMove={onBackgroundPointerMove}
         onPointerUp={onBackgroundPointerUp}
+        onPointerCancel={onBackgroundPointerCancel}
         onKeyDown={onKeyDown}
       >
         <div
@@ -897,7 +919,7 @@ export function Canvas(props: CanvasProps) {
               )}
               focused={focusedEdge === edge.id}
               onSelect={() => {
-                setFocusedEdge(edge.id);
+                setFocus({ kind: "edge", id: edge.id });
                 onSelect({ kind: "transition", id: edge.id });
               }}
               onActivate={() => props.onActivate?.({ kind: "transition", id: edge.id })}
@@ -915,7 +937,10 @@ export function Canvas(props: CanvasProps) {
 
             const diffMark = props.diff?.get(`state:${state.id}`);
             const problem = props.problems?.get(`state:${state.id}`);
-            const connecting = connect?.target === state.id;
+
+            const connecting =
+              (gesture.kind === "pointer-connect" || gesture.kind === "keyboard-connect") &&
+              gesture.target === state.id;
 
             return (
               <button
@@ -942,7 +967,8 @@ export function Canvas(props: CanvasProps) {
                 onPointerDown={(event) => onNodePointerDown(event, state.id)}
                 onPointerMove={onNodePointerMove}
                 onPointerUp={(event) => onNodePointerUp(event, state.id)}
-                onFocus={() => setFocusedId(state.id)}
+                onPointerCancel={onNodePointerCancel}
+                onFocus={() => setFocus({ kind: "node", id: state.id })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
@@ -1127,7 +1153,7 @@ export function Canvas(props: CanvasProps) {
         </div>
       ) : null}
       {showHelp ? <ShortcutHelp editable={editable} onClose={() => setShowHelp(false)} /> : null}
-      {connect !== null && connect.pointer === null ? (
+      {gesture.kind === "keyboard-connect" ? (
         <p
           className="absolute left-1/2 bottom-2 -translate-x-1/2 m-0 px-2 py-1 rounded-md bg-popover border border-border text-xs"
           role="status"
@@ -1137,27 +1163,6 @@ export function Canvas(props: CanvasProps) {
       ) : null}
     </div>
   );
-}
-
-function connectPreview(
-  connect: { from: string; pointer: Point | null; target: string | null },
-  rects: ReadonlyMap<string, Rect>,
-): Point[] | null {
-  const source = rects.get(connect.from);
-
-  if (source === undefined) return null;
-
-  const start = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
-  const targetRect = connect.target === null ? undefined : rects.get(connect.target);
-
-  const end =
-    targetRect !== undefined
-      ? { x: targetRect.x + targetRect.width / 2, y: targetRect.y + targetRect.height / 2 }
-      : connect.pointer;
-
-  if (end === null) return null;
-
-  return [start, { x: end.x, y: start.y }, end];
 }
 
 function InitialEdge({ point, target }: { point: Point; target: Rect | undefined }) {

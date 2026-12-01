@@ -79,4 +79,105 @@ describe("Chime settings UI", () => {
       slot.lifecycle.unmount();
     }
   });
+
+  it("preserves newer draft edits when SAVE_SUCCEEDED resolves for an older revision", async () => {
+    let resolveSave!: (value: { config: typeof DEFAULT_CONFIG }) => void;
+    const savePromise = new Promise<{ config: typeof DEFAULT_CONFIG }>((resolve) => {
+      resolveSave = resolve;
+    });
+    const app = await loadPluginApp(() => import("./app"));
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          getConfig: () => ({
+            config: DEFAULT_CONFIG,
+            projects: [],
+            serverPlaybackAvailable: false,
+          }),
+          updateConfig: () => savePromise,
+        },
+      },
+    );
+
+    try {
+      const enableCheckbox = (await slot.findByLabelText("Enable Chime")) as HTMLInputElement;
+      expect(enableCheckbox.checked).toBe(true);
+
+      fireEvent.click(enableCheckbox);
+      expect(enableCheckbox.checked).toBe(false);
+
+      fireEvent.click(slot.getByRole("button", { name: "Save settings" }));
+      expect(await slot.findByText("Saving…")).toBeTruthy();
+
+      fireEvent.click(enableCheckbox);
+      expect(enableCheckbox.checked).toBe(true);
+
+      resolveSave({ config: { ...DEFAULT_CONFIG, enabled: false } });
+      await waitFor(() => {
+        expect(slot.queryByText("Saving…")).toBeNull();
+      });
+
+      expect(enableCheckbox.checked).toBe(true);
+      expect(slot.queryByText("Saved")).toBeNull();
+    } finally {
+      slot.lifecycle.unmount();
+    }
+  });
+
+  it("handles previewServer rejections without crashing", async () => {
+    const app = await loadPluginApp(() => import("./app"));
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          getConfig: () => ({
+            config: { ...DEFAULT_CONFIG, deliveryMode: "server" },
+            projects: [],
+            serverPlaybackAvailable: true,
+          }),
+          previewServer: async () => {
+            throw new Error("afplay failed");
+          },
+        },
+      },
+    );
+
+    try {
+      fireEvent.click(await slot.findByRole("button", { name: "Preview completion" }));
+      expect(await slot.findByText("afplay failed")).toBeTruthy();
+    } finally {
+      slot.lifecycle.unmount();
+    }
+  });
+
+  it("ignores async save completion after unmount", async () => {
+    let resolveSave!: (value: { config: typeof DEFAULT_CONFIG }) => void;
+    const savePromise = new Promise<{ config: typeof DEFAULT_CONFIG }>((resolve) => {
+      resolveSave = resolve;
+    });
+    const app = await loadPluginApp(() => import("./app"));
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          getConfig: () => ({
+            config: DEFAULT_CONFIG,
+            projects: [],
+            serverPlaybackAvailable: false,
+          }),
+          updateConfig: () => savePromise,
+        },
+      },
+    );
+
+    fireEvent.click(await slot.findByRole("button", { name: "Save settings" }));
+    expect(await slot.findByText("Saving…")).toBeTruthy();
+    slot.lifecycle.unmount();
+    resolveSave({ config: DEFAULT_CONFIG });
+    await Promise.resolve();
+  });
 });

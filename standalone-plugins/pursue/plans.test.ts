@@ -878,3 +878,24 @@ test("progress updates keep the existing execution for the same saved plan file"
   assert.deepEqual(next, first);
   assert.equal(f.state.spawnCount, 1);
 });
+
+test("legacyRecords cache recovers automatically after a transient KV list failure", async (t) => {
+  const f = fixture(t);
+  const originalList = f.host.api.storage.kv.list.bind(f.host.api.storage.kv);
+  let failNext = true;
+
+  f.host.api.storage.kv.list = async (prefix) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("transient kv error");
+    }
+
+    return originalList(prefix);
+  };
+
+  await assert.rejects(() => f.plans.preview(f.reference), /transient kv error/u);
+  const recovered = await f.plans.preview(f.reference);
+  assert.equal(recovered.kind, "plan");
+  const executed = await f.plans.execute(await executable(f));
+  assert.equal(executed.kind, "started");
+});

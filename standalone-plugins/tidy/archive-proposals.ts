@@ -21,6 +21,17 @@ const proposalSchema = z.object({
 
 export type ArchiveProposal = z.infer<typeof proposalSchema>;
 
+export type ProposalEntry =
+  | { kind: "pending"; record: ArchiveProposal }
+  | {
+      kind: "pinned";
+      record: ArchiveProposal;
+      controller: AbortController;
+      approving: boolean;
+    }
+  | { kind: "withdrawing"; record: ArchiveProposal; controller: AbortController }
+  | { kind: "failed"; record: ArchiveProposal };
+
 type ProposalUi = Pick<PluginApi["ui"], "requestInput">;
 
 type ProposalKv = PluginApi["storage"]["kv"];
@@ -33,6 +44,10 @@ const SETTLED_REASONS: ReadonlySet<PluginInteractionCancelReason> = new Set([
   "timeout",
   "thread-deleted",
 ]);
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
 
 export function proposalKey(sourceThreadId: string, threadIds: readonly string[]): string {
   const digest = createHash("sha256")
@@ -53,17 +68,14 @@ export function createArchiveProposals(
   log: ProposalLog,
   now: () => number = Date.now,
 ) {
-  const records = new Map<string, ArchiveProposal>();
-  const open = new Map<string, AbortController>();
-  const approving = new Set<string>();
-  const failed = new Set<string>();
+  const entries = new Map<string, ProposalEntry>();
   let disposed = false;
 
   const loaded = (async () => {
     for (const key of await kv.list(KEY_PREFIX)) {
       const record = proposalSchema.safeParse(await kv.get(key));
 
-      if (record.success) records.set(key, record.data);
+      if (record.success) entries.set(key, { kind: "pending", record: record.data });
       else await kv.delete(key);
     }
   })();
@@ -73,10 +85,10 @@ export function createArchiveProposals(
   );
 
   async function forget(key: string, record: ArchiveProposal): Promise<void> {
-    if (records.get(key) !== record) return;
-    records.delete(key);
-    approving.delete(key);
-    failed.delete(key);
+    const current = entries.get(key);
+
+    if (current === undefined || current.record !== record) return;
+    entries.delete(key);
     await kv.delete(key);
   }
 
@@ -94,7 +106,13 @@ export function createArchiveProposals(
   }
 
   async function ask(key: string, record: ArchiveProposal): Promise<void> {
-    if (open.has(key)) return;
+    if (disposed) return;
+    const current = entries.get(key);
+
+    if (current === undefined || current.record !== record) return;
+
+    if (current.kind === "pinned" || current.kind === "withdrawing") return;
+
     const remaining = record.createdAt + PROPOSAL_LIFETIME_MS - now();
 
     if (remaining <= 0) {
@@ -104,7 +122,7 @@ export function createArchiveProposals(
     }
 
     const controller = new AbortController();
-    open.set(key, controller);
+    entries.set(key, { kind: "pinned", record, controller, approving: false });
     const title = approvalTitle(record.chats.length);
     let reason: PluginInteractionCancelReason | null = null;
 
@@ -131,19 +149,45 @@ export function createArchiveProposals(
 
       if (result.outcome === "cancelled") reason = result.reason;
     } catch (cause) {
-      failed.add(key);
+      const active = entries.get(key);
+
+      if (
+        !disposed &&
+        active !== undefined &&
+        active.record === record &&
+        active.kind === "pinned" &&
+        active.controller === controller
+      ) {
+        entries.set(key, { kind: "failed", record });
+      }
+
       log.warn(
         `Tidy couldn't pin the archive approval in chat ${record.sourceThreadId}: ${errorText(cause)}`,
       );
 
       return;
-    } finally {
-      if (open.get(key) === controller) open.delete(key);
     }
 
-    if (reason === null || SETTLED_REASONS.has(reason)) await forget(key, record);
-    else if (reason === "thread-stopped" && !disposed && records.get(key) === record)
-      await ask(key, record);
+    if (disposed) return;
+
+    const after = entries.get(key);
+
+    if (after === undefined || after.record !== record) return;
+
+    if (reason === null || SETTLED_REASONS.has(reason)) {
+      await forget(key, record);
+
+      return;
+    }
+
+    if (reason === "thread-stopped") {
+      if (after.kind === "pinned" && after.controller === controller) {
+        entries.set(key, { kind: "pending", record });
+        await ask(key, record);
+      } else if (after.kind === "withdrawing") {
+        await forget(key, record);
+      }
+    }
   }
 
   function launch(key: string, record: ArchiveProposal): void {
@@ -153,17 +197,30 @@ export function createArchiveProposals(
   }
 
   async function withdraw(key: string): Promise<void> {
-    const controller = open.get(key);
+    const entry = entries.get(key);
 
-    if (controller !== undefined) {
-      controller.abort();
+    if (entry === undefined) return;
 
-      return;
+    switch (entry.kind) {
+      case "pinned":
+        entries.set(key, {
+          kind: "withdrawing",
+          record: entry.record,
+          controller: entry.controller,
+        });
+        entry.controller.abort();
+
+        return;
+      case "withdrawing":
+        return;
+      case "pending":
+      case "failed":
+        await forget(key, entry.record);
+
+        return;
+      default:
+        assertNever(entry);
     }
-
-    const record = records.get(key);
-
-    if (record !== undefined) await forget(key, record);
   }
 
   return {
@@ -173,21 +230,36 @@ export function createArchiveProposals(
     ): Promise<"pinned" | "already-pinned"> {
       await loaded;
 
+      if (disposed) return "pinned";
+
       const key = proposalKey(
         sourceThreadId,
         chats.map(({ threadId }) => threadId),
       );
 
-      for (const [other, record] of records)
-        if (other !== key && record.sourceThreadId === sourceThreadId) await withdraw(other);
+      for (const [other, entry] of Array.from(entries)) {
+        if (other !== key && entry.record.sourceThreadId === sourceThreadId) await withdraw(other);
+      }
 
-      if (open.has(key)) return "already-pinned";
-      const record = records.get(key) ?? { sourceThreadId, chats, createdAt: now() };
+      const existing = entries.get(key);
 
-      records.set(key, record);
-      failed.delete(key);
-      launch(key, record);
+      if (existing?.kind === "pinned") return "already-pinned";
+
+      const record =
+        existing !== undefined && (existing.kind === "pending" || existing.kind === "failed")
+          ? existing.record
+          : { sourceThreadId, chats, createdAt: now() };
+
       await kv.set(key, record);
+
+      if (disposed) return "pinned";
+
+      const current = entries.get(key);
+
+      if (current?.kind === "pinned") return "already-pinned";
+
+      entries.set(key, { kind: "pending", record });
+      launch(key, record);
 
       return "pinned";
     },
@@ -195,33 +267,81 @@ export function createArchiveProposals(
     async reconcile(readyIds: ReadonlySet<string>): Promise<void> {
       await loaded;
 
-      for (const [key, record] of records) {
+      for (const [key, entry] of Array.from(entries)) {
         if (disposed) return;
 
-        if (record.createdAt + PROPOSAL_LIFETIME_MS <= now()) await withdraw(key);
-        else if (
-          !approving.has(key) &&
-          !record.chats.some(({ threadId }) => readyIds.has(threadId))
-        )
-          await withdraw(key);
-        else if (!open.has(key) && !failed.has(key)) launch(key, record);
+        if (entries.get(key) !== entry) continue;
+
+        switch (entry.kind) {
+          case "withdrawing":
+            break;
+          case "pending":
+            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
+              await withdraw(key);
+            } else if (!entry.record.chats.some(({ threadId }) => readyIds.has(threadId))) {
+              await withdraw(key);
+            } else {
+              launch(key, entry.record);
+            }
+
+            break;
+          case "pinned":
+            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
+              await withdraw(key);
+            } else if (
+              !entry.approving &&
+              !entry.record.chats.some(({ threadId }) => readyIds.has(threadId))
+            ) {
+              await withdraw(key);
+            }
+
+            break;
+          case "failed":
+            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
+              await withdraw(key);
+            } else if (!entry.record.chats.some(({ threadId }) => readyIds.has(threadId))) {
+              await withdraw(key);
+            }
+
+            break;
+          default:
+            assertNever(entry);
+        }
       }
     },
 
     async withdrawSource(threadId: string): Promise<void> {
       await loaded;
 
-      for (const [key, record] of records)
-        if (record.sourceThreadId === threadId) await withdraw(key);
+      for (const [key, entry] of Array.from(entries)) {
+        if (entry.record.sourceThreadId === threadId) await withdraw(key);
+      }
     },
 
-    approving(sourceThreadId: string): void {
-      for (const [key, record] of records)
-        if (record.sourceThreadId === sourceThreadId) approving.add(key);
+    approving(sourceThreadId: string, active = true): void {
+      for (const [key, entry] of entries) {
+        if (entry.kind === "pinned" && entry.record.sourceThreadId === sourceThreadId) {
+          entries.set(key, { ...entry, approving: active });
+        }
+      }
     },
 
     dispose(): void {
       disposed = true;
+
+      for (const entry of entries.values()) {
+        switch (entry.kind) {
+          case "pinned":
+          case "withdrawing":
+            entry.controller.abort();
+            break;
+          case "pending":
+          case "failed":
+            break;
+          default:
+            assertNever(entry);
+        }
+      }
     },
   };
 }

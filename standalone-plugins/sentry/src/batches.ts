@@ -15,6 +15,7 @@ import { SentryRunner, deletedChat, missingProjectReason, type Connection } from
 import { coordinatorPrompt, executionOf } from "./prompts";
 import { SentryClient, SentryFailure } from "./intake";
 import { isActiveRun } from "./run-state";
+import { assertNever } from "./state-machine";
 
 const inputs = z.object({ batchId: z.string() }).strict();
 
@@ -52,16 +53,28 @@ const coordinatorDeleted =
 const planReminderFailed =
   "The project-plan reminder could not be sent; the coordinator and its packages are preserved.";
 
+type InputCheck = "clear" | "pending" | "unavailable";
+
+type ProgressRunner =
+  | { kind: "idle" }
+  | { kind: "running"; work: Promise<void> }
+  | { kind: "runningQueued"; work: Promise<void> }
+  | { kind: "disposing"; work: Promise<void> | null; done: Promise<void> }
+  | { kind: "disposed" };
+
 export class ProjectBatches {
   private pending = new Map<string, Promise<void>>();
-  private disposed = false;
-  private progressing: Promise<void> | null = null;
+  private progressRunner: ProgressRunner = { kind: "idle" };
   private idleThreads = new Set<string>();
   constructor(
     readonly runner: SentryRunner,
     private connection: () => Promise<Connection>,
     private transport: typeof fetch = fetch,
   ) {}
+
+  private isStopping() {
+    return this.progressRunner.kind === "disposing" || this.progressRunner.kind === "disposed";
+  }
 
   private model(batch: ProjectBatch): ModelSelection {
     return (
@@ -77,7 +90,7 @@ export class ProjectBatches {
     return executionOf(this.model(batch));
   }
   start(projectId: string, model: ModelSelection | null = null) {
-    if (this.disposed) throw new Error("Sentry is stopping");
+    if (this.isStopping()) throw new Error("Sentry is stopping");
 
     const previous = this.runner.store
       .listBatches()
@@ -126,7 +139,7 @@ export class ProjectBatches {
     return batch;
   }
   private queue(id: string) {
-    if (this.pending.has(id) || this.disposed) return;
+    if (this.pending.has(id) || this.isStopping()) return;
 
     const work = this.prepare(id).finally(() => {
       this.pending.delete(id);
@@ -202,7 +215,7 @@ export class ProjectBatches {
 
         for (let index = 0; index < 100; index++) {
           if (
-            this.disposed ||
+            this.isStopping() ||
             ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
           )
             return;
@@ -249,18 +262,22 @@ export class ProjectBatches {
           });
       }
 
-      if (this.disposed || ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state))
+      if (
+        this.isStopping() ||
+        ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
+      )
         return;
       this.liveRoutes(batch);
-      batch = this.runner.store.updateBatch(id, {
+      batch = this.runner.store.transitionBatch(id, {
+        type: "batch.prepared",
         rootPath: source.path,
         sourceId: source.id,
         incidents: [...issues.values()],
       });
 
       if (!issues.size) {
-        this.runner.store.updateBatch(id, {
-          state: "complete",
+        this.runner.store.transitionBatch(id, {
+          type: "batch.emptyCompleted",
           summary: "No open issues in the watched project scopes.",
         });
         this.runner.changed();
@@ -278,11 +295,14 @@ export class ProjectBatches {
             " is unavailable on the selected machine. Choose another Solve all model.",
         );
 
-      if (this.disposed || ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state))
+      if (
+        this.isStopping() ||
+        ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
+      )
         return;
-      this.runner.store.updateBatch(id, {
+      this.runner.store.transitionBatch(id, {
+        type: "batch.spawnRequested",
         spawnRequestedAt: new Date().toISOString(),
-        state: "planning",
       });
 
       const spawned = await this.runner.api.sdk.threads.spawn({
@@ -304,10 +324,6 @@ export class ProjectBatches {
 
       this.runner.store.bindBatchThread(id, spawned.id);
     } catch (cause) {
-      const batch = this.runner.store.getBatch(id);
-
-      if (batch.state === "cancelled") return;
-
       const message =
         cause instanceof SentryFailure
           ? "Sentry inventory failed: " + cause.code
@@ -315,11 +331,11 @@ export class ProjectBatches {
             ? cause.message
             : "Project investigation could not start";
 
-      this.runner.store.updateBatch(id, {
-        state: batch.spawnRequestedAt ? "planning" : "failed",
-        reason: batch.spawnRequestedAt
-          ? "Coordinator launch is uncertain; reconcile the existing launch before resuming."
-          : message.slice(0, 500),
+      this.runner.store.transitionBatch(id, {
+        type: "batch.prepareFailed",
+        message,
+        uncertainReason:
+          "Coordinator launch is uncertain; reconcile the existing launch before resuming.",
       });
     } finally {
       this.runner.changed();
@@ -454,16 +470,16 @@ export class ProjectBatches {
 
     const run = this.runner.store.enqueue(issues[0]!, route, true, true);
 
-    const grouped = this.runner.store.updateRun(run.id, {
+    const grouped = this.runner.store.transitionRun(run.id, {
+      type: "package.attached",
       batchId: batch.id,
       relatedIncidents: issues,
       packageTitle: input.title,
       model: this.model(batch),
       packageHandoff: input.rationale,
-      reason: null,
     });
 
-    this.runner.store.updateBatch(batch.id, { runIds: [...batch.runIds, run.id] });
+    this.runner.store.transitionBatch(batch.id, { type: "batch.packageAdded", runId: run.id });
     this.runner.changed();
     void this.runner
       .dispatch()
@@ -492,14 +508,11 @@ export class ProjectBatches {
       if (batch.state === "complete")
         throw new Error("Completed project reporting cannot reopen active packages");
 
-      const result = this.runner.store.updateBatch(batch.id, {
-        state: "waiting",
+      const result = this.runner.store.transitionBatch(batch.id, {
+        type: "batch.waitingEntered",
         runIds,
         blocked: input.blocked,
         summary: input.summary,
-        summaryMarker: batch.state === "waiting" ? batch.summaryMarker : null,
-        summarySentAt: batch.state === "waiting" ? batch.summarySentAt : null,
-        reason: null,
       });
 
       this.runner.changed();
@@ -508,7 +521,10 @@ export class ProjectBatches {
     }
 
     if (batch.state === "complete")
-      return this.runner.store.updateBatch(batch.id, { summary: input.summary });
+      return this.runner.store.transitionBatch(batch.id, {
+        type: "batch.completeSummaryRevised",
+        summary: input.summary,
+      });
 
     const blocked = [...input.blocked];
 
@@ -526,13 +542,11 @@ export class ProjectBatches {
 
     const refuseCompletion = (detail: string): never => {
       const reason = completionBlocked + ". " + detail;
-      this.runner.store.updateBatch(batch.id, {
-        state: "planning",
+      this.runner.store.transitionBatch(batch.id, {
+        type: "batch.completionRefused",
         runIds,
         blocked,
         summary: input.summary,
-        summaryMarker: null,
-        summarySentAt: null,
         reason,
       });
       this.runner.changed();
@@ -549,12 +563,62 @@ export class ProjectBatches {
       ]),
     ];
 
+    const inputCheck = await this.checkPendingInputs(threads, signal);
+
+    signal?.throwIfAborted();
+
+    if (
+      JSON.stringify(this.owned(threadId, projectId, true)) !== JSON.stringify(batch) ||
+      batch.incidents.some((issue, index) => {
+        const owner = this.runner.store.issueOwner(issue.key);
+
+        return (
+          JSON.stringify(owner) !== JSON.stringify(owners[index]) ||
+          (owner && this.runner.store.hasClaim(owner.id))
+        );
+      })
+    )
+      throw new Error(
+        "Project investigation changed during verification. Recheck project context.",
+      );
+
+    switch (inputCheck) {
+      case "unavailable":
+        refuseCompletion("Approval and required-question state is unavailable.");
+        break;
+      case "pending":
+        refuseCompletion("A required approval or question is still pending.");
+        break;
+      case "clear":
+        break;
+      default:
+        assertNever(inputCheck);
+    }
+
+    const result = this.runner.store.transitionBatch(batch.id, {
+      type: "batch.completed",
+      runIds,
+      blocked,
+      summary: input.summary,
+    });
+
+    this.runner.changed();
+    void this.runner.notify(
+      "sentry-project:" + batch.id,
+      "Sentry project investigation complete",
+      input.summary,
+    );
+
+    return result;
+  }
+  private async checkPendingInputs(
+    threads: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<InputCheck> {
     const { sdk } = this.runner.api;
-    let pendingInput = false;
-    let inputUnavailable = false;
 
     try {
-      for (let offset = 0; offset < threads.length && !pendingInput; offset += 25) {
+      for (let offset = 0; offset < threads.length; offset += 25) {
         const checks = await Promise.all(
           threads.slice(offset, offset + 25).map(async (id) => {
             const [interactions, attention] = await Promise.all([
@@ -574,50 +638,13 @@ export class ProjectBatches {
           }),
         );
 
-        pendingInput = checks.some(Boolean);
+        if (checks.some(Boolean)) return "pending";
       }
+
+      return "clear";
     } catch {
-      inputUnavailable = true;
+      return "unavailable";
     }
-
-    signal?.throwIfAborted();
-
-    // A Stop, another finalizer or a new run can land during the native input check.
-    if (
-      JSON.stringify(this.owned(threadId, projectId, true)) !== JSON.stringify(batch) ||
-      batch.incidents.some((issue, index) => {
-        const owner = this.runner.store.issueOwner(issue.key);
-
-        return (
-          JSON.stringify(owner) !== JSON.stringify(owners[index]) ||
-          (owner && this.runner.store.hasClaim(owner.id))
-        );
-      })
-    )
-      throw new Error(
-        "Project investigation changed during verification. Recheck project context.",
-      );
-
-    if (inputUnavailable) refuseCompletion("Approval and required-question state is unavailable.");
-
-    if (pendingInput) refuseCompletion("A required approval or question is still pending.");
-
-    const result = this.runner.store.updateBatch(batch.id, {
-      state: "complete",
-      runIds,
-      blocked,
-      summary: input.summary,
-      reason: null,
-    });
-
-    this.runner.changed();
-    void this.runner.notify(
-      "sentry-project:" + batch.id,
-      "Sentry project investigation complete",
-      input.summary,
-    );
-
-    return result;
   }
   private async adopt(batch: ProjectBatch) {
     const matches = [];
@@ -653,7 +680,8 @@ export class ProjectBatches {
     }
 
     if (matches.length === 1) return this.runner.store.bindBatchThread(batch.id, matches[0]!.id);
-    this.runner.store.updateBatch(batch.id, {
+    this.runner.store.transitionBatch(batch.id, {
+      type: "batch.noteReason",
       reason:
         "Coordinator launch is uncertain; inspect the existing native launch before resuming.",
     });
@@ -668,14 +696,12 @@ export class ProjectBatches {
     for (const batch of this.runner.store.listBatches())
       if (batch.spawnRequestedAt && !batch.threadId && !finished.has(batch.state))
         await this.adopt(batch).catch(() =>
-          this.runner.store.updateBatch(batch.id, {
+          this.runner.store.transitionBatch(batch.id, {
+            type: "batch.noteReason",
             reason: "Coordinator launch is uncertain; native state is unavailable.",
           }),
         );
 
-    // Idle events are dropped during a maintenance hold; catch up idle coordinators once.
-    // One unreadable coordinator keeps its reason and is read again next time;
-    // the other batches, progress and the scheduled sync continue.
     for (const batch of this.runner.store.listBatches()) {
       if (!batch.threadId || !["planning", "summarizing"].includes(batch.state)) continue;
 
@@ -683,7 +709,7 @@ export class ProjectBatches {
         const thread = await this.runner.api.sdk.threads.get({ threadId: batch.threadId });
 
         if (this.runner.store.getBatch(batch.id).reason === coordinatorUnavailable)
-          this.runner.store.updateBatch(batch.id, { reason: null });
+          this.runner.store.transitionBatch(batch.id, { type: "batch.noteReason", reason: null });
 
         if (
           thread.status === "idle" &&
@@ -701,20 +727,55 @@ export class ProjectBatches {
 
     await this.progress();
   }
-  async progress() {
-    if (this.progressing) return this.progressing;
-    const work = this.updateProgress();
-    this.progressing = work;
+  async progress(): Promise<void> {
+    switch (this.progressRunner.kind) {
+      case "disposed":
+        return;
+      case "disposing":
+        return this.progressRunner.done;
+      case "running": {
+        const { work } = this.progressRunner;
+        this.progressRunner = { kind: "runningQueued", work };
 
+        return work;
+      }
+
+      case "runningQueued":
+        return this.progressRunner.work;
+      case "idle": {
+        const work = this.runProgressLoop();
+        this.progressRunner = { kind: "running", work };
+
+        return work;
+      }
+
+      default:
+        return assertNever(this.progressRunner);
+    }
+  }
+  private async runProgressLoop(): Promise<void> {
     try {
-      await work;
-    } finally {
-      this.progressing = null;
+      while (true) {
+        await this.updateProgress();
+
+        if (this.progressRunner.kind === "runningQueued") {
+          this.progressRunner = { kind: "running", work: this.progressRunner.work };
+          continue;
+        }
+
+        if (this.progressRunner.kind === "running") this.progressRunner = { kind: "idle" };
+
+        return;
+      }
+    } catch (error) {
+      if (this.progressRunner.kind === "running" || this.progressRunner.kind === "runningQueued")
+        this.progressRunner = { kind: "idle" };
+      throw error;
     }
   }
   private async updateProgress() {
     for (const batch of this.runner.store.listBatches()) {
-      if (this.disposed || !batch.threadId || !["waiting", "summarizing"].includes(batch.state))
+      if (this.isStopping() || !batch.threadId || !["waiting", "summarizing"].includes(batch.state))
         continue;
 
       if (this.hasPendingRuns(batch.runIds)) continue;
@@ -732,12 +793,13 @@ export class ProjectBatches {
 
           if (JSON.stringify([history, queued]).includes(batch.summaryMarker)) {
             if (!batch.summarySentAt)
-              this.runner.store.updateBatch(batch.id, {
-                summarySentAt: new Date().toISOString(),
-                reason: null,
+              this.runner.store.transitionBatch(batch.id, {
+                type: "batch.summaryConfirmed",
+                sentAt: new Date().toISOString(),
               });
           } else
-            this.runner.store.updateBatch(batch.id, {
+            this.runner.store.transitionBatch(batch.id, {
+              type: "batch.noteReason",
               reason:
                 "Summary delivery is uncertain. Open the existing chat or Resume to continue; no prompt was repeated.",
             });
@@ -745,7 +807,6 @@ export class ProjectBatches {
         }
 
         const turn = await this.runner.latestTurn(batch.threadId);
-        // A project-solve Stop can land while the history is read.
         const current = this.runner.store.getBatch(batch.id);
 
         if (
@@ -757,18 +818,19 @@ export class ProjectBatches {
 
         if (turn.status === "interrupted") {
           if (current.reason !== coordinatorInterrupted)
-            this.runner.store.updateBatch(batch.id, { reason: coordinatorInterrupted });
+            this.runner.store.transitionBatch(batch.id, {
+              type: "batch.noteReason",
+              reason: coordinatorInterrupted,
+            });
           continue;
         }
 
         if (turn.status === "unavailable") continue;
         const marker = "sentry-project-summary:" + batch.id + ":" + randomUUID();
 
-        // Only a coordinator turn that completes after this prompt can settle the summary.
-        this.runner.store.updateBatch(batch.id, {
-          state: "summarizing",
-          summaryMarker: marker,
-          reason: null,
+        this.runner.store.transitionBatch(batch.id, {
+          type: "batch.summaryStarted",
+          marker,
           lastTurnSeq: turn.seq,
         });
         await this.runner.api.sdk.threads.send({
@@ -785,10 +847,11 @@ export class ProjectBatches {
             },
           ],
         });
-        const sent = this.runner.store.getBatch(batch.id);
-
-        if (sent.state === "summarizing" && sent.summaryMarker === marker)
-          this.runner.store.updateBatch(batch.id, { summarySentAt: new Date().toISOString() });
+        this.runner.store.transitionBatch(batch.id, {
+          type: "batch.summarySent",
+          marker,
+          sentAt: new Date().toISOString(),
+        });
       } catch (error) {
         this.markCoordinatorReadFailure(
           batch.id,
@@ -805,22 +868,21 @@ export class ProjectBatches {
   private markCoordinatorReadFailure(
     batchId: string,
     deleted: boolean,
-    activeStates: readonly string[],
+    activeStates: readonly ProjectBatch["state"][],
     fallbackReason = coordinatorUnavailable,
   ) {
-    const current = this.runner.store.getBatch(batchId);
-
-    if (!activeStates.includes(current.state) && fallbackReason === coordinatorUnavailable) return;
-
-    if (deleted && activeStates.includes(current.state))
-      this.runner.store.updateBatch(batchId, { state: "failed", reason: coordinatorDeleted });
-    else if (fallbackReason !== coordinatorUnavailable || current.reason !== coordinatorUnavailable)
-      this.runner.store.updateBatch(batchId, { reason: fallbackReason });
+    this.runner.store.transitionBatch(batchId, {
+      type: "batch.readFailure",
+      deleted,
+      activeStates,
+      deletedReason: coordinatorDeleted,
+      fallbackReason,
+      unavailableReason: coordinatorUnavailable,
+    });
   }
   async idle(threadId: string) {
     const batch = this.runner.store.ownedBatch(threadId);
 
-    // The idle event and reconcile catch-up can overlap; only one reads the turn.
     if (
       batch &&
       ["planning", "summarizing"].includes(batch.state) &&
@@ -838,8 +900,6 @@ export class ProjectBatches {
     await this.progress();
     this.runner.changed();
   }
-  // Acts once per completed coordinator turn. A Stop or Resume can land while the
-  // history is read or the reminder is sent, so each write uses the current batch.
   private async coordinatorTurn(id: string, threadId: string) {
     const turn = await this.runner.latestTurn(threadId);
     const batch = this.runner.store.getBatch(id);
@@ -848,7 +908,8 @@ export class ProjectBatches {
 
     if (turn.status === "interrupted") {
       if (batch.reason !== coordinatorInterrupted)
-        this.runner.store.updateBatch(id, {
+        this.runner.store.transitionBatch(id, {
+          type: "batch.turnInterrupted",
           reason: coordinatorInterrupted,
           lastTurnSeq: turn.seq,
         });
@@ -859,10 +920,8 @@ export class ProjectBatches {
     if (turn.status !== "completed" || turn.seq === batch.lastTurnSeq) return;
 
     if (this.hasPendingRuns(batch.runIds)) {
-      this.runner.store.updateBatch(id, {
-        state: "waiting",
-        summaryMarker: null,
-        summarySentAt: null,
+      this.runner.store.transitionBatch(id, {
+        type: "batch.turnWaiting",
         lastTurnSeq: turn.seq,
       });
 
@@ -887,26 +946,29 @@ export class ProjectBatches {
         });
       } catch {
         if (this.runner.store.getBatch(id).state === "planning")
-          this.runner.store.updateBatch(id, { reason: planReminderFailed });
+          this.runner.store.transitionBatch(id, {
+            type: "batch.noteReason",
+            reason: planReminderFailed,
+          });
 
         return;
       }
 
       if (this.runner.store.getBatch(id).state === "planning")
-        this.runner.store.updateBatch(id, {
-          reportRequests: 1,
+        this.runner.store.transitionBatch(id, {
+          type: "batch.planReminded",
           lastTurnSeq: turn.seq,
           reason: "Requesting the missing project plan from its existing coordinator",
         });
     } else if (batch.state === "summarizing" && batch.summarySentAt)
-      this.runner.store.updateBatch(id, {
-        state: "failed",
+      this.runner.store.transitionBatch(id, {
+        type: "batch.turnFailed",
         reason: "Coordinator stopped without a final project summary. Resume its existing chat.",
         lastTurnSeq: turn.seq,
       });
     else if (batch.state === "planning")
-      this.runner.store.updateBatch(id, {
-        state: "failed",
+      this.runner.store.transitionBatch(id, {
+        type: "batch.turnFailed",
         reason: "Coordinator stopped without accounting for every issue. Resume its existing chat.",
         lastTurnSeq: turn.seq,
       });
@@ -925,7 +987,7 @@ export class ProjectBatches {
         return this.runner.store.getBatch(id);
       }
 
-      this.runner.store.updateBatch(id, { state: "preparing", reason: null });
+      this.runner.store.transitionBatch(id, { type: "batch.resumedPreparation" });
       this.queue(id);
 
       return this.runner.store.getBatch(id);
@@ -935,15 +997,12 @@ export class ProjectBatches {
 
     if (thread.status === "active") return batch;
     const turn = await this.runner.latestTurn(batch.threadId);
-    // A project-solve Stop can land while the history is read.
     const current = this.runner.store.getBatch(id);
 
     if (current.state === "stopping" || finished.has(current.state)) return current;
-    this.runner.store.updateBatch(id, {
-      state: current.state === "planning" || !current.runIds.length ? "planning" : "summarizing",
-      reason: null,
-      reportRequests: 0,
-      lastTurnSeq: turn.status === "unavailable" ? current.lastTurnSeq : turn.seq,
+    this.runner.store.transitionBatch(id, {
+      type: "batch.resumedThread",
+      lastTurnSeq: turn.status === "unavailable" ? null : turn.seq,
     });
     await this.runner.api.sdk.threads.send({
       threadId: batch.threadId,
@@ -975,8 +1034,8 @@ export class ProjectBatches {
         );
     }
 
-    this.runner.store.updateBatch(id, {
-      state: "stopping",
+    this.runner.store.transitionBatch(id, {
+      type: "batch.stopping",
       reason: "Stopping the coordinator and its package workers",
     });
     const current = this.runner.store.getBatch(id);
@@ -995,8 +1054,8 @@ export class ProjectBatches {
         await this.runner.stop(runId);
     }
 
-    this.runner.store.updateBatch(id, {
-      state: "cancelled",
+    this.runner.store.transitionBatch(id, {
+      type: "batch.stopped",
       reason: "Stopped; existing source, branches and evidence are preserved",
     });
     this.runner.changed();
@@ -1106,8 +1165,29 @@ export class ProjectBatches {
     });
   }
   async dispose() {
-    this.disposed = true;
-    await Promise.all(this.pending.values());
-    await this.progressing;
+    switch (this.progressRunner.kind) {
+      case "disposed":
+        return;
+      case "disposing":
+        return this.progressRunner.done;
+      case "idle":
+      case "running":
+      case "runningQueued": {
+        const activeWork = this.progressRunner.kind === "idle" ? null : this.progressRunner.work;
+
+        const done = (async () => {
+          await Promise.allSettled(this.pending.values());
+          await activeWork?.catch(() => {});
+          this.progressRunner = { kind: "disposed" };
+        })();
+
+        this.progressRunner = { kind: "disposing", work: activeWork, done };
+
+        return done;
+      }
+
+      default:
+        return assertNever(this.progressRunner);
+    }
   }
 }

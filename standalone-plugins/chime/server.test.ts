@@ -409,7 +409,10 @@ describe("completion delivery", () => {
                   },
                 ];
 
-              return completedTurnEvents(thread.id, scenario === "failed turn" ? "failed" : "completed");
+              return completedTurnEvents(
+                thread.id,
+                scenario === "failed turn" ? "failed" : "completed",
+              );
             },
           },
         },
@@ -685,6 +688,255 @@ describe("completion after remaining work", () => {
       ).toHaveLength(1);
     } finally {
       await harness.lifecycle.dispose();
+    }
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+describe("explicit state machine concurrency invariants", () => {
+  it("coalesces concurrent recheckCompletion SDK waterfalls", async () => {
+    let activeCommands = 3;
+    let sidebarCalls = 0;
+    let firstGate = deferred<void>();
+    let changed:
+      | ((event: {
+          id: string;
+          changes: string[];
+          metadata?: { backgroundActivityChanged: boolean };
+        }) => void)
+      | undefined;
+    const thread = makeThreadResponse({
+      id: "thread-1",
+      projectId: "project-1",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+    });
+    const base = sidebarSdk(() => thread);
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        ...base,
+        subscribe: ((args: { callback: typeof changed }) => {
+          changed = args.callback;
+          return () => {};
+        }) as never,
+        projects: {
+          sidebarBootstrap: async () => {
+            sidebarCalls += 1;
+            const snapshot = activeCommands;
+            if (sidebarCalls === 1) await firstGate.promise;
+            const result = (await base.projects.sidebarBootstrap()) as {
+              projects: Array<{
+                threads: Array<{ activity: { activeBackgroundCommandCount: number } }>;
+              }>;
+            };
+            result.projects[0].threads[0].activity.activeBackgroundCommandCount = snapshot;
+            return result as never;
+          },
+        },
+        threads: completedThreadsSdk(() => thread),
+      },
+    });
+    await plugin(api);
+    try {
+      const idlePromise = harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "done",
+      });
+      await vi.waitFor(() => expect(sidebarCalls).toBe(1));
+
+      activeCommands = 0;
+      for (let i = 0; i < 5; i += 1) {
+        changed?.({
+          id: thread.id,
+          changes: ["status-changed"],
+          metadata: { backgroundActivityChanged: true },
+        });
+      }
+
+      firstGate.resolve();
+      await idlePromise;
+      await vi.waitFor(async () =>
+        expect(
+          (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
+        ).toHaveLength(1),
+      );
+      expect(sidebarCalls).toBe(2);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("drops stale thread.idle completion when thread.active fires mid-verification", async () => {
+    const turnEventsGate = deferred<ReturnType<typeof completedTurnEvents>>();
+    const thread = makeThreadResponse({
+      id: "thread-1",
+      projectId: "project-1",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+    });
+    let changed: ((event: { id: string; changes: string[] }) => void) | undefined;
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        ...sidebarSdk(() => thread),
+        subscribe: ((args: { callback: typeof changed }) => {
+          changed = args.callback;
+          return () => {};
+        }) as never,
+        threads: {
+          get: async () => thread,
+          interactions: { list: async () => [] },
+          events: {
+            list: async (args) => {
+              if (args.types?.includes("thread/goal/updated")) return [];
+              return turnEventsGate.promise;
+            },
+          },
+        },
+      },
+    });
+    await plugin(api);
+    try {
+      const idlePromise = harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "done",
+      });
+      await harness.behavior.emitThreadEvent("thread.active", {
+        thread: makeThreadResponse({
+          ...thread,
+          status: "active",
+          runtime: { displayStatus: "active" },
+        }),
+      });
+      turnEventsGate.resolve(completedTurnEvents(thread.id));
+      await idlePromise;
+
+      changed?.({ id: thread.id, changes: ["status-changed"] });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const payload = await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json();
+      expect(payload.events).toEqual([]);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("prevents post-archive and post-delete resurrection of completions and interaction scans", async () => {
+    const interactionsGate =
+      deferred<Array<{ id: string; status: string; payload: { kind: string } }>>();
+    const completionGetGate = deferred<ReturnType<typeof makeThreadResponse>>();
+    let changed: ((event: { id: string; changes: string[] }) => void) | undefined;
+    const thread = makeThreadResponse({
+      id: "thread-1",
+      projectId: "project-1",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+    });
+    let gatedGet = false;
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        ...sidebarSdk(() => thread),
+        subscribe: ((args: { callback: typeof changed }) => {
+          changed = args.callback;
+          return () => {};
+        }) as never,
+        threads: {
+          get: async () => (gatedGet ? completionGetGate.promise : thread),
+          interactions: { list: async () => interactionsGate.promise as never },
+          events: {
+            list: async (args) =>
+              args.types?.includes("thread/goal/updated") ? [] : completedTurnEvents(thread.id),
+          },
+        },
+      },
+    });
+    await plugin(api);
+    try {
+      changed?.({ id: thread.id, changes: ["interactions-changed"] });
+      await harness.behavior.emitThreadEvent("thread.archived", { thread });
+      interactionsGate.resolve([
+        { id: "interaction-1", status: "pending", payload: { kind: "user_question" } },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(
+        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
+      ).toEqual([]);
+
+      gatedGet = true;
+      const idlePromise = harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "done",
+      });
+      await harness.behavior.emitThreadEvent("thread.deleted", { thread });
+      completionGetGate.resolve(thread);
+      await idlePromise;
+      expect(
+        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
+      ).toEqual([]);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("suppresses post-dispose chimes when in-flight SDK work resolves after dispose", async () => {
+    vi.useFakeTimers();
+    const turnEventsGate = deferred<ReturnType<typeof completedTurnEvents>>();
+    const thread = makeThreadResponse({
+      id: "thread-1",
+      projectId: "project-1",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+    });
+    let getCalls = 0;
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        ...sidebarSdk(() => thread),
+        subscribe: () => () => {},
+        threads: {
+          get: async () => {
+            getCalls += 1;
+            return thread;
+          },
+          interactions: { list: async () => [] },
+          events: {
+            list: async (args) => {
+              if (args.types?.includes("thread/goal/updated")) return [];
+              return turnEventsGate.promise;
+            },
+          },
+        },
+      },
+    });
+    const kvGetSpy = vi.spyOn(api.storage.kv, "get");
+    try {
+      await plugin(api);
+
+      const idlePromise = harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "done",
+      });
+      await harness.lifecycle.dispose();
+      const getCallsAtDispose = getCalls;
+      const kvCallsAtDispose = kvGetSpy.mock.calls.length;
+
+      turnEventsGate.resolve(completedTurnEvents(thread.id));
+      await idlePromise;
+
+      expect(getCalls).toBe(getCallsAtDispose);
+      expect(kvGetSpy.mock.calls.length).toBe(kvCallsAtDispose);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

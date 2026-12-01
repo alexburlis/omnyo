@@ -2,17 +2,39 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSdk } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { z } from "zod";
+import {
+  WorkflowActivityMachine,
+  type WorkflowActivityCommand,
+  type WorkflowActivityEvent,
+  type WorkflowActivitySnapshot,
+} from "./workflow-activity-machine";
 
 const activeRuns = z.object({
   runs: z.array(z.object({ id: z.string(), status: z.enum(["queued", "running"]) })),
 });
 
-// Workflow helpers are hidden and absent from sidebar bootstrap. Read their
-// owner's complete active-run query, including queued runs and gaps between calls.
+function assertNever(value: never): never {
+  throw new Error(`Unhandled command: ${JSON.stringify(value)}`);
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+
+  for (const item of a) if (!b.has(item)) return false;
+
+  return true;
+}
+
+function sameSnapshot(a: WorkflowActivitySnapshot, b: WorkflowActivitySnapshot): boolean {
+  return (
+    a.failed === b.failed && sameSet(a.working, b.working) && sameSet(a.uncertain, b.uncertain)
+  );
+}
+
 export function useWorkflowActivity(
   threads: readonly PluginSidebarThread[],
   activeThreadId: string | null,
-) {
+): WorkflowActivitySnapshot {
   const sdk = useSdk();
 
   const idsKey = threads
@@ -21,166 +43,107 @@ export function useWorkflowActivity(
     .join(",");
 
   const ids = useMemo(() => (idsKey === "" ? [] : idsKey.split(",")), [idsKey]);
+  const idsRef = useRef(ids);
+  idsRef.current = ids;
 
-  const [state, setState] = useState({
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+
+  const [snapshot, setSnapshot] = useState<WorkflowActivitySnapshot>(() => ({
     working: new Set<string>(),
-    checked: new Set<string>(),
-    failed: new Set<string>(),
-  });
+    uncertain: new Set(ids),
+    failed: false,
+  }));
 
-  const cache = useRef(state);
-  const selected = useRef(activeThreadId);
-  selected.current = activeThreadId;
+  const dispatchRef = useRef<((event: WorkflowActivityEvent) => void) | null>(null);
 
   useEffect(() => {
     let live = true;
-    let enabled: boolean | null = null;
-    let checking = false;
-    let availabilityEpoch = 0;
-    const known = new Set(ids);
-    const working = new Set(ids.filter((id) => cache.current.working.has(id)));
-    const checked = new Set(ids.filter((id) => cache.current.checked.has(id)));
-    const failed = new Set(ids.filter((id) => cache.current.failed.has(id)));
-    const lastCheck = new Map<string, number>();
-    const queue = new Set<string>();
-    const revisions = new Map<string, number>();
-    const inFlight = new Set<string>();
+    const machine = new WorkflowActivityMachine(idsRef.current, activeThreadIdRef.current);
 
-    const publish = () => {
-      if (live) {
-        cache.current = {
-          working: new Set(working),
-          checked: new Set(checked),
-          failed: new Set(failed),
-        };
-        setState(cache.current);
-      }
-    };
+    const runCommands = (commands: readonly WorkflowActivityCommand[]) => {
+      for (const command of commands) {
+        switch (command.type) {
+          case "DISCOVER_PLUGINS":
+            sdk.plugins.list().then(
+              ({ plugins }) => {
+                if (!live) return;
 
-    const drain = () => {
-      while (live && enabled && inFlight.size < 6 && queue.size > 0) {
-        const id = [...queue].find((candidate) => !inFlight.has(candidate));
+                const workflowEnabled = plugins.some(
+                  (plugin) => plugin.id === "workflows" && plugin.enabled,
+                );
 
-        if (id === undefined) break;
-        queue.delete(id);
-        inFlight.add(id);
-        lastCheck.set(id, Date.now());
-        const epoch = availabilityEpoch;
-        const revision = revisions.get(id) ?? 0;
-        sdk.plugins
-          .callRpc({
-            pluginId: "workflows",
-            method: "workflowActiveRuns",
-            input: { threadId: id },
-            outputSchema: activeRuns,
-          })
-          .then(
-            ({ runs }) => {
-              if (
-                !live ||
-                !enabled ||
-                epoch !== availabilityEpoch ||
-                revision !== (revisions.get(id) ?? 0)
-              )
-                return;
-
-              if (runs.length > 0) working.add(id);
-              else working.delete(id);
-              checked.add(id);
-              failed.delete(id);
-            },
-            () => {
-              if (
-                live &&
-                enabled &&
-                epoch === availabilityEpoch &&
-                revision === (revisions.get(id) ?? 0)
-              )
-                failed.add(id);
-            },
-          )
-          .finally(() => {
-            inFlight.delete(id);
-            lastCheck.set(id, Date.now());
-            publish();
-            drain();
-          });
-      }
-    };
-
-    const enqueue = (id: string, requireCheck = false) => {
-      if (enabled === false) return;
-
-      if (known.has(id)) {
-        if (requireCheck) {
-          revisions.set(id, (revisions.get(id) ?? 0) + 1);
-          checked.delete(id);
-          publish();
+                dispatch({ type: "DISCOVER_SUCCEEDED", workflowEnabled, now: Date.now() });
+              },
+              () => {
+                if (!live) return;
+                dispatch({ type: "DISCOVER_FAILED" });
+              },
+            );
+            break;
+          case "CHECK_THREAD":
+            sdk.plugins
+              .callRpc({
+                pluginId: "workflows",
+                method: "workflowActiveRuns",
+                input: { threadId: command.threadId },
+                outputSchema: activeRuns,
+              })
+              .then(
+                ({ runs }) => {
+                  if (!live) return;
+                  dispatch({
+                    type: "RPC_SUCCEEDED",
+                    id: command.threadId,
+                    epoch: command.epoch,
+                    revision: command.revision,
+                    working: runs.length > 0,
+                    now: Date.now(),
+                  });
+                },
+                () => {
+                  if (!live) return;
+                  dispatch({
+                    type: "RPC_FAILED",
+                    id: command.threadId,
+                    epoch: command.epoch,
+                    revision: command.revision,
+                    now: Date.now(),
+                  });
+                },
+              );
+            break;
+          default:
+            assertNever(command);
         }
-
-        queue.add(id);
-        drain();
       }
     };
 
-    const discover = async () => {
-      if (checking) return;
-      checking = true;
+    const dispatch = (event: WorkflowActivityEvent) => {
+      if (!live) return;
+      const step = machine.dispatch(event);
 
-      try {
-        const { plugins } = await sdk.plugins.list();
+      if (step.snapshotChanged) setSnapshot(machine.snapshot);
 
-        if (!live) return;
-        const available = plugins.some((plugin) => plugin.id === "workflows" && plugin.enabled);
-
-        if (available !== enabled) availabilityEpoch += 1;
-        enabled = available;
-
-        if (!enabled) {
-          working.clear();
-          failed.clear();
-
-          for (const id of ids) checked.add(id);
-          publish();
-        } else {
-          if (selected.current !== null) enqueue(selected.current);
-
-          for (const id of ids) if (id !== selected.current) enqueue(id);
-        }
-      } catch {
-        if (live) {
-          enabled = null;
-
-          for (const id of ids) failed.add(id);
-          publish();
-        }
-      } finally {
-        checking = false;
-      }
+      if (step.commands.length > 0) runCommands(step.commands);
     };
 
-    publish();
-    void discover();
+    dispatchRef.current = dispatch;
+    setSnapshot((previous) =>
+      sameSnapshot(previous, machine.snapshot) ? previous : machine.snapshot,
+    );
+    dispatch({ type: "DISCOVER_REQUESTED" });
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-
-      if (enabled === null) {
-        void discover();
-
-        return;
-      }
-
-      if (!enabled) return;
-      const now = Date.now();
-
-      for (const id of ids)
-        if (now - (lastCheck.get(id) ?? 0) >= (working.has(id) || failed.has(id) ? 4000 : 30000))
-          enqueue(id);
+      dispatch({
+        type: "POLL_TICK",
+        now: Date.now(),
+        visible: document.visibilityState !== "hidden",
+      });
     }, 4000);
 
     const visible = () => {
-      if (document.visibilityState !== "hidden") void discover();
+      if (document.visibilityState !== "hidden") dispatch({ type: "DISCOVER_REQUESTED" });
     };
 
     document.addEventListener("visibilitychange", visible);
@@ -193,40 +156,40 @@ export function useWorkflowActivity(
             id !== undefined &&
             changes.some((change) => change === "status-changed" || change === "queue-changed")
           )
-            enqueue(id, true);
+            dispatch({ type: "THREAD_CHANGED", id, requireCheck: true, now: Date.now() });
         },
       }),
       sdk.subscribe({
         event: "realtime:connection",
         callback: ({ state: connection }) => {
-          if (connection === "connected") void discover();
+          if (connection === "connected") dispatch({ type: "DISCOVER_REQUESTED" });
         },
       }),
       sdk.subscribe({
         event: "system:changed",
         callback: () => {
-          void discover();
+          dispatch({ type: "DISCOVER_REQUESTED" });
         },
       }),
     ];
 
     return () => {
       live = false;
+      dispatchRef.current = null;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
 
       for (const dispose of disposers) dispose();
     };
-  }, [sdk, ids]);
+  }, [sdk]);
 
-  const uncertain = useMemo(
-    () => new Set(ids.filter((id) => !state.checked.has(id) || state.failed.has(id))),
-    [ids, state],
-  );
+  useEffect(() => {
+    dispatchRef.current?.({ type: "SYNC_THREADS", ids, now: Date.now() });
+  }, [ids]);
 
-  return {
-    working: state.working,
-    uncertain,
-    failed: state.failed.size > 0,
-  };
+  useEffect(() => {
+    dispatchRef.current?.({ type: "SET_ACTIVE_THREAD", activeThreadId });
+  }, [activeThreadId]);
+
+  return snapshot;
 }

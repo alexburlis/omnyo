@@ -80,16 +80,28 @@ function NewChatSwitch({ composer }: { composer: PluginComposerApi }) {
   return <Switch state={on ? "pending" : "off"} error={null} onClick={toggle} />;
 }
 
+type DisableState = { kind: "idle"; error: string | null } | { kind: "disabling" };
+
 function ChatSwitch({ composer, threadId }: { composer: PluginComposerApi; threadId: string }) {
   const pluginId = experimental_usePluginId();
   const rpc = useRpc<CanvasRpcContract>();
   const navigate = experimental_useAppNavigate();
   const compact = useIsCompactViewport();
   const { state, refresh, accept } = useCanvasState(threadId, composer);
-  const [error, setError] = useState<string | null>(null);
+  const [disableState, setDisableState] = useState<DisableState>({ kind: "idle", error: null });
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   function toggle() {
-    setError(null);
+    if (disableState.kind === "disabling") return;
+    setDisableState({ kind: "idle", error: null });
 
     if (state === "failed") {
       refresh();
@@ -115,21 +127,31 @@ function ChatSwitch({ composer, threadId }: { composer: PluginComposerApi; threa
 
     if (state !== "on") return;
 
+    setDisableState({ kind: "disabling" });
     accept({ canvas: false, unseen: false, startedBy: null, movedTo: null });
     removeModeMention(composer, pluginId);
     rpc.call("mode.off", { threadId }).then(
       (mode) => {
+        if (!mountedRef.current) return;
+        setDisableState({ kind: "idle", error: null });
         accept(mode);
         composer.experimental_closePopup();
       },
       () => {
-        setError("Canvas could not turn off. Try again.");
+        if (!mountedRef.current) return;
+        setDisableState({ kind: "idle", error: "Canvas could not turn off. Try again." });
         refresh();
       },
     );
   }
 
-  return <Switch state={state} error={error} onClick={toggle} />;
+  return (
+    <Switch
+      state={state}
+      error={disableState.kind === "idle" ? disableState.error : null}
+      onClick={toggle}
+    />
+  );
 }
 
 export function CanvasModeMenu() {

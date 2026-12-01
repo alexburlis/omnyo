@@ -14,6 +14,10 @@ import { isActiveRun } from "../run-state";
 import * as Dialog from "@radix-ui/react-dialog";
 import "./style.css";
 
+type SentryTab = "Inbox" | "Investigations" | "Projects";
+
+const sentryTabs: readonly SentryTab[] = ["Inbox", "Investigations", "Projects"];
+
 type ViewProps = {
   snapshot: ReturnType<InboxClient["getSnapshot"]>;
   client: Pick<
@@ -45,7 +49,7 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
 
   const pending = (key: string) => snapshot.pending.includes(key);
   const syncing = pending(operationKey.sync) || Boolean(status?.syncing);
-  const [tab, setTab] = useState("Inbox");
+  const [tab, setTab] = useState<SentryTab>("Inbox");
 
   const [editor, setEditor] = useState<
     { kind: "closed" } | { kind: "new" } | { kind: "edit"; route: Route }
@@ -281,7 +285,7 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
       )}
       {status && (
         <nav className="sentry-tabs" aria-label="Sentry views">
-          {["Inbox", "Investigations", "Projects"].map((name) => (
+          {sentryTabs.map((name) => (
             <button
               key={name}
               aria-label={name}

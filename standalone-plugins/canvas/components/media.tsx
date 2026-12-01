@@ -4,6 +4,11 @@ import { mediaManifestSchema, type MediaManifest } from "../media-contract";
 
 const manifests = new Map<string, Promise<MediaManifest>>();
 
+type MediaState =
+  | { kind: "loading"; assetId: string; attempt: number }
+  | { kind: "ready"; assetId: string; manifest: MediaManifest }
+  | { kind: "failed"; assetId: string; attempt: number };
+
 function readManifest(url: string, retry: boolean): Promise<MediaManifest> {
   if (retry) manifests.delete(url);
   const known = manifests.get(url);
@@ -46,26 +51,36 @@ export function ResponsiveMedia({
   const pluginId = experimental_usePluginId();
   const base = `/api/v1/plugins/${pluginId}/http`;
   const anchor = useRef<HTMLAnchorElement>(null);
-  const [manifest, setManifest] = useState<MediaManifest | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+
+  const [rawState, setRawState] = useState<MediaState>(() => ({
+    kind: "loading",
+    assetId,
+    attempt: 0,
+  }));
+
+  const state: MediaState =
+    rawState.assetId === assetId ? rawState : { kind: "loading", assetId, attempt: 0 };
+
+  if (state !== rawState) setRawState(state);
+
   const [width, setWidth] = useState(640);
   const readyListener = useRef(onReady);
   readyListener.current = onReady;
+  const attempt = state.kind === "loading" ? state.attempt : -1;
 
   useEffect(() => {
+    if (attempt < 0) return;
     let current = true;
-    setManifest(null);
-    setFailed(false);
+
     void readManifest(`${base}/asset-info?id=${assetId}`, attempt > 0).then(
       (value) => {
         if (!current) return;
-        setManifest(value);
+        setRawState({ kind: "ready", assetId, manifest: value });
         readyListener.current?.(assetId);
       },
       () => {
         if (!current) return;
-        setFailed(true);
+        setRawState({ kind: "failed", assetId, attempt });
         readyListener.current?.(assetId);
       },
     );
@@ -75,10 +90,12 @@ export function ResponsiveMedia({
     };
   }, [assetId, base, attempt]);
 
+  const readyManifest = state.kind === "ready" ? state.manifest : null;
+
   useEffect(() => {
     const target = anchor.current;
 
-    if (target === null) return;
+    if (target === null || readyManifest === null) return;
 
     const measure = () => {
       if (target.clientWidth > 0) setWidth(target.clientWidth);
@@ -89,24 +106,26 @@ export function ResponsiveMedia({
     observer.observe(target);
 
     return () => observer.disconnect();
-  }, [manifest]);
+  }, [readyManifest]);
 
-  if (failed)
+  if (state.kind === "failed")
     return (
       <div role="alert">
         Image preview could not load.{" "}
         <button
           type="button"
           className="cnv-button"
-          onClick={() => setAttempt((value) => value + 1)}
+          onClick={() => setRawState({ kind: "loading", assetId, attempt: state.attempt + 1 })}
         >
           Retry
         </button>
       </div>
     );
 
-  if (manifest === null)
+  if (state.kind !== "ready")
     return <div aria-label="Loading image" aria-busy="true" style={{ aspectRatio: "16 / 9" }} />;
+
+  const manifest = state.manifest;
 
   const preview =
     manifest.variants.find((variant) => variant.width >= 1280) ?? manifest.variants[0];
@@ -132,7 +151,7 @@ export function ResponsiveMedia({
         alt={title}
         draggable={false}
         decoding="async"
-        onError={() => setFailed(true)}
+        onError={() => setRawState({ kind: "failed", assetId, attempt: 0 })}
         style={{ width: "100%", height: "auto" }}
       />
     </a>

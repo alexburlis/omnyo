@@ -510,4 +510,25 @@ describe("Glance service current reads", () => {
     expect(getThread).toHaveBeenCalledTimes(3);
     service.markSeen("thread-1", 2, 30);
   });
+
+  it("cancels scheduled batcher notifications and ignores post-dispose notify calls", async () => {
+    const host = createFakePluginHost({ pluginId: "glance" });
+    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
+    const service = new GlanceService(host.api);
+    const publishSpy = vi.spyOn(host.api.realtime, "publish");
+
+    await service.save(
+      "thread-1",
+      cardSchema.parse({
+        status: "working",
+        phase: "build",
+        headline: "Before dispose",
+      }),
+      "cli",
+    );
+
+    await host.harness.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(publishSpy).not.toHaveBeenCalled();
+  });
 });

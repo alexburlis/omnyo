@@ -10,13 +10,15 @@ import {
 import type { PluginThreadHeaderActionProps } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract, Action, Run, State } from "./contract";
+import {
+  isRunBusy,
+  useDoneFlash,
+  useProjectExecutionState,
+  useStopConfirmation,
+} from "./app-state";
 import { useProjectActions } from "./state";
 import { projectActionsThreadAction, type ThreadActionData } from "./thread-action";
 import "./app.css";
-
-const DONE_FLASH_MS = 2500;
-
-const CONFIRM_TIMEOUT_MS = 6000;
 
 type Glyph = "running" | "command" | "link" | "done" | "failed";
 
@@ -31,8 +33,6 @@ function ActionGlyph({ kind }: { kind: Glyph }) {
     </svg>
   );
 }
-
-const isBusy = (run: Run | undefined) => run?.status === "running" || run?.status === "stopping";
 
 /** Formats a duration as m:ss, or h:mm:ss from one hour. */
 export function formatElapsed(ms: number) {
@@ -126,101 +126,97 @@ function useCheckPolling(actions: Action[], refresh: () => Promise<void>) {
   }, [intervalMs, refresh]);
 }
 
-function useDoneFlash(runs: Run[]) {
-  const previous = useRef(new Map<string, Run["status"]>());
-  const [flashing, setFlashing] = useState<ReadonlySet<string>>(new Set());
-
-  useEffect(() => {
-    const finished = runs.filter(
-      (run) => run.status === "succeeded" && previous.current.get(run.id) === "running",
-    );
-
-    previous.current = new Map(runs.map((run) => [run.id, run.status]));
-
-    if (!finished.length) return;
-    setFlashing((current) => new Set([...current, ...finished.map((run) => run.id)]));
-
-    const timer = setTimeout(() => {
-      setFlashing((current) => {
-        const next = new Set(current);
-
-        for (const run of finished) next.delete(run.id);
-
-        return next;
-      });
-    }, DONE_FLASH_MS);
-
-    return () => clearTimeout(timer);
-  }, [runs]);
-
-  return flashing;
-}
-
 function ProjectActionsBar({ projectId, compact }: { projectId: string; compact: boolean }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = experimental_useAppNavigate();
 
   const load = useCallback((id: string) => rpc.call("list", { projectId: id }), [rpc]);
   const { snapshot, loadError, refresh } = useProjectActions(projectId, load);
-  const [executionError, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState<ReadonlySet<string>>(new Set());
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const flashing = useDoneFlash(snapshot.runs);
+  const requestSeqRef = useRef(0);
+
+  const runningIds = useMemo(() => {
+    const next = new Set<string>();
+
+    for (const run of snapshot.runs) {
+      if (run.status === "running") next.add(run.id);
+    }
+
+    return next;
+  }, [snapshot.runs]);
+
+  const {
+    confirmingId: confirming,
+    arm: armStop,
+    dismiss: dismissStop,
+  } = useStopConfirmation(projectId, runningIds);
+
+  const {
+    starting,
+    executionError,
+    dispatch: dispatchExecution,
+  } = useProjectExecutionState(projectId, snapshot.runs);
+
+  const flashing = useDoneFlash(projectId, snapshot.runs);
   const statusIds = useId();
-  const now = useNow(snapshot.runs.some(isBusy));
+  const now = useNow(snapshot.runs.some(isRunBusy));
   const error = executionError ?? loadError;
   useCheckPolling(snapshot.actions, refresh);
 
   const elapsedFor = (run: Run | undefined) =>
-    isBusy(run) && run?.startedAt ? formatElapsed(now - run.startedAt) : null;
+    isRunBusy(run) && run?.startedAt ? formatElapsed(now - run.startedAt) : null;
 
   useRealtime("changed", () => {
     void refresh();
   });
 
-  useEffect(() => {
-    if (!confirming) return;
-    const timer = setTimeout(() => setConfirming(null), CONFIRM_TIMEOUT_MS);
-
-    return () => clearTimeout(timer);
-  }, [confirming]);
-
   async function execute(action: Action) {
-    setError(null);
-    setStarting((current) => new Set([...current, action.id]));
+    requestSeqRef.current += 1;
+    const requestId = String(requestSeqRef.current);
+    const targetProjectId = projectId;
+    dispatchExecution({
+      type: "RUN_START",
+      projectId: targetProjectId,
+      actionId: action.id,
+      requestId,
+    });
+    let nextError: string | null = null;
 
     try {
-      const pending = rpc.call("run", { projectId, id: action.id });
-
-      void refresh().finally(() =>
-        setStarting((current) => {
-          const next = new Set(current);
-          next.delete(action.id);
-
-          return next;
-        }),
-      );
-
+      const pending = rpc.call("run", { projectId: targetProjectId, id: action.id });
+      void refresh();
       const result = await pending;
 
-      if (result.status === "failed") setError(`${action.label}: ${result.detail}`);
+      if (result.status === "failed") nextError = `${action.label}: ${result.detail}`;
       else if (result.url && !navigate.openUrl(result.url))
-        setError("Omnyo could not open the URL.");
+        nextError = "Omnyo could not open the URL.";
     } catch {
-      setError(`Could not run ${action.label}.`);
+      nextError = `Could not run ${action.label}.`;
     }
+
+    dispatchExecution({
+      type: "RUN_SETTLED",
+      projectId: targetProjectId,
+      actionId: action.id,
+      requestId,
+      error: nextError,
+    });
 
     await refresh();
   }
 
   async function forceQuit(action: Action) {
-    setConfirming(null);
-    setError(null);
+    const targetProjectId = projectId;
+    dismissStop();
+    dispatchExecution({ type: "STOP_START", projectId: targetProjectId });
 
     try {
-      await rpc.call("stop", { projectId, id: action.id });
+      await rpc.call("stop", { projectId: targetProjectId, id: action.id });
     } catch {
-      setError(`Could not force quit ${action.label}.`);
+      dispatchExecution({
+        type: "STOP_ERROR",
+        projectId: targetProjectId,
+        message: `Could not force quit ${action.label}.`,
+      });
     }
 
     await refresh();
@@ -257,7 +253,7 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
           role="group"
           aria-label={`Force quit ${action.label}?`}
           onKeyDown={(event) => {
-            if (event.key === "Escape") setConfirming(null);
+            if (event.key === "Escape") dismissStop();
           }}
         >
           <span className="pa-confirm-text">Quit {action.label}?</span>
@@ -271,7 +267,7 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
           >
             Force quit
           </button>
-          <button type="button" className="pa-button" onClick={() => setConfirming(null)}>
+          <button type="button" className="pa-button" onClick={dismissStop}>
             Cancel
           </button>
         </div>
@@ -287,7 +283,7 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
           className="pa-button"
           disabled={running}
           aria-busy={running}
-          aria-describedby={(state && isBusy(state)) || checked ? statusId : undefined}
+          aria-describedby={(state && isRunBusy(state)) || checked ? statusId : undefined}
           title={running || checked ? undefined : (state?.detail ?? action.label)}
           onClick={() => {
             void execute(action);
@@ -304,14 +300,14 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
             className="pa-button pa-stop"
             aria-label={`Force quit ${action.label}`}
             title={`Force quit ${action.label}`}
-            onClick={() => setConfirming(action.id)}
+            onClick={() => armStop(action.id)}
           >
             <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
             </svg>
           </button>
         ) : null}
-        {state && isBusy(state) ? (
+        {state && isRunBusy(state) ? (
           <ActionStatus id={statusId} run={state} elapsed={elapsed} />
         ) : null}
         {checked ? (
@@ -331,12 +327,12 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
 
   const overflowBusy = overflow.some(
     (action) =>
-      isBusy(snapshot.runs.find((run) => run.id === action.id)) || starting.has(action.id),
+      isRunBusy(snapshot.runs.find((run) => run.id === action.id)) || starting.has(action.id),
   );
 
   const overflowAttention = overflow.some(
     (action) =>
-      !isBusy(snapshot.runs.find((run) => run.id === action.id)) &&
+      !isRunBusy(snapshot.runs.find((run) => run.id === action.id)) &&
       snapshot.states.some((item) => item.id === action.id && item.tone === "attention"),
   );
 
@@ -380,25 +376,33 @@ function useThreadActionData(): ThreadActionData {
   const { projectId } = experimental_useAppContext();
   const load = useCallback((id: string) => rpc.call("list", { projectId: id }), [rpc]);
   const { snapshot, refresh } = useProjectActions(projectId, load);
-  const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
+
+  const runningIds = useMemo(() => {
+    const next = new Set<string>();
+
+    for (const run of snapshot.runs) {
+      if (run.status === "running") next.add(run.id);
+    }
+
+    return next;
+  }, [snapshot.runs]);
+
+  const {
+    confirmingId: confirmingStop,
+    arm: armStop,
+    dismiss: dismissStop,
+  } = useStopConfirmation(projectId, runningIds);
 
   useRealtime("changed", () => {
     void refresh();
   });
-
-  useEffect(() => {
-    if (!confirmingStop) return;
-    const timer = setTimeout(() => setConfirmingStop(null), CONFIRM_TIMEOUT_MS);
-
-    return () => clearTimeout(timer);
-  }, [confirmingStop]);
 
   return useMemo(
     () => ({
       projectId,
       snapshot,
       confirmingStop,
-      armStop: setConfirmingStop,
+      armStop,
       async execute(id, actionId) {
         const pending = rpc.call("run", { projectId: id, id: actionId });
 
@@ -411,7 +415,7 @@ function useThreadActionData(): ThreadActionData {
         }
       },
       async stop(id, actionId) {
-        setConfirmingStop(null);
+        dismissStop();
 
         try {
           await rpc.call("stop", { projectId: id, id: actionId });
@@ -420,7 +424,7 @@ function useThreadActionData(): ThreadActionData {
         }
       },
     }),
-    [projectId, snapshot, confirmingStop, rpc, refresh],
+    [projectId, snapshot, confirmingStop, armStop, dismissStop, rpc, refresh],
   );
 }
 

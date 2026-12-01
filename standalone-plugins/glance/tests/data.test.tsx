@@ -508,4 +508,73 @@ describe("Glance conversation bootstrap adoption", () => {
       expect(reads).not.toHaveBeenCalled();
     },
   );
+
+  it("emits once per bootstrap adoption and keeps diff pending until card.diff settles", async () => {
+    const changes = deferred<CardDiff>();
+    const reads = vi.fn(async () => ({ view: card(21) }));
+    const diffs = vi.fn(() => changes.promise);
+
+    const rpc = cardRpc({
+      "card.read": reads,
+      "card.diff": diffs,
+    });
+
+    const snapshots: { view: CardView | null; current: boolean; loading: boolean }[] = [];
+
+    function Recorder({ threadId }: { threadId: string }) {
+      const result = useCard(threadId);
+      snapshots.push({ view: result.view, current: result.current, loading: result.loading });
+
+      return <output aria-label="Head">{result.view?.card.headline ?? "None"}</output>;
+    }
+
+    const options = {
+      pluginId: "bootstrap-single-emit",
+      rpc,
+      threadBootstrapData: { "thread-1:card.read": readyBootstrap(21, "thread-1", true) },
+    };
+
+    renderSlot({ component: Recorder }, { threadId: "thread-1" }, options);
+    expect(screen.getByLabelText("Head").textContent).toBe("Outcome 21");
+    expect(snapshots).toEqual([
+      { view: null, current: false, loading: true },
+      { view: expect.objectContaining({ revision: 21 }), current: true, loading: false },
+    ]);
+    expect(reads).not.toHaveBeenCalled();
+    expect(diffs).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      changes.resolve(diff(21));
+    });
+  });
+
+  it("keeps pending state active during card.diff and cancels dangling diff on last-listener unmount", async () => {
+    const changes = deferred<CardDiff>();
+    const reads = vi.fn(async () => ({ view: card(22) }));
+    const diffs = vi.fn(() => changes.promise);
+
+    const rpc = cardRpc({
+      "card.read": reads,
+      "card.diff": diffs,
+    });
+
+    const options = {
+      pluginId: "pending-diff-unmount",
+      rpc,
+      threadBootstrapData: {},
+    };
+
+    const first = renderSlot({ component: CurrentCard }, { threadId: "thread-1" }, options);
+    await waitFor(() => expect(screen.getByLabelText("Card").textContent).toBe("Outcome 22"));
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(diffs).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    await act(async () => {
+      changes.reject(new Error("Dangling diff failure"));
+    });
+
+    renderSlot({ component: CurrentCard }, { threadId: "thread-1" }, options);
+    expect(screen.getByLabelText("Failure").textContent).toBe("None");
+  });
 });

@@ -7,7 +7,18 @@ import { WorkerNotStarted, deletedChat, type SentryRunner } from "./runner";
 import { WorkflowInstall } from "./workflow-install";
 import { WorkflowMachine } from "./workflow-machine";
 import { workflowOperation } from "./workflow-operations";
-import type { WorkflowStore, WorkflowTask as Task, WorkflowStep as Step } from "./workflow-store";
+import { assertNever } from "./state-machine";
+import {
+  decodeStepPhase,
+  decodeTaskLifecycle,
+  encodeStepPhase,
+  encodeTaskLifecycle,
+  transitionStepPhase,
+  type StepEvent,
+  type WorkflowStore,
+  type WorkflowTask as Task,
+  type WorkflowStep as Step,
+} from "./workflow-store";
 import {
   reviewEvidencePathPattern,
   workflowPolicyInputSchema,
@@ -73,12 +84,17 @@ function workerMayBeLive(thread: Awaited<ReturnType<PluginApi["sdk"]["threads"][
   );
 }
 
+type ReconcileState =
+  | { kind: "idle" }
+  | { kind: "running"; work: Promise<void> }
+  | { kind: "runningQueued"; work: Promise<void> };
+
 export class SentryWorkflow {
   private readonly state: WorkflowStore;
   private machine;
   private installer;
   private jobs = new Map<string, Promise<void>>();
-  private reconciling = false;
+  private reconcileState: ReconcileState = { kind: "idle" };
 
   constructor(
     private api: PluginApi,
@@ -141,10 +157,15 @@ export class SentryWorkflow {
     return { task, step };
   }
 
-  private changeStep(input: WorkflowInvocation, change: Partial<Step>) {
+  private transitionStep(input: WorkflowInvocation, event: StepEvent) {
     const { task, step } = this.knownStep(input);
-    Object.assign(step, change);
+    const index = task.steps.indexOf(step);
+    const phase = decodeStepPhase(step);
+    const next = transitionStepPhase(phase, event);
+    task.steps[index] = encodeStepPhase(step, next);
     this.save(task);
+
+    return task.steps[index]!;
   }
 
   status() {
@@ -279,7 +300,7 @@ export class SentryWorkflow {
     }
 
     if (matches.length !== 1 || matches[0] !== threadId) return false;
-    this.changeStep(step.invocation, { threadId, state: "running" });
+    this.transitionStep(step.invocation, { type: "step.running", threadId });
 
     return true;
   }
@@ -343,99 +364,146 @@ export class SentryWorkflow {
     return policy;
   }
 
-  async reconcile() {
-    if (this.reconciling) return;
-    this.reconciling = true;
+  async reconcile(): Promise<void> {
+    switch (this.reconcileState.kind) {
+      case "running": {
+        const { work } = this.reconcileState;
+        this.reconcileState = { kind: "runningQueued", work };
 
-    try {
-      for (const task of this.state
-        .tasks()
-        .filter(
-          (value) =>
-            value.instanceId !== null && (value.status === "active" || this.stranded(value)),
-        )) {
-        if (task.instanceId === null) continue;
-        const state = await this.machine.inspect(task.instanceId);
-
-        if (
-          (state.stateId === "blocked" || ["failed", "stopped"].includes(state.lifecycle)) &&
-          !state.steps.some(
-            (step) =>
-              step.confirmedLive ||
-              ["pending", "dispatching", "running", "cancel-requested", "uncertain"].includes(
-                step.status,
-              ),
-          ) &&
-          (task.status === "active" ||
-            !(await this.workerMayRun(this.runner.store.getRun(task.runId).threadId)))
-        ) {
-          this.runner.store.updateRun(task.runId, {
-            state: "needs-evidence",
-            reason: "State Machine needs attention; inspect its retained step evidence",
-          });
-          this.runner.store.release(task.runId);
-          task.status = "blocked";
-          this.save(task);
-        }
+        return work;
       }
 
-      for (const policy of this.state.policies().filter((value) => value.enabled)) {
-        const route = this.runner.store.getRoute(policy.routeId);
+      case "runningQueued":
+        return this.reconcileState.work;
+      case "idle": {
+        const work = this.runReconcileLoop();
+        this.reconcileState = { kind: "running", work };
 
-        if (!route.enabled || route.version !== policy.routeVersion) continue;
+        return work;
+      }
 
-        const incidents = this.state.incidents(policy.routeId);
+      default:
+        return assertNever(this.reconcileState);
+    }
+  }
 
-        const tasks = this.state.tasks();
-        const today = new Date().toISOString().slice(0, 10);
+  private async runReconcileLoop(): Promise<void> {
+    try {
+      while (true) {
+        await this.performReconcile();
 
-        let started = tasks.filter(
-          (task) => task.policy.routeId === policy.routeId && task.createdAt.startsWith(today),
-        ).length;
+        if (this.reconcileState.kind === "runningQueued") {
+          this.reconcileState = { kind: "running", work: this.reconcileState.work };
+          continue;
+        }
 
-        for (const incident of incidents) {
-          if (started >= policy.dailyLimit) break;
+        this.reconcileState = { kind: "idle" };
 
-          if (incident.status !== "unresolved") continue;
+        return;
+      }
+    } catch (error) {
+      this.reconcileState = { kind: "idle" };
+      throw error;
+    }
+  }
 
-          const previousResolved = tasks
-            .filter((task) => task.issueKey === incident.key && task.status === "resolved")
-            .at(-1);
+  private async performReconcile() {
+    for (const task of this.state
+      .tasks()
+      .filter(
+        (value) => value.instanceId !== null && (value.status === "active" || this.stranded(value)),
+      )) {
+      if (task.instanceId === null) continue;
+      const state = await this.machine.inspect(task.instanceId);
 
-          const recurrence =
-            previousResolved?.finishedAt && incident.lastSeen > previousResolved.finishedAt
-              ? `:${incident.lastSeen}`
-              : "";
+      if (
+        (state.stateId === "blocked" || ["failed", "stopped"].includes(state.lifecycle)) &&
+        !state.steps.some(
+          (step) =>
+            step.confirmedLive ||
+            ["pending", "dispatching", "running", "cancel-requested", "uncertain"].includes(
+              step.status,
+            ),
+        ) &&
+        (task.status === "active" ||
+          !(await this.workerMayRun(this.runner.store.getRun(task.runId).threadId)))
+      ) {
+        this.runner.store.transitionRun(task.runId, {
+          type: "workflow.blocked",
+          reason: "State Machine needs attention; inspect its retained step evidence",
+        });
+        this.runner.store.release(task.runId);
+        const lifecycle = decodeTaskLifecycle(task);
 
-          const generation = `${incident.key}:${incident.release ?? "unknown"}:${incident.substatus}${recurrence}`;
+        const blocked = encodeTaskLifecycle(task, {
+          kind: "blocked",
+          instanceId: task.instanceId,
+          waiting: lifecycle.kind === "active-waiting" || task.waiting,
+          finishedAt: task.finishedAt,
+        });
 
-          if (tasks.some((task) => task.generation === generation)) continue;
+        this.save(blocked);
+      }
+    }
 
-          if (!policy.includeExisting && incident.firstSeen < policy.createdAt) continue;
-          const owner = this.runner.store.issueOwner(incident.key);
+    for (const policy of this.state.policies().filter((value) => value.enabled)) {
+      const route = this.runner.store.getRoute(policy.routeId);
 
-          if (
-            owner &&
-            (this.runner.store.hasClaim(owner.id) ||
-              ![
-                "queued",
-                "no-fix",
-                "needs-evidence",
-                "failed",
-                "cancelled",
-                "local-ready",
-                "pr-open",
-              ].includes(owner.state))
-          )
-            continue;
+      if (!route.enabled || route.version !== policy.routeVersion) continue;
 
-          if (owner && tasks.some((task) => task.runId === owner.id && task.status === "active"))
-            continue;
-          const run = this.runner.store.enqueue(incident, route, true, true);
+      const incidents = this.state.incidents(policy.routeId);
 
-          if (run.threadId || run.publication) continue;
+      const tasks = this.state.tasks();
+      const today = new Date().toISOString().slice(0, 10);
 
-          const task: Task = {
+      let started = tasks.filter(
+        (task) => task.policy.routeId === policy.routeId && task.createdAt.startsWith(today),
+      ).length;
+
+      for (const incident of incidents) {
+        if (started >= policy.dailyLimit) break;
+
+        if (incident.status !== "unresolved") continue;
+
+        const previousResolved = tasks
+          .filter((task) => task.issueKey === incident.key && task.status === "resolved")
+          .at(-1);
+
+        const recurrence =
+          previousResolved?.finishedAt && incident.lastSeen > previousResolved.finishedAt
+            ? `:${incident.lastSeen}`
+            : "";
+
+        const generation = `${incident.key}:${incident.release ?? "unknown"}:${incident.substatus}${recurrence}`;
+
+        if (tasks.some((task) => task.generation === generation)) continue;
+
+        if (!policy.includeExisting && incident.firstSeen < policy.createdAt) continue;
+        const owner = this.runner.store.issueOwner(incident.key);
+
+        if (
+          owner &&
+          (this.runner.store.hasClaim(owner.id) ||
+            ![
+              "queued",
+              "no-fix",
+              "needs-evidence",
+              "failed",
+              "cancelled",
+              "local-ready",
+              "pr-open",
+            ].includes(owner.state))
+        )
+          continue;
+
+        if (owner && tasks.some((task) => task.runId === owner.id && task.status === "active"))
+          continue;
+        const run = this.runner.store.enqueue(incident, route, true, true);
+
+        if (run.threadId || run.publication) continue;
+
+        const task: Task = encodeTaskLifecycle(
+          {
             runId: run.id,
             issueKey: incident.key,
             generation,
@@ -461,55 +529,56 @@ export class SentryWorkflow {
             runtimeProof: null,
             verifiedSource: null,
             steps: [],
-          };
-
-          this.save(task);
-          tasks.push(task);
-          started++;
-        }
-      }
-
-      const active = this.state.tasks().filter((value) => value.status === "active");
-
-      const busyRepositories = new Set(
-        active
-          .filter((value) => value.instanceId !== null && !value.waiting)
-          .map((value) => value.policy.repository),
-      );
-
-      for (const task of active.filter((value) => value.instanceId === null)) {
-        const currentPolicy = this.state
-          .policies()
-          .find((value) => value.routeId === task.policy.routeId);
-
-        if (
-          !currentPolicy?.enabled ||
-          JSON.stringify(currentPolicy) !== JSON.stringify(task.policy)
-        )
-          continue;
-
-        if (busyRepositories.has(task.policy.repository)) continue;
-
-        if (this.runner.store.claimedRuns().some((run) => run.id !== task.runId)) continue;
-        busyRepositories.add(task.policy.repository);
-
-        const started = await this.machine.start(
-          task.policy,
-          task.runId,
-          `sentry-workflow-${task.runId}${task.recoveredFrom ? `-recovery-${task.recoveredFrom}` : ""}`,
-          `Sentry fix · ${this.runner.store.getRun(task.runId).incident.shortId}`,
+          },
+          { kind: "active-unstarted" },
         );
 
-        const current = this.state.task(task.runId);
-
-        if (current.instanceId !== null && current.instanceId !== started.instanceId)
-          throw new Error("Workflow start returned a different instance");
-        current.instanceId = started.instanceId;
-        this.save(current);
-        break;
+        this.save(task);
+        tasks.push(task);
+        started++;
       }
-    } finally {
-      this.reconciling = false;
+    }
+
+    const active = this.state.tasks().filter((value) => value.status === "active");
+
+    const busyRepositories = new Set(
+      active
+        .filter((value) => value.instanceId !== null && !value.waiting)
+        .map((value) => value.policy.repository),
+    );
+
+    for (const task of active.filter((value) => value.instanceId === null)) {
+      const currentPolicy = this.state
+        .policies()
+        .find((value) => value.routeId === task.policy.routeId);
+
+      if (!currentPolicy?.enabled || JSON.stringify(currentPolicy) !== JSON.stringify(task.policy))
+        continue;
+
+      if (busyRepositories.has(task.policy.repository)) continue;
+
+      if (this.runner.store.claimedRuns().some((run) => run.id !== task.runId)) continue;
+      busyRepositories.add(task.policy.repository);
+
+      const started = await this.machine.start(
+        task.policy,
+        task.runId,
+        `sentry-workflow-${task.runId}${task.recoveredFrom ? `-recovery-${task.recoveredFrom}` : ""}`,
+        `Sentry fix · ${this.runner.store.getRun(task.runId).incident.shortId}`,
+      );
+
+      const current = this.state.task(task.runId);
+
+      if (current.instanceId !== null && current.instanceId !== started.instanceId)
+        throw new Error("Workflow start returned a different instance");
+
+      this.save(
+        encodeTaskLifecycle(current, {
+          kind: "active-running",
+          instanceId: started.instanceId,
+        }),
+      );
+      break;
     }
   }
 
@@ -624,15 +693,21 @@ export class SentryWorkflow {
       if (current.status !== "blocked" || current.instanceId !== instance.instanceId)
         throw new Error("The recovery owner changed during migration");
 
-      this.runner.store.updateRun(runId, { environmentId, threadId: task.rootThreadId });
-      this.save({
-        ...task,
-        policy,
-        recoveredFrom: instance.instanceId,
-        instanceId: null,
-        status: "active",
-        finishedAt: null,
+      this.runner.store.transitionRun(runId, {
+        type: "workflow.recovered",
+        environmentId,
+        threadId: task.rootThreadId!,
       });
+      this.save(
+        encodeTaskLifecycle(
+          {
+            ...task,
+            policy,
+            recoveredFrom: instance.instanceId,
+          },
+          { kind: "active-unstarted" },
+        ),
+      );
     });
     await this.reconcile();
 
@@ -690,9 +765,14 @@ export class SentryWorkflow {
       return { allowed: false };
 
     if (current.instanceId === null || current.homeThreadId !== instance.homeThreadId) {
-      current.instanceId = input.instanceId;
-      current.homeThreadId = instance.homeThreadId;
-      this.save(current);
+      const updated = encodeTaskLifecycle(
+        { ...current, homeThreadId: instance.homeThreadId },
+        current.waiting
+          ? { kind: "active-waiting", instanceId: input.instanceId }
+          : { kind: "active-running", instanceId: input.instanceId },
+      );
+
+      this.save(updated);
     }
 
     if (
@@ -751,15 +831,32 @@ export class SentryWorkflow {
       return this.inspect(input);
     }
 
-    if (task.status === "blocked") task.status = "active";
-    task.steps.push({
-      invocation: input,
-      state: "pending",
-      threadId: null,
-      workerResult: null,
-      observation: null,
-      reason: null,
-    });
+    if (task.status === "blocked") {
+      const next = encodeTaskLifecycle(
+        task,
+        task.instanceId
+          ? { kind: "active-running", instanceId: task.instanceId }
+          : { kind: "active-unstarted" },
+      );
+
+      task.status = next.status;
+      task.waiting = next.waiting;
+      task.finishedAt = next.finishedAt;
+    }
+
+    task.steps.push(
+      encodeStepPhase(
+        {
+          invocation: input,
+          state: "pending",
+          threadId: null,
+          workerResult: null,
+          observation: null,
+          reason: null,
+        },
+        { kind: "pending", workerResult: null, reason: null },
+      ),
+    );
     this.save(task);
 
     const job = (async () => {
@@ -772,8 +869,8 @@ export class SentryWorkflow {
         if (error instanceof WorkerNotStarted) {
           const reason = `The step didn't start, so nothing changed. ${message}`;
 
-          this.changeStep(input, {
-            state: "complete",
+          this.transitionStep(input, {
+            type: "step.completed",
             reason,
             observation: {
               status: "quiescent",
@@ -783,8 +880,8 @@ export class SentryWorkflow {
             },
           });
         } else
-          this.changeStep(input, {
-            state: "unknown",
+          this.transitionStep(input, {
+            type: "step.unknown",
             reason: `The step stopped with an error: “${message}” Its outcome isn't confirmed; check its retained worker and effect receipts before retrying.`,
           });
       } finally {
@@ -799,10 +896,11 @@ export class SentryWorkflow {
 
   async inspect(input: WorkflowInvocation): Promise<Observation> {
     const { task, step } = this.knownStep(input);
+    const phase = decodeStepPhase(step);
 
-    if (step.observation) return step.observation;
+    if (phase.kind === "complete") return phase.observation;
 
-    if (step.state === "cancelled" && !this.jobs.has(input.attemptId))
+    if (phase.kind === "cancelled" && !this.jobs.has(input.attemptId))
       return {
         status: "quiescent",
         confirmedLive: false,
@@ -818,8 +916,8 @@ export class SentryWorkflow {
 
       if (step.workerResult) {
         const observation = this.acceptResult(task, step, step.workerResult);
-        this.changeStep(input, {
-          state: "complete",
+        this.transitionStep(input, {
+          type: "step.completed",
           observation,
         });
 
@@ -837,8 +935,8 @@ export class SentryWorkflow {
           retrySafe: false,
         };
 
-        this.changeStep(input, {
-          state: "complete",
+        this.transitionStep(input, {
+          type: "step.completed",
           reason,
           observation,
         });
@@ -860,8 +958,8 @@ export class SentryWorkflow {
           result: { type: "failed", payload: { workspaceSetupFailed: true } },
         };
 
-        this.changeStep(input, {
-          state: "complete",
+        this.transitionStep(input, {
+          type: "step.completed",
           reason: "Workspace setup failed before a turn started. The exact worktree is reusable.",
           observation,
         });
@@ -978,13 +1076,17 @@ export class SentryWorkflow {
     if (!task) throw new Error("This worker does not own a workflow step");
     const step = task.steps.find((value) => value.invocation.attemptId === attemptId);
 
-    if (!step || step.state === "cancelled" || !workflowOperation(step.invocation.operation).worker)
+    if (
+      !step ||
+      step.state === "cancelled" ||
+      step.state === "complete" ||
+      !workflowOperation(step.invocation.operation).worker
+    )
       throw new Error("The step is not accepting a worker result");
 
     if (step.threadId !== threadId) {
       if (!(await this.recoverWorker(threadId, attemptId)))
         throw new Error("The result belongs to another worker");
-      step.threadId = threadId;
     }
 
     if (answer.kind !== workflowOperation(step.invocation.operation).worker?.resultKind)
@@ -997,8 +1099,7 @@ export class SentryWorkflow {
 
     if (step.workerResult && JSON.stringify(step.workerResult) !== JSON.stringify(answer))
       throw new Error("This worker already submitted a different result");
-    step.workerResult = answer;
-    this.save(task);
+    this.transitionStep(step.invocation, { type: "step.submitted", threadId, result: answer });
 
     return { accepted: true };
   }
@@ -1040,15 +1141,7 @@ export class SentryWorkflow {
       if (run.environmentId) task.retainedEnvironments.push(run.environmentId);
       this.save(task);
       this.runner.store.release(run.id);
-      run = this.runner.store.updateRun(run.id, {
-        route: target,
-        threadId: null,
-        environmentId: null,
-        worktreePath: null,
-        branch: null,
-        baseSha: null,
-        environmentKey: null,
-      });
+      run = this.runner.store.transitionRun(run.id, { type: "workflow.rerouted", route: target });
     }
 
     const constraints =
@@ -1086,7 +1179,7 @@ export class SentryWorkflow {
     latest.waiting = false;
     this.save(latest);
 
-    this.changeStep(input, { state: "running", threadId });
+    this.transitionStep(input, { type: "step.running", threadId });
   }
 
   private async perform(input: WorkflowInvocation) {
@@ -1095,8 +1188,8 @@ export class SentryWorkflow {
     let outcome: Observation;
 
     if (input.operation === "investigate" && task.recoveredFrom && task.diagnosis) {
-      this.changeStep(input, {
-        state: "complete",
+      this.transitionStep(input, {
+        type: "step.completed",
         observation: result(task.diagnosis.classification),
       });
 
@@ -1313,12 +1406,27 @@ export class SentryWorkflow {
         outcome = result("recorded");
       }
 
-      task.finishedAt = new Date().toISOString();
-      this.save(task);
-      this.runner.store.updateRun(run.id, {
-        state: task.status === "resolved" ? "no-fix" : "needs-evidence",
+      const finishedAt = new Date().toISOString();
+
+      const updatedTask =
+        task.status === "resolved"
+          ? encodeTaskLifecycle(task, {
+              kind: "resolved",
+              instanceId: task.instanceId,
+              finishedAt,
+            })
+          : encodeTaskLifecycle(task, {
+              kind: "deferred",
+              instanceId: task.instanceId,
+              finishedAt,
+            });
+
+      this.save(updatedTask);
+      this.runner.store.transitionRun(run.id, {
+        type: "workflow.finished",
+        state: updatedTask.status === "resolved" ? "no-fix" : "needs-evidence",
         reason:
-          task.status === "resolved"
+          updatedTask.status === "resolved"
             ? "State Machine verified the deployed repair and resolved Sentry"
             : task.diagnosis.reconsiderWhen,
       });
@@ -1327,16 +1435,30 @@ export class SentryWorkflow {
 
     if (["pending", "release-required"].includes(outcome.result?.outcome ?? "")) {
       const current = this.state.task(input.runId);
-      current.waiting = true;
-      this.save(current);
+
+      if (current.instanceId)
+        this.save(
+          encodeTaskLifecycle(current, {
+            kind: "active-waiting",
+            instanceId: current.instanceId,
+          }),
+        );
+      else {
+        current.waiting = true;
+        this.save(current);
+      }
+
       this.runner.store.release(input.runId);
     }
 
-    this.changeStep(input, { state: "complete", observation: outcome });
+    this.transitionStep(input, { type: "step.completed", observation: outcome });
   }
 
   async cancel(input: WorkflowInvocation): Promise<Observation> {
     const { step } = this.knownStep(input);
+    const phase = decodeStepPhase(step);
+
+    if (phase.kind === "complete") return phase.observation;
 
     if (step.threadId) await this.api.sdk.threads.stop({ threadId: step.threadId });
 
@@ -1347,7 +1469,7 @@ export class SentryWorkflow {
         reason:
           "An admitted external operation is still reconciling its receipt; cancellation cannot undo it",
       };
-    this.changeStep(input, { state: "cancelled" });
+    this.transitionStep(input, { type: "step.cancelled" });
 
     return this.inspect(input);
   }

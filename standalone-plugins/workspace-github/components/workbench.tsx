@@ -118,6 +118,8 @@ function RailButton({
   );
 }
 
+type NamingState = { kind: "idle" } | { kind: "naming"; draft: string };
+
 export function RailViews({
   view,
   counts,
@@ -141,16 +143,15 @@ export function RailViews({
   onSave: (name: string) => void;
   onDeleteSaved: (id: string) => void;
 }) {
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
+  const [namingState, setNamingState] = useState<NamingState>({ kind: "idle" });
 
   const submit = () => {
-    const trimmed = name.trim();
+    if (namingState.kind !== "naming") return;
+    const trimmed = namingState.draft.trim();
 
     if (trimmed.length === 0) return;
     onSave(trimmed);
-    setName("");
-    setNaming(false);
+    setNamingState({ kind: "idle" });
   };
 
   return (
@@ -189,7 +190,7 @@ export function RailViews({
           </button>
         </RailButton>
       ))}
-      {naming ? (
+      {namingState.kind === "naming" ? (
         <form
           className="px-1 pt-1"
           onSubmit={(event) => {
@@ -201,16 +202,16 @@ export function RailViews({
             autoFocus
             aria-label="Saved view name"
             placeholder="Name this view"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
+            value={namingState.draft}
+            onChange={(event) => setNamingState({ kind: "naming", draft: event.target.value })}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setNaming(false);
+                setNamingState({ kind: "idle" });
               }
             }}
             onBlur={() => {
-              if (name.trim().length === 0) setNaming(false);
+              if (namingState.draft.trim().length === 0) setNamingState({ kind: "idle" });
             }}
             className="h-7 w-full rounded-md border border-border bg-surface-recessed px-2 text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
@@ -218,7 +219,7 @@ export function RailViews({
       ) : canSave && activeSaved === null ? (
         <button
           type="button"
-          onClick={() => setNaming(true)}
+          onClick={() => setNamingState({ kind: "naming", draft: "" })}
           className="flex h-7 items-center gap-2 rounded-md px-2.5 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
         >
           <Icon name="Plus" aria-hidden="true" className="size-3.5" />

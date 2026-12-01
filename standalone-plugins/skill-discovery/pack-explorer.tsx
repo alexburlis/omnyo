@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { experimental_Icon as Icon, UrlLink, useRpc } from "@omnyo/plugin-sdk/app";
 import type { Collection, Workspace } from "./library-contract";
 import type { libraryRpc } from "./library-rpc";
@@ -7,6 +7,13 @@ import type { SkillPack } from "./pack";
 import type { SkillWorkspaceState } from "./use-skill-workspace";
 import type { z } from "zod";
 import type { packConfirmResult, packReviewInput, packReviewResult } from "./pack";
+import {
+  exportTransition,
+  initialExportState,
+  initialPackFlow,
+  isPackInstallBusy,
+  packFlowTransition,
+} from "./ui-fsm";
 
 export type PackInput = z.infer<typeof packReviewInput>["source"];
 
@@ -100,11 +107,12 @@ export function PackExplorer({
   onInstallBusy(busy: boolean): void;
 }) {
   const rpc = useRpc<typeof libraryRpc>();
-  const [binding, setBinding] = useState<{ source: PackInput; review: Review } | null>(null);
-  const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [error, setError] = useState("");
-  const [reviewing, setReviewing] = useState(false);
-  const [installing, setInstalling] = useState(false);
+  const [flow, dispatch] = useReducer(packFlowTransition, source, initialPackFlow);
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const activeTicket = useRef<number | null>(null);
+  const onInstallBusyRef = useRef(onInstallBusy);
+  onInstallBusyRef.current = onInstallBusy;
 
   const autoStarted = useRef<{
     source: PackInput;
@@ -112,38 +120,74 @@ export function PackExplorer({
     environmentId: string | null;
   } | null>(null);
 
-  const reviewRunning = useRef(false);
   const canReview = state.workspace.projectId !== null && state.rootPath !== null;
   const { projectId, environmentId } = state.workspace;
-  const review = binding?.source === source ? binding.review : null;
 
   useEffect(() => {
-    setBinding(null);
-    setReceipt(null);
-    setError("");
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      request.current += 1;
+      activeTicket.current = null;
+      onInstallBusyRef.current(false);
+    };
+  }, []);
+
+  const installBusy = isPackInstallBusy(flow);
+
+  useEffect(() => {
+    onInstallBusyRef.current(installBusy);
+  }, [installBusy]);
+
+  useEffect(() => {
+    request.current += 1;
+    activeTicket.current = null;
+    dispatch({ type: "context_changed", source });
   }, [projectId, environmentId, source]);
 
   const startReview = useCallback(async () => {
-    if (!source || projectId === null || !canReview || reviewRunning.current || installing) return;
+    if (
+      !source ||
+      projectId === null ||
+      !canReview ||
+      activeTicket.current !== null ||
+      (flow.kind !== "awaiting_workspace" && flow.kind !== "review_failed")
+    )
+      return;
 
-    reviewRunning.current = true;
-    setError("");
-    setReviewing(true);
+    const ticket = ++request.current;
+    activeTicket.current = ticket;
+    dispatch({ type: "start_review", ticket, projectId, environmentId, canReview });
 
     try {
       const next = await rpc.call("packReview", { projectId, environmentId, source });
 
-      setBinding({ source, review: next });
+      if (mounted.current && ticket === request.current) {
+        dispatch({ type: "review_succeeded", ticket, review: next });
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Try again.");
+      if (mounted.current && ticket === request.current) {
+        dispatch({
+          type: "review_failed",
+          ticket,
+          error: reason instanceof Error ? reason.message : "Try again.",
+        });
+      }
     } finally {
-      reviewRunning.current = false;
-      setReviewing(false);
+      if (activeTicket.current === ticket) activeTicket.current = null;
     }
-  }, [canReview, environmentId, installing, projectId, rpc, source]);
+  }, [canReview, environmentId, flow.kind, projectId, rpc, source]);
 
   useEffect(() => {
-    if (source === null || projectId === null || !canReview || reviewing || installing) return;
+    if (
+      source === null ||
+      projectId === null ||
+      !canReview ||
+      flow.kind !== "awaiting_workspace" ||
+      activeTicket.current !== null
+    )
+      return;
 
     const previous = autoStarted.current;
 
@@ -156,42 +200,64 @@ export function PackExplorer({
 
     autoStarted.current = { source, projectId, environmentId };
     void startReview();
-  }, [canReview, environmentId, installing, projectId, reviewing, source, startReview]);
+  }, [canReview, environmentId, flow.kind, projectId, source, startReview]);
 
   async function confirm() {
     if (
-      review === null ||
-      review.projectId !== projectId ||
-      review.environmentId !== environmentId ||
-      installing
+      flow.kind !== "reviewed" ||
+      projectId === null ||
+      flow.review.projectId !== projectId ||
+      flow.review.environmentId !== environmentId ||
+      activeTicket.current !== null
     )
       return;
-    setInstalling(true);
-    onInstallBusy(true);
-    setError("");
+
+    const currentReview = flow.review;
+    const ticket = ++request.current;
+    activeTicket.current = ticket;
+    dispatch({ type: "start_install", ticket, projectId, environmentId });
 
     try {
-      setReceipt(
-        await rpc.call("packConfirm", { reviewId: review.reviewId, digest: review.digest }),
-      );
+      const nextReceipt = await rpc.call("packConfirm", {
+        reviewId: currentReview.reviewId,
+        digest: currentReview.digest,
+      });
+
+      if (mounted.current && ticket === request.current) {
+        dispatch({ type: "install_succeeded", ticket, receipt: nextReceipt });
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Try again.");
+      if (mounted.current && ticket === request.current) {
+        dispatch({
+          type: "install_failed",
+          ticket,
+          error: reason instanceof Error ? reason.message : "Try again.",
+        });
+      }
     } finally {
-      setInstalling(false);
-      onInstallBusy(false);
+      if (activeTicket.current === ticket) activeTicket.current = null;
     }
   }
 
   function cancel() {
-    setBinding(null);
-    setReceipt(null);
-    setError("");
-
+    if (flow.kind === "reviewing" || flow.kind === "installing") return;
+    request.current += 1;
+    activeTicket.current = null;
+    dispatch({ type: "cancel", source });
     onCancel();
   }
 
+  const receipt = flow.kind === "installed" ? flow.receipt : null;
+
+  const review: Review | null =
+    flow.kind === "reviewed" || flow.kind === "installing" ? flow.review : null;
+
   const hasReview =
     review !== null && review.projectId === projectId && review.environmentId === environmentId;
+
+  const reviewing = flow.kind === "reviewing";
+  const installing = flow.kind === "installing";
+  const error = flow.kind === "review_failed" || flow.kind === "reviewed" ? flow.error : "";
 
   return (
     <div className="sd-pack-review" data-drop-zone={source === null}>
@@ -363,13 +429,10 @@ export function PackExportForm({
   onClose(): void;
 }) {
   const rpc = useRpc<typeof libraryRpc>();
-
-  const [preview, setPreview] = useState<{ url: string; digest: string; pack: SkillPack } | null>(
-    null,
-  );
-
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [exportState, dispatch] = useReducer(exportTransition, undefined, initialExportState);
+  const mounted = useRef(true);
+  const requestCounter = useRef(0);
+  const activeRequest = useRef<number | null>(null);
 
   const suggestedSlug = collection.title
     .toLowerCase()
@@ -378,16 +441,29 @@ export function PackExportForm({
     .slice(0, 64);
 
   useEffect(() => {
-    if (preview === null) return;
+    mounted.current = true;
 
-    return () => URL.revokeObjectURL(preview.url);
-  }, [preview]);
+    return () => {
+      mounted.current = false;
+      requestCounter.current += 1;
+      activeRequest.current = null;
+    };
+  }, []);
+
+  const readyUrl = exportState.kind === "ready" ? exportState.url : null;
+
+  useEffect(() => {
+    if (readyUrl === null) return;
+
+    return () => URL.revokeObjectURL(readyUrl);
+  }, [readyUrl]);
 
   async function prepare(form: HTMLFormElement) {
+    if (exportState.kind === "exporting" || activeRequest.current !== null) return;
     const fields = new FormData(form);
-    setBusy(true);
-    setError("");
-    setPreview(null);
+    const requestId = ++requestCounter.current;
+    activeRequest.current = requestId;
+    dispatch({ type: "start", requestId });
 
     try {
       const result = await rpc.call("packExport", {
@@ -399,15 +475,27 @@ export function PackExportForm({
         license: String(fields.get("license") ?? ""),
       });
 
+      if (!mounted.current || requestId !== requestCounter.current) return;
+
       const pack = readPack(result.text);
       const url = URL.createObjectURL(new Blob([result.text], { type: "application/json" }));
-      setPreview({ url, pack, digest: result.digest });
+      dispatch({ type: "succeeded", requestId, url, pack, digest: result.digest });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Try again.");
+      if (mounted.current && requestId === requestCounter.current) {
+        dispatch({
+          type: "failed",
+          requestId,
+          error: reason instanceof Error ? reason.message : "Try again.",
+        });
+      }
     } finally {
-      setBusy(false);
+      if (activeRequest.current === requestId) activeRequest.current = null;
     }
   }
+
+  const busy = exportState.kind === "exporting";
+  const error = exportState.kind === "failed" ? exportState.error : "";
+  const preview = exportState.kind === "ready" ? exportState : null;
 
   return (
     <div className="sd-notice">

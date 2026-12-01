@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
   bentoColumns,
@@ -26,6 +26,20 @@ import type { RenderVerification } from "../workspace-contract";
 import type { EditorActions } from "./editor-actions";
 import { errorSchema, failureText, FieldValue } from "./editor-value";
 
+type BusyOp = "applying" | "reviewing" | "verifying" | "acting";
+
+type InspectorSnapshot = {
+  base: NodeInspection;
+  draft: NodeDraft;
+  reviewed: boolean;
+};
+
+type InspectorState =
+  | { kind: "loading" }
+  | { kind: "loadFailed"; error: string }
+  | ({ kind: "ready"; error: string | null } & InspectorSnapshot)
+  | ({ kind: "busy"; op: BusyOp; requestId: number } & InspectorSnapshot);
+
 export function NodeInspector({
   node,
   board,
@@ -39,23 +53,42 @@ export function NodeInspector({
   busy: boolean;
   actions: EditorActions;
 }) {
-  const [base, setBase] = useState<NodeInspection | null>(null);
-  const [draft, setDraft] = useState<NodeDraft | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [reviewed, setReviewed] = useState(false);
+  const [state, setState] = useState<InspectorState>({ kind: "loading" });
 
   const [verification, setVerification] = useState<{
     scope: string;
     value: RenderVerification;
   } | null>(null);
 
-  const disabled = busy || processing;
-  const dirty = base !== null && draft !== null && draftChanged(base.node, draft);
-  const current = useRef({ base, dirty, nodeRevision: node.updatedRevision });
-  current.current = { base, dirty, nodeRevision: node.updatedRevision };
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const disabled = busy || state.kind === "busy";
+
+  const dirty =
+    (state.kind === "ready" || state.kind === "busy") && draftChanged(state.base.node, state.draft);
+
+  const currentRef = useRef({
+    base: state.kind === "ready" || state.kind === "busy" ? state.base : null,
+    dirty,
+    nodeRevision: node.updatedRevision,
+  });
+
+  currentRef.current = {
+    base: state.kind === "ready" || state.kind === "busy" ? state.base : null,
+    dirty,
+    nodeRevision: node.updatedRevision,
+  };
+
   const inspectionRequest = useRef(0);
+  const opRequestRef = useRef(0);
   const inspect = useRef(actions.inspect);
   inspect.current = actions.inspect;
 
@@ -78,29 +111,45 @@ export function NodeInspector({
   if (verificationRequest.current.scope !== verificationScope)
     verificationRequest.current = { scope: verificationScope };
 
-  useEffect(() => setVerification(null), [verificationScope]);
   useEffect(() => {
-    if (dirty || (base !== null && base.node.updatedRevision >= node.updatedRevision)) return;
+    const existingBase = currentRef.current.base;
+
+    if (
+      currentRef.current.dirty ||
+      (existingBase !== null && existingBase.node.updatedRevision >= node.updatedRevision)
+    )
+      return;
+
     let live = true;
     const request = ++inspectionRequest.current;
     inspect.current(node.id).then(
       (result) => {
         if (
           !live ||
+          !mountedRef.current ||
           request !== inspectionRequest.current ||
-          current.current.dirty ||
-          result.node.updatedRevision < current.current.nodeRevision ||
-          (current.current.base?.node.updatedRevision ?? 0) > result.node.updatedRevision
+          currentRef.current.dirty ||
+          result.node.updatedRevision < currentRef.current.nodeRevision ||
+          (currentRef.current.base?.node.updatedRevision ?? 0) > result.node.updatedRevision
         )
           return;
-        setBase(result);
-        setDraft(draftFor(result.node));
-        setReviewed(false);
-        setError(null);
+        setState({
+          kind: "ready",
+          base: result,
+          draft: draftFor(result.node),
+          reviewed: false,
+          error: null,
+        });
       },
       (failure) => {
-        if (live && request === inspectionRequest.current)
-          setError(failureText(errorSchema.parse(failure)));
+        if (!live || !mountedRef.current || request !== inspectionRequest.current) return;
+        const message = failureText(errorSchema.parse(failure));
+
+        setState((current) =>
+          current.kind === "loading" || current.kind === "loadFailed"
+            ? { kind: "loadFailed", error: message }
+            : { ...current, kind: "ready", error: message },
+        );
       },
     );
 
@@ -110,49 +159,121 @@ export function NodeInspector({
   }, [node.id, node.updatedRevision, dirty]);
 
   function update<Key extends keyof NodeDraft>(key: Key, value: NodeDraft[Key]) {
-    setDraft((current) => (current === null ? null : { ...current, [key]: value }));
+    setState((current) =>
+      current.kind === "ready"
+        ? { ...current, draft: { ...current.draft, [key]: value } }
+        : current,
+    );
   }
 
-  async function perform(action: () => Promise<void>) {
-    setError(null);
-    setProcessing(true);
+  async function retryInitialLoad() {
+    if (state.kind !== "loadFailed" || busy) return;
+    const request = ++inspectionRequest.current;
+    setState({ kind: "loading" });
 
     try {
-      await action();
+      const latest = await actions.inspect(node.id);
+
+      if (!mountedRef.current || request !== inspectionRequest.current) return;
+
+      if (latest.node.updatedRevision < currentRef.current.nodeRevision)
+        throw new Error("The module changed while loading. Review latest again.");
+      setState({
+        kind: "ready",
+        base: latest,
+        draft: draftFor(latest.node),
+        reviewed: false,
+        error: null,
+      });
+      setVerification(null);
     } catch (failure) {
-      setError(failureText(errorSchema.parse(failure)));
-    } finally {
-      setProcessing(false);
+      if (!mountedRef.current) return;
+      setState({ kind: "loadFailed", error: failureText(errorSchema.parse(failure)) });
     }
   }
 
-  async function reviewLatest(discard = false) {
+  async function perform(
+    op: BusyOp,
+    action: (snapshot: InspectorSnapshot) => Promise<InspectorSnapshot | void>,
+  ) {
+    if (state.kind !== "ready" || busy) return;
+    const requestId = ++opRequestRef.current;
+
+    const snapshot: InspectorSnapshot = {
+      base: state.base,
+      draft: state.draft,
+      reviewed: state.reviewed,
+    };
+
+    setState({ kind: "busy", op, requestId, ...snapshot });
+
+    try {
+      const updated = await action(snapshot);
+
+      if (!mountedRef.current) return;
+
+      setState((current) => {
+        if (current.kind !== "busy" || current.requestId !== requestId) return current;
+
+        return {
+          kind: "ready",
+          base: updated?.base ?? current.base,
+          draft: updated?.draft ?? current.draft,
+          reviewed: updated?.reviewed ?? current.reviewed,
+          error: null,
+        };
+      });
+    } catch (failure) {
+      if (!mountedRef.current) return;
+      const message = failureText(errorSchema.parse(failure));
+
+      setState((current) => {
+        if (current.kind !== "busy" || current.requestId !== requestId) return current;
+
+        return {
+          kind: "ready",
+          base: current.base,
+          draft: current.draft,
+          reviewed: current.reviewed,
+          error: message,
+        };
+      });
+    }
+  }
+
+  async function reviewLatest(
+    snapshot: InspectorSnapshot,
+    discard = false,
+  ): Promise<InspectorSnapshot> {
     const request = ++inspectionRequest.current;
     const latest = await actions.inspect(node.id);
 
-    if (request !== inspectionRequest.current) return;
+    if (request !== inspectionRequest.current) return snapshot;
 
-    if (latest.node.updatedRevision < current.current.nodeRevision)
+    if (latest.node.updatedRevision < currentRef.current.nodeRevision)
       throw new Error("The module changed while loading. Review latest again.");
-    setDraft((current) =>
-      discard || current === null || base === null
-        ? draftFor(latest.node)
-        : mergeDraft(base.node, current, latest.node),
-    );
-    setBase(latest);
-    setReviewed(!discard);
-    setError(null);
+
     setVerification(null);
+
+    return {
+      base: latest,
+      draft: discard
+        ? draftFor(latest.node)
+        : mergeDraft(snapshot.base.node, snapshot.draft, latest.node),
+      reviewed: !discard,
+    };
   }
 
-  async function apply(fields?: NodeFields) {
-    if (!base || !draft) return;
-    const changes = fields ?? draftFields(base.node, draft, sources);
+  async function apply(
+    snapshot: InspectorSnapshot,
+    fields?: NodeFields,
+  ): Promise<InspectorSnapshot> {
+    const changes = fields ?? draftFields(snapshot.base.node, snapshot.draft, sources);
 
-    if (!Object.keys(changes).length) return;
+    if (!Object.keys(changes).length) return snapshot;
 
     const expectedVersions = Object.fromEntries(
-      Object.keys(changes).map((field) => [field, base.fieldVersions[field] ?? 0]),
+      Object.keys(changes).map((field) => [field, snapshot.base.fieldVersions[field] ?? 0]),
     );
 
     inspectionRequest.current += 1;
@@ -160,39 +281,37 @@ export function NodeInspector({
       id: node.id,
       fields: changes,
       expectedVersions,
-      label: `Edit ${base.node.title ?? node.id}`,
+      label: `Edit ${snapshot.base.node.title ?? node.id}`,
     });
 
     try {
       const request = ++inspectionRequest.current;
       const latest = await actions.inspect(node.id);
 
-      if (request !== inspectionRequest.current) return;
+      if (request !== inspectionRequest.current) return snapshot;
 
-      if (latest.node.updatedRevision < current.current.nodeRevision)
+      if (latest.node.updatedRevision < currentRef.current.nodeRevision)
         throw new Error("The saved module changed again.");
-      setBase(latest);
-      setDraft(fields ? mergeDraft(base.node, draft, latest.node) : draftFor(latest.node));
-      setReviewed(false);
       setVerification(null);
+
+      return {
+        base: latest,
+        draft: fields
+          ? mergeDraft(snapshot.base.node, snapshot.draft, latest.node)
+          : draftFor(latest.node),
+        reviewed: false,
+      };
     } catch {
       throw new Error("Change saved. Review latest to reload the editor.");
     }
   }
 
-  const errorBanner = error ? (
-    <p
-      className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
-      role="alert"
-    >
-      {error}
-    </p>
-  ) : null;
-
-  if (!base || !draft)
+  if (state.kind === "loading" || state.kind === "loadFailed")
     return (
       <div className="cnv-editor-form">
-        {errorBanner ?? (
+        {state.kind === "loadFailed" ? (
+          <ErrorBanner error={state.error} />
+        ) : (
           <p className="cnv-muted" aria-busy="true">
             Loading module…
           </p>
@@ -200,13 +319,17 @@ export function NodeInspector({
         <button
           type="button"
           className="cnv-button"
-          disabled={disabled || error === null}
-          onClick={() => void perform(() => reviewLatest(true))}
+          disabled={disabled || state.kind === "loading"}
+          onClick={() => void retryInitialLoad()}
         >
           Review latest
         </button>
       </div>
     );
+
+  const { base, draft, reviewed } = state;
+  const error = state.kind === "ready" ? state.error : null;
+  const submitting = state.kind === "busy" && state.op === "applying";
 
   const bindingColumns =
     sources.find((entry) => entry.source.definition.id === draft.bindingSource)?.dataset?.columns ??
@@ -230,16 +353,7 @@ export function NodeInspector({
       onSubmit={(event) => {
         event.preventDefault();
 
-        if (!disabled && dirty)
-          void perform(async () => {
-            setSubmitting(true);
-
-            try {
-              await apply();
-            } finally {
-              setSubmitting(false);
-            }
-          });
+        if (!disabled && dirty) void perform("applying", (snapshot) => apply(snapshot));
       }}
     >
       {node.updatedRevision > base.node.updatedRevision ? (
@@ -253,7 +367,7 @@ export function NodeInspector({
           type="button"
           className="cnv-button"
           disabled={disabled}
-          onClick={() => void perform(() => reviewLatest())}
+          onClick={() => void perform("reviewing", (snapshot) => reviewLatest(snapshot))}
         >
           Review latest
         </button>
@@ -262,7 +376,7 @@ export function NodeInspector({
             type="button"
             className="cnv-button"
             disabled={disabled}
-            onClick={() => void perform(() => reviewLatest(true))}
+            onClick={() => void perform("reviewing", (snapshot) => reviewLatest(snapshot, true))}
           >
             Discard draft
           </button>
@@ -512,8 +626,10 @@ export function NodeInspector({
                 className="cnv-button"
                 disabled={disabled}
                 onClick={() =>
-                  void perform(() =>
-                    apply({ evidence: evidenceFor(draft.evidenceSources, sources, true) }),
+                  void perform("applying", (snapshot) =>
+                    apply(snapshot, {
+                      evidence: evidenceFor(snapshot.draft.evidenceSources, sources, true),
+                    }),
                   )
                 }
               >
@@ -537,11 +653,11 @@ export function NodeInspector({
           className="cnv-button"
           disabled={disabled}
           onClick={() =>
-            void perform(async () => {
+            void perform("verifying", async () => {
               const request = verificationRequest.current;
               const result = await actions.verify(node.id);
 
-              if (request === verificationRequest.current)
+              if (mountedRef.current && request === verificationRequest.current)
                 setVerification({ scope: verificationScope, value: result });
             })
           }
@@ -573,7 +689,7 @@ export function NodeInspector({
           type="button"
           className="cnv-button"
           disabled={disabled}
-          onClick={() => void perform(() => actions.pin(node))}
+          onClick={() => void perform("acting", () => actions.pin(node))}
         >
           {node.pinned ? "Unpin" : "Pin"}
         </button>
@@ -582,7 +698,7 @@ export function NodeInspector({
             type="button"
             className="cnv-button"
             disabled={disabled}
-            onClick={() => void perform(() => actions.resetPosition(node))}
+            onClick={() => void perform("acting", () => actions.resetPosition(node))}
           >
             Reset position
           </button>
@@ -591,7 +707,7 @@ export function NodeInspector({
           type="button"
           className="cnv-button"
           disabled={disabled || dirty}
-          onClick={() => void perform(() => actions.duplicate(node.id))}
+          onClick={() => void perform("acting", () => actions.duplicate(node.id))}
         >
           Duplicate
         </button>
@@ -599,7 +715,7 @@ export function NodeInspector({
           type="button"
           className="cnv-button"
           disabled={disabled || dirty}
-          onClick={() => void perform(() => actions.hide(node))}
+          onClick={() => void perform("acting", () => actions.hide(node))}
         >
           Hide
         </button>
@@ -658,6 +774,34 @@ function ErrorBanner({ error }: { error: string | null }) {
   ) : null;
 }
 
+interface FlowDraft {
+  flow: "row" | "column" | "wrap" | "bento";
+  gap: string;
+  weight: string;
+  span: string;
+  columns: string;
+}
+
+type FlowSaveStatus = { kind: "idle"; error: string | null } | { kind: "saving" };
+
+interface FlowEditorState {
+  base: Composition;
+  draft: FlowDraft;
+  status: FlowSaveStatus;
+}
+
+function flowDraftFrom(composition: Composition, nodeId: string): FlowDraft {
+  const initial = selectedFlow(composition.root, nodeId);
+
+  return {
+    flow: initial?.parent.flow ?? "row",
+    gap: String(initial?.parent.gap ?? 24),
+    weight: String(initial?.leaf.weight ?? 1),
+    span: String(initial?.leaf.span ?? 1),
+    columns: String(initial?.parent.columns ?? bentoColumns),
+  };
+}
+
 function FlowEditor({
   composition,
   nodeId,
@@ -670,75 +814,95 @@ function FlowEditor({
   onCompose(value: Composition): Promise<void>;
 }) {
   const selected = selectedFlow(composition.root, nodeId);
-  const [base, setBase] = useState(composition);
-  const initial = selectedFlow(base.root, nodeId);
-  const [flow, setFlow] = useState(initial?.parent.flow ?? "row");
-  const [gap, setGap] = useState(String(initial?.parent.gap ?? 24));
-  const [weight, setWeight] = useState(String(initial?.leaf.weight ?? 1));
-  const [span, setSpan] = useState(String(initial?.leaf.span ?? 1));
-  const [columns, setColumns] = useState(String(initial?.parent.columns ?? bentoColumns));
-  const [error, setError] = useState<string | null>(null);
-  const [processing, setProcessing] = useState(false);
+
+  const [state, setState] = useState<FlowEditorState>(() => ({
+    base: composition,
+    draft: flowDraftFrom(composition, nodeId),
+    status: { kind: "idle", error: null },
+  }));
+
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const initial = selectedFlow(state.base.root, nodeId);
+
+  const changed = useMemo(() => {
+    if (!initial) return false;
+
+    return (
+      state.draft.flow !== initial.parent.flow ||
+      state.draft.gap !== String(initial.parent.gap ?? 24) ||
+      state.draft.weight !== String(initial.leaf.weight ?? 1) ||
+      state.draft.span !== String(initial.leaf.span ?? 1) ||
+      state.draft.columns !== String(initial.parent.columns ?? bentoColumns)
+    );
+  }, [initial, state.draft]);
+
+  const stale = useMemo(
+    () => JSON.stringify(state.base) !== JSON.stringify(composition),
+    [state.base, composition],
+  );
 
   if (!selected || !initial) return null;
-  const currentSelection = selected;
 
-  const changed =
-    flow !== initial.parent.flow ||
-    gap !== String(initial.parent.gap ?? 24) ||
-    weight !== String(initial.leaf.weight ?? 1) ||
-    span !== String(initial.leaf.span ?? 1) ||
-    columns !== String(initial.parent.columns ?? bentoColumns);
+  const processing = state.status.kind === "saving";
+  const error = state.status.kind === "idle" ? state.status.error : null;
 
-  const stale = JSON.stringify(base) !== JSON.stringify(composition);
+  function updateDraft<Key extends keyof FlowDraft>(key: Key, value: FlowDraft[Key]) {
+    setState((current) => ({ ...current, draft: { ...current.draft, [key]: value } }));
+  }
 
   function review() {
-    setBase(composition);
-    setFlow(currentSelection.parent.flow);
-    setGap(String(currentSelection.parent.gap ?? 24));
-    setWeight(String(currentSelection.leaf.weight ?? 1));
-    setSpan(String(currentSelection.leaf.span ?? 1));
-    setColumns(String(currentSelection.parent.columns ?? bentoColumns));
-    setError(null);
+    setState({
+      base: composition,
+      draft: flowDraftFrom(composition, nodeId),
+      status: { kind: "idle", error: null },
+    });
   }
 
   async function save(direction = 0) {
-    setError(null);
-    setProcessing(true);
+    if (state.status.kind === "saving") return;
+    setState((current) => ({ ...current, status: { kind: "saving" } }));
 
     try {
       if (stale) throw new Error("The layout changed. Review the latest layout before applying.");
 
       const next = compositionSchema.parse(
         changeFlow(
-          base,
+          state.base,
           nodeId,
           {
-            flow,
-            gap: Number(gap),
-            weight: Number(weight),
-            span: Math.min(Number(span), Number(columns)),
-            columns: Number(columns),
+            flow: state.draft.flow,
+            gap: Number(state.draft.gap),
+            weight: Number(state.draft.weight),
+            span: Math.min(Number(state.draft.span), Number(state.draft.columns)),
+            columns: Number(state.draft.columns),
           },
           direction,
         ),
       );
 
       await onCompose(next);
-      setBase(next);
-      const normalized = selectedFlow(next.root, nodeId);
 
-      if (normalized) {
-        setFlow(normalized.parent.flow);
-        setGap(String(normalized.parent.gap ?? 24));
-        setWeight(String(normalized.leaf.weight ?? 1));
-        setSpan(String(normalized.leaf.span ?? 1));
-        setColumns(String(normalized.parent.columns ?? bentoColumns));
-      }
+      if (!mountedRef.current) return;
+      setState({
+        base: next,
+        draft: flowDraftFrom(next, nodeId),
+        status: { kind: "idle", error: null },
+      });
     } catch (failure) {
-      setError(failureText(errorSchema.parse(failure)));
-    } finally {
-      setProcessing(false);
+      if (!mountedRef.current) return;
+      setState((current) => ({
+        ...current,
+        status: { kind: "idle", error: failureText(errorSchema.parse(failure)) },
+      }));
     }
   }
 
@@ -755,9 +919,10 @@ function FlowEditor({
           Group flow
           <select
             aria-label="Group flow"
-            value={flow}
+            value={state.draft.flow}
             onChange={(event) =>
-              setFlow(
+              updateDraft(
+                "flow",
                 event.target.value === "column"
                   ? "column"
                   : event.target.value === "wrap"
@@ -781,12 +946,12 @@ function FlowEditor({
             type="number"
             min={0}
             max={120}
-            value={gap}
-            onChange={(event) => setGap(event.target.value)}
+            value={state.draft.gap}
+            onChange={(event) => updateDraft("gap", event.target.value)}
           />
         </label>
       </div>
-      {flow === "bento" ? (
+      {state.draft.flow === "bento" ? (
         <div className="grid grid-cols-2 items-start gap-3 min-w-0">
           <label className="cnv-field">
             Columns
@@ -795,8 +960,8 @@ function FlowEditor({
               type="number"
               min={1}
               max={6}
-              value={columns}
-              onChange={(event) => setColumns(event.target.value)}
+              value={state.draft.columns}
+              onChange={(event) => updateDraft("columns", event.target.value)}
             />
           </label>
           <label className="cnv-field">
@@ -805,9 +970,9 @@ function FlowEditor({
               aria-label="Bento span"
               type="number"
               min={1}
-              max={Number(columns) || bentoColumns}
-              value={span}
-              onChange={(event) => setSpan(event.target.value)}
+              max={Number(state.draft.columns) || bentoColumns}
+              value={state.draft.span}
+              onChange={(event) => updateDraft("span", event.target.value)}
             />
           </label>
         </div>
@@ -820,8 +985,8 @@ function FlowEditor({
             min={0.25}
             max={8}
             step={0.25}
-            value={weight}
-            onChange={(event) => setWeight(event.target.value)}
+            value={state.draft.weight}
+            onChange={(event) => updateDraft("weight", event.target.value)}
           />
         </label>
       )}

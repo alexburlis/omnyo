@@ -31,6 +31,25 @@ const KIND_GLYPH: Record<HistoryKind, string> = {
   problem: "AlertTriangle",
 };
 
+type OlderPageState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; error: SmError };
+
+type LogState =
+  | { kind: "loading-initial"; generation: number }
+  | { kind: "error-initial"; generation: number; error: SmError }
+  | {
+      kind: "ready";
+      generation: number;
+      entries: HistoryEntry[];
+      nextCursor: number | null;
+      newCount: number;
+      older: OlderPageState;
+    };
+
+type OutputState =
+  | { kind: "loading"; invocationId: string; generation: number; pages: LogPage[] }
+  | { kind: "ready"; invocationId: string; generation: number; pages: LogPage[] }
+  | { kind: "error"; invocationId: string; generation: number; pages: LogPage[]; error: SmError };
+
 function dayLabel(at: number, now: number): string {
   const date = new Date(at);
   const today = new Date(now);
@@ -55,15 +74,22 @@ export function InstanceLog({
   const client = useSmClient();
   const [filters, setFilters] = useState<string[]>([]);
   const [search, setSearch] = useState("");
-  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
-  const [error, setError] = useState<SmError | null>(null);
-  const [olderError, setOlderError] = useState<SmError | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [newCount, setNewCount] = useState(0);
+  const [logState, setLogState] = useState<LogState>({ kind: "loading-initial", generation: 0 });
   const [outputFor, setOutputFor] = useState<string | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const searchId = useId();
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const logStateRef = useRef(logState);
+  logStateRef.current = logState;
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const kinds = useMemo(() => {
     const selected = FILTERS.filter((filter) => filters.includes(filter.id)).flatMap(
@@ -73,47 +99,90 @@ export function InstanceLog({
     return selected.length === 0 ? ALL_KINDS : selected;
   }, [filters]);
 
-  const loadFirst = useCallback(async () => {
-    try {
-      const page = await client.call("sm_history_list", { instanceId, before: null, limit, kinds });
+  const instanceUpdatedAt = useInstance(instanceId).updatedAt;
+  const latestUpdatedAtRef = useRef(instanceUpdatedAt);
+  latestUpdatedAtRef.current = instanceUpdatedAt;
+  const syncedUpdatedAtRef = useRef<number | null>(null);
 
-      setEntries((previous) => {
-        if (previous !== null && previous.length > 0) {
-          const newest = previous[0]?.seq ?? 0;
-          const fresh = page.entries.filter((entry) => entry.seq > newest).length;
-          const scrolled = (listRef.current?.closest(".stm-page-body")?.scrollTop ?? 0) > 80;
+  const loadFirst = useCallback(
+    async (generation: number) => {
+      try {
+        const page = await client.call("sm_history_list", {
+          instanceId,
+          before: null,
+          limit,
+          kinds,
+        });
 
-          if (scrolled && fresh > 0) setNewCount((count) => count + fresh);
-        }
+        if (!mountedRef.current || generationRef.current !== generation) return;
 
-        return page.entries;
-      });
-      setNextCursor(page.nextCursor);
-      setError(null);
-    } catch (caught) {
-      setError(errorFromCatch(caught instanceof Error ? caught : null));
-    }
-  }, [client, instanceId, kinds, limit]);
+        setLogState((previous) => {
+          let newCount = 0;
+
+          if (
+            previous.kind === "ready" &&
+            previous.generation === generation &&
+            previous.entries.length > 0
+          ) {
+            const newest = previous.entries[0]?.seq ?? 0;
+            const fresh = page.entries.filter((entry) => entry.seq > newest).length;
+            const scrolled = (listRef.current?.closest(".stm-page-body")?.scrollTop ?? 0) > 80;
+
+            newCount = scrolled && fresh > 0 ? previous.newCount + fresh : previous.newCount;
+          }
+
+          return {
+            kind: "ready",
+            generation,
+            entries: page.entries,
+            nextCursor: page.nextCursor,
+            newCount,
+            older: { kind: "idle" },
+          };
+        });
+      } catch (caught) {
+        if (!mountedRef.current || generationRef.current !== generation) return;
+
+        setLogState({
+          kind: "error-initial",
+          generation,
+          error: errorFromCatch(caught instanceof Error ? caught : null),
+        });
+      }
+    },
+    [client, instanceId, kinds, limit],
+  );
 
   const loadFirstRef = useRef(loadFirst);
-
   loadFirstRef.current = loadFirst;
 
   useEffect(() => {
-    setEntries(null);
-    void loadFirst();
+    const generation = ++generationRef.current;
+    syncedUpdatedAtRef.current = latestUpdatedAtRef.current;
+    setLogState({ kind: "loading-initial", generation });
+    void loadFirst(generation);
   }, [loadFirst]);
 
-  const instanceUpdatedAt = useInstance(instanceId).updatedAt;
-
   useEffect(() => {
-    if (instanceUpdatedAt !== null) void loadFirstRef.current();
+    if (instanceUpdatedAt === null || instanceUpdatedAt === syncedUpdatedAtRef.current) return;
+
+    syncedUpdatedAtRef.current = instanceUpdatedAt;
+    void loadFirstRef.current(generationRef.current);
   }, [instanceUpdatedAt]);
 
   const loadOlder = async () => {
-    if (nextCursor === null) return;
+    const current = logStateRef.current;
 
-    setLoadingOlder(true);
+    if (current.kind !== "ready" || current.nextCursor === null || current.older.kind === "loading")
+      return;
+
+    const { generation, nextCursor } = current;
+
+    setLogState((previous) =>
+      previous.kind === "ready" && previous.generation === generation
+        ? { ...previous, older: { kind: "loading" } }
+        : previous,
+    );
 
     try {
       const page = await client.call("sm_history_list", {
@@ -123,15 +192,39 @@ export function InstanceLog({
         kinds,
       });
 
-      setEntries((previous) => [...(previous ?? []), ...page.entries]);
-      setNextCursor(page.nextCursor);
-      setOlderError(null);
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      setLogState((previous) =>
+        previous.kind === "ready" && previous.generation === generation
+          ? {
+              ...previous,
+              entries: [...previous.entries, ...page.entries],
+              nextCursor: page.nextCursor,
+              older: { kind: "idle" },
+            }
+          : previous,
+      );
     } catch (caught) {
-      setOlderError(errorFromCatch(caught instanceof Error ? caught : null));
-    } finally {
-      setLoadingOlder(false);
+      if (!mountedRef.current || generationRef.current !== generation) return;
+
+      const olderError = errorFromCatch(caught instanceof Error ? caught : null);
+
+      setLogState((previous) =>
+        previous.kind === "ready" && previous.generation === generation
+          ? { ...previous, older: { kind: "error", error: olderError } }
+          : previous,
+      );
     }
   };
+
+  const entries = logState.kind === "ready" ? logState.entries : null;
+  const newCount = logState.kind === "ready" ? logState.newCount : 0;
+  const nextCursor = logState.kind === "ready" ? logState.nextCursor : null;
+
+  const olderError =
+    logState.kind === "ready" && logState.older.kind === "error" ? logState.older.error : null;
+
+  const loadingOlder = logState.kind === "ready" && logState.older.kind === "loading";
 
   const visible = (entries ?? []).filter(
     (entry) =>
@@ -184,7 +277,7 @@ export function InstanceLog({
           <Button
             icon="ArrowReloadHorizontal"
             ariaLabel="Refresh log"
-            onClick={() => void loadFirst()}
+            onClick={() => void loadFirst(generationRef.current)}
           />
         </div>
       )}
@@ -193,15 +286,19 @@ export function InstanceLog({
           type="button"
           className="self-center px-2.5 py-0.5 rounded-full border border-border bg-popover font-[inherit] text-xs cursor-pointer"
           onClick={() => {
-            setNewCount(0);
+            setLogState((previous) =>
+              previous.kind === "ready" ? { ...previous, newCount: 0 } : previous,
+            );
             listRef.current?.closest(".stm-page-body")?.scrollTo({ top: 0 });
           }}
         >
           {newCount} new event{newCount === 1 ? "" : "s"}
         </button>
       ) : null}
-      {error !== null ? <ErrorAlert error={error} onRetry={() => void loadFirst()} /> : null}
-      {entries === null && error === null ? <Skeleton rows={compact ? 3 : 8} height={22} /> : null}
+      {logState.kind === "error-initial" ? (
+        <ErrorAlert error={logState.error} onRetry={() => void loadFirst(generationRef.current)} />
+      ) : null}
+      {logState.kind === "loading-initial" ? <Skeleton rows={compact ? 3 : 8} height={22} /> : null}
       {entries !== null && visible.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">No events yet.</p>
       ) : null}
@@ -342,34 +439,77 @@ function LogRow({
 
 export function OutputDialog({ invocationId, onClose }: { invocationId: string; onClose(): void }) {
   const client = useSmClient();
-  const [pages, setPages] = useState<LogPage[]>([]);
-  const [error, setError] = useState<SmError | null>(null);
-  const [loading, setLoading] = useState(true);
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const load = useCallback(
-    async (cursor: number) => {
-      setLoading(true);
+  const [state, setState] = useState<OutputState>({
+    kind: "loading",
+    invocationId,
+    generation: 0,
+    pages: [],
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadPage = useCallback(
+    async (targetId: string, generation: number, cursor: number) => {
+      setState((previous) =>
+        previous.invocationId === targetId && previous.generation === generation
+          ? { kind: "loading", invocationId: targetId, generation, pages: previous.pages }
+          : previous,
+      );
 
       try {
-        const page = await client.call("sm_log_read", { invocationId, cursor, limit: 32768 });
+        const page = await client.call("sm_log_read", {
+          invocationId: targetId,
+          cursor,
+          limit: 32768,
+        });
 
-        setPages((previous) => [...previous, page]);
-        setError(null);
+        if (!mountedRef.current || generationRef.current !== generation) return;
+
+        setState((previous) => {
+          if (previous.invocationId !== targetId || previous.generation !== generation)
+            return previous;
+
+          return {
+            kind: "ready",
+            invocationId: targetId,
+            generation,
+            pages: [...previous.pages, page],
+          };
+        });
       } catch (caught) {
-        setError(errorFromCatch(caught instanceof Error ? caught : null));
-      } finally {
-        setLoading(false);
+        if (!mountedRef.current || generationRef.current !== generation) return;
+
+        const error = errorFromCatch(caught instanceof Error ? caught : null);
+
+        setState((previous) =>
+          previous.invocationId === targetId && previous.generation === generation
+            ? { kind: "error", invocationId: targetId, generation, pages: previous.pages, error }
+            : previous,
+        );
       }
     },
-    [client, invocationId],
+    [client],
   );
 
   useEffect(() => {
-    void load(0);
-  }, [load]);
+    const generation = ++generationRef.current;
+    setState({ kind: "loading", invocationId, generation, pages: [] });
+    void loadPage(invocationId, generation, 0);
+  }, [invocationId, loadPage]);
 
+  const pages = state.pages;
   const last = pages.at(-1);
   const text = pages.map((page) => page.text).join("");
+  const loading = state.kind === "loading";
 
   return (
     <Dialog
@@ -379,9 +519,12 @@ export function OutputDialog({ invocationId, onClose }: { invocationId: string; 
       wide
       footer={<Button onClick={onClose}>Close</Button>}
     >
-      {error === null ? null : (
-        <ErrorAlert error={error} onRetry={() => void load(last?.nextCursor ?? 0)} />
-      )}
+      {state.kind === "error" ? (
+        <ErrorAlert
+          error={state.error}
+          onRetry={() => void loadPage(state.invocationId, state.generation, last?.nextCursor ?? 0)}
+        />
+      ) : null}
       {pages.length === 0 && loading ? <Skeleton rows={6} height={14} /> : null}
       {pages.length > 0 ? (
         <pre className="max-h-[50vh] overflow-auto m-0 p-2.5 rounded-lg bg-surface-recessed text-xs whitespace-pre-wrap [overflow-wrap:anywhere] font-mono">
@@ -394,7 +537,10 @@ export function OutputDialog({ invocationId, onClose }: { invocationId: string; 
         </p>
       ) : null}
       {last?.nextCursor != null ? (
-        <Button pending={loading} onClick={() => void load(last.nextCursor ?? 0)}>
+        <Button
+          pending={loading}
+          onClick={() => void loadPage(state.invocationId, state.generation, last.nextCursor ?? 0)}
+        >
           Load more
         </Button>
       ) : null}

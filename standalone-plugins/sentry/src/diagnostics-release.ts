@@ -4,6 +4,7 @@ import { sha } from "./contract-fields";
 import { SentryClient, SentryFailure } from "./intake";
 import { assertRequiredChecks, diagnosticsReleaseSchema } from "./repair-result-contract";
 import type { Connection, SentryRunner } from "./runner";
+import { assertNever } from "./state-machine";
 
 const leaseMinutes = 24 * 60;
 
@@ -24,9 +25,57 @@ export const diagnosticsHoldSchema = z.object({
 
 export type DiagnosticsHold = z.infer<typeof diagnosticsHoldSchema>;
 
+type HoldPhase =
+  | { kind: "pending"; reason: string | null }
+  | { kind: "paused"; until: string; reason: string | null }
+  | { kind: "resumed" }
+  | { kind: "interrupted"; reason: string };
+
+function decodeHoldPhase(hold: DiagnosticsHold): HoldPhase {
+  switch (hold.state) {
+    case "pending":
+      return { kind: "pending", reason: hold.reason };
+    case "paused":
+      if (hold.until) return { kind: "paused", until: hold.until, reason: hold.reason };
+
+      return { kind: "pending", reason: hold.reason };
+    case "resumed":
+      return { kind: "resumed" };
+    case "interrupted":
+      return { kind: "interrupted", reason: hold.reason ?? "Diagnostics pause interrupted" };
+    default:
+      return assertNever(hold.state);
+  }
+}
+
+function encodeHoldPhase(
+  hold: DiagnosticsHold,
+  phase: HoldPhase,
+  checkedAt: number,
+): DiagnosticsHold {
+  switch (phase.kind) {
+    case "pending":
+      return { ...hold, state: "pending", until: null, reason: phase.reason, checkedAt };
+    case "paused":
+      return { ...hold, state: "paused", until: phase.until, reason: phase.reason, checkedAt };
+    case "resumed":
+      return { ...hold, state: "resumed", until: null, reason: null, checkedAt };
+    case "interrupted":
+      return { ...hold, state: "interrupted", until: null, reason: phase.reason, checkedAt };
+    default:
+      return assertNever(phase);
+  }
+}
+
+type FlowRunner =
+  | { kind: "idle" }
+  | { kind: "running"; work: Promise<void> }
+  | { kind: "runningQueued"; work: Promise<void> }
+  | { kind: "disposing"; work: Promise<void>; done: Promise<void> }
+  | { kind: "disposed" };
+
 export class DiagnosticsReleaseFlow {
-  private running: Promise<void> | null = null;
-  private disposed = false;
+  private flow: FlowRunner = { kind: "idle" };
 
   constructor(
     private readonly runner: SentryRunner,
@@ -136,15 +185,50 @@ export class DiagnosticsReleaseFlow {
   }
 
   async reconcile(): Promise<void> {
-    if (this.disposed) return;
+    switch (this.flow.kind) {
+      case "disposed":
+        return;
+      case "disposing":
+        return this.flow.done;
+      case "running": {
+        const { work } = this.flow;
+        this.flow = { kind: "runningQueued", work };
 
-    if (this.running) return this.running;
-    this.running = this.checkNext();
+        return work;
+      }
 
+      case "runningQueued":
+        return this.flow.work;
+      case "idle": {
+        const work = this.runLoop();
+        this.flow = { kind: "running", work };
+
+        return work;
+      }
+
+      default:
+        return assertNever(this.flow);
+    }
+  }
+
+  private async runLoop(): Promise<void> {
     try {
-      await this.running;
-    } finally {
-      this.running = null;
+      while (true) {
+        await this.checkNext();
+
+        if (this.flow.kind === "runningQueued") {
+          this.flow = { kind: "running", work: this.flow.work };
+          continue;
+        }
+
+        if (this.flow.kind === "running") this.flow = { kind: "idle" };
+
+        return;
+      }
+    } catch (error) {
+      if (this.flow.kind === "running" || this.flow.kind === "runningQueued")
+        this.flow = { kind: "idle" };
+      throw error;
     }
   }
 
@@ -156,45 +240,59 @@ export class DiagnosticsReleaseFlow {
     const config = await this.connection();
 
     for (const hold of pending) {
-      if (this.disposed) return;
-      let next: DiagnosticsHold;
+      if (this.flow.kind === "disposing" || this.flow.kind === "disposed") return;
+      const phase = decodeHoldPhase(hold);
+      let nextPhase: HoldPhase;
 
       try {
-        next = await this.advance(hold, config);
+        nextPhase = await this.advance(hold, phase, config);
       } catch (error) {
-        next = {
-          ...hold,
-          reason: error instanceof SentryFailure ? error.code : "diagnostics-check-unavailable",
-        };
+        const reason =
+          error instanceof SentryFailure ? error.code : "diagnostics-check-unavailable";
+
+        nextPhase =
+          phase.kind === "paused"
+            ? { kind: "paused", until: phase.until, reason }
+            : phase.kind === "pending"
+              ? { kind: "pending", reason }
+              : phase;
       }
 
-      store.saveDiagnosticsHold({ ...next, checkedAt: Date.now() });
+      store.saveDiagnosticsHold(encodeHoldPhase(hold, nextPhase, Date.now()));
     }
 
     this.runner.changed();
   }
 
-  private async advance(hold: DiagnosticsHold, config: Connection): Promise<DiagnosticsHold> {
+  private async advance(
+    hold: DiagnosticsHold,
+    phase: HoldPhase,
+    config: Connection,
+  ): Promise<HoldPhase> {
+    if (phase.kind === "resumed" || phase.kind === "interrupted") return phase;
     const { route, issue } = hold;
     const { store } = this.runner;
 
-    const interrupt = (reason: string): DiagnosticsHold => ({
-      ...hold,
-      state: "interrupted",
-      reason,
-    });
+    const withReason = (reason: string): HoldPhase =>
+      phase.kind === "paused"
+        ? { kind: "paused", until: phase.until, reason }
+        : { kind: "pending", reason };
 
     if (!config.apiToken || config.apiOrigin !== hold.apiOrigin)
-      return { ...hold, reason: "Sentry access or the original region is unavailable" };
+      return withReason("Sentry access or the original region is unavailable");
     const client = new SentryClient(hold.apiOrigin, config.apiToken, this.transport);
     const current = await client.diagnosticsIssueState(route, issue.id);
 
-    if (
-      hold.until
-        ? current.status !== "ignored" || current.until !== hold.until
-        : current.status !== "unresolved" || current.hasCondition
-    )
-      return interrupt("Issue disposition changed outside the diagnostics pause");
+    const expectedUnchanged =
+      phase.kind === "paused"
+        ? current.status === "ignored" && current.until === phase.until
+        : current.status === "unresolved" && !current.hasCondition;
+
+    if (!expectedUnchanged)
+      return {
+        kind: "interrupted",
+        reason: "Issue disposition changed outside the diagnostics pause",
+      };
 
     const live = store.getRoute(route.id);
 
@@ -205,39 +303,71 @@ export class DiagnosticsReleaseFlow {
       this.ownsIssue(hold.runId, issue.key);
 
     if (!allowed) {
-      if (hold.until) await client.setDiagnosticsPause(route, issue.id, null, hold.until);
+      if (phase.kind === "paused")
+        await client.setDiagnosticsPause(route, issue.id, null, phase.until);
 
-      return interrupt("The diagnostics pause's route or ownership changed");
+      return { kind: "interrupted", reason: "The diagnostics pause's route or ownership changed" };
     }
 
     const releaseState = await client.diagnosticReleaseState(route, hold.release, hold.commit);
 
     if (releaseState === "identity-unconfirmed")
-      return { ...hold, reason: "The release record does not prove the exact project and commit" };
+      return withReason("The release record does not prove the exact project and commit");
 
     if (releaseState === "shipped") {
-      if (hold.until) await client.setDiagnosticsPause(route, issue.id, null, hold.until);
+      if (phase.kind === "paused")
+        await client.setDiagnosticsPause(route, issue.id, null, phase.until);
 
-      return { ...hold, until: null, state: "resumed", reason: null };
+      return { kind: "resumed" };
     }
 
-    if (hold.until && Date.parse(hold.until) - Date.now() > renewWithinMs)
-      return { ...hold, reason: null };
+    if (phase.kind === "paused" && Date.parse(phase.until) - Date.now() > renewWithinMs)
+      return { kind: "paused", until: phase.until, reason: null };
 
-    // Recheck local ownership after the provider read before creating or extending a pause.
     if (
       store.getRoute(route.id).version !== route.version ||
       !this.ownsIssue(hold.runId, issue.key)
     )
-      return { ...hold, reason: "The diagnostics pause's route or ownership changed" };
+      return withReason("The diagnostics pause's route or ownership changed");
 
-    const until = await client.setDiagnosticsPause(route, issue.id, leaseMinutes, hold.until);
+    const currentUntil = phase.kind === "paused" ? phase.until : null;
+    const until = await client.setDiagnosticsPause(route, issue.id, leaseMinutes, currentUntil);
 
-    return { ...hold, until, state: "paused", reason: null };
+    if (!until) throw new SentryFailure("diagnostics-pause-readback-unconfirmed");
+
+    return { kind: "paused", until, reason: null };
   }
 
   async dispose() {
-    this.disposed = true;
-    await this.running;
+    switch (this.flow.kind) {
+      case "disposed":
+        return;
+      case "disposing":
+        return this.flow.done;
+      case "idle":
+        this.flow = { kind: "disposed" };
+
+        return;
+      case "running":
+      case "runningQueued": {
+        const { work } = this.flow;
+
+        const done = work.then(
+          () => {
+            this.flow = { kind: "disposed" };
+          },
+          () => {
+            this.flow = { kind: "disposed" };
+          },
+        );
+
+        this.flow = { kind: "disposing", work, done };
+
+        return done;
+      }
+
+      default:
+        return assertNever(this.flow);
+    }
   }
 }

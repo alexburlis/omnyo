@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
-import plugin from "./server.ts";
+import plugin, { transitionCoordinator } from "./server.ts";
 
 const REASON = "The requested change is complete and verified.";
 
@@ -810,4 +810,119 @@ test("an approval being answered stays pinned while its chats leave Ready", asyn
   await rpc("ready_ids");
   await settle();
   assert.equal(host.harness.pendingInteractions.length, 1);
+});
+
+test("clears sticky approving state after approval RPC fails so later unready chats withdraw", async (t) => {
+  const { host, state, rpc } = await proposeSetup(t, [
+    { id: "first", title: "First", work: work() },
+  ]);
+
+  state.archiveFailure.add("first");
+
+  const approval = await rpc("archive_approval", {
+    sourceThreadId: "source",
+    reviewed: [{ threadId: "first", title: "First", basis: "current-basis" }],
+  });
+
+  assert.equal(approval.archived, 0);
+  assert.equal(approval.failures.length, 1);
+
+  state.threads.find(({ id }) => id === "first").work = work(false);
+  await rpc("ready_ids");
+  await assertProposalWithdrawn(host);
+});
+
+test("a work change during retry-wait clears the pending retry timer and heals immediately", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { state, host } = await fixture(t);
+  state.listFailure = true;
+
+  await startReadiness(t, host);
+  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.stale === true);
+
+  state.listFailure = false;
+  changeCallback(state)({ id: "done", changes: ["work-changed"] });
+  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.stale === false);
+  assert.equal(state.listCalls, 2);
+
+  state.listFailure = true;
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(state.listCalls, 2);
+});
+
+test("transitionCoordinator clears retry timer on every exit from retry-wait", () => {
+  const timerA = { id: "timer-a" };
+  const timerB = { id: "timer-b" };
+  const cleared = [];
+  let nextTimer = timerA;
+
+  const runtime = {
+    startRetry: () => nextTimer,
+    clearRetry: (timer) => cleared.push(timer),
+  };
+
+  let resolved = false;
+
+  const draining = transitionCoordinator(
+    { kind: "idle" },
+    { type: "REQUEST_FULL", waiter: () => (resolved = true) },
+    runtime,
+  );
+
+  assert.equal(draining.state.kind, "draining");
+  assert.equal(draining.startDrain, true);
+
+  const inWait = transitionCoordinator(
+    draining.state,
+    { type: "BATCH_ERR", full: true, ids: ["a"] },
+    runtime,
+  );
+
+  assert.equal(inWait.state.kind, "retry-wait");
+  assert.equal(inWait.state.timer, timerA);
+  assert.deepEqual(inWait.resolveWaiters.length, 1);
+  inWait.resolveWaiters[0]();
+  assert.equal(resolved, true);
+
+  const exitedByChange = transitionCoordinator(
+    inWait.state,
+    { type: "MARK_CHANGED", threadId: "b" },
+    runtime,
+  );
+
+  assert.equal(exitedByChange.state.kind, "draining");
+  assert.equal(exitedByChange.startDrain, true);
+  assert.equal(exitedByChange.state.queued.ids.has("a"), true);
+  assert.equal(exitedByChange.state.queued.ids.has("b"), true);
+  assert.deepEqual(cleared, [timerA]);
+
+  nextTimer = timerB;
+
+  const inWaitTwo = transitionCoordinator(
+    { kind: "draining", queued: { full: false, ids: new Set(), waiters: [] } },
+    { type: "BATCH_ERR", full: false, ids: ["x"] },
+    runtime,
+  );
+
+  const exitedByFull = transitionCoordinator(inWaitTwo.state, { type: "REQUEST_FULL" }, runtime);
+  assert.equal(exitedByFull.state.kind, "draining");
+  assert.equal(exitedByFull.startDrain, true);
+
+  const exitedByRetry = transitionCoordinator(inWaitTwo.state, { type: "RETRY_FIRED" }, runtime);
+  assert.equal(exitedByRetry.state.kind, "draining");
+  assert.equal(exitedByRetry.startDrain, true);
+
+  const exitedByDispose = transitionCoordinator(inWaitTwo.state, { type: "DISPOSE" }, runtime);
+  assert.equal(exitedByDispose.state.kind, "disposed");
+  assert.deepEqual(cleared, [timerA, timerB, timerB, timerB]);
+
+  const afterDispose = transitionCoordinator(
+    exitedByDispose.state,
+    { type: "MARK_CHANGED", threadId: "c" },
+    runtime,
+  );
+
+  assert.equal(afterDispose.state.kind, "disposed");
+  assert.equal(afterDispose.startDrain, false);
 });

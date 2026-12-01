@@ -23,6 +23,12 @@ function stateTitle(instance: InstanceView, stateId: string): string {
   return instance.definition.states.find((state) => state.id === stateId)?.title ?? stateId;
 }
 
+type RunControlOverlay =
+  | { kind: "none" }
+  | { kind: "menu" }
+  | { kind: "stop" }
+  | { kind: "resume" };
+
 export function RunControls({
   instance,
   control,
@@ -32,16 +38,14 @@ export function RunControls({
   control: ControlState;
   onStartNew(): void;
 }) {
-  const [stopOpen, setStopOpen] = useState(false);
-  const [resumeOpen, setResumeOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [overlay, setOverlay] = useState<RunControlOverlay>({ kind: "none" });
   const menuId = useId();
   const pendingLabel = control.pending === null ? null : PENDING_LABEL[control.pending];
   const busy = control.pending !== null;
   const running = activeSteps(instance);
 
   const resume = async () => {
-    if (await control.run({ kind: "resume" })) setResumeOpen(false);
+    if (await control.run({ kind: "resume" })) setOverlay({ kind: "none" });
   };
 
   return (
@@ -62,9 +66,13 @@ export function RunControls({
               icon="MoreHorizontal"
               ariaLabel="More run controls"
               disabled={busy}
-              onClick={() => setMenuOpen((value) => !value)}
+              onClick={() =>
+                setOverlay((current) =>
+                  current.kind === "menu" ? { kind: "none" } : { kind: "menu" },
+                )
+              }
             />
-            {menuOpen ? (
+            {overlay.kind === "menu" ? (
               <div
                 id={menuId}
                 className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground stm-menu--end"
@@ -77,7 +85,7 @@ export function RunControls({
                   className="stm-menu-item"
                   disabled={instance.pauseAfterStep}
                   onClick={() => {
-                    setMenuOpen(false);
+                    setOverlay({ kind: "none" });
                     void control.run({ kind: "pause-after-step" });
                   }}
                 >
@@ -92,10 +100,7 @@ export function RunControls({
                   type="button"
                   role="menuitem"
                   className="stm-menu-item stm-menu-item--danger"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setStopOpen(true);
-                  }}
+                  onClick={() => setOverlay({ kind: "stop" })}
                 >
                   <Icon name="Square" aria-hidden />
                   <span>Stop…</span>
@@ -114,13 +119,13 @@ export function RunControls({
             disabled={busy}
             onClick={() =>
               instance.expiredWhilePaused.length > 0
-                ? setResumeOpen(true)
+                ? setOverlay({ kind: "resume" })
                 : void control.run({ kind: "resume" })
             }
           >
             {control.pending === "resume" ? pendingLabel : "Resume"}
           </Button>
-          <Button icon="Square" disabled={busy} onClick={() => setStopOpen(true)}>
+          <Button icon="Square" disabled={busy} onClick={() => setOverlay({ kind: "stop" })}>
             Stop…
           </Button>
         </>
@@ -144,19 +149,19 @@ export function RunControls({
         </Button>
       ) : null}
       <Dialog
-        open={stopOpen}
-        onOpenChange={setStopOpen}
+        open={overlay.kind === "stop"}
+        onOpenChange={(open) => setOverlay(open ? { kind: "stop" } : { kind: "none" })}
         title={`Stop this ${instance.machineName} instance?`}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setStopOpen(false)}>
+            <Button variant="ghost" onClick={() => setOverlay({ kind: "none" })}>
               Cancel
             </Button>
             <Button
               variant="destructive"
               pending={control.pending === "stop"}
               onClick={() =>
-                void control.run({ kind: "stop" }).then((ok) => ok && setStopOpen(false))
+                void control.run({ kind: "stop" }).then((ok) => ok && setOverlay({ kind: "none" }))
               }
             >
               Stop instance
@@ -176,17 +181,17 @@ export function RunControls({
             ))}
           </ul>
         ) : null}
-        {control.error !== null && control.pending === null && stopOpen ? (
+        {control.error !== null && control.pending === null && overlay.kind === "stop" ? (
           <ErrorAlert error={control.error} />
         ) : null}
       </Dialog>
       <Dialog
-        open={resumeOpen}
-        onOpenChange={setResumeOpen}
+        open={overlay.kind === "resume"}
+        onOpenChange={(open) => setOverlay(open ? { kind: "resume" } : { kind: "none" })}
         title="Resume this instance?"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setResumeOpen(false)}>
+            <Button variant="ghost" onClick={() => setOverlay({ kind: "none" })}>
               Cancel
             </Button>
             <Button

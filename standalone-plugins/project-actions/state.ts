@@ -5,16 +5,24 @@ export type Snapshot = Config & { runs: Run[]; states: State[] };
 
 export type LoadProject = (projectId: string) => Promise<Snapshot>;
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
 interface ProjectState {
   snapshot: Snapshot;
   loadError: string | null;
 }
 
+type RefreshPhase =
+  | { kind: "idle" }
+  | { kind: "loading"; pending: Promise<void> }
+  | { kind: "loading_queued"; pending: Promise<void>; nextLoad: LoadProject };
+
 interface Entry {
   value: ProjectState;
   listeners: Set<() => void>;
-  pending: Promise<void> | null;
-  nextLoad: LoadProject | null;
+  phase: RefreshPhase;
 }
 
 const projects = new Map<string, Entry>();
@@ -23,8 +31,7 @@ function emptyEntry(): Entry {
   return {
     value: { snapshot: { revision: 0, actions: [], runs: [], states: [] }, loadError: null },
     listeners: new Set(),
-    pending: null,
-    nextLoad: null,
+    phase: { kind: "idle" },
   };
 }
 
@@ -50,30 +57,71 @@ function publish(entry: Entry, value: ProjectState) {
 async function refreshProject(projectId: string, load: LoadProject) {
   const entry = entryFor(projectId);
 
-  entry.nextLoad = load;
+  switch (entry.phase.kind) {
+    case "loading":
+    case "loading_queued":
+      entry.phase = { kind: "loading_queued", pending: entry.phase.pending, nextLoad: load };
 
-  if (entry.pending) return entry.pending;
-  entry.pending = (async () => {
-    try {
-      while (entry.nextLoad) {
-        const nextLoad = entry.nextLoad;
-        entry.nextLoad = null;
+      return entry.phase.pending;
+    case "idle": {
+      let resolvePending = () => {};
+
+      const pending = new Promise<void>((resolve) => {
+        resolvePending = resolve;
+      });
+
+      entry.phase = { kind: "loading", pending };
+
+      void (async () => {
+        let currentLoad: LoadProject | null = load;
 
         try {
-          const snapshot = await nextLoad(projectId);
+          while (currentLoad) {
+            try {
+              const snapshot = await currentLoad(projectId);
 
-          if (snapshot.revision >= entry.value.snapshot.revision)
-            publish(entry, { snapshot, loadError: null });
-        } catch {
-          publish(entry, { ...entry.value, loadError: "Could not refresh project actions." });
+              if (snapshot.revision >= entry.value.snapshot.revision) {
+                publish(entry, { snapshot, loadError: null });
+              }
+            } catch {
+              const loadError = "Could not refresh project actions.";
+
+              if (entry.value.loadError !== loadError) {
+                publish(entry, { snapshot: entry.value.snapshot, loadError });
+              }
+            }
+
+            switch (entry.phase.kind) {
+              case "idle":
+                currentLoad = null;
+                break;
+              case "loading":
+                currentLoad = null;
+                entry.phase = { kind: "idle" };
+                break;
+              case "loading_queued":
+                currentLoad = entry.phase.nextLoad;
+                entry.phase = { kind: "loading", pending };
+                break;
+              default:
+                assertNever(entry.phase);
+            }
+          }
+        } finally {
+          if (entry.phase.kind !== "idle") {
+            entry.phase = { kind: "idle" };
+          }
+
+          resolvePending();
         }
-      }
-    } finally {
-      entry.pending = null;
-    }
-  })();
+      })();
 
-  return entry.pending;
+      return pending;
+    }
+
+    default:
+      return assertNever(entry.phase);
+  }
 }
 
 export function useProjectActions(projectId: string | null, load: LoadProject) {

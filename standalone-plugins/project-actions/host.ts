@@ -58,7 +58,312 @@ async function readActivity(path: string) {
   }
 }
 
-const children = new Map<string, { child: ChildProcess; stopped: boolean }>();
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export type TerminateReason = "stop" | "abort";
+
+export type ExecState =
+  | {
+      kind: "running";
+      reading: boolean;
+      reported: string;
+    }
+  | {
+      kind: "terminating";
+      reason: TerminateReason;
+      graceTimer: ReturnType<typeof setTimeout>;
+      reading: boolean;
+      reported: string;
+    }
+  | {
+      kind: "timed_out";
+      reading: boolean;
+      reported: string;
+    }
+  | {
+      kind: "settled";
+    };
+
+export type ExecEvent =
+  | { type: "STOP" }
+  | { type: "ABORT" }
+  | { type: "TIMEOUT" }
+  | { type: "GRACE_ELAPSED" }
+  | { type: "CHILD_ERROR" }
+  | { type: "CHILD_CLOSE"; exitCode: number | null; exitSignal: NodeJS.Signals | null }
+  | { type: "POLL_START" }
+  | { type: "POLL_DONE"; activity: Activity | null; serialized: string }
+  | { type: "POLL_EMIT_FAILED"; serialized: string };
+
+export type ExecEffect =
+  | { type: "SIGNAL_TREE"; signal: NodeJS.Signals }
+  | { type: "CLEAR_GRACE_TIMER"; timer: ReturnType<typeof setTimeout> }
+  | { type: "CLEANUP_ALL" }
+  | { type: "RESOLVE"; exitCode: number | null; signal: NodeJS.Signals | null; stopped: boolean }
+  | { type: "REJECT"; message: string }
+  | { type: "EMIT_ACTIVITY"; activity: Activity; serialized: string };
+
+type ActiveExecState = Exclude<ExecState, { kind: "settled" }>;
+
+type PollEvent = Extract<
+  ExecEvent,
+  { type: "POLL_START" } | { type: "POLL_DONE" } | { type: "POLL_EMIT_FAILED" }
+>;
+
+export type ExecTransition = { state: ExecState; effects: ExecEffect[] };
+
+function applyExecPoll(state: ActiveExecState, event: PollEvent): ExecTransition {
+  switch (event.type) {
+    case "POLL_START":
+      return state.reading
+        ? { state, effects: [] }
+        : { state: { ...state, reading: true }, effects: [] };
+    case "POLL_DONE":
+      if (event.activity && event.serialized !== state.reported) {
+        return {
+          state: { ...state, reading: false, reported: event.serialized },
+          effects: [
+            { type: "EMIT_ACTIVITY", activity: event.activity, serialized: event.serialized },
+          ],
+        };
+      }
+
+      return { state: { ...state, reading: false }, effects: [] };
+    case "POLL_EMIT_FAILED":
+      return state.reported === event.serialized
+        ? { state: { ...state, reported: "" }, effects: [] }
+        : { state, effects: [] };
+    default:
+      return assertNever(event);
+  }
+}
+
+export function transitionExec(
+  state: ExecState,
+  event: ExecEvent,
+  startGraceTimer: () => ReturnType<typeof setTimeout>,
+): ExecTransition {
+  switch (state.kind) {
+    case "settled":
+      return { state, effects: [] };
+    case "running":
+      switch (event.type) {
+        case "STOP":
+          return {
+            state: {
+              kind: "terminating",
+              reason: "stop",
+              graceTimer: startGraceTimer(),
+              reading: state.reading,
+              reported: state.reported,
+            },
+            effects: [{ type: "SIGNAL_TREE", signal: "SIGTERM" }],
+          };
+        case "ABORT":
+          return {
+            state: {
+              kind: "terminating",
+              reason: "abort",
+              graceTimer: startGraceTimer(),
+              reading: state.reading,
+              reported: state.reported,
+            },
+            effects: [{ type: "SIGNAL_TREE", signal: "SIGTERM" }],
+          };
+        case "TIMEOUT":
+          return {
+            state: { kind: "timed_out", reading: state.reading, reported: state.reported },
+            effects: [{ type: "SIGNAL_TREE", signal: "SIGKILL" }],
+          };
+        case "GRACE_ELAPSED":
+          return { state, effects: [] };
+        case "CHILD_ERROR":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP_ALL" },
+              { type: "REJECT", message: "Command could not start on the selected machine." },
+            ],
+          };
+        case "CHILD_CLOSE":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP_ALL" },
+              {
+                type: "RESOLVE",
+                exitCode: event.exitCode,
+                signal: event.exitSignal,
+                stopped: false,
+              },
+            ],
+          };
+        case "POLL_START":
+        case "POLL_DONE":
+        case "POLL_EMIT_FAILED":
+          return applyExecPoll(state, event);
+        default:
+          return assertNever(event);
+      }
+
+    case "terminating":
+      switch (event.type) {
+        case "STOP":
+          return state.reason === "stop"
+            ? { state, effects: [] }
+            : { state: { ...state, reason: "stop" }, effects: [] };
+        case "ABORT":
+          return { state, effects: [] };
+        case "TIMEOUT":
+          return {
+            state: { kind: "timed_out", reading: state.reading, reported: state.reported },
+            effects: [
+              { type: "CLEAR_GRACE_TIMER", timer: state.graceTimer },
+              { type: "SIGNAL_TREE", signal: "SIGKILL" },
+            ],
+          };
+        case "GRACE_ELAPSED":
+          return { state, effects: [{ type: "SIGNAL_TREE", signal: "SIGKILL" }] };
+        case "CHILD_ERROR":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEAR_GRACE_TIMER", timer: state.graceTimer },
+              { type: "CLEANUP_ALL" },
+              { type: "REJECT", message: "Command could not start on the selected machine." },
+            ],
+          };
+        case "CHILD_CLOSE":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEAR_GRACE_TIMER", timer: state.graceTimer },
+              { type: "CLEANUP_ALL" },
+              {
+                type: "RESOLVE",
+                exitCode: event.exitCode,
+                signal: event.exitSignal,
+                stopped: state.reason === "stop",
+              },
+            ],
+          };
+        case "POLL_START":
+        case "POLL_DONE":
+        case "POLL_EMIT_FAILED":
+          return applyExecPoll(state, event);
+        default:
+          return assertNever(event);
+      }
+
+    case "timed_out":
+      switch (event.type) {
+        case "STOP":
+        case "ABORT":
+        case "TIMEOUT":
+        case "GRACE_ELAPSED":
+          return { state, effects: [] };
+        case "CHILD_ERROR":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP_ALL" },
+              { type: "REJECT", message: "Command could not start on the selected machine." },
+            ],
+          };
+        case "CHILD_CLOSE":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP_ALL" },
+              { type: "RESOLVE", exitCode: event.exitCode, signal: "SIGKILL", stopped: false },
+            ],
+          };
+        case "POLL_START":
+        case "POLL_DONE":
+        case "POLL_EMIT_FAILED":
+          return applyExecPoll(state, event);
+        default:
+          return assertNever(event);
+      }
+
+    default:
+      return assertNever(state);
+  }
+}
+
+export type CheckState = { kind: "running" } | { kind: "timed_out" } | { kind: "settled" };
+
+export type CheckEvent =
+  | { type: "TIMEOUT" }
+  | { type: "ABORT" }
+  | { type: "CHILD_ERROR"; code: string }
+  | { type: "CHILD_CLOSE"; exitCode: number | null; exitSignal: NodeJS.Signals | null };
+
+export type CheckEffect =
+  | { type: "KILL" }
+  | { type: "CLEANUP" }
+  | { type: "RESOLVE_ERROR"; code: string }
+  | { type: "RESOLVE_CLOSE"; exitCode: number | null; signal: NodeJS.Signals | null };
+
+export type CheckTransition = { state: CheckState; effects: CheckEffect[] };
+
+export function transitionCheck(state: CheckState, event: CheckEvent): CheckTransition {
+  switch (state.kind) {
+    case "settled":
+      return { state, effects: [] };
+    case "running":
+      switch (event.type) {
+        case "TIMEOUT":
+          return { state: { kind: "timed_out" }, effects: [{ type: "KILL" }] };
+        case "ABORT":
+          return { state, effects: [{ type: "KILL" }] };
+        case "CHILD_ERROR":
+          return {
+            state: { kind: "settled" },
+            effects: [{ type: "CLEANUP" }, { type: "RESOLVE_ERROR", code: event.code }],
+          };
+        case "CHILD_CLOSE":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP" },
+              { type: "RESOLVE_CLOSE", exitCode: event.exitCode, signal: event.exitSignal },
+            ],
+          };
+        default:
+          return assertNever(event);
+      }
+
+    case "timed_out":
+      switch (event.type) {
+        case "TIMEOUT":
+        case "ABORT":
+          return { state, effects: [] };
+        case "CHILD_ERROR":
+          return {
+            state: { kind: "settled" },
+            effects: [{ type: "CLEANUP" }, { type: "RESOLVE_ERROR", code: event.code }],
+          };
+        case "CHILD_CLOSE":
+          return {
+            state: { kind: "settled" },
+            effects: [
+              { type: "CLEANUP" },
+              { type: "RESOLVE_CLOSE", exitCode: event.exitCode, signal: "SIGKILL" },
+            ],
+          };
+        default:
+          return assertNever(event);
+      }
+
+    default:
+      return assertNever(state);
+  }
+}
+
+const children = new Map<string, { requestStop: () => boolean }>();
 
 function signalTree(child: ChildProcess, signal: NodeJS.Signals) {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
@@ -74,11 +379,6 @@ function signalTree(child: ChildProcess, signal: NodeJS.Signals) {
   } catch {
     child.kill(signal);
   }
-}
-
-function terminate(child: ChildProcess) {
-  signalTree(child, "SIGTERM");
-  setTimeout(() => signalTree(child, "SIGKILL"), STOP_GRACE_MS).unref();
 }
 
 const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"] as const;
@@ -145,128 +445,177 @@ export default experimental_defineHostEntry({
           context.experimental_paths.tempDir,
         );
 
-        const entry = { child, stopped: false };
-        children.set(runId, entry);
-        let timedOut = false;
+        let state: ExecState = { kind: "running", reading: false, reported: "" };
 
-        const timer = setTimeout(() => {
-          timedOut = true;
-          signalTree(child, "SIGKILL");
-        }, action.timeoutMs);
+        const startGraceTimer = () => {
+          const graceTimer = setTimeout(() => dispatch({ type: "GRACE_ELAPSED" }), STOP_GRACE_MS);
+          graceTimer.unref();
 
-        let reported = "";
-        let reading = false;
+          return graceTimer;
+        };
+
+        const timer = setTimeout(() => dispatch({ type: "TIMEOUT" }), action.timeoutMs);
 
         const poll = setInterval(() => {
-          if (reading) return;
-          reading = true;
+          if (state.kind === "settled" || state.reading) return;
+          dispatch({ type: "POLL_START" });
           readActivity(statusPath)
-            .then(async (activity) => {
+            .then((activity) => {
               const serialized = JSON.stringify(activity);
-
-              if (!activity || serialized === reported) return;
-              reported = serialized;
-
-              await context
-                .experimental_emitSignal("activity", { runId, ...activity })
-                .catch(() => {
-                  // Resend this activity on the next poll.
-                  reported = "";
-                });
+              dispatch({ type: "POLL_DONE", activity, serialized });
             })
-            // The command owns its status file and may delete it; keep the last activity.
-            .catch(() => undefined)
-            .finally(() => {
-              reading = false;
+            .catch(() => {
+              dispatch({ type: "POLL_DONE", activity: null, serialized: "" });
             });
         }, ACTIVITY_POLL_MS);
 
-        const abort = () => terminate(child);
+        const abort = () => dispatch({ type: "ABORT" });
         const signal = AbortSignal.any([context.signal, context.lifecycle.signal]);
-        signal.addEventListener("abort", abort, { once: true });
 
-        const settle = () => {
+        const onError = () => dispatch({ type: "CHILD_ERROR" });
+
+        const onClose = (exitCode: number | null, exitSignal: NodeJS.Signals | null) =>
+          dispatch({ type: "CHILD_CLOSE", exitCode, exitSignal });
+
+        const cleanupAll = () => {
           clearTimeout(timer);
           clearInterval(poll);
           signal.removeEventListener("abort", abort);
+          child.off("error", onError);
+          child.off("close", onClose);
           children.delete(runId);
           rmSync(statusPath, { force: true });
         };
 
-        child.on("error", () => {
-          settle();
-          reject(new Error("Command could not start on the selected machine."));
+        function dispatch(event: ExecEvent) {
+          const transition = transitionExec(state, event, startGraceTimer);
+          state = transition.state;
+
+          for (const effect of transition.effects) {
+            switch (effect.type) {
+              case "SIGNAL_TREE":
+                signalTree(child, effect.signal);
+                break;
+              case "CLEAR_GRACE_TIMER":
+                clearTimeout(effect.timer);
+                break;
+              case "CLEANUP_ALL":
+                cleanupAll();
+                break;
+              case "RESOLVE":
+                resolve({
+                  exitCode: effect.exitCode,
+                  signal: effect.signal,
+                  stopped: effect.stopped,
+                });
+                break;
+              case "REJECT":
+                reject(new Error(effect.message));
+                break;
+              case "EMIT_ACTIVITY":
+                void context
+                  .experimental_emitSignal("activity", { runId, ...effect.activity })
+                  .catch(() => {
+                    dispatch({ type: "POLL_EMIT_FAILED", serialized: effect.serialized });
+                  });
+                break;
+              default:
+                assertNever(effect);
+            }
+          }
+        }
+
+        children.set(runId, {
+          requestStop() {
+            if (state.kind !== "running" && state.kind !== "terminating") return false;
+            dispatch({ type: "STOP" });
+
+            return true;
+          },
         });
-        child.on("close", (exitCode, exitSignal) => {
-          settle();
-          resolve({
-            exitCode,
-            signal: timedOut ? "SIGKILL" : exitSignal,
-            stopped: entry.stopped,
-          });
-        });
+
+        signal.addEventListener("abort", abort, { once: true });
+        child.on("error", onError);
+        child.on("close", onClose);
+
+        if (signal.aborted) dispatch({ type: "ABORT" });
       });
     },
     check({ cwd, argv, timeoutMs }, context) {
       return new Promise((resolve) => {
         const { child, statusPath } = start(argv, cwd, context.experimental_paths.tempDir);
-        let timedOut = false;
-        let settled = false;
+        let state: CheckState = { kind: "running" };
 
-        const timer = setTimeout(() => {
-          timedOut = true;
-          signalTree(child, "SIGKILL");
-        }, timeoutMs);
-
-        const abort = () => signalTree(child, "SIGKILL");
+        const timer = setTimeout(() => dispatch({ type: "TIMEOUT" }), timeoutMs);
+        const abort = () => dispatch({ type: "ABORT" });
         const signal = AbortSignal.any([context.signal, context.lifecycle.signal]);
-        signal.addEventListener("abort", abort, { once: true });
 
-        // Node emits close after error too, so only the first of them settles.
-        const settle = () => {
-          if (settled) return false;
-          settled = true;
+        const onError = (error: NodeJS.ErrnoException) =>
+          dispatch({ type: "CHILD_ERROR", code: error.code ?? "unknown error" });
+
+        const onClose = (exitCode: number | null, exitSignal: NodeJS.Signals | null) =>
+          dispatch({ type: "CHILD_CLOSE", exitCode, exitSignal });
+
+        const cleanup = () => {
           clearTimeout(timer);
           signal.removeEventListener("abort", abort);
-
-          return true;
+          child.off("error", onError);
+          child.off("close", onClose);
         };
 
-        // The machine answered, so a check that cannot start is the saved check's fault.
-        child.on("error", (error: NodeJS.ErrnoException) => {
-          if (!settle()) return;
-          rmSync(statusPath, { force: true });
-          resolve({
-            exitCode: null,
-            signal: null,
-            activity: null,
-            startError: error.code ?? "unknown error",
-          });
-        });
-        child.on("close", (exitCode, exitSignal) => {
-          if (!settle()) return;
-          void readActivity(statusPath)
-            .catch(() => null)
-            .then((activity) => {
-              rmSync(statusPath, { force: true });
-              resolve({
-                exitCode,
-                signal: timedOut ? "SIGKILL" : exitSignal,
-                activity,
-                startError: null,
-              });
-            });
-        });
+        function dispatch(event: CheckEvent) {
+          const transition = transitionCheck(state, event);
+          state = transition.state;
+
+          for (const effect of transition.effects) {
+            switch (effect.type) {
+              case "KILL":
+                signalTree(child, "SIGKILL");
+                break;
+              case "CLEANUP":
+                cleanup();
+                break;
+              case "RESOLVE_ERROR":
+                rmSync(statusPath, { force: true });
+                resolve({
+                  exitCode: null,
+                  signal: null,
+                  activity: null,
+                  startError: effect.code,
+                });
+                break;
+              case "RESOLVE_CLOSE":
+                void readActivity(statusPath)
+                  .catch(() => null)
+                  .then((activity) => {
+                    rmSync(statusPath, { force: true });
+                    resolve({
+                      exitCode: effect.exitCode,
+                      signal: effect.signal,
+                      activity,
+                      startError: null,
+                    });
+                  });
+                break;
+              default:
+                assertNever(effect);
+            }
+          }
+        }
+
+        signal.addEventListener("abort", abort, { once: true });
+        child.on("error", onError);
+        child.on("close", onClose);
+
+        if (signal.aborted) dispatch({ type: "ABORT" });
       });
     },
     stop({ runId }) {
       const entry = children.get(runId);
 
       if (!entry) return { stopped: false };
-      entry.stopped = true;
-      terminate(entry.child);
 
-      return { stopped: true };
+      return { stopped: entry.requestStop() };
     },
   },
 });

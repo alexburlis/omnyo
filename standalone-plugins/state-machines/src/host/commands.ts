@@ -5,11 +5,18 @@ import { join, relative, resolve, isAbsolute } from "node:path";
 import { atomicWrite, readReceipt, readSpec, readLog } from "./journal.js";
 import { commandSpecSchema, type CommandReceipt, type CommandSpec } from "../contracts/host.js";
 
+interface RunningCommand {
+  child: ChildProcess;
+  finishing: Promise<void>;
+}
+
+type StorageState =
+  | { kind: "uninitialized" }
+  | { kind: "ready"; retainedBytes: number; accounted: Map<string, number> };
+
 export class CommandHost {
-  private readonly active = new Map<string, ChildProcess>();
-  private readonly finishing = new Map<string, Promise<void>>();
-  private readonly accounted = new Map<string, number>();
-  private retainedBytes: number | null = null;
+  private readonly running = new Map<string, RunningCommand>();
+  private storage: StorageState = { kind: "uninitialized" };
   private admission = Promise.resolve();
   private readonly storageLimitBytes: number;
 
@@ -26,7 +33,7 @@ export class CommandHost {
   }
 
   get activeCount() {
-    return this.active.size;
+    return this.running.size;
   }
 
   private directory(attemptId: string) {
@@ -70,16 +77,17 @@ export class CommandHost {
     return total;
   }
 
-  private async initializeStorage(): Promise<void> {
-    if (this.retainedBytes !== null) return;
-    const measured = new Map<string, number>();
-    let total = 0;
+  private async initializeStorage(): Promise<Extract<StorageState, { kind: "ready" }>> {
+    if (this.storage.kind === "ready") return this.storage;
+
+    const accounted = new Map<string, number>();
+    let retainedBytes = 0;
 
     for (const entry of await readdir(join(this.dataDir, "invocations"), { withFileTypes: true })) {
       if (!entry.isDirectory())
         throw new Error("INVOCATION_UNCERTAIN: command journal contains unexpected storage");
       const directory = this.directory(entry.name);
-      let accounted: number;
+      let entryBytes: number;
 
       try {
         const actual = await this.bytes(directory);
@@ -88,17 +96,18 @@ export class CommandHost {
 
         if (spec.attemptId !== entry.name || (receipt && receipt.specHash !== spec.specHash))
           throw new Error("Command journal identity differs");
-        accounted = receipt?.quiescent ? actual : Math.max(actual, this.reservation(spec));
+        entryBytes = receipt?.quiescent ? actual : Math.max(actual, this.reservation(spec));
       } catch {
         throw new Error("INVOCATION_UNCERTAIN: existing command storage cannot be reconciled");
       }
 
-      measured.set(entry.name, accounted);
-      total += accounted;
+      accounted.set(entry.name, entryBytes);
+      retainedBytes += entryBytes;
     }
 
-    for (const [id, accounted] of measured) this.accounted.set(id, accounted);
-    this.retainedBytes = total;
+    this.storage = { kind: "ready", retainedBytes, accounted };
+
+    return this.storage;
   }
 
   private async duplicate(spec: CommandSpec): Promise<CommandReceipt | null> {
@@ -152,10 +161,10 @@ export class CommandHost {
     spec.rootPath = root;
     spec.cwd = cwd;
     await mkdir(join(this.dataDir, "invocations"), { recursive: true, mode: 0o700 });
-    await this.initializeStorage();
+    const storage = await this.initializeStorage();
     const reserved = this.reservation(spec);
 
-    if (this.retainedBytes! + reserved > this.storageLimitBytes)
+    if (storage.retainedBytes + reserved > this.storageLimitBytes)
       throw new Error(
         "BACKPRESSURE: retained command storage reached its limit; awaiting safe acknowledged cleanup",
       );
@@ -172,8 +181,8 @@ export class CommandHost {
       return receipt;
     }
 
-    this.accounted.set(spec.attemptId, reserved);
-    this.retainedBytes = this.retainedBytes! + reserved;
+    storage.accounted.set(spec.attemptId, reserved);
+    storage.retainedBytes += reserved;
 
     await atomicWrite(join(directory, "spec.json"), JSON.stringify(spec));
 
@@ -207,28 +216,26 @@ export class CommandHost {
       },
     );
 
-    this.active.set(spec.attemptId, child);
-    this.finishing.set(
-      spec.attemptId,
-      new Promise<void>((complete) => {
-        let settled = false;
+    const finishing = new Promise<void>((complete) => {
+      let settled = false;
 
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          void this.finished(spec.attemptId, directory, child).finally(complete);
-        };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        void this.finished(spec.attemptId, directory, child).finally(complete);
+      };
 
-        child.once("exit", finish);
-        child.once("error", finish);
-      }),
-    );
+      child.once("exit", finish);
+      child.once("error", finish);
+    });
+
+    this.running.set(spec.attemptId, { child, finishing });
 
     return initial;
   }
 
   private async finished(id: string, directory: string, child: ChildProcess) {
-    if (this.active.get(id) !== child) return;
+    if (this.running.get(id)?.child !== child) return;
     let quiescent = false;
 
     const until = Date.now() + 1000;
@@ -263,16 +270,15 @@ export class CommandHost {
           }),
         );
 
-      if (quiescent && this.retainedBytes !== null) {
+      if (quiescent && this.storage.kind === "ready") {
         const actual = await this.bytes(directory);
-        this.retainedBytes += actual - (this.accounted.get(id) ?? 0);
-        this.accounted.set(id, actual);
+        this.storage.retainedBytes += actual - (this.storage.accounted.get(id) ?? 0);
+        this.storage.accounted.set(id, actual);
       }
 
-      this.active.delete(id);
-      this.finishing.delete(id);
+      this.running.delete(id);
 
-      if (!this.active.size) this.onIdle();
+      if (!this.running.size) this.onIdle();
     });
   }
 
@@ -284,7 +290,7 @@ export class CommandHost {
     if (receipt.attemptId !== id || receipt.specHash !== hash)
       throw new Error("REVISION_CONFLICT: invocation spec differs");
 
-    if (!receipt.quiescent && !this.active.has(id) && receipt.status !== "uncertain")
+    if (!receipt.quiescent && !this.running.has(id) && receipt.status !== "uncertain")
       return { ...receipt, status: "uncertain", reason: "Supervisor ownership unavailable" };
 
     return receipt;
@@ -292,7 +298,7 @@ export class CommandHost {
 
   async cancel(id: string, hash: string) {
     const receipt = await this.inspect(id, hash);
-    const child = this.active.get(id);
+    const child = this.running.get(id)?.child;
 
     if (child?.connected) child.send("cancel");
 
@@ -320,7 +326,7 @@ export class CommandHost {
         throw new Error("INVOCATION_UNCERTAIN: prior submit has no receipt");
       }
 
-      if (!receipt.quiescent || this.active.has(id) || this.finishing.has(id))
+      if (!receipt.quiescent || this.running.has(id))
         throw new Error("STOP_PENDING: invocation storage is still owned by active work");
       const spec = await readSpec(directory);
 
@@ -328,15 +334,23 @@ export class CommandHost {
         throw new Error("REVISION_CONFLICT: invocation spec differs");
       await rm(directory, { recursive: true });
 
-      if (this.retainedBytes !== null) this.retainedBytes -= this.accounted.get(id) ?? 0;
-      this.accounted.delete(id);
+      if (this.storage.kind === "ready") {
+        this.storage.retainedBytes -= this.storage.accounted.get(id) ?? 0;
+        this.storage.accounted.delete(id);
+      }
 
       return { acknowledged: true };
     });
   }
 
   async dispose() {
-    for (const child of this.active.values()) if (child.connected) child.send("cancel");
-    await Promise.allSettled(this.finishing.values());
+    const finishing: Promise<void>[] = [];
+
+    for (const entry of this.running.values()) {
+      if (entry.child.connected) entry.child.send("cancel");
+      finishing.push(entry.finishing);
+    }
+
+    await Promise.allSettled(finishing);
   }
 }

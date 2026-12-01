@@ -2,6 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { hostContract, incidentSchema } from "../contract";
 import { completionSchema, verificationSchema } from "./repair-result-contract";
+import { assertNever } from "./state-machine";
 import {
   diagnosisSchema,
   reviewSchema,
@@ -9,7 +10,9 @@ import {
   workflowObservationSchema,
   workflowPolicySchema,
   workflowWorkerResultSchema,
+  type Observation,
   type WorkflowPolicy,
+  type WorkerResult,
 } from "./workflow-contract";
 
 export const workflowTableDefinitions = [
@@ -68,6 +71,287 @@ const taskSchema = z.object({
 export type WorkflowTask = z.infer<typeof taskSchema>;
 
 export type WorkflowStep = z.infer<typeof stepSchema>;
+
+export type StepPhase =
+  | { kind: "pending"; workerResult: WorkerResult | null; reason: string | null }
+  | {
+      kind: "running";
+      threadId: string;
+      workerResult: WorkerResult | null;
+      reason: string | null;
+    }
+  | {
+      kind: "complete";
+      threadId: string | null;
+      workerResult: WorkerResult | null;
+      observation: Observation;
+      reason: string | null;
+    }
+  | {
+      kind: "unknown";
+      threadId: string | null;
+      workerResult: WorkerResult | null;
+      reason: string | null;
+    }
+  | {
+      kind: "cancelled";
+      threadId: string | null;
+      workerResult: WorkerResult | null;
+      reason: string | null;
+    };
+
+export function decodeStepPhase(step: WorkflowStep): StepPhase {
+  switch (step.state) {
+    case "pending":
+      return { kind: "pending", workerResult: step.workerResult, reason: step.reason };
+    case "running":
+      if (step.threadId)
+        return {
+          kind: "running",
+          threadId: step.threadId,
+          workerResult: step.workerResult,
+          reason: step.reason,
+        };
+
+      return { kind: "pending", workerResult: step.workerResult, reason: step.reason };
+    case "complete":
+      if (step.observation)
+        return {
+          kind: "complete",
+          threadId: step.threadId,
+          workerResult: step.workerResult,
+          observation: step.observation,
+          reason: step.reason,
+        };
+
+      return {
+        kind: "unknown",
+        threadId: step.threadId,
+        workerResult: step.workerResult,
+        reason: step.reason,
+      };
+    case "unknown":
+      return {
+        kind: "unknown",
+        threadId: step.threadId,
+        workerResult: step.workerResult,
+        reason: step.reason,
+      };
+    case "cancelled":
+      return {
+        kind: "cancelled",
+        threadId: step.threadId,
+        workerResult: step.workerResult,
+        reason: step.reason,
+      };
+    default:
+      return assertNever(step.state);
+  }
+}
+
+export function encodeStepPhase(step: WorkflowStep, phase: StepPhase): WorkflowStep {
+  switch (phase.kind) {
+    case "pending":
+      return {
+        ...step,
+        state: "pending",
+        threadId: null,
+        workerResult: phase.workerResult,
+        observation: null,
+        reason: phase.reason,
+      };
+    case "running":
+      return {
+        ...step,
+        state: "running",
+        threadId: phase.threadId,
+        workerResult: phase.workerResult,
+        observation: null,
+        reason: phase.reason,
+      };
+    case "complete":
+      return {
+        ...step,
+        state: "complete",
+        threadId: phase.threadId,
+        workerResult: phase.workerResult,
+        observation: phase.observation,
+        reason: phase.reason,
+      };
+    case "unknown":
+      return {
+        ...step,
+        state: "unknown",
+        threadId: phase.threadId,
+        workerResult: phase.workerResult,
+        observation: null,
+        reason: phase.reason,
+      };
+    case "cancelled":
+      return {
+        ...step,
+        state: "cancelled",
+        threadId: phase.threadId,
+        workerResult: phase.workerResult,
+        observation: null,
+        reason: phase.reason,
+      };
+    default:
+      return assertNever(phase);
+  }
+}
+
+export type StepEvent =
+  | { type: "step.running"; threadId: string }
+  | { type: "step.submitted"; threadId: string; result: WorkerResult }
+  | { type: "step.completed"; observation: Observation; reason?: string | null }
+  | { type: "step.unknown"; reason: string }
+  | { type: "step.cancelled" };
+
+export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPhase {
+  switch (event.type) {
+    case "step.running":
+      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
+      return {
+        kind: "running",
+        threadId: event.threadId,
+        workerResult: phase.workerResult,
+        reason: phase.reason,
+      };
+    case "step.submitted":
+      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
+      if (phase.kind === "pending")
+        return {
+          kind: "running",
+          threadId: event.threadId,
+          workerResult: event.result,
+          reason: phase.reason,
+        };
+
+      return { ...phase, threadId: event.threadId, workerResult: event.result };
+    case "step.completed":
+      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
+      return {
+        kind: "complete",
+        threadId: phase.kind === "pending" ? null : phase.threadId,
+        workerResult: phase.workerResult,
+        observation: event.observation,
+        reason: event.reason !== undefined ? event.reason : phase.reason,
+      };
+    case "step.unknown":
+      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
+      return {
+        kind: "unknown",
+        threadId: phase.kind === "pending" ? null : phase.threadId,
+        workerResult: phase.workerResult,
+        reason: event.reason,
+      };
+    case "step.cancelled":
+      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
+      return {
+        kind: "cancelled",
+        threadId: phase.kind === "pending" ? null : phase.threadId,
+        workerResult: phase.workerResult,
+        reason: phase.reason,
+      };
+    default:
+      return assertNever(event);
+  }
+}
+
+export type TaskLifecycle =
+  | { kind: "active-unstarted" }
+  | { kind: "active-running"; instanceId: string }
+  | { kind: "active-waiting"; instanceId: string }
+  | { kind: "blocked"; instanceId: string | null; waiting: boolean; finishedAt: string | null }
+  | { kind: "resolved"; instanceId: string | null; finishedAt: string }
+  | { kind: "deferred"; instanceId: string | null; finishedAt: string };
+
+export function decodeTaskLifecycle(task: WorkflowTask): TaskLifecycle {
+  switch (task.status) {
+    case "active":
+      if (task.instanceId === null) return { kind: "active-unstarted" };
+
+      return task.waiting
+        ? { kind: "active-waiting", instanceId: task.instanceId }
+        : { kind: "active-running", instanceId: task.instanceId };
+    case "blocked":
+      return {
+        kind: "blocked",
+        instanceId: task.instanceId,
+        waiting: task.waiting,
+        finishedAt: task.finishedAt,
+      };
+    case "resolved":
+      return {
+        kind: "resolved",
+        instanceId: task.instanceId,
+        finishedAt: task.finishedAt ?? task.createdAt,
+      };
+    case "deferred":
+      return {
+        kind: "deferred",
+        instanceId: task.instanceId,
+        finishedAt: task.finishedAt ?? task.createdAt,
+      };
+    default:
+      return assertNever(task.status);
+  }
+}
+
+export function encodeTaskLifecycle(task: WorkflowTask, lifecycle: TaskLifecycle): WorkflowTask {
+  switch (lifecycle.kind) {
+    case "active-unstarted":
+      return { ...task, status: "active", instanceId: null, waiting: false, finishedAt: null };
+    case "active-running":
+      return {
+        ...task,
+        status: "active",
+        instanceId: lifecycle.instanceId,
+        waiting: false,
+        finishedAt: null,
+      };
+    case "active-waiting":
+      return {
+        ...task,
+        status: "active",
+        instanceId: lifecycle.instanceId,
+        waiting: true,
+        finishedAt: null,
+      };
+    case "blocked":
+      return {
+        ...task,
+        status: "blocked",
+        instanceId: lifecycle.instanceId,
+        waiting: lifecycle.waiting,
+        finishedAt: lifecycle.finishedAt,
+      };
+    case "resolved":
+      return {
+        ...task,
+        status: "resolved",
+        instanceId: lifecycle.instanceId,
+        waiting: false,
+        finishedAt: lifecycle.finishedAt,
+      };
+    case "deferred":
+      return {
+        ...task,
+        status: "deferred",
+        instanceId: lifecycle.instanceId,
+        waiting: false,
+        finishedAt: lifecycle.finishedAt,
+      };
+    default:
+      return assertNever(lifecycle);
+  }
+}
 
 const payloadRow = z.object({ payload: z.string() });
 

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_usePluginId,
@@ -405,6 +405,10 @@ export function CardAlert({ error, seenError, refresh, className }: CardAlertPro
   );
 }
 
+type ActionState = { kind: "idle" } | { kind: "submitting" } | { kind: "failed"; error: string };
+
+type ArchiveState = { kind: "idle" } | { kind: "archiving" };
+
 export function NotReadyButton({
   thread,
   compact = false,
@@ -414,8 +418,17 @@ export function NotReadyButton({
   compact?: boolean;
   quiet?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<ActionState>({ kind: "idle" });
+  const pending = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const action = experimental_useThreadActions(
     {
@@ -430,6 +443,8 @@ export function NotReadyButton({
 
   if (action === undefined) return null;
 
+  const busy = state.kind === "submitting";
+
   return (
     <span className="inline-flex min-w-0 flex-col items-end gap-1">
       <button
@@ -441,18 +456,28 @@ export function NotReadyButton({
             ? "Not ready: hide this suggestion until the chat gets new input"
             : undefined
         }
-        onClick={async () => {
-          if (busy) return;
-          setBusy(true);
-          setError(null);
+        onClick={() => {
+          if (pending.current) return;
+          pending.current = true;
+          setState({ kind: "submitting" });
 
-          try {
-            await action.run();
-          } catch {
-            setError("Could not dismiss archive suggestion. Try again.");
-          } finally {
-            setBusy(false);
-          }
+          void action
+            .run()
+            .then(
+              () => {
+                if (mounted.current) setState({ kind: "idle" });
+              },
+              () => {
+                if (mounted.current)
+                  setState({
+                    kind: "failed",
+                    error: "Could not dismiss archive suggestion. Try again.",
+                  });
+              },
+            )
+            .finally(() => {
+              pending.current = false;
+            });
         }}
         className={
           quiet
@@ -468,11 +493,11 @@ export function NotReadyButton({
           "Not ready to archive"
         )}
       </button>
-      {error === null ? null : (
+      {state.kind === "failed" ? (
         <span role="alert" className="text-xs text-destructive">
-          {error}
+          {state.error}
         </span>
-      )}
+      ) : null}
     </span>
   );
 }
@@ -486,7 +511,17 @@ export function ArchiveButton({
   compact?: boolean;
   quiet?: boolean;
 }) {
+  const [state, setState] = useState<ArchiveState>({ kind: "idle" });
   const pending = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const archive = experimental_useThreadActions(
     {
@@ -502,7 +537,7 @@ export function ArchiveButton({
   return (
     <button
       type="button"
-      disabled={archive === undefined}
+      disabled={archive === undefined || state.kind === "archiving"}
       aria-label="Archive"
       title={
         compact ? "Archive" : quiet ? "Archive this chat. You can unarchive it later." : undefined
@@ -510,7 +545,16 @@ export function ArchiveButton({
       onClick={() => {
         if (archive === undefined || pending.current) return;
         pending.current = true;
-        void archive.run();
+        setState({ kind: "archiving" });
+
+        void archive
+          .run()
+          .catch(() => {})
+          .finally(() => {
+            pending.current = false;
+
+            if (mounted.current) setState({ kind: "idle" });
+          });
       }}
       className={
         quiet

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useReducer } from "react";
 import { z } from "zod";
 import {
   datasetPushInputSchema,
@@ -166,6 +166,155 @@ function sourceTime(value: number | null): string {
   return value === null ? "Never" : new Date(value).toLocaleString();
 }
 
+interface SourcePanelState {
+  selectedId: string | null;
+  provider: SourceInput["provider"];
+  baseline: string;
+  draft: string;
+  query: string;
+  datasetDraft: string;
+  confirmReplace: SourceInput["provider"] | null;
+  valuesOpen: boolean;
+  settingsOpen: boolean;
+  error: string | null;
+}
+
+type SourcePanelAction =
+  | { type: "START_NEW"; provider: SourceInput["provider"]; id: string }
+  | { type: "CHOOSE"; entry: SourceState }
+  | { type: "CHANGE_PROVIDER"; provider: SourceInput["provider"]; newId: string }
+  | { type: "CANCEL_REPLACE" }
+  | { type: "SET_DRAFT"; draft: string }
+  | { type: "SET_QUERY"; query: string }
+  | { type: "SET_DATASET_DRAFT"; datasetDraft: string }
+  | { type: "TOGGLE_VALUES" }
+  | { type: "SET_SETTINGS_OPEN"; open: boolean }
+  | { type: "CLEAR_ERROR" }
+  | { type: "SET_ERROR"; error: string }
+  | { type: "SAVED"; id: string };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled source panel action: ${JSON.stringify(value)}`);
+}
+
+const defaultPosthogQuery =
+  "SELECT count() AS pageviews FROM events WHERE event = '$pageview' AND timestamp >= now() - INTERVAL 7 DAY";
+
+function initialSourcePanelState(sources: SourceState[]): SourcePanelState {
+  const initialId = uniqueSourceId(sources);
+  const baseline = JSON.stringify({ ...example("manual"), id: initialId }, null, 2);
+
+  return {
+    selectedId: null,
+    provider: "manual",
+    baseline,
+    draft: baseline,
+    query: defaultPosthogQuery,
+    datasetDraft: emptyDataset(initialId),
+    confirmReplace: null,
+    valuesOpen: false,
+    settingsOpen: false,
+    error: null,
+  };
+}
+
+function transitionSourcePanel(
+  state: SourcePanelState,
+  action: SourcePanelAction,
+): SourcePanelState {
+  switch (action.type) {
+    case "START_NEW": {
+      const definition = example(action.provider);
+      const text = JSON.stringify({ ...definition, id: action.id }, null, 2);
+
+      return {
+        ...state,
+        selectedId: null,
+        provider: action.provider,
+        baseline: text,
+        draft: text,
+        query: definition.provider === "posthog" ? definition.config.query : state.query,
+        datasetDraft: emptyDataset(action.id),
+        confirmReplace: null,
+        valuesOpen: false,
+        settingsOpen: true,
+      };
+    }
+
+    case "CHOOSE": {
+      const id = action.entry.source.definition.id;
+      const text = JSON.stringify(action.entry.source.definition, null, 2);
+
+      return {
+        ...state,
+        selectedId: id,
+        provider: action.entry.source.definition.provider,
+        baseline: text,
+        draft: text,
+        query:
+          action.entry.source.definition.provider === "posthog"
+            ? action.entry.source.definition.config.query
+            : state.query,
+        datasetDraft: action.entry.dataset
+          ? JSON.stringify(
+              {
+                sourceId: id,
+                columns: action.entry.dataset.columns,
+                rows: action.entry.dataset.rows,
+                provenance: action.entry.dataset.provenance,
+              },
+              null,
+              2,
+            )
+          : emptyDataset(id),
+        confirmReplace: null,
+        valuesOpen: false,
+        settingsOpen: false,
+      };
+    }
+
+    case "CHANGE_PROVIDER":
+      if (state.draft === state.baseline)
+        return transitionSourcePanel(state, {
+          type: "START_NEW",
+          provider: action.provider,
+          id: action.newId,
+        });
+
+      return { ...state, confirmReplace: action.provider };
+
+    case "CANCEL_REPLACE":
+      return { ...state, confirmReplace: null };
+
+    case "SET_DRAFT":
+      return { ...state, draft: action.draft };
+
+    case "SET_QUERY":
+      return { ...state, query: action.query };
+
+    case "SET_DATASET_DRAFT":
+      return { ...state, datasetDraft: action.datasetDraft };
+
+    case "TOGGLE_VALUES":
+      return { ...state, valuesOpen: !state.valuesOpen };
+
+    case "SET_SETTINGS_OPEN":
+      return { ...state, settingsOpen: action.open };
+
+    case "CLEAR_ERROR":
+      return state.error === null ? state : { ...state, error: null };
+
+    case "SET_ERROR":
+      return { ...state, error: action.error };
+
+    case "SAVED":
+      return { ...state, selectedId: action.id, error: null };
+
+    default:
+      return assertNever(action);
+  }
+}
+
 export function SourcePanel({
   sources,
   busy = false,
@@ -176,100 +325,45 @@ export function SourcePanel({
   onPush,
   onAddModule,
 }: SourcePanelProps) {
-  const [initialId] = useState(() => uniqueSourceId(sources));
-
-  const [baseline, setBaseline] = useState(() =>
-    JSON.stringify({ ...example("manual"), id: initialId }, null, 2),
-  );
-
-  const [draft, setDraft] = useState(baseline);
-  const [provider, setProvider] = useState<SourceInput["provider"]>("manual");
-  const [replacing, setReplacing] = useState<SourceInput["provider"] | null>(null);
-
-  const [query, setQuery] = useState(
-    example("posthog").provider === "posthog"
-      ? "SELECT count() AS pageviews FROM events WHERE event = '$pageview' AND timestamp >= now() - INTERVAL 7 DAY"
-      : "",
-  );
-
-  const [datasetDraft, setDatasetDraft] = useState(() => emptyDataset(initialId));
-
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [values, setValues] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const state = sources.find((entry) => entry.source.definition.id === selected);
+  const [panel, dispatch] = useReducer(transitionSourcePanel, sources, initialSourcePanelState);
+  const state = sources.find((entry) => entry.source.definition.id === panel.selectedId);
 
   const perform = async (action: () => Promise<void>) => {
-    setLocalError(null);
+    dispatch({ type: "CLEAR_ERROR" });
 
     try {
       await action();
     } catch (failure) {
-      setLocalError(sourceFailure(errorSchema.parse(failure)));
+      dispatch({ type: "SET_ERROR", error: sourceFailure(errorSchema.parse(failure)) });
     }
   };
 
   function start(nextProvider: SourceInput["provider"]) {
-    const definition = example(nextProvider);
-    const id = uniqueSourceId(sources);
-    const text = JSON.stringify({ ...definition, id }, null, 2);
-
-    setSettingsOpen(true);
-    setSelected(null);
-    setProvider(nextProvider);
-    setReplacing(null);
-    setBaseline(text);
-    setDraft(text);
-    setValues(false);
-    setDatasetDraft(emptyDataset(id));
-
-    if (definition.provider === "posthog") setQuery(definition.config.query);
+    dispatch({ type: "START_NEW", provider: nextProvider, id: uniqueSourceId(sources) });
   }
 
   function choose(id: string) {
     const entry = sources.find((item) => item.source.definition.id === id);
 
-    if (!entry) return;
-    const text = JSON.stringify(entry.source.definition, null, 2);
-
-    setSelected(id);
-    setSettingsOpen(false);
-    setProvider(entry.source.definition.provider);
-    setReplacing(null);
-    setBaseline(text);
-    setDraft(text);
-
-    if (entry.source.definition.provider === "posthog")
-      setQuery(entry.source.definition.config.query);
-    setDatasetDraft(
-      entry.dataset
-        ? JSON.stringify(
-            {
-              sourceId: id,
-              columns: entry.dataset.columns,
-              rows: entry.dataset.rows,
-              provenance: entry.dataset.provenance,
-            },
-            null,
-            2,
-          )
-        : emptyDataset(id),
-    );
-    setValues(false);
+    if (entry) dispatch({ type: "CHOOSE", entry });
   }
 
   async function save() {
-    const input = parseDraft(sourceInputSchema, draft, "source definition");
+    const input = parseDraft(sourceInputSchema, panel.draft, "source definition");
 
-    if (input.id !== selected && sources.some((entry) => entry.source.definition.id === input.id))
+    if (
+      input.id !== panel.selectedId &&
+      sources.some((entry) => entry.source.definition.id === input.id)
+    )
       throw new Error(`A source with the id "${input.id}" already exists. Choose another id.`);
 
     const updated =
-      input.provider === "posthog" ? { ...input, config: { ...input.config, query } } : input;
+      input.provider === "posthog"
+        ? { ...input, config: { ...input.config, query: panel.query } }
+        : input;
 
     await onSave(updated);
-    setSelected(input.id);
+    dispatch({ type: "SAVED", id: input.id });
   }
 
   return (
@@ -279,7 +373,7 @@ export function SourcePanel({
           type="button"
           disabled={busy}
           onClick={() => {
-            start(provider);
+            start(panel.provider);
           }}
         >
           Add source
@@ -288,12 +382,12 @@ export function SourcePanel({
       <p className="text-muted-foreground text-xs font-normal">
         Connect a source, then add metrics, charts or tables.
       </p>
-      {error || localError ? (
+      {error || panel.error ? (
         <p
           role="alert"
           className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
         >
-          {localError ?? error}
+          {panel.error ?? error}
         </p>
       ) : null}
       <div className="cnv-source-list">
@@ -303,7 +397,7 @@ export function SourcePanel({
             aria-label={`${entry.source.definition.title}, ${providerNames[entry.source.definition.provider]}, ${entry.source.status}`}
             type="button"
             key={entry.source.definition.id}
-            aria-pressed={selected === entry.source.definition.id}
+            aria-pressed={panel.selectedId === entry.source.definition.id}
             onClick={() => choose(entry.source.definition.id)}
           >
             <strong>{entry.source.definition.title}</strong>
@@ -352,11 +446,11 @@ export function SourcePanel({
             >
               {state.source.definition.paused ? "Resume polling" : "Pause polling"}
             </button>
-            <button type="button" onClick={() => setValues(!values)}>
-              {values ? "Hide dataset" : "Inspect dataset"}
+            <button type="button" onClick={() => dispatch({ type: "TOGGLE_VALUES" })}>
+              {panel.valuesOpen ? "Hide dataset" : "Inspect dataset"}
             </button>
           </div>
-          {values ? (
+          {panel.valuesOpen ? (
             <pre
               className="max-h-[300px] m-0 p-2.5 overflow-auto border border-border rounded-[calc(var(--radius,8px)-2px)] bg-surface-recessed font-mono text-[11px] leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]"
               tabIndex={0}
@@ -398,20 +492,21 @@ export function SourcePanel({
       ) : null}
       <details
         className="cnv-editor-section"
-        open={settingsOpen}
-        onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
+        open={panel.settingsOpen}
+        onToggle={(event) =>
+          dispatch({ type: "SET_SETTINGS_OPEN", open: event.currentTarget.open })
+        }
       >
         <summary>Connection settings</summary>
         <label className="cnv-field">
           Source type
           <select
             aria-label="Source type"
-            value={provider}
+            value={panel.provider}
             onChange={(event) => {
               const next = sourceProviders.find((item) => item === event.target.value) ?? "manual";
 
-              if (draft === baseline) start(next);
-              else setReplacing(next);
+              dispatch({ type: "CHANGE_PROVIDER", provider: next, newId: uniqueSourceId(sources) });
             }}
           >
             {sourceProviders.map((item) => (
@@ -421,14 +516,21 @@ export function SourcePanel({
             ))}
           </select>
         </label>
-        {replacing === null ? null : (
+        {panel.confirmReplace === null ? null : (
           <div role="alert" className="m-0 text-[var(--warning-text)] text-xs leading-normal">
-            <p>Replace your edited definition with the {providerNames[replacing]} example?</p>
+            <p>
+              Replace your edited definition with the {providerNames[panel.confirmReplace]} example?
+            </p>
             <div className="cnv-editor-actions">
-              <button type="button" onClick={() => start(replacing)}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (panel.confirmReplace !== null) start(panel.confirmReplace);
+                }}
+              >
                 Replace definition
               </button>
-              <button type="button" onClick={() => setReplacing(null)}>
+              <button type="button" onClick={() => dispatch({ type: "CANCEL_REPLACE" })}>
                 Keep editing
               </button>
             </div>
@@ -440,19 +542,19 @@ export function SourcePanel({
             aria-label="Source definition"
             rows={12}
             spellCheck={false}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            value={panel.draft}
+            onChange={(event) => dispatch({ type: "SET_DRAFT", draft: event.target.value })}
           />
         </label>
-        {provider === "posthog" ? (
+        {panel.provider === "posthog" ? (
           <label className="cnv-field">
             HogQL query
             <textarea
               aria-label="HogQL query"
               rows={6}
               spellCheck={false}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              value={panel.query}
+              onChange={(event) => dispatch({ type: "SET_QUERY", query: event.target.value })}
             />
           </label>
         ) : null}
@@ -462,7 +564,7 @@ export function SourcePanel({
         <button type="button" disabled={busy} onClick={() => void perform(save)}>
           Save source
         </button>
-        {provider === "manual" ? (
+        {panel.provider === "manual" ? (
           <>
             <label className="cnv-field">
               Agent dataset
@@ -470,8 +572,10 @@ export function SourcePanel({
                 aria-label="Agent dataset"
                 rows={7}
                 spellCheck={false}
-                value={datasetDraft}
-                onChange={(event) => setDatasetDraft(event.target.value)}
+                value={panel.datasetDraft}
+                onChange={(event) =>
+                  dispatch({ type: "SET_DATASET_DRAFT", datasetDraft: event.target.value })
+                }
               />
             </label>
             <button
@@ -479,7 +583,7 @@ export function SourcePanel({
               disabled={busy || !state}
               onClick={() =>
                 void perform(() =>
-                  onPush(parseDraft(datasetPushInputSchema, datasetDraft, "dataset")),
+                  onPush(parseDraft(datasetPushInputSchema, panel.datasetDraft, "dataset")),
                 )
               }
             >

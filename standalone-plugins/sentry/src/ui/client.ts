@@ -14,7 +14,7 @@ import {
   type InboxStatus,
   type InboxQuery,
 } from "../../contract";
-
+import { assertNever } from "../state-machine";
 import { operationKey } from "./operations";
 import type { InboxTargets } from "./projection";
 
@@ -49,82 +49,498 @@ const keep: Update = (value) => value;
 
 const refreshFailure = "Sentry could not refresh. The last known inbox is retained.";
 
+const targetsFailure = "Project choices could not load. Reopen the route editor to retry.";
+
+type RefreshLane =
+  | { kind: "idle" }
+  | {
+      kind: "refreshing";
+      work: Promise<void>;
+      queued: boolean;
+      revision: number;
+      badgeGeneration: number;
+      targetsGeneration: number;
+    };
+
+type BadgeLane =
+  | { kind: "idle"; badge: Badge | null; error: string | null; generation: number }
+  | {
+      kind: "refreshing";
+      work: Promise<void>;
+      queued: boolean;
+      badge: Badge | null;
+      error: string | null;
+      generation: number;
+    };
+
+type TargetsLane =
+  | {
+      kind: "unloaded";
+      targets: InboxTargets;
+      error: string | null;
+      generation: number;
+      checkedProjects: ReadonlySet<string>;
+    }
+  | {
+      kind: "hydrated";
+      targets: InboxTargets;
+      error: string | null;
+      generation: number;
+      checkedProjects: ReadonlySet<string>;
+    }
+  | {
+      kind: "loading";
+      targets: InboxTargets;
+      error: string | null;
+      generation: number;
+      queued: boolean;
+      wasLoaded: boolean;
+      checkedProjects: ReadonlySet<string>;
+    }
+  | {
+      kind: "loaded";
+      targets: InboxTargets;
+      error: string | null;
+      generation: number;
+      checkedProjects: ReadonlySet<string>;
+    };
+
+type WarmState = "cold" | "warmed";
+
+type ClientState = {
+  status: Status | null;
+  optimistic: Map<string, Update>;
+  revision: number;
+  error: string | null;
+  warm: WarmState;
+  refreshLane: RefreshLane;
+  badgeLane: BadgeLane;
+  targetsLane: TargetsLane;
+};
+
+type ClientEvent =
+  | { type: "warm.marked" }
+  | {
+      type: "refresh.started";
+      work: Promise<void>;
+      revision: number;
+      badgeGeneration: number;
+      targetsGeneration: number;
+    }
+  | { type: "refresh.queued" }
+  | {
+      type: "refresh.succeeded";
+      status: Status;
+      targets: InboxTargets;
+      revision: number;
+      badgeGeneration: number;
+      targetsGeneration: number;
+    }
+  | { type: "refresh.failed" }
+  | { type: "badge.started"; work: Promise<void>; generation: number }
+  | { type: "badge.queued" }
+  | { type: "badge.succeeded"; badge: Badge; generation: number }
+  | { type: "badge.failed"; generation: number }
+  | { type: "targets.started"; generation: number; preserveLoaded: boolean }
+  | { type: "targets.queued" }
+  | {
+      type: "targets.succeeded";
+      targets: InboxTargets;
+      generation: number;
+      checkedProjects: ReadonlySet<string>;
+    }
+  | { type: "targets.failed"; generation: number }
+  | { type: "targets.invalidate" }
+  | { type: "action.started"; key: string; optimistic: Update }
+  | { type: "action.succeeded"; key: string; applyCommit: (status: Status) => Status }
+  | { type: "action.failed"; key: string; failure: string };
+
+function targetsLoadedOf(lane: TargetsLane): boolean {
+  switch (lane.kind) {
+    case "unloaded":
+      return false;
+    case "hydrated":
+    case "loaded":
+      return true;
+    case "loading":
+      return lane.wasLoaded;
+    default:
+      return assertNever(lane);
+  }
+}
+
+function projectSnapshot(state: ClientState): Snapshot {
+  let status = state.status;
+
+  if (status) {
+    for (const update of state.optimistic.values()) status = update(status);
+  }
+
+  return {
+    badge: state.badgeLane.badge,
+    badgeRefreshing: state.badgeLane.kind === "refreshing",
+    badgeError: state.badgeLane.error,
+    status,
+    targets: state.targetsLane.targets,
+    targetsLoaded: targetsLoadedOf(state.targetsLane),
+    refreshing: state.refreshLane.kind === "refreshing",
+    pending: [...state.optimistic.keys()],
+    error: state.error,
+    targetsError: state.targetsLane.error,
+  };
+}
+
+function reduceClientState(state: ClientState, event: ClientEvent): ClientState {
+  switch (event.type) {
+    case "warm.marked":
+      return { ...state, warm: "warmed" };
+    case "refresh.started":
+      return {
+        ...state,
+        refreshLane: {
+          kind: "refreshing",
+          work: event.work,
+          queued: false,
+          revision: event.revision,
+          badgeGeneration: event.badgeGeneration,
+          targetsGeneration: event.targetsGeneration,
+        },
+        badgeLane: { ...state.badgeLane, generation: event.badgeGeneration },
+        targetsLane: { ...state.targetsLane, generation: event.targetsGeneration },
+      };
+    case "refresh.queued":
+      if (state.refreshLane.kind !== "refreshing") return state;
+
+      return { ...state, refreshLane: { ...state.refreshLane, queued: true } };
+    case "refresh.succeeded": {
+      const staleRevision = event.revision !== state.revision;
+      const badgeCurrent = event.badgeGeneration === state.badgeLane.generation;
+      const targetsCurrent = event.targetsGeneration === state.targetsLane.generation;
+
+      const nextStatus = staleRevision
+        ? state.status
+        : badgeCurrent || state.badgeLane.badge === null
+          ? event.status
+          : { ...event.status, badge: state.badgeLane.badge };
+
+      const nextBadgeLane: BadgeLane =
+        !staleRevision && badgeCurrent
+          ? {
+              ...state.badgeLane,
+              badge: event.status.badge,
+              error: null,
+            }
+          : state.badgeLane;
+
+      const nextTargetsLane: TargetsLane =
+        !staleRevision && targetsCurrent
+          ? {
+              kind: "loaded",
+              targets: event.targets,
+              error: null,
+              generation: state.targetsLane.generation,
+              checkedProjects: new Set(event.status.routes.map((route) => route.projectId)),
+            }
+          : state.targetsLane;
+
+      return {
+        ...state,
+        status: nextStatus,
+        error: state.error === refreshFailure ? null : state.error,
+        refreshLane: { kind: "idle" },
+        badgeLane: nextBadgeLane,
+        targetsLane: nextTargetsLane,
+      };
+    }
+
+    case "refresh.failed":
+      return {
+        ...state,
+        error: refreshFailure,
+        refreshLane: { kind: "idle" },
+      };
+    case "badge.started":
+      return {
+        ...state,
+        badgeLane: {
+          kind: "refreshing",
+          work: event.work,
+          queued: false,
+          badge: state.badgeLane.badge,
+          error: state.badgeLane.error,
+          generation: event.generation,
+        },
+      };
+    case "badge.queued":
+      if (state.badgeLane.kind !== "refreshing") return state;
+
+      return { ...state, badgeLane: { ...state.badgeLane, queued: true } };
+    case "badge.succeeded": {
+      const isCurrent = event.generation === state.badgeLane.generation;
+
+      const nextStatus =
+        isCurrent && state.status ? { ...state.status, badge: event.badge } : state.status;
+
+      return {
+        ...state,
+        status: nextStatus,
+        badgeLane: {
+          kind: "idle",
+          badge: isCurrent ? event.badge : state.badgeLane.badge,
+          error: isCurrent ? null : state.badgeLane.error,
+          generation: state.badgeLane.generation,
+        },
+      };
+    }
+
+    case "badge.failed": {
+      const isCurrent = event.generation === state.badgeLane.generation;
+
+      return {
+        ...state,
+        badgeLane: {
+          kind: "idle",
+          badge: state.badgeLane.badge,
+          error: isCurrent ? refreshFailure : state.badgeLane.error,
+          generation: state.badgeLane.generation,
+        },
+      };
+    }
+
+    case "targets.started":
+      return {
+        ...state,
+        targetsLane: {
+          kind: "loading",
+          targets: state.targetsLane.targets,
+          error: state.targetsLane.error,
+          generation: event.generation,
+          queued: false,
+          wasLoaded: event.preserveLoaded && targetsLoadedOf(state.targetsLane),
+          checkedProjects: state.targetsLane.checkedProjects,
+        },
+      };
+    case "targets.queued":
+      if (state.targetsLane.kind !== "loading") return state;
+
+      return { ...state, targetsLane: { ...state.targetsLane, queued: true } };
+    case "targets.succeeded": {
+      if (event.generation !== state.targetsLane.generation) {
+        if (state.targetsLane.kind !== "loading") return state;
+
+        return {
+          ...state,
+          targetsLane: state.targetsLane.wasLoaded
+            ? {
+                kind: "loaded",
+                targets: state.targetsLane.targets,
+                error: state.targetsLane.error,
+                generation: state.targetsLane.generation,
+                checkedProjects: state.targetsLane.checkedProjects,
+              }
+            : {
+                kind: "unloaded",
+                targets: state.targetsLane.targets,
+                error: state.targetsLane.error,
+                generation: state.targetsLane.generation,
+                checkedProjects: state.targetsLane.checkedProjects,
+              },
+        };
+      }
+
+      return {
+        ...state,
+        targetsLane: {
+          kind: "loaded",
+          targets: event.targets,
+          error: null,
+          generation: state.targetsLane.generation,
+          checkedProjects: event.checkedProjects,
+        },
+      };
+    }
+
+    case "targets.failed": {
+      const isCurrent = event.generation === state.targetsLane.generation;
+      const error = isCurrent ? targetsFailure : state.targetsLane.error;
+
+      if (state.targetsLane.kind !== "loading")
+        return { ...state, targetsLane: { ...state.targetsLane, error } };
+
+      return {
+        ...state,
+        targetsLane: state.targetsLane.wasLoaded
+          ? {
+              kind: "loaded",
+              targets: state.targetsLane.targets,
+              error,
+              generation: state.targetsLane.generation,
+              checkedProjects: state.targetsLane.checkedProjects,
+            }
+          : {
+              kind: "unloaded",
+              targets: state.targetsLane.targets,
+              error,
+              generation: state.targetsLane.generation,
+              checkedProjects: state.targetsLane.checkedProjects,
+            },
+      };
+    }
+
+    case "targets.invalidate":
+      if (state.targetsLane.kind === "loading")
+        return { ...state, targetsLane: { ...state.targetsLane, wasLoaded: false } };
+
+      return {
+        ...state,
+        targetsLane: {
+          kind: "unloaded",
+          targets: state.targetsLane.targets,
+          error: state.targetsLane.error,
+          generation: state.targetsLane.generation,
+          checkedProjects: state.targetsLane.checkedProjects,
+        },
+      };
+    case "action.started": {
+      const optimistic = new Map(state.optimistic);
+      optimistic.set(event.key, event.optimistic);
+
+      return {
+        ...state,
+        optimistic,
+        revision: state.revision + 1,
+        error: null,
+      };
+    }
+
+    case "action.succeeded": {
+      const optimistic = new Map(state.optimistic);
+      optimistic.delete(event.key);
+
+      return {
+        ...state,
+        status: state.status ? event.applyCommit(state.status) : null,
+        optimistic,
+        revision: state.revision + 1,
+      };
+    }
+
+    case "action.failed": {
+      const optimistic = new Map(state.optimistic);
+      optimistic.delete(event.key);
+
+      return {
+        ...state,
+        optimistic,
+        revision: state.revision + 1,
+        error: event.failure,
+      };
+    }
+
+    default:
+      return assertNever(event);
+  }
+}
+
 let nextClientId = 0;
 
 export class InboxClient {
   readonly resourceId = ++nextClientId;
-  private status: Status | null = null;
-  private snapshot: Snapshot = {
-    badge: null,
-    badgeRefreshing: false,
-    badgeError: null,
-    status: null,
-    targets: { projects: [], hosts: [] },
-    targetsLoaded: false,
-    refreshing: false,
-    pending: [],
-    error: null,
-    targetsError: null,
-  };
+  private state: ClientState;
+  private snapshot: Snapshot;
   private listeners = new Set<() => void>();
-  private optimistic = new Map<string, Update>();
-  private revision = 0;
-  private refreshing: Promise<void> | null = null;
-  private refreshAgain = false;
-  private badgeRefreshing: Promise<void> | null = null;
-  private badgeAgain = false;
-  private badgeRevision = 0;
-  private targetsLoading: Promise<void> | null = null;
-  private targetsLoaded = false;
-  private targetsAgain = false;
-  private checkedProjects = new Set<string>();
 
   constructor(
     private rpc: PluginRpcClient<typeof rpcContract>,
     private cache: InboxCache | null = null,
   ) {
-    this.hydrate();
+    this.state = this.initialState();
+    this.snapshot = projectSnapshot(this.state);
   }
 
-  private hydrate() {
+  private initialState(): ClientState {
+    const emptyTargets: InboxTargets = { projects: [], hosts: [] };
+
+    const empty: ClientState = {
+      status: null,
+      optimistic: new Map(),
+      revision: 0,
+      error: null,
+      warm: "cold",
+      refreshLane: { kind: "idle" },
+      badgeLane: { kind: "idle", badge: null, error: null, generation: 0 },
+      targetsLane: {
+        kind: "unloaded",
+        targets: emptyTargets,
+        error: null,
+        generation: 0,
+        checkedProjects: new Set(),
+      },
+    };
+
     try {
       const raw = this.cache?.read();
       const saved = raw ? cachedInbox.safeParse(JSON.parse(raw)) : null;
 
-      if (!saved?.success) return;
-      this.status = { ...saved.data.status, syncing: false };
-      this.snapshot = {
-        ...this.snapshot,
-        status: this.status,
-        badge: saved.data.status.badge,
-        targets: saved.data.targets,
-        targetsLoaded: saved.data.targets.projects.length > 0,
+      if (!saved?.success) return empty;
+      const status = { ...saved.data.status, syncing: false };
+
+      return {
+        ...empty,
+        status,
+        badgeLane: {
+          kind: "idle",
+          badge: saved.data.status.badge,
+          error: null,
+          generation: 0,
+        },
+        targetsLane:
+          saved.data.targets.projects.length > 0
+            ? {
+                kind: "hydrated",
+                targets: saved.data.targets,
+                error: null,
+                generation: 0,
+                checkedProjects: new Set(),
+              }
+            : empty.targetsLane,
       };
     } catch {
-      this.status = null;
+      return empty;
     }
   }
 
+  private dispatch(event: ClientEvent) {
+    this.state = reduceClientState(this.state, event);
+
+    if (event.type === "warm.marked") return;
+    this.snapshot = projectSnapshot(this.state);
+
+    for (const listener of this.listeners) listener();
+  }
+
   private persist() {
-    if (!this.cache || !this.status) return;
+    if (!this.cache || !this.state.status) return;
 
     try {
       this.cache.write(
-        JSON.stringify({ version: 1, status: this.status, targets: this.snapshot.targets }),
+        JSON.stringify({
+          version: 1,
+          status: this.state.status,
+          targets: this.state.targetsLane.targets,
+        }),
       );
     } catch {
       return;
     }
   }
 
-  private warmed = false;
-
   warm() {
-    if (this.warmed) return;
-    this.warmed = true;
+    if (this.state.warm === "warmed") return;
+    const shouldRefresh = this.state.status === null && this.state.refreshLane.kind === "idle";
+    this.dispatch({ type: "warm.marked" });
 
-    if (this.status || this.refreshing) return;
-    void this.refresh();
+    if (shouldRefresh) void this.refresh();
   }
 
   subscribe = (listener: () => void) => {
@@ -134,154 +550,166 @@ export class InboxClient {
       this.listeners.delete(listener);
     };
   };
+
   getSnapshot = () => this.snapshot;
 
   listInbox = (query: InboxQuery) => this.rpc.call("inbox.list", query);
 
-  private emit(patch: Partial<Snapshot> = {}) {
-    let status = this.status;
+  refresh(): Promise<void> {
+    if (this.state.refreshLane.kind === "refreshing") {
+      const work = this.state.refreshLane.work;
+      this.dispatch({ type: "refresh.queued" });
 
-    if (status) for (const update of this.optimistic.values()) status = update(status);
-    this.snapshot = { ...this.snapshot, ...patch, status, pending: [...this.optimistic.keys()] };
-
-    for (const listener of this.listeners) listener();
-  }
-
-  refresh() {
-    if (this.refreshing) {
-      this.refreshAgain = true;
-
-      return this.refreshing;
+      return work;
     }
 
-    const revision = this.revision;
-    const badgeRevision = ++this.badgeRevision;
-    this.emit({ refreshing: true });
+    const revision = this.state.revision;
+    const badgeGeneration = this.state.badgeLane.generation + 1;
+    const targetsGeneration = this.state.targetsLane.generation + 1;
 
-    const work = Promise.all([this.rpc.call("status"), this.rpc.call("targets")])
-      .then(([status, targets]) => {
-        if (revision === this.revision) {
-          this.status =
-            badgeRevision === this.badgeRevision || this.snapshot.badge === null
-              ? status
-              : { ...status, badge: this.snapshot.badge };
-          this.targetsLoaded = true;
-          this.checkedProjects = new Set(status.routes.map((route) => route.projectId));
-          const patch: Partial<Snapshot> = { targets, targetsLoaded: true, targetsError: null };
+    const work = (async () => {
+      try {
+        const [status, targets] = await Promise.all([
+          this.rpc.call("status"),
+          this.rpc.call("targets"),
+        ]);
 
-          if (badgeRevision === this.badgeRevision) {
-            patch.badge = status.badge;
-            patch.badgeError = null;
-          }
+        const requeue =
+          this.state.refreshLane.kind === "refreshing" && this.state.refreshLane.queued;
 
-          this.emit(patch);
-        }
-
-        this.emit(this.snapshot.error === refreshFailure ? { error: null } : {});
+        this.dispatch({
+          type: "refresh.succeeded",
+          status,
+          targets,
+          revision,
+          badgeGeneration,
+          targetsGeneration,
+        });
         this.persist();
-      })
-      .catch(() => {
-        this.emit({ error: refreshFailure });
-      })
-      .finally(() => {
-        this.refreshing = null;
-        this.emit({ refreshing: false });
 
-        if (this.refreshAgain) {
-          this.refreshAgain = false;
-          void this.refresh();
-        }
-      });
+        if (requeue) void this.refresh();
+      } catch {
+        const requeue =
+          this.state.refreshLane.kind === "refreshing" && this.state.refreshLane.queued;
 
-    this.refreshing = work;
+        this.dispatch({ type: "refresh.failed" });
+
+        if (requeue) void this.refresh();
+      }
+    })();
+
+    this.dispatch({
+      type: "refresh.started",
+      work,
+      revision,
+      badgeGeneration,
+      targetsGeneration,
+    });
 
     return work;
   }
 
-  refreshBadge() {
-    if (this.badgeRefreshing) {
-      this.badgeAgain = true;
+  refreshBadge(): Promise<void> {
+    if (this.state.badgeLane.kind === "refreshing") {
+      const work = this.state.badgeLane.work;
+      this.dispatch({ type: "badge.queued" });
 
-      return this.badgeRefreshing;
+      return work;
     }
 
-    const revision = ++this.badgeRevision;
-    this.emit({ badgeRefreshing: true });
+    const generation = this.state.badgeLane.generation + 1;
 
-    const work = this.rpc
-      .call("badge")
-      .then(
-        (badge) => {
-          if (revision !== this.badgeRevision) return;
+    const work = (async () => {
+      try {
+        const badge = await this.rpc.call("badge");
+        const requeue = this.state.badgeLane.kind === "refreshing" && this.state.badgeLane.queued;
 
-          if (this.status) this.status = { ...this.status, badge };
-          this.emit({ badge, badgeError: null });
-        },
-        () => {
-          if (revision === this.badgeRevision) this.emit({ badgeError: refreshFailure });
-        },
-      )
-      .finally(() => {
-        this.badgeRefreshing = null;
-        this.emit({ badgeRefreshing: false });
+        this.dispatch({ type: "badge.succeeded", badge, generation });
 
-        if (this.badgeAgain) {
-          this.badgeAgain = false;
-          void this.refreshBadge();
-        }
-      });
+        if (requeue) void this.refreshBadge();
+      } catch {
+        const requeue = this.state.badgeLane.kind === "refreshing" && this.state.badgeLane.queued;
 
-    this.badgeRefreshing = work;
+        this.dispatch({ type: "badge.failed", generation });
+
+        if (requeue) void this.refreshBadge();
+      }
+    })();
+
+    this.dispatch({ type: "badge.started", work, generation });
 
     return work;
   }
 
   private verifyTargets(status: Status) {
-    if (!this.snapshot.targetsLoaded) return;
-    const known = new Set(this.snapshot.targets.projects.map((project) => project.id));
+    if (!targetsLoadedOf(this.state.targetsLane)) return;
+    const known = new Set(this.state.targetsLane.targets.projects.map((project) => project.id));
 
     const unchecked = status.routes.some(
-      (route) => !known.has(route.projectId) && !this.checkedProjects.has(route.projectId),
+      (route) =>
+        !known.has(route.projectId) && !this.state.targetsLane.checkedProjects.has(route.projectId),
     );
 
     if (!unchecked) return;
-    this.emit({ targetsLoaded: false });
+    this.dispatch({ type: "targets.invalidate" });
     this.loadTargets(true);
   }
 
   loadTargets(force = false) {
-    if (this.targetsLoading) {
-      if (force) this.targetsAgain = true;
+    if (this.state.targetsLane.kind === "loading") {
+      if (force) this.dispatch({ type: "targets.queued" });
 
       return;
     }
 
-    if (this.targetsLoaded && !force) return;
-    const requested = new Set(this.status?.routes.map((route) => route.projectId));
+    if (this.state.targetsLane.kind === "loaded" && !force) return;
+    const generation = this.state.targetsLane.generation + 1;
+    const requested = new Set(this.state.status?.routes.map((route) => route.projectId));
 
-    this.targetsLoading = this.rpc
+    this.dispatch({
+      type: "targets.started",
+      generation,
+      preserveLoaded: force || this.state.targetsLane.kind === "hydrated",
+    });
+
+    void this.rpc
       .call("targets")
       .then((targets) => {
-        if (this.targetsAgain) return;
-        this.targetsLoaded = true;
-        this.checkedProjects = requested;
-        this.emit({ targets, targetsLoaded: true, targetsError: null });
-        this.persist();
+        const queued = this.state.targetsLane.kind === "loading" && this.state.targetsLane.queued;
 
-        if (this.status) this.verifyTargets(this.status);
+        if (queued) {
+          this.dispatch({
+            type: "targets.succeeded",
+            targets: this.state.targetsLane.targets,
+            generation: -1,
+            checkedProjects: this.state.targetsLane.checkedProjects,
+          });
+          this.loadTargets(true);
+
+          return;
+        }
+
+        const isCurrent = generation === this.state.targetsLane.generation;
+
+        this.dispatch({
+          type: "targets.succeeded",
+          targets,
+          generation,
+          checkedProjects: requested,
+        });
+
+        if (isCurrent) {
+          this.persist();
+
+          if (this.state.status) this.verifyTargets(this.state.status);
+        }
       })
       .catch(() => {
-        this.emit({
-          targetsError: "Project choices could not load. Reopen the route editor to retry.",
-        });
-      })
-      .finally(() => {
-        this.targetsLoading = null;
+        const queued = this.state.targetsLane.kind === "loading" && this.state.targetsLane.queued;
 
-        if (this.targetsAgain) {
-          this.targetsAgain = false;
-          this.loadTargets(true);
-        }
+        this.dispatch({ type: "targets.failed", generation });
+
+        if (queued) this.loadTargets(true);
       });
   }
 
@@ -292,25 +720,21 @@ export class InboxClient {
     commit: (value: T, status: Status) => Status,
     failure: string,
   ) {
-    if (this.optimistic.has(key)) return false;
-    this.revision++;
-    this.optimistic.set(key, optimistic);
-    this.emit({ error: null });
+    if (this.state.optimistic.has(key)) return false;
+    this.dispatch({ type: "action.started", key, optimistic });
 
     try {
       const result = await work();
-
-      if (this.status) this.status = commit(result, this.status);
-      this.revision++;
-      this.optimistic.delete(key);
-      this.emit();
+      this.dispatch({
+        type: "action.succeeded",
+        key,
+        applyCommit: (status) => commit(result, status),
+      });
       void this.refresh();
 
       return true;
     } catch {
-      this.optimistic.delete(key);
-      this.revision++;
-      this.emit({ error: failure });
+      this.dispatch({ type: "action.failed", key, failure });
       void this.refresh();
 
       return false;
@@ -379,7 +803,9 @@ export class InboxClient {
     );
 
   catalog = (organization: string) => this.rpc.call("projects.catalog", { organization });
+
   repositories = (projectId: string) => this.rpc.call("projects.repositories", { projectId });
+
   addProject = (route: Route) =>
     this.action(
       operationKey.route(route.id),
@@ -391,9 +817,11 @@ export class InboxClient {
       }),
       "Project could not save. Your choices are retained.",
     );
+
   private models() {
     return this.snapshot.status?.models ?? builtinModelDefaults;
   }
+
   saveModel = (role: ModelRole, selection: ModelSelection) =>
     this.action(
       operationKey.model(role),
@@ -405,6 +833,7 @@ export class InboxClient {
       (models, status) => ({ ...status, models }),
       "Couldn’t save the model settings. Your previous settings were restored. Try again.",
     );
+
   solveAll = (projectId: string) =>
     this.action(
       operationKey.batch(projectId),
@@ -413,6 +842,7 @@ export class InboxClient {
       this.updateBatch,
       "Project investigation could not start. Existing work is retained.",
     );
+
   stopBatch = (id: string) =>
     this.action(
       operationKey.batchRun(id),
@@ -421,6 +851,7 @@ export class InboxClient {
       this.updateBatch,
       "Project investigation could not stop. Open its existing chat.",
     );
+
   resumeBatch = (id: string) =>
     this.action(
       operationKey.batchRun(id),
@@ -429,6 +860,7 @@ export class InboxClient {
       this.updateBatch,
       "Project investigation could not resume. Open its existing chat.",
     );
+
   private updateBatch = (batch: ProjectBatch, status: Status): Status => {
     const { incidents, routes: _routes, blocked: _blocked, ...summary } = batch;
 
@@ -449,12 +881,16 @@ export class InboxClient {
         this.rpc.call("investigate", {
           routeId,
           issueUrl,
-          mode: this.status?.routes.find((route) => route.id === routeId)?.delivery ?? "local",
+          mode: this.statusModelRoute(routeId)?.delivery ?? "local",
           model: this.models().solver,
         }),
       this.updateRun,
       "The solver could not start. Existing source and runs are retained.",
     );
+
+  private statusModelRoute(routeId: string) {
+    return this.state.status?.routes.find((route) => route.id === routeId);
+  }
 
   stop = (id: string) =>
     this.action(

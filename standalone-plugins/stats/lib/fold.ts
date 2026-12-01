@@ -1,6 +1,7 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
+  assertNever,
   cohortSchema,
   emptyCounters,
   type Cohort,
@@ -60,9 +61,191 @@ export const stateSchema = z.object({
     .nullable(),
 });
 
-export type State = z.infer<typeof stateSchema>;
+export type PersistedStateV2 = z.infer<typeof stateSchema>;
 
 type Usage = z.infer<typeof usageSchema>;
+
+export type RequestState =
+  | {
+      kind: "pending";
+      model: string;
+      effort: string;
+      mode: string;
+      steer: boolean;
+    }
+  | {
+      kind: "bound";
+      model: string;
+      effort: string;
+      mode: string;
+      steer: boolean;
+      turnId: string;
+    };
+
+export type ActiveTurn =
+  | {
+      kind: "measuring";
+      id: string;
+      session: string;
+      at: number;
+      output: number;
+      cohort: Cohort;
+      open: Record<string, number>;
+      intervals: [number, number][];
+    }
+  | {
+      kind: "tainted";
+      id: string;
+      session: string;
+      at: number;
+      output: number;
+      cohort: Cohort;
+    };
+
+export interface State {
+  version: 2;
+  cohort: Cohort;
+  turn: ActiveTurn | null;
+  requests: Record<string, RequestState>;
+  native: Record<string, Usage>;
+  context: PersistedStateV2["context"];
+}
+
+function encodeTurnV2(turn: ActiveTurn): z.infer<typeof turnSchema> {
+  switch (turn.kind) {
+    case "measuring":
+      return {
+        id: turn.id,
+        session: turn.session,
+        at: turn.at,
+        output: turn.output,
+        usage: turn.output > 0,
+        uncertain: false,
+        attributed: true,
+        cohort: turn.cohort,
+        open: turn.open,
+        intervals: turn.intervals,
+      };
+
+    case "tainted":
+      return {
+        id: turn.id,
+        session: turn.session,
+        at: turn.at,
+        output: turn.output,
+        usage: turn.output > 0,
+        uncertain: true,
+        attributed: true,
+        cohort: turn.cohort,
+        open: {},
+        intervals: [],
+      };
+
+    default:
+      return assertNever(turn);
+  }
+}
+
+function decodeTurnV2(raw: z.infer<typeof turnSchema>): ActiveTurn {
+  if (raw.uncertain || !raw.attributed) {
+    return {
+      kind: "tainted",
+      id: raw.id,
+      session: raw.session,
+      at: raw.at,
+      output: raw.output,
+      cohort: raw.cohort,
+    };
+  }
+
+  return {
+    kind: "measuring",
+    id: raw.id,
+    session: raw.session,
+    at: raw.at,
+    output: raw.output,
+    cohort: raw.cohort,
+    open: raw.open,
+    intervals: raw.intervals,
+  };
+}
+
+export function encodeStateV2(state: State): PersistedStateV2 {
+  const requests: Record<string, z.infer<typeof executionSchema>> = {};
+
+  for (const [id, request] of Object.entries(state.requests)) {
+    switch (request.kind) {
+      case "pending":
+        requests[id] = {
+          model: request.model,
+          effort: request.effort,
+          mode: request.mode,
+          steer: request.steer,
+          turnId: null,
+        };
+        break;
+
+      case "bound":
+        requests[id] = {
+          model: request.model,
+          effort: request.effort,
+          mode: request.mode,
+          steer: request.steer,
+          turnId: request.turnId,
+        };
+        break;
+
+      default:
+        assertNever(request);
+    }
+  }
+
+  return {
+    version: 2,
+    cohort: state.cohort,
+    turn: state.turn ? encodeTurnV2(state.turn) : null,
+    requests,
+    native: state.native,
+    context: state.context,
+  };
+}
+
+export function decodeStateV2(raw: PersistedStateV2): State {
+  const requests: Record<string, RequestState> = {};
+
+  for (const [id, request] of Object.entries(raw.requests)) {
+    requests[id] =
+      request.turnId === null
+        ? {
+            kind: "pending",
+            model: request.model,
+            effort: request.effort,
+            mode: request.mode,
+            steer: request.steer,
+          }
+        : {
+            kind: "bound",
+            model: request.model,
+            effort: request.effort,
+            mode: request.mode,
+            steer: request.steer,
+            turnId: request.turnId,
+          };
+  }
+
+  return {
+    version: 2,
+    cohort: raw.cohort,
+    turn: raw.turn ? decodeTurnV2(raw.turn) : null,
+    requests,
+    native: raw.native,
+    context: raw.context,
+  };
+}
+
+export function parseStateV2(serialized: string): State {
+  return decodeStateV2(stateSchema.parse(JSON.parse(serialized)));
+}
 
 export function initialState(cohort: Cohort): State {
   return {
@@ -95,42 +278,55 @@ function usage(input: {
   };
 }
 
-function attribute(state: State, requestId: string, ledger: FoldLedger): void {
-  const request = state.requests[requestId];
+function taintTurn(turn: ActiveTurn): ActiveTurn {
+  if (turn.kind === "tainted") return turn;
 
-  if (!request || !state.turn || request.turnId !== state.turn.id) return;
-
-  if (!request.steer && !state.turn.attributed) {
-    const scope = ledger.scope(state.turn.id);
-
-    if (scope) ledger.saveScope(state.turn.id, { ...scope, key: "main" });
-    state.turn.cohort = {
-      ...state.cohort,
-      model: request.model,
-      effort: request.effort,
-      mode: request.mode,
-      agentRole: state.cohort.chatRole,
-    };
-    state.cohort = state.turn.cohort;
-    state.turn.attributed = true;
-  }
-
-  delete state.requests[requestId];
+  return {
+    kind: "tainted",
+    id: turn.id,
+    session: turn.session,
+    at: turn.at,
+    output: turn.output,
+    cohort: turn.cohort,
+  };
 }
 
-function startTurn(state: State, id: string, session: string, at: number): void {
+function startAttributedTurn(
+  state: State,
+  id: string,
+  session: string,
+  at: number,
+  request: Extract<RequestState, { kind: "bound" }>,
+  ledger: FoldLedger,
+): void {
+  const scope = ledger.scope(id);
+
+  if (scope) ledger.saveScope(id, { ...scope, key: "main" });
+
+  const cohort: Cohort = {
+    ...state.cohort,
+    model: request.model,
+    effort: request.effort,
+    mode: request.mode,
+    agentRole: state.cohort.chatRole,
+  };
+
+  state.cohort = cohort;
   state.turn = {
+    kind: "measuring",
     id,
     session,
     at,
     output: 0,
-    usage: false,
-    uncertain: false,
-    attributed: false,
-    cohort: { ...state.cohort, model: "", effort: "", mode: "", agentRole: "unknown" },
+    cohort,
     open: {},
     intervals: [],
   };
+}
+
+function clearBoundRequests(state: State, turnId: string): void {
+  for (const [id, request] of Object.entries(state.requests))
+    if (request.kind === "bound" && request.turnId === turnId) delete state.requests[id];
 }
 
 function blocked(intervals: [number, number][], from: number, to: number): number {
@@ -189,13 +385,13 @@ export function fold(
         state.turn &&
         request.execution.model !== state.turn.cohort.model
       )
-        state.turn.uncertain = true;
+        state.turn = taintTurn(state.turn);
       state.requests[request.requestId] = {
+        kind: "pending",
         model: request.execution.model,
         effort: request.execution.reasoningLevel,
         mode: request.execution.serviceTier,
         steer: request.target.kind === "steer",
-        turnId: null,
       };
       const keys = Object.keys(state.requests);
 
@@ -206,13 +402,25 @@ export function fold(
     case "turn/input/accepted": {
       const request = state.requests[row.data.clientRequestId];
 
-      if (request) {
-        request.turnId = turnId;
-        const scope = turnId === null ? null : ledger.scope(turnId);
+      if (request && turnId !== null) {
+        const bound: RequestState = {
+          kind: "bound",
+          model: request.model,
+          effort: request.effort,
+          mode: request.mode,
+          steer: request.steer,
+          turnId,
+        };
 
-        if (turnId && scope && !scope.nested && !request.steer && state.turn?.id !== turnId)
-          startTurn(state, turnId, scope.session, scope.at);
-        attribute(state, row.data.clientRequestId, ledger);
+        state.requests[row.data.clientRequestId] = bound;
+        const scope = ledger.scope(turnId);
+
+        if (scope && !scope.nested && !bound.steer && state.turn?.id !== turnId) {
+          startAttributedTurn(state, turnId, scope.session, scope.at, bound, ledger);
+          clearBoundRequests(state, turnId);
+        } else if (state.turn?.id === turnId) {
+          delete state.requests[row.data.clientRequestId];
+        }
       }
 
       break;
@@ -227,17 +435,16 @@ export function fold(
         session: row.data.providerThreadId,
       });
 
-      if (
-        row.data.parentToolCallId ||
-        state.turn?.id === turnId ||
-        !Object.values(state.requests).some(
-          (request) => request.turnId === turnId && !request.steer,
-        )
-      )
-        break;
-      startTurn(state, turnId, row.data.providerThreadId, row.createdAt);
+      if (row.data.parentToolCallId || state.turn?.id === turnId) break;
 
-      for (const key of Object.keys(state.requests)) attribute(state, key, ledger);
+      const entry = Object.values(state.requests).find(
+        (request): request is Extract<RequestState, { kind: "bound" }> =>
+          request.kind === "bound" && request.turnId === turnId && !request.steer,
+      );
+
+      if (!entry) break;
+      startAttributedTurn(state, turnId, row.data.providerThreadId, row.createdAt, entry, ledger);
+      clearBoundRequests(state, turnId);
       break;
     }
 
@@ -246,8 +453,6 @@ export function fold(
       const last = usage(row.data.tokenUsage.last);
       const scope = turnId === null ? null : ledger.scope(turnId);
 
-      // Codex forwards independent native-agent cumulative ledgers. Claude's
-      // translator maintains one cumulative ledger for the entire Omnyo chat.
       const stream = JSON.stringify([
         row.data.providerThreadId,
         state.cohort.provider === "codex"
@@ -293,8 +498,6 @@ export function fold(
         unknownBaselines: unknown ? 1 : 0,
       };
 
-      // Optional cache fields can disappear between snapshots. Preserve their
-      // high water mark without resetting unrelated input/output counters.
       const next = { ...total };
 
       if (!reset && baseline)
@@ -320,10 +523,9 @@ export function fold(
 
       if (state.turn && ownsTurn) {
         state.turn.output += delta.output;
-        state.turn.usage = true;
 
         if (unknown || (!reset && delta.output > 0 && delta.output !== last.output))
-          state.turn.uncertain = true;
+          state.turn = taintTurn(state.turn);
       }
 
       break;
@@ -331,8 +533,9 @@ export function fold(
 
     case "provider/modelFallback": {
       if (state.turn) {
-        state.turn.uncertain = true;
-        state.turn.cohort.model = "";
+        const tainted = taintTurn(state.turn);
+        tainted.cohort.model = "";
+        state.turn = tainted;
       }
 
       state.cohort.model = "";
@@ -355,20 +558,26 @@ export function fold(
       const key = `tool:${item.id}`;
 
       if (row.type === "item/started") {
-        if (Object.keys(turn.open).length < 512 || turn.open[key] !== undefined)
-          turn.open[key] ??= row.createdAt;
-        else turn.uncertain = true;
+        if (turn.kind === "measuring") {
+          if (Object.keys(turn.open).length < 512 || turn.open[key] !== undefined)
+            turn.open[key] ??= row.createdAt;
+          else state.turn = taintTurn(turn);
+        }
       } else {
-        const duration = "durationMs" in item ? item.durationMs : undefined;
+        if (turn.kind === "measuring") {
+          const duration = "durationMs" in item ? item.durationMs : undefined;
 
-        const start =
-          turn.open[key] ??
-          (duration !== undefined && duration >= 0 ? row.createdAt - duration : null);
+          const start =
+            turn.open[key] ??
+            (duration !== undefined && duration >= 0 ? row.createdAt - duration : null);
 
-        if (start === null || start > row.createdAt) turn.uncertain = true;
-        else if (turn.intervals.length < 512) turn.intervals.push([start, row.createdAt]);
-        else turn.uncertain = true;
-        delete turn.open[key];
+          delete turn.open[key];
+
+          if (start === null || start > row.createdAt) state.turn = taintTurn(turn);
+          else if (turn.intervals.length < 512) turn.intervals.push([start, row.createdAt]);
+          else state.turn = taintTurn(turn);
+        }
+
         const counters = emptyCounters();
         counters.toolCalls = 1;
         add(parts, turn.cohort, row.createdAt, counters);
@@ -380,20 +589,20 @@ export function fold(
     case "system/interaction/lifecycle": {
       const turn = state.turn;
 
-      if (!turn || row.data.interaction.status === "resolving") break;
+      if (!turn || row.data.interaction.status === "resolving" || turn.kind !== "measuring") break;
       const key = `wait:${row.data.interaction.id}`;
 
       if (row.data.interaction.status === "pending") {
         if (Object.keys(turn.open).length < 512 || turn.open[key] !== undefined)
           turn.open[key] ??= row.createdAt;
-        else turn.uncertain = true;
+        else state.turn = taintTurn(turn);
       } else {
         const start = turn.open[key];
-
-        if (start === undefined || start > row.createdAt) turn.uncertain = true;
-        else if (turn.intervals.length < 512) turn.intervals.push([start, row.createdAt]);
-        else turn.uncertain = true;
         delete turn.open[key];
+
+        if (start === undefined || start > row.createdAt) state.turn = taintTurn(turn);
+        else if (turn.intervals.length < 512) turn.intervals.push([start, row.createdAt]);
+        else state.turn = taintTurn(turn);
       }
 
       break;
@@ -451,27 +660,38 @@ export function fold(
       counters.turns = 1;
 
       if (row.data.status !== "completed") counters.failedTurns = 1;
-      const elapsed = row.createdAt - turn.at - blocked(turn.intervals, turn.at, row.createdAt);
 
-      const measured =
-        row.data.status === "completed" &&
-        !turn.uncertain &&
-        turn.attributed &&
-        turn.usage &&
-        turn.output > 0 &&
-        elapsed > 0 &&
-        Object.keys(turn.open).length === 0;
+      switch (turn.kind) {
+        case "tainted":
+          break;
 
-      if (measured) {
-        counters.measuredTurns = 1;
-        counters.modelMs = elapsed;
-        counters.speedOutput = turn.output;
-        part(parts, turn.cohort).samples.push({
-          id: `${row.threadId}:${turn.session}:${turn.id}`,
-          at: row.createdAt,
-          output: turn.output,
-          modelMs: elapsed,
-        });
+        case "measuring": {
+          if (
+            row.data.status === "completed" &&
+            turn.output > 0 &&
+            Object.keys(turn.open).length === 0
+          ) {
+            const elapsed =
+              row.createdAt - turn.at - blocked(turn.intervals, turn.at, row.createdAt);
+
+            if (elapsed > 0) {
+              counters.measuredTurns = 1;
+              counters.modelMs = elapsed;
+              counters.speedOutput = turn.output;
+              part(parts, turn.cohort).samples.push({
+                id: `${row.threadId}:${turn.session}:${turn.id}`,
+                at: row.createdAt,
+                output: turn.output,
+                modelMs: elapsed,
+              });
+            }
+          }
+
+          break;
+        }
+
+        default:
+          assertNever(turn);
       }
 
       add(parts, turn.cohort, row.createdAt, counters);

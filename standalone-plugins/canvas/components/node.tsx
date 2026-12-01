@@ -13,9 +13,9 @@ import { ResponsiveMedia } from "./media";
 import { CanvasConversation } from "./conversation";
 import { HtmlFrame } from "./html-frame";
 import { frameData } from "../lib/frame-document";
-import { SemanticHtml, SemanticLayers } from "./semantic";
+import { SemanticHtmlDetail, SemanticLayers } from "./semantic";
 import { useSemanticDetail } from "./semantic-detail";
-import { showsTitleTile } from "../lib/semantic";
+import { showsTitleTile, type SemanticDetail } from "../lib/semantic";
 import { BoundModule } from "./bound-module";
 import type { SourceState } from "../source-contract";
 
@@ -256,6 +256,7 @@ export function NodeCard({
             actions={actions}
             canvasNavigation={canvasNavigation}
             zoom={zoom}
+            detail={detail}
             compact={compact}
             sources={sources}
             onFrameHeight={frameHeight}
@@ -336,6 +337,7 @@ function NodeContent({
   actions,
   canvasNavigation,
   zoom,
+  detail,
   compact,
   sources,
   onFrameHeight,
@@ -348,14 +350,13 @@ function NodeContent({
   actions: NodeActions;
   canvasNavigation: boolean;
   zoom: number;
+  detail: SemanticDetail;
   compact: boolean;
   sources: readonly SourceState[];
   onFrameHeight(): void;
   onFrameDocument(): void;
   onMediaReady(assetId: string): void;
 }) {
-  const detail = useSemanticDetail(zoom, compact);
-
   if (node.binding) {
     const binding = node.binding;
     const state = sources.find((entry) => entry.source.definition.id === node.binding?.sourceId);
@@ -424,12 +425,12 @@ function NodeContent({
       return <CodeContent body={node.body ?? ""} language={node.language} />;
     case "html":
       return (
-        <SemanticHtml
+        <SemanticHtmlDetail
           html={node.html ?? ""}
           title={node.title ?? "Visual"}
           accent={accent}
           views={node.views}
-          zoom={zoom}
+          detail={detail}
           compact={compact}
           canvasNavigation={canvasNavigation}
           onHeight={onFrameHeight}
@@ -566,24 +567,45 @@ function FileContent({ node, workspace }: { node: CanvasNode; workspace: NodeWor
   );
 }
 
+type DecisionState =
+  | { kind: "idle" }
+  | { kind: "sending"; option: string }
+  | { kind: "sent"; option: string }
+  | { kind: "failed"; error: string };
+
 function DecisionContent({ node, actions }: { node: CanvasNode; actions: NodeActions }) {
-  const [sending, setSending] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<DecisionState>({ kind: "idle" });
+  const sendingLock = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function choose(option: string) {
-    setSending(option);
-    setError(null);
+    if (sendingLock.current || state.kind === "sending" || state.kind === "sent") return;
+    sendingLock.current = true;
+    setState({ kind: "sending", option });
 
     try {
       await actions.choose(node, option);
-      setSent(option);
+
+      if (mountedRef.current) setState({ kind: "sent", option });
     } catch {
-      setError("Your choice could not be sent. Try again.");
+      if (mountedRef.current)
+        setState({ kind: "failed", error: "Your choice could not be sent. Try again." });
     } finally {
-      setSending(null);
+      sendingLock.current = false;
     }
   }
+
+  const disabled = state.kind === "sending" || state.kind === "sent";
+  const sent = state.kind === "sent" ? state.option : null;
+  const error = state.kind === "failed" ? state.error : null;
 
   return (
     <>
@@ -594,7 +616,7 @@ function DecisionContent({ node, actions }: { node: CanvasNode; actions: NodeAct
           type="button"
           className="cnv-option"
           data-recommended={option === node.recommended}
-          disabled={sending !== null || sent !== null}
+          disabled={disabled}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => void choose(option)}
         >

@@ -146,3 +146,43 @@ test("invalidation during pending load queues a fresh response for every same-pr
     third!.unmount();
   });
 });
+
+test("consecutive refresh failures suppress duplicate error publishes", async () => {
+  let renders = 0;
+  let triggerRefresh: (() => Promise<void>) | undefined;
+
+  function CountingView({
+    projectId,
+    load,
+  }: {
+    projectId: string;
+    load: (id: string) => Promise<Snapshot>;
+  }) {
+    const { snapshot, loadError, refresh } = useProjectActions(projectId, load);
+    renders += 1;
+    triggerRefresh = refresh;
+
+    return createElement(
+      "span",
+      null,
+      snapshot.actions.map((action) => action.label).join(","),
+      loadError,
+    );
+  }
+
+  const load = () => Promise.reject(new Error("offline"));
+  let root: ReturnType<typeof create>;
+  await act(async () => {
+    root = create(createElement(CountingView, { projectId: "dedup-err", load }));
+  });
+  const afterFirstFailure = renders;
+
+  await act(async () => {
+    await triggerRefresh?.();
+  });
+  assert.equal(renders, afterFirstFailure);
+
+  await act(async () => {
+    root!.unmount();
+  });
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
   definePluginApp,
   useRpc,
@@ -15,20 +15,161 @@ const STATE_BADGES: Record<VoiceStatus["state"], { label: string; dot: string }>
   unavailable: { label: "Unavailable", dot: "bg-warning" },
 };
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+type SpeechModelState =
+  | { kind: "checking"; seq: number }
+  | { kind: "check-failed"; problem: string; seq: number }
+  | { kind: "loaded"; status: VoiceStatus; problem: string | null; seq: number }
+  | { kind: "starting-download"; status: VoiceStatus; seq: number };
+
+type SpeechModelEvent =
+  | { kind: "POLL_START"; seq: number }
+  | { kind: "POLL_OK"; seq: number; status: VoiceStatus }
+  | { kind: "POLL_FAIL"; seq: number; problem: string }
+  | { kind: "DOWNLOAD_START"; seq: number }
+  | { kind: "DOWNLOAD_OK"; seq: number; status: VoiceStatus }
+  | { kind: "DOWNLOAD_FAIL"; seq: number; problem: string };
+
+function reduce(state: SpeechModelState, event: SpeechModelEvent): SpeechModelState {
+  switch (event.kind) {
+    case "POLL_START":
+      switch (state.kind) {
+        case "checking":
+          return { kind: "checking", seq: event.seq };
+        case "check-failed":
+          return { kind: "check-failed", problem: state.problem, seq: event.seq };
+        case "loaded":
+          return {
+            kind: "loaded",
+            status: state.status,
+            problem: state.problem,
+            seq: event.seq,
+          };
+        case "starting-download":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "POLL_OK":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "checking":
+        case "check-failed":
+        case "loaded":
+          return { kind: "loaded", status: event.status, problem: null, seq: state.seq };
+        case "starting-download":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "POLL_FAIL":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "checking":
+        case "check-failed":
+          return { kind: "check-failed", problem: event.problem, seq: state.seq };
+        case "loaded":
+          return {
+            kind: "loaded",
+            status: state.status,
+            problem: event.problem,
+            seq: state.seq,
+          };
+        case "starting-download":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "DOWNLOAD_START":
+      switch (state.kind) {
+        case "loaded":
+          return { kind: "starting-download", status: state.status, seq: event.seq };
+        case "checking":
+        case "check-failed":
+        case "starting-download":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "DOWNLOAD_OK":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "starting-download":
+          return { kind: "loaded", status: event.status, problem: null, seq: state.seq };
+        case "checking":
+        case "check-failed":
+        case "loaded":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    case "DOWNLOAD_FAIL":
+      if (event.seq !== state.seq) return state;
+
+      switch (state.kind) {
+        case "starting-download":
+          return {
+            kind: "loaded",
+            status: state.status,
+            problem: event.problem,
+            seq: state.seq,
+          };
+        case "checking":
+        case "check-failed":
+        case "loaded":
+          return state;
+        default:
+          return assertNever(state);
+      }
+
+    default:
+      return assertNever(event);
+  }
+}
+
 function SpeechModel() {
   const rpc = useRpc<typeof rpcContract>();
   const { values } = useSettings();
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [state, dispatch] = useReducer(reduce, { kind: "checking", seq: 0 });
+  const mounted = useRef(true);
+  const seqRef = useRef(0);
   const dictionary = values?.dictionary;
 
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++seqRef.current;
+    dispatch({ kind: "POLL_START", seq });
+
     try {
-      setStatus(await rpc.call("status", null));
-      setProblem(null);
+      const nextStatus = await rpc.call("status", null);
+
+      if (!mounted.current) return;
+      dispatch({ kind: "POLL_OK", seq, status: nextStatus });
     } catch {
-      setProblem("Dictation by Paraspeech couldn't check the speech model.");
+      if (!mounted.current) return;
+      dispatch({
+        kind: "POLL_FAIL",
+        seq,
+        problem: "Dictation by Paraspeech couldn't check the speech model.",
+      });
     }
   }, [rpc]);
 
@@ -36,8 +177,18 @@ function SpeechModel() {
     void load();
   }, [load, dictionary]);
 
+  const status =
+    state.kind === "loaded" || state.kind === "starting-download" ? state.status : null;
+
+  const problem = state.kind === "check-failed" || state.kind === "loaded" ? state.problem : null;
+
+  const starting = state.kind === "starting-download";
   const downloading = status?.state === "downloading";
-  const waiting = status === null || downloading || status.state === "unavailable";
+
+  const waiting =
+    state.kind === "checking" ||
+    state.kind === "check-failed" ||
+    (state.kind === "loaded" && (downloading || state.status.state === "unavailable"));
 
   useEffect(() => {
     if (!waiting) return;
@@ -47,15 +198,21 @@ function SpeechModel() {
   }, [waiting, downloading, load]);
 
   async function download() {
-    setStarting(true);
-    setProblem(null);
+    const seq = ++seqRef.current;
+    dispatch({ kind: "DOWNLOAD_START", seq });
 
     try {
-      setStatus(await rpc.call("download", null));
+      const nextStatus = await rpc.call("download", null);
+
+      if (!mounted.current) return;
+      dispatch({ kind: "DOWNLOAD_OK", seq, status: nextStatus });
     } catch {
-      setProblem("The download couldn't start. Try again.");
-    } finally {
-      setStarting(false);
+      if (!mounted.current) return;
+      dispatch({
+        kind: "DOWNLOAD_FAIL",
+        seq,
+        problem: "The download couldn't start. Try again.",
+      });
     }
   }
 

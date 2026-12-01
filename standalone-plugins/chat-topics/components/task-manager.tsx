@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
@@ -7,39 +15,41 @@ import type { ExperimentalSidebarFooterCardProps } from "@omnyo/plugin-sdk/app";
 import {
   hostTaskManagerFooter,
   setTaskManager,
+  transitionPopover,
   useTaskManager,
   useTaskManagerList,
 } from "../lib/task-manager.ts";
 import { useTaskUsage } from "../lib/use-task-usage.ts";
 import { TaskOverview } from "./task-overview.tsx";
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
 export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
   const enabled = useTaskManager();
-  const [open, setOpen] = useState(false);
+  const [popover, dispatch] = useReducer(transitionPopover, { kind: "closed" });
   const [compact, setCompact] = useState(false);
-  const [present, setPresent] = useState(false);
-  const shown = open || present;
-  const usage = useTaskUsage(open);
-  const lastUsage = useRef(usage);
-
-  if (open) lastUsage.current = usage;
+  const isOpen = popover.kind === "open" || popover.kind === "pending-close";
+  const shown = isOpen || popover.kind === "exiting";
+  const usage = useTaskUsage(isOpen);
+  const usageRef = useRef(usage);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const longPressed = useRef(false);
   const restoringFocus = useRef(false);
   const id = useId();
 
-  const cancelClose = useCallback(() => clearTimeout(closeTimer.current), []);
+  useLayoutEffect(() => {
+    usageRef.current = usage;
+  });
 
-  const close = useCallback(() => {
-    clearTimeout(openTimer.current);
-    clearTimeout(closeTimer.current);
-    clearTimeout(touchTimer.current);
-    setOpen(false);
-  }, []);
+  const cancelClose = useCallback(() => dispatch({ type: "CANCEL_CLOSE" }), []);
+
+  const close = useCallback(
+    () => dispatch({ type: "CLOSE_IMMEDIATE", compact, frozenUsage: usageRef.current }),
+    [compact],
+  );
 
   const dismiss = useCallback(() => {
     close();
@@ -48,21 +58,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
     restoringFocus.current = false;
   }, [close]);
 
-  const leave = () => {
-    clearTimeout(openTimer.current);
-    clearTimeout(touchTimer.current);
-
-    if (compact) return;
-    closeTimer.current = setTimeout(() => {
-      const focused = document.activeElement;
-
-      if (
-        !focused?.matches(":focus-visible") ||
-        (!panel.current?.contains(focused) && focused !== trigger.current)
-      )
-        setOpen(false);
-    }, 160);
-  };
+  const leave = () => dispatch({ type: "HOVER_LEAVE", compact });
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 640px)");
@@ -73,10 +69,56 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
     return () => query.removeEventListener("change", update);
   }, []);
 
-  useEffect(() => close, [close]);
+  useEffect(() => {
+    switch (popover.kind) {
+      case "closed":
+      case "open":
+        return;
+      case "pending-open": {
+        const delay = popover.trigger === "touch" ? 450 : 250;
+
+        const timer = setTimeout(() => {
+          if (popover.trigger === "touch") longPressed.current = true;
+          dispatch({ type: "OPEN_TIMER_FIRED" });
+        }, delay);
+
+        return () => clearTimeout(timer);
+      }
+
+      case "pending-close": {
+        const timer = setTimeout(() => {
+          const focused = document.activeElement;
+
+          const keepOpen =
+            focused?.matches(":focus-visible") === true &&
+            (panel.current?.contains(focused) === true || focused === trigger.current);
+
+          dispatch({
+            type: "CLOSE_TIMER_FIRED",
+            keepOpen,
+            frozenUsage: usageRef.current,
+          });
+        }, 160);
+
+        return () => clearTimeout(timer);
+      }
+
+      case "exiting": {
+        const duration = panel.current ? getComputedStyle(panel.current).animationDuration : "0s";
+        const parsed = Number.parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000);
+        const delay = Number.isFinite(parsed) ? parsed : 0;
+        const timer = setTimeout(() => dispatch({ type: "EXIT_DONE" }), delay);
+
+        return () => clearTimeout(timer);
+      }
+
+      default:
+        return assertNever(popover);
+    }
+  }, [popover]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!isOpen) return;
 
     const keydown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -102,7 +144,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
       window.removeEventListener("keydown", keydown, true);
       window.removeEventListener("pointerdown", outside, true);
     };
-  }, [open, compact, close, dismiss]);
+  }, [isOpen, compact, close, dismiss]);
 
   useLayoutEffect(() => {
     if (!shown || compact) return;
@@ -132,24 +174,9 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
     };
   }, [shown, compact]);
 
-  useEffect(() => {
-    if (open) {
-      setPresent(true);
-
-      return;
-    }
-
-    if (!present) return;
-    const duration = panel.current ? getComputedStyle(panel.current).animationDuration : "0s";
-    const delay = Number.parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000);
-    const timer = setTimeout(() => setPresent(false), Number.isFinite(delay) ? delay : 0);
-
-    return () => clearTimeout(timer);
-  }, [open, present]);
-
   const content = (
     <TaskOverview
-      usage={open ? usage : lastUsage.current}
+      usage={popover.kind === "exiting" ? popover.frozenUsage : usage}
       onClose={dismiss}
       enabled={enabled}
       onToggle={() => setTaskManager(!enabled)}
@@ -166,7 +193,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
         aria-description="Hover or focus for machine and process usage. Click to show or hide sidebar readings. On touch, hold for the overview."
         aria-haspopup="dialog"
         aria-checked={enabled}
-        aria-controls={open ? id : undefined}
+        aria-controls={isOpen ? id : undefined}
         className="ct-task-toggle"
         data-placement={footer ? "footer" : "list"}
         onClick={() => {
@@ -175,30 +202,23 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
         }}
         onPointerEnter={(event) => {
           if (event.pointerType === "touch") return;
-          cancelClose();
-          openTimer.current = setTimeout(() => setOpen(true), 250);
+          dispatch({ type: "HOVER_ENTER" });
         }}
         onPointerLeave={leave}
         onPointerDown={(event) => {
           longPressed.current = false;
 
-          if (event.pointerType === "touch")
-            touchTimer.current = setTimeout(() => {
-              longPressed.current = true;
-              setOpen(true);
-            }, 450);
+          if (event.pointerType === "touch") dispatch({ type: "TOUCH_HOLD_START" });
         }}
-        onPointerUp={() => clearTimeout(touchTimer.current)}
-        onPointerCancel={() => clearTimeout(touchTimer.current)}
+        onPointerUp={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
+        onPointerCancel={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
         onContextMenu={(event) => {
           event.preventDefault();
-          setOpen(true);
+          dispatch({ type: "OPEN_IMMEDIATE" });
         }}
         onFocus={(event) => {
-          if (!restoringFocus.current && event.currentTarget.matches(":focus-visible")) {
-            cancelClose();
-            setOpen(true);
-          }
+          if (!restoringFocus.current && event.currentTarget.matches(":focus-visible"))
+            dispatch({ type: "OPEN_IMMEDIATE" });
         }}
         onBlur={(event) => {
           if (
@@ -210,7 +230,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
         onKeyDown={(event) => {
           if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            setOpen(true);
+            dispatch({ type: "OPEN_IMMEDIATE" });
           }
         }}
       >
@@ -218,8 +238,14 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
       </button>
       {compact ? (
         <ResponsiveDrawerShell
-          open={open}
-          onOpenChange={setOpen}
+          open={isOpen}
+          onOpenChange={(next) =>
+            dispatch(
+              next
+                ? { type: "OPEN_IMMEDIATE" }
+                : { type: "CLOSE_IMMEDIATE", compact, frozenUsage: usageRef.current },
+            )
+          }
           srLabel="Task Manager overview"
           contentClassName="p-0"
         >
@@ -233,7 +259,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
         </ResponsiveDrawerShell>
       ) : shown ? (
         <div
-          data-state={open ? "open" : "closed"}
+          data-state={isOpen ? "open" : "closed"}
           id={id}
           ref={panel}
           popover="manual"

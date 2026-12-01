@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import {
   definePluginApp,
   experimental_NewThreadComposer as NewThreadComposer,
@@ -12,6 +12,17 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { configSchema, type Config, type Target, type rpcContract } from "./contract";
+import {
+  assertNever,
+  initialDefaultsState,
+  initialFormState,
+  loadDefaults,
+  submitDefaultsForm,
+  transitionDefaults,
+  transitionForm,
+  type DefaultsState,
+  type SaveStatus,
+} from "./defaults-state";
 import {
   captureSelection,
   pickTarget,
@@ -35,8 +46,6 @@ type Picking = { kind: "picking"; hint: HTMLElement; trigger: Element | null };
 type Draft = { kind: "draft"; selection: Selection; pick: number; session: string };
 
 type PickerState = { kind: "idle" } | Picking | Draft;
-
-type Defaults = { data: { config: Config | null; targets: Target[] } | null; error: string };
 
 let state: PickerState = { kind: "idle" };
 
@@ -264,22 +273,24 @@ function PickerLayer({ picking }: { picking: Picking }) {
   );
 }
 
-function useDefaults(active: boolean): Defaults {
+function useDefaults(active: boolean): DefaultsState {
   const rpc = useRpc<typeof rpcContract>();
-  const [data, setData] = useState<Defaults["data"]>(null);
-  const [error, setError] = useState("");
+  const [defaults, dispatch] = useReducer(transitionDefaults, active, initialDefaultsState);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      dispatch({ type: "DEACTIVATE" });
+
+      return;
+    }
+
     let current = true;
-    setError("");
-    Promise.all([rpc.call("config", null), rpc.call("targets", null)]).then(
-      ([config, targets]) => {
-        if (current) setData({ config, targets });
-      },
-      () => {
-        if (current) setError("Could not load chat defaults. Try again.");
-      },
+
+    void loadDefaults(
+      () => rpc.call("config", null),
+      () => rpc.call("targets", null),
+      () => current,
+      dispatch,
     );
 
     return () => {
@@ -287,64 +298,74 @@ function useDefaults(active: boolean): Defaults {
     };
   }, [active, rpc]);
 
-  return { data, error };
+  return defaults;
 }
 
-function DraftComposer({ draft, defaults }: { draft: Draft; defaults: Defaults }) {
+function DraftComposer({ draft, defaults }: { draft: Draft; defaults: DefaultsState }) {
   const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
 
-  if (defaults.data === null)
-    return defaults.error ? (
-      <p role="alert" className="text-sm text-destructive">
-        {defaults.error}
-      </p>
-    ) : (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading…
-      </p>
-    );
-  const { config, targets } = defaults.data;
-  const target = targets.find((candidate) => candidate.id === config?.environmentId);
+  switch (defaults.kind) {
+    case "idle":
+    case "loading":
+      return (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading…
+        </p>
+      );
+    case "failed":
+      return (
+        <p role="alert" className="text-sm text-destructive">
+          {defaults.error}
+        </p>
+      );
+    case "loaded": {
+      const { config, targets } = defaults;
+      const target = targets.find((candidate) => candidate.id === config?.environmentId);
 
-  if (config !== null && !target)
-    return (
-      <p role="alert" className="text-sm">
-        Choose an available folder in Settings → Plugins → Omnyo Customizer.
-      </p>
-    );
+      if (config !== null && !target)
+        return (
+          <p role="alert" className="text-sm">
+            Choose an available folder in Settings → Plugins → Omnyo Customizer.
+          </p>
+        );
 
-  return (
-    <NewThreadComposer
-      draftKey={`improve-${draft.session}`}
-      layout="document"
-      defaultProjectId={target?.projectId}
-      defaultEnvironment={target ? { type: "reuse", environmentId: target.id } : undefined}
-      defaultProviderId={config?.providerId}
-      defaultModel={config?.model}
-      defaultReasoningLevel={config?.reasoningLevel}
-      defaultServiceTier={config ? "default" : undefined}
-      placeholder="What should change?"
-      focusRequest={draft.pick}
-      onSubmit={async (request) => {
-        try {
-          const result = await sdk.threads.spawn({
-            ...request,
-            input: withSelectionContext(request.input, draft.selection),
-          });
+      return (
+        <NewThreadComposer
+          draftKey={`improve-${draft.session}`}
+          layout="document"
+          defaultProjectId={target?.projectId}
+          defaultEnvironment={target ? { type: "reuse", environmentId: target.id } : undefined}
+          defaultProviderId={config?.providerId}
+          defaultModel={config?.model}
+          defaultReasoningLevel={config?.reasoningLevel}
+          defaultServiceTier={config ? "default" : undefined}
+          placeholder="What should change?"
+          focusRequest={draft.pick}
+          onSubmit={async (request) => {
+            try {
+              const result = await sdk.threads.spawn({
+                ...request,
+                input: withSelectionContext(request.input, draft.selection),
+              });
 
-          closeDraft();
-          navigate.toThread(result.id);
-        } catch (cause) {
-          toast.error("Could not start the chat. Try again.");
-          throw cause;
-        }
-      }}
-    />
-  );
+              closeDraft();
+              navigate.toThread(result.id);
+            } catch (cause) {
+              toast.error("Could not start the chat. Try again.");
+              throw cause;
+            }
+          }}
+        />
+      );
+    }
+
+    default:
+      return assertNever(defaults);
+  }
 }
 
-function ImproveDialog({ draft, defaults }: { draft: Draft | null; defaults: Defaults }) {
+function ImproveDialog({ draft, defaults }: { draft: Draft | null; defaults: DefaultsState }) {
   return (
     <Dialog
       open={draft !== null}
@@ -394,33 +415,61 @@ function Overlay() {
   );
 }
 
+function SaveFeedback({ status }: { status: SaveStatus }) {
+  switch (status.kind) {
+    case "idle":
+    case "saving":
+      return null;
+    case "saved":
+      return (
+        <p role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <Icon name="CircleCheck" aria-hidden="true" className="size-4 text-success" />
+          Defaults saved.
+        </p>
+      );
+    case "failed":
+      return (
+        <p role="status" className="flex items-center gap-1.5 text-sm text-destructive-text">
+          <Icon name="AlertCircle" aria-hidden="true" className="size-4" />
+          {status.message}
+        </p>
+      );
+    default:
+      return assertNever(status);
+  }
+}
+
 function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[] }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [config, setConfig] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
+  const [form, dispatch] = useReducer(transitionForm, initial, initialFormState);
+  const mountedRef = useRef(true);
+  const nextRequestId = useRef(0);
 
-  const [saved, setSaved] = useState(false);
-  const failed = message !== "" && !saved;
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   return (
     <form
       className="flex max-w-xl flex-col gap-5"
       onSubmit={async (event) => {
         event.preventDefault();
-        setSaving(true);
-        setMessage("");
-        setSaved(false);
 
-        try {
-          await rpc.call("save", config);
-          setSaved(true);
-          setMessage("Defaults saved.");
-        } catch {
-          setMessage("Could not save defaults. Try again.");
-        } finally {
-          setSaving(false);
-        }
+        if (form.status.kind === "saving" || form.config.model === "") return;
+        const requestId = nextRequestId.current + 1;
+        nextRequestId.current = requestId;
+
+        await submitDefaultsForm(
+          (config) => rpc.call("save", config),
+          form.config,
+          requestId,
+          () => mountedRef.current,
+          dispatch,
+        );
       }}
     >
       <p className="text-sm leading-relaxed text-muted-foreground">
@@ -434,11 +483,12 @@ function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[]
           <select
             aria-label="Chat folder"
             className="h-9 w-full cursor-pointer appearance-none truncate rounded-md border border-input bg-background pr-9 pl-3 text-sm text-foreground hover:border-ring/40 focus-visible:border-ring/60 focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-ring/15"
-            value={config.environmentId}
+            value={form.config.environmentId}
             onChange={(event) => {
-              setConfig({ ...config, environmentId: event.target.value });
-              setSaved(false);
-              setMessage("");
+              dispatch({
+                type: "EDIT",
+                config: { ...form.config, environmentId: event.target.value },
+              });
             }}
           >
             {targets.map((target) => (
@@ -462,32 +512,25 @@ function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[]
       <div className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium text-foreground">Default model</span>
         <ProviderModelPicker
-          routing={{ kind: "environment", environmentId: config.environmentId }}
-          value={config}
+          routing={{ kind: "environment", environmentId: form.config.environmentId }}
+          value={form.config}
           onChange={(value) => {
-            setConfig(configSchema.parse({ ...value, environmentId: config.environmentId }));
-            setSaved(false);
-            setMessage("");
+            dispatch({
+              type: "EDIT",
+              config: configSchema.parse({ ...value, environmentId: form.config.environmentId }),
+            });
           }}
         />
       </div>
       <div className="flex items-center gap-3 border-t border-border pt-4">
-        <Button type="submit" className="w-fit" disabled={saving || config.model === ""}>
-          {saving ? "Saving…" : "Save defaults"}
+        <Button
+          type="submit"
+          className="w-fit"
+          disabled={form.status.kind === "saving" || form.config.model === ""}
+        >
+          {form.status.kind === "saving" ? "Saving…" : "Save defaults"}
         </Button>
-        {message && (
-          <p
-            role="status"
-            className={`flex items-center gap-1.5 text-sm ${failed ? "text-destructive-text" : "text-muted-foreground"}`}
-          >
-            <Icon
-              name={failed ? "AlertCircle" : "CircleCheck"}
-              aria-hidden="true"
-              className={`size-4 ${failed ? "" : "text-success"}`}
-            />
-            {message}
-          </p>
-        )}
+        <SaveFeedback status={form.status} />
       </div>
     </form>
   );
@@ -505,16 +548,27 @@ function initialConfig(saved: Config | null, targets: Target[]): Config {
 }
 
 function Settings() {
-  const { data, error } = useDefaults(true);
+  const defaults = useDefaults(true);
 
-  if (error) return <p role="alert">{error}</p>;
+  switch (defaults.kind) {
+    case "idle":
+    case "loading":
+      return <p role="status">Loading…</p>;
+    case "failed":
+      return <p role="alert">{defaults.error}</p>;
+    case "loaded":
+      if (defaults.targets.length === 0)
+        return <p role="status">Add a project folder to Omnyo, then choose it here.</p>;
 
-  if (data === null) return <p role="status">Loading…</p>;
-
-  if (data.targets.length === 0)
-    return <p role="status">Add a project folder to Omnyo, then choose it here.</p>;
-
-  return <DefaultsForm initial={initialConfig(data.config, data.targets)} targets={data.targets} />;
+      return (
+        <DefaultsForm
+          initial={initialConfig(defaults.config, defaults.targets)}
+          targets={defaults.targets}
+        />
+      );
+    default:
+      return assertNever(defaults);
+  }
 }
 
 export default definePluginApp((app) => {

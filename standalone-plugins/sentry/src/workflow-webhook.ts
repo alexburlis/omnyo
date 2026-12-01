@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { assertNever } from "./state-machine";
 
 const eventSchema = z.object({
   action: z.string().min(1).max(80),
@@ -12,9 +13,14 @@ const eventSchema = z.object({
   }),
 });
 
+type DrainState =
+  | { kind: "idle" }
+  | { kind: "draining"; work: Promise<void> }
+  | { kind: "drainingQueued"; work: Promise<void> };
+
 export class WorkflowWebhook {
   private db;
-  private draining: Promise<void> | null = null;
+  private drainState: DrainState = { kind: "idle" };
 
   constructor(
     private api: PluginApi,
@@ -95,17 +101,46 @@ export class WorkflowWebhook {
   }
 
   drain(): Promise<void> {
-    if (this.draining) return this.draining;
-    const work = this.process();
-    this.draining = work;
+    switch (this.drainState.kind) {
+      case "idle": {
+        const work = this.runLoop();
+        this.drainState = { kind: "draining", work };
 
-    const clear = () => {
-      if (this.draining === work) this.draining = null;
-    };
+        return work;
+      }
 
-    void work.then(clear, clear);
+      case "draining": {
+        const { work } = this.drainState;
+        this.drainState = { kind: "drainingQueued", work };
 
-    return work;
+        return work;
+      }
+
+      case "drainingQueued":
+        return this.drainState.work;
+      default:
+        return assertNever(this.drainState);
+    }
+  }
+
+  private async runLoop(): Promise<void> {
+    try {
+      while (true) {
+        await this.process();
+
+        if (this.drainState.kind === "drainingQueued") {
+          this.drainState = { kind: "draining", work: this.drainState.work };
+          continue;
+        }
+
+        this.drainState = { kind: "idle" };
+
+        return;
+      }
+    } catch (error) {
+      this.drainState = { kind: "idle" };
+      throw error;
+    }
   }
 
   private async process() {

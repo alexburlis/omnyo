@@ -11,6 +11,177 @@ const SEND_INTERVAL = 5000;
 
 const ROW_SELECTOR = "[data-chat-motion-key]";
 
+export type SampleReason = LayoutTrace["samples"][number]["reason"];
+
+export interface PendingSample<Target> {
+  reason: SampleReason;
+  target: Target | null;
+}
+
+export type SamplerState<Target> =
+  | { kind: "idle"; lastSampleAt: number }
+  | {
+      kind: "scheduled";
+      lastSampleAt: number;
+      timer: ReturnType<typeof setTimeout>;
+      pending: PendingSample<Target>;
+    }
+  | { kind: "closed" };
+
+export type UploaderState =
+  | { kind: "clean"; lastSendAt: number }
+  | { kind: "scheduled"; lastSendAt: number; timer: ReturnType<typeof setTimeout> }
+  | { kind: "uploading"; dirtySinceSend: boolean; closed: boolean; lastSendAt: number }
+  | { kind: "closed"; lastSendAt: number };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+export interface DiagnosticsControllerOptions<Target> {
+  sampleIntervalMs?: number;
+  sendIntervalMs?: number;
+  now?: () => number;
+  captureSample: (reason: SampleReason, target: Target | null) => boolean;
+  upload: () => Promise<void>;
+  warn: () => void;
+}
+
+export function createDiagnosticsController<Target>({
+  sampleIntervalMs = SAMPLE_INTERVAL,
+  sendIntervalMs = SEND_INTERVAL,
+  now = () => performance.now(),
+  captureSample,
+  upload,
+  warn,
+}: DiagnosticsControllerOptions<Target>) {
+  let sampler: SamplerState<Target> = { kind: "idle", lastSampleAt: Number.NEGATIVE_INFINITY };
+  let uploader: UploaderState = { kind: "clean", lastSendAt: Number.NEGATIVE_INFINITY };
+
+  const startUpload = (closed: boolean) => {
+    uploader = { kind: "uploading", dirtySinceSend: false, closed, lastSendAt: now() };
+    void upload().then(onUploadSuccess, onUploadFailure);
+  };
+
+  const scheduleUpload = () => {
+    const timer = setTimeout(() => {
+      if (uploader.kind !== "scheduled") return;
+      startUpload(false);
+    }, sendIntervalMs);
+
+    uploader = { kind: "scheduled", lastSendAt: uploader.lastSendAt, timer };
+  };
+
+  function onUploadSuccess() {
+    if (uploader.kind !== "uploading") return;
+
+    if (uploader.closed) {
+      if (uploader.dirtySinceSend) startUpload(true);
+      else uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
+
+      return;
+    }
+
+    if (uploader.dirtySinceSend) scheduleUpload();
+    else uploader = { kind: "clean", lastSendAt: uploader.lastSendAt };
+  }
+
+  function onUploadFailure() {
+    if (uploader.kind !== "uploading") return;
+    warn();
+
+    if (uploader.closed) uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
+    else scheduleUpload();
+  }
+
+  const markDirty = () => {
+    switch (uploader.kind) {
+      case "clean":
+        scheduleUpload();
+
+        return;
+      case "scheduled":
+      case "closed":
+        return;
+      case "uploading":
+        uploader.dirtySinceSend = true;
+
+        return;
+      default:
+        return assertNever(uploader);
+    }
+  };
+
+  const runCapture = () => {
+    if (sampler.kind !== "scheduled") return;
+    const pending = sampler.pending;
+    sampler = { kind: "idle", lastSampleAt: now() };
+
+    if (captureSample(pending.reason, pending.target)) markDirty();
+  };
+
+  const queue = (reason: SampleReason, target: Target | null) => {
+    switch (sampler.kind) {
+      case "closed":
+        return;
+      case "scheduled":
+        sampler.pending = { reason, target };
+
+        return;
+      case "idle": {
+        const delay = Math.max(0, sampleIntervalMs - (now() - sampler.lastSampleAt));
+        const timer = setTimeout(runCapture, delay);
+        sampler = {
+          kind: "scheduled",
+          lastSampleAt: sampler.lastSampleAt,
+          timer,
+          pending: { reason, target },
+        };
+
+        return;
+      }
+
+      default:
+        return assertNever(sampler);
+    }
+  };
+
+  const unmount = (target: Target | null) => {
+    if (sampler.kind === "scheduled") clearTimeout(sampler.timer);
+    sampler = { kind: "closed" };
+    const hasSamples = captureSample("unmount", target);
+
+    switch (uploader.kind) {
+      case "clean":
+        if (hasSamples) startUpload(true);
+        else uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
+
+        return;
+      case "scheduled":
+        clearTimeout(uploader.timer);
+
+        if (hasSamples) startUpload(true);
+        else uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
+
+        return;
+      case "uploading":
+        uploader.closed = true;
+
+        if (hasSamples) uploader.dirtySinceSend = true;
+
+        return;
+      case "closed":
+        return;
+      default:
+        return assertNever(uploader);
+    }
+  };
+
+  const inspect = () => ({ sampler: sampler.kind, uploader: uploader.kind });
+
+  return { queue, unmount, inspect };
+}
+
 function rounded(value: number) {
   return Number.isFinite(value) ? Math.max(-1e7, Math.min(1e7, Math.round(value * 10) / 10)) : 0;
 }
@@ -67,20 +238,7 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
     const ids = new WeakMap<HTMLElement, number>();
     let nextId = 1;
     let hovered: Element | null = null;
-    let lastSample = Number.NEGATIVE_INFINITY;
-    let sampleTimer: ReturnType<typeof setTimeout> | undefined;
-    let sendTimer: ReturnType<typeof setTimeout> | undefined;
-
-    let pending: {
-      reason: LayoutTrace["samples"][number]["reason"];
-      target: Element | null;
-    } | null = null;
-
-    let lastSend = Number.NEGATIVE_INFINITY;
-    let sending = false;
     let warned = false;
-    let dirty = false;
-    let closed = false;
 
     const warn = () => {
       if (warned) return;
@@ -112,51 +270,14 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
       }
     };
 
-    const send = () => {
-      sendTimer = undefined;
-
-      if (!dirty || sending || trace.samples.length === 0) return;
-      const wait = SEND_INTERVAL - (performance.now() - lastSend);
-
-      if (wait > 0 && !closed) {
-        sendTimer = setTimeout(send, wait);
-
-        return;
-      }
-
-      if (wait > 0) return;
-      dirty = false;
-      sending = true;
-      lastSend = performance.now();
-      const batch = { ...trace, samples: [...trace.samples] };
-      void rpc.call("diagnostics.record", { trace: batch }).then(
-        () => {
-          sending = false;
-
-          if (dirty && !closed) sendTimer = setTimeout(send, SEND_INTERVAL);
-        },
-        () => {
-          sending = false;
-          dirty = true;
-          warn();
-        },
-      );
-    };
-
-    const capture = () => {
-      sampleTimer = undefined;
-      const event = pending;
-      pending = null;
-
-      if (event === null) return;
-      lastSample = performance.now();
-      const target = id(event.target);
+    const captureSample = (reason: SampleReason, targetElement: Element | null): boolean => {
+      const target = id(targetElement);
       const viewport = element.getBoundingClientRect();
       const root = element.querySelector(".ctf, .ct-space");
       const rootRect = root?.getBoundingClientRect();
       const toolbarRect = element.querySelector(".ct-toolbar")?.getBoundingClientRect();
       const rows = Array.from(element.querySelectorAll<HTMLElement>(ROW_SELECTOR));
-      const hoveredIndex = rows.findIndex((row) => row === event.target);
+      const hoveredIndex = rows.findIndex((row) => row === targetElement);
 
       const selected = new Set(
         rows
@@ -172,7 +293,7 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
         for (const row of rows.slice(Math.max(0, hoveredIndex - 2), hoveredIndex + 4))
           selected.add(row);
       const selectedRows = Array.from(selected).slice(0, 12);
-      const point = event.target?.getBoundingClientRect();
+      const point = targetElement?.getBoundingClientRect();
 
       const hit =
         point === undefined
@@ -183,7 +304,7 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
       trace.samples.push({
         at: rounded(performance.now()),
-        reason: event.reason,
+        reason,
         visibility: document.visibilityState === "hidden" ? "hidden" : "visible",
         target,
         hit: id(hit),
@@ -231,21 +352,19 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
       });
 
       if (trace.samples.length > 40) trace.samples.shift();
-      dirty = true;
       save();
 
-      if (sendTimer === undefined && !closed) sendTimer = setTimeout(send, SEND_INTERVAL);
+      return trace.samples.length > 0;
     };
 
-    const queue = (reason: LayoutTrace["samples"][number]["reason"], target = hovered) => {
-      pending = { reason, target };
-
-      if (sampleTimer === undefined)
-        sampleTimer = setTimeout(
-          capture,
-          Math.max(0, SAMPLE_INTERVAL - (performance.now() - lastSample)),
-        );
-    };
+    const controller = createDiagnosticsController<Element>({
+      captureSample,
+      upload: async () => {
+        const batch = { ...trace, samples: [...trace.samples] };
+        await rpc.call("diagnostics.record", { trace: batch });
+      },
+      warn,
+    });
 
     const over = (event: PointerEvent) => {
       if (event.pointerType !== "mouse") return;
@@ -253,16 +372,16 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
       if (next === hovered) return;
       hovered = next;
-      queue("hover", next);
+      controller.queue("hover", next);
     };
 
     const leave = () => {
-      queue("leave");
+      controller.queue("leave", hovered);
       hovered = null;
     };
 
-    const scroll = () => queue("scroll");
-    const observer = new MutationObserver(() => queue("mutation"));
+    const scroll = () => controller.queue("scroll", hovered);
+    const observer = new MutationObserver(() => controller.queue("mutation", hovered));
     observer.observe(element, {
       subtree: true,
       childList: true,
@@ -274,16 +393,11 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
     element.addEventListener("scroll", scroll, { passive: true });
 
     return () => {
-      closed = true;
       observer.disconnect();
       element.removeEventListener("pointerover", over);
       element.removeEventListener("pointerleave", leave);
       element.removeEventListener("scroll", scroll);
-      clearTimeout(sampleTimer);
-      clearTimeout(sendTimer);
-      pending = { reason: "unmount", target: hovered };
-      capture();
-      send();
+      controller.unmount(hovered);
     };
   }, [list, rpc]);
 }

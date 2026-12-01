@@ -18,6 +18,15 @@ interface SemanticProps {
 
 export function SemanticHtml({ html, ...props }: SemanticProps & { html: string }) {
   const detail = useSemanticDetail(props.zoom, props.compact);
+
+  return <SemanticHtmlDetail html={html} {...props} detail={detail} />;
+}
+
+export function SemanticHtmlDetail({
+  html,
+  detail,
+  ...props
+}: Omit<SemanticProps, "zoom"> & { html: string; detail: SemanticDetail }) {
   const evidence = props.views?.evidence ?? html;
 
   const renderEvidence = (active: boolean) => (

@@ -144,41 +144,79 @@ export function useChatCard(threadId: string) {
   return { source, card: chatCard(source, thread, work, readiness, now, serverView) };
 }
 
+type MarkSeenState =
+  | { kind: "idle"; threadId: string }
+  | { kind: "waiting-visible"; threadId: string; revision: number; conversationSeq: number }
+  | { kind: "scheduled"; threadId: string; revision: number; conversationSeq: number }
+  | { kind: "sending"; threadId: string; revision: number; conversationSeq: number }
+  | { kind: "failed"; threadId: string; revision: number; conversationSeq: number };
+
+function isSameMarkSeenState(a: MarkSeenState, b: MarkSeenState): boolean {
+  if (a.kind !== b.kind || a.threadId !== b.threadId) return false;
+
+  if (a.kind === "idle" || b.kind === "idle") return true;
+
+  return a.revision === b.revision && a.conversationSeq === b.conversationSeq;
+}
+
 export function useMarkSeen(threadId: string, source: CardSource, visible: boolean) {
   const rpc = useRpc<GlanceRpcContract>();
-  const seen = useRef({ revision: 0, conversationSeq: 0 });
-  const [seenError, setSeenError] = useState(false);
+  const seen = useRef({ threadId, revision: 0, conversationSeq: 0 });
+  const [state, setState] = useState<MarkSeenState>(() => ({ kind: "idle", threadId }));
   const { view, conversationSeq, current } = source;
+  const viewRevision = view?.revision ?? null;
+
+  if (seen.current.threadId !== threadId)
+    seen.current = { threadId, revision: 0, conversationSeq: 0 };
 
   useEffect(() => {
+    const setNext = (next: MarkSeenState) =>
+      setState((previous) => (isSameMarkSeenState(previous, next) ? previous : next));
+
+    setState((previous) =>
+      previous.threadId === threadId ? previous : { kind: "idle", threadId },
+    );
+
     if (
       !visible ||
       !current ||
       conversationSeq === null ||
-      view === null ||
-      (seen.current.revision >= view.revision && seen.current.conversationSeq >= conversationSeq)
+      viewRevision === null ||
+      (seen.current.revision >= viewRevision && seen.current.conversationSeq >= conversationSeq)
     )
       return;
-    const revision = view.revision;
+
+    const revision = viewRevision;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
 
     const schedule = () => {
       clearTimeout(timer);
 
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") {
+        setNext({ kind: "waiting-visible", threadId, revision, conversationSeq });
+
+        return;
+      }
+
+      setNext({ kind: "scheduled", threadId, revision, conversationSeq });
+
       timer = setTimeout(() => {
+        if (!active) return;
+        setNext({ kind: "sending", threadId, revision, conversationSeq });
+
         rpc.call("card.markSeen", { threadId, revision, conversationSeq }).then(
           () => {
             if (!active) return;
             seen.current = {
+              threadId,
               revision: Math.max(seen.current.revision, revision),
               conversationSeq: Math.max(seen.current.conversationSeq, conversationSeq),
             };
-            setSeenError(false);
+            setNext({ kind: "idle", threadId });
           },
           () => {
-            if (active) setSeenError(true);
+            if (active) setNext({ kind: "failed", threadId, revision, conversationSeq });
           },
         );
       }, 2000);
@@ -192,7 +230,7 @@ export function useMarkSeen(threadId: string, source: CardSource, visible: boole
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [conversationSeq, current, rpc, threadId, view, visible]);
+  }, [conversationSeq, current, rpc, threadId, viewRevision, visible]);
 
-  return seenError;
+  return state.threadId === threadId && state.kind === "failed";
 }

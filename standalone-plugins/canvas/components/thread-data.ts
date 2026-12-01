@@ -143,10 +143,7 @@ export function useBoard(threadId: string) {
 
   const refresh = useCallback(() => boards.load(threadId, read, true), [read, threadId]);
 
-  useEffect(
-    () => boards.load(threadId, read, boards.read(threadId).value === null),
-    [read, threadId],
-  );
+  useEffect(() => boards.load(threadId, read), [read, threadId]);
   useThreadSignal(threadId, refresh);
 
   return { board: entry.value, error: entry.error, refresh };

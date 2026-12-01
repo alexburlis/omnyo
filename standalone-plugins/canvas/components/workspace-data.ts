@@ -9,6 +9,36 @@ import { boundSourceSignature } from "../lib/node-rendering";
 
 const changedSource = z.object({ threadId: z.string() });
 
+type SourcesLoadState =
+  | { kind: "idle"; threadId: string; sources: SourceState[]; loadedKey: string | null }
+  | {
+      kind: "loading";
+      threadId: string;
+      requestId: number;
+      loadedKey: string;
+      sources: SourceState[];
+    }
+  | { kind: "ready"; threadId: string; loadedKey: string; sources: SourceState[] }
+  | { kind: "error"; threadId: string; loadedKey: string; sources: SourceState[]; error: string };
+
+type HistoryLoadState =
+  | { kind: "idle"; threadId: string; limit: number }
+  | {
+      kind: "loading";
+      threadId: string;
+      limit: number;
+      requestId: number;
+      previous: HistorySummary | null;
+    }
+  | { kind: "ready"; threadId: string; limit: number; summary: HistorySummary }
+  | {
+      kind: "error";
+      threadId: string;
+      limit: number;
+      previous: HistorySummary | null;
+      error: string;
+    };
+
 export function useWorkspaceEditor(
   threadId: string,
   board: Board | null,
@@ -19,18 +49,60 @@ export function useWorkspaceEditor(
 ) {
   const rpc = useRpc<CanvasRpcContract>();
   const undoable = useUndoable(threadId);
-  const [sources, setSources] = useState<SourceState[]>([]);
-  const [sourcesFor, setSourcesFor] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistorySummary | null>(null);
   const activeThread = useRef(threadId);
   activeThread.current = threadId;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const historyRequest = useRef(0);
   const sourcesRequest = useRef(0);
-  const historyLimit = useRef(20);
-  const [error, setError] = useState<string | null>(null);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const historyFailure = useRef<string | null>(null);
-  const [pending, setPending] = useState(0);
+
+  const [rawSources, setRawSources] = useState<SourcesLoadState>(() => ({
+    kind: "idle",
+    threadId,
+    sources: [],
+    loadedKey: null,
+  }));
+
+  const sourcesState: SourcesLoadState =
+    rawSources.threadId === threadId
+      ? rawSources
+      : { kind: "idle", threadId, sources: [], loadedKey: null };
+
+  if (sourcesState !== rawSources) setRawSources(sourcesState);
+
+  const [rawHistory, setRawHistory] = useState<HistoryLoadState>(() => ({
+    kind: "idle",
+    threadId,
+    limit: 20,
+  }));
+
+  const historyState: HistoryLoadState =
+    rawHistory.threadId === threadId ? rawHistory : { kind: "idle", threadId, limit: 20 };
+
+  if (historyState !== rawHistory) setRawHistory(historyState);
+
+  const [rawPending, setRawPending] = useState(() => ({ threadId, count: 0 }));
+  const pendingState = rawPending.threadId === threadId ? rawPending : { threadId, count: 0 };
+
+  if (pendingState !== rawPending) setRawPending(pendingState);
+
+  const [rawActionError, setRawActionError] = useState<{
+    threadId: string;
+    message: string | null;
+  }>(() => ({ threadId, message: null }));
+
+  const actionError = rawActionError.threadId === threadId ? rawActionError.message : null;
+
+  if (rawActionError.threadId !== threadId) setRawActionError({ threadId, message: null });
+
   const revision = board?.revision;
 
   const needsSources =
@@ -44,47 +116,121 @@ export function useWorkspaceEditor(
   const loadedKey = `${threadId}:${bound}`;
 
   const refreshSources = useCallback(() => {
-    const request = ++sourcesRequest.current;
+    const requestId = ++sourcesRequest.current;
+    const callThreadId = threadId;
 
-    return rpc.call("source.list", { threadId }).then(
+    setRawSources((current) => ({
+      kind: "loading",
+      threadId: callThreadId,
+      requestId,
+      loadedKey,
+      sources: current.threadId === callThreadId ? current.sources : [],
+    }));
+
+    return rpc.call("source.list", { threadId: callThreadId }).then(
       (value) => {
-        if (activeThread.current === threadId && request === sourcesRequest.current) {
-          setSources(value.sources);
-          setSourcesFor(loadedKey);
-        }
+        if (
+          mountedRef.current &&
+          activeThread.current === callThreadId &&
+          requestId === sourcesRequest.current
+        )
+          setRawSources({
+            kind: "ready",
+            threadId: callThreadId,
+            loadedKey,
+            sources: value.sources,
+          });
       },
       (reason) => {
-        if (activeThread.current === threadId && request === sourcesRequest.current) {
-          setSourcesFor(loadedKey);
-          setError(reason instanceof Error ? reason.message : "Sources could not load");
+        if (
+          mountedRef.current &&
+          activeThread.current === callThreadId &&
+          requestId === sourcesRequest.current
+        ) {
+          const message = reason instanceof Error ? reason.message : "Sources could not load";
+
+          setRawSources((current) => ({
+            kind: "error",
+            threadId: callThreadId,
+            loadedKey,
+            sources: current.threadId === callThreadId ? current.sources : [],
+            error: message,
+          }));
         }
       },
     );
   }, [rpc, threadId, loadedKey]);
 
+  const historyLimitRef = useRef(historyState.limit);
+  historyLimitRef.current = historyState.limit;
+
   const refreshHistory = useCallback(
-    (limit = historyLimit.current) => {
-      const request = ++historyRequest.current;
-      historyLimit.current = limit;
+    (limit = historyLimitRef.current) => {
+      const requestId = ++historyRequest.current;
+      const callThreadId = threadId;
 
-      return rpc.call("board.historySummary", { threadId, limit, offset: 0 }).then(
+      setRawHistory((current) => {
+        const previous =
+          current.threadId !== callThreadId
+            ? null
+            : current.kind === "ready"
+              ? current.summary
+              : current.kind === "loading" || current.kind === "error"
+                ? current.previous
+                : null;
+
+        return {
+          kind: "loading",
+          threadId: callThreadId,
+          limit,
+          requestId,
+          previous,
+        };
+      });
+
+      return rpc.call("board.historySummary", { threadId: callThreadId, limit, offset: 0 }).then(
         (value) => {
-          if (activeThread.current !== threadId || request !== historyRequest.current) return;
-          const failed = historyFailure.current;
+          if (
+            !mountedRef.current ||
+            activeThread.current !== callThreadId ||
+            requestId !== historyRequest.current
+          )
+            return;
 
-          historyFailure.current = null;
-          setHistory(value);
-          setHistoryError(null);
-
-          if (failed !== null) setError((current) => (current === failed ? null : current));
+          setRawHistory({
+            kind: "ready",
+            threadId: callThreadId,
+            limit,
+            summary: value,
+          });
         },
         (reason) => {
-          if (activeThread.current !== threadId || request !== historyRequest.current) return;
+          if (
+            !mountedRef.current ||
+            activeThread.current !== callThreadId ||
+            requestId !== historyRequest.current
+          )
+            return;
           const message = reason instanceof Error ? reason.message : "History could not load";
 
-          historyFailure.current = message;
-          setHistoryError(message);
-          setError(message);
+          setRawHistory((current) => {
+            const previous =
+              current.threadId !== callThreadId
+                ? null
+                : current.kind === "ready"
+                  ? current.summary
+                  : current.kind === "loading" || current.kind === "error"
+                    ? current.previous
+                    : null;
+
+            return {
+              kind: "error",
+              threadId: callThreadId,
+              limit,
+              previous,
+              error: message,
+            };
+          });
         },
       );
     },
@@ -97,19 +243,11 @@ export function useWorkspaceEditor(
   );
 
   const loadHistory = useCallback(
-    () => refreshHistory(Math.min(200, historyLimit.current + 20)),
+    () => refreshHistory(Math.min(200, historyLimitRef.current + 20)),
     [refreshHistory],
   );
 
   useEffect(() => {
-    historyLimit.current = 20;
-    setHistory(null);
-    setSources([]);
-    setSourcesFor(null);
-    setError(null);
-    setHistoryError(null);
-    historyFailure.current = null;
-
     return () => {
       historyRequest.current += 1;
       sourcesRequest.current += 1;
@@ -117,11 +255,13 @@ export function useWorkspaceEditor(
   }, [threadId]);
 
   useEffect(() => {
-    if (revision !== undefined) refreshHistory();
+    if (revision !== undefined) void refreshHistory();
   }, [revision, refreshHistory]);
+
   useEffect(() => {
     if (needsSources) void refreshSources();
   }, [needsSources, refreshSources]);
+
   useRealtime(sourceRealtimeChannel, (payload) => {
     const event = changedSource.safeParse(payload);
 
@@ -130,23 +270,33 @@ export function useWorkspaceEditor(
 
   const run = useCallback(
     async <T>(action: () => Promise<T>, data = false) => {
-      setPending((value) => value + 1);
+      const runThreadId = threadId;
+      setRawPending((current) =>
+        current.threadId === runThreadId
+          ? { threadId: runThreadId, count: current.count + 1 }
+          : { threadId: runThreadId, count: 1 },
+      );
 
       try {
         await action();
 
-        if (data) refreshSources();
-        else {
-          refresh();
-        }
+        if (data) void refreshSources();
+        else refresh();
       } catch (reason) {
         throw reason instanceof Error ? reason : new Error("Canvas could not save this change");
       } finally {
-        setPending((value) => value - 1);
+        if (mountedRef.current)
+          setRawPending((current) =>
+            current.threadId === runThreadId
+              ? { threadId: runThreadId, count: Math.max(0, current.count - 1) }
+              : current,
+          );
       }
     },
-    [refresh, refreshSources],
+    [threadId, refresh, refreshSources],
   );
+
+  const sources = sourcesState.sources;
 
   const addModule = useCallback(
     async (binding: NodeBinding) => {
@@ -250,14 +400,53 @@ export function useWorkspaceEditor(
     addModule,
   };
 
+  const history =
+    historyState.kind === "ready"
+      ? historyState.summary
+      : historyState.kind === "loading" || historyState.kind === "error"
+        ? historyState.previous
+        : null;
+
+  const historyError = historyState.kind === "error" ? historyState.error : null;
+  const sourcesError = sourcesState.kind === "error" ? sourcesState.error : null;
+
+  const clearError = useCallback(() => {
+    setRawActionError({ threadId, message: null });
+    setRawSources((current) =>
+      current.threadId === threadId && current.kind === "error"
+        ? {
+            kind: "ready",
+            threadId: current.threadId,
+            loadedKey: current.loadedKey,
+            sources: current.sources,
+          }
+        : current,
+    );
+    setRawHistory((current) =>
+      current.threadId === threadId && current.kind === "error"
+        ? current.previous === null
+          ? { kind: "idle", threadId: current.threadId, limit: current.limit }
+          : {
+              kind: "ready",
+              threadId: current.threadId,
+              limit: current.limit,
+              summary: current.previous,
+            }
+        : current,
+    );
+  }, [threadId]);
+
   return {
     sources,
-    sourcesLoaded: bound === "" || sourcesFor === loadedKey,
+    sourcesLoaded:
+      bound === "" ||
+      ((sourcesState.kind === "ready" || sourcesState.kind === "error") &&
+        sourcesState.loadedKey === loadedKey),
     history,
     historyError,
-    error,
-    clearError: () => setError(null),
-    busy: pending > 0,
+    error: actionError ?? sourcesError ?? historyError,
+    clearError,
+    busy: pendingState.count > 0,
     actions,
     refreshSources,
   };

@@ -79,6 +79,8 @@ export function InstanceScreen({
   );
 }
 
+type InstanceDialog = { kind: "none" } | { kind: "start" } | { kind: "output"; step: StepView };
+
 function InstanceLoaded({
   instance,
   view,
@@ -110,8 +112,7 @@ function InstanceLoaded({
   const projectId =
     machines.data?.find((item) => item.machineId === instance.machineId)?.projectId ?? null;
 
-  const [startOpen, setStartOpen] = useState(false);
-  const [outputFor, setOutputFor] = useState<StepView | null>(null);
+  const [dialog, setDialog] = useState<InstanceDialog>({ kind: "none" });
   const [follow, setFollow] = useState(true);
   const [graphChosen, setGraphChosen] = useState(false);
   const [detailsChoice, setDetailsChoice] = useState<boolean | null>(null);
@@ -218,7 +219,7 @@ function InstanceLoaded({
         control={control}
         now={now}
         frozen={frozen}
-        onOpenOutput={setOutputFor}
+        onOpenOutput={(step) => setDialog({ kind: "output", step })}
       />
       <ContextCard instance={instance} />
     </>
@@ -269,7 +270,7 @@ function InstanceLoaded({
           <RunControls
             instance={instance}
             control={control}
-            onStartNew={() => setStartOpen(true)}
+            onStartNew={() => setDialog({ kind: "start" })}
           />
         </span>
       }
@@ -397,17 +398,20 @@ function InstanceLoaded({
           </FloatingPanel>
         ) : null}
       </div>
-      {startOpen ? (
+      {dialog.kind === "start" ? (
         <StartInstanceDialog
           machineId={instance.machineId}
           projectId={projectId}
           initialVersionId={instance.versionId}
-          onClose={() => setStartOpen(false)}
+          onClose={() => setDialog({ kind: "none" })}
         />
       ) : null}
-      {outputFor === null ? null : (
-        <OutputDialog invocationId={outputFor.invocationId} onClose={() => setOutputFor(null)} />
-      )}
+      {dialog.kind === "output" ? (
+        <OutputDialog
+          invocationId={dialog.step.invocationId}
+          onClose={() => setDialog({ kind: "none" })}
+        />
+      ) : null}
     </Page>
   );
 }

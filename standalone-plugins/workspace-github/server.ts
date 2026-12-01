@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.js";
 import { discoveryContract } from "./host-contract.js";
 import {
   CLOSED_ISSUE_PAGE,
@@ -998,10 +999,34 @@ export default async function plugin(api: PluginApi) {
   api.onDispose(() => lifetime.abort());
   const discovery = api.hosts.experimental_client({ contract: discoveryContract });
 
-  type GhState = "ready" | "needs_configuration" | "unavailable";
+  type GhAuthState =
+    | { kind: "checking" }
+    | { kind: "ready" }
+    | { kind: "needs_configuration"; error: string }
+    | { kind: "unavailable"; error: string };
 
-  let ghState: GhState = "unavailable";
-  let ghAuthError: string | null = "checking gh…";
+  type GhAuthProjection = {
+    ghOk: boolean;
+    ghState: "ready" | "needs_configuration" | "unavailable";
+    ghError: string | null;
+  };
+
+  let ghAuthState: GhAuthState = { kind: "checking" };
+
+  function projectGhAuth(state: GhAuthState): GhAuthProjection {
+    switch (state.kind) {
+      case "checking":
+        return { ghOk: false, ghState: "unavailable", ghError: "checking gh…" };
+      case "ready":
+        return { ghOk: true, ghState: "ready", ghError: null };
+      case "needs_configuration":
+        return { ghOk: false, ghState: "needs_configuration", ghError: state.error };
+      case "unavailable":
+        return { ghOk: false, ghState: "unavailable", ghError: state.error };
+      default:
+        return assertNever(state);
+    }
+  }
 
   const ghMachineUnavailable =
     "The machine running Omnyo is not connected, so GitHub CLI cannot run.";
@@ -1026,35 +1051,58 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function gh(args: string[], timeoutMs = 30_000): Promise<string> {
-    const result = await discovery.call(
-      "gh",
-      { args, timeoutMs },
-      { hostId: await ghHostId(), timeoutMs: timeoutMs + 10_000, signal: lifetime.signal },
-    );
+    const lookup = ghHostId();
+    const hostId = await lookup;
 
-    return result.stdout;
+    try {
+      const result = await discovery.call(
+        "gh",
+        { args, timeoutMs },
+        { hostId, timeoutMs: timeoutMs + 10_000, signal: lifetime.signal },
+      );
+
+      return result.stdout;
+    } catch (error) {
+      if (ghHost === lookup) ghHost = null;
+      throw error;
+    }
   }
 
   async function probeAuth(): Promise<void> {
-    const status = await ghHostId()
+    const lookup = ghHostId();
+
+    const status = await lookup
       .then((hostId) =>
         discovery.call("authStatus", null, { hostId, timeoutMs: 30_000, signal: lifetime.signal }),
       )
       .catch(() => {
         lifetime.signal.throwIfAborted();
-        ghState = "unavailable";
-        ghAuthError = ghMachineUnavailable;
-        throw ghUnavailable(ghAuthError);
+
+        if (ghHost === lookup) ghHost = null;
+        ghAuthState = { kind: "unavailable", error: ghMachineUnavailable };
+        throw ghUnavailable(ghMachineUnavailable);
       });
 
-    ghState = status.state;
-    ghAuthError = status.error;
+    switch (status.state) {
+      case "ready":
+        ghAuthState = { kind: "ready" };
 
-    if (status.state === "needs_configuration")
-      throw needsConfiguration(status.error ?? "GitHub authentication is unavailable.");
+        return;
+      case "needs_configuration": {
+        const error = status.error ?? "GitHub authentication is unavailable.";
+        ghAuthState = { kind: "needs_configuration", error };
+        throw needsConfiguration(error);
+      }
 
-    if (status.state === "unavailable")
-      throw ghUnavailable(status.error ?? "GitHub is unavailable.");
+      case "unavailable": {
+        const error = status.error ?? "GitHub is unavailable.";
+        ghAuthState = { kind: "unavailable", error };
+        throw ghUnavailable(error);
+      }
+
+      default:
+        return assertNever(status.state);
+    }
   }
 
   let authProbe: Promise<void> | null = null;
@@ -1069,16 +1117,38 @@ export default async function plugin(api: PluginApi) {
     return authProbe;
   }
 
-  let discoveryWarnings: string[] = [];
-  let discoveryNotices: string[] = [];
+  type CatalogSnapshot = {
+    repos: RepoInfo[];
+    projects: { id: string; name: string }[];
+    warnings: string[];
+    notices: string[];
+    ignoredExtraRepos: string[];
+  };
+
+  const emptyCatalog: CatalogSnapshot = {
+    repos: [],
+    projects: [],
+    warnings: [],
+    notices: [],
+    ignoredExtraRepos: [],
+  };
+
+  type RepoCatalogState =
+    | { kind: "empty" }
+    | {
+        kind: "discovering";
+        generation: number;
+        promise: Promise<CatalogSnapshot>;
+        stale: boolean;
+        last: CatalogSnapshot | null;
+      }
+    | { kind: "ready"; snapshot: CatalogSnapshot };
+
   let syncWarnings: string[] = [];
-
-  let repoCache: RepoInfo[] | null = null;
-
-  let ignoredExtraRepos: string[] = [];
   let lastIgnoredExtraReposKey: string | null = null;
-
-  let repoDiscovery: Promise<RepoInfo[]> | null = null;
+  let catalogGeneration = 0;
+  let repoCatalog: RepoCatalogState = { kind: "empty" };
+  let lastCatalog: CatalogSnapshot = emptyCatalog;
 
   const savedAliases = z
     .array(z.tuple([repoNameSchema, repoNameSchema]))
@@ -1086,7 +1156,39 @@ export default async function plugin(api: PluginApi) {
 
   const repoAliases = new Map(savedAliases);
   const canonicalRepo = (repo: string) => repoAliases.get(repo.toLowerCase()) ?? repo;
-  let projectList: { id: string; name: string }[] = [];
+
+  function currentCatalogSnapshot(): CatalogSnapshot {
+    switch (repoCatalog.kind) {
+      case "ready":
+        return repoCatalog.snapshot;
+      case "discovering":
+        return repoCatalog.last ?? lastCatalog;
+      case "empty":
+        return lastCatalog;
+      default:
+        return assertNever(repoCatalog);
+    }
+  }
+
+  function invalidateRepoCatalog(): void {
+    catalogGeneration += 1;
+
+    switch (repoCatalog.kind) {
+      case "empty":
+        return;
+      case "ready":
+        lastCatalog = repoCatalog.snapshot;
+        repoCatalog = { kind: "empty" };
+
+        return;
+      case "discovering":
+        repoCatalog = { ...repoCatalog, stale: true };
+
+        return;
+      default:
+        return assertNever(repoCatalog);
+    }
+  }
 
   function isExcludedRepo(repo: string): boolean {
     const name = canonicalRepo(repo).toLowerCase();
@@ -1101,11 +1203,11 @@ export default async function plugin(api: PluginApi) {
 
   settings.onChange((next, previous) => {
     if (next.extraRepos === previous.extraRepos) return;
-    repoCache = null;
+    invalidateRepoCatalog();
     api.realtime.publish("data-changed", {});
   });
 
-  async function collectRepos(): Promise<RepoInfo[]> {
+  async function collectRepos(): Promise<CatalogSnapshot> {
     const byRepo = new Map<string, RepoInfo>();
     const warnings: string[] = [];
     const notices: string[] = [];
@@ -1118,7 +1220,7 @@ export default async function plugin(api: PluginApi) {
 
     const lastDiscovery = hostDiscoverySchema.parse(savedDiscovery ?? {});
     const hostById = new Map(hosts.map((host) => [host.id, host]));
-    projectList = projects.map(({ id, name }) => ({ id, name }));
+    const projectList = projects.map(({ id, name }) => ({ id, name }));
     const sources = new Map<string, { path: string; projectId: string }[]>();
 
     for (const project of projects) {
@@ -1233,38 +1335,87 @@ export default async function plugin(api: PluginApi) {
       }
     }
 
-    ignoredExtraRepos = parsed.ignored;
     const repos = [...byRepo.values()];
-    discoveryWarnings = warnings;
-    discoveryNotices = notices;
-    repoCache = repos;
 
-    return repos;
+    return {
+      repos,
+      projects: projectList,
+      warnings,
+      notices,
+      ignoredExtraRepos: parsed.ignored,
+    };
   }
 
-  function discoverRepoCatalog(force = false): Promise<RepoInfo[]> {
-    if (repoDiscovery !== null) return repoDiscovery;
+  function discoverCatalogSnapshot(force = false): Promise<CatalogSnapshot> {
+    switch (repoCatalog.kind) {
+      case "ready":
+        if (!force) return Promise.resolve(repoCatalog.snapshot);
+        lastCatalog = repoCatalog.snapshot;
+        break;
+      case "discovering":
+        if (force && !repoCatalog.stale) {
+          repoCatalog = { ...repoCatalog, stale: true };
+        }
 
-    if (!force && repoCache !== null) {
-      return Promise.resolve(repoCache);
+        if (!repoCatalog.stale) return repoCatalog.promise;
+
+        return repoCatalog.promise.then(
+          () => discoverCatalogSnapshot(false),
+          () => discoverCatalogSnapshot(false),
+        );
+      case "empty":
+        break;
+      default:
+        return assertNever(repoCatalog);
     }
 
-    repoDiscovery = collectRepos().finally(() => {
-      repoDiscovery = null;
-    });
+    const generation = ++catalogGeneration;
+    const previous = currentCatalogSnapshot();
 
-    return repoDiscovery;
+    const promise = collectRepos().then(
+      (snapshot) => {
+        if (
+          repoCatalog.kind === "discovering" &&
+          repoCatalog.generation === generation &&
+          !repoCatalog.stale
+        ) {
+          lastCatalog = snapshot;
+          repoCatalog = { kind: "ready", snapshot };
+        } else if (repoCatalog.kind === "discovering" && repoCatalog.generation === generation) {
+          repoCatalog = { kind: "empty" };
+        }
+
+        return snapshot;
+      },
+      (error) => {
+        if (repoCatalog.kind === "discovering" && repoCatalog.generation === generation) {
+          repoCatalog = { kind: "empty" };
+        }
+
+        throw error;
+      },
+    );
+
+    repoCatalog = {
+      kind: "discovering",
+      generation,
+      promise,
+      stale: false,
+      last: previous,
+    };
+
+    return promise;
   }
 
   async function discoverRepos(force = false): Promise<RepoInfo[]> {
-    return (await discoverRepoCatalog(force)).filter(({ repo }) => !isExcludedRepo(repo));
+    return (await discoverCatalogSnapshot(force)).repos.filter(({ repo }) => !isExcludedRepo(repo));
   }
 
   async function getRepositorySettings(refresh = false) {
-    const catalog = await discoverRepoCatalog(refresh);
+    const catalog = await discoverCatalogSnapshot(refresh);
 
     const repos = new Map(
-      catalog.map((entry) => [
+      catalog.repos.map((entry) => [
         entry.repo.toLowerCase(),
         {
           ...entry,
@@ -1284,8 +1435,8 @@ export default async function plugin(api: PluginApi) {
 
     return {
       repos: [...repos.values()].sort((a, b) => a.repo.localeCompare(b.repo)),
-      projects: projectList,
-      warnings: discoveryWarnings,
+      projects: catalog.projects,
+      warnings: catalog.warnings,
     };
   }
 
@@ -1539,7 +1690,48 @@ export default async function plugin(api: PluginApi) {
     }
   }
 
-  async function resolveUnknownMerges(): Promise<number> {
+  type MergeRecheckState = { kind: "idle" } | { kind: "pending"; controller: AbortController };
+
+  type SyncLoopState =
+    | { kind: "syncing"; failures: number }
+    | { kind: "sleeping"; failures: number; wake: () => void }
+    | { kind: "stopped" };
+
+  let mergeRecheck: MergeRecheckState = { kind: "idle" };
+  let syncLoop: SyncLoopState = { kind: "stopped" };
+
+  function cancelMergeRecheck(): void {
+    switch (mergeRecheck.kind) {
+      case "idle":
+        return;
+      case "pending":
+        mergeRecheck.controller.abort();
+        mergeRecheck = { kind: "idle" };
+
+        return;
+      default:
+        return assertNever(mergeRecheck);
+    }
+  }
+
+  function resetSyncFailures(): void {
+    switch (syncLoop.kind) {
+      case "syncing":
+        syncLoop = { kind: "syncing", failures: 0 };
+
+        return;
+      case "sleeping":
+        syncLoop = { ...syncLoop, failures: 0 };
+
+        return;
+      case "stopped":
+        return;
+      default:
+        return assertNever(syncLoop);
+    }
+  }
+
+  async function resolveUnknownMerges(signal: AbortSignal): Promise<number> {
     const rows = z
       .array(z.object({ repo: repoNameSchema, number: itemNumberSchema }))
       .parse(
@@ -1560,14 +1752,14 @@ export default async function plugin(api: PluginApi) {
       };
 
       const timer = setTimeout(() => {
-        lifetime.signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
         resolve();
       }, MERGE_RECHECK_DELAY_MS);
 
-      lifetime.signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
     });
 
-    if (lifetime.signal.aborted) return 0;
+    if (signal.aborted) return 0;
     let updated = 0;
     const byRepo = new Map<string, number[]>();
 
@@ -1580,6 +1772,7 @@ export default async function plugin(api: PluginApi) {
     );
 
     for (const [repo, numbers] of byRepo) {
+      if (signal.aborted) return updated;
       const [owner, name] = repo.split("/");
 
       const fields = numbers
@@ -1602,6 +1795,7 @@ export default async function plugin(api: PluginApi) {
           `name=${name}`,
         ]);
 
+        if (signal.aborted) return updated;
         const states = mergeStatesSchema.parse(JSON.parse(raw)).data.repository;
 
         db.transaction(() => {
@@ -1614,7 +1808,9 @@ export default async function plugin(api: PluginApi) {
           }
         })();
       } catch (error) {
-        api.log.warn(`could not recheck merge state in ${repo}: ${errorMessage(error)}`);
+        if (!signal.aborted) {
+          api.log.warn(`could not recheck merge state in ${repo}: ${errorMessage(error)}`);
+        }
       }
     }
 
@@ -1632,6 +1828,8 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function runSync(): Promise<{ repos: number; items: number }> {
+    cancelMergeRecheck();
+
     try {
       await checkAuth();
     } catch (error) {
@@ -1651,7 +1849,8 @@ export default async function plugin(api: PluginApi) {
       throw ghUnavailable(`could not read the signed-in GitHub account: ${errorMessage(error)}`);
     }
 
-    const repos = await discoverRepos(true);
+    const catalog = await discoverCatalogSnapshot(true);
+    const repos = catalog.repos.filter(({ repo }) => !isExcludedRepo(repo));
 
     const warnings: string[] = [];
     const synced = new Map<string, number>();
@@ -1707,7 +1906,7 @@ export default async function plugin(api: PluginApi) {
       throw ghUnavailable(`sync failed for all ${failed} repo(s); last error: ${lastFailure}`);
     }
 
-    repoCache = null;
+    invalidateRepoCatalog();
     const total = [...synced.values()].reduce((sum, count) => sum + count, 0);
     const activeRepoNames = new Set<string>();
 
@@ -1717,62 +1916,94 @@ export default async function plugin(api: PluginApi) {
 
     const repoCount = activeRepoNames.size;
 
-    if (discoveryWarnings.length === 0) await resolveRenamedRows(activeRepoNames);
+    if (catalog.warnings.length === 0) await resolveRenamedRows(activeRepoNames);
 
     await api.storage.kv.set("sync-cursor", {
       lastSyncedAt: new Date().toISOString(),
     });
 
-    // A completed sync updates freshness even when the cached rows are unchanged.
     api.realtime.publish("data-changed", { items: total });
 
     api.log.info(`synced ${total} item(s) across ${repoCount} repo(s)`);
 
-    void resolveUnknownMerges().then(
-      (updated) => {
-        if (updated > 0 && !lifetime.signal.aborted) {
-          api.realtime.publish("data-changed", { items: updated });
+    cancelMergeRecheck();
+    const recheckController = new AbortController();
+    mergeRecheck = { kind: "pending", controller: recheckController };
+    const recheckSignal = AbortSignal.any([lifetime.signal, recheckController.signal]);
+
+    void resolveUnknownMerges(recheckSignal)
+      .then(
+        (updated) => {
+          if (updated > 0 && !recheckSignal.aborted) {
+            api.realtime.publish("data-changed", { items: updated });
+          }
+        },
+        (error) => {
+          if (!recheckSignal.aborted) {
+            api.log.warn(`merge state recheck failed: ${errorMessage(error)}`);
+          }
+        },
+      )
+      .finally(() => {
+        if (mergeRecheck.kind === "pending" && mergeRecheck.controller === recheckController) {
+          mergeRecheck = { kind: "idle" };
         }
-      },
-      (error) => api.log.warn(`merge state recheck failed: ${errorMessage(error)}`),
-    );
+      });
+
+    resetSyncFailures();
 
     return { repos: repoCount, items: total };
   }
 
+  function currentSleepFailures(fallback: number): number {
+    return syncLoop.kind === "sleeping" ? syncLoop.failures : fallback;
+  }
+
   api.background.service("sync", {
     async start(signal) {
-      let failures = 0;
+      syncLoop = { kind: "syncing", failures: 0 };
 
-      while (!signal.aborted) {
-        let delayMs = SYNC_INTERVAL_MS;
+      try {
+        while (!signal.aborted) {
+          let delayMs = SYNC_INTERVAL_MS;
+          let nextFailures = 0;
 
-        try {
-          await syncAll();
-          failures = 0;
-        } catch (error) {
-          if (!isGhUnavailableError(error)) throw error;
-          failures += 1;
-          delayMs = Math.min(SYNC_RETRY_BASE_MS * 2 ** (failures - 1), SYNC_RETRY_MAX_MS);
-          api.log.warn(
-            `sync failed (retry in ${Math.round(delayMs / 1000)}s): ${errorMessage(error)}`,
-          );
+          try {
+            await syncAll();
+            nextFailures = 0;
+          } catch (error) {
+            if (!isGhUnavailableError(error)) throw error;
+            const currentFailures = syncLoop.kind === "syncing" ? syncLoop.failures : 0;
+            nextFailures = currentFailures + 1;
+            delayMs = Math.min(SYNC_RETRY_BASE_MS * 2 ** (nextFailures - 1), SYNC_RETRY_MAX_MS);
+            api.log.warn(
+              `sync failed (retry in ${Math.round(delayMs / 1000)}s): ${errorMessage(error)}`,
+            );
+          }
+
+          if (signal.aborted) break;
+          await new Promise<void>((resolve) => {
+            const wake = () => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", wake);
+              resolve();
+            };
+
+            const timer = setTimeout(() => {
+              signal.removeEventListener("abort", wake);
+              resolve();
+            }, delayMs);
+
+            signal.addEventListener("abort", wake, { once: true });
+            syncLoop = { kind: "sleeping", failures: nextFailures, wake };
+          });
+
+          if (!signal.aborted) {
+            syncLoop = { kind: "syncing", failures: currentSleepFailures(nextFailures) };
+          }
         }
-
-        if (signal.aborted) break;
-        await new Promise<void>((resolve) => {
-          const onAbort = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-
-          const timer = setTimeout(() => {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-          }, delayMs);
-
-          signal.addEventListener("abort", onAbort, { once: true });
-        });
+      } finally {
+        syncLoop = { kind: "stopped" };
       }
     },
   });
@@ -2168,7 +2399,7 @@ export default async function plugin(api: PluginApi) {
     },
 
     async status() {
-      if (ghState !== "ready") {
+      if (ghAuthState.kind !== "ready") {
         try {
           await checkAuth();
         } catch {}
@@ -2178,17 +2409,17 @@ export default async function plugin(api: PluginApi) {
         lastSyncedAt: string;
       }>("sync-cursor");
 
-      const repos = await discoverRepos();
+      const catalog = await discoverCatalogSnapshot();
+      const repos = catalog.repos.filter(({ repo }) => !isExcludedRepo(repo));
+      const auth = projectGhAuth(ghAuthState);
 
       return {
-        ghOk: ghState === "ready",
-        ghState,
-        ghError: ghAuthError,
+        ...auth,
         repos,
-        projects: projectList,
+        projects: catalog.projects,
         lastSyncedAt: cursor?.lastSyncedAt ?? null,
-        warnings: [...discoveryWarnings, ...syncWarnings],
-        notices: discoveryNotices,
+        warnings: [...catalog.warnings, ...syncWarnings],
+        notices: catalog.notices,
       };
     },
 
@@ -2228,8 +2459,8 @@ export default async function plugin(api: PluginApi) {
         lastSyncedAt,
         stale:
           lastSyncedAt === null ||
-          ghState !== "ready" ||
-          discoveryWarnings.length > 0 ||
+          ghAuthState.kind !== "ready" ||
+          currentCatalogSnapshot().warnings.length > 0 ||
           syncWarnings.length > 0,
       };
     },
@@ -2563,7 +2794,7 @@ export default async function plugin(api: PluginApi) {
         await rememberRepoAlias(input.repo, fetched.repo);
 
         if (!isExcludedRepo(input.repo)) replaceRepoRows(fetched.repo, fetched.items, input.repo);
-        repoCache = null;
+        invalidateRepoCatalog();
         api.realtime.publish("data-changed", {});
       } catch {}
 
@@ -2773,12 +3004,13 @@ export default async function plugin(api: PluginApi) {
           },
           run(input) {
             return guarded(async () => {
-              const repos = await discoverRepos(true);
+              const catalog = await discoverCatalogSnapshot(true);
+              const repos = catalog.repos.filter(({ repo }) => !isExcludedRepo(repo));
 
               const warning =
-                ignoredExtraRepos.length > 0
+                catalog.ignoredExtraRepos.length > 0
                   ? {
-                      stderr: `${describeIgnoredExtraRepos(ignoredExtraRepos)}\n`,
+                      stderr: `${describeIgnoredExtraRepos(catalog.ignoredExtraRepos)}\n`,
                     }
                   : {};
 
@@ -2788,7 +3020,7 @@ export default async function plugin(api: PluginApi) {
                   stdout: JSON.stringify({
                     ok: true,
                     repos,
-                    ignoredExtraRepos,
+                    ignoredExtraRepos: catalog.ignoredExtraRepos,
                   }),
                   ...warning,
                 };

@@ -126,6 +126,211 @@ function plural(count: number, one: string, many: string): string {
 
 class TidyError extends Error {}
 
+export interface CoordinatorQueuedWork {
+  full: boolean;
+  ids: Set<string>;
+  waiters: Array<() => void>;
+}
+
+export type CoordinatorState =
+  | { kind: "idle" }
+  | { kind: "draining"; queued: CoordinatorQueuedWork }
+  | { kind: "retry-wait"; timer: ReturnType<typeof setTimeout>; queued: CoordinatorQueuedWork }
+  | { kind: "disposed" };
+
+export type CoordinatorEvent =
+  | { type: "MARK_CHANGED"; threadId: string }
+  | { type: "REQUEST_FULL"; waiter?: () => void }
+  | { type: "RETRY_FIRED" }
+  | { type: "BATCH_OK" }
+  | { type: "BATCH_ERR"; full: boolean; ids: readonly string[] }
+  | { type: "DISPOSE" };
+
+export interface CoordinatorRuntime {
+  startRetry: () => ReturnType<typeof setTimeout>;
+  clearRetry: (timer: ReturnType<typeof setTimeout>) => void;
+}
+
+export interface CoordinatorTransition {
+  state: CoordinatorState;
+  startDrain: boolean;
+  resolveWaiters: Array<() => void>;
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+function withQueuedId(queued: CoordinatorQueuedWork, threadId: string): CoordinatorQueuedWork {
+  const ids = new Set(queued.ids);
+  ids.add(threadId);
+
+  return { full: queued.full, ids, waiters: [...queued.waiters] };
+}
+
+function withQueuedFull(
+  queued: CoordinatorQueuedWork,
+  waiter: (() => void) | undefined,
+): CoordinatorQueuedWork {
+  return {
+    full: true,
+    ids: new Set(queued.ids),
+    waiters: waiter === undefined ? [...queued.waiters] : [...queued.waiters, waiter],
+  };
+}
+
+export function transitionCoordinator(
+  state: CoordinatorState,
+  event: CoordinatorEvent,
+  runtime: CoordinatorRuntime,
+): CoordinatorTransition {
+  switch (state.kind) {
+    case "disposed":
+      switch (event.type) {
+        case "REQUEST_FULL":
+          return {
+            state,
+            startDrain: false,
+            resolveWaiters: event.waiter === undefined ? [] : [event.waiter],
+          };
+        case "MARK_CHANGED":
+        case "RETRY_FIRED":
+        case "BATCH_OK":
+        case "BATCH_ERR":
+        case "DISPOSE":
+          return { state, startDrain: false, resolveWaiters: [] };
+        default:
+          return assertNever(event);
+      }
+
+    case "idle":
+      switch (event.type) {
+        case "MARK_CHANGED":
+          return {
+            state: {
+              kind: "draining",
+              queued: { full: false, ids: new Set([event.threadId]), waiters: [] },
+            },
+            startDrain: true,
+            resolveWaiters: [],
+          };
+        case "REQUEST_FULL":
+          return {
+            state: {
+              kind: "draining",
+              queued: {
+                full: true,
+                ids: new Set(),
+                waiters: event.waiter === undefined ? [] : [event.waiter],
+              },
+            },
+            startDrain: true,
+            resolveWaiters: [],
+          };
+        case "RETRY_FIRED":
+        case "BATCH_OK":
+        case "BATCH_ERR":
+          return { state, startDrain: false, resolveWaiters: [] };
+        case "DISPOSE":
+          return { state: { kind: "disposed" }, startDrain: false, resolveWaiters: [] };
+        default:
+          return assertNever(event);
+      }
+
+    case "draining":
+      switch (event.type) {
+        case "MARK_CHANGED":
+          return {
+            state: { kind: "draining", queued: withQueuedId(state.queued, event.threadId) },
+            startDrain: false,
+            resolveWaiters: [],
+          };
+        case "REQUEST_FULL":
+          return {
+            state: { kind: "draining", queued: withQueuedFull(state.queued, event.waiter) },
+            startDrain: false,
+            resolveWaiters: [],
+          };
+        case "RETRY_FIRED":
+          return { state, startDrain: false, resolveWaiters: [] };
+        case "BATCH_OK":
+          if (state.queued.full || state.queued.ids.size > 0) {
+            return { state, startDrain: true, resolveWaiters: [] };
+          }
+
+          return { state: { kind: "idle" }, startDrain: false, resolveWaiters: [] };
+        case "BATCH_ERR": {
+          const ids = new Set(state.queued.ids);
+
+          for (const id of event.ids) ids.add(id);
+
+          return {
+            state: {
+              kind: "retry-wait",
+              timer: runtime.startRetry(),
+              queued: { full: event.full || state.queued.full, ids, waiters: [] },
+            },
+            startDrain: false,
+            resolveWaiters: [...state.queued.waiters],
+          };
+        }
+
+        case "DISPOSE":
+          return {
+            state: { kind: "disposed" },
+            startDrain: false,
+            resolveWaiters: [...state.queued.waiters],
+          };
+        default:
+          return assertNever(event);
+      }
+
+    case "retry-wait":
+      switch (event.type) {
+        case "MARK_CHANGED":
+          runtime.clearRetry(state.timer);
+
+          return {
+            state: { kind: "draining", queued: withQueuedId(state.queued, event.threadId) },
+            startDrain: true,
+            resolveWaiters: [],
+          };
+        case "REQUEST_FULL":
+          runtime.clearRetry(state.timer);
+
+          return {
+            state: { kind: "draining", queued: withQueuedFull(state.queued, event.waiter) },
+            startDrain: true,
+            resolveWaiters: [],
+          };
+        case "RETRY_FIRED":
+          runtime.clearRetry(state.timer);
+
+          return {
+            state: { kind: "draining", queued: state.queued },
+            startDrain: true,
+            resolveWaiters: [],
+          };
+        case "BATCH_OK":
+        case "BATCH_ERR":
+          return { state, startDrain: false, resolveWaiters: [] };
+        case "DISPOSE":
+          runtime.clearRetry(state.timer);
+
+          return {
+            state: { kind: "disposed" },
+            startDrain: false,
+            resolveWaiters: [...state.queued.waiters],
+          };
+        default:
+          return assertNever(event);
+      }
+
+    default:
+      return assertNever(state);
+  }
+}
+
 export default async function plugin(api: PluginApi) {
   api.settings.define({
     rowStatus: {
@@ -176,12 +381,8 @@ export default async function plugin(api: PluginApi) {
   let waiting: z.infer<typeof waitingSchema>[] = [];
   let stale = false;
   let problem: string | null = null;
-  let disposed = false;
-  let refreshing: Promise<void> | null = null;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let needsFullRead = true;
-  const changedIds = new Set<string>();
-  const fullReadWaiters: Array<() => void> = [];
+  let coordinator: CoordinatorState = { kind: "idle" };
+  let drainPromise: Promise<void> | null = null;
 
   type Thread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["get"]>>;
 
@@ -308,6 +509,14 @@ export default async function plugin(api: PluginApi) {
     return false;
   }
 
+  function hasQueuedChange(threadId: string): boolean {
+    return coordinator.kind === "draining" && coordinator.queued.ids.has(threadId);
+  }
+
+  function queuedIds(): ReadonlySet<string> {
+    return coordinator.kind === "draining" ? coordinator.queued.ids : new Set();
+  }
+
   async function publishSnapshot(): Promise<void> {
     const dismissals = readDismissals();
     const shown: string[] = [];
@@ -323,7 +532,7 @@ export default async function plugin(api: PluginApi) {
 
       if (
         thread.work?.archive.recommended &&
-        !changedIds.has(thread.id) &&
+        !hasQueuedChange(thread.id) &&
         !(await dismissed(thread.id, dismissals))
       )
         shown.push(thread.id);
@@ -332,7 +541,7 @@ export default async function plugin(api: PluginApi) {
         nextWaiting.push({ threadId: thread.id, on: thread.work.primary.reason.text });
     }
 
-    if (disposed) return;
+    if (coordinator.kind === "disposed") return;
     problem =
       missing === 0
         ? null
@@ -340,30 +549,50 @@ export default async function plugin(api: PluginApi) {
     setReadiness(shown, nextWaiting, false);
   }
 
-  function scheduleRetry(): void {
-    if (retryTimer !== null || disposed) return;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      requestRefresh();
-    }, READ_RETRY_MS);
-    retryTimer.unref?.();
+  const coordinatorRuntime: CoordinatorRuntime = {
+    startRetry: () => {
+      const timer = setTimeout(() => {
+        dispatchCoordinator({ type: "RETRY_FIRED" });
+      }, READ_RETRY_MS);
+
+      timer.unref?.();
+
+      return timer;
+    },
+    clearRetry: (timer) => {
+      clearTimeout(timer);
+    },
+  };
+
+  function dispatchCoordinator(event: CoordinatorEvent): void {
+    const transition = transitionCoordinator(coordinator, event, coordinatorRuntime);
+    coordinator = transition.state;
+
+    for (const resolve of transition.resolveWaiters) resolve();
+
+    if (transition.startDrain) ensureDrain();
   }
 
-  async function drainChanges(): Promise<void> {
-    while (!disposed && (needsFullRead || changedIds.size > 0)) {
-      const full = needsFullRead;
-      const ids = full ? [] : [...changedIds].slice(0, MAX_ENTRIES);
-      const waiters = full ? fullReadWaiters.splice(0) : [];
+  async function runDrain(): Promise<void> {
+    while (coordinator.kind === "draining") {
+      const batch = coordinator.queued;
+      const full = batch.full;
+      const allIds = full ? [] : [...batch.ids];
+      const ids = allIds.slice(0, MAX_ENTRIES);
+      const excess = allIds.slice(MAX_ENTRIES);
 
-      needsFullRead = false;
-
-      for (const id of ids) changedIds.delete(id);
+      coordinator = {
+        kind: "draining",
+        queued: { full: false, ids: new Set(excess), waiters: [] },
+      };
 
       try {
         if (full) {
           const next = new Map((await listed()).map((thread) => [thread.id, thread]));
 
-          for (const id of changedIds) {
+          if (coordinator.kind !== "draining") return;
+
+          for (const id of queuedIds()) {
             const known = candidates.get(id);
 
             if (known === undefined) next.delete(id);
@@ -374,8 +603,10 @@ export default async function plugin(api: PluginApi) {
         } else {
           const read = await listedById(ids);
 
+          if (coordinator.kind !== "draining") return;
+
           for (const id of ids) {
-            if (changedIds.has(id)) continue;
+            if (hasQueuedChange(id)) continue;
             const thread = read.get(id);
 
             if (thread === undefined) candidates.delete(id);
@@ -383,52 +614,38 @@ export default async function plugin(api: PluginApi) {
           }
         }
 
-        if (disposed) return;
+        if (coordinator.kind !== "draining") return;
         await publishSnapshot();
+        dispatchCoordinator({ type: "BATCH_OK" });
       } catch (cause) {
-        needsFullRead ||= full;
-
-        for (const id of ids) changedIds.add(id);
         problem = `The shared work summary could not be read (${errorText(cause)}). Showing the last known list.`;
         setReadiness(readyIds, waiting, true);
-        scheduleRetry();
-
-        for (const resolve of fullReadWaiters.splice(0)) resolve();
+        dispatchCoordinator({ type: "BATCH_ERR", full, ids });
         throw cause;
       } finally {
-        for (const resolve of waiters) resolve();
+        for (const resolve of batch.waiters) resolve();
       }
     }
   }
 
-  function refresh(): Promise<void> {
-    if (refreshing !== null) return refreshing;
+  function ensureDrain(): void {
+    if (drainPromise !== null || coordinator.kind !== "draining") return;
 
-    refreshing = Promise.resolve()
-      .then(drainChanges)
-      .finally(() => {
-        refreshing = null;
+    const current = runDrain().finally(() => {
+      if (drainPromise === current) drainPromise = null;
 
-        if (!disposed && retryTimer === null && (needsFullRead || changedIds.size > 0))
-          requestRefresh();
-      });
+      if (coordinator.kind === "draining") ensureDrain();
+    });
 
-    return refreshing;
-  }
-
-  function requestRefresh(): void {
-    void refresh().catch((cause) =>
-      api.log.warn(`work summary refresh failed: ${errorText(cause)}`),
-    );
+    drainPromise = current;
+    void current.catch((cause) => api.log.warn(`work summary refresh failed: ${errorText(cause)}`));
   }
 
   function readCurrent(): Promise<void> {
-    if (disposed) return Promise.resolve();
+    if (coordinator.kind === "disposed") return Promise.resolve();
 
     return new Promise((resolve) => {
-      fullReadWaiters.push(resolve);
-      needsFullRead = true;
-      requestRefresh();
+      dispatchCoordinator({ type: "REQUEST_FULL", waiter: resolve });
     });
   }
 
@@ -706,9 +923,13 @@ export default async function plugin(api: PluginApi) {
       const source = await api.sdk.threads.get({ threadId: sourceThreadId });
       const selection = [...new Map(reviewed.map((chat) => [chat.threadId, chat])).values()];
 
-      proposals.approving(sourceThreadId);
+      proposals.approving(sourceThreadId, true);
 
-      return archiveChats(selection, source);
+      try {
+        return await archiveChats(selection, source);
+      } finally {
+        proposals.approving(sourceThreadId, false);
+      }
     },
   });
 
@@ -982,15 +1203,13 @@ export default async function plugin(api: PluginApi) {
           )
             return;
 
-          if (id === undefined) needsFullRead = true;
-          else changedIds.add(id);
-          requestRefresh();
+          if (id === undefined) dispatchCoordinator({ type: "REQUEST_FULL" });
+          else dispatchCoordinator({ type: "MARK_CHANGED", threadId: id });
         },
       });
 
       const fullRead = setInterval(() => {
-        needsFullRead = true;
-        requestRefresh();
+        dispatchCoordinator({ type: "REQUEST_FULL" });
       }, FULL_READ_MS);
 
       fullRead.unref?.();
@@ -998,16 +1217,14 @@ export default async function plugin(api: PluginApi) {
       const stopConnection = api.sdk.subscribe({
         event: "realtime:connection",
         callback: ({ state }) => {
-          if (state === "connected") {
-            needsFullRead = true;
-            requestRefresh();
-          }
+          if (state === "connected") dispatchCoordinator({ type: "REQUEST_FULL" });
         },
       });
 
       try {
         try {
-          await refresh();
+          dispatchCoordinator({ type: "REQUEST_FULL" });
+          await (drainPromise ?? Promise.resolve());
           reconcileProposals();
         } catch {
           api.log.warn(
@@ -1027,11 +1244,7 @@ export default async function plugin(api: PluginApi) {
     },
   });
   api.onDispose(() => {
-    disposed = true;
     proposals.dispose();
-
-    if (retryTimer !== null) clearTimeout(retryTimer);
-
-    for (const resolve of fullReadWaiters.splice(0)) resolve();
+    dispatchCoordinator({ type: "DISPOSE" });
   });
 }

@@ -1,20 +1,14 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { openSync, writeSync, closeSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWrite, readSpec } from "./journal.js";
 import type { CommandReceipt } from "../contracts/host.js";
+import { atomicWrite, readSpec } from "./journal.js";
+import { SupervisorMachine } from "./supervisor-machine.js";
 
 export async function runSupervisor(directory: string): Promise<void> {
   const spec = await readSpec(directory);
   const output = openSync(join(directory, "output.log"), "a", 0o600);
-  let child: ChildProcess | undefined;
-  let stopping = false;
-  let done = false;
   let bytes = 0;
-  let reason: CommandReceipt["status"] | null = null;
-  let reasonDetail: string | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let finalKill: ReturnType<typeof setTimeout> | undefined;
 
   const base: CommandReceipt = {
     attemptId: spec.attemptId,
@@ -29,42 +23,57 @@ export async function runSupervisor(directory: string): Promise<void> {
     bytes: 0,
   };
 
-  async function save(
-    status: CommandReceipt["status"],
-    exitCode: number | null,
-    detail: string | null,
-  ) {
-    await atomicWrite(
-      join(directory, "receipt.json"),
-      JSON.stringify({ ...base, status, exitCode, reason: detail, finishedAt: Date.now(), bytes }),
-    );
-  }
-
-  async function stop(status: CommandReceipt["status"], detail: string) {
-    if (stopping || done) return;
-    stopping = true;
-    reason = status;
-    reasonDetail = detail;
-    clearTimeout(timer);
-    await save(status, child?.exitCode ?? null, detail);
-    finalKill = setTimeout(() => process.kill(-process.pid, "SIGKILL"), 1000);
-    process.kill(-process.pid, "SIGTERM");
-  }
+  const machine = new SupervisorMachine({
+    writeReceipt: (payload) =>
+      atomicWrite(
+        join(directory, "receipt.json"),
+        JSON.stringify({
+          ...base,
+          status: payload.status,
+          exitCode: payload.exitCode,
+          reason: payload.detail,
+          finishedAt: payload.finishedAt,
+          bytes: payload.bytes,
+        }),
+      ),
+    scheduleFinalKill: () =>
+      setTimeout(() => {
+        try {
+          process.kill(-process.pid, "SIGKILL");
+        } catch {}
+      }, 1000),
+    cancelTimer: (timer) => clearTimeout(timer),
+    sendGroupSigterm: () => {
+      try {
+        process.kill(-process.pid, "SIGTERM");
+      } catch {}
+    },
+    getBytes: () => bytes,
+  });
 
   process.on("SIGTERM", () => {
-    if (!stopping) void stop("cancelled", "Command cancelled");
+    void machine.requestStop("cancelled", "Command cancelled");
   });
   process.on("disconnect", () => {
-    void stop("cancelled", "Host worker disconnected");
+    void machine.requestStop("cancelled", "Host worker disconnected");
   });
   process.on("message", (value) => {
-    if (value === "cancel") void stop("cancelled", "Command cancelled");
+    if (value === "cancel") void machine.requestStop("cancelled", "Command cancelled");
   });
-  await atomicWrite(join(directory, "receipt.json"), JSON.stringify(base));
+
+  const canStart = await machine.writeInitial();
+
+  if (!canStart) {
+    await machine.flush();
+    closeSync(output);
+    process.exit(0);
+  }
+
   const program = spec.argv[0];
 
   if (!program) throw new Error("Missing executable");
-  child = spawn(program, spec.argv.slice(1), {
+
+  const child = spawn(program, spec.argv.slice(1), {
     cwd: spec.cwd,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
@@ -75,37 +84,56 @@ export async function runSupervisor(directory: string): Promise<void> {
       TMPDIR: process.env.TMPDIR,
     },
   });
-  timer = setTimeout(
+
+  const deadlineTimer = setTimeout(
     () => {
-      void stop("timed-out", "Command deadline exceeded");
+      void machine.requestStop("timed-out", "Command deadline exceeded");
     },
     Math.max(1, spec.deadlineAt - Date.now()),
   );
 
+  if (!machine.markRunning(child, deadlineTimer)) {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+
+    await machine.flush();
+    closeSync(output);
+    process.exit(0);
+  }
+
   function accept(chunk: Buffer) {
+    if (machine.current.kind !== "running") return;
+
     const available = Math.max(0, spec.outputBytes - bytes);
     const portion = chunk.subarray(0, available);
 
     if (portion.length) writeSync(output, portion);
     bytes += portion.length;
 
-    if (chunk.length > available) void stop("failed", "OUTPUT_LIMIT");
+    if (chunk.length > available) void machine.requestStop("failed", "OUTPUT_LIMIT");
   }
 
   child.stdout?.on("data", accept);
   child.stderr?.on("data", accept);
   child.once("error", () => {
-    void stop("failed", "Unable to start executable");
+    void machine.requestStop("failed", "Unable to start executable");
   });
   child.once("close", (code) => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    void save(reason ?? (code === 0 ? "succeeded" : "failed"), code, reasonDetail).then(() => {
+    void machine.handleClose(code).then((settled) => {
+      if (!settled) return;
+
       closeSync(output);
-      process.kill(-process.pid, "SIGTERM");
-      clearTimeout(finalKill);
-      setTimeout(() => process.kill(-process.pid, "SIGKILL"), 100);
+
+      try {
+        process.kill(-process.pid, "SIGTERM");
+      } catch {}
+
+      setTimeout(() => {
+        try {
+          process.kill(-process.pid, "SIGKILL");
+        } catch {}
+      }, 100);
     });
   });
 }

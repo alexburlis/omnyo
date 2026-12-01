@@ -1,9 +1,6 @@
+import "./dom-setup";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import React from "react";
-import { JSDOM } from "jsdom";
-
-Object.assign(globalThis, { React });
 import {
   createFakePluginHost,
   makeThreadResponse,
@@ -13,54 +10,6 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import plugin from "../server";
 import type { rpcContract } from "../server";
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-  url: "http://localhost",
-});
-for (const name of [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "Element",
-  "Node",
-  "NodeFilter",
-  "MutationObserver",
-  "CustomEvent",
-  "Event",
-  "DocumentFragment",
-])
-  Object.defineProperty(globalThis, name, {
-    configurable: true,
-    value: (dom.window as any)[name],
-  });
-Object.defineProperty(globalThis, "navigator", {
-  configurable: true,
-  value: dom.window.navigator,
-});
-Object.defineProperty(globalThis, "getComputedStyle", {
-  configurable: true,
-  value: dom.window.getComputedStyle,
-});
-dom.window.matchMedia = () => ({
-  matches: false,
-  addEventListener() {},
-  removeEventListener() {},
-  addListener() {},
-  removeListener() {},
-  dispatchEvent() {
-    return true;
-  },
-  media: "",
-  onchange: null,
-});
-Object.defineProperty(globalThis, "requestAnimationFrame", {
-  configurable: true,
-  value: (fn: () => void) => setTimeout(fn, 0),
-});
-Object.defineProperty(globalThis, "cancelAnimationFrame", {
-  configurable: true,
-  value: clearTimeout,
-});
 const app = await loadPluginApp(() => import("../views"));
 async function setup(t: { after: (fn: () => void | Promise<void>) => void }) {
   const h = createFakePluginHost({
@@ -338,4 +287,210 @@ test("returning to Workdesk refreshes missed edits and long notes use bounded bu
   });
   await page.findByText("No actions in this view.");
   assert.equal(page.container.querySelector(".wd-status b")?.textContent, "0");
+});
+
+test("SM-004: RecordRow locks concurrent submissions and guards unmounted completion", async (t) => {
+  const { h, rpc } = await setup(t);
+  const summary = "Approve v2.6 exact release.";
+  await h.harness.behavior.callAgentTool(
+    "workdesk_report",
+    {
+      kind: "action",
+      key: "approve-v26",
+      area: "Release",
+      summary,
+      reason: "Needs approval",
+      approval: true,
+    },
+    { threadId: "source-a" },
+  );
+
+  let releaseDecide: (() => void) | null = null;
+  let decideCalls = 0;
+  const wrappedRpc = {
+    ...rpc,
+    decide(input: unknown) {
+      decideCalls++;
+      return new Promise((resolve) => {
+        releaseDecide = () => resolve(rpc.decide(input));
+      });
+    },
+  };
+  h.harness.inspection.sdk.stub("threads.send", () => ({
+    ok: true,
+    delivery: "sent",
+  }));
+
+  const page = renderSlot(
+    app.navPanels[0],
+    { subPath: "" },
+    { rpc: wrappedRpc },
+  );
+  t.after(() => page.unmount());
+  const approveButton = await page.findByRole("button", {
+    name: `Approve: ${summary}`,
+  });
+
+  fireEvent.click(approveButton);
+  fireEvent.click(approveButton);
+  assert.equal(decideCalls, 1);
+
+  page.unmount();
+  await act(async () => {
+    releaseDecide?.();
+  });
+});
+
+test("SM-005: importantOnly clears until even when custom To date was set, and toggling off restores it", async (t) => {
+  const { h, rpc } = await setup(t);
+  await h.harness.behavior.callAgentTool(
+    "workdesk_report",
+    {
+      kind: "work",
+      key: "shipped-v26",
+      area: "Release",
+      summary: "Shipped v2.6.",
+      outcome: "shipped",
+      evidence: "Released cleanly.",
+      important: true,
+      reason: "Major release.",
+    },
+    { threadId: "source-a" },
+  );
+
+  const listCalls: Array<Record<string, unknown>> = [];
+  const wrappedRpc = {
+    ...rpc,
+    list(input: Record<string, unknown>) {
+      listCalls.push(input);
+      return rpc.list(input);
+    },
+  };
+
+  const page = renderSlot(
+    app.navPanels[0],
+    { subPath: "" },
+    { rpc: wrappedRpc },
+  );
+  t.after(() => page.unmount());
+  await page.findByText("Work ledger");
+
+  fireEvent.click(page.getByRole("button", { name: "Custom" }));
+  fireEvent.change(page.getByLabelText("From date"), {
+    target: { value: "2026-09-01T00:00" },
+  });
+  fireEvent.change(page.getByLabelText("To date"), {
+    target: { value: "2026-09-10T00:00" },
+  });
+
+  await waitFor(() =>
+    assert.ok(
+      listCalls.some(
+        (c) => c.kind === "work" && c.since !== null && c.until !== null,
+      ),
+    ),
+  );
+
+  const countBefore = listCalls.length;
+  fireEvent.click(page.getByRole("button", { name: /Important/ }));
+
+  await waitFor(() => {
+    const importantCalls = listCalls
+      .slice(countBefore)
+      .filter((c) => c.kind === "work" && c.importantOnly === true);
+    assert.ok(importantCalls.length >= 1);
+    assert.equal(importantCalls.at(-1)?.since, null);
+    assert.equal(importantCalls.at(-1)?.until, null);
+  });
+
+  const countBeforeRestore = listCalls.length;
+  fireEvent.click(page.getByRole("button", { name: /Important/ }));
+  await waitFor(() => {
+    const restoredCalls = listCalls
+      .slice(countBeforeRestore)
+      .filter((c) => c.kind === "work" && c.importantOnly === false);
+    assert.ok(restoredCalls.length >= 1);
+    assert.ok(restoredCalls.at(-1)?.since !== null);
+    assert.ok(restoredCalls.at(-1)?.until !== null);
+  });
+});
+
+test("SM-006: changing filters from page > 0 fetches offset 0 once without a stale-page RPC", async (t) => {
+  const { rpc } = await setup(t);
+  const items = Array.from({ length: 50 }, (_, index) => ({
+    id: `act-${index}`,
+    key: `act-${index}`,
+    kind: "action",
+    projectId: "project-a",
+    projectName: "Nimbus",
+    area: "Core",
+    repo: "",
+    summary: `Action item ${index}`,
+    details: "",
+    reason: "User check required",
+    evidence: "",
+    outcome: "identified",
+    priority: 2,
+    userPriority: null,
+    status: "open",
+    snoozedUntil: null,
+    dueAt: null,
+    important: false,
+    seenAt: null,
+    createdAt: "2026-09-21T10:00:00Z",
+    updatedAt: "2026-09-21T10:00:00Z",
+    revision: `rev-${index}`,
+    approval: false,
+    approvalThreadId: null,
+    decision: null,
+    resolution: null,
+    sources: [],
+  }));
+
+  const actionListCalls: Array<Record<string, unknown>> = [];
+  const wrappedRpc = {
+    ...rpc,
+    list(input: Record<string, unknown>) {
+      if (input.kind === "action") {
+        actionListCalls.push(input);
+        return Promise.resolve({
+          items: input.offset === 0 ? items : items.slice(0, 5),
+          total: 55,
+        });
+      }
+      return rpc.list(input);
+    },
+    overview() {
+      return Promise.resolve({
+        open: 55,
+        urgent: 0,
+        important: 0,
+        startedAt: "2026-09-20T00:00:00Z",
+        projects: [{ id: "project-a", name: "Nimbus" }],
+        missing: [],
+      });
+    },
+  };
+
+  const page = renderSlot(
+    app.navPanels[0],
+    { subPath: "" },
+    { rpc: wrappedRpc },
+  );
+  t.after(() => page.unmount());
+  await page.findByText("1–50 of 55");
+
+  fireEvent.click(page.getByRole("button", { name: "Next" }));
+  await page.findByText("51–55 of 55");
+
+  const callsBeforeFilter = actionListCalls.length;
+  fireEvent.change(page.getByLabelText("Search actions and work"), {
+    target: { value: "needle" },
+  });
+
+  await page.findByText("1–50 of 55");
+  const filterCalls = actionListCalls.slice(callsBeforeFilter);
+  assert.equal(filterCalls.length, 1);
+  assert.equal(filterCalls[0]?.search, "needle");
+  assert.equal(filterCalls[0]?.offset, 0);
 });

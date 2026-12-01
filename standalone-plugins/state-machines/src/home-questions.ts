@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { assertNever } from "./assert-never.js";
 import {
   RUN_DECISION_RENDERER_ID,
   runDecisionAnswerSchema,
@@ -21,13 +22,30 @@ type HomeQuestionLog = Pick<PluginApi["log"], "warn">;
 
 type FormDescription = { title: string; detail?: string };
 
+type RunnerState =
+  | { kind: "stopped" }
+  | {
+      kind: "running";
+      interval: ReturnType<typeof setInterval>;
+      debounce: ReturnType<typeof setTimeout> | null;
+    };
+
+type QuestionState =
+  | { kind: "open"; controller: AbortController; lastError: string | null }
+  | { kind: "retry-ready"; lastError: string | null }
+  | { kind: "backoff"; retryAt: number; lastError: string | null }
+  | { kind: "dismissed" };
+
+type AskOutcome =
+  | { kind: "resolved" }
+  | { kind: "aborted" }
+  | { kind: "dismissed" }
+  | { kind: "retry"; lastError: string }
+  | { kind: "backoff"; retryAt: number; lastError: string | null };
+
 export class HomeQuestions {
-  private readonly open = new Map<string, AbortController>();
-  private readonly dismissed = new Set<string>();
-  private readonly lastErrors = new Map<string, string>();
-  private readonly retryAt = new Map<string, number>();
-  private scheduled = false;
-  private stopped = true;
+  private readonly questions = new Map<string, QuestionState>();
+  private runner: RunnerState = { kind: "stopped" };
 
   constructor(
     private readonly ui: HomeQuestionUi,
@@ -36,73 +54,136 @@ export class HomeQuestions {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  get trackedCount(): number {
+    return this.questions.size;
+  }
+
   async run(signal: AbortSignal): Promise<void> {
-    this.stopped = false;
+    if (signal.aborted) return;
+
+    const interval = setInterval(() => this.sync(), syncEveryMs);
+    this.runner = { kind: "running", interval, debounce: null };
     this.sync();
-    const timer = setInterval(() => this.sync(), syncEveryMs);
 
     await new Promise<void>((resolve) => {
       if (signal.aborted) resolve();
       else signal.addEventListener("abort", () => resolve(), { once: true });
     });
-    clearInterval(timer);
-    this.stopped = true;
 
-    for (const controller of this.open.values()) controller.abort();
+    if (this.runner.kind === "running") {
+      clearInterval(this.runner.interval);
+
+      if (this.runner.debounce !== null) clearTimeout(this.runner.debounce);
+    }
+
+    this.runner = { kind: "stopped" };
+
+    for (const state of this.questions.values())
+      if (state.kind === "open") state.controller.abort();
   }
 
   schedule(): void {
-    if (this.scheduled || this.stopped) return;
-    this.scheduled = true;
-    setTimeout(() => {
-      this.scheduled = false;
-      this.sync();
+    if (this.runner.kind !== "running" || this.runner.debounce !== null) return;
+
+    const debounce = setTimeout(() => {
+      if (this.runner.kind === "running") {
+        this.runner = { ...this.runner, debounce: null };
+        this.sync();
+      }
     }, 250);
+
+    this.runner = { ...this.runner, debounce };
   }
 
   sync(): void {
-    if (this.stopped) return;
+    if (this.runner.kind !== "running") return;
+
     const current = this.service.listHomeAttention();
     const live = new Set(current.map(({ item }) => item.attentionId));
 
-    for (const [attentionId, controller] of this.open)
-      if (!live.has(attentionId)) controller.abort();
+    for (const [attentionId, state] of this.questions) {
+      if (live.has(attentionId)) continue;
 
-    for (const attentionId of new Set([...this.dismissed, ...this.retryAt.keys()]))
-      if (!live.has(attentionId)) {
-        this.dismissed.delete(attentionId);
-        this.lastErrors.delete(attentionId);
-        this.retryAt.delete(attentionId);
+      if (state.kind === "open") state.controller.abort();
+      this.questions.delete(attentionId);
+    }
+
+    for (const { item, homeThreadId } of current) {
+      const state = this.questions.get(item.attentionId);
+
+      if (state === undefined) {
+        void this.ask(item, homeThreadId, null);
+        continue;
       }
 
-    for (const { item, homeThreadId } of current)
-      if (
-        !this.open.has(item.attentionId) &&
-        !this.dismissed.has(item.attentionId) &&
-        (this.retryAt.get(item.attentionId) ?? 0) <= this.clock()
-      )
-        void this.ask(item, homeThreadId);
+      switch (state.kind) {
+        case "retry-ready":
+          void this.ask(item, homeThreadId, state.lastError);
+          break;
+        case "backoff":
+          if (state.retryAt <= this.clock()) void this.ask(item, homeThreadId, state.lastError);
+          break;
+        case "open":
+        case "dismissed":
+          break;
+        default:
+          assertNever(state);
+      }
+    }
   }
 
-  private async ask(item: AttentionItem, homeThreadId: string): Promise<void> {
+  private async ask(
+    item: AttentionItem,
+    homeThreadId: string,
+    lastError: string | null,
+  ): Promise<void> {
     const controller = new AbortController();
-    this.open.set(item.attentionId, controller);
+    this.questions.set(item.attentionId, { kind: "open", controller, lastError });
+
+    let outcome: AskOutcome = { kind: "aborted" };
 
     try {
-      const answer = await this.request(item, homeThreadId, controller.signal);
-
-      if (answer !== null) await this.resolve(item, answer);
+      outcome = await this.requestAndResolve(item, homeThreadId, lastError, controller.signal);
     } finally {
-      if (this.open.get(item.attentionId) === controller) this.open.delete(item.attentionId);
+      const active = this.questions.get(item.attentionId);
+
+      if (active?.kind === "open" && active.controller === controller) {
+        switch (outcome.kind) {
+          case "resolved":
+          case "aborted":
+            this.questions.delete(item.attentionId);
+            break;
+          case "dismissed":
+            this.questions.set(item.attentionId, { kind: "dismissed" });
+            break;
+          case "retry":
+            this.questions.set(item.attentionId, {
+              kind: "retry-ready",
+              lastError: outcome.lastError,
+            });
+            break;
+          case "backoff":
+            this.questions.set(item.attentionId, {
+              kind: "backoff",
+              retryAt: outcome.retryAt,
+              lastError: outcome.lastError,
+            });
+            break;
+          default:
+            assertNever(outcome);
+        }
+      }
+
       this.schedule();
     }
   }
 
-  private async request(
+  private async requestAndResolve(
     item: AttentionItem,
     homeThreadId: string,
+    lastError: string | null,
     signal: AbortSignal,
-  ): Promise<RunDecisionAnswer | null> {
+  ): Promise<AskOutcome> {
     let result: Awaited<ReturnType<HomeQuestionUi["requestInput"]>>;
 
     try {
@@ -111,7 +192,7 @@ export class HomeQuestions {
 
       const payload: RunDecisionPayload = {
         ...view,
-        lastError: this.lastErrors.get(item.attentionId) ?? null,
+        lastError,
       };
 
       result = await this.ui.requestInput(
@@ -146,34 +227,33 @@ export class HomeQuestions {
         { signal },
       );
     } catch (error) {
-      if (!signal.aborted) {
-        this.retryAt.set(item.attentionId, this.clock() + failureBackoffMs);
-        this.log.warn(
-          `State Machines couldn't open the question for ${item.attentionId} in chat ${homeThreadId}: ${error instanceof Error ? error.message : "unknown error"}`,
-        );
-      }
+      if (signal.aborted) return { kind: "aborted" };
 
-      return null;
+      this.log.warn(
+        `State Machines couldn't open the question for ${item.attentionId} in chat ${homeThreadId}: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+
+      return { kind: "backoff", retryAt: this.clock() + failureBackoffMs, lastError };
     }
 
     if (result.outcome === "submitted") {
       const answer = runDecisionAnswerSchema.safeParse(result.value);
 
-      if (answer.success) return answer.data;
-      this.lastErrors.set(item.attentionId, "That answer was incomplete. Choose again.");
+      if (!answer.success)
+        return { kind: "retry", lastError: "That answer was incomplete. Choose again." };
 
-      return null;
+      return this.resolve(item, answer.data);
     }
 
     if (result.reason === "user" || result.reason === "thread-deleted")
-      this.dismissed.add(item.attentionId);
-    else if (result.reason !== "request-aborted")
-      this.retryAt.set(item.attentionId, this.clock() + syncEveryMs);
+      return { kind: "dismissed" };
 
-    return null;
+    if (result.reason === "request-aborted") return { kind: "aborted" };
+
+    return { kind: "backoff", retryAt: this.clock() + syncEveryMs, lastError };
   }
 
-  private async resolve(item: AttentionItem, answer: RunDecisionAnswer): Promise<void> {
+  private async resolve(item: AttentionItem, answer: RunDecisionAnswer): Promise<AskOutcome> {
     try {
       const instance = this.service.inspectInstance({ instanceId: item.instanceId });
 
@@ -186,12 +266,13 @@ export class HomeQuestions {
         evidence: answer.evidence.trim(),
         requestId: `chat-${item.attentionId}-${randomUUID()}`,
       });
-      this.lastErrors.delete(item.attentionId);
+
+      return { kind: "resolved" };
     } catch (error) {
-      this.lastErrors.set(
-        item.attentionId,
-        error instanceof Error ? error.message : "The decision couldn't be recorded.",
-      );
+      return {
+        kind: "retry",
+        lastError: error instanceof Error ? error.message : "The decision couldn't be recorded.",
+      };
     }
   }
 }

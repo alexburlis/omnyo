@@ -342,3 +342,141 @@ it("retains an explicit queued selection across a busy slot and restart without 
   expect(store.getRun(blocked.id).reason).toContain("Route changed");
   expect(store.getRun(blocked.id).manualStartRequestedAt).not.toBeNull();
 });
+
+it("drains in-flight finish and idle work before dispose resolves and rejects late starts", async () => {
+  let idleEntered!: () => void;
+  let releaseIdle!: () => void;
+  let idleFinished = false;
+
+  const idleEnteredPromise = new Promise<void>((resolve) => {
+    idleEntered = resolve;
+  });
+
+  const idleGate = new Promise<void>((resolve) => {
+    releaseIdle = resolve;
+  });
+
+  let verifyEntered!: () => void;
+  let releaseVerify!: () => void;
+  let finishSettled = false;
+
+  const verifyEnteredPromise = new Promise<void>((resolve) => {
+    verifyEntered = resolve;
+  });
+
+  const verifyGate = new Promise<never>((_resolve, reject) => {
+    releaseVerify = () => reject(new Error("aborted on dispose"));
+  });
+
+  const host = createFakePluginHost({
+    pluginId: "sentry",
+    sdk: {
+      projects,
+      threads: {
+        get: async ({ threadId }) => {
+          if (threadId === "thr_idle") {
+            idleEntered();
+            await idleGate;
+            idleFinished = true;
+          }
+
+          return makeThreadResponse({
+            id: threadId,
+            projectId: "proj_app",
+            originPluginId: "sentry",
+            status: "active",
+          });
+        },
+      },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "verify") {
+        verifyEntered();
+
+        return verifyGate;
+      }
+
+      return { stopped: true };
+    },
+  });
+
+  disposers.push(() => host.harness.lifecycle.dispose());
+  const runner = new SentryRunner(host.api, async () => ({ apiOrigin: "https://de.sentry.io" }));
+  const configured = runner.store.saveRoute(route());
+  const idleRun = runner.store.enqueue(incident("101"), configured, false, true);
+  runner.store.reclaim(idleRun.id);
+  runner.store.bindThread(idleRun.id, "thr_idle", "env_idle");
+  runner.store.release(idleRun.id);
+  runner.store.reclaim(idleRun.id);
+
+  const finishRun = runner.store.enqueue(incident("102"), configured, false, true);
+  runner.store.bindThread(finishRun.id, "thr_finish", "env_finish");
+  runner.store.updateRun(finishRun.id, {
+    state: "investigating",
+    worktreePath: "/worktrees/finish",
+    baseSha: "a".repeat(40),
+    branch: "sentry/finish",
+  });
+
+  const db = host.api.storage.database();
+  db.prepare("DELETE FROM repo_claims").run();
+  db.prepare("INSERT INTO repo_claims VALUES (?,?)").run(
+    "host_mac:/projects/umbrella/client",
+    idleRun.id,
+  );
+
+  const idlePromise = runner.idle("thr_idle");
+  await idleEnteredPromise;
+
+  db.prepare("DELETE FROM repo_claims").run();
+  db.prepare("INSERT INTO repo_claims VALUES (?,?)").run(
+    "host_mac:/projects/umbrella/client",
+    finishRun.id,
+  );
+
+  const finishPromise = runner
+    .finish(
+      "thr_finish",
+      "proj_app",
+      {
+        outcome: "fix-ready",
+        classification: "Reproduced",
+        summary: "Fixed",
+        rootCause: "Cause",
+        change: "Change",
+        commit: "b".repeat(40),
+        changedFiles: ["a.ts"],
+        reproduction: {
+          command: "pnpm test",
+          before: "fail",
+          after: "pass",
+          evidence: ["proof.log"],
+        },
+        checks: [],
+        limitations: [],
+      },
+      new AbortController().signal,
+    )
+    .catch(() => {
+      finishSettled = true;
+    });
+
+  await verifyEnteredPromise;
+
+  let disposed = false;
+
+  const disposing = runner.dispose().then(() => {
+    disposed = true;
+  });
+
+  await Promise.resolve();
+  expect(disposed).toBe(false);
+
+  releaseIdle();
+  releaseVerify();
+  await Promise.all([disposing, idlePromise, finishPromise]);
+  expect(disposed).toBe(true);
+  expect(idleFinished).toBe(true);
+  expect(finishSettled).toBe(true);
+  await expect(runner.sync(false)).rejects.toThrow("stopping");
+});

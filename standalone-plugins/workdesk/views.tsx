@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   definePluginApp,
   experimental_useAppNavigate,
@@ -23,35 +29,146 @@ type Edit = {
   priority?: number;
   until?: string;
 };
+type PresetPeriod = "1" | "24" | "168" | "all";
+type WorkWindow =
+  | { tag: "preset"; period: PresetPeriod }
+  | { tag: "custom"; from: string; to: string };
+type LedgerFilter =
+  | { tag: "window"; window: WorkWindow }
+  | { tag: "important"; restore: WorkWindow };
+type ResourceState<T> =
+  | { tag: "loading_initial" }
+  | { tag: "ready"; data: T }
+  | { tag: "reloading"; data: T }
+  | { tag: "failed"; data: T | null; error: string }
+  | { tag: "retrying"; data: T | null; error: string };
+type ResourceEvent<T> =
+  | { type: "START" }
+  | { type: "SUCCEED"; data: T }
+  | { type: "FAIL"; error: string };
+type RowMutationState =
+  | { tag: "idle" }
+  | { tag: "submitting"; requestId: number }
+  | { tag: "failed"; error: string };
+type RowMutationEvent =
+  | { type: "SUBMIT"; requestId: number }
+  | { type: "SUCCEED"; requestId: number }
+  | { type: "FAIL"; requestId: number; error: string };
+
 const LOCAL_CHANGE = "workdesk:changed";
 const OUTCOMES = ["identified", "implemented", "verified", "shipped"] as const;
+const PERIOD_OPTIONS: ReadonlyArray<{
+  value: PresetPeriod | "custom";
+  label: string;
+}> = [
+  { value: "1", label: "1h" },
+  { value: "24", label: "24h" },
+  { value: "168", label: "7d" },
+  { value: "all", label: "All" },
+  { value: "custom", label: "Custom" },
+];
 
-function useResource<T>(fetcher: () => Promise<T>) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
+}
+
+function parseStatus(value: string): Status {
+  switch (value) {
+    case "open":
+    case "snoozed":
+    case "done":
+    case "dismissed":
+    case "all":
+      return value;
+    default:
+      return "open";
+  }
+}
+
+export function transitionResource<T>(
+  state: ResourceState<T>,
+  event: ResourceEvent<T>,
+): ResourceState<T> {
+  switch (event.type) {
+    case "START":
+      switch (state.tag) {
+        case "loading_initial":
+        case "reloading":
+        case "retrying":
+          return state;
+        case "ready":
+          return { tag: "reloading", data: state.data };
+        case "failed":
+          return { tag: "retrying", data: state.data, error: state.error };
+        default:
+          return assertNever(state);
+      }
+    case "SUCCEED":
+      return { tag: "ready", data: event.data };
+    case "FAIL":
+      switch (state.tag) {
+        case "loading_initial":
+          return { tag: "failed", data: null, error: event.error };
+        case "ready":
+        case "reloading":
+        case "failed":
+        case "retrying":
+          return { tag: "failed", data: state.data, error: event.error };
+        default:
+          return assertNever(state);
+      }
+    default:
+      return assertNever(event);
+  }
+}
+
+function projectResource<T>(state: ResourceState<T>): {
+  data: T | null;
+  error: string;
+  loading: boolean;
+} {
+  switch (state.tag) {
+    case "loading_initial":
+      return { data: null, error: "", loading: true };
+    case "ready":
+      return { data: state.data, error: "", loading: false };
+    case "reloading":
+      return { data: state.data, error: "", loading: true };
+    case "failed":
+      return { data: state.data, error: state.error, loading: false };
+    case "retrying":
+      return { data: state.data, error: state.error, loading: true };
+    default:
+      return assertNever(state);
+  }
+}
+
+export function useResource<T>(fetcher: () => Promise<T>) {
+  const [state, dispatch] = useReducer(transitionResource<T>, {
+    tag: "loading_initial",
+  });
   const sequence = useRef(0);
   const mounted = useRef(true);
   const refresh = useCallback(() => {
     const id = ++sequence.current;
-    setLoading(true);
-    return fetcher()
-      .then(
-        (value) => {
-          if (mounted.current && id === sequence.current) {
-            setData(value);
-            setError("");
-          }
-        },
-        () => {
-          if (mounted.current && id === sequence.current)
-            setError("Could not load Workdesk. Retry to get current data.");
-        },
-      )
-      .finally(() => {
-        if (mounted.current && id === sequence.current) setLoading(false);
-      });
+    dispatch({ type: "START" });
+    return fetcher().then(
+      (value) => {
+        if (mounted.current && id === sequence.current) {
+          dispatch({ type: "SUCCEED", data: value });
+        }
+      },
+      () => {
+        if (mounted.current && id === sequence.current) {
+          dispatch({
+            type: "FAIL",
+            error: "Could not load Workdesk. Retry to get current data.",
+          });
+        }
+      },
+    );
   }, [fetcher]);
+
   useEffect(() => {
     mounted.current = true;
     void refresh();
@@ -60,7 +177,9 @@ function useResource<T>(fetcher: () => Promise<T>) {
       sequence.current++;
     };
   }, [refresh]);
+
   useRealtime("changed", refresh);
+
   useEffect(() => {
     const update = () => void refresh();
     const visible = () => {
@@ -75,15 +194,31 @@ function useResource<T>(fetcher: () => Promise<T>) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh]);
+
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   const connection = useRealtimeConnectionState();
+  const prevConnection = useRef(connection);
   useEffect(() => {
-    if (connection === "connected") void refresh();
-  }, [connection, refresh]);
+    const previous = prevConnection.current;
+    prevConnection.current = connection;
+    if (previous !== "connected" && connection === "connected") {
+      void refreshRef.current();
+    }
+  }, [connection]);
+
   useEffect(() => {
     const timer = setInterval(() => void refresh(), 60_000);
     return () => clearInterval(timer);
   }, [refresh]);
-  return { data, error, loading, refresh };
+
+  const projected = projectResource(state);
+  return {
+    data: projected.data,
+    error: projected.error,
+    loading: projected.loading,
+    refresh,
+  };
 }
 function useOverview() {
   const rpc = useRpc<typeof rpcContract>();
@@ -245,6 +380,137 @@ function BriefNotes({ item }: { item: RecordItem }) {
     </>
   );
 }
+function transitionRowMutation(
+  state: RowMutationState,
+  event: RowMutationEvent,
+): RowMutationState {
+  switch (event.type) {
+    case "SUBMIT":
+      switch (state.tag) {
+        case "idle":
+        case "failed":
+          return { tag: "submitting", requestId: event.requestId };
+        case "submitting":
+          return state;
+        default:
+          return assertNever(state);
+      }
+    case "SUCCEED":
+      switch (state.tag) {
+        case "submitting":
+          return state.requestId === event.requestId
+            ? { tag: "idle" }
+            : state;
+        case "idle":
+        case "failed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+    case "FAIL":
+      switch (state.tag) {
+        case "submitting":
+          return state.requestId === event.requestId
+            ? { tag: "failed", error: event.error }
+            : state;
+        case "idle":
+        case "failed":
+          return state;
+        default:
+          return assertNever(state);
+      }
+    default:
+      return assertNever(event);
+  }
+}
+
+function projectRowMutation(state: RowMutationState): {
+  pending: boolean;
+  error: string;
+} {
+  switch (state.tag) {
+    case "idle":
+      return { pending: false, error: "" };
+    case "submitting":
+      return { pending: true, error: "" };
+    case "failed":
+      return { pending: false, error: state.error };
+    default:
+      return assertNever(state);
+  }
+}
+
+function projectLedgerQuery(filter: LedgerFilter): {
+  importantOnly: boolean;
+  since: string | null;
+  until: string | null;
+} {
+  switch (filter.tag) {
+    case "important":
+      return { importantOnly: true, since: null, until: null };
+    case "window":
+      switch (filter.window.tag) {
+        case "custom":
+          return {
+            importantOnly: false,
+            since: filter.window.from
+              ? new Date(filter.window.from).toISOString()
+              : null,
+            until: filter.window.to
+              ? new Date(filter.window.to).toISOString()
+              : null,
+          };
+        case "preset":
+          return {
+            importantOnly: false,
+            since:
+              filter.window.period === "all"
+                ? null
+                : new Date(
+                    Date.now() - Number(filter.window.period) * 3600000,
+                  ).toISOString(),
+            until: null,
+          };
+        default:
+          return assertNever(filter.window);
+      }
+    default:
+      return assertNever(filter);
+  }
+}
+
+function serializeFilterKey(
+  kind: "action" | "work",
+  project: string,
+  search: string,
+  status: Status,
+  ledgerFilter: LedgerFilter | null,
+): string {
+  if (kind === "action" || !ledgerFilter) {
+    return JSON.stringify(["action", project, search, status]);
+  }
+  if (ledgerFilter.tag === "important") {
+    return JSON.stringify(["work", project, search, "important"]);
+  }
+  if (ledgerFilter.window.tag === "preset") {
+    return JSON.stringify([
+      "work",
+      project,
+      search,
+      "preset",
+      ledgerFilter.window.period,
+    ]);
+  }
+  return JSON.stringify([
+    "work",
+    project,
+    search,
+    "custom",
+    ledgerFilter.window.from,
+    ledgerFilter.window.to,
+  ]);
+}
+
 function RecordRow({
   item,
   refresh,
@@ -255,26 +521,51 @@ function RecordRow({
   onNavigate?: () => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [snooze, setSnooze] = useState(false);
-  const change = async (edit: Edit) => {
-    setPending(true);
-    setError("");
+  const [mutation, dispatchMutation] = useReducer(transitionRowMutation, {
+    tag: "idle",
+  });
+  const inFlightRef = useRef<number | null>(null);
+  const nextRequestIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const [snoozeRevision, setSnoozeRevision] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const runMutation = async (fn: () => Promise<void>, errorMessage: string) => {
+    if (inFlightRef.current !== null) return;
+    const requestId = ++nextRequestIdRef.current;
+    inFlightRef.current = requestId;
+    dispatchMutation({ type: "SUBMIT", requestId });
     try {
+      await fn();
+      if (mountedRef.current && inFlightRef.current === requestId) {
+        dispatchMutation({ type: "SUCCEED", requestId });
+      }
+    } catch {
+      if (mountedRef.current && inFlightRef.current === requestId) {
+        dispatchMutation({ type: "FAIL", requestId, error: errorMessage });
+      }
+    } finally {
+      if (inFlightRef.current === requestId) {
+        inFlightRef.current = null;
+      }
+    }
+  };
+
+  const change = (edit: Edit) =>
+    runMutation(async () => {
       await rpc.call("edit", edit);
       window.dispatchEvent(new Event(LOCAL_CHANGE));
       await refresh();
-    } catch {
-      setError("Could not save this change. Try again.");
-    } finally {
-      setPending(false);
-    }
-  };
-  const decide = async (choice: "approved" | "declined") => {
-    setPending(true);
-    setError("");
-    try {
+    }, "Could not save this change. Try again.");
+
+  const decide = (choice: "approved" | "declined") =>
+    runMutation(async () => {
       await rpc.call("decide", {
         id: item.id,
         revision: item.revision,
@@ -282,14 +573,13 @@ function RecordRow({
       });
       window.dispatchEvent(new Event(LOCAL_CHANGE));
       await refresh();
-    } catch {
-      setError("Could not save. Refresh and review the request.");
-    } finally {
-      setPending(false);
-    }
-  };
+    }, "Could not save. Refresh and review the request.");
+
+  const { pending, error } = projectRowMutation(mutation);
   const priority = item.userPriority ?? item.priority;
   const isAction = item.kind === "action";
+  const snooze =
+    isAction && item.status === "open" && snoozeRevision === item.revision;
   const overdue = !!item.dueAt && new Date(item.dueAt) < new Date();
   const sleeping =
     !!item.snoozedUntil && new Date(item.snoozedUntil) > new Date();
@@ -401,7 +691,11 @@ function RecordRow({
                         className="wd-action"
                         disabled={pending}
                         aria-expanded={snooze}
-                        onClick={() => setSnooze(!snooze)}
+                        onClick={() =>
+                          setSnoozeRevision((prev) =>
+                            prev === item.revision ? null : item.revision,
+                          )
+                        }
                       >
                         <Icon name="Clock" className="size-3" />
                         Snooze
@@ -451,13 +745,14 @@ function RecordRow({
                 className="wd-snooze"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const value = new FormData(e.currentTarget).get("until");
-                  if (typeof value === "string")
+                  const control = e.currentTarget.elements.namedItem("until");
+                  if (control instanceof HTMLInputElement && control.value) {
                     void change({
                       id: item.id,
                       operation: "snooze",
-                      until: new Date(value).toISOString(),
+                      until: new Date(control.value).toISOString(),
                     });
+                  }
                 }}
               >
                 <label>
@@ -529,71 +824,65 @@ function RecordRow({
     </article>
   );
 }
-function Records({
-  kind,
-  project,
-  search = "",
-  status = "open",
-  period = "24",
-  from = "",
-  to = "",
-  importantOnly = false,
-  onNavigate,
-  refreshKey = 0,
-}: {
-  kind: "action" | "work";
-  project: string;
-  search?: string;
-  status?: Status;
-  period?: string;
-  from?: string;
-  to?: string;
-  importantOnly?: boolean;
-  onNavigate?: () => void;
-  refreshKey?: number;
-}) {
+
+type RecordsProps =
+  | {
+      kind: "action";
+      project: string;
+      search?: string;
+      status?: Status;
+      onNavigate?: () => void;
+      refreshKey?: number;
+    }
+  | {
+      kind: "work";
+      project: string;
+      search?: string;
+      ledgerFilter: LedgerFilter;
+      onNavigate?: () => void;
+      refreshKey?: number;
+    };
+
+function Records(props: RecordsProps) {
   const rpc = useRpc<typeof rpcContract>();
-  const [page, setPage] = useState(0);
-  useEffect(
-    () => setPage(0),
-    [kind, project, search, status, period, from, to, importantOnly],
+  const search = props.search ?? "";
+  const status = props.kind === "action" ? (props.status ?? "open") : "open";
+  const refreshKey = props.refreshKey ?? 0;
+  const workFilter = props.kind === "work" ? props.ledgerFilter : null;
+  const currentFilterKey = serializeFilterKey(
+    props.kind,
+    props.project,
+    search,
+    status,
+    workFilter,
   );
-  const fetcher = useCallback(
-    () =>
-      rpc.call("list", {
-        kind,
-        projectId: project,
-        search,
-        status,
-        importantOnly,
-        since:
-          kind === "work" && !importantOnly
-            ? period === "custom"
-              ? from
-                ? new Date(from).toISOString()
-                : null
-              : period === "all"
-                ? null
-                : new Date(Date.now() - Number(period) * 3600000).toISOString()
-            : null,
-        until: period === "custom" && to ? new Date(to).toISOString() : null,
-        offset: page * 50,
-        limit: 50,
-      }),
-    [
-      rpc,
-      kind,
-      project,
+  const [pagination, setPagination] = useState(() => ({
+    filterKey: currentFilterKey,
+    page: 0,
+  }));
+  const page = pagination.filterKey === currentFilterKey ? pagination.page : 0;
+  const workFilterRef = useRef<LedgerFilter | null>(workFilter);
+  workFilterRef.current = workFilter;
+
+  const fetcher = useCallback(() => {
+    const activeFilter = workFilterRef.current;
+    const projected =
+      props.kind === "work" && activeFilter
+        ? projectLedgerQuery(activeFilter)
+        : { importantOnly: false, since: null, until: null };
+    return rpc.call("list", {
+      kind: props.kind,
+      projectId: props.project,
       search,
       status,
-      period,
-      from,
-      to,
-      importantOnly,
-      page,
-      refreshKey,
-    ],
-  );
+      importantOnly: projected.importantOnly,
+      since: projected.since,
+      until: projected.until,
+      offset: page * 50,
+      limit: 50,
+    });
+  }, [rpc, props.kind, props.project, search, status, currentFilterKey, page, refreshKey]);
+
   const { data, error, loading, refresh } = useResource(fetcher);
   if (error)
     return (
@@ -610,7 +899,7 @@ function Records({
   const groups: Record<string, RecordItem[]> = {};
   for (const item of data.items) {
     const key =
-      kind === "work"
+      props.kind === "work"
         ? `${item.projectName} · ${new Date(item.createdAt).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`
         : "";
     (groups[key] ??= []).push(item);
@@ -619,7 +908,7 @@ function Records({
     <div aria-busy={loading}>
       {!data.items.length ? (
         <div className="wd-empty">
-          {kind === "action" ? (
+          {props.kind === "action" ? (
             <>
               <b>No actions in this view.</b>
             </>
@@ -633,13 +922,13 @@ function Records({
         Object.entries(groups).map(([group, items]) => (
           <section key={group}>
             {group && <h3 className="wd-group">{group}</h3>}
-            <div className={kind === "action" ? "flex flex-col gap-1.5" : "wd-timeline"}>
+            <div className={props.kind === "action" ? "flex flex-col gap-1.5" : "wd-timeline"}>
               {items.map((item) => (
                 <RecordRow
                   key={item.id}
                   item={item}
                   refresh={refresh}
-                  onNavigate={onNavigate}
+                  onNavigate={props.onNavigate}
                 />
               ))}
             </div>
@@ -652,7 +941,9 @@ function Records({
             variant="ghost"
             size="sm"
             disabled={!page || loading}
-            onClick={() => setPage(page - 1)}
+            onClick={() =>
+              setPagination({ filterKey: currentFilterKey, page: page - 1 })
+            }
           >
             Previous
           </Button>
@@ -664,7 +955,9 @@ function Records({
             variant="ghost"
             size="sm"
             disabled={(page + 1) * 50 >= data.total || loading}
-            onClick={() => setPage(page + 1)}
+            onClick={() =>
+              setPagination({ filterKey: currentFilterKey, page: page + 1 })
+            }
           >
             Next
           </Button>
@@ -673,6 +966,7 @@ function Records({
     </div>
   );
 }
+
 function WorkdeskPage() {
   const { data, error, refresh } = useOverview();
   const nav = experimental_useAppNavigate();
@@ -680,10 +974,10 @@ function WorkdeskPage() {
   const [project, setProject] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status>("open");
-  const [period, setPeriod] = useState("24");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [importantOnly, setImportantOnly] = useState(false);
+  const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>({
+    tag: "window",
+    window: { tag: "preset", period: "24" },
+  });
   const unfiltered = !project && !search && status === "open";
   return (
     <div className="wd-page">
@@ -753,7 +1047,7 @@ function WorkdeskPage() {
               label="Action status"
               quiet
               value={status}
-              onChange={(value) => setStatus(value as Status)}
+              onChange={(value) => setStatus(parseStatus(value))}
             >
               <option value="open">Open</option>
               <option value="snoozed">Snoozed</option>
@@ -774,32 +1068,56 @@ function WorkdeskPage() {
           <div className="wd-section-head">
             <h2>Work ledger</h2>
             <div className="wd-segmented">
-              {[
-                ["1", "1h"],
-                ["24", "24h"],
-                ["168", "7d"],
-                ["all", "All"],
-                ["custom", "Custom"],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  aria-pressed={period === value && !importantOnly}
-                  onClick={() => {
-                    setPeriod(value);
-                    setImportantOnly(false);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+              {PERIOD_OPTIONS.map(({ value, label }) => {
+                const pressed =
+                  ledgerFilter.tag === "window" &&
+                  (value === "custom"
+                    ? ledgerFilter.window.tag === "custom"
+                    : ledgerFilter.window.tag === "preset" &&
+                      ledgerFilter.window.period === value);
+                return (
+                  <button
+                    key={value}
+                    aria-pressed={pressed}
+                    onClick={() => {
+                      if (value === "custom") {
+                        const existing =
+                          ledgerFilter.tag === "window"
+                            ? ledgerFilter.window
+                            : ledgerFilter.restore;
+                        setLedgerFilter({
+                          tag: "window",
+                          window:
+                            existing.tag === "custom"
+                              ? existing
+                              : { tag: "custom", from: "", to: "" },
+                        });
+                      } else {
+                        setLedgerFilter({
+                          tag: "window",
+                          window: { tag: "preset", period: value },
+                        });
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
           <div className="flex justify-between items-center gap-3 text-[11.5px] text-muted-foreground -mt-1 mb-3.5">
             <span>Outcomes, grouped by project.</span>
             <button
               className="wd-toggle"
-              aria-pressed={importantOnly}
-              onClick={() => setImportantOnly(!importantOnly)}
+              aria-pressed={ledgerFilter.tag === "important"}
+              onClick={() =>
+                setLedgerFilter((prev) =>
+                  prev.tag === "window"
+                    ? { tag: "important", restore: prev.window }
+                    : { tag: "window", window: prev.restore },
+                )
+              }
             >
               <Icon name="Star" className="size-3" />
               Important
@@ -808,37 +1126,63 @@ function WorkdeskPage() {
               ) : null}
             </button>
           </div>
-          {period === "custom" && !importantOnly && (
-            <div className="wd-snooze">
-              <label>
-                From
-                <input
-                  aria-label="From date"
-                  type="datetime-local"
-                  value={from}
-                  onChange={(e) => setFrom(e.target.value)}
-                />
-              </label>
-              <label>
-                To
-                <input
-                  aria-label="To date"
-                  type="datetime-local"
-                  value={to}
-                  onChange={(e) => setTo(e.target.value)}
-                />
-              </label>
-            </div>
-          )}
+          {ledgerFilter.tag === "window" &&
+            ledgerFilter.window.tag === "custom" && (
+              <div className="wd-snooze">
+                <label>
+                  From
+                  <input
+                    aria-label="From date"
+                    type="datetime-local"
+                    value={ledgerFilter.window.from}
+                    onChange={(e) => {
+                      const from = e.target.value;
+                      setLedgerFilter((prev) =>
+                        prev.tag === "window" && prev.window.tag === "custom"
+                          ? {
+                              tag: "window",
+                              window: {
+                                tag: "custom",
+                                from,
+                                to: prev.window.to,
+                              },
+                            }
+                          : prev,
+                      );
+                    }}
+                  />
+                </label>
+                <label>
+                  To
+                  <input
+                    aria-label="To date"
+                    type="datetime-local"
+                    value={ledgerFilter.window.to}
+                    onChange={(e) => {
+                      const to = e.target.value;
+                      setLedgerFilter((prev) =>
+                        prev.tag === "window" && prev.window.tag === "custom"
+                          ? {
+                              tag: "window",
+                              window: {
+                                tag: "custom",
+                                from: prev.window.from,
+                                to,
+                              },
+                            }
+                          : prev,
+                      );
+                    }}
+                  />
+                </label>
+              </div>
+            )}
           <Records
             refreshKey={refreshKey}
             kind="work"
             project={project}
             search={search}
-            period={period}
-            from={from}
-            to={to}
-            importantOnly={importantOnly}
+            ledgerFilter={ledgerFilter}
           />
         </section>
         {data && (

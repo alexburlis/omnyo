@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { experimental_Icon as Icon, useSdk } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
-
-interface TitleEdit {
-  original: string;
-  value: string;
-  error: string | null;
-}
+import {
+  transitionInlineEdit,
+  type InlineEditEvent,
+  type InlineEditState,
+} from "../lib/ui-machines.ts";
 
 export interface InlineTitleEdit {
   isEditing: boolean;
@@ -32,17 +31,27 @@ export function useInlineTextEdit({
   failure: failureText,
   className,
 }: InlineTextEditOptions): InlineTitleEdit {
-  const [edit, setEdit] = useState<TitleEdit | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const editRef = useRef<TitleEdit | null>(null);
-  const attempt = useRef(0);
+  const [state, setState] = useState<InlineEditState>({ kind: "idle", attempt: 0 });
+  const stateRef = useRef<InlineEditState>(state);
+  const mountedRef = useRef(true);
   const inputRef = useRef<HTMLInputElement>(null);
-  const isEditing = edit !== null;
+  const isEditing = state.kind === "editing";
 
-  const update = (next: TitleEdit | null) => {
-    editRef.current = next;
-    setEdit(next);
+  const dispatch = (event: InlineEditEvent) => {
+    const next = transitionInlineEdit(stateRef.current, event);
+    stateRef.current = next;
+    setState(next);
+
+    return next;
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isEditing) {
@@ -54,60 +63,51 @@ export function useInlineTextEdit({
   const start = () => {
     const value = read();
 
-    if (value === null || editRef.current !== null) return;
-    setFailure(null);
-    update({ original: value, value, error: null });
+    if (value === null || stateRef.current.kind === "editing") return;
+    dispatch({ type: "START", original: value });
   };
 
   const save = () => {
-    const current = editRef.current;
+    const current = stateRef.current;
 
-    if (current === null) return;
-    const value = current.value.trim();
+    if (current.kind !== "editing") return;
+    const trimmed = current.value.trim();
+    const next = dispatch({ type: "SUBMIT", emptyError });
 
-    if (value === "") {
-      update({ ...current, error: emptyError });
+    if (next.kind !== "saving") return;
+    const sent = next.attempt;
 
-      return;
-    }
-
-    update(null);
-
-    if (value === current.original.trim()) return;
-    attempt.current += 1;
-    const sent = attempt.current;
-
-    commit(value).catch(() => {
-      if (attempt.current === sent) setFailure(failureText);
-    });
+    commit(trimmed).then(
+      () => {
+        if (mountedRef.current) dispatch({ type: "COMMIT_OK", attempt: sent });
+      },
+      () => {
+        if (mountedRef.current) dispatch({ type: "COMMIT_ERR", attempt: sent, error: failureText });
+      },
+    );
   };
 
   const editor =
-    edit === null ? null : (
+    state.kind !== "editing" ? null : (
       <input
         ref={inputRef}
         className={className}
         data-sidebar-rename-editor=""
         aria-label={label}
-        aria-invalid={edit.error !== null}
-        value={edit.value}
+        aria-invalid={state.error !== null}
+        value={state.value}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
         }}
-        onChange={(event) => {
-          const current = editRef.current;
-
-          if (current !== null)
-            update({ ...current, value: event.currentTarget.value, error: null });
-        }}
+        onChange={(event) => dispatch({ type: "CHANGE", value: event.currentTarget.value })}
         onBlur={save}
         onKeyDown={(event) => {
           event.stopPropagation();
 
           if (event.key === "Escape") {
             event.preventDefault();
-            update(null);
+            dispatch({ type: "CANCEL" });
           } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             save();
@@ -116,7 +116,9 @@ export function useInlineTextEdit({
       />
     );
 
-  return { isEditing, error: edit?.error ?? failure, start, editor };
+  const error = state.kind === "editing" || state.kind === "failed" ? state.error : null;
+
+  return { isEditing, error, start, editor };
 }
 
 export function useInlineTitleEdit(

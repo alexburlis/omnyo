@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
   experimental_Diff as Diff,
@@ -10,6 +10,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import type { Item } from "../app-logic.js";
+import { assertNever } from "../assert-never.js";
 import {
   errorText,
   issueModels,
@@ -1036,6 +1037,12 @@ function PullActivity({ pull }: { pull: PullDetail }) {
   );
 }
 
+type PickerMenuState =
+  | { kind: "idle" }
+  | { kind: "loading"; requestId: number }
+  | { kind: "loaded"; options: string[] }
+  | { kind: "failed"; error: string };
+
 function PickerMenu({
   label,
   values,
@@ -1051,18 +1058,68 @@ function PickerMenu({
   onToggle: (value: string, enabled: boolean) => void;
   empty: string;
 }) {
-  const [options, setOptions] = useState<string[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<PickerMenuState>({ kind: "idle" });
+  const requestSeqRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      requestSeqRef.current += 1;
+    },
+    [],
+  );
 
   const open = () => {
-    if (options !== null) return;
-    load().then(setOptions, (error) => setLoadError(errorText(error)));
+    if (menuState.kind === "loaded" || menuState.kind === "loading") return;
+    const requestId = ++requestSeqRef.current;
+    setMenuState({ kind: "loading", requestId });
+    load().then(
+      (options) => {
+        if (requestSeqRef.current === requestId) setMenuState({ kind: "loaded", options });
+      },
+      (error) => {
+        if (requestSeqRef.current === requestId) {
+          setMenuState({ kind: "failed", error: errorText(error) });
+        }
+      },
+    );
   };
 
-  const ordered =
-    options === null
-      ? null
-      : [...new Set([...values, ...options])].sort((a, b) => a.localeCompare(b));
+  let content: React.ReactNode;
+
+  switch (menuState.kind) {
+    case "idle":
+    case "loading":
+      content = <DropdownMenuItem disabled>Loading…</DropdownMenuItem>;
+      break;
+    case "failed":
+      content = <DropdownMenuItem disabled>{menuState.error}</DropdownMenuItem>;
+      break;
+    case "loaded": {
+      const ordered = [...new Set([...values, ...menuState.options])].sort((a, b) =>
+        a.localeCompare(b),
+      );
+
+      content =
+        ordered.length === 0 ? (
+          <DropdownMenuItem disabled>{empty}</DropdownMenuItem>
+        ) : (
+          ordered.map((value) => (
+            <DropdownMenuCheckboxItem
+              key={value}
+              checked={values.includes(value)}
+              onCheckedChange={(checked) => onToggle(value, checked === true)}
+              onSelect={(event) => event.preventDefault()}
+            >
+              {render(value)}
+            </DropdownMenuCheckboxItem>
+          ))
+        );
+      break;
+    }
+
+    default:
+      return assertNever(menuState);
+  }
 
   return (
     <DropdownMenu onOpenChange={(next) => next && open()}>
@@ -1078,24 +1135,7 @@ function PickerMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-72 w-56 overflow-y-auto">
         <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        {loadError !== null ? (
-          <DropdownMenuItem disabled>{loadError}</DropdownMenuItem>
-        ) : ordered === null ? (
-          <DropdownMenuItem disabled>Loading…</DropdownMenuItem>
-        ) : ordered.length === 0 ? (
-          <DropdownMenuItem disabled>{empty}</DropdownMenuItem>
-        ) : (
-          ordered.map((value) => (
-            <DropdownMenuCheckboxItem
-              key={value}
-              checked={values.includes(value)}
-              onCheckedChange={(checked) => onToggle(value, checked === true)}
-              onSelect={(event) => event.preventDefault()}
-            >
-              {render(value)}
-            </DropdownMenuCheckboxItem>
-          ))
-        )}
+        {content}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1111,11 +1151,16 @@ function LabelSwatch({ color }: { color: string | undefined }) {
   );
 }
 
-const issueEditFields: ("assignees" | "labels")[] = ["assignees", "labels"];
+type FieldEditState =
+  | { kind: "synced" }
+  | { kind: "pending"; requestId: number; optimistic: string[] };
 
-function sameMembers(left: string[], right: string[]): boolean {
-  return left.length === right.length && left.every((entry) => right.includes(entry));
-}
+type IssueFieldEdits = {
+  assignees: FieldEditState;
+  labels: FieldEditState;
+};
+
+const syncedField: FieldEditState = { kind: "synced" };
 
 export function IssueInspector({
   repo,
@@ -1147,30 +1192,23 @@ export function IssueInspector({
     reload,
   } = useReadModel(issueModels, `${repo}#${number}`, fetchIssue);
 
-  const [override, setOverride] = useState<{
-    assignees?: string[];
-    labels?: string[];
-  }>({});
+  const [edits, setEdits] = useState<IssueFieldEdits>({
+    assignees: syncedField,
+    labels: syncedField,
+  });
+
+  const editsRef = useRef<IssueFieldEdits>(edits);
+  const editSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    if (loaded === null) return;
+    mountedRef.current = true;
 
-    setOverride((previous) => {
-      const next = { ...previous };
-      let settled = false;
-
-      for (const field of issueEditFields) {
-        const pending = previous[field];
-
-        if (pending !== undefined && sameMembers(pending, loaded[field])) {
-          next[field] = undefined;
-          settled = true;
-        }
-      }
-
-      return settled ? next : previous;
-    });
-  }, [loaded]);
+    return () => {
+      mountedRef.current = false;
+      editSeqRef.current += 1;
+    };
+  }, []);
 
   if (error !== null && loaded === null) {
     return (
@@ -1189,29 +1227,67 @@ export function IssueInspector({
 
   const issue: IssueDetail = {
     ...loaded,
-    assignees: override.assignees ?? loaded.assignees,
-    labels: override.labels ?? loaded.labels,
+    assignees: edits.assignees.kind === "pending" ? edits.assignees.optimistic : loaded.assignees,
+    labels: edits.labels.kind === "pending" ? edits.labels.optimistic : loaded.labels,
   };
 
   const open = issue.state === "OPEN";
 
   const toggle = (field: "assignees" | "labels", value: string, enabled: boolean) => {
-    const current = issue[field];
+    const activeEdit = editsRef.current[field];
+    const current = activeEdit.kind === "pending" ? activeEdit.optimistic : loaded[field];
 
     const next = enabled
       ? [...new Set([...current, value])]
       : current.filter((entry) => entry !== value);
 
-    setOverride((previous) => ({ ...previous, [field]: next }));
+    const requestId = ++editSeqRef.current;
+
+    const nextEdits: IssueFieldEdits = {
+      ...editsRef.current,
+      [field]: { kind: "pending", requestId, optimistic: next },
+    };
+
+    editsRef.current = nextEdits;
+    setEdits(nextEdits);
 
     const write =
       field === "assignees" ? setAssignees(repo, number, next) : setLabels(repo, number, next);
 
-    write.then(reload, (failure) => {
-      toast.error(errorText(failure));
-      setOverride((previous) => ({ ...previous, [field]: undefined }));
-      reload();
-    });
+    write.then(
+      () => {
+        if (!mountedRef.current) return;
+        issueModels.invalidate(`${repo}#${number}`);
+        void issueModels.refresh(`${repo}#${number}`, fetchIssue).finally(() => {
+          if (!mountedRef.current) return;
+          setEdits((previous) => {
+            if (previous[field].kind !== "pending" || previous[field].requestId !== requestId) {
+              return previous;
+            }
+
+            const settled = { ...previous, [field]: syncedField };
+            editsRef.current = settled;
+
+            return settled;
+          });
+        });
+      },
+      (failure) => {
+        if (!mountedRef.current) return;
+        toast.error(errorText(failure));
+        setEdits((previous) => {
+          if (previous[field].kind !== "pending" || previous[field].requestId !== requestId) {
+            return previous;
+          }
+
+          const settled = { ...previous, [field]: syncedField };
+          editsRef.current = settled;
+          reload();
+
+          return settled;
+        });
+      },
+    );
   };
 
   const labelColors = listItem?.labelColors ?? {};

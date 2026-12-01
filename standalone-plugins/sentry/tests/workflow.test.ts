@@ -7,6 +7,7 @@ import { setup } from "../../state-machines/tests/runtime-fixtures";
 import { sentryWorkflowRequest } from "../../state-machines/src/actions/sentry-workflow";
 import { SentryRunner } from "../src/runner";
 import { SentryWorkflow } from "../src/workflow";
+import { WorkflowMachine } from "../src/workflow-machine";
 import * as graph from "../src/workflow-graph";
 import type { Diagnosis } from "../src/workflow-contract";
 import { incident, route } from "./fixtures";
@@ -775,5 +776,107 @@ describe("Sentry workflow authority and durable ownership", () => {
     );
 
     expect(await f.workflow.inspect(first)).toMatchObject({ status: "uncertain" });
+  });
+
+  it("does not corrupt a completed step when cancel arrives afterward", async () => {
+    const f = await fixture();
+    const first = f.current();
+    await f.workflow.start(first);
+
+    await vi.waitFor(() => expect(f.workflow.status().tasks[0]?.steps[0]?.state).toBe("running"));
+
+    const worker = `worker_${first.attemptId}`;
+    await f.workflow.submit(worker, first.attemptId, { kind: "diagnosis", value: diagnosis });
+    const inspected = await f.workflow.inspect(first);
+    expect(inspected).toMatchObject({
+      status: "quiescent",
+      result: { type: "result", outcome: "already-fixed" },
+    });
+
+    const cancelled = await f.workflow.cancel(first);
+    expect(cancelled).toEqual(inspected);
+    expect(f.workflow.status().tasks[0]?.steps[0]?.state).toBe("complete");
+  });
+
+  it("queues reconcile during recoverSetup instead of silently dropping it", async () => {
+    const definition = graph.sentryWorkflowGraph;
+
+    const previousGraph = vi
+      .spyOn(graph, "sentryWorkflowGraph")
+      .mockImplementationOnce((id, policy) => ({
+        ...definition(id, policy),
+        description: "Previously published Sentry workflow",
+      }));
+
+    const f = await fixture(2);
+    previousGraph.mockRestore();
+    const first = f.current();
+    f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
+    await f.workflow.start(first);
+    await f.advance("needs-diagnostics");
+    const repair = f.current();
+    const worker = `worker_${repair.attemptId}`;
+    await f.workflow.start(repair);
+
+    await vi.waitFor(() =>
+      expect(f.workflow.status().tasks[0]?.steps.at(-1)).toMatchObject({
+        state: "running",
+        threadId: worker,
+      }),
+    );
+
+    f.runner.store.updateRun(first.runId, {
+      threadId: worker,
+      baseSha: sha,
+      environmentId: "environment",
+    });
+
+    f.setupFailures.set(worker, false);
+    await f.workflow.cancel(repair);
+    await f.advance("cancelled", { type: "cancelled", payload: {} });
+    await f.workflow.reconcile();
+
+    await f.workflow.configure(f.input);
+
+    vi.spyOn(f.runner, "workflowWorkspace").mockResolvedValue("environment");
+
+    const secondTask = f.workflow.status().tasks.find((task) => task.runId !== first.runId);
+
+    if (!secondTask) throw new Error("Expected second workflow task");
+    f.updateTask(secondTask.runId, { waiting: true });
+
+    let enteredInspect!: () => void;
+
+    const inspectEntered = new Promise<void>((resolve) => {
+      enteredInspect = resolve;
+    });
+
+    let releaseInspect!: () => void;
+
+    const inspectGate = new Promise<void>((resolve) => {
+      releaseInspect = resolve;
+    });
+
+    const origInspect = WorkflowMachine.prototype.inspect;
+
+    const inspectSpy = vi
+      .spyOn(WorkflowMachine.prototype, "inspect")
+      .mockImplementationOnce(async function (this: WorkflowMachine, instanceId: string) {
+        enteredInspect();
+        await inspectGate;
+
+        return origInspect.call(this, instanceId);
+      });
+
+    const backgroundReconcile = f.workflow.reconcile();
+    await inspectEntered;
+    inspectSpy.mockRestore();
+
+    const recoveryPromise = f.workflow.recoverSetup(first.runId);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    releaseInspect();
+    await backgroundReconcile;
+    const recovered = await recoveryPromise;
+    expect(recovered.instanceId).not.toBeNull();
   });
 });

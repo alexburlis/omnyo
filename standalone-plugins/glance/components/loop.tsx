@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { experimental_Icon as Icon, useSdk } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
@@ -40,13 +40,47 @@ export interface LoopSource {
   edit: (prompt: string) => Promise<void>;
 }
 
+type LoopFetchState =
+  | { kind: "idle"; threadId: string; loop: ChatLoop | null }
+  | { kind: "loading"; threadId: string; loop: ChatLoop | null; generation: number }
+  | { kind: "ready"; threadId: string; loop: ChatLoop | null };
+
 export function useChatLoop(threadId: string): LoopSource {
   const sdk = useSdk();
-  const [loop, setLoop] = useState<ChatLoop | null>(null);
+
+  const [fetchState, setFetchState] = useState<LoopFetchState>(() => ({
+    kind: "idle",
+    threadId,
+    loop: null,
+  }));
+
   const [now, setNow] = useState(() => Date.now());
+  const generationRef = useRef(0);
+  const mountedRef = useRef(false);
+
+  const loop = fetchState.threadId === threadId ? fetchState.loop : null;
+  const hasLoop = loop !== null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+    };
+  }, [threadId]);
 
   const call = useCallback(
     async (method: string, extra: { prompt?: string } = {}) => {
+      const generation = ++generationRef.current;
+
+      setFetchState((previous) => ({
+        kind: "loading",
+        threadId,
+        loop: previous.threadId === threadId ? previous.loop : null,
+        generation,
+      }));
+
       const state = await sdk.plugins.callRpc({
         pluginId: "pursue",
         method,
@@ -54,12 +88,21 @@ export function useChatLoop(threadId: string): LoopSource {
         outputSchema: stateSchema,
       });
 
-      setLoop(state.loop);
+      if (!mountedRef.current || generation !== generationRef.current) return;
+
+      setFetchState({ kind: "ready", threadId, loop: state.loop });
     },
     [sdk, threadId],
   );
 
-  const refresh = useCallback(() => call("pursue_state").catch(() => setLoop(null)), [call]);
+  const refresh = useCallback(() => {
+    const generation = generationRef.current + 1;
+
+    return call("pursue_state").catch(() => {
+      if (!mountedRef.current || generation !== generationRef.current) return;
+      setFetchState({ kind: "ready", threadId, loop: null });
+    });
+  }, [call, threadId]);
 
   useEffect(() => {
     void refresh();
@@ -69,11 +112,11 @@ export function useChatLoop(threadId: string): LoopSource {
   }, [refresh]);
 
   useEffect(() => {
-    if (loop === null) return;
+    if (!hasLoop) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
 
     return () => clearInterval(timer);
-  }, [loop]);
+  }, [hasLoop]);
 
   return {
     loop,
@@ -113,27 +156,70 @@ export function LoopBadge({ loop, now }: { loop: ChatLoop; now: number }) {
   );
 }
 
+type LoopEditorState =
+  | { kind: "viewing"; error: string | null }
+  | { kind: "stopping" }
+  | { kind: "editing"; draft: string; error: string | null }
+  | { kind: "saving"; draft: string };
+
 export function LoopSection({ source }: { source: LoopSource }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [editor, setEditor] = useState<LoopEditorState>({ kind: "viewing", error: null });
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(false);
   const { loop, now } = source;
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (loop === null) return null;
 
-  const run = async (action: () => Promise<void>, failure: string) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+  const busy = editor.kind === "stopping" || editor.kind === "saving";
 
-    try {
-      await action();
-      setDraft(null);
-    } catch {
-      setError(failure);
-    } finally {
-      setBusy(false);
-    }
+  const stopLoop = () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setEditor({ kind: "stopping" });
+
+    void source
+      .stop()
+      .then(
+        () => {
+          if (mountedRef.current) setEditor({ kind: "viewing", error: null });
+        },
+        () => {
+          if (mountedRef.current)
+            setEditor({ kind: "viewing", error: "Could not stop the loop. Try again." });
+        },
+      )
+      .finally(() => {
+        inFlightRef.current = false;
+      });
+  };
+
+  const saveEdit = (trimmed: string, draft: string) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setEditor({ kind: "saving", draft });
+
+    void source
+      .edit(trimmed)
+      .then(
+        () => {
+          if (mountedRef.current) setEditor({ kind: "viewing", error: null });
+        },
+        () => {
+          if (mountedRef.current)
+            setEditor({ kind: "editing", draft, error: "Could not save the loop. Try again." });
+        },
+      )
+      .finally(() => {
+        inFlightRef.current = false;
+      });
   };
 
   const checks = `${loop.iterations} check${loop.iterations === 1 ? "" : "s"}${loop.maxIterations === null ? "" : ` of ${loop.maxIterations}`}`;
@@ -141,7 +227,10 @@ export function LoopSection({ source }: { source: LoopSource }) {
   const next =
     loop.nextAtMs === null ? "Checking now" : `Next check in ${loopCountdown(loop, now)}`;
 
-  const trimmed = draft?.trim() ?? "";
+  const editing = editor.kind === "editing" || editor.kind === "saving";
+  const trimmed = editing ? editor.draft.trim() : "";
+
+  const error = editor.kind === "viewing" || editor.kind === "editing" ? editor.error : null;
 
   return (
     <section
@@ -163,51 +252,59 @@ export function LoopSection({ source }: { source: LoopSource }) {
           <p className="text-xs leading-5 text-muted-foreground tabular-nums">{`${next} · ${checks}`}</p>
         </div>
       </div>
-      {draft === null ? (
+      {editing ? (
+        <textarea
+          aria-label="Loop prompt"
+          value={editor.draft}
+          disabled={busy}
+          rows={4}
+          onChange={(event) => {
+            if (editor.kind === "editing")
+              setEditor({ kind: "editing", draft: event.target.value, error: editor.error });
+          }}
+          className={`mt-2.5 w-full resize-y rounded-md border border-border bg-surface-raised px-2.5 py-1.5 text-xs leading-5 ${FIELD_FOCUS_RING_CLASS}`}
+        />
+      ) : (
         <p
           className="mt-2.5 line-clamp-3 break-words border-l-2 border-border pl-2.5 text-xs leading-5 text-foreground"
           title={loop.prompt}
         >
           {loop.prompt}
         </p>
-      ) : (
-        <textarea
-          aria-label="Loop prompt"
-          value={draft}
-          disabled={busy}
-          rows={4}
-          onChange={(event) => setDraft(event.target.value)}
-          className={`mt-2.5 w-full resize-y rounded-md border border-border bg-surface-raised px-2.5 py-1.5 text-xs leading-5 ${FIELD_FOCUS_RING_CLASS}`}
-        />
       )}
       <div className="mt-2.5 flex justify-end gap-1.5">
-        {draft === null ? (
+        {editing ? (
           <>
             <Button
               variant="ghost"
               size="xs"
               disabled={busy}
-              onClick={() => run(source.stop, "Could not stop the loop. Try again.")}
+              onClick={() => setEditor({ kind: "viewing", error: null })}
             >
-              Stop loop
-            </Button>
-            <Button variant="soft" size="xs" disabled={busy} onClick={() => setDraft(loop.prompt)}>
-              <Icon name="Edit" className="size-3.5" aria-hidden="true" />
-              Edit
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="ghost" size="xs" disabled={busy} onClick={() => setDraft(null)}>
               Cancel
             </Button>
             <Button
               variant="default"
               size="xs"
               disabled={busy || trimmed === "" || trimmed === loop.prompt}
-              onClick={() => run(() => source.edit(trimmed), "Could not save the loop. Try again.")}
+              onClick={() => saveEdit(trimmed, editor.draft)}
             >
               Save
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" size="xs" disabled={busy} onClick={stopLoop}>
+              Stop loop
+            </Button>
+            <Button
+              variant="soft"
+              size="xs"
+              disabled={busy}
+              onClick={() => setEditor({ kind: "editing", draft: loop.prompt, error: null })}
+            >
+              <Icon name="Edit" className="size-3.5" aria-hidden="true" />
+              Edit
             </Button>
           </>
         )}

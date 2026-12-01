@@ -21,14 +21,31 @@ export function imageBytesMatch(bytes: Uint8Array, mimeType: ProjectImage["mimeT
   );
 }
 
+type ImageState =
+  | { kind: "idle"; key: string }
+  | { kind: "loading"; key: string; attempt: number }
+  | { kind: "loaded"; key: string; url: string }
+  | { kind: "failed"; key: string; error: string; attempt: number };
+
 export function ProjectImagePreview({ image, title }: { image: ProjectImage; title: string }) {
   const sdk = useSdk();
   const element = useRef<HTMLDivElement>(null);
-  const [requested, setRequested] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ url: string; key: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const activeUrl = useRef<string | null>(null);
   const key = `${image.projectId}:${image.path}:${image.mimeType}`;
+  const [state, setState] = useState<ImageState>(() => ({ kind: "idle", key }));
+  const current: ImageState = state.key === key ? state : { kind: "idle", key };
+
+  const startLoad = () => {
+    setState((previous) => {
+      const scoped = previous.key === key ? previous : { kind: "idle" as const, key };
+
+      if (scoped.kind === "idle") return { kind: "loading", key, attempt: 1 };
+
+      if (scoped.kind === "failed") return { kind: "loading", key, attempt: scoped.attempt + 1 };
+
+      return scoped;
+    });
+  };
 
   useEffect(() => {
     const target = element.current;
@@ -37,7 +54,11 @@ export function ProjectImagePreview({ image, title }: { image: ProjectImage; tit
 
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
-        setRequested(true);
+        setState((previous) => {
+          const scoped = previous.key === key ? previous : { kind: "idle" as const, key };
+
+          return scoped.kind === "idle" ? { kind: "loading", key, attempt: 1 } : scoped;
+        });
         observer.disconnect();
       }
     });
@@ -48,12 +69,20 @@ export function ProjectImagePreview({ image, title }: { image: ProjectImage; tit
   }, [key]);
 
   useEffect(() => {
-    if (!requested) return;
+    return () => {
+      if (activeUrl.current !== null) {
+        URL.revokeObjectURL(activeUrl.current);
+        activeUrl.current = null;
+      }
+    };
+  }, [key]);
+
+  const loadingAttempt = current.kind === "loading" ? current.attempt : 0;
+
+  useEffect(() => {
+    if (loadingAttempt === 0) return;
 
     const controller = new AbortController();
-    let url: string | null = null;
-    setResult(null);
-    setError(null);
 
     void sdk.projects.attachments
       .read({
@@ -73,22 +102,28 @@ export function ProjectImagePreview({ image, title }: { image: ProjectImage; tit
         )
           throw new Error("The attachment does not match its image format.");
 
-        url = URL.createObjectURL(
+        const url = URL.createObjectURL(
           new Blob([new Uint8Array(attachment.bytes)], { type: image.mimeType }),
         );
-        setResult({ url, key });
+
+        if (activeUrl.current !== null) URL.revokeObjectURL(activeUrl.current);
+        activeUrl.current = url;
+        setState({ kind: "loaded", key, url });
       })
       .catch((reason) => {
         if (!controller.signal.aborted)
-          setError(reason instanceof Error ? reason.message : "The image could not be loaded.");
+          setState({
+            kind: "failed",
+            key,
+            error: reason instanceof Error ? reason.message : "The image could not be loaded.",
+            attempt: loadingAttempt,
+          });
       });
 
     return () => {
       controller.abort();
-
-      if (url !== null) URL.revokeObjectURL(url);
     };
-  }, [image.projectId, image.path, image.mimeType, key, requested, retry, sdk]);
+  }, [image.projectId, image.path, image.mimeType, key, loadingAttempt, sdk]);
 
   return (
     <div ref={element} className="min-w-0 space-y-1" data-glance-visual="">
@@ -97,34 +132,30 @@ export function ProjectImagePreview({ image, title }: { image: ProjectImage; tit
           {image.role === "before" ? "Before" : "Result"}
         </p>
       )}
-      {result !== null && result.key === key ? (
+      {current.kind === "loaded" ? (
         <ImagePreview
-          src={result.url}
+          src={current.url}
           alt={image.alt}
           title={title}
           mimeType={image.mimeType}
           className="max-h-64 max-w-full"
         />
-      ) : error === null ? (
-        <button
-          type="button"
-          className="text-sm underline"
-          disabled={requested}
-          onClick={() => setRequested(true)}
-        >
-          {requested ? "Loading image…" : "View image"}
-        </button>
-      ) : (
+      ) : current.kind === "failed" ? (
         <div role="alert" className="text-sm text-destructive">
-          <p>{error}</p>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => setRetry((value) => value + 1)}
-          >
+          <p>{current.error}</p>
+          <button type="button" className="underline" onClick={startLoad}>
             Retry image
           </button>
         </div>
+      ) : (
+        <button
+          type="button"
+          className="text-sm underline"
+          disabled={current.kind === "loading"}
+          onClick={startLoad}
+        >
+          {current.kind === "loading" ? "Loading image…" : "View image"}
+        </button>
       )}
     </div>
   );

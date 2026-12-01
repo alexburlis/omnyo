@@ -20,16 +20,35 @@ export interface QuerySnapshot<Value> {
   updatedAt: number | null;
 }
 
+type QueryValue = NonNullable<object> | string | number | boolean | null;
+
+type EntryState =
+  | { kind: "idle" }
+  | { kind: "loading"; generation: number; inflight: Promise<void>; dirty: boolean }
+  | {
+      kind: "failed";
+      generation: number;
+      data: QueryValue | undefined;
+      error: SmError;
+      updatedAt: number | null;
+    }
+  | { kind: "ready"; generation: number; data: QueryValue; updatedAt: number }
+  | {
+      kind: "refreshing";
+      generation: number;
+      data: QueryValue | undefined;
+      error: SmError | null;
+      updatedAt: number | null;
+      inflight: Promise<void>;
+      dirty: boolean;
+    };
+
 interface Entry {
+  state: EntryState;
   snapshot: QuerySnapshot<QueryValue>;
   fetcher: () => Promise<QueryValue>;
   listeners: Set<() => void>;
-  inflight: Promise<void> | null;
-  generation: number;
-  dirty: boolean;
 }
-
-type QueryValue = NonNullable<object> | string | number | boolean | null;
 
 const EMPTY: QuerySnapshot<QueryValue> = {
   data: undefined,
@@ -52,12 +71,10 @@ export class QueryStore {
 
     if (entry === undefined) {
       entry = {
+        state: { kind: "idle" },
         snapshot: EMPTY,
         fetcher,
         listeners: new Set(),
-        inflight: null,
-        generation: 0,
-        dirty: false,
       };
       this.entries.set(key, entry);
     }
@@ -65,7 +82,11 @@ export class QueryStore {
     entry.fetcher = fetcher;
     entry.listeners.add(listener);
 
-    if (entry.snapshot.updatedAt === null && entry.inflight === null) void this.fetch(key);
+    if (
+      entry.state.kind === "idle" ||
+      (entry.state.kind === "failed" && entry.state.updatedAt === null)
+    )
+      void this.fetch(key);
 
     return () => {
       entry.listeners.delete(listener);
@@ -83,42 +104,92 @@ export class QueryStore {
 
     if (entry === undefined) return;
 
-    if (entry.inflight !== null) {
-      entry.dirty = true;
+    if (entry.state.kind === "loading" || entry.state.kind === "refreshing") {
+      entry.state = { ...entry.state, dirty: true };
 
-      return entry.inflight;
+      return entry.state.inflight;
     }
 
-    const generation = ++entry.generation;
+    let resolveRun: () => void = () => {};
 
-    this.update(entry, { ...entry.snapshot, isLoading: true });
+    const run = new Promise<void>((resolve) => {
+      resolveRun = resolve;
+    });
 
-    const run = (async () => {
-      try {
-        const data = await entry.fetcher();
+    const generation = entry.state.kind === "idle" ? 1 : entry.state.generation + 1;
 
-        if (generation === entry.generation)
-          this.update(entry, { data, error: null, isLoading: false, updatedAt: Date.now() });
-      } catch (caught) {
-        if (generation === entry.generation)
-          this.update(entry, {
-            ...entry.snapshot,
-            error: errorFromCatch(caught instanceof Error ? caught : null),
-            isLoading: false,
-          });
-      } finally {
-        entry.inflight = null;
+    if (entry.state.kind === "idle") {
+      entry.state = { kind: "loading", generation, inflight: run, dirty: false };
+      entry.snapshot = EMPTY;
+    } else {
+      const data = entry.state.data;
+      const error = entry.state.kind === "failed" ? entry.state.error : null;
+      const updatedAt = entry.state.updatedAt;
 
-        if (entry.dirty) {
-          entry.dirty = false;
-          void this.fetch(key);
-        }
-      }
-    })();
+      entry.state = {
+        kind: "refreshing",
+        generation,
+        data,
+        error,
+        updatedAt,
+        inflight: run,
+        dirty: false,
+      };
+      entry.snapshot = { data, error, isLoading: true, updatedAt };
+      this.notify(entry);
+    }
 
-    entry.inflight = run;
+    void this.runFetch(key, entry, generation, resolveRun);
 
     return run;
+  }
+
+  private async runFetch(
+    key: string,
+    entry: Entry,
+    generation: number,
+    resolveRun: () => void,
+  ): Promise<void> {
+    let shouldRefetch = false;
+
+    try {
+      const data = await entry.fetcher();
+
+      if (
+        (entry.state.kind === "loading" || entry.state.kind === "refreshing") &&
+        entry.state.generation === generation
+      ) {
+        shouldRefetch = entry.state.dirty && entry.listeners.size > 0;
+        const updatedAt = Date.now();
+        entry.state = { kind: "ready", generation, data, updatedAt };
+        entry.snapshot = { data, error: null, isLoading: false, updatedAt };
+        this.notify(entry);
+      }
+    } catch (caught) {
+      if (
+        (entry.state.kind === "loading" || entry.state.kind === "refreshing") &&
+        entry.state.generation === generation
+      ) {
+        shouldRefetch = entry.state.dirty && entry.listeners.size > 0;
+        const prevData = entry.state.kind === "refreshing" ? entry.state.data : undefined;
+        const prevUpdatedAt = entry.state.kind === "refreshing" ? entry.state.updatedAt : null;
+        const error = errorFromCatch(caught instanceof Error ? caught : null);
+
+        entry.state = {
+          kind: "failed",
+          generation,
+          data: prevData,
+          error,
+          updatedAt: prevUpdatedAt,
+        };
+        entry.snapshot = { data: prevData, error, isLoading: false, updatedAt: prevUpdatedAt };
+        this.notify(entry);
+      }
+    } finally {
+      resolveRun();
+
+      if (shouldRefetch) void this.fetch(key);
+    }
   }
 
   set(key: string, data: QueryValue): void {
@@ -126,8 +197,12 @@ export class QueryStore {
 
     if (entry === undefined) return;
 
-    entry.generation += 1;
-    this.update(entry, { data, error: null, isLoading: false, updatedAt: Date.now() });
+    const generation = entry.state.kind === "idle" ? 1 : entry.state.generation + 1;
+    const updatedAt = Date.now();
+
+    entry.state = { kind: "ready", generation, data, updatedAt };
+    entry.snapshot = { data, error: null, isLoading: false, updatedAt };
+    this.notify(entry);
   }
 
   refetchAll(): void {
@@ -147,9 +222,7 @@ export class QueryStore {
     };
   }
 
-  private update(entry: Entry, snapshot: QuerySnapshot<QueryValue>): void {
-    entry.snapshot = snapshot;
-
+  private notify(entry: Entry): void {
     for (const listener of entry.listeners) listener();
 
     for (const listener of this.globalListeners) listener();

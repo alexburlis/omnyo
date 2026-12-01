@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { z } from "zod";
 import {
@@ -40,6 +40,16 @@ import { maxPackBytes } from "./pack";
 import { CuratedBrowser } from "./curated-browser";
 import { LoadIssue, SkillInspector } from "./skill-inspector";
 import { PromptHistoryBrowser } from "./prompt-browser";
+import {
+  editorMutationTransition,
+  fileImportTransition,
+  initialEditorMutation,
+  initialFileImport,
+  initialLibraryLoad,
+  libraryLoadTransition,
+  type FileImportState,
+  type ReferenceLoadState,
+} from "./ui-fsm";
 import { useSkillWorkspace, type SkillWorkspaceState } from "./use-skill-workspace";
 
 const sectionSchema = z.discriminatedUnion("kind", [
@@ -277,8 +287,7 @@ function ReferenceInspector({
   state: SkillWorkspaceState;
 }) {
   const sdk = useSdk();
-  const [content, setContent] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [loadState, setLoadState] = useState<ReferenceLoadState>({ kind: "loading" });
   const [reload, setReload] = useState(0);
 
   const fileTarget =
@@ -292,11 +301,10 @@ function ReferenceInspector({
 
   useEffect(() => {
     const request = new AbortController();
-    setContent(null);
-    setError("");
+    setLoadState({ kind: "loading" });
 
     if (state.rootPath === null || state.hostId === undefined) {
-      setError("The selected workspace has no available checkout.");
+      setLoadState({ kind: "error", error: "The selected workspace has no available checkout." });
 
       return () => request.abort();
     }
@@ -312,11 +320,15 @@ function ReferenceInspector({
         if (result.contentEncoding !== "utf8")
           throw new Error("This file is not a UTF-8 document.");
 
-        if (!request.signal.aborted) setContent(result.content);
+        if (!request.signal.aborted) setLoadState({ kind: "loaded", content: result.content });
       })
       .catch((reason) => {
-        if (!request.signal.aborted)
-          setError(reason instanceof Error ? reason.message : "The request failed. Try again.");
+        if (!request.signal.aborted) {
+          setLoadState({
+            kind: "error",
+            error: reason instanceof Error ? reason.message : "The request failed. Try again.",
+          });
+        }
       });
 
     return () => request.abort();
@@ -337,20 +349,20 @@ function ReferenceInspector({
           Open file
         </FileLink>
       )}
-      {error ? (
+      {loadState.kind === "error" ? (
         <LoadIssue
           title="Reference unavailable"
-          problem={error}
+          problem={loadState.error}
           retry={() => setReload((value) => value + 1)}
         />
-      ) : content === null ? (
+      ) : loadState.kind === "loading" ? (
         <p className="sd-muted" role="status">
           Loading reference…
         </p>
       ) : /\.md(?:own)?$/iu.test(row.filePath) ? (
-        <Markdown content={content} className="sd-markdown" />
+        <Markdown content={loadState.content} className="sd-markdown" />
       ) : (
-        <pre className="sd-file-content">{content}</pre>
+        <pre className="sd-file-content">{loadState.content}</pre>
       )}
     </>
   );
@@ -685,8 +697,65 @@ export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
   const state = useSkillWorkspace();
   const pluginId = experimental_usePluginId();
 
-  const [fileSource, setFileSource] = useState<PackInput | null>(null);
-  const [fileError, setFileError] = useState("");
+  const [fileImport, dispatchFileImport] = useReducer(
+    fileImportTransition<PackInput>,
+    undefined,
+    initialFileImport<PackInput>,
+  );
+
+  const fileRequest = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      fileRequest.current += 1;
+    };
+  }, []);
+
+  async function readImportFile(files: FileList) {
+    const attempt = ++fileRequest.current;
+    dispatchFileImport({ type: "start_read", requestId: attempt });
+
+    try {
+      if (files.length !== 1) throw new Error("Choose one Markdown file or skill pack at a time.");
+      const file = files[0];
+
+      if (file.size > maxPackBytes) throw new Error("Choose a file smaller than 768 KiB.");
+
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        await file.arrayBuffer(),
+      );
+
+      if (mounted.current && attempt === fileRequest.current) {
+        dispatchFileImport({
+          type: "read_succeeded",
+          requestId: attempt,
+          source: skillFileSource(file.name, text),
+        });
+      }
+    } catch (reason) {
+      if (mounted.current && attempt === fileRequest.current) {
+        dispatchFileImport({
+          type: "read_failed",
+          requestId: attempt,
+          error: reason instanceof Error ? reason.message : "The file could not be read.",
+        });
+      }
+    }
+  }
+
+  function clearFileImport() {
+    fileRequest.current += 1;
+    dispatchFileImport({ type: "clear" });
+  }
+
+  function setMarketplaceSource(source: PackInput) {
+    fileRequest.current += 1;
+    dispatchFileImport({ type: "set_source", source });
+  }
 
   return (
     <WorkspaceLibrary
@@ -694,10 +763,10 @@ export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
       state={state}
       storageKey={`${pluginId}:library:${state.key}`}
       subPath={subPath.replace(/^\//u, "")}
-      fileSource={fileSource}
-      setFileSource={setFileSource}
-      fileError={fileError}
-      setFileError={setFileError}
+      fileImport={fileImport}
+      readImportFile={readImportFile}
+      clearFileImport={clearFileImport}
+      setMarketplaceSource={setMarketplaceSource}
     />
   );
 }
@@ -706,18 +775,18 @@ function WorkspaceLibrary({
   state,
   storageKey,
   subPath,
-  fileSource,
-  setFileSource,
-  fileError,
-  setFileError,
+  fileImport,
+  readImportFile,
+  clearFileImport,
+  setMarketplaceSource,
 }: {
   state: SkillWorkspaceState;
   storageKey: string;
   subPath: string;
-  fileSource: PackInput | null;
-  setFileSource(source: PackInput | null): void;
-  fileError: string;
-  setFileError(error: string): void;
+  fileImport: FileImportState<PackInput>;
+  readImportFile(files: FileList): Promise<void>;
+  clearFileImport(): void;
+  setMarketplaceSource(source: PackInput): void;
 }) {
   const rpc = useRpc<typeof libraryRpc>();
   const navigate = experimental_useAppNavigate();
@@ -728,21 +797,28 @@ function WorkspaceLibrary({
   const [providerFilter, setProviderFilter] = useState("");
   const [scope, setScope] = useState("");
   const [sourceChoice, setSourceChoice] = useState<{ rowKey: string; id: string } | null>(null);
-  const [form, setForm] = useState<FormState | null>(null);
-  const [library, setLibrary] = useState<Library | null>(null);
-  const [loadError, setLoadError] = useState("");
+
+  const [libraryLoad, dispatchLibrary] = useReducer(
+    libraryLoadTransition,
+    undefined,
+    initialLibraryLoad,
+  );
+
+  const [editor, dispatchEditor] = useReducer(
+    editorMutationTransition<FormState>,
+    undefined,
+    initialEditorMutation<FormState>,
+  );
+
   const [version, setVersion] = useState(0);
-  const [formError, setFormError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [notice, setNotice] = useState<Toast | null>(null);
-  const [chooseSource, setChooseSource] = useState(false);
+  const [chooseSourceFor, setChooseSourceFor] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const fileRequest = useRef(0);
   const linkedSource = useMemo(() => linkedReview(subPath), [subPath]);
   const directImport = /^(?:import|source)(?:\/|$)/u.test(subPath);
   const directMarketplace = subPath === "marketplace" || subPath.startsWith("marketplace/");
@@ -752,10 +828,31 @@ function WorkspaceLibrary({
     ? subPath.slice("marketplace/".length).split("/").at(-1)?.slice(0, 80)
     : "";
 
-  const writeRunning = useRef(false);
+  const mounted = useRef(true);
+  const applyController = useRef<AbortController | null>(null);
+  const applyRequest = useRef(0);
+  const applyInFlight = useRef(false);
   const focusRequest = useRef<string | null>(null);
   const { projectId, environmentId } = state.workspace;
   const workspace: Workspace | null = projectId === null ? null : { projectId, environmentId };
+
+  const library = libraryLoad.library;
+  const loadError = libraryLoad.kind === "error" ? libraryLoad.error : "";
+  const form = editor.kind === "editing" || editor.kind === "submitting" ? editor.form : null;
+  const busy = editor.kind === "submitting";
+  const formError = editor.kind === "idle" || editor.kind === "editing" ? editor.error : "";
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      applyRequest.current += 1;
+      applyInFlight.current = false;
+      applyController.current?.abort();
+      applyController.current = null;
+    };
+  }, []);
 
   useEffect(() => setComposerOpen(false), [projectId, environmentId]);
 
@@ -842,16 +939,20 @@ function WorkspaceLibrary({
   useEffect(() => {
     if (projectId === null) return;
     let abandoned = false;
-    setLoadError("");
+    dispatchLibrary({ type: "start_load" });
 
     void rpc
       .call("libraryGet", { projectId, environmentId })
       .then((value) => {
-        if (!abandoned) setLibrary(value);
+        if (!abandoned) dispatchLibrary({ type: "load_succeeded", library: value });
       })
       .catch((reason) => {
-        if (!abandoned)
-          setLoadError(reason instanceof Error ? reason.message : "The request failed. Try again.");
+        if (!abandoned) {
+          dispatchLibrary({
+            type: "load_failed",
+            error: reason instanceof Error ? reason.message : "The request failed. Try again.",
+          });
+        }
       });
 
     return () => {
@@ -876,16 +977,14 @@ function WorkspaceLibrary({
   }
 
   function selectSection(next: Section) {
-    if (packBusy) return;
+    if (packBusy || applyInFlight.current) return;
 
-    fileRequest.current += 1;
-    setFileSource(null);
-    setFileError("");
+    clearFileImport();
 
     if (subPath !== "") navigate.toPluginPanel("browse", { replace: true });
     setQuery("");
-    setForm(null);
-    setChooseSource(false);
+    dispatchEditor({ type: "dismiss_form" });
+    setChooseSourceFor(null);
     setSourceChoice(null);
     setPreferences((current) => ({
       ...current,
@@ -910,25 +1009,9 @@ function WorkspaceLibrary({
   }
 
   async function chooseFiles(files: FileList | null) {
-    if (!files?.length || packBusy) return;
+    if (!files?.length || packBusy || applyInFlight.current) return;
     selectSection({ kind: "explore" });
-    const attempt = fileRequest.current;
-
-    try {
-      if (files.length !== 1) throw new Error("Choose one Markdown file or skill pack at a time.");
-      const file = files[0];
-
-      if (file.size > maxPackBytes) throw new Error("Choose a file smaller than 768 KiB.");
-
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        await file.arrayBuffer(),
-      );
-
-      if (attempt === fileRequest.current) setFileSource(skillFileSource(file.name, text));
-    } catch (reason) {
-      if (attempt === fileRequest.current)
-        setFileError(reason instanceof Error ? reason.message : "The file could not be read.");
-    }
+    await readImportFile(files);
   }
 
   function fold(key: string) {
@@ -941,17 +1024,19 @@ function WorkspaceLibrary({
   }
 
   function selectRow(row: LibraryRow) {
+    if (applyInFlight.current) return;
+
     if (installedId !== null) navigate.toPluginPanel("browse", { replace: true });
-    setForm(null);
-    setChooseSource(false);
+    dispatchEditor({ type: "dismiss_form" });
+    setChooseSourceFor(null);
     setSourceChoice(null);
     setPreferences((current) => ({ ...current, rowKey: row.key }));
     switchPane("detail", ".sd-detail [data-sd-heading]");
   }
 
   function edit(next: FormState) {
-    setFormError("");
-    setForm(next);
+    if (applyInFlight.current) return;
+    dispatchEditor({ type: "open_form", form: next });
     switchPane("detail", ".sd-editor input");
   }
 
@@ -963,23 +1048,29 @@ function WorkspaceLibrary({
     }
 
     setPreferences((current) => ({ ...current, draft: [...current.draft, part] }));
-    setChooseSource(false);
+    setChooseSourceFor(null);
     setNotice({ message: "Added to chat draft." });
   }
 
   async function apply(input: LibraryOperation) {
-    if (workspace === null || library === null || writeRunning.current) return;
+    if (workspace === null || library === null || applyInFlight.current) return;
     const parsed = operationSchema.safeParse(input);
 
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? "Check the form.");
+      dispatchEditor({
+        type: "submit_validation_failed",
+        error: parsed.error.issues[0]?.message ?? "Check the form.",
+      });
 
       return;
     }
 
-    writeRunning.current = true;
-    setBusy(true);
-    setFormError("");
+    applyInFlight.current = true;
+    const requestId = ++applyRequest.current;
+    applyController.current?.abort();
+    const controller = new AbortController();
+    applyController.current = controller;
+    dispatchEditor({ type: "start_submit", requestId });
 
     try {
       const operation = parsed.data;
@@ -990,8 +1081,12 @@ function WorkspaceLibrary({
         operation,
       });
 
-      setLibrary(saved);
-      setForm(null);
+      if (!mounted.current || controller.signal.aborted || requestId !== applyRequest.current)
+        return;
+
+      applyInFlight.current = false;
+      dispatchLibrary({ type: "mutation_saved", library: saved });
+      dispatchEditor({ type: "submit_succeeded", requestId });
 
       const previous =
         operation.kind === "link.update" ||
@@ -1050,11 +1145,18 @@ function WorkspaceLibrary({
         );
       }
     } catch (reason) {
-      setFormError(reason instanceof Error ? reason.message : "The request failed. Try again.");
-      setVersion((current) => current + 1);
+      if (mounted.current && !controller.signal.aborted && requestId === applyRequest.current) {
+        dispatchEditor({
+          type: "submit_failed",
+          requestId,
+          error: reason instanceof Error ? reason.message : "The request failed. Try again.",
+        });
+        setVersion((current) => current + 1);
+      }
     } finally {
-      writeRunning.current = false;
-      setBusy(false);
+      if (applyController.current === controller) applyController.current = null;
+
+      if (requestId === applyRequest.current) applyInFlight.current = false;
     }
   }
 
@@ -1076,6 +1178,8 @@ function WorkspaceLibrary({
       : item.key === preferences.rowKey,
   );
 
+  const fileSource = fileImport.kind === "ready" ? fileImport.source : null;
+  const fileError = fileImport.kind === "error" ? fileImport.error : "";
   const previewSource = linkedSource ?? fileSource;
 
   const showingInstalled =
@@ -1201,12 +1305,14 @@ function WorkspaceLibrary({
   }
 
   function backToTree() {
-    setForm(null);
+    if (applyInFlight.current) return;
+    dispatchEditor({ type: "dismiss_form" });
     switchPane("tree", `[data-sd-tree="${CSS.escape(activeTree)}"]`);
   }
 
   function backToList() {
-    setForm(null);
+    if (applyInFlight.current) return;
+    dispatchEditor({ type: "dismiss_form" });
     switchPane(
       "list",
       row ? `[data-sd-item="${CSS.escape(row.key)}"]` : ".sd-list [data-sd-heading]",
@@ -1456,7 +1562,9 @@ function WorkspaceLibrary({
               key={form.collection.id}
               workspace={workspace}
               collection={form.collection}
-              onClose={() => setForm(null)}
+              onClose={() => {
+                if (!applyInFlight.current) dispatchEditor({ type: "dismiss_form" });
+              }}
             />
           ) : form !== null && form.kind !== "export" ? (
             <OperationEditor
@@ -1467,7 +1575,8 @@ function WorkspaceLibrary({
               error={formError}
               onApply={(operation) => void apply(operation)}
               onClose={() => {
-                setForm(null);
+                if (applyInFlight.current) return;
+                dispatchEditor({ type: "dismiss_form" });
                 requestAnimationFrame(() =>
                   root.current?.querySelector<HTMLButtonElement>("[data-sd-rename]")?.focus(),
                 );
@@ -1542,7 +1651,7 @@ function WorkspaceLibrary({
                       type="button"
                       className="sd-button sd-primary"
                       onClick={() => {
-                        if (ambiguity) setChooseSource(true);
+                        if (ambiguity) setChooseSourceFor(selectedSource.id);
                         else
                           addDraft({
                             kind: "skill",
@@ -1569,7 +1678,7 @@ function WorkspaceLibrary({
                       </button>
                     )}
                   </div>
-                  {chooseSource && (
+                  {chooseSourceFor === selectedSource.id && ambiguity && (
                     <div className="sd-notice" role="status">
                       <p>
                         Use the exact selected file when this name could resolve to another source.
@@ -1608,7 +1717,7 @@ function WorkspaceLibrary({
                     providerLabel={providerLabel}
                     scopeLabel={scopeLabel}
                     onSource={(id) => {
-                      setChooseSource(false);
+                      setChooseSourceFor(null);
                       setSourceChoice({ rowKey: row.key, id });
                     }}
                     onRemoved={() => {
@@ -1942,8 +2051,10 @@ function WorkspaceLibrary({
               }
               value={query}
               onChange={(event) => {
+                if (applyInFlight.current) return;
+
                 if (installedId !== null) navigate.toPluginPanel("browse", { replace: true });
-                setForm(null);
+                dispatchEditor({ type: "dismiss_form" });
                 setQuery(event.target.value);
                 setPane("list");
               }}
@@ -2002,7 +2113,7 @@ function WorkspaceLibrary({
           openCurated={() => selectSection({ kind: "discover" })}
           review={(slug, digest) => {
             selectSection({ kind: "explore" });
-            setFileSource({ kind: "marketplace", slug, digest });
+            setMarketplaceSource({ kind: "marketplace", slug, digest });
           }}
         />
       ) : section.kind === "discover" ? (

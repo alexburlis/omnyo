@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -23,14 +23,24 @@ import {
   useComposer,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginThreadHeaderActionProps, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
+import {
+  createBranchStore,
+  executeBranch,
+  isBranchBusy,
+  reduceTreeReveal,
+  resolveCommittedTitle,
+  transitionRename,
+  uncollapseThreadAncestors,
+  type RenameEvent,
+  type RenameState,
+  type TreeRevealState,
+} from "./branch-fsm";
 import { branchForest, indicatorIcon, type BranchNode } from "./tree";
 import "./app.css";
 
-const inFlight = new Map<string, ReturnType<ReturnType<typeof useSdk>["threads"]["fork"]>>();
+const branchStore = createBranchStore();
 
 const COLLAPSE_KEY = "omnyo:branch-tree:collapsed:v1";
-
-const focusAfterBranch = new Set<string>();
 
 const collapsedSchema = z.array(z.string());
 
@@ -38,89 +48,52 @@ function useBranch(threadId: string, onNavigate?: () => void) {
   const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
   const pluginId = experimental_usePluginId();
-  const [busyFor, setBusyFor] = useState<string | null>(null);
-  const lock = useRef(false);
 
-  const branch = async () => {
-    if (lock.current) return;
-    lock.current = true;
-    setBusyFor(threadId);
+  const snapshot = useSyncExternalStore(
+    branchStore.subscribe,
+    branchStore.getSnapshot,
+    branchStore.getSnapshot,
+  );
 
-    try {
-      let request = inFlight.get(threadId);
+  const branch = () =>
+    executeBranch(branchStore, {
+      sourceThreadId: threadId,
+      pluginId,
+      fork: (request) => sdk.threads.fork(request),
+      navigateToThread: (id) => navigate.toThread(id),
+      onNavigate,
+      listUiPreferences: () => sdk.system.uiPreferences.list(),
+      setUiPreference: (request) => sdk.system.uiPreferences.set(request),
+      onViewSwitchError: () => toast.error("Branch opened. Could not switch the sidebar view."),
+      onForkError: (message) => toast.error(message),
+    });
 
-      if (!request) {
-        request = sdk.threads
-          .fork({
-            sourceThreadId: threadId,
-            visibility: "visible",
-            origin: "plugin",
-            originPluginId: pluginId,
-          })
-          .finally(() => inFlight.delete(threadId));
-        inFlight.set(threadId, request);
-      }
-
-      const child = await request;
-      focusAfterBranch.add(child.id);
-      navigate.toThread(child.id);
-      onNavigate?.();
-
-      try {
-        const { preferences } = await sdk.system.uiPreferences.list();
-        const preference = preferences["sidebar.threadListProvider"];
-
-        if (preference.value !== `${pluginId}/tree`) {
-          await sdk.system.uiPreferences.set({
-            key: "sidebar.threadListProvider",
-            value: `${pluginId}/tree`,
-            expectedRevision: preference.revision,
-          });
-        }
-      } catch {
-        toast.error("Branch opened. Could not switch the sidebar view.");
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-
-      if (message.includes("no active session") || message.includes("no provider session")) {
-        toast.error("Send a message in this chat before branching.");
-      } else if (message.includes("archived")) {
-        toast.error("Unarchive this chat before branching.");
-      } else if (message.includes("ready environment")) {
-        toast.error("The chat’s workspace must be ready before branching.");
-      } else if (message.includes("does not support thread forks")) {
-        toast.error("This provider does not support branching.");
-      } else {
-        toast.error("Could not create the branch. Try again.");
-      }
-    } finally {
-      lock.current = false;
-      setBusyFor(null);
-    }
+  return {
+    branch,
+    busy: isBranchBusy(snapshot, threadId),
+    pendingFocusThreadId: snapshot.pendingFocusThreadId,
   };
-
-  return { branch, busy: busyFor === threadId };
 }
 
 function BranchButton({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
   const composer = useComposer();
-  useEffect(() => {
-    if (
-      focusAfterBranch.has(threadId) &&
-      composer.scope.kind === "thread" &&
-      composer.scope.threadId === threadId
-    ) {
-      composer.focus();
-      focusAfterBranch.delete(threadId);
-    }
-  }, [threadId, composer]);
   const { threads } = experimental_useSidebarThreads();
   const { providers } = experimental_useProviders();
   const source = threads.find((thread) => thread.id === threadId);
   const provider = providers.find((entry) => entry.id === source?.providerId);
   const unsupported = provider !== undefined && !provider.capabilities.supportsFork;
-  const { branch, busy } = useBranch(threadId);
+  const { branch, busy, pendingFocusThreadId } = useBranch(threadId);
+
+  useEffect(() => {
+    if (
+      pendingFocusThreadId === threadId &&
+      composer.scope.kind === "thread" &&
+      composer.scope.threadId === threadId &&
+      branchStore.consumePendingFocus(threadId)
+    ) {
+      composer.focus();
+    }
+  }, [threadId, composer, pendingFocusThreadId]);
 
   return (
     <button
@@ -225,11 +198,18 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
   const shortcut = useSidebarThreadShortcut(thread.id);
   const { splitProps, isAvailable } = experimental_useSidebarThreadSplit(thread.id);
   const { branch, busy } = useBranch(thread.id, onNavigate);
-  const [renaming, setRenaming] = useState(false);
-  const [title, setTitle] = useState(thread.displayTitle);
-  const cancelRename = useRef(false);
+  const [renameState, setRenameState] = useState<RenameState>({ kind: "viewing" });
+  const renameRef = useRef<RenameState>(renameState);
   const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
+
+  const dispatchRename = (event: RenameEvent): string | null => {
+    const { next, committedDraft } = transitionRename(renameRef.current, event);
+    renameRef.current = next;
+    setRenameState(next);
+
+    return committedDraft;
+  };
 
   const threadActions = experimental_useThreadActions({
     id: thread.id,
@@ -271,12 +251,12 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
   };
 
   const saveTitle = () => {
-    setRenaming(false);
+    const committed = dispatchRename({ type: "COMMIT" });
 
-    if (cancelRename.current) return;
-    const next = title.trim();
+    if (committed === null) return;
+    const next = resolveCommittedTitle(committed, thread.displayTitle);
 
-    if (next && next !== thread.displayTitle)
+    if (next !== null)
       update(sdk.threads.update({ threadId: thread.id, title: next }).then(() => undefined));
   };
 
@@ -306,18 +286,17 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
       ) : (
         <span className="bt-junction" data-branch={depth > 0} aria-hidden />
       )}
-      {renaming ? (
+      {renameState.kind === "editing" ? (
         <input
           className="flex-1 min-w-0 h-[27px] px-1 py-0.5 border border-ring rounded bg-background text-foreground text-xs outline-none"
           aria-label="Chat title"
           autoFocus
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          value={renameState.draft}
+          onChange={(event) => dispatchRename({ type: "CHANGE", draft: event.target.value })}
           onBlur={saveTitle}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
-              cancelRename.current = true;
-              setRenaming(false);
+              dispatchRename({ type: "CANCEL" });
             }
 
             if (event.key === "Enter") {
@@ -420,9 +399,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         <MenuItem
           icon="Edit"
           onSelect={() => {
-            cancelRename.current = false;
-            setTitle(thread.displayTitle);
-            setRenaming(true);
+            dispatchRename({ type: "START", title: thread.displayTitle });
           }}
         >
           Rename
@@ -478,54 +455,50 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
   const marks = useSidebarThreadRowStatuses();
   const drafts = useSidebarThreadDraftIds();
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const revealed = useRef<string | null>(null);
-  const scrolled = useRef<string | null>(null);
+  const revealRef = useRef<TreeRevealState>({ kind: "idle" });
   const forest = useMemo(() => branchForest(threads), [threads]);
 
-  const toggle = (key: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current);
+  const commitCollapsed = (next: Set<string>) => {
+    collapsedRef.current = next;
+    setCollapsed(next);
 
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-
-      return next;
-    });
-
-  useEffect(() => {
     try {
-      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
     } catch {
       toast.error("The browser could not save your collapsed branches.");
     }
-  }, [collapsed]);
+  };
+
+  const toggle = (key: string) => {
+    const next = new Set(collapsedRef.current);
+
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+
+    commitCollapsed(next);
+  };
+
   useEffect(() => {
-    if (activeThreadId === revealed.current || activeThreadId === null) return;
-    const active = forest.nodes.get(activeThreadId);
+    if (activeThreadId !== null) branchStore.clearPendingFocusIfDifferent(activeThreadId);
+    revealRef.current = reduceTreeReveal(revealRef.current, {
+      type: "ACTIVE_THREAD_CHANGED",
+      threadId: activeThreadId,
+    });
 
-    if (!active) return;
-    revealed.current = activeThreadId;
-    const keys = [`project:${active.thread.projectId}`];
-    let cursor: string | undefined = activeThreadId;
-    let root = active;
+    if (revealRef.current.kind !== "pending_reveal") return;
+    const targetId = revealRef.current.threadId;
 
-    while (cursor !== undefined) {
-      keys.push(`chat:${cursor}`);
-      root = forest.nodes.get(cursor) ?? root;
-      cursor = forest.parents.get(cursor);
-    }
+    if (!forest.nodes.has(targetId)) return;
 
-    keys.push(
-      `section:${active.thread.projectId}:${root.pinned ? "pinned" : (root.thread.sectionId ?? "loose")}`,
-    );
-    setCollapsed((current) => {
-      if (!keys.some((key) => current.has(key))) return current;
-      const next = new Set(current);
+    const next = uncollapseThreadAncestors(collapsedRef.current, forest, targetId);
 
-      for (const key of keys) next.delete(key);
-
-      return next;
+    if (next !== null) commitCollapsed(next);
+    revealRef.current = reduceTreeReveal(revealRef.current, {
+      type: "REVEALED",
+      threadId: targetId,
     });
   }, [activeThreadId, forest]);
 
@@ -650,16 +623,20 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
   });
 
   useEffect(() => {
-    if (!activeThreadId || scrolled.current === activeThreadId) return;
+    if (revealRef.current.kind !== "pending_scroll") return;
+    const targetId = revealRef.current.threadId;
 
     const index = entries.findIndex(
-      (entry) => entry.kind === "chat" && entry.node.thread.id === activeThreadId,
+      (entry) => entry.kind === "chat" && entry.node.thread.id === targetId,
     );
 
     if (index < 0) return;
-    scrolled.current = activeThreadId;
+    revealRef.current = reduceTreeReveal(revealRef.current, {
+      type: "SCROLLED",
+      threadId: targetId,
+    });
     virtualizer.scrollToIndex(index, { align: "auto" });
-  }, [activeThreadId, entries, virtualizer]);
+  }, [entries, virtualizer]);
 
   const projectView = async () => {
     try {
@@ -688,13 +665,13 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
           <MenuItem icon="Folder" onSelect={() => void projectView()}>
             Project view
           </MenuItem>
-          <MenuItem icon="ChevronDown" onSelect={() => setCollapsed(new Set())}>
+          <MenuItem icon="ChevronDown" onSelect={() => commitCollapsed(new Set())}>
             Expand all
           </MenuItem>
           <MenuItem
             icon="ChevronRight"
             onSelect={() =>
-              setCollapsed(new Set(forest.roots.map((node) => `chat:${node.thread.id}`)))
+              commitCollapsed(new Set(forest.roots.map((node) => `chat:${node.thread.id}`)))
             }
           >
             Collapse branches

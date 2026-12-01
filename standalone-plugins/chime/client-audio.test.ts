@@ -159,3 +159,156 @@ describe("sound urls", () => {
     );
   });
 });
+
+describe("audio client lifecycle state machine", () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is a complete no-op when started with an already-aborted signal", () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const controller = new AbortController();
+    controller.abort();
+
+    const stop = startAudioClient("chime", controller.signal);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    stop();
+  });
+
+  it("cancels in-flight response.json(), timers, listeners, and lease on cleanup()", async () => {
+    vi.useFakeTimers();
+    let resolveJson!: (value: unknown) => void;
+    const jsonPromise = new Promise((resolve) => {
+      resolveJson = resolve;
+    });
+    const fetchSignals: Array<AbortSignal | undefined> = [];
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        volume = 0;
+        constructor(private readonly url: string) {}
+        async play() {
+          played.push(this.url);
+        }
+      },
+    );
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      fetchSignals.push(init?.signal ?? undefined);
+      if (url.includes("/presence")) return new Response(null, { status: 204 });
+      return {
+        ok: true,
+        json: () => jsonPromise,
+      } as unknown as Response;
+    });
+
+    const controller = new AbortController();
+    const stop = startAudioClient("chime", controller.signal);
+
+    await vi.waitFor(() => expect(fetchSignals).toHaveLength(2));
+    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).not.toBeNull();
+
+    stop();
+    expect(fetchSignals[1]?.aborted).toBe(true);
+    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
+
+    resolveJson({
+      cursor: 1,
+      events: [
+        {
+          seq: 1,
+          notification: {
+            kind: "completed",
+            threadId: "thread-1",
+            projectId: "project-1",
+            turnSeq: 99,
+            timestamp: Date.now(),
+          },
+        },
+      ],
+      config: {
+        enabled: true,
+        volume: 0.5,
+        deliveryMode: "client",
+        muteVisibleThread: false,
+        mutedProjectIds: [],
+        eventEnabled: { completed: true },
+        eventSounds: { completed: "warm-resolve" },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(played).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(fetchSignals).toHaveLength(2);
+  });
+
+  it("cancels pending response.json() and timers on signal abort", async () => {
+    vi.useFakeTimers();
+    let resolveJson!: (value: unknown) => void;
+    const jsonPromise = new Promise((resolve) => {
+      resolveJson = resolve;
+    });
+    let eventsRequests = 0;
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        volume = 0;
+        constructor(private readonly url: string) {}
+        async play() {
+          played.push(this.url);
+        }
+      },
+    );
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/presence")) return new Response(null, { status: 204 });
+      eventsRequests += 1;
+      return {
+        ok: true,
+        json: () => jsonPromise,
+      } as unknown as Response;
+    });
+
+    const controller = new AbortController();
+    startAudioClient("chime", controller.signal);
+
+    await vi.waitFor(() => expect(eventsRequests).toBe(1));
+    controller.abort();
+    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
+
+    resolveJson({
+      cursor: 1,
+      events: [
+        {
+          seq: 1,
+          notification: {
+            kind: "started",
+            threadId: "thread-1",
+            projectId: "project-1",
+            timestamp: Date.now(),
+          },
+        },
+      ],
+      config: {
+        enabled: true,
+        volume: 0.5,
+        deliveryMode: "client",
+        muteVisibleThread: false,
+        mutedProjectIds: [],
+        eventEnabled: { started: true },
+        eventSounds: { started: "soft-rise" },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(played).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(eventsRequests).toBe(1);
+  });
+});

@@ -87,7 +87,8 @@ export interface WorldSurfaceProps {
 
 type Point = { x: number; y: number };
 
-type Drag =
+type GestureState =
+  | { kind: "idle" }
   | { kind: "pinch"; origin: Viewport; center: Point; distance: number }
   | { kind: "pan"; pointerId: number; startX: number; startY: number; origin: Viewport }
   | {
@@ -97,7 +98,7 @@ type Drag =
       startX: number;
       startY: number;
       origin: { x: number; y: number };
-      moved: boolean;
+      position: { x: number; y: number } | null;
     }
   | {
       kind: "island";
@@ -106,8 +107,10 @@ type Drag =
       startX: number;
       startY: number;
       origin: { x: number; y: number };
-      moved: boolean;
+      position: { x: number; y: number } | null;
     };
+
+type CameraMotion = { kind: "settled" } | { kind: "gliding"; timerId: number };
 
 const minimapWidth = 160;
 
@@ -154,8 +157,6 @@ export function WorldSurface({
   showMinimapSections = false,
   draggableMinimap = false,
   selectedIsland = null,
-  dragging = null,
-  islandDrag = null,
   onNodeDrag,
   onIslandDrag,
   onSelect,
@@ -167,10 +168,18 @@ export function WorldSurface({
   topInset = 0,
 }: WorldSurfaceProps) {
   const surface = useRef<HTMLDivElement>(null);
-  const drag = useRef<Drag | null>(null);
+  const [gesture, setGestureState] = useState<GestureState>({ kind: "idle" });
+  const gestureRef = useRef<GestureState>({ kind: "idle" });
+
+  const setGesture = useCallback((next: GestureState) => {
+    gestureRef.current = next;
+    setGestureState(next);
+  }, []);
+
   const pointers = useRef(new Map<number, Point>());
   const placed = useRef(false);
-  const glideTimer = useRef<number | undefined>(undefined);
+  const [motion, setMotionState] = useState<CameraMotion>({ kind: "settled" });
+  const motionRef = useRef<CameraMotion>({ kind: "settled" });
   const previousRects = useRef(new Map<string, Rect>());
 
   const [viewport, setViewport] = useState<Viewport>(initialViewport);
@@ -178,7 +187,7 @@ export function WorldSurface({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [animate, setAnimate] = useState(false);
+  const animate = motion.kind === "gliding";
   const detail = useSemanticDetail(viewport.zoom);
 
   const cameraZoom = useCallback(
@@ -210,18 +219,33 @@ export function WorldSurface({
     return () => observer.disconnect();
   }, []);
 
+  const cancelGlide = useCallback(() => {
+    if (motionRef.current.kind === "gliding") window.clearTimeout(motionRef.current.timerId);
+    const settled: CameraMotion = { kind: "settled" };
+    motionRef.current = settled;
+    setMotionState(settled);
+  }, []);
+
   const glide = useCallback(
     (next: Viewport) => {
-      setAnimate(true);
+      if (motionRef.current.kind === "gliding") window.clearTimeout(motionRef.current.timerId);
       viewportRef.current = next;
       setViewport(next);
-      window.clearTimeout(glideTimer.current);
-      glideTimer.current = window.setTimeout(() => setAnimate(false), transitionMs);
+
+      const timerId = window.setTimeout(() => {
+        const settled: CameraMotion = { kind: "settled" };
+        motionRef.current = settled;
+        setMotionState(settled);
+      }, transitionMs);
+
+      const nextMotion: CameraMotion = { kind: "gliding", timerId };
+      motionRef.current = nextMotion;
+      setMotionState(nextMotion);
     },
     [transitionMs],
   );
 
-  useEffect(() => () => window.clearTimeout(glideTimer.current), []);
+  useEffect(() => cancelGlide, [cancelGlide]);
 
   const clear = useCallback(
     (next: Viewport): Viewport => ({ ...next, y: next.y + topInset }),
@@ -346,7 +370,7 @@ export function WorldSurface({
       const bounds = target?.getBoundingClientRect();
 
       if (bounds === undefined) return;
-      setAnimate(false);
+      cancelGlide();
 
       if (zooming) {
         const factor = wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey);
@@ -366,7 +390,7 @@ export function WorldSurface({
       const input = framePanDelta.safeParse(event.detail);
 
       if (!input.success) return;
-      setAnimate(false);
+      cancelGlide();
       setViewport((current) => ({
         ...current,
         x: current.x + input.data.deltaX,
@@ -381,7 +405,7 @@ export function WorldSurface({
       target.removeEventListener("canvas-frame-pan", pan);
       target.removeEventListener("wheel", wheel);
     };
-  }, [cameraZoom]);
+  }, [cameraZoom, cancelGlide]);
 
   function capturePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button === 1) {
@@ -404,7 +428,7 @@ export function WorldSurface({
     event.stopPropagation();
     event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
-    drag.current = {
+    setGesture({
       kind: "pinch",
       origin: viewportRef.current,
       center: {
@@ -412,9 +436,10 @@ export function WorldSurface({
         y: (first.y + second.y) / 2 - bounds.top,
       },
       distance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
-    };
+    });
     onNodeDrag?.(null);
-    setAnimate(false);
+    onIslandDrag?.(null);
+    cancelGlide();
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -431,13 +456,14 @@ export function WorldSurface({
       return;
 
     if (event.button === 0) onSelect(null);
-    drag.current = {
+    cancelGlide();
+    setGesture({
       kind: "pan",
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      origin: viewport,
-    };
+      origin: viewportRef.current,
+    });
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -446,15 +472,15 @@ export function WorldSurface({
 
     if (event.button !== 0 || rect === undefined) return;
     event.stopPropagation();
-    drag.current = {
+    setGesture({
       kind: "node",
       pointerId: event.pointerId,
       id,
       startX: event.clientX,
       startY: event.clientY,
       origin: { x: rect.x, y: rect.y },
-      moved: false,
-    };
+      position: null,
+    });
     surface.current?.setPointerCapture(event.pointerId);
   }
 
@@ -464,15 +490,15 @@ export function WorldSurface({
     onSelectIsland?.(frame.id);
 
     if (onIslandMove === undefined) return;
-    drag.current = {
+    setGesture({
       kind: "island",
       pointerId: event.pointerId,
       id: frame.id,
       startX: event.clientX,
       startY: event.clientY,
       origin: frame.island.offset ?? { x: 0, y: 0 },
-      moved: false,
-    };
+      position: null,
+    });
     surface.current?.setPointerCapture(event.pointerId);
   }
 
@@ -482,12 +508,12 @@ export function WorldSurface({
   }
 
   function pointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const current = drag.current;
+    const current = gestureRef.current;
 
     if (pointers.current.has(event.pointerId))
       pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
-    if (current?.kind === "pinch") {
+    if (current.kind === "pinch") {
       const pair = [...pointers.current.values()];
       const first = pair[0];
       const second = pair[1];
@@ -511,7 +537,7 @@ export function WorldSurface({
       return;
     }
 
-    if (current === null || current.pointerId !== event.pointerId) return;
+    if (current.kind === "idle" || current.pointerId !== event.pointerId) return;
 
     const dx = event.clientX - current.startX;
     const dy = event.clientY - current.startY;
@@ -522,66 +548,56 @@ export function WorldSurface({
       return;
     }
 
-    if (!current.moved && Math.hypot(dx, dy) < 4) return;
-    current.moved = true;
+    if (current.position === null && Math.hypot(dx, dy) < 4) return;
+
+    const position = {
+      x: Math.round(current.origin.x + dx / viewportRef.current.zoom),
+      y: Math.round(current.origin.y + dy / viewportRef.current.zoom),
+    };
+
+    gestureRef.current = { ...current, position };
 
     if (current.kind === "island") {
-      onIslandDrag?.({
-        id: current.id,
-        x: Math.round(current.origin.x + dx / viewport.zoom),
-        y: Math.round(current.origin.y + dy / viewport.zoom),
-      });
+      onIslandDrag?.({ id: current.id, ...position });
 
       return;
     }
 
-    onNodeDrag?.({
-      id: current.id,
-      x: Math.round(current.origin.x + dx / viewport.zoom),
-      y: Math.round(current.origin.y + dy / viewport.zoom),
-    });
+    onNodeDrag?.({ id: current.id, ...position });
   }
 
   function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    if (drag.current?.kind === "pinch" && !pointers.current.has(event.pointerId)) return;
+    if (gestureRef.current.kind === "pinch" && !pointers.current.has(event.pointerId)) return;
     pointers.current.delete(event.pointerId);
-    const current = drag.current;
+    const current = gestureRef.current;
 
-    if (current?.kind === "pinch") {
+    if (current.kind === "pinch") {
       const remaining = [...pointers.current.entries()][0];
-      drag.current =
+      setGesture(
         remaining === undefined
-          ? null
+          ? { kind: "idle" }
           : {
               kind: "pan",
               pointerId: remaining[0],
               startX: remaining[1].x,
               startY: remaining[1].y,
               origin: viewportRef.current,
-            };
+            },
+      );
       onNodeDrag?.(null);
+      onIslandDrag?.(null);
 
       return;
     }
 
-    if (current === null || current.pointerId !== event.pointerId) return;
-    drag.current = null;
+    if (current.kind === "idle" || current.pointerId !== event.pointerId) return;
+    setGesture({ kind: "idle" });
 
-    if (
-      event.type !== "pointercancel" &&
-      current.kind === "node" &&
-      current.moved &&
-      dragging !== null
-    )
-      onMove?.(current.id, { x: dragging.x, y: dragging.y });
+    if (event.type !== "pointercancel" && current.kind === "node" && current.position !== null)
+      onMove?.(current.id, current.position);
 
-    if (
-      event.type !== "pointercancel" &&
-      current.kind === "island" &&
-      current.moved &&
-      islandDrag !== null
-    )
-      onIslandMove?.(current.id, { x: islandDrag.x, y: islandDrag.y });
+    if (event.type !== "pointercancel" && current.kind === "island" && current.position !== null)
+      onIslandMove?.(current.id, current.position);
     onNodeDrag?.(null);
     onIslandDrag?.(null);
   }
@@ -626,7 +642,7 @@ export function WorldSurface({
       data-animate={animate}
       data-no-secondary-panel-swipe
       data-no-sidebar-swipe
-      data-dragging={drag.current !== null}
+      data-dragging={gesture.kind !== "idle"}
       data-detail={detail}
       role="region"
       aria-label="Canvas board. Pinch or hold Command or Control while scrolling to zoom. Scroll with two fingers, drag the background or hold the middle mouse button to pan."
@@ -651,15 +667,17 @@ export function WorldSurface({
         if (event.button === 1) event.preventDefault();
       }}
       onLostPointerCapture={(event) => {
-        const current = drag.current;
+        const current = gestureRef.current;
 
         if (
           !pointers.current.has(event.pointerId) &&
-          (current === null || current.kind === "pinch" || current.pointerId !== event.pointerId)
+          (current.kind === "idle" ||
+            current.kind === "pinch" ||
+            current.pointerId !== event.pointerId)
         )
           return;
         pointers.current.clear();
-        drag.current = null;
+        setGesture({ kind: "idle" });
         onNodeDrag?.(null);
         onIslandDrag?.(null);
       }}

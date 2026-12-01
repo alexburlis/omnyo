@@ -1,7 +1,7 @@
 {
   "name": "omnyo-plugin-decisions",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "author": {
     "name": "Omnyo",
     "url": "https://github.com/alexburlis"
@@ -13,11 +13,11 @@
   },
   "type": "module",
   "scripts": {
-    "test": "node --test server.test.mjs",
+    "test": "node --test server.test.mjs overview-state.test.mjs",
     "lint:anti-slop": "oxlint --deny-warnings --format=agent",
     "lint": "npm run lint:anti-slop",
     "typecheck": "tsc --noEmit",
-    "format:check": "oxfmt --check app.tsx server.ts server.test.mjs README.md PLUGIN_OVERVIEW.md skills/decisions/SKILL.md package.json"
+    "format:check": "oxfmt --check app.tsx overview-state.ts overview-state.test.mjs server.ts server.test.mjs README.md PLUGIN_OVERVIEW.md skills/decisions/SKILL.md package.json"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",

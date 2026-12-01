@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
 import { ArchiveApprovalForm, ArchiveProposalReceipt } from "./ArchiveApproval";
 import { ARCHIVE_APPROVAL_RENDERER_ID } from "./archive-approval";
 import { archiveFailureText, createArchiveStore } from "./archive-store";
-import { broadcastReadiness, canShowReadiness, createReadinessStore } from "./readiness-store";
+import {
+  broadcastReadiness,
+  canShowReadiness,
+  createReadinessStore,
+  transitionDismissing,
+  transitionQueueLoad,
+  type QueueLoadEvent,
+  type QueueLoadState,
+} from "./readiness-store";
 import {
   definePluginApp,
   experimental_useSidebarThreads,
@@ -65,27 +73,58 @@ function useReadyIds() {
   };
 }
 
+function queueLoadReducer(
+  state: QueueLoadState<Queue>,
+  event: QueueLoadEvent<Queue>,
+): QueueLoadState<Queue> {
+  return transitionQueueLoad(state, event);
+}
+
 /** The full queue with live facts. The expensive read — page surfaces only. */
 function useQueue() {
   const rpc = useRpc<typeof rpcContract>();
-  const [queue, setQueue] = useState<Queue | null>(null);
+
+  const [loadState, dispatchLoad] = useReducer(queueLoadReducer, {
+    kind: "loading",
+    seq: 0,
+    queue: null,
+  });
+
   const { ids } = useReadyIds();
-  const [error, setError] = useState<string | null>(null);
   // Kept apart from `error` on purpose: a failed Archive must survive the
   // refetch that follows it, or the user is shown a successful-looking list
   // with the chat still in it and no idea why.
   const [actionError, setActionError] = useState<string | null>(null);
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const report = useCallback((cause: unknown) => {
-    setError(cause instanceof Error ? cause.message : String(cause));
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const refetch = useCallback(() => {
-    rpc.call("queue_get").then((result) => {
-      setQueue(result);
-      setError(null);
-    }, report);
-  }, [rpc, report]);
+    const seq = ++seqRef.current;
+    dispatchLoad({ type: "FETCH_START", seq });
+
+    rpc.call("queue_get").then(
+      (result) => {
+        if (mountedRef.current) dispatchLoad({ type: "FETCH_OK", seq, queue: result });
+      },
+      (cause: unknown) => {
+        if (mountedRef.current) {
+          dispatchLoad({
+            type: "FETCH_ERR",
+            seq,
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
+      },
+    );
+  }, [rpc]);
 
   useEffect(() => {
     refetch();
@@ -93,11 +132,22 @@ function useQueue() {
   useRealtime(CHANGED, refetch);
 
   const visibleQueue =
-    queue === null
+    loadState.queue === null
       ? null
-      : { ...queue, entries: queue.entries.filter((entry) => ids.includes(entry.threadId)) };
+      : {
+          ...loadState.queue,
+          entries: loadState.queue.entries.filter((entry) => ids.includes(entry.threadId)),
+        };
 
-  return { rpc, queue: visibleQueue, error, actionError, setActionError, report, refetch };
+  return {
+    rpc,
+    queue: visibleQueue,
+    loading: loadState.kind === "loading" && loadState.queue === null,
+    error: loadState.kind === "failed" ? loadState.error : null,
+    actionError,
+    setActionError,
+    refetch,
+  };
 }
 
 /**
@@ -320,11 +370,21 @@ function EntryCard({
 /* ------------------------------------------------------------ page -- */
 
 function TidyPage() {
-  const { rpc, queue, error, actionError, setActionError, refetch } = useQueue();
+  const { rpc, queue, loading, error, actionError, setActionError, refetch } = useQueue();
   const navigate = experimental_useAppNavigate();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [dismissing, dispatchDismiss] = useReducer(transitionDismissing, new Set<string>());
+  const dismissingRef = useRef(dismissing);
+  dismissingRef.current = dismissing;
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => archiving.dismissFailure(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      archiving.dismissFailure();
+    };
+  }, []);
 
   const { failure: archiveFailure } = useSyncExternalStore(
     archiving.subscribe,
@@ -332,16 +392,19 @@ function TidyPage() {
   );
 
   const act = (threadId: string, run: () => Promise<ActionResult>) => {
-    setBusy(threadId);
+    if (dismissingRef.current.has(threadId)) return;
+    dispatchDismiss({ type: "START", threadId });
     setActionError(null);
     run().then(
       (result) => {
-        setBusy(null);
+        if (!mountedRef.current) return;
+        dispatchDismiss({ type: "SETTLE", threadId });
         setActionError(failureText(result));
         refetch();
       },
       (cause: unknown) => {
-        setBusy(null);
+        if (!mountedRef.current) return;
+        dispatchDismiss({ type: "SETTLE", threadId });
         setActionError(cause instanceof Error ? cause.message : String(cause));
         refetch();
       },
@@ -363,7 +426,9 @@ function TidyPage() {
         ) : null}
         <div className="mt-4">
           {queue === null ? (
-            <Notice icon="Spinner" title="Checking your chats…" />
+            loading ? (
+              <Notice icon="Spinner" title="Checking your chats…" />
+            ) : null
           ) : queue.entries.length === 0 ? (
             <Notice icon="CircleCheck" title="Nothing to tidy">
               A chat appears here once Omnyo judges the work in it finished.
@@ -374,7 +439,7 @@ function TidyPage() {
                 <EntryCard
                   key={entry.threadId}
                   entry={entry}
-                  busy={busy === entry.threadId}
+                  busy={dismissing.has(entry.threadId)}
                   onOpen={() => navigate.toThread(entry.threadId)}
                   onArchive={() => {
                     setActionError(null);
