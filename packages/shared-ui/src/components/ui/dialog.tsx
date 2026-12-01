@@ -174,30 +174,35 @@ const DialogOverlay = React.forwardRef<
 
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+type RetainedChildrenState =
+  | { kind: "open"; children: React.ReactNode }
+  | { kind: "closing"; children: React.ReactNode }
+  | { kind: "closed" };
+
 function useChildrenRetainedWhileClosing(
   open: boolean,
   children: React.ReactNode,
 ) {
-  const [wasOpen, setWasOpen] = React.useState(open);
-  const [closing, setClosing] = React.useState(false);
+  const [state, setState] = React.useState<RetainedChildrenState>(() =>
+    open ? { kind: "open", children } : { kind: "closed" },
+  );
 
-  const [lastOpenChildren, setLastOpenChildren] =
-    React.useState<React.ReactNode>(open ? children : null);
-
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    setClosing(!open);
+  if (open && state.kind !== "open") {
+    setState({ kind: "open", children });
+  } else if (open && state.kind === "open" && state.children !== children) {
+    setState({ kind: "open", children });
+  } else if (!open && state.kind === "open") {
+    setState({ kind: "closing", children: state.children });
   }
 
-  if (open && lastOpenChildren !== children) setLastOpenChildren(children);
-
   const finishClosing = React.useCallback(() => {
-    setClosing(false);
-    setLastOpenChildren(null);
+    setState((current) =>
+      current.kind === "closing" ? { kind: "closed" } : current,
+    );
   }, []);
 
   return {
-    content: !open && closing ? lastOpenChildren : children,
+    content: !open && state.kind === "closing" ? state.children : children,
     finishClosing,
   };
 }

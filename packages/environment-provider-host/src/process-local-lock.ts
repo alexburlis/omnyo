@@ -111,6 +111,16 @@ function lockAbortError(key: string, signal: AbortSignal): Error {
   return new Error(`Aborted waiting for process-local lock ${key}`);
 }
 
+type QueuedLockWaitState =
+  | {
+      kind: "waiting";
+      timeout: ReturnType<typeof setTimeout> | undefined;
+      removeAbortListener: (() => void) | undefined;
+    }
+  | { kind: "started" }
+  | { kind: "aborted" }
+  | { kind: "timed-out" };
+
 function runInProcessQueue<T>(
   key: string,
   work: ProcessLocalQueuedLockWork<T>,
@@ -122,34 +132,42 @@ function runInProcessQueue<T>(
   }
 
   const previous = lockQueues.get(key) ?? Promise.resolve();
-  let started = false;
-  let aborted = false;
-  let timedOut = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let removeAbortListener: (() => void) | undefined;
+
+  let state: QueuedLockWaitState = {
+    kind: "waiting",
+    timeout: undefined,
+    removeAbortListener: undefined,
+  };
+
+  const transitionWaitState = (
+    next: Exclude<QueuedLockWaitState, { kind: "waiting" }>,
+  ): void => {
+    if (state.kind !== "waiting") {
+      return;
+    }
+
+    const previousState = state;
+    state = next;
+
+    if (previousState.timeout !== undefined) {
+      clearTimeout(previousState.timeout);
+    }
+
+    previousState.removeAbortListener?.();
+  };
 
   const next = previous
     .catch(() => undefined)
     .then(async () => {
-      if (timeout) {
-        clearTimeout(timeout);
-        timeout = undefined;
-      }
-
-      if (removeAbortListener) {
-        removeAbortListener();
-        removeAbortListener = undefined;
-      }
-
-      if (aborted && signal) {
+      if (state.kind === "aborted" && signal) {
         throw lockAbortError(key, signal);
       }
 
-      if (timedOut) {
+      if (state.kind === "timed-out") {
         throw new ProcessLocalQueuedLockTimeoutError({ key, timeoutMs });
       }
 
-      started = true;
+      transitionWaitState({ kind: "started" });
 
       return work();
     });
@@ -171,56 +189,43 @@ function runInProcessQueue<T>(
   }
 
   return new Promise<T>((resolve, reject) => {
-    timeout = setTimeout(() => {
-      if (started) {
-        return;
-      }
-
-      timedOut = true;
-      reject(new ProcessLocalQueuedLockTimeoutError({ key, timeoutMs }));
-    }, timeoutMs);
-
-    if (signal) {
-      const onAbort = () => {
-        if (started) {
+    if (state.kind === "waiting") {
+      state.timeout = setTimeout(() => {
+        if (state.kind !== "waiting") {
           return;
         }
 
-        aborted = true;
-        reject(lockAbortError(key, signal));
-      };
+        transitionWaitState({ kind: "timed-out" });
+        reject(new ProcessLocalQueuedLockTimeoutError({ key, timeoutMs }));
+      }, timeoutMs);
 
-      signal.addEventListener("abort", onAbort, { once: true });
-      removeAbortListener = () => {
-        signal.removeEventListener("abort", onAbort);
-      };
+      if (signal) {
+        const onAbort = () => {
+          if (state.kind !== "waiting") {
+            return;
+          }
+
+          transitionWaitState({ kind: "aborted" });
+          reject(lockAbortError(key, signal));
+        };
+
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        if (state.kind === "waiting") {
+          state.removeAbortListener = () => {
+            signal.removeEventListener("abort", onAbort);
+          };
+        }
+      }
     }
 
     next.then(
       (value) => {
-        if (timeout) {
-          clearTimeout(timeout);
-          timeout = undefined;
-        }
-
-        if (removeAbortListener) {
-          removeAbortListener();
-          removeAbortListener = undefined;
-        }
-
+        transitionWaitState({ kind: "started" });
         resolve(value);
       },
       (error: unknown) => {
-        if (timeout) {
-          clearTimeout(timeout);
-          timeout = undefined;
-        }
-
-        if (removeAbortListener) {
-          removeAbortListener();
-          removeAbortListener = undefined;
-        }
-
+        transitionWaitState({ kind: "started" });
         reject(error);
       },
     );

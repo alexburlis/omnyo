@@ -15,6 +15,12 @@ interface ExitingStep {
   direction: StepDirection;
 }
 
+interface StepTransitionState {
+  shownKey: string;
+  entering: StepDirection | null;
+  exiting: ExitingStep | null;
+}
+
 export function StepTransition({
   stepKey,
   direction = "forward",
@@ -31,17 +37,21 @@ export function StepTransition({
     node: children,
   });
 
-  const [shownKey, setShownKey] = useState(stepKey);
-  const [entering, setEntering] = useState<StepDirection | null>(null);
-  const [exiting, setExiting] = useState<ExitingStep | null>(null);
+  const [state, setState] = useState<StepTransitionState>(() => ({
+    shownKey: stepKey,
+    entering: null,
+    exiting: null,
+  }));
 
-  if (shownKey !== stepKey) {
-    setShownKey(stepKey);
-    setEntering(direction);
-    setExiting({
-      key: rendered.current.key,
-      node: rendered.current.node,
-      direction,
+  if (state.shownKey !== stepKey) {
+    setState({
+      shownKey: stepKey,
+      entering: direction,
+      exiting: {
+        key: rendered.current.key,
+        node: rendered.current.node,
+        direction,
+      },
     });
   }
 
@@ -50,15 +60,20 @@ export function StepTransition({
   });
 
   useEffect(() => {
-    if (exiting === null) return;
+    if (state.exiting === null) return;
 
     const timer = window.setTimeout(
-      () => setExiting(null),
+      () =>
+        setState((current) =>
+          current.exiting === null ? current : { ...current, exiting: null },
+        ),
       MOTION_DURATION_MS.fast + TRANSITION_FALLBACK_SLACK_MS,
     );
 
     return () => window.clearTimeout(timer);
-  }, [exiting]);
+  }, [state.exiting]);
+
+  const { entering, exiting } = state;
 
   return (
     <div className={cn("grid min-w-0", className)}>

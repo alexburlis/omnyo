@@ -159,6 +159,12 @@ export function runGit(
   });
 }
 
+type GitProcessPhase =
+  | { kind: "running"; timer: ReturnType<typeof setTimeout> | undefined }
+  | { kind: "timed-out" }
+  | { kind: "overflowed" }
+  | { kind: "settled" };
+
 function runGitAdmitted(
   args: string[],
   options: RunGitOptions,
@@ -167,10 +173,7 @@ function runGitAdmitted(
     const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
     const stdout = createGitOutputBuffer(maxOutputBytes);
     const stderr = createGitOutputBuffer(maxOutputBytes);
-    let settled = false;
-    let timedOut = false;
-    let overflowed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let phase: GitProcessPhase = { kind: "running", timer: undefined };
 
     const child = spawnPortableOutputProcess({
       command: "git",
@@ -196,40 +199,49 @@ function runGitAdmitted(
       signalGit("SIGTERM");
     };
 
-    const release = (): void => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
+    const transitionPhase = (
+      next: Exclude<GitProcessPhase, { kind: "running" }>,
+    ): boolean => {
+      if (phase.kind === "settled") {
+        return false;
       }
 
-      options.signal?.removeEventListener("abort", onAbort);
+      if (phase.kind === "running" && phase.timer !== undefined) {
+        clearTimeout(phase.timer);
+      }
+
+      phase = next;
+
+      if (next.kind === "settled") {
+        options.signal?.removeEventListener("abort", onAbort);
+      }
+
+      return true;
     };
 
     const fail = (error: WorkspaceError): void => {
-      if (settled) {
+      if (!transitionPhase({ kind: "settled" })) {
         return;
       }
 
-      settled = true;
-      release();
       reject(error);
     };
 
     const succeed = (result: GitCommandResult): void => {
-      if (settled) {
+      if (!transitionPhase({ kind: "settled" })) {
         return;
       }
 
-      settled = true;
-      release();
       resolve(result);
     };
 
     const readInto = (buffer: GitOutputBuffer) => {
       return (chunk: Buffer): void => {
         if (!buffer.append(chunk)) {
-          overflowed = true;
-          signalGit("SIGKILL");
+          if (phase.kind === "running") {
+            transitionPhase({ kind: "overflowed" });
+            signalGit("SIGKILL");
+          }
         }
       };
     };
@@ -260,7 +272,7 @@ function runGitAdmitted(
         return;
       }
 
-      if (timedOut) {
+      if (phase.kind === "timed-out") {
         fail(
           new WorkspaceError(
             "git_command_timeout",
@@ -271,7 +283,7 @@ function runGitAdmitted(
         return;
       }
 
-      if (overflowed) {
+      if (phase.kind === "overflowed") {
         fail(
           new WorkspaceError(
             "git_command_failed",
@@ -297,9 +309,13 @@ function runGitAdmitted(
       fail(createGitCommandFailedError(args, trimOutput(result.stderr)));
     });
 
-    if (options.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        timedOut = true;
+    if (options.timeoutMs !== undefined && phase.kind === "running") {
+      phase.timer = setTimeout(() => {
+        if (phase.kind !== "running") {
+          return;
+        }
+
+        transitionPhase({ kind: "timed-out" });
         signalGit("SIGTERM");
       }, options.timeoutMs);
     }

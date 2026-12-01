@@ -61,6 +61,16 @@ function isPressTargetAllowed(
   );
 }
 
+type LongPressInteraction =
+  | { kind: "idle" }
+  | { kind: "blocked-touch" }
+  | { kind: "triggered" }
+  | {
+      kind: "pressing";
+      timerId: number;
+      press: LongPressOrigin & { pointerId: number };
+    };
+
 export function CompactLongPressMenu({
   children,
   disabled = false,
@@ -75,37 +85,30 @@ export function CompactLongPressMenu({
   const [uncontrolledOpen, setOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const [hasOpened, setHasOpened] = useState(false);
-  const timerRef = useRef<number | null>(null);
 
-  const pressRef = useRef<(LongPressOrigin & { pointerId: number }) | null>(
-    null,
-  );
+  const interactionRef = useRef<LongPressInteraction>({ kind: "idle" });
 
-  const suppressClickRef = useRef(false);
+  const resetInteraction = useCallback(() => {
+    const current = interactionRef.current;
 
-  const blockedTouchPressRef = useRef(false);
-
-  const clearPress = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+    if (current.kind === "pressing") {
+      window.clearTimeout(current.timerId);
     }
 
-    pressRef.current = null;
+    interactionRef.current = { kind: "idle" };
   }, []);
 
   useEffect(() => {
     trackLongPressScrolls(window);
 
-    return clearPress;
-  }, [clearPress]);
+    return resetInteraction;
+  }, [resetInteraction]);
 
   useEffect(() => {
     if (disabled || dragging) {
-      clearPress();
-      suppressClickRef.current = false;
+      resetInteraction();
     }
-  }, [clearPress, disabled, dragging]);
+  }, [disabled, dragging, resetInteraction]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -118,21 +121,19 @@ export function CompactLongPressMenu({
 
   useEffect(() => {
     if (!dragging) return;
-    clearPress();
+    resetInteraction();
 
     if (open) handleOpenChange(false);
-  }, [clearPress, dragging, handleOpenChange, open]);
+  }, [dragging, handleOpenChange, open, resetInteraction]);
 
   const openMenu = useCallback(() => {
-    clearPress();
     setHasOpened(true);
     handleOpenChange(true);
-  }, [clearPress, handleOpenChange]);
+  }, [handleOpenChange]);
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
-      suppressClickRef.current = false;
-      blockedTouchPressRef.current = false;
+      resetInteraction();
 
       if (disabled || dragging) {
         return;
@@ -155,7 +156,6 @@ export function CompactLongPressMenu({
       }
 
       claimPressEvent(event.nativeEvent);
-      clearPress();
 
       const origin = beginLongPress(
         event.currentTarget,
@@ -164,60 +164,69 @@ export function CompactLongPressMenu({
       );
 
       if (origin === null) {
-        blockedTouchPressRef.current = true;
+        interactionRef.current = { kind: "blocked-touch" };
 
         return;
       }
 
-      pressRef.current = { ...origin, pointerId: event.pointerId };
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        const press = pressRef.current;
+      const press = { ...origin, pointerId: event.pointerId };
 
-        if (press === null) {
+      const timerId = window.setTimeout(() => {
+        const current = interactionRef.current;
+
+        if (current.kind !== "pressing") {
           return;
         }
 
-        pressRef.current = null;
+        if (!isLongPressIntact(current.press)) {
+          interactionRef.current = { kind: "idle" };
 
-        if (!isLongPressIntact(press)) {
           return;
         }
 
-        suppressClickRef.current = true;
+        interactionRef.current = { kind: "triggered" };
         openMenu();
       }, LONG_PRESS_MS);
+
+      interactionRef.current = { kind: "pressing", timerId, press };
     },
-    [clearPress, disabled, dragging, openMenu, shouldStartPress],
+    [disabled, dragging, openMenu, resetInteraction, shouldStartPress],
   );
 
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
-      const press = pressRef.current;
+      const current = interactionRef.current;
 
-      if (press === null || press.pointerId !== event.pointerId) {
+      if (
+        current.kind !== "pressing" ||
+        current.press.pointerId !== event.pointerId
+      ) {
         return;
       }
 
       if (
-        Math.abs(event.clientX - press.x) > LONG_PRESS_MOVE_SLOP_PX ||
-        Math.abs(event.clientY - press.y) > LONG_PRESS_MOVE_SLOP_PX
+        Math.abs(event.clientX - current.press.x) > LONG_PRESS_MOVE_SLOP_PX ||
+        Math.abs(event.clientY - current.press.y) > LONG_PRESS_MOVE_SLOP_PX
       ) {
-        clearPress();
+        resetInteraction();
       }
     },
-    [clearPress],
+    [resetInteraction],
   );
 
   const handlePointerEnd = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
-      blockedTouchPressRef.current = false;
+      const current = interactionRef.current;
 
-      if (pressRef.current?.pointerId === event.pointerId) {
-        clearPress();
+      if (
+        current.kind === "blocked-touch" ||
+        (current.kind === "pressing" &&
+          current.press.pointerId === event.pointerId)
+      ) {
+        resetInteraction();
       }
     },
-    [clearPress],
+    [resetInteraction],
   );
 
   const handleContextMenu = useCallback(
@@ -237,45 +246,50 @@ export function CompactLongPressMenu({
       }
 
       event.preventDefault();
-      const press = pressRef.current;
+      const current = interactionRef.current;
 
       if (
-        blockedTouchPressRef.current ||
-        (press !== null && !isLongPressIntact(press))
+        current.kind === "blocked-touch" ||
+        (current.kind === "pressing" && !isLongPressIntact(current.press))
       ) {
-        clearPress();
+        resetInteraction();
 
         return;
       }
 
-      if (press !== null) {
-        suppressClickRef.current = true;
+      if (current.kind === "pressing") {
+        window.clearTimeout(current.timerId);
+        interactionRef.current = { kind: "triggered" };
+      } else {
+        resetInteraction();
       }
 
       openMenu();
     },
-    [clearPress, disabled, dragging, openMenu, shouldStartPress],
+    [disabled, dragging, openMenu, resetInteraction, shouldStartPress],
   );
 
   const handleClickCapture = useCallback(
     (event: ReactMouseEvent<HTMLElement> | MouseEvent) => {
-      if (!suppressClickRef.current) {
+      if (interactionRef.current.kind !== "triggered") {
         return;
       }
 
-      suppressClickRef.current = false;
+      interactionRef.current = { kind: "idle" };
       event.preventDefault();
       event.stopPropagation();
     },
     [],
   );
 
+  const clearSuppressedClick = useCallback(() => {
+    if (interactionRef.current.kind === "triggered") {
+      interactionRef.current = { kind: "idle" };
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
-
-    const clearSuppressedClick = () => {
-      suppressClickRef.current = false;
-    };
 
     document.addEventListener("click", handleClickCapture, true);
     document.addEventListener("pointerdown", clearSuppressedClick, true);
@@ -286,20 +300,16 @@ export function CompactLongPressMenu({
       document.removeEventListener("pointerdown", clearSuppressedClick, true);
       document.removeEventListener("keydown", clearSuppressedClick, true);
     };
-  }, [handleClickCapture, open]);
+  }, [clearSuppressedClick, handleClickCapture, open]);
 
   const menu = (
     <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuContent
         mobileTitle={label}
         aria-label={label}
-        onPointerDownCapture={() => {
-          suppressClickRef.current = false;
-        }}
+        onPointerDownCapture={clearSuppressedClick}
         onClickCapture={handleClickCapture}
-        onKeyDownCapture={() => {
-          suppressClickRef.current = false;
-        }}
+        onKeyDownCapture={clearSuppressedClick}
       >
         {items}
       </DropdownMenuContent>
@@ -316,9 +326,7 @@ export function CompactLongPressMenu({
         onPointerCancel={handlePointerEnd}
         onContextMenu={handleContextMenu}
         onClickCapture={handleClickCapture}
-        onKeyDownCapture={() => {
-          suppressClickRef.current = false;
-        }}
+        onKeyDownCapture={clearSuppressedClick}
       >
         {children}
       </Slot>

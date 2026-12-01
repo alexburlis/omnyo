@@ -39,22 +39,42 @@ function focusDialog(): void {
   });
 }
 
+interface SiteConsentState {
+  saved: ConsentChoice | null;
+  regionDefault: ConsentDefault;
+  granted: ConsentGrants;
+  objecting: boolean;
+  banner: { kind: "closed" } | { kind: "open"; failed: boolean };
+  pageHasControl: boolean;
+}
+
 export function SiteConsent() {
-  const [saved, setSaved] = useState<ConsentChoice | null>(null);
-  const [regionDefault, setRegionDefault] = useState<ConsentDefault>(null);
-  const [granted, setGranted] = useState<ConsentGrants>(NO_GRANTS);
-  const [objecting, setObjecting] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [pageHasControl, setPageHasControl] = useState(true);
+  const [state, setState] = useState<SiteConsentState>({
+    saved: null,
+    regionDefault: null,
+    granted: NO_GRANTS,
+    objecting: false,
+    banner: { kind: "closed" },
+    pageHasControl: true,
+  });
+
   const opener = useRef<HTMLElement | null>(null);
 
   const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+    select: (routerState) => routerState.location.pathname,
   });
 
   const changeOpen = (next: boolean) => {
-    setOpen(next);
+    setState((current) => ({
+      ...current,
+      banner: next
+        ? {
+            kind: "open",
+            failed:
+              current.banner.kind === "open" ? current.banner.failed : false,
+          }
+        : { kind: "closed" },
+    }));
 
     if (next) return;
     const target = opener.current;
@@ -65,15 +85,25 @@ export function SiteConsent() {
   };
 
   useEffect(() => {
-    setPageHasControl(document.querySelector(SETTINGS_TRIGGER) !== null);
+    const pageHasControl = document.querySelector(SETTINGS_TRIGGER) !== null;
+    setState((current) =>
+      current.pageHasControl === pageHasControl
+        ? current
+        : { ...current, pageHasControl },
+    );
   }, [pathname]);
 
   useEffect(() => {
     const choice = storedChoice();
     const current = consentGrants();
-    setSaved(choice);
-    setGranted(current);
-    setObjecting(browserObjects());
+    const objecting = browserObjects();
+
+    setState((prev) => ({
+      ...prev,
+      saved: choice,
+      granted: current,
+      objecting,
+    }));
 
     removePosthogStorage();
 
@@ -82,8 +112,17 @@ export function SiteConsent() {
 
     void loadConsentDefault().then((value) => {
       if (disposed) return;
-      setRegionDefault(value);
-      setOpen((now) => now || value === null);
+
+      setState((prev) => ({
+        ...prev,
+        regionDefault: value,
+        banner:
+          prev.banner.kind === "open"
+            ? prev.banner
+            : value === null
+              ? { kind: "open", failed: false }
+              : { kind: "closed" },
+      }));
     });
 
     return () => {
@@ -92,9 +131,9 @@ export function SiteConsent() {
   }, []);
 
   useEffect(() => {
-    if (!granted.analytics && !granted.diagnostics) return;
+    if (!state.granted.analytics && !state.granted.diagnostics) return;
 
-    if (granted.diagnostics) startBrowserErrors();
+    if (state.granted.diagnostics) startBrowserErrors();
 
     const stopWatching = watchConsentWithdrawal({
       channelName: CONSENT_CHANNEL,
@@ -102,8 +141,8 @@ export function SiteConsent() {
         const now = consentGrants();
 
         return (
-          (!granted.analytics || now.analytics) &&
-          (!granted.diagnostics || now.diagnostics)
+          (!state.granted.analytics || now.analytics) &&
+          (!state.granted.diagnostics || now.diagnostics)
         );
       },
       onWithdraw: () => {
@@ -112,16 +151,20 @@ export function SiteConsent() {
         if (!now.analytics) stopSiteUsage();
 
         if (!now.diagnostics) stopBrowserErrors();
-        setGranted(now);
-        setSaved(storedChoice());
-        setObjecting(browserObjects());
+
+        setState((prev) => ({
+          ...prev,
+          granted: now,
+          saved: storedChoice(),
+          objecting: browserObjects(),
+        }));
       },
     });
 
     return () => {
       stopWatching();
     };
-  }, [granted]);
+  }, [state.granted]);
 
   useEffect(() => {
     const openFromPage = (event: MouseEvent) => {
@@ -131,7 +174,7 @@ export function SiteConsent() {
       if (control === null) return;
       event.preventDefault();
       opener.current = control instanceof HTMLElement ? control : null;
-      setOpen(true);
+      changeOpen(true);
       focusDialog();
     };
 
@@ -141,22 +184,24 @@ export function SiteConsent() {
   }, []);
 
   useEffect(() => {
-    if (granted.analytics)
+    if (state.granted.analytics)
       sendSiteUsage({ name: "route_view", route: siteRoute(pathname) });
-  }, [pathname, granted.analytics]);
+  }, [pathname, state.granted.analytics]);
 
   const save = (next: ConsentGrants) => {
     const withdrew =
-      (granted.analytics && !next.analytics) ||
-      (granted.diagnostics && !next.diagnostics);
+      (state.granted.analytics && !next.analytics) ||
+      (state.granted.diagnostics && !next.diagnostics);
 
     try {
       savePurposeChoices(next);
     } catch {
       stopOptionalTools();
-      setGranted(NO_GRANTS);
-      setFailed(true);
-      setOpen(true);
+      setState((prev) => ({
+        ...prev,
+        granted: NO_GRANTS,
+        banner: { kind: "open", failed: true },
+      }));
 
       return;
     }
@@ -167,19 +212,31 @@ export function SiteConsent() {
       if (!next.diagnostics) stopBrowserErrors();
     }
 
-    setFailed(false);
-    setSaved(storedChoice());
-    setGranted(consentGrants());
-    changeOpen(false);
+    setState((prev) => ({
+      ...prev,
+      saved: storedChoice(),
+      granted: consentGrants(),
+      banner: { kind: "closed" },
+    }));
+
+    const target = opener.current;
+    opener.current = null;
+
+    if (target?.isConnected === true)
+      requestAnimationFrame(() => target.focus({ preventScroll: true }));
   };
 
   return (
     <ConsentBanner
-      key={`${granted.analytics}:${granted.diagnostics}`}
-      choice={saved ?? (regionDefault === "rejected" ? "rejected" : null)}
-      open={open}
+      key={`${state.granted.analytics}:${state.granted.diagnostics}`}
+      choice={
+        state.saved ?? (state.regionDefault === "rejected" ? "rejected" : null)
+      }
+      open={state.banner.kind === "open"}
       onOpenChange={changeOpen}
-      classes={pageHasControl ? { trigger: "omnyo-consent-page-control" } : {}}
+      classes={
+        state.pageHasControl ? { trigger: "omnyo-consent-page-control" } : {}
+      }
       onChoose={(value) =>
         save({
           analytics: value === "accepted",
@@ -194,13 +251,13 @@ export function SiteConsent() {
         close: "Close cookie settings",
       }}
       status={
-        objecting
+        state.objecting
           ? "Your browser asks sites not to track you, so these stay off."
           : undefined
       }
       description="Burlis Management GmbH would like to count use of this website and receive browser error reports. Usage counts contain no visitor ID or search text. The site works the same either way."
       error={
-        failed
+        state.banner.kind === "open" && state.banner.failed
           ? "Your choice couldn’t be saved. Allow cookies for this site and try again."
           : undefined
       }
@@ -222,14 +279,14 @@ export function SiteConsent() {
           {
             id: "analytics",
             label: "Usage analytics",
-            enabled: granted.analytics,
+            enabled: state.granted.analytics,
             description:
               "Counts page sections, download clicks, result-count ranges and interest in kinds of public listings. No recordings, visitor ID or search terms. See Privacy for collection availability.",
           },
           {
             id: "diagnostics",
             label: "Error reports",
-            enabled: granted.diagnostics,
+            enabled: state.granted.diagnostics,
             description:
               "Sentry (EU) receives the technical details of an error in your browser, such as the failing code and your browser version, so we can fix it.",
           },

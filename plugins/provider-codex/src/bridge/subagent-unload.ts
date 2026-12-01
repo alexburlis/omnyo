@@ -59,9 +59,17 @@ interface PendingUnload {
   resolve(): void;
 }
 
+type SweepState =
+  | { kind: "idle" }
+  | { kind: "running"; promise: Promise<void> }
+  | { kind: "resweepQueued"; promise: Promise<void> };
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected sweep state: ${JSON.stringify(value)}`);
+}
+
 export class SubAgentUnloader {
-  private sweeping: Promise<void> | null = null;
-  private sweepAgain = false;
+  private sweepState: SweepState = { kind: "idle" };
   private subAgentsSeen = false;
   private holds = 0;
   private mainTurnEpoch = 0;
@@ -127,9 +135,17 @@ export class SubAgentUnloader {
     const deadline = Date.now() + SUBAGENT_UNLOAD_WAIT_LIMIT_MS;
 
     while (Date.now() < deadline) {
-      if (this.sweeping !== null) {
-        await Promise.race([this.sweeping, delay(deadline - Date.now())]);
-        continue;
+      const state = this.sweepState;
+
+      switch (state.kind) {
+        case "running":
+        case "resweepQueued":
+          await Promise.race([state.promise, delay(deadline - Date.now())]);
+          continue;
+        case "idle":
+          break;
+        default:
+          assertNever(state);
       }
 
       if (this.pending.size === 0) return;
@@ -144,26 +160,46 @@ export class SubAgentUnloader {
   }
 
   private sweep(): void {
-    if (this.sweeping !== null) {
-      this.sweepAgain = true;
+    const current = this.sweepState;
 
-      return;
+    switch (current.kind) {
+      case "running":
+        this.sweepState = { kind: "resweepQueued", promise: current.promise };
+
+        return;
+      case "resweepQueued":
+        return;
+      case "idle":
+        break;
+      default:
+        assertNever(current);
     }
 
-    this.sweeping = this.unloadFinishedSubAgents()
+    const promise = this.unloadFinishedSubAgents()
       .catch((error: unknown) => {
         this.host.warn(
           `codex could not unload finished sub-agents: ${error instanceof Error ? error.message : String(error)}`,
         );
       })
       .finally(() => {
-        this.sweeping = null;
+        const settledState = this.sweepState;
 
-        if (this.sweepAgain) {
-          this.sweepAgain = false;
-          this.sweep();
+        switch (settledState.kind) {
+          case "resweepQueued":
+            this.sweepState = { kind: "idle" };
+            this.sweep();
+            break;
+          case "running":
+            this.sweepState = { kind: "idle" };
+            break;
+          case "idle":
+            break;
+          default:
+            assertNever(settledState);
         }
       });
+
+    this.sweepState = { kind: "running", promise };
   }
 
   private async unloadFinishedSubAgents(): Promise<void> {
