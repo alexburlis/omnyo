@@ -156,14 +156,22 @@ function buildSdkPermissionOptions(
   };
 }
 
+type SdkInputStreamState =
+  | { kind: "open"; queue: QueuedSdkInputMessage[] }
+  | {
+      kind: "waiting";
+      resolve: (value: IteratorResult<SDKUserMessage>) => void;
+    }
+  | {
+      kind: "draining";
+      resolve: ((value: IteratorResult<SDKUserMessage>) => void) | null;
+    }
+  | { kind: "closed" };
+
 export class SdkSession {
   private query: Query | undefined;
   private sessionId: string | undefined;
-  private inputResolve:
-    | ((value: IteratorResult<SDKUserMessage>) => void)
-    | null = null;
-  private readonly inputQueue: QueuedSdkInputMessage[] = [];
-  private inputDone = false;
+  private inputState: SdkInputStreamState = { kind: "open", queue: [] };
   private readonly abortController = new AbortController();
   private readonly completion: Promise<void>;
   private complete: (() => void) | null = null;
@@ -187,7 +195,9 @@ export class SdkSession {
   }
 
   canPushInput(): boolean {
-    return !this.inputDone;
+    return (
+      this.inputState.kind === "open" || this.inputState.kind === "waiting"
+    );
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
@@ -326,7 +336,10 @@ export class SdkSession {
       ...(promptId !== undefined ? { uuid: promptId } : {}),
     };
 
-    if (this.inputDone) {
+    if (
+      this.inputState.kind === "closed" ||
+      this.inputState.kind === "draining"
+    ) {
       return Promise.reject(new Error("Claude SDK input stream is closed"));
     }
 
@@ -339,16 +352,16 @@ export class SdkSession {
       rejectConsumed = reject;
     });
 
-    if (this.inputResolve) {
-      const resolve = this.inputResolve;
-      this.inputResolve = null;
+    if (this.inputState.kind === "waiting") {
+      const resolve = this.inputState.resolve;
+      this.inputState = { kind: "open", queue: [] };
       resolve({ value: message, done: false });
       resolveConsumed();
 
       return consumed;
     }
 
-    this.inputQueue.push({
+    this.inputState.queue.push({
       message,
       rejectConsumed,
       resolveConsumed,
@@ -358,22 +371,19 @@ export class SdkSession {
   }
 
   stop(): void {
-    this.inputDone = true;
-    this.rejectQueuedInputs("Claude SDK session stopped before input consumed");
-    this.resolveInputDone();
+    this.closeInput("Claude SDK session stopped before input consumed");
     this.abortController.abort();
     this.query?.close();
     this.query = undefined;
   }
 
   async closeGracefully(timeoutMs: number): Promise<void> {
-    this.inputDone = true;
-    this.rejectQueuedInputs("Claude SDK session closed before input consumed");
+    this.beginInputDrain("Claude SDK session closed before input consumed");
 
     const query = this.query;
 
     if (!query) {
-      this.resolveInputDone();
+      this.finishInputClose();
 
       return;
     }
@@ -404,7 +414,7 @@ export class SdkSession {
 
   private async interruptAndDrain(query: Query): Promise<void> {
     await query.interrupt();
-    this.resolveInputDone();
+    this.finishInputClose();
     await this.completion;
   }
 
@@ -415,8 +425,15 @@ export class SdkSession {
       [Symbol.asyncIterator]() {
         return {
           async next(): Promise<IteratorResult<SDKUserMessage>> {
-            if (self.inputQueue.length > 0) {
-              const queued = self.inputQueue.shift();
+            if (self.inputState.kind === "closed") {
+              return { value: undefined, done: true };
+            }
+
+            if (
+              self.inputState.kind === "open" &&
+              self.inputState.queue.length > 0
+            ) {
+              const queued = self.inputState.queue.shift();
 
               if (!queued) {
                 return { value: undefined, done: true };
@@ -427,20 +444,18 @@ export class SdkSession {
               return { value: queued.message, done: false };
             }
 
-            if (self.inputDone) {
-              return { value: undefined, done: true };
-            }
-
             return new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
-              self.inputResolve = resolve;
+              if (self.inputState.kind === "draining") {
+                self.inputState = { kind: "draining", resolve };
+              } else {
+                self.inputState = { kind: "waiting", resolve };
+              }
             });
           },
           async return(): Promise<IteratorResult<SDKUserMessage>> {
-            self.inputDone = true;
-            self.rejectQueuedInputs(
+            self.closeInput(
               "Claude SDK input iterator closed before input consumed",
             );
-            self.resolveInputDone();
 
             return { value: undefined, done: true };
           },
@@ -449,25 +464,47 @@ export class SdkSession {
     };
   }
 
-  private resolveInputDone(): void {
-    if (!this.inputResolve) return;
-    const resolve = this.inputResolve;
-    this.inputResolve = null;
-    resolve({ value: undefined, done: true });
-  }
+  private beginInputDrain(message: string): void {
+    const previous = this.inputState;
 
-  private rejectQueuedInputs(message: string): void {
+    if (previous.kind === "closed" || previous.kind === "draining") {
+      return;
+    }
+
+    if (previous.kind === "waiting") {
+      this.inputState = { kind: "draining", resolve: previous.resolve };
+
+      return;
+    }
+
+    this.inputState = { kind: "draining", resolve: null };
+
+    if (previous.queue.length === 0) {
+      return;
+    }
+
     const error = new Error(message);
 
-    while (this.inputQueue.length > 0) {
-      const queued = this.inputQueue.shift();
-
-      if (!queued) {
-        return;
-      }
-
+    for (const queued of previous.queue) {
       queued.rejectConsumed(error);
     }
+  }
+
+  private finishInputClose(): void {
+    const previous = this.inputState;
+    this.inputState = { kind: "closed" };
+
+    if (
+      (previous.kind === "waiting" || previous.kind === "draining") &&
+      previous.resolve !== null
+    ) {
+      previous.resolve({ value: undefined, done: true });
+    }
+  }
+
+  private closeInput(message: string): void {
+    this.beginInputDrain(message);
+    this.finishInputClose();
   }
 
   private async consumeStream(): Promise<void> {
@@ -498,9 +535,7 @@ export class SdkSession {
         ),
       );
     } finally {
-      this.inputDone = true;
-      this.rejectQueuedInputs("Claude SDK stream ended before input consumed");
-      this.resolveInputDone();
+      this.closeInput("Claude SDK stream ended before input consumed");
       this.query = undefined;
 
       if (this.complete) {

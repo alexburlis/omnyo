@@ -64,59 +64,122 @@ interface KeepAwakeHostDependencies {
   ): KeepAwakeChild;
 }
 
+type KeepAwakeHostState =
+  | {
+      kind: "disabled";
+      lifecycleSignal: AbortSignal | null;
+      restartDelayMs: number;
+    }
+  | {
+      kind: "running";
+      child: KeepAwakeChild;
+      startedAt: number;
+      restartDelayMs: number;
+      workerLease: ExperimentalHostWorkerLease;
+      lifecycleSignal: AbortSignal;
+    }
+  | {
+      kind: "backoff";
+      timer: ReturnType<typeof setTimeout>;
+      nextDelayMs: number;
+      workerLease: ExperimentalHostWorkerLease;
+      lifecycleSignal: AbortSignal;
+    }
+  | { kind: "disposed" };
+
 export function createKeepAwakeHostEntry(deps: KeepAwakeHostDependencies) {
-  let child: KeepAwakeChild | null = null;
-  let lifecycleSignal: AbortSignal | null = null;
-  let desiredEnabled = false;
-  let restartTimer: ReturnType<typeof setTimeout> | null = null;
-  let restartDelayMs = RESTART_DELAY_MS;
-  let workerLease: ExperimentalHostWorkerLease | null = null;
+  let state: KeepAwakeHostState = {
+    kind: "disabled",
+    lifecycleSignal: null,
+    restartDelayMs: RESTART_DELAY_MS,
+  };
+
   const command = keepAwakeCommand(deps.platform, deps.pid);
   const now = deps.now ?? Date.now;
 
-  function clearRestart(): void {
-    if (restartTimer === null) return;
-    clearTimeout(restartTimer);
-    restartTimer = null;
-  }
-
-  function stop(): void {
-    const active = child;
-    child = null;
-    active?.kill("SIGTERM");
-  }
-
-  function releaseWorkerLease(): void {
-    const lease = workerLease;
-    workerLease = null;
+  function releaseWorkerLease(lease: ExperimentalHostWorkerLease | null): void {
     void lease?.dispose();
   }
 
-  function scheduleRestart(): void {
-    if (
-      restartTimer !== null ||
-      !desiredEnabled ||
-      lifecycleSignal?.aborted === true
-    ) {
+  function clearActiveResources(
+    current: KeepAwakeHostState,
+    preserveLease: boolean,
+  ): ExperimentalHostWorkerLease | null {
+    switch (current.kind) {
+      case "running": {
+        current.child.kill("SIGTERM");
+
+        if (preserveLease) {
+          return current.workerLease;
+        }
+
+        releaseWorkerLease(current.workerLease);
+
+        return null;
+      }
+
+      case "backoff": {
+        clearTimeout(current.timer);
+
+        if (preserveLease) {
+          return current.workerLease;
+        }
+
+        releaseWorkerLease(current.workerLease);
+
+        return null;
+      }
+
+      case "disabled":
+      case "disposed":
+        return null;
+    }
+  }
+
+  function scheduleRestart(
+    lifecycleSignal: AbortSignal,
+    workerLease: ExperimentalHostWorkerLease,
+    delayMs: number,
+  ): void {
+    if (lifecycleSignal.aborted || state.kind === "disposed") {
+      releaseWorkerLease(workerLease);
+      state = { kind: "disposed" };
+
       return;
     }
 
-    const delayMs = restartDelayMs;
-    restartDelayMs = Math.min(restartDelayMs * 2, MAX_RESTART_DELAY_MS);
-    restartTimer = setTimeout(() => {
-      restartTimer = null;
-      start();
+    const nextDelayMs = Math.min(delayMs * 2, MAX_RESTART_DELAY_MS);
+
+    const timer = setTimeout(() => {
+      if (state.kind !== "backoff" || state.timer !== timer) {
+        return;
+      }
+
+      startChild(state.lifecycleSignal, state.workerLease, state.nextDelayMs);
     }, delayMs);
+
+    state = {
+      kind: "backoff",
+      timer,
+      nextDelayMs,
+      workerLease,
+      lifecycleSignal,
+    };
   }
 
-  function start(): void {
+  function startChild(
+    lifecycleSignal: AbortSignal,
+    workerLease: ExperimentalHostWorkerLease,
+    restartDelayMs: number,
+  ): void {
     if (
-      child !== null ||
-      restartTimer !== null ||
-      !desiredEnabled ||
       command === null ||
-      lifecycleSignal?.aborted === true
+      lifecycleSignal.aborted ||
+      state.kind === "disposed"
     ) {
+      releaseWorkerLease(workerLease);
+      state = { kind: "disposed" };
+
       return;
     }
 
@@ -125,64 +188,102 @@ export function createKeepAwakeHostEntry(deps: KeepAwakeHostDependencies) {
     try {
       next = deps.spawn(command.command, command.args, { stdio: "ignore" });
     } catch {
-      scheduleRestart();
+      scheduleRestart(lifecycleSignal, workerLease, restartDelayMs);
 
       return;
     }
 
-    child = next;
     const startedAt = now();
-
-    const clear = (): void => {
-      if (child !== next) return;
-      child = null;
-
-      if (now() - startedAt >= SETTLED_CHILD_MS) {
-        restartDelayMs = RESTART_DELAY_MS;
-      }
-
-      scheduleRestart();
+    state = {
+      kind: "running",
+      child: next,
+      startedAt,
+      restartDelayMs,
+      workerLease,
+      lifecycleSignal,
     };
 
-    next.once("error", clear);
-    next.once("exit", clear);
+    const onChildExit = (): void => {
+      if (state.kind !== "running" || state.child !== next) {
+        return;
+      }
+
+      const settledDelayMs =
+        now() - state.startedAt >= SETTLED_CHILD_MS
+          ? RESTART_DELAY_MS
+          : state.restartDelayMs;
+
+      scheduleRestart(state.lifecycleSignal, state.workerLease, settledDelayMs);
+    };
+
+    next.once("error", onChildExit);
+    next.once("exit", onChildExit);
   }
 
   function disposeState(): void {
-    desiredEnabled = false;
-    clearRestart();
-    stop();
-    releaseWorkerLease();
+    if (state.kind === "disposed") {
+      return;
+    }
+
+    const previous = state;
+    state = { kind: "disposed" };
+    clearActiveResources(previous, false);
   }
 
   function bindLifecycle(signal: AbortSignal): void {
-    if (lifecycleSignal === signal) return;
-    lifecycleSignal = signal;
-    signal.addEventListener("abort", disposeState, { once: true });
+    if (state.kind === "disposed") {
+      return;
+    }
+
+    if (state.lifecycleSignal !== signal) {
+      signal.addEventListener("abort", disposeState, { once: true });
+
+      if (state.kind === "disabled") {
+        state = { ...state, lifecycleSignal: signal };
+      }
+    }
   }
 
   function status(): { enabled: boolean; supported: boolean } {
-    return { enabled: child !== null, supported: command !== null };
+    return {
+      enabled: state.kind === "running",
+      supported: command !== null,
+    };
   }
 
   return experimental_defineHostEntry({
     contract: keepAwakeHostContract,
     handlers: {
       setEnabled(input, context) {
-        bindLifecycle(context.lifecycle.signal);
-        desiredEnabled = command !== null && input.enabled;
+        const signal = context.lifecycle.signal;
 
-        if (!desiredEnabled) {
-          restartDelayMs = RESTART_DELAY_MS;
-          clearRestart();
-          stop();
-          releaseWorkerLease();
+        if (signal.aborted || state.kind === "disposed") {
+          disposeState();
 
           return status();
         }
 
-        workerLease ??= context.experimental_retainWorker();
-        start();
+        bindLifecycle(signal);
+        const shouldEnable = command !== null && input.enabled;
+
+        if (!shouldEnable) {
+          const previous = state;
+          state = {
+            kind: "disabled",
+            lifecycleSignal: signal,
+            restartDelayMs: RESTART_DELAY_MS,
+          };
+          clearActiveResources(previous, false);
+
+          return status();
+        }
+
+        if (state.kind === "running" || state.kind === "backoff") {
+          return status();
+        }
+
+        const workerLease = context.experimental_retainWorker();
+        startChild(signal, workerLease, state.restartDelayMs);
 
         return status();
       },

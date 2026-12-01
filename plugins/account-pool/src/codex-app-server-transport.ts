@@ -53,6 +53,11 @@ export function isolatedEnvironment(): NodeJS.ProcessEnv {
   );
 }
 
+type CodexTransportState =
+  | { kind: "running" }
+  | { kind: "closing"; promise: Promise<void>; error: Error | null }
+  | { kind: "exited"; error: Error | null };
+
 export class CodexAppServerTransport {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly listeners = new Set<
@@ -64,8 +69,7 @@ export class CodexAppServerTransport {
   private readonly serverRequestErrorMessage: string;
   private sequence = 0;
   private buffer = "";
-  private failure: Error | null = null;
-  private closing: Promise<void> | null = null;
+  private state: CodexTransportState = { kind: "running" };
   private didExit = false;
 
   private constructor(
@@ -86,8 +90,14 @@ export class CodexAppServerTransport {
       child.once("close", () => {
         this.didExit = true;
 
-        if (this.closing === null)
+        if (this.state.kind === "running") {
           this.fail(new Error("Native Codex exited before request completed"));
+        }
+
+        if (this.state.kind === "closing") {
+          this.state = { kind: "exited", error: this.state.error };
+        }
+
         resolve();
       });
     });
@@ -168,10 +178,11 @@ export class CodexAppServerTransport {
     params: JsonValue,
     schema: Schema,
   ): Promise<z.output<Schema>> {
-    if (this.failure !== null) return Promise.reject(this.failure);
-
-    if (this.closing !== null)
-      return Promise.reject(new Error("Native Codex session closed"));
+    if (this.state.kind !== "running") {
+      return Promise.reject(
+        this.state.error ?? new Error("Native Codex session closed"),
+      );
+    }
 
     const id = ++this.sequence;
 
@@ -199,24 +210,37 @@ export class CodexAppServerTransport {
   onNotification(
     listener: (notification: CodexAppServerNotification) => void,
   ): () => void {
-    if (this.closing === null) this.listeners.add(listener);
+    if (this.state.kind === "running") this.listeners.add(listener);
 
     return () => this.listeners.delete(listener);
   }
 
   close(): Promise<void> {
-    if (this.closing !== null) return this.closing;
+    return this.closeWithError(null);
+  }
+
+  private closeWithError(failureError: Error | null): Promise<void> {
+    if (this.state.kind === "closing") return this.state.promise;
+
+    if (this.state.kind === "exited") return Promise.resolve();
 
     this.signal.removeEventListener("abort", this.abort);
     this.listeners.clear();
-    const error = this.failure ?? new Error("Native Codex session closed");
+    const error = failureError ?? new Error("Native Codex session closed");
 
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
 
-    this.closing = this.stop();
+    if (this.didExit) {
+      this.state = { kind: "exited", error: failureError };
 
-    return this.closing;
+      return Promise.resolve();
+    }
+
+    const promise = this.stop();
+    this.state = { kind: "closing", promise, error: failureError };
+
+    return promise;
   }
 
   private async stop(): Promise<void> {
@@ -243,7 +267,7 @@ export class CodexAppServerTransport {
   }
 
   private write(message: JsonValue): void {
-    if (this.failure !== null || this.closing !== null) return;
+    if (this.state.kind !== "running") return;
     const line = JSON.stringify(message);
 
     if (Buffer.byteLength(line, "utf8") > this.maxMessageBytes) {
@@ -260,7 +284,7 @@ export class CodexAppServerTransport {
   }
 
   private receive(chunk: string): void {
-    if (this.failure !== null || this.closing !== null) return;
+    if (this.state.kind !== "running") return;
     this.buffer += chunk;
 
     if (Buffer.byteLength(this.buffer, "utf8") > this.maxMessageBytes) {
@@ -277,7 +301,7 @@ export class CodexAppServerTransport {
 
       if (line.trim() !== "") this.dispatch(line);
 
-      if (this.failure !== null || this.closing !== null) return;
+      if (this.state.kind !== "running") return;
       newline = this.buffer.indexOf("\n");
     }
   }
@@ -352,8 +376,6 @@ export class CodexAppServerTransport {
   }
 
   private fail(error: Error): void {
-    if (this.failure !== null || this.closing !== null) return;
-    this.failure = error;
-    void this.close();
+    void this.closeWithError(error);
   }
 }

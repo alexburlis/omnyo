@@ -16,6 +16,17 @@ const TOUCH_DRAG_DISTANCE_PX = 12;
 
 const TOUCH_HOLD_TOLERANCE_PX = 6;
 
+type TouchSensorPhase =
+  | {
+      kind: "holding";
+      timer: ReturnType<typeof setTimeout>;
+      press: NonNullable<ReturnType<typeof beginLongPress>>;
+    }
+  | { kind: "armed" }
+  | { kind: "dragging" }
+  | { kind: "idle" }
+  | { kind: "detached" };
+
 export class SidebarTouchSensor {
   static activators = TouchSensor.activators;
 
@@ -26,9 +37,7 @@ export class SidebarTouchSensor {
   private readonly activator: HTMLElement | null;
   private readonly armedChip: HTMLElement | null;
   private readonly initialCoordinates: { x: number; y: number };
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private armed = false;
-  private dragging = false;
+  private phase: TouchSensorPhase = { kind: "idle" };
 
   constructor(props: SensorProps<TouchSensorOptions>) {
     this.props = props;
@@ -71,16 +80,15 @@ export class SidebarTouchSensor {
         : beginLongPress(pressTarget, touch.clientX, touch.clientY);
 
     if (press === null) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
 
-      if (!isLongPressStill(press)) {
+    const timer = setTimeout(() => {
+      if (this.phase.kind !== "holding" || !isLongPressStill(press)) {
         this.handleCancel();
 
         return;
       }
 
-      this.armed = true;
+      this.phase = { kind: "armed" };
       this.activator?.setAttribute("data-sidebar-touch-armed", "true");
 
       if (this.armedChip) {
@@ -88,9 +96,13 @@ export class SidebarTouchSensor {
         this.armedChip.style.transform = `translate(${this.initialCoordinates.x - rect.left - rect.width / 2}px, ${this.initialCoordinates.y - rect.top - rect.height / 2}px)`;
       }
     }, TOUCH_HOLD_DELAY_MS);
+
+    this.phase = { kind: "holding", timer, press };
   }
 
   private readonly handleMove = (event: TouchEvent): void => {
+    if (this.phase.kind === "detached") return;
+
     const touch = event.touches[0];
 
     if (!touch || event.touches.length !== 1) {
@@ -106,7 +118,7 @@ export class SidebarTouchSensor {
       coordinates.y - this.initialCoordinates.y,
     );
 
-    if (!this.armed && !this.dragging) {
+    if (this.phase.kind === "idle" || this.phase.kind === "holding") {
       if (distance > TOUCH_HOLD_TOLERANCE_PX) this.handleCancel();
 
       return;
@@ -114,9 +126,9 @@ export class SidebarTouchSensor {
 
     if (event.cancelable) event.preventDefault();
 
-    if (!this.dragging) {
+    if (this.phase.kind === "armed") {
       if (distance <= TOUCH_DRAG_DISTANCE_PX) return;
-      this.dragging = true;
+      this.phase = { kind: "dragging" };
       this.activator?.removeAttribute("data-sidebar-touch-armed");
       flushSync(() => this.props.onStart(this.initialCoordinates));
     }
@@ -125,16 +137,16 @@ export class SidebarTouchSensor {
   };
 
   private readonly handleEnd = (): void => {
-    this.detach();
+    const dragging = this.detach();
 
-    if (!this.dragging) this.props.onAbort(this.props.active);
+    if (!dragging) this.props.onAbort(this.props.active);
     this.props.onEnd();
   };
 
   private readonly handleCancel = (): void => {
-    this.detach();
+    const dragging = this.detach();
 
-    if (!this.dragging) this.props.onAbort(this.props.active);
+    if (!dragging) this.props.onAbort(this.props.active);
     this.props.onCancel();
   };
 
@@ -142,8 +154,14 @@ export class SidebarTouchSensor {
     if (event.code === "Escape") this.handleCancel();
   };
 
-  private detach(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
+  private detach(): boolean {
+    const previous = this.phase;
+    this.phase = { kind: "detached" };
+
+    if (previous.kind === "holding") {
+      clearTimeout(previous.timer);
+    }
+
     this.activator?.removeAttribute("data-sidebar-touch-armed");
     this.armedChip?.style.removeProperty("transform");
     this.touchTarget.removeEventListener("touchmove", this.handleMove);
@@ -153,6 +171,8 @@ export class SidebarTouchSensor {
     this.document.removeEventListener("visibilitychange", this.handleCancel);
     this.document.defaultView?.removeEventListener("blur", this.handleCancel);
     this.document.defaultView?.removeEventListener("resize", this.handleCancel);
+
+    return previous.kind === "dragging";
   }
 
   static setup(): () => void {

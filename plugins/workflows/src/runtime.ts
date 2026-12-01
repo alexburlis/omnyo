@@ -1536,8 +1536,7 @@ export async function executeWorkflowScript({
   let agentBridge: { close(reason?: string): void } | undefined;
   let workflowBridge: { close(reason?: string): void } | undefined;
   let currentPhase: string | null = null;
-  let disposing = false;
-  let halted = false;
+  let executionPhase: "running" | "halted" | "disposing" = "running";
   let runtimeUnsafeToFree = false;
 
   const settlementBox: {
@@ -1557,8 +1556,8 @@ export async function executeWorkflowScript({
       runtimeUnsafeToFree = true;
     }
 
-    if (halted) return;
-    halted = true;
+    if (executionPhase !== "running") return;
+    executionPhase = "halted";
     workflowBridge?.close();
     agentBridge?.close();
     rejectFatal(error);
@@ -1628,7 +1627,7 @@ export async function executeWorkflowScript({
       signal,
       () => currentPhase,
       failRuntime,
-      () => halted,
+      () => executionPhase !== "running",
     );
 
     const budgetFunction = vm.newFunction("__omnyoWorkflowBudget", () =>
@@ -1654,7 +1653,7 @@ export async function executeWorkflowScript({
       isTimedOut,
       signal,
       failRuntime,
-      () => halted,
+      () => executionPhase !== "running",
     );
     installHostVoidFunction(vm, "log", (handles) => {
       capabilities.log(
@@ -1716,7 +1715,7 @@ export async function executeWorkflowScript({
 
       try {
         const onResolve = vm.newFunction("resolve", (value) => {
-          if (disposing) return;
+          if (executionPhase === "disposing") return;
           const dup = value ? value.dup() : vm.undefined;
           const result = { ok: true, handle: dup };
           settlementBox.current = result;
@@ -1724,7 +1723,7 @@ export async function executeWorkflowScript({
         });
 
         const onReject = vm.newFunction("reject", (error) => {
-          if (disposing) return;
+          if (executionPhase === "disposing") return;
           const dup = error ? error.dup() : vm.undefined;
           const result = { ok: false, handle: dup };
           settlementBox.current = result;
@@ -1771,7 +1770,7 @@ export async function executeWorkflowScript({
         throw error;
       }
 
-      if (!halted && isTimedOut()) {
+      if (executionPhase === "running" && isTimedOut()) {
         runtimeUnsafeToFree = true;
         throw new Error(
           isAborted(signal)
@@ -1831,8 +1830,7 @@ export async function executeWorkflowScript({
 
     throw error;
   } finally {
-    disposing = true;
-    halted = true;
+    executionPhase = "disposing";
     runtime.setMemoryLimit(-1);
     runtime.removeInterruptHandler();
     workflowBridge?.close();

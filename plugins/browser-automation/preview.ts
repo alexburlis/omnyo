@@ -87,20 +87,55 @@ export function createPreview(
     { resolve(value: unknown): void; reject(error: Error): void }
   >();
 
+  type PreviewCast = { targetId: string; sessionId: string; edge: number };
+
+  type ConnectedPreview = {
+    kind: "connected";
+    socket: PreviewSocket;
+    cast: PreviewCast | null;
+    latest: PreviewFrame | null;
+    settleTimer: NodeJS.Timeout | null;
+  };
+
+  type PreviewConnection = { kind: "disconnected" } | ConnectedPreview;
+
+  type PreviewSessionState =
+    | { kind: "closed" }
+    | {
+        kind: "active";
+        idleTimer: NodeJS.Timeout | null;
+        connection: PreviewConnection;
+      };
+
   const waiters = new Set<{ check(): void; fail(error: Error): void }>();
-  let socket: PreviewSocket | null = null;
-  let cast: { targetId: string; sessionId: string; edge: number } | null = null;
+
+  let session: PreviewSessionState = {
+    kind: "active",
+    idleTimer: null,
+    connection: { kind: "disconnected" },
+  };
+
   let fullSizeUntil = 0;
   let selection: Promise<void> = Promise.resolve();
-  let latest: PreviewFrame | null = null;
   let sequence = 0;
   let nextCallId = 0;
   let activityClock = 0;
   let lastConnectAt = 0;
   let nextAckAt = 0;
-  let idleTimer: NodeJS.Timeout | null = null;
-  let settleTimer: NodeJS.Timeout | null = null;
-  let closed = false;
+
+  function activeConnection(
+    connection: PreviewSocket,
+  ): ConnectedPreview | null {
+    if (
+      session.kind !== "active" ||
+      session.connection.kind !== "connected" ||
+      session.connection.socket !== connection
+    ) {
+      return null;
+    }
+
+    return session.connection;
+  }
 
   function send(
     connection: PreviewSocket,
@@ -108,7 +143,7 @@ export function createPreview(
     params: Record<string, unknown>,
     sessionId?: string,
   ): Promise<unknown> {
-    if (connection !== socket || connection.readyState !== socketOpen)
+    if (!activeConnection(connection) || connection.readyState !== socketOpen)
       return Promise.reject(new Error("Browser preview connection closed"));
     const id = ++nextCallId;
 
@@ -125,21 +160,25 @@ export function createPreview(
     });
   }
 
-  function disconnect() {
-    const connection = socket;
-    socket = null;
-    cast = null;
-    latest = null;
+  function closeConnection(connectionState: PreviewConnection): void {
+    if (connectionState.kind !== "connected") return;
 
-    if (settleTimer) clearTimeout(settleTimer);
-    settleTimer = null;
+    if (connectionState.settleTimer) clearTimeout(connectionState.settleTimer);
     targets.clear();
 
     for (const call of calls.values())
       call.reject(new Error("Browser preview connection closed"));
     calls.clear();
 
-    if (connection && connection.readyState <= socketOpen) connection.close();
+    if (connectionState.socket.readyState <= socketOpen)
+      connectionState.socket.close();
+  }
+
+  function disconnect() {
+    if (session.kind !== "active") return;
+    const previous = session.connection;
+    session.connection = { kind: "disconnected" };
+    closeConnection(previous);
   }
 
   function bestTarget(): string | null {
@@ -163,26 +202,28 @@ export function createPreview(
   function select(connection: PreviewSocket) {
     selection = selection
       .then(async () => {
-        if (connection !== socket) return;
+        const conn = activeConnection(connection);
+
+        if (!conn) return;
         const targetId = bestTarget();
 
         const edge =
           Date.now() < fullSizeUntil ? frameEdge.full : frameEdge.thumbnail;
 
         if (
-          targetId === (cast?.targetId ?? null) &&
-          (cast === null || cast.edge === edge)
+          targetId === (conn.cast?.targetId ?? null) &&
+          (conn.cast === null || conn.cast.edge === edge)
         )
           return;
         let sessionId: string;
 
-        if (cast && cast.targetId === targetId) {
-          sessionId = cast.sessionId;
+        if (conn.cast && conn.cast.targetId === targetId) {
+          sessionId = conn.cast.sessionId;
           await send(connection, "Page.stopScreencast", {}, sessionId);
         } else {
-          const previous = cast;
-          cast = null;
-          latest = null;
+          const previous = conn.cast;
+          conn.cast = null;
+          conn.latest = null;
 
           if (previous)
             await send(connection, "Target.detachFromTarget", {
@@ -198,7 +239,9 @@ export function createPreview(
           ).sessionId;
         }
 
-        cast = { targetId, sessionId, edge };
+        if (!activeConnection(connection)) return;
+
+        conn.cast = { targetId, sessionId, edge };
         await send(
           connection,
           "Page.startScreencast",
@@ -213,7 +256,7 @@ export function createPreview(
         );
       })
       .catch(() => {
-        if (connection === socket) disconnect();
+        if (activeConnection(connection)) disconnect();
       });
   }
 
@@ -221,7 +264,9 @@ export function createPreview(
     connection: PreviewSocket,
     info: z.infer<typeof targetInfoSchema>,
   ) {
-    if (info.type !== "page") return;
+    const conn = activeConnection(connection);
+
+    if (!conn || info.type !== "page") return;
     const known = targets.get(info.targetId);
 
     if (known && known.url === info.url && known.title === info.title) return;
@@ -232,9 +277,9 @@ export function createPreview(
         known && known.url === info.url ? known.activity : ++activityClock,
     });
 
-    if (latest && cast?.targetId === info.targetId) {
-      latest = {
-        ...latest,
+    if (conn.latest && conn.cast?.targetId === info.targetId) {
+      conn.latest = {
+        ...conn.latest,
         sequence: ++sequence,
         url: info.url.slice(0, 2_000),
         title: info.title.slice(0, 300),
@@ -247,6 +292,9 @@ export function createPreview(
   }
 
   function receive(connection: PreviewSocket, raw: string) {
+    const conn = activeConnection(connection);
+
+    if (!conn) return;
     const message = messageSchema.parse(JSON.parse(raw));
 
     if (message.id !== undefined) {
@@ -269,30 +317,30 @@ export function createPreview(
       const { targetId } = targetDestroyedSchema.parse(message.params);
       targets.delete(targetId);
 
-      if (cast?.targetId === targetId) {
-        cast = null;
-        latest = null;
+      if (conn.cast?.targetId === targetId) {
+        conn.cast = null;
+        conn.latest = null;
       }
 
       select(connection);
     } else if (message.method === "Target.detachedFromTarget") {
       const { sessionId } = detachedSchema.parse(message.params);
 
-      if (cast?.sessionId !== sessionId) return;
-      cast = null;
-      latest = null;
+      if (conn.cast?.sessionId !== sessionId) return;
+      conn.cast = null;
+      conn.latest = null;
       select(connection);
     } else if (message.method === "Page.screencastFrame") {
       const sessionId = message.sessionId;
 
-      if (sessionId === undefined || sessionId !== cast?.sessionId) return;
+      if (sessionId === undefined || sessionId !== conn.cast?.sessionId) return;
       const frame = screencastFrameSchema.parse(message.params);
-      const target = targets.get(cast.targetId);
+      const target = targets.get(conn.cast.targetId);
 
       if (frame.data.length <= maxFrameChars) {
-        latest = {
+        conn.latest = {
           sequence: ++sequence,
-          targetId: cast.targetId,
+          targetId: conn.cast.targetId,
           mimeType: "image/jpeg",
           data: frame.data,
           width: frame.metadata.deviceWidth,
@@ -304,21 +352,21 @@ export function createPreview(
         for (const waiter of [...waiters]) waiter.check();
       }
 
-      const targetId = cast.targetId;
+      const targetId = conn.cast.targetId;
 
       const refresh = () =>
         void send(connection, "Target.getTargetInfo", { targetId })
           .then((result) => {
-            if (connection === socket)
+            if (activeConnection(connection))
               observe(connection, targetEventSchema.parse(result).targetInfo);
           })
           .catch(() => {});
 
       refresh();
 
-      if (settleTimer) clearTimeout(settleTimer);
-      settleTimer = setTimeout(refresh, timing.settleMs);
-      settleTimer.unref();
+      if (conn.settleTimer) clearTimeout(conn.settleTimer);
+      conn.settleTimer = setTimeout(refresh, timing.settleMs);
+      conn.settleTimer.unref();
       const ackAt = Math.max(Date.now(), nextAckAt) + timing.frameIntervalMs;
       nextAckAt = ackAt;
 
@@ -336,20 +384,31 @@ export function createPreview(
   }
 
   function connect() {
-    if (closed || socket || Date.now() - lastConnectAt < timing.reconnectMs)
+    if (
+      session.kind !== "active" ||
+      session.connection.kind === "connected" ||
+      Date.now() - lastConnectAt < timing.reconnectMs
+    )
       return;
     lastConnectAt = Date.now();
     const connection = openSocket(connectionUrl);
-    socket = connection;
+    session.connection = {
+      kind: "connected",
+      socket: connection,
+      cast: null,
+      latest: null,
+      settleTimer: null,
+    };
     connection.addEventListener("open", () => {
       send(connection, "Target.setDiscoverTargets", { discover: true }).catch(
         () => {
-          if (connection === socket) disconnect();
+          if (activeConnection(connection)) disconnect();
         },
       );
     });
     connection.addEventListener("message", (event) => {
-      if (connection !== socket || typeof event.data !== "string") return;
+      if (!activeConnection(connection) || typeof event.data !== "string")
+        return;
 
       try {
         receive(connection, event.data);
@@ -359,7 +418,7 @@ export function createPreview(
     });
 
     const drop = () => {
-      if (connection === socket) disconnect();
+      if (activeConnection(connection)) disconnect();
     };
 
     connection.addEventListener("close", drop);
@@ -367,21 +426,24 @@ export function createPreview(
   }
 
   function touch() {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
+    if (session.kind !== "active") return;
+
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    session.idleTimer = setTimeout(() => {
+      if (session.kind !== "active") return;
+      session.idleTimer = null;
 
       if (waiters.size > 0) touch();
       else disconnect();
     }, timing.idleMs);
-    idleTimer.unref();
+    session.idleTimer.unref();
   }
 
   return {
     next(afterSequence, waitMs, signal, size) {
       signal.throwIfAborted();
 
-      if (closed)
+      if (session.kind === "closed")
         return Promise.reject(
           new Error("Browser session stopped; open a new session"),
         );
@@ -390,12 +452,22 @@ export function createPreview(
 
       if (size === "full") fullSizeUntil = Date.now() + timing.fullSizeHoldMs;
 
-      if (socket) select(socket);
+      if (session.kind === "active" && session.connection.kind === "connected")
+        select(session.connection.socket);
 
-      const ready = () =>
-        latest && (latest.sequence > afterSequence || afterSequence > sequence)
-          ? latest
+      const ready = () => {
+        if (
+          session.kind !== "active" ||
+          session.connection.kind !== "connected"
+        )
+          return null;
+        const currentLatest = session.connection.latest;
+
+        return currentLatest &&
+          (currentLatest.sequence > afterSequence || afterSequence > sequence)
+          ? currentLatest
           : null;
+      };
 
       const immediate = ready();
 
@@ -431,12 +503,12 @@ export function createPreview(
       });
     },
     close() {
-      if (closed) return;
-      closed = true;
+      if (session.kind === "closed") return;
+      const previous = session;
+      session = { kind: "closed" };
 
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = null;
-      disconnect();
+      if (previous.idleTimer) clearTimeout(previous.idleTimer);
+      closeConnection(previous.connection);
 
       for (const waiter of [...waiters])
         waiter.fail(new Error("Browser session stopped; open a new session"));

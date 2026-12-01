@@ -481,37 +481,49 @@ export function TeamChatRealtimeOverlay() {
       return;
     }
 
-    let closed = false;
-    let ws: WebSocket | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    type PresenceSocketState =
+      | { kind: "idle" }
+      | { kind: "active"; ws: WebSocket }
+      | { kind: "retry"; timer: ReturnType<typeof setTimeout> }
+      | { kind: "disposed" };
+
+    let state: PresenceSocketState = { kind: "idle" };
 
     const connect = () => {
-      if (closed) return;
+      if (state.kind === "disposed") return;
 
       try {
         const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
         const url = `${protocol}//${window.location.host}/api/v1/plugins/team-chat/http/presence`;
-        ws = new WebSocket(url);
+        const ws = new WebSocket(url);
+        state = { kind: "active", ws };
         ws.addEventListener("close", () => {
-          ws = null;
+          if (state.kind !== "active" || state.ws !== ws) return;
 
-          if (!closed) {
-            retryTimer = setTimeout(connect, 5_000);
-          }
+          state = {
+            kind: "retry",
+            timer: setTimeout(connect, 5_000),
+          };
         });
         ws.addEventListener("error", () => {
-          ws?.close();
+          ws.close();
         });
-      } catch {}
+      } catch {
+        state = { kind: "idle" };
+      }
     };
 
     connect();
 
     return () => {
-      closed = true;
+      const previous = state;
+      state = { kind: "disposed" };
 
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      ws?.close();
+      if (previous.kind === "retry") {
+        clearTimeout(previous.timer);
+      } else if (previous.kind === "active") {
+        previous.ws.close();
+      }
     };
   }, [teamMeState.data?.userId]);
 

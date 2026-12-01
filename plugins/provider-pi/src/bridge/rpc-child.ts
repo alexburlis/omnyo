@@ -123,16 +123,35 @@ export function buildPiChildEnv(
   };
 }
 
+type PiRpcChildPhase =
+  | { kind: "running" }
+  | { kind: "closing-gracefully"; graceTimer: ReturnType<typeof setTimeout> }
+  | { kind: "killing"; killTimer: ReturnType<typeof setTimeout> }
+  | { kind: "exited"; info: PiRpcChildExitInfo };
+
+function clearChildPhaseTimer(phase: PiRpcChildPhase): void {
+  switch (phase.kind) {
+    case "closing-gracefully":
+      clearTimeout(phase.graceTimer);
+      break;
+    case "killing":
+      clearTimeout(phase.killTimer);
+      break;
+    case "running":
+    case "exited":
+      break;
+  }
+}
+
 export class PiRpcChild {
   readonly child: ChildProcess;
   private readonly pending = new Map<string, PendingRequest>();
   private nextRequestId = 0;
   private readonly stderr: StderrTailCollector;
-  private exitInfo: PiRpcChildExitInfo | null = null;
+  private phase: PiRpcChildPhase = { kind: "running" };
   private readonly settledExit: Promise<PiRpcChildExitInfo>;
   private readonly channelWriter: Writable | null;
   private readonly channelRecorder: ChannelRecorder | null;
-  private killEscalation: ReturnType<typeof setTimeout> | null = null;
   private readonly stdoutLines: string[] = [];
   private stdoutDraining = false;
 
@@ -190,14 +209,11 @@ export class PiRpcChild {
     }
 
     const settleExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (this.exitInfo !== null) {
+      if (this.phase.kind === "exited") {
         return;
       }
 
-      if (this.killEscalation !== null) {
-        clearTimeout(this.killEscalation);
-        this.killEscalation = null;
-      }
+      clearChildPhaseTimer(this.phase);
 
       const info: PiRpcChildExitInfo = {
         code,
@@ -205,7 +221,7 @@ export class PiRpcChild {
         stderrTail: this.stderr.formatTail(),
       };
 
-      this.exitInfo = info;
+      this.phase = { kind: "exited", info };
       resolveSettledExit(info);
 
       for (const [, pending] of this.pending) {
@@ -225,7 +241,7 @@ export class PiRpcChild {
   }
 
   get exited(): boolean {
-    return this.exitInfo !== null;
+    return this.phase.kind === "exited";
   }
 
   waitForExit(): Promise<PiRpcChildExitInfo> {
@@ -236,8 +252,8 @@ export class PiRpcChild {
     command: Record<string, unknown>,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   ): Promise<PiRpcResponse> {
-    if (this.exitInfo !== null) {
-      return Promise.reject(new PiRpcChildExitedError(this.exitInfo));
+    if (this.phase.kind === "exited") {
+      return Promise.reject(new PiRpcChildExitedError(this.phase.info));
     }
 
     this.nextRequestId += 1;
@@ -285,37 +301,41 @@ export class PiRpcChild {
   }
 
   closeGracefully(): void {
-    if (this.exitInfo !== null) {
+    if (this.phase.kind !== "running") {
       return;
     }
 
     this.endWriters();
 
-    const timer = setTimeout(() => {
-      if (this.exitInfo === null) {
+    const graceTimer = setTimeout(() => {
+      if (this.phase.kind === "closing-gracefully") {
         this.kill();
       }
     }, SIGTERM_GRACE_MS);
 
-    timer.unref?.();
+    graceTimer.unref?.();
+    this.phase = { kind: "closing-gracefully", graceTimer };
   }
 
   kill(): void {
-    if (this.exitInfo !== null) {
+    if (this.phase.kind === "exited") {
       return;
     }
 
     this.endWriters();
 
-    if (this.killEscalation === null) {
-      this.killEscalation = setTimeout(() => {
-        this.killEscalation = null;
+    if (this.phase.kind !== "killing") {
+      clearChildPhaseTimer(this.phase);
 
-        if (this.exitInfo === null) {
+      const killTimer = setTimeout(() => {
+        if (this.phase.kind === "killing") {
+          this.phase = { kind: "running" };
           experimental_killPortableProcess(this.child, "SIGKILL");
         }
       }, SIGKILL_ESCALATION_MS);
-      this.killEscalation.unref?.();
+
+      killTimer.unref?.();
+      this.phase = { kind: "killing", killTimer };
     }
 
     experimental_killPortableProcess(this.child, "SIGTERM");

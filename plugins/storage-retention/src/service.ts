@@ -13,19 +13,24 @@ const DEFAULT_POLICY: Policy = {
 
 const BATCH_LIMIT = 50;
 
+type RetentionServiceState = "idle" | "sweeping" | "disposed";
+
 export function createService(api: PluginApi) {
   const worker = api.hosts.experimental_client({
     contract: hostStorageContract,
   });
 
-  let disposed = false;
-  let running = false;
+  let serviceState: RetentionServiceState = "idle";
+
+  const isDisposed = () => serviceState === "disposed";
+
   api.onDispose(() => {
-    disposed = true;
+    serviceState = "disposed";
   });
 
   function requireActive() {
-    if (disposed) throw new Error("Storage & retention plugin is disabled.");
+    if (isDisposed())
+      throw new Error("Storage & retention plugin is disabled.");
   }
 
   async function readPolicy() {
@@ -118,8 +123,8 @@ export function createService(api: PluginApi) {
   }
 
   async function sweep() {
-    if (running || disposed) return;
-    running = true;
+    if (serviceState !== "idle") return;
+    serviceState = "sweeping";
 
     try {
       const policy = await readPolicy();
@@ -137,10 +142,10 @@ export function createService(api: PluginApi) {
 
       for (const action of ["archive", "delete"] as const) {
         for (const candidate of selected[action].slice(0, BATCH_LIMIT)) {
-          if (disposed) return;
+          if (isDisposed()) return;
           const current = await readPolicy();
 
-          if (disposed) return;
+          if (isDisposed()) return;
 
           if (
             current.archiveAfterDays !== policy.archiveAfterDays ||
@@ -155,7 +160,7 @@ export function createService(api: PluginApi) {
               Date.now(),
             )[action].find((entry) => entry.rootId === candidate.rootId);
 
-            if (disposed) return;
+            if (isDisposed()) return;
 
             if (fresh === undefined) continue;
 
@@ -184,12 +189,14 @@ export function createService(api: PluginApi) {
         }
       }
 
-      if (!disposed) {
+      if (!isDisposed()) {
         await api.storage.kv.set("lastRun", run);
         api.realtime.publish("changed", null);
       }
     } finally {
-      running = false;
+      if (serviceState === "sweeping") {
+        serviceState = "idle";
+      }
     }
   }
 

@@ -82,23 +82,41 @@ function sameIdentity(
   );
 }
 
+type ConnectTunnelLifecycle =
+  | { kind: "stopped" }
+  | { kind: "idle" }
+  | { kind: "reading-credential"; epoch: number }
+  | {
+      kind: "dialing";
+      epoch: number;
+      tunnel: NodeWebSocket;
+      handshakeDeadline: ReturnType<typeof setTimeout>;
+    }
+  | {
+      kind: "connected";
+      epoch: number;
+      tunnel: NodeWebSocket;
+      session: TunnelSession;
+    }
+  | {
+      kind: "backoff";
+      epoch: number;
+      timer: ReturnType<typeof setTimeout>;
+      nextRetryAt: number;
+    };
+
 export class ConnectTunnel {
   private identity: ConnectIdentity | null = null;
   private enabled: boolean;
-  private tunnel: NodeWebSocket | undefined;
-  private session: TunnelSession | undefined;
-  private connected = false;
+  private tunnelState: ConnectTunnelLifecycle = { kind: "stopped" };
   private pairing = false;
   private lastError: string | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly backoff = new ReconnectBackoff();
-  private stopped = true;
   private dialEpoch = 0;
   private lastState: ConnectStateName = "disconnected";
   private stateSince = Date.now();
   private lastRemoteActivityAt: number | null = null;
   private remoteClients = 0;
-  private nextRetryAt: number | null = null;
   private shareRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private shareActivationEpoch = 0;
 
@@ -111,7 +129,10 @@ export class ConnectTunnel {
   }
 
   async start(): Promise<void> {
-    this.stopped = false;
+    if (this.tunnelState.kind === "stopped") {
+      this.tunnelState = { kind: "idle" };
+    }
+
     this.openTunnel();
     this.startShareActivation();
     this.publish();
@@ -121,14 +142,14 @@ export class ConnectTunnel {
     const next = identityOf(account);
 
     if (sameIdentity(this.identity, next)) return;
-    const running = !this.stopped;
-    this.teardown();
+
+    const running = this.tunnelState.kind !== "stopped";
+    this.teardown(running ? "idle" : "stopped");
     this.options.shares.clearMachineDeclarations();
     this.identity = next;
     this.lastError = null;
 
     if (running) {
-      this.stopped = false;
       this.openTunnel();
       this.startShareActivation();
     }
@@ -139,14 +160,13 @@ export class ConnectTunnel {
   setEnabled(enabled: boolean): void {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
-    const running = !this.stopped;
-    this.teardown();
+    const running = this.tunnelState.kind !== "stopped";
+    this.teardown(running ? "idle" : "stopped");
 
     if (!enabled) this.options.shares.clearMachineDeclarations();
     this.lastError = null;
 
     if (running) {
-      this.stopped = false;
       this.openTunnel();
       this.startShareActivation();
     }
@@ -239,7 +259,10 @@ export class ConnectTunnel {
       url: this.identity?.serverUrl ?? null,
       dashboardUrl: this.dashboardUrl(),
       lastError: this.lastError,
-      nextRetryAt: state === "reconnecting" ? this.nextRetryAt : null,
+      nextRetryAt:
+        state === "reconnecting" && this.tunnelState.kind === "backoff"
+          ? this.tunnelState.nextRetryAt
+          : null,
       since: this.stateSince,
       remoteClients: this.remoteClients,
       lastRemoteActivityAt: this.lastRemoteActivityAt,
@@ -258,7 +281,7 @@ export class ConnectTunnel {
 
     if (this.identity === null || !this.enabled) return "disconnected";
 
-    return this.connected ? "connected" : "reconnecting";
+    return this.tunnelState.kind === "connected" ? "connected" : "reconnecting";
   }
 
   private publish(): void {
@@ -272,37 +295,49 @@ export class ConnectTunnel {
     this.options.onStatusChange?.(this.status());
   }
 
-  private teardown(): void {
+  private cleanupTunnelLifecycle(previous: ConnectTunnelLifecycle): void {
+    switch (previous.kind) {
+      case "backoff":
+        clearTimeout(previous.timer);
+        break;
+      case "connected":
+        previous.session.dispose();
+        this.closeSocket(previous.tunnel);
+        break;
+      case "dialing":
+        clearTimeout(previous.handshakeDeadline);
+        this.closeSocket(previous.tunnel);
+        break;
+      case "stopped":
+      case "idle":
+      case "reading-credential":
+        break;
+    }
+  }
+
+  private closeSocket(tunnel: NodeWebSocket): void {
+    if (tunnel.readyState === NodeWebSocket.OPEN) {
+      tunnel.close(TUNNEL_CLEAN_CLOSE_CODE, "tunnel closed by Omnyo");
+      setTimeout(() => tunnel.terminate(), TUNNEL_CLOSE_GRACE_MS).unref?.();
+    } else {
+      tunnel.terminate();
+    }
+  }
+
+  private teardown(nextState: "stopped" | "idle" = "stopped"): void {
     this.shareActivationEpoch += 1;
     this.dialEpoch += 1;
-    this.stopped = true;
-
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
+    const previous = this.tunnelState;
+    this.tunnelState = { kind: nextState };
 
     if (this.shareRetryTimer) {
       clearTimeout(this.shareRetryTimer);
       this.shareRetryTimer = undefined;
     }
 
-    this.session?.dispose();
-    this.session = undefined;
+    this.cleanupTunnelLifecycle(previous);
     this.remoteClients = 0;
-    const tunnel = this.tunnel;
-
-    if (tunnel !== undefined && tunnel.readyState === NodeWebSocket.OPEN) {
-      tunnel.close(TUNNEL_CLEAN_CLOSE_CODE, "tunnel closed by Omnyo");
-      setTimeout(() => tunnel.terminate(), TUNNEL_CLOSE_GRACE_MS).unref?.();
-    } else {
-      tunnel?.terminate();
-    }
-
-    this.tunnel = undefined;
-    this.connected = false;
     this.backoff.reset();
-    this.nextRetryAt = null;
   }
 
   private startShareActivation(): void {
@@ -311,7 +346,9 @@ export class ConnectTunnel {
   }
 
   private isShareActivationCurrent(epoch: number): boolean {
-    return !this.stopped && epoch === this.shareActivationEpoch;
+    return (
+      this.tunnelState.kind !== "stopped" && epoch === this.shareActivationEpoch
+    );
   }
 
   private async activateShares(epoch: number): Promise<void> {
@@ -389,7 +426,7 @@ export class ConnectTunnel {
   }
 
   private isCurrentDial(epoch: number): boolean {
-    return !this.stopped && epoch === this.dialEpoch;
+    return this.tunnelState.kind !== "stopped" && epoch === this.dialEpoch;
   }
 
   private scheduleRetry(
@@ -398,31 +435,42 @@ export class ConnectTunnel {
     stableMs: number,
     delayOverrideMs?: number,
   ): void {
-    if (!this.isCurrentDial(epoch) || this.reconnectTimer !== undefined) return;
-    this.connected = false;
-    this.session?.dispose();
-    this.session = undefined;
+    if (!this.isCurrentDial(epoch) || this.tunnelState.kind === "backoff") {
+      return;
+    }
+
+    const previous = this.tunnelState;
+
+    if (previous.kind === "connected") {
+      previous.session.dispose();
+    }
+
     this.remoteClients = 0;
     const backoffDelay = this.backoff.nextDelayAfterClose(stableMs);
     const delay = delayOverrideMs ?? backoffDelay;
-    this.nextRetryAt = Date.now() + delay;
+    const nextRetryAt = Date.now() + delay;
     this.options.log.warn(`${detail}; reconnecting in ${delay}ms`);
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
 
-      if (!this.isCurrentDial(epoch)) return;
-      this.nextRetryAt = null;
+    const timer = setTimeout(() => {
+      if (!this.isCurrentDial(epoch) || this.tunnelState.kind !== "backoff") {
+        return;
+      }
+
+      this.tunnelState = { kind: "reading-credential", epoch };
       this.publish();
       this.openTunnel();
     }, delay);
+
+    this.tunnelState = { kind: "backoff", epoch, timer, nextRetryAt };
     this.publish();
   }
 
   private openTunnel(): void {
     const identity = this.identity;
 
-    if (identity === null || this.stopped || !this.enabled) return;
+    if (identity === null || !this.enabled) return;
     const epoch = ++this.dialEpoch;
+    this.tunnelState = { kind: "reading-credential", epoch };
     void this.dialWithCredential(identity, epoch);
   }
 
@@ -447,6 +495,7 @@ export class ConnectTunnel {
     if (!this.isCurrentDial(epoch)) return;
 
     if (shared === null) {
+      this.tunnelState = { kind: "idle" };
       this.signedOut();
 
       return;
@@ -457,6 +506,7 @@ export class ConnectTunnel {
       shared.baseUrl !== identity.baseUrl ||
       shared.serverUrl.replace(/\/$/u, "") !== identity.serverUrl
     ) {
+      this.tunnelState = { kind: "idle" };
       this.lastError =
         "The account pairing changed before the tunnel opened; waiting for its current address";
       this.publish();
@@ -523,7 +573,6 @@ export class ConnectTunnel {
       return;
     }
 
-    this.tunnel = tunnel;
     let connectedAt = 0;
 
     let transportError: {
@@ -532,10 +581,24 @@ export class ConnectTunnel {
     } | null = null;
 
     let retryScheduled = false;
-    let handshakeDeadline: ReturnType<typeof setTimeout> | undefined;
+
+    const handshakeDeadline = setTimeout(() => {
+      if (!isCurrent()) return;
+      this.lastError = `can't reach ${connectApexHost(identity)} — handshake timed out`;
+      retry(`${this.lastError} ${JSON.stringify(diagnostics)}`);
+      tunnel.terminate();
+    }, TUNNEL_HANDSHAKE_TIMEOUT_MS);
+
+    handshakeDeadline.unref?.();
+
+    this.tunnelState = { kind: "dialing", epoch, tunnel, handshakeDeadline };
 
     const isCurrent = () =>
-      !retryScheduled && this.isCurrentDial(epoch) && this.tunnel === tunnel;
+      !retryScheduled &&
+      this.isCurrentDial(epoch) &&
+      (this.tunnelState.kind === "dialing" ||
+        this.tunnelState.kind === "connected") &&
+      this.tunnelState.tunnel === tunnel;
 
     const retry = (detail: string, delayOverrideMs?: number): void => {
       if (!isCurrent()) return;
@@ -554,14 +617,6 @@ export class ConnectTunnel {
       );
     };
 
-    handshakeDeadline = setTimeout(() => {
-      if (!isCurrent()) return;
-      this.lastError = `can't reach ${connectApexHost(identity)} — handshake timed out`;
-      retry(`${this.lastError} ${JSON.stringify(diagnostics)}`);
-      tunnel.terminate();
-    }, TUNNEL_HANDSHAKE_TIMEOUT_MS);
-    handshakeDeadline.unref?.();
-
     tunnel.on("upgrade", (response: IncomingMessage) => {
       diagnostics.upgradeMs = Date.now() - dialStartedAt;
       const ray = response.headers["cf-ray"];
@@ -575,11 +630,10 @@ export class ConnectTunnel {
       if (!isCurrent()) return;
       clearTimeout(handshakeDeadline);
       connectedAt = Date.now();
-      this.connected = true;
       this.lastError = null;
-      this.nextRetryAt = null;
       this.options.log.info(`tunnel connected ${JSON.stringify(diagnostics)}`);
-      this.session = new TunnelSession({
+
+      const session = new TunnelSession({
         tunnel,
         log: this.options.log,
         resolveOrigin: (target) => this.resolveStreamOrigin(target),
@@ -594,7 +648,9 @@ export class ConnectTunnel {
           this.lastRemoteActivityAt = at;
         },
       });
-      this.session.start();
+
+      this.tunnelState = { kind: "connected", epoch, tunnel, session };
+      session.start();
       this.publish();
     });
     tunnel.on("unexpected-response", (_req, res) => {
@@ -622,8 +678,13 @@ export class ConnectTunnel {
     });
     tunnel.on("close", (code: number, reason: Buffer) => {
       if (!isCurrent()) return;
+
       const now = Date.now();
-      const lastHeartbeatAckAt = this.session?.lastHeartbeatAckAt ?? null;
+
+      const activeSession =
+        this.tunnelState.kind === "connected" ? this.tunnelState.session : null;
+
+      const lastHeartbeatAckAt = activeSession?.lastHeartbeatAckAt ?? null;
 
       const detail = `tunnel closed (code ${code}${reason.length > 0 ? `, ${reason.toString()}` : ""}) ${JSON.stringify(
         {
@@ -637,7 +698,7 @@ export class ConnectTunnel {
               : Math.max(0, now - lastHeartbeatAckAt),
           colo: diagnostics.colo,
           ray: diagnostics.ray,
-          traffic: this.session?.snapshot(now) ?? null,
+          traffic: activeSession?.snapshot(now) ?? null,
         },
       )}`;
 
