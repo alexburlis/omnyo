@@ -1,6 +1,10 @@
 import type { ChildProcess, StdioOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
+import {
+  resolveWorkloadQosLaunch,
+  type WorkloadQosClamp,
+} from "./workload-qos.js";
 
 interface PortableSpawnRequest {
   command: string;
@@ -8,6 +12,7 @@ interface PortableSpawnRequest {
   cwd?: string;
   detached?: boolean;
   env?: NodeJS.ProcessEnv;
+  qosClamp?: WorkloadQosClamp | null;
   stdio?: StdioOptions;
 }
 
@@ -19,6 +24,7 @@ interface PortablePipedSpawnRequest {
   cwd?: string;
   detached?: boolean;
   env?: NodeJS.ProcessEnv;
+  qosClamp?: WorkloadQosClamp | null;
 }
 
 interface PortablePipedChildProcess extends PortableChildProcess {
@@ -36,7 +42,15 @@ interface PortableOutputChildProcess extends PortableChildProcess {
 export function spawnPortableProcess(
   request: PortableSpawnRequest,
 ): PortableChildProcess {
-  return crossSpawn(request.command, request.args, {
+  const launch = resolveWorkloadQosLaunch({
+    command: request.command,
+    args: request.args,
+    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+    ...(request.env === undefined ? {} : { env: request.env }),
+    ...(request.qosClamp === undefined ? {} : { qosClamp: request.qosClamp }),
+  });
+
+  return crossSpawn(launch.command, launch.args, {
     cwd: request.cwd,
     detached: request.detached,
     env: request.env,

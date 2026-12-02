@@ -13,6 +13,7 @@ import {
 import {
   execPortableFile,
   pathExists,
+  resolveWorkloadQosLaunch,
   sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
 import {
@@ -595,7 +596,13 @@ async function defaultExecFile(
     return { stdout: result.stdout };
   }
 
-  const result = await execFileAsync(file, args, { env });
+  const launch = resolveWorkloadQosLaunch({
+    command: file,
+    args,
+    env,
+  });
+
+  const result = await execFileAsync(launch.command, launch.args, { env });
 
   return {
     stdout: result.stdout,

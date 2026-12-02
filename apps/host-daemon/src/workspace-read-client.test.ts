@@ -373,4 +373,34 @@ describe("isolated filesystem reader pool", () => {
     await drainIsolatedFilesystemReaders();
     await waitForExit();
   });
+
+  it("caps active pool readers at 4, queues abortable waiters cleanly, and bounds gitReaders at 4", async () => {
+    const repos = await Promise.all(
+      Array.from({ length: 6 }, () => repository()),
+    );
+
+    const directory = repos[0]!;
+
+    const calls = Array.from({ length: 10 }, () => pathsExist(directory));
+    expect(runningPids().length).toBeLessThanOrEqual(4);
+
+    const controller = new AbortController();
+
+    const aborted = readIsolatedFilesystemCommand(
+      { type: "host.paths_exist", paths: [directory] },
+      { signal: controller.signal },
+    );
+
+    controller.abort();
+    await expect(aborted).rejects.toThrow();
+
+    await Promise.all(calls);
+    expect(runningPids().length).toBeLessThanOrEqual(4);
+    await drainIsolatedFilesystemReaders();
+    await waitForExit();
+
+    const owner = mutator(directory);
+    await Promise.all(repos.map((repo) => branches(owner, repo)));
+    expect(runningPids().length).toBeLessThanOrEqual(5);
+  });
 });

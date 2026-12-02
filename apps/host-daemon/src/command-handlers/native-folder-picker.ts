@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
-import { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
+import {
+  resolveWorkloadQosLaunch,
+  sanitizeInheritedChildProcessEnv,
+} from "@omnyo/process-utils";
 import { ExpectedCommandDispatchError } from "../command-dispatch-support.js";
 
 const execFileAsync = promisify(execFile);
@@ -19,16 +22,20 @@ export async function pickHostFolder(): Promise<
   let stdout: string;
 
   try {
-    const result = await execFileAsync(
-      "osascript",
-      [
+    const env = sanitizeInheritedChildProcessEnv({ env: process.env });
+
+    const launch = resolveWorkloadQosLaunch({
+      command: "osascript",
+      args: [
         "-e",
         'try\nPOSIX path of (choose folder with prompt "Choose a project folder")\non error number -128\nreturn ""\nend try',
       ],
-      {
-        env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-      },
-    );
+      env,
+    });
+
+    const result = await execFileAsync(launch.command, launch.args, {
+      env,
+    });
 
     stdout = result.stdout;
   } catch (error) {

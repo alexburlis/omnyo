@@ -1155,6 +1155,7 @@ if [ "$platform" = darwin ]; then
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$escaped_data_dir/logs/launchd.log</string>
   <key>StandardErrorPath</key><string>$escaped_data_dir/logs/launchd.log</string>
 </dict>

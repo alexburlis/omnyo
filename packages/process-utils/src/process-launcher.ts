@@ -7,6 +7,7 @@ import {
   type ProcessLauncherFailure,
   type ProcessLauncherRequest,
 } from "./process-launcher-protocol.js";
+import { getDefaultWorkloadQosClamp } from "./workload-qos.js";
 
 interface PendingRun {
   resolve: (output: { stdout: string; stderr: string }) => void;
@@ -64,6 +65,7 @@ export function runInProcessLauncherWorker(
     maxBuffer: options.maxBuffer,
     timeout: options.timeout ?? null,
     input: options.input ?? null,
+    qosClamp: options.qosClamp ?? getDefaultWorkloadQosClamp() ?? null,
     streamStderr: options.onStderr !== undefined,
   };
 

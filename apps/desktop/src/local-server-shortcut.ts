@@ -1,9 +1,8 @@
-import type { ServerProbeResult } from "./server-probe.js";
-
-const DEFAULT_SHORTCUT_PROBE_TIMEOUT_MS = 1_000;
-
 export function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/gu, "");
+  const normalized = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/gu, "");
 
   return (
     normalized === "localhost" ||
@@ -21,54 +20,32 @@ export function normalizeOrigin(url: string): string | null {
   }
 }
 
-export interface LocalShortcutMatch {
-  localServerUrl: string;
-  matchedRemoteOrigin: string;
-}
+export type RemoteTargetResolution =
+  | {
+      kind: "connect-authenticated";
+      url: string;
+      handle: string;
+    }
+  | {
+      kind: "custom-remote";
+      url: string;
+    };
 
-export async function resolveLocalShortcutForRemoteTarget(args: {
-  builtinServerUrl: string;
-  localServerMove: unknown;
-  probeServer: (probeArgs: {
-    serverUrl: string;
-    timeoutMs: number;
-  }) => Promise<ServerProbeResult>;
-  remoteServerUrl: string;
-  timeoutMs?: number;
-}): Promise<LocalShortcutMatch | null> {
-  if (args.localServerMove !== null) {
-    return null;
-  }
-
-  let targetUrl: URL;
-
-  try {
-    targetUrl = new URL(args.remoteServerUrl);
-  } catch {
-    return null;
-  }
-
-  if (isLoopbackHost(targetUrl.hostname)) {
-    return null;
-  }
-
-  const probe = await args.probeServer({
-    serverUrl: args.builtinServerUrl,
-    timeoutMs: args.timeoutMs ?? DEFAULT_SHORTCUT_PROBE_TIMEOUT_MS,
-  });
-
-  if (probe.kind !== "compatible" || probe.connectServerUrl === null) {
-    return null;
-  }
-
-  const localConnectOrigin = normalizeOrigin(probe.connectServerUrl);
-
-  if (localConnectOrigin === null || localConnectOrigin !== targetUrl.origin) {
-    return null;
+export function resolveRemoteTargetRoute(
+  target:
+    | { kind: "connect"; url: string; handle: string }
+    | { kind: "custom"; url: string },
+): RemoteTargetResolution {
+  if (target.kind === "connect") {
+    return {
+      kind: "connect-authenticated",
+      url: target.url,
+      handle: target.handle,
+    };
   }
 
   return {
-    localServerUrl: probe.serverUrl,
-    matchedRemoteOrigin: targetUrl.origin,
+    kind: "custom-remote",
+    url: target.url,
   };
 }

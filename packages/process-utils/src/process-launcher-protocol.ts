@@ -1,3 +1,5 @@
+import type { WorkloadQosClamp } from "./workload-qos.js";
+
 export type ProcessLauncherRequest =
   | {
       type: "run";
@@ -9,6 +11,7 @@ export type ProcessLauncherRequest =
       maxBuffer: number;
       timeout: number | null;
       input: string | null;
+      qosClamp?: WorkloadQosClamp | null;
       streamStderr: boolean;
     }
   | { type: "abort"; id: number };
@@ -149,8 +152,17 @@ export function parseProcessLauncherRequest(
   if (isFields(value) && isId(value.id)) {
     if (value.type === "abort") return { type: "abort", id: value.id };
 
-    const { command, args, cwd, env, maxBuffer, timeout, input, streamStderr } =
-      value;
+    const {
+      command,
+      args,
+      cwd,
+      env,
+      maxBuffer,
+      timeout,
+      input,
+      qosClamp,
+      streamStderr,
+    } = value;
 
     if (
       value.type === "run" &&
@@ -161,6 +173,7 @@ export function parseProcessLauncherRequest(
       typeof maxBuffer === "number" &&
       (timeout === null || typeof timeout === "number") &&
       isNullableString(input) &&
+      (qosClamp === undefined || qosClamp === null || qosClamp === "utility") &&
       typeof streamStderr === "boolean"
     )
       return {
@@ -173,6 +186,7 @@ export function parseProcessLauncherRequest(
         maxBuffer,
         timeout,
         input,
+        ...(qosClamp === undefined ? {} : { qosClamp }),
         streamStderr,
       };
   }

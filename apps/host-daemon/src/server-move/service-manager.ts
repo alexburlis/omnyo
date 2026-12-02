@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
+import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
 import type { ServiceDefinition } from "./service-definition.js";
 
 const execFileAsync = promisify(execFile);
@@ -51,7 +52,13 @@ export const defaultServerMoveCommandRunner: ServerMoveCommandRunner = async (
   command,
   args,
 ) => {
-  await execFileAsync(command, [...args], {
+  const launch = resolveWorkloadQosLaunch({
+    command,
+    args,
+    env: process.env,
+  });
+
+  await execFileAsync(launch.command, launch.args, {
     env: process.env,
     timeout: SERVICE_COMMAND_TIMEOUT_MS,
   });
@@ -64,7 +71,13 @@ export const defaultDetachedProcessSpawner: DetachedProcessSpawner = (
   const fd = openSync(request.logPath, "a", 0o600);
 
   try {
-    const child = spawn(request.command, request.args, {
+    const launch = resolveWorkloadQosLaunch({
+      command: request.command,
+      args: request.args,
+      env: request.env,
+    });
+
+    const child = spawn(launch.command, launch.args, {
       detached: true,
       env: request.env,
       stdio: ["ignore", fd, fd],

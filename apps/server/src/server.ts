@@ -159,6 +159,7 @@ import {
   validateDaemonWebSocket,
 } from "./ws/daemon-protocol.js";
 import { roundDurationMs } from "@omnyo/process-utils";
+import type { ProcessQosState } from "./services/system/stall-resource-trace.js";
 import {
   onTerminalSocketClose,
   onTerminalSocketMessage,
@@ -274,6 +275,7 @@ export interface ServerMoveAppOptions {
 interface CreateAppOptions {
   appArtifactService?: OmnyoAppArtifactService;
   onActivity?: () => void;
+  readProcessQos?: () => ProcessQosState | null;
   serverMove?: ServerMoveAppOptions;
   slowApiRequestLogThresholdMs?: number;
   performanceDiagnosticsEnabled?: () => boolean;
@@ -542,26 +544,26 @@ export function registerStaticAppRoutes(
       });
     });
 
-const compressHtmlBrotliAsync = promisify(brotliCompress);
+  const compressHtmlBrotliAsync = promisify(brotliCompress);
 
-const compressHtmlGzipAsync = promisify(gzipCompress);
+  const compressHtmlGzipAsync = promisify(gzipCompress);
 
-const LEASED_HTML_ENCODINGS = [
-  {
-    encoding: "br",
-    compress: (bytes: Buffer) =>
-      compressHtmlBrotliAsync(bytes, {
-        params: {
-          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
-          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
-        },
-      }),
-  },
-  {
-    encoding: "gzip",
-    compress: (bytes: Buffer) => compressHtmlGzipAsync(bytes),
-  },
-] as const;
+  const LEASED_HTML_ENCODINGS = [
+    {
+      encoding: "br",
+      compress: (bytes: Buffer) =>
+        compressHtmlBrotliAsync(bytes, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+          },
+        }),
+    },
+    {
+      encoding: "gzip",
+      compress: (bytes: Buffer) => compressHtmlGzipAsync(bytes),
+    },
+  ] as const;
 
   const bindClient = async (
     response: Response,
@@ -1081,12 +1083,15 @@ export function createApp(
       pending: pendingServerMove,
     });
 
+    const processQos = options?.readProcessQos?.() ?? null;
+
     return context.json({
       ok: true,
       ...(deps.config.launchId === undefined
         ? {}
         : { launchId: deps.config.launchId }),
       ...(serverMove === null ? {} : { serverMove }),
+      ...(processQos === null ? {} : { processQos }),
     });
   });
   app.get("/install.sh", async (context) => {

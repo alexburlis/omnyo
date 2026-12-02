@@ -25,6 +25,7 @@ import {
   assertStorageAdmission,
   type StorageAdmission,
 } from "./storage-admission.mjs";
+import { resolveWorkloadQosLaunch } from "./workload-qos.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -147,8 +148,13 @@ async function bootIdentity(): Promise<string | null> {
       return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
 
     if (process.platform === "darwin") {
+      const launch = resolveWorkloadQosLaunch({
+        command: "/usr/sbin/sysctl",
+        args: ["-n", "kern.boottime"],
+      });
+
       const output = (
-        await execFileAsync("/usr/sbin/sysctl", ["-n", "kern.boottime"], {
+        await execFileAsync(launch.command, launch.args, {
           encoding: "utf8",
           timeout: 2_000,
         })
@@ -173,15 +179,21 @@ async function startIdentity(pid: number): Promise<string | null> {
       return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
     }
 
-    if (process.platform === "darwin")
+    if (process.platform === "darwin") {
+      const launch = resolveWorkloadQosLaunch({
+        command: "/bin/ps",
+        args: ["-p", String(pid), "-o", "lstart="],
+      });
+
       return (
         (
-          await execFileAsync("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+          await execFileAsync(launch.command, launch.args, {
             encoding: "utf8",
             timeout: 2_000,
           })
         ).stdout.trim() || null
       );
+    }
   } catch {}
 
   return null;

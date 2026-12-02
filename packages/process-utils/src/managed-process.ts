@@ -5,12 +5,14 @@ import {
   shouldCreateProcessGroup,
   type ProcessStopResult,
 } from "./process-group.js";
+import type { WorkloadQosClamp } from "./workload-qos.js";
 
 interface ManagedProcessRequest {
   command: string;
   args: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  qosClamp?: WorkloadQosClamp | null;
 }
 
 export interface ManagedProcess {

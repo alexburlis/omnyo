@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { WINDOWS_DIRECTORY_PROCESS_SCRIPT } from "./windows-directory-process-script.js";
+import { resolveWorkloadQosLaunch } from "./workload-qos.js";
 
 export type DirectoryProcessInspection =
   | { kind: "idle" }
@@ -95,11 +96,14 @@ async function inspectMac(
     };
 
   return new Promise((resolve) => {
-    const child = spawn(
-      "/usr/sbin/lsof",
-      ["-nP", "-u", String(uid), "-F0pfn"],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
+    const launch = resolveWorkloadQosLaunch({
+      command: "/usr/sbin/lsof",
+      args: ["-nP", "-u", String(uid), "-F0pfn"],
+    });
+
+    const child = spawn(launch.command, launch.args, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
 
     const output: Buffer[] = [];
     let size = 0;
@@ -232,15 +236,15 @@ async function inspectWindows(
   signal?: AbortSignal,
 ): Promise<DirectoryProcessInspection> {
   return new Promise((resolve) => {
-    const child = spawn(
-      path.join(
+    const launch = resolveWorkloadQosLaunch({
+      command: path.join(
         process.env.SystemRoot ?? "C:\\Windows",
         "System32",
         "WindowsPowerShell",
         "v1.0",
         "powershell.exe",
       ),
-      [
+      args: [
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
@@ -249,8 +253,12 @@ async function inspectWindows(
           "base64",
         ),
       ],
-      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-    );
+    });
+
+    const child = spawn(launch.command, launch.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
 
     let output = "";
     let failed = false;

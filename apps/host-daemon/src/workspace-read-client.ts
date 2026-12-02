@@ -624,15 +624,30 @@ const MAX_SHARED_CHUNK_READS = 16;
 
 export const STANDBY_IDLE_TIMEOUT_MS = 5 * 60_000;
 
+interface ReaderWaiter {
+  grant: (reader: WorkspaceReadProcess) => void;
+  reject: (error: Error) => void;
+  cleanup: () => void;
+}
+
+const READER_POOL_ACTIVE_LIMIT = 4;
+
+const MAX_GIT_READERS = 4;
+
 class FilesystemReaderPool {
   private readonly idle: IdleReader[] = [];
 
   private standby: WorkspaceReadProcess | null = null;
   private standbyIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly chunkReaders = new Set<WorkspaceReadProcess>();
+  private readonly waiters: ReaderWaiter[] = [];
+  private activeCount = 0;
   private drainEpoch = 0;
 
-  constructor(private readonly idleLimit: number) {}
+  constructor(
+    private readonly idleLimit: number,
+    private readonly activeLimit: number = READER_POOL_ACTIVE_LIMIT,
+  ) {}
 
   start(): void {
     if (this.standby && !this.standby.isStopped()) return;
@@ -681,24 +696,84 @@ class FilesystemReaderPool {
 
   async run<T>(
     perform: (reader: WorkspaceReadProcess) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
+    if (signal?.aborted) {
+      throw signal.reason ?? new Error("Aborted");
+    }
+
     const epoch = this.drainEpoch;
-    const reader = this.acquire();
+    let reader: WorkspaceReadProcess;
+
+    if (this.activeCount < this.activeLimit) {
+      this.activeCount += 1;
+      reader = this.acquire();
+    } else {
+      reader = await this.waitForSlot(signal);
+    }
 
     try {
       return await perform(reader);
     } finally {
       if (epoch !== this.drainEpoch) {
+        this.activeCount = Math.max(0, this.activeCount - 1);
         void reader.dispose();
       } else {
-        this.release(reader);
+        const nextWaiter = this.waiters.shift();
+
+        if (nextWaiter !== undefined) {
+          nextWaiter.cleanup();
+
+          const reused = reader.isReusable()
+            ? reader
+            : (void reader.dispose(), this.acquire());
+
+          reused.setReferenced(true);
+          nextWaiter.grant(reused);
+        } else {
+          this.activeCount = Math.max(0, this.activeCount - 1);
+          this.release(reader);
+        }
       }
     }
+  }
+
+  private waitForSlot(signal?: AbortSignal): Promise<WorkspaceReadProcess> {
+    return new Promise((resolve, reject) => {
+      const waiter: ReaderWaiter = {
+        grant: resolve,
+        reject,
+        cleanup: () => {
+          signal?.removeEventListener("abort", onAbort);
+        },
+      };
+
+      const onAbort = () => {
+        const index = this.waiters.indexOf(waiter);
+
+        if (index !== -1) this.waiters.splice(index, 1);
+        waiter.cleanup();
+        reject(
+          signal?.reason instanceof Error
+            ? signal.reason
+            : new Error("Workspace read aborted"),
+        );
+      };
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiters.push(waiter);
+    });
   }
 
   async drain(): Promise<void> {
     this.drainEpoch += 1;
     this.clearStandbyIdleTimer();
+
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.cleanup();
+      waiter.reject(new Error("Filesystem reader pool drained"));
+    }
+
     const readers = this.idle.splice(0);
     const chunkReaders = new Set(this.chunkReaders);
     this.chunkReaders.clear();
@@ -830,7 +905,7 @@ export function readIsolatedFilesystemCommand<
   };
 
   if (command.type !== "host.read_file_chunk" || options.signal !== undefined)
-    return filesystemReaders.run(perform);
+    return filesystemReaders.run(perform, options.signal);
 
   return filesystemReaders.runChunk(perform);
 }
@@ -846,7 +921,7 @@ export function canAccessIsolatedPath(
       throw new Error("Workspace reader returned the wrong result");
 
     return response.accessible;
-  });
+  }, signal);
 }
 
 interface GitReader {
@@ -887,17 +962,38 @@ export class IsolatedFilesystemMutator {
     if (key !== null) {
       if (gitReader === undefined || gitReader.process.isStopped()) {
         if (gitReader?.idleTimer) clearTimeout(gitReader.idleTimer);
-        gitReader = {
-          process: mutatingReader(),
-          active: 0,
-          idleTimer: null,
-        };
-        this.gitReaders.set(key, gitReader);
+
+        if (gitReader !== undefined) {
+          this.gitReaders.delete(key);
+          gitReader = undefined;
+        }
+
+        if (this.gitReaders.size >= MAX_GIT_READERS) {
+          for (const [idleKey, candidate] of this.gitReaders) {
+            if (candidate.active === 0) {
+              if (candidate.idleTimer) clearTimeout(candidate.idleTimer);
+              this.gitReaders.delete(idleKey);
+              void candidate.process.dispose();
+              break;
+            }
+          }
+        }
+
+        if (this.gitReaders.size < MAX_GIT_READERS) {
+          gitReader = {
+            process: mutatingReader(),
+            active: 0,
+            idleTimer: null,
+          };
+          this.gitReaders.set(key, gitReader);
+        }
       }
 
-      if (gitReader.idleTimer !== null) clearTimeout(gitReader.idleTimer);
-      gitReader.idleTimer = null;
-      gitReader.active += 1;
+      if (gitReader !== undefined) {
+        if (gitReader.idleTimer !== null) clearTimeout(gitReader.idleTimer);
+        gitReader.idleTimer = null;
+        gitReader.active += 1;
+      }
     }
 
     if (gitReader === undefined && this.reader.isStopped())

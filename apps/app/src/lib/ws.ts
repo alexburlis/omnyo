@@ -61,6 +61,8 @@ export const REALTIME_PONG_TIMEOUT_MS = 5_000;
 
 export const REALTIME_RESUME_PONG_TIMEOUT_MS = 1_500;
 
+export const REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS = 2_500;
+
 export const REALTIME_RESUME_HIDDEN_THRESHOLD_MS = 5_000;
 
 export const REALTIME_MIN_RECONNECTION_DELAY_MS = 250;
@@ -115,6 +117,8 @@ type RealtimeConnectionLifecycle =
       pingTimer: ReturnType<typeof setInterval> | null;
       pongTimer: ReturnType<typeof setTimeout> | null;
       pongDeadline: number;
+      resumeProbeInFlight: boolean;
+      resumeProbeFailures: number;
     };
 
 export class WebSocketManager {
@@ -219,6 +223,8 @@ export class WebSocketManager {
         pingTimer: null,
         pongTimer: null,
         pongDeadline: 0,
+        resumeProbeInFlight: false,
+        resumeProbeFailures: 0,
       };
       this.publishConnectionStatus();
       this.startPingLoop();
@@ -381,9 +387,17 @@ export class WebSocketManager {
 
     switch (socket.readyState) {
       case WebSocket.OPEN:
+        if (
+          this.lifecycle.kind === "open" &&
+          this.lifecycle.resumeProbeInFlight
+        ) {
+          return;
+        }
+
         this.sendPing({
           ignoreRecentActivity: true,
           timeoutMs: REALTIME_RESUME_PONG_TIMEOUT_MS,
+          mode: "resume",
         });
 
         return;
@@ -413,6 +427,7 @@ export class WebSocketManager {
       this.sendPing({
         ignoreRecentActivity: false,
         timeoutMs: REALTIME_PONG_TIMEOUT_MS,
+        mode: "periodic",
       });
     }, REALTIME_PING_INTERVAL_MS);
   }
@@ -433,14 +448,22 @@ export class WebSocketManager {
   private sendPing({
     ignoreRecentActivity,
     timeoutMs,
+    mode,
   }: {
     ignoreRecentActivity: boolean;
     timeoutMs: number;
+    mode: "periodic" | "resume";
   }): void {
     if (
       this.lifecycle.kind !== "open" ||
       this.lifecycle.socket.readyState !== WebSocket.OPEN
     ) {
+      return;
+    }
+
+    const openState = this.lifecycle;
+
+    if (mode === "periodic" && openState.resumeProbeInFlight) {
       return;
     }
 
@@ -453,7 +476,10 @@ export class WebSocketManager {
       return;
     }
 
-    const openState = this.lifecycle;
+    if (mode === "resume") {
+      openState.resumeProbeInFlight = true;
+    }
+
     this.sendMessage({ type: "ping" });
     const deadline = now + timeoutMs;
 
@@ -465,21 +491,40 @@ export class WebSocketManager {
       clearTimeout(openState.pongTimer);
     }
 
-    openState.pongDeadline = deadline;
-    openState.pongTimer = setTimeout(() => {
-      if (this.lifecycle !== openState) {
-        return;
-      }
+    const armPongTimer = (waitMs: number) => {
+      openState.pongDeadline = Date.now() + waitMs;
+      openState.pongTimer = setTimeout(() => {
+        if (this.lifecycle !== openState) {
+          return;
+        }
 
-      openState.pongTimer = null;
-      this.reconnectNow();
-    }, timeoutMs);
+        if (mode === "resume" && openState.resumeProbeFailures === 0) {
+          openState.resumeProbeFailures = 1;
+          this.sendMessage({ type: "ping" });
+          armPongTimer(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
+
+          return;
+        }
+
+        openState.resumeProbeInFlight = false;
+        openState.resumeProbeFailures = 0;
+        openState.pongTimer = null;
+        this.reconnectNow();
+      }, waitMs);
+    };
+
+    armPongTimer(timeoutMs);
   }
 
   private clearPongTimer(): void {
-    if (this.lifecycle.kind === "open" && this.lifecycle.pongTimer !== null) {
-      clearTimeout(this.lifecycle.pongTimer);
-      this.lifecycle.pongTimer = null;
+    if (this.lifecycle.kind === "open") {
+      this.lifecycle.resumeProbeInFlight = false;
+      this.lifecycle.resumeProbeFailures = 0;
+
+      if (this.lifecycle.pongTimer !== null) {
+        clearTimeout(this.lifecycle.pongTimer);
+        this.lifecycle.pongTimer = null;
+      }
     }
   }
 

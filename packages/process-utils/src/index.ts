@@ -43,3 +43,5 @@ export { readMarkdownHeader } from "./markdown-header.js";
 export * from "./vcs-process-scheduler.js";
 
 export { acquirePublicationReader } from "./publication-retention.mjs";
+
+export * from "./workload-qos.js";

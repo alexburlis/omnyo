@@ -14,7 +14,11 @@ import {
   type ProviderInstallationOperation,
 } from "@omnyo/host-daemon-contract";
 import { spawn as spawnPty } from "node-pty";
-import { createProcessStop, resolveExecutable } from "@omnyo/process-utils";
+import {
+  createProcessStop,
+  resolveExecutable,
+  resolveWorkloadQosLaunch,
+} from "@omnyo/process-utils";
 import {
   ExpectedCommandDispatchError,
   getErrorCode,
@@ -150,7 +154,14 @@ function createProviderInstallationProcessSpawner(): ProviderInstallationProcess
       const stderr = new PassThrough();
       ensureNodePtySpawnHelperExecutable(nodePtyLogger);
 
-      const pty = spawnPty(command, args.args, {
+      const launch = resolveWorkloadQosLaunch({
+        command,
+        args: args.args,
+        cwd,
+        env,
+      });
+
+      const pty = spawnPty(launch.command, launch.args, {
         cols: 120,
         cwd,
         env,

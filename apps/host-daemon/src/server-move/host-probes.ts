@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat, statfs } from "node:fs/promises";
 import { createServer } from "node:net";
+import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
 import { isFileNotFoundError } from "./fs.js";
 
 const GH_AUTH_STATUS_TIMEOUT_MS = 10_000;
@@ -27,9 +28,15 @@ export const defaultPortAvailabilityCheck: PortAvailabilityCheck = async (
 
 export const defaultGhAuthenticationCheck: GhAuthenticationCheck = (env) =>
   new Promise((resolveCheck) => {
+    const launch = resolveWorkloadQosLaunch({
+      command: "gh",
+      args: ["auth", "status"],
+      env,
+    });
+
     execFile(
-      "gh",
-      ["auth", "status"],
+      launch.command,
+      launch.args,
       { env, timeout: GH_AUTH_STATUS_TIMEOUT_MS },
       (error) => {
         if (error === null) {

@@ -17,9 +17,9 @@ interface SpawnLoggedProcessArgs {
 const TASKPOLICY_PATH = "/usr/sbin/taskpolicy";
 
 export function managedProcessQosClamp(
-  processName: "server" | "daemon",
+  _processName: "server" | "daemon",
 ): SpawnLoggedProcessArgs["qosClamp"] {
-  return processName === "daemon" ? "utility" : undefined;
+  return undefined;
 }
 
 export function resolveLoggedProcessLaunch(

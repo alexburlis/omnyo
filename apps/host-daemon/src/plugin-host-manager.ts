@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   createPluginProcessTempAllocation,
   ensurePluginProcessDataDir,
+  resolveWorkloadQosForkOptions,
   sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
 import type { HostDaemonLogger } from "./logger.js";
@@ -691,13 +692,13 @@ export class PluginHostManager {
       child = fork(
         defaultWorkerEntryPath(),
         [artifactPath, command.pluginId, command.generation, dataDir, tempDir],
-        {
+        resolveWorkloadQosForkOptions({
           env: sanitizeInheritedChildProcessEnv({
             env: process.env,
             ...(shellPath !== undefined ? { shellPath } : {}),
           }),
           stdio: ["ignore", "ignore", "pipe", "ipc"],
-        },
+        }),
       );
     } catch (error) {
       this.options.logger.warn(

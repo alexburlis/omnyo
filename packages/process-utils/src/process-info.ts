@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { resolveWorkloadQosLaunch } from "./workload-qos.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,14 +18,15 @@ export async function readProcessIdentity(
   if (process.platform === "win32") return readWindowsProcess(pid);
 
   try {
-    const { stdout } = await execFileAsync(
-      "ps",
-      ["-p", String(pid), "-o", "etime=", "-o", "command="],
-      {
-        timeout: 5_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    const launch = resolveWorkloadQosLaunch({
+      command: "ps",
+      args: ["-p", String(pid), "-o", "etime=", "-o", "command="],
+    });
+
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
+      timeout: 5_000,
+      maxBuffer: 1024 * 1024,
+    });
 
     const match = stdout.trim().match(/^(\S+)\s+([\s\S]+)$/u);
 
@@ -42,15 +44,15 @@ export async function readProcessIdentity(
 
 async function readWindowsProcess(pid: number) {
   try {
-    const pending = execFileAsync(
-      path.join(
+    const launch = resolveWorkloadQosLaunch({
+      command: path.join(
         process.env.SystemRoot ?? "C:\\Windows",
         "System32",
         "WindowsPowerShell",
         "v1.0",
         "powershell.exe",
       ),
-      [
+      args: [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
@@ -60,13 +62,14 @@ async function readWindowsProcess(pid: number) {
           `Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' | ForEach-Object { @{ command = $_.CommandLine; startedAt = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress }`,
         ].join("; "),
       ],
-      {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    });
+
+    const pending = execFileAsync(launch.command, launch.args, {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+    });
 
     pending.child.stdin?.end();
     const { stdout } = await pending;

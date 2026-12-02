@@ -20,6 +20,7 @@ import {
 } from "@omnyo/host-daemon-contract/protocol";
 import {
   killProcessGroup,
+  resolveWorkloadQosLaunch,
   sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
 import { displayWidth, truncateToWidth } from "@omnyo/domain/text-utils";
@@ -270,7 +271,12 @@ const FOREGROUND_PS_TIMEOUT_MS = 2_000;
 const FOREGROUND_COMMAND_MAX_LENGTH = 200;
 
 async function readPs(args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("ps", args, {
+  const launch = resolveWorkloadQosLaunch({
+    command: "ps",
+    args,
+  });
+
+  const { stdout } = await execFileAsync(launch.command, launch.args, {
     timeout: FOREGROUND_PS_TIMEOUT_MS,
   });
 
@@ -326,7 +332,14 @@ export const nodePtyAdapter: TerminalPtyAdapter = {
   spawn(args) {
     ensureNodePtySpawnHelperExecutable(args.logger);
 
-    const pty = spawnPty(args.file, args.args, {
+    const launch = resolveWorkloadQosLaunch({
+      command: args.file,
+      args: args.args,
+      cwd: args.cwd,
+      env: args.env,
+    });
+
+    const pty = spawnPty(launch.command, launch.args, {
       cols: args.cols,
       cwd: args.cwd,
       env: args.env,

@@ -502,6 +502,115 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const stabilizingPluginIds = new Set<string>();
   const appBundles = new Map<string, PluginAppBundleSnapshot>();
 
+  interface PendingThreadEventsDispatch<
+    E extends PluginThreadEventName = PluginThreadEventName,
+  > {
+    batch: PluginThreadEventBatch | undefined;
+    buildPayload: (
+      effectiveBatch: PluginThreadEventBatch | undefined,
+    ) => PluginThreadEventPayloads[E] | null;
+  }
+
+  interface ThreadEventsSlot {
+    inFlight: boolean;
+    pending: PendingThreadEventsDispatch | undefined;
+  }
+
+  const threadEventsSlots = new Map<
+    LoadedPlugin,
+    Map<object, Map<string, ThreadEventsSlot>>
+  >();
+
+  function getOrCreateThreadEventsSlot(
+    plugin: LoadedPlugin,
+    handler: object,
+    threadId: string,
+  ): ThreadEventsSlot {
+    let byHandler = threadEventsSlots.get(plugin);
+
+    if (byHandler === undefined) {
+      byHandler = new Map();
+      threadEventsSlots.set(plugin, byHandler);
+    }
+
+    let byThread = byHandler.get(handler);
+
+    if (byThread === undefined) {
+      byThread = new Map();
+      byHandler.set(handler, byThread);
+    }
+
+    let slot = byThread.get(threadId);
+
+    if (slot === undefined) {
+      slot = { inFlight: false, pending: undefined };
+      byThread.set(threadId, slot);
+    }
+
+    return slot;
+  }
+
+  function cleanupThreadEventsSlot(
+    plugin: LoadedPlugin,
+    handler: object,
+    threadId: string,
+  ): void {
+    const byHandler = threadEventsSlots.get(plugin);
+
+    if (byHandler === undefined) return;
+    const byThread = byHandler.get(handler);
+
+    if (byThread === undefined) return;
+    const slot = byThread.get(threadId);
+
+    if (slot !== undefined && !slot.inFlight && slot.pending === undefined) {
+      byThread.delete(threadId);
+    }
+
+    if (byThread.size === 0) {
+      byHandler.delete(handler);
+    }
+
+    if (byHandler.size === 0) {
+      threadEventsSlots.delete(plugin);
+    }
+  }
+
+  function clearPluginThreadEventsSlots(plugin: LoadedPlugin): void {
+    const byHandler = threadEventsSlots.get(plugin);
+
+    if (byHandler === undefined) return;
+
+    for (const byThread of byHandler.values()) {
+      for (const slot of byThread.values()) {
+        slot.pending = undefined;
+      }
+    }
+
+    threadEventsSlots.delete(plugin);
+  }
+
+  function mergeThreadEventBatches(
+    prev: PluginThreadEventBatch | undefined,
+    next: PluginThreadEventBatch | undefined,
+  ): PluginThreadEventBatch | undefined {
+    if (
+      prev !== undefined &&
+      next !== undefined &&
+      prev.coveredSequence.to + 1 === next.coveredSequence.from
+    ) {
+      return {
+        eventTypes: [...new Set([...prev.eventTypes, ...next.eventTypes])],
+        coveredSequence: {
+          from: prev.coveredSequence.from,
+          to: next.coveredSequence.to,
+        },
+      };
+    }
+
+    return undefined;
+  }
+
   const hostArtifacts =
     deps.pluginHostArtifacts ?? new PluginHostArtifactRegistry();
 
@@ -1298,9 +1407,99 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
   }
 
+  function drainThreadEventsSlot<E extends PluginThreadEventName>(
+    plugin: LoadedPlugin,
+    event: E,
+    handler: LoadedPlugin["handle"]["threadEventHandlers"][E][number],
+    threadId: string,
+    slot: ThreadEventsSlot,
+    first: PendingThreadEventsDispatch<E>,
+  ): void {
+    slot.inFlight = true;
+
+    void (async () => {
+      let current: PendingThreadEventsDispatch<E> | undefined = first;
+
+      try {
+        while (current !== undefined) {
+          if (loaded.get(plugin.pluginId) !== plugin) {
+            slot.pending = undefined;
+            break;
+          }
+
+          let payload: PluginThreadEventPayloads[E] | null;
+
+          try {
+            payload = current.buildPayload(current.batch);
+          } catch (error) {
+            logger.warn(
+              `failed to build ${event} plugin event payload: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            payload = null;
+          }
+
+          if (payload === null) {
+            plugin.handle.threadEventFilters.get(handler)?.(
+              threadId,
+              undefined,
+            );
+
+            if (slot.pending !== undefined) {
+              slot.pending = {
+                ...slot.pending,
+                batch: undefined,
+              };
+            }
+          } else {
+            const delivered = payload;
+
+            const outcome = await invokeWrapped(
+              plugin,
+              `${event} handler`,
+              () => handler(delivered),
+            );
+
+            if (!outcome.ok) {
+              plugin.handle.threadEventFilters.get(handler)?.(
+                threadId,
+                undefined,
+              );
+
+              if (slot.pending !== undefined) {
+                slot.pending = {
+                  ...slot.pending,
+                  batch: undefined,
+                };
+              }
+            }
+          }
+
+          if (
+            slot.pending !== undefined &&
+            loaded.get(plugin.pluginId) === plugin
+          ) {
+            current = slot.pending as PendingThreadEventsDispatch<E>;
+            slot.pending = undefined;
+          } else {
+            current = undefined;
+            slot.pending = undefined;
+          }
+        }
+      } finally {
+        slot.inFlight = false;
+
+        if (slot.pending === undefined) {
+          cleanupThreadEventsSlot(plugin, handler, threadId);
+        }
+      }
+    })();
+  }
+
   function emitThreadEvent<E extends PluginThreadEventName>(
     event: E,
-    buildPayload: () => PluginThreadEventPayloads[E] | null,
+    buildPayload: (
+      effectiveBatch: PluginThreadEventBatch | undefined,
+    ) => PluginThreadEventPayloads[E] | null,
     appended?: { threadId: string; batch: PluginThreadEventBatch | undefined },
   ): void {
     if (!hasThreadEventHandlers(event)) return;
@@ -1321,10 +1520,65 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       }));
 
       if (subscriptions.every(({ handlers }) => handlers.length === 0)) return;
+
+      if (appended !== undefined) {
+        for (const { plugin, handlers } of subscriptions) {
+          for (const handler of handlers) {
+            const slot = getOrCreateThreadEventsSlot(
+              plugin,
+              handler,
+              appended.threadId,
+            );
+
+            if (slot.inFlight) {
+              if (slot.pending === undefined) {
+                slot.pending = {
+                  batch: appended.batch,
+                  buildPayload:
+                    buildPayload as PendingThreadEventsDispatch["buildPayload"],
+                };
+              } else {
+                const mergedBatch = mergeThreadEventBatches(
+                  slot.pending.batch,
+                  appended.batch,
+                );
+
+                if (mergedBatch === undefined) {
+                  plugin.handle.threadEventFilters.get(handler)?.(
+                    appended.threadId,
+                    undefined,
+                  );
+                }
+
+                slot.pending = {
+                  batch: mergedBatch,
+                  buildPayload:
+                    buildPayload as PendingThreadEventsDispatch["buildPayload"],
+                };
+              }
+            } else {
+              drainThreadEventsSlot(
+                plugin,
+                event,
+                handler,
+                appended.threadId,
+                slot,
+                {
+                  batch: appended.batch,
+                  buildPayload,
+                },
+              );
+            }
+          }
+        }
+
+        return;
+      }
+
       let payload: PluginThreadEventPayloads[E] | null;
 
       try {
-        payload = buildPayload();
+        payload = buildPayload(undefined);
       } catch (error) {
         logger.warn(
           `failed to build ${event} plugin event payload: ${error instanceof Error ? error.message : String(error)}`,
@@ -1334,17 +1588,6 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       }
 
       if (payload === null) {
-        if (appended !== undefined) {
-          for (const { plugin, handlers } of subscriptions) {
-            for (const handler of handlers) {
-              plugin.handle.threadEventFilters.get(handler)?.(
-                appended.threadId,
-                undefined,
-              );
-            }
-          }
-        }
-
         return;
       }
 
@@ -1354,14 +1597,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         for (const handler of handlers) {
           void invokeWrapped(plugin, `${event} handler`, () =>
             handler(delivered),
-          ).then((outcome) => {
-            if (!outcome.ok && appended !== undefined) {
-              plugin.handle.threadEventFilters.get(handler)?.(
-                appended.threadId,
-                undefined,
-              );
-            }
-          });
+          );
         }
       }
     });
@@ -2920,6 +3156,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     loaded.delete(id);
+    clearPluginThreadEventsSlots(plugin);
 
     try {
       deps.pendingInteractions?.interruptPluginInteractions(id);
@@ -2948,6 +3185,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     for (const id of pluginIds) {
       await withLifecycleLock(id, () => disposeOne(id));
     }
+
+    threadEventsSlots.clear();
   }
 
   async function loadAll(): Promise<void> {

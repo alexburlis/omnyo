@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   killPortableProcess,
   killProcessGroup,
+  resolveWorkloadQosForkOptions,
   sanitizeInheritedChildProcessEnv,
   supportsProcessGroups,
 } from "@omnyo/process-utils";
@@ -62,17 +63,21 @@ export function forkManagedIpcChild(args: {
     args.missingMessage,
   );
 
-  const child = fork(entry, [], {
-    detached: supportsProcessGroups(),
-    env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-    execArgv: entry.endsWith(".ts")
-      ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
-      : [],
-    ...(args.serialization !== undefined
-      ? { serialization: args.serialization }
-      : {}),
-    stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
-  });
+  const child = fork(
+    entry,
+    [],
+    resolveWorkloadQosForkOptions({
+      detached: supportsProcessGroups(),
+      env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+      execArgv: entry.endsWith(".ts")
+        ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
+        : [],
+      ...(args.serialization !== undefined
+        ? { serialization: args.serialization }
+        : {}),
+      stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
+    }),
+  );
 
   return { child, entry };
 }

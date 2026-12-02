@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { WorkspaceGitOperation } from "@omnyo/domain";
 import {
   execPortableFile,
+  resolveWorkloadQosLaunch,
   runVcsProcess,
   spawnManagedProcess,
   pathExists,
@@ -1373,14 +1374,23 @@ export async function readGitBlob(
   try {
     const blobArgs = ["cat-file", "blob", target];
 
+    const env = resolveGitProcessEnv({
+      env: undefined,
+      shellPath: options.shellPath,
+    });
+
+    const launch = resolveWorkloadQosLaunch({
+      command: "git",
+      args: blobArgs,
+      cwd,
+      env,
+    });
+
     const result = await runVcsProcess("git", blobArgs, () =>
-      execFileAsync("git", blobArgs, {
+      execFileAsync(launch.command, launch.args, {
         cwd,
         encoding: "buffer",
-        env: resolveGitProcessEnv({
-          env: undefined,
-          shellPath: options.shellPath,
-        }),
+        env,
         maxBuffer: maxBytes,
       }),
     );

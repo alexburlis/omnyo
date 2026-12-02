@@ -21,7 +21,10 @@ import {
 } from "../scripts/desktop-release-channel.mjs";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
 import { registerServerChoiceIpc } from "./server-choice-ipc.js";
-import { resolveLocalShortcutForRemoteTarget } from "./local-server-shortcut.js";
+import {
+  countElectronLoopbackOutboxEntries,
+  recoverPendingLoopbackOutbox,
+} from "./loopback-outbox-recovery.js";
 import { randomUUID } from "node:crypto";
 import { prepareDesktopProfilePathV1 } from "./desktop-profile-v1.js";
 import { arch, homedir, release, type as osType } from "node:os";
@@ -2129,14 +2132,6 @@ async function applyServerTarget(): Promise<void> {
       }),
     );
   } else if (target.kind === "connect") {
-    if (await tryOpenLocalShortcut(target.server.url, isCurrent)) {
-      if (isCurrent()) {
-        refreshApplicationMenu();
-      }
-
-      return;
-    }
-
     serverMoveCoordinator.stopWatcher();
 
     const result = await authenticateConnectTarget(
@@ -2193,70 +2188,87 @@ async function applyServerTarget(): Promise<void> {
 
     if (!loaded) {
       connectSessionRenewal?.stop();
+    } else {
+      void checkLoopbackOutboxOnRemoteLoad(target.server.url, isCurrent);
     }
   } else {
-    if (await tryOpenLocalShortcut(target.url, isCurrent)) {
-      if (isCurrent()) {
-        refreshApplicationMenu();
-      }
-
-      return;
-    }
-
     serverMoveCoordinator.stopWatcher();
-    await loadRemoteServerTarget(target.url, isCurrent);
+    const loaded = await loadRemoteServerTarget(target.url, isCurrent);
 
     if (!isCurrent()) {
       return;
+    }
+
+    if (loaded) {
+      void checkLoopbackOutboxOnRemoteLoad(target.url, isCurrent);
     }
   }
 
   refreshApplicationMenu();
 }
 
-async function tryOpenLocalShortcut(
+let loopbackOutboxCheckCompleted = false;
+
+async function checkLoopbackOutboxOnRemoteLoad(
   remoteServerUrl: string,
   isCurrent: () => boolean,
-): Promise<boolean> {
-  const shortcut = await resolveLocalShortcutForRemoteTarget({
+): Promise<void> {
+  if (loopbackOutboxCheckCompleted) {
+    return;
+  }
+
+  loopbackOutboxCheckCompleted = true;
+
+  await recoverPendingLoopbackOutbox({
     builtinServerUrl,
-    localServerMove,
-    probeServer: probeOmnyoServer,
     remoteServerUrl,
-    timeoutMs: ATTACH_PROBE_TIMEOUT_MS,
+    userDataPath: app.getPath("userData"),
+    countPendingEntries: (builtinOrigin) =>
+      countElectronLoopbackOutboxEntries({
+        builtinOrigin,
+        createWindow: () =>
+          new BrowserWindow({
+            show: false,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          }),
+        protocol: session.defaultSession.protocol,
+        bypassFetch: (request) =>
+          net.fetch(request, { bypassCustomProtocolHandlers: true }),
+      }),
+    promptUser: async (waitingCount) => {
+      const noun =
+        waitingCount === 1
+          ? "1 message is still waiting to send"
+          : `${waitingCount} messages are still waiting to send`;
+
+      const messageBoxOptions: MessageBoxOptions = {
+        type: "info",
+        buttons: ["Switch to Built-in Local Server", "Keep Remote Server"],
+        defaultId: 0,
+        cancelId: 1,
+        title: "Pending messages in local session",
+        message: `${noun} from your previous local Omnyo session.`,
+        detail:
+          "For security, pending local messages are never replayed under a remote Connect account. Switch to the built-in local server to finish sending them under your local owner identity, or keep the remote server with those drafts preserved.",
+      };
+
+      const parentWindow = getFocusedApplicationWindow();
+
+      const result =
+        parentWindow === null
+          ? await dialog.showMessageBox(messageBoxOptions)
+          : await dialog.showMessageBox(parentWindow, messageBoxOptions);
+
+      return result.response === 0 ? "switch-builtin" : "keep-remote";
+    },
+    switchToBuiltin: selectBuiltinServer,
+    logInfo: (message) => desktopLogger.info(message),
+    isCurrent,
   });
-
-  if (!isCurrent()) {
-    return true;
-  }
-
-  if (shortcut === null) {
-    return false;
-  }
-
-  desktopLogger.info(
-    `[desktop] ${shortcut.matchedRemoteOrigin} is served by this machine's local Omnyo server; opening ${shortcut.localServerUrl} directly`,
-  );
-
-  if (currentRuntime === null) {
-    setCurrentRuntime({
-      appProcess: null,
-      ownership: "attached",
-      serverUrl: shortcut.localServerUrl,
-      userDataPath: null,
-    });
-  }
-
-  serverMoveCoordinator.startWatcher();
-  startSystemConfigSync(shortcut.localServerUrl);
-  await loadOmnyoApp(
-    resolveDesktopWindowUrl({
-      env: process.env,
-      serverUrl: shortcut.localServerUrl,
-    }),
-  );
-
-  return true;
 }
 
 async function loadRemoteServerTarget(
