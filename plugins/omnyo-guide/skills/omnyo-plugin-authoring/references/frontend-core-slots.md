@@ -484,9 +484,6 @@ interface PluginThreadListProps {
   experimental_scope?: PluginSidebarScope;
   /** Closes the mobile drawer. Always call it after opening a thread. */
   onNavigate: () => void;
-  /** Deprecated compatibility value for the removed sidebar search field.
-      The host always supplies "". */
-  searchQuery: string;
 }
 ```
 

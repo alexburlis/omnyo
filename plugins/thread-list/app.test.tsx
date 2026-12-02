@@ -122,7 +122,6 @@ function props(scope?: PluginSidebarScope): PluginThreadListProps {
     isCompactViewport: false,
     ...(scope === undefined ? {} : { experimental_scope: scope }),
     onNavigate: vi.fn(),
-    searchQuery: "",
   };
 }
 

@@ -355,6 +355,10 @@ export const experimental_copyToClipboard = runtimeFunction(
   "experimental_copyToClipboard",
 );
 
+export const experimental_matchesShortcutKey = runtimeFunction(
+  "experimental_matchesShortcutKey",
+);
+
 export const experimental_getNativeFileResolver = runtimeFunction(
   "experimental_getNativeFileResolver",
 );

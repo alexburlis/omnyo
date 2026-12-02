@@ -208,6 +208,7 @@ function renderRootCompose(args: RenderRootComposeArgs) {
         isCompactHomeLayout={false}
         isSecondaryPanelOpen={renderArgs.isSecondaryPanelOpen}
         onToggleSecondaryPanel={() => undefined}
+        projectId={null}
         secondaryPanel={createSecondaryPanel(renderArgs.isSecondaryPanelOpen)}
       >
         <div data-testid="root-compose-content" />
@@ -230,6 +231,7 @@ function renderRootCompose(args: RenderRootComposeArgs) {
             isCompactHomeLayout={false}
             isSecondaryPanelOpen={renderArgs.isSecondaryPanelOpen}
             onToggleSecondaryPanel={() => undefined}
+            projectId={null}
             secondaryPanel={createSecondaryPanel(
               renderArgs.isSecondaryPanelOpen,
             )}

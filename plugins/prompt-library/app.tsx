@@ -12,6 +12,7 @@ import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@/components/ui/hover-revea
 import { cn } from "@/lib/utils";
 import {
   definePluginApp,
+  experimental_matchesShortcutKey as matchesShortcutKey,
   experimental_usePluginId,
   Markdown,
   experimental_useAppContext,
@@ -152,7 +153,7 @@ function formatAge(timestamp: number, now: number): string {
 
 function isStarShortcut(event: ReactKeyboardEvent): boolean {
   return (
-    event.key.toLowerCase() === "s" &&
+    matchesShortcutKey(event, "s") &&
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
     !event.shiftKey

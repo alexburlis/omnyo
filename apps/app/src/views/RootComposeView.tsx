@@ -456,6 +456,8 @@ function RootComposeSurface({
       ? parsedEnvironment.environmentId
       : null;
 
+  const surfaceProjectId = isProjectless ? null : projectId;
+
   const pluginComposerHost = useMemo(
     () => ({
       ...sharedPluginComposerHost,
@@ -828,7 +830,7 @@ function RootComposeSurface({
     onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
     preserveWorkspaceTabsAcrossContexts: true,
     projectHostId: rootProjectHostId,
-    projectId: isProjectless ? null : projectId,
+    projectId: surfaceProjectId,
     storageFiles: rootThreadStorageFiles,
     terminalSessions: loadedTerminalSessions,
   });
@@ -846,7 +848,7 @@ function RootComposeSurface({
 
   const rootPluginPanelActions = usePluginNewThreadPanelActions({
     openPluginPanel,
-    projectId: isProjectless ? null : projectId,
+    projectId: surfaceProjectId,
   });
 
   const canCreateRootTerminal = canCreateRootComposeTerminal({
@@ -1266,6 +1268,7 @@ function RootComposeSurface({
                   compactHomeIntro={<HomeGreeting layout="compact" />}
                   isSecondaryPanelOpen={isSecondaryPanelOpen}
                   onToggleSecondaryPanel={handleToggleSecondaryPanel}
+                  projectId={surfaceProjectId}
                   secondaryPanel={{
                     activeTab: activeFixedSecondaryTab,
                     canUseGitUi: false,

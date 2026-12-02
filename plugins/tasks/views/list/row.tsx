@@ -1,4 +1,5 @@
 import { memo, useState, type CSSProperties } from "react";
+import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
 import type {
   Label,
   Project,
@@ -228,12 +229,11 @@ export const TaskRow = memo(function TaskRow({
           onClick={() => onOpen(task.key)}
           onKeyDown={(event) => {
             if (!isBareKey(event)) return;
-            const key = event.key.toLowerCase();
 
-            if (key === "s") {
+            if (matchesShortcutKey(event, "s")) {
               event.preventDefault();
               setOpenMenu("status");
-            } else if (key === "p") {
+            } else if (matchesShortcutKey(event, "p")) {
               event.preventDefault();
               setOpenMenu("priority");
             }

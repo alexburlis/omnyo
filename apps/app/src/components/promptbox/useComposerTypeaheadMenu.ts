@@ -106,7 +106,6 @@ interface UseComposerTypeaheadMenuArgs {
   editorRef: RefObject<Editor | null>;
   typeahead: TypeaheadConfig;
   attachments: readonly PromptDraftAttachment[];
-  suppressPluginComposerCustomizations: boolean;
   composerScopeKind: ComposerView["scope"]["kind"];
   showVoiceActionGroup: boolean;
   mentionMenuPlacement: "top" | "bottom" | undefined;
@@ -120,7 +119,6 @@ export function useComposerTypeaheadMenu({
   editorRef,
   typeahead,
   attachments,
-  suppressPluginComposerCustomizations,
   composerScopeKind,
   showVoiceActionGroup,
   mentionMenuPlacement,
@@ -436,9 +434,7 @@ export function useComposerTypeaheadMenu({
 
   const selectedIndex = Math.max(0, selectedSuggestionIndex);
 
-  const popups = useResolvedComposerPopups(
-    suppressPluginComposerCustomizations ? null : composerScopeKind,
-  );
+  const popups = useResolvedComposerPopups(composerScopeKind);
 
   const skillSearchPopup = popups.find(
     ({ pluginId, popup }) =>

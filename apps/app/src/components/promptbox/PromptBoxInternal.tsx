@@ -30,10 +30,11 @@ import {
   showFileDropHighlight,
 } from "@/lib/chat-file-drop";
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
-import type {
-  PromptMentionCommandTrigger,
-  PromptMentionResource,
-  PromptTextMention,
+import {
+  matchesAppShortcutKey,
+  type PromptMentionCommandTrigger,
+  type PromptMentionResource,
+  type PromptTextMention,
 } from "@omnyo/domain";
 import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ThreadResponse } from "@omnyo/server-contract";
@@ -1651,7 +1652,6 @@ export function PromptBoxInternal({
     editorRef,
     typeahead,
     attachments,
-    suppressPluginComposerCustomizations,
     composerScopeKind: composerView.scope.kind,
     showVoiceActionGroup,
     mentionMenuPlacement,
@@ -1913,7 +1913,7 @@ export function PromptBoxInternal({
             pasteWithoutFormattingRef.current =
               (event.metaKey || event.ctrlKey) &&
               event.shiftKey &&
-              event.key.toLowerCase() === "v";
+              matchesAppShortcutKey(event, "v");
 
             if (
               !_view.editable ||
@@ -4216,10 +4216,7 @@ export function PromptBoxInternal({
                     run={onFocusCommand}
                   />
                 ) : null}
-                {pluginComposerHost !== null &&
-                !suppressPluginComposerCustomizations ? (
-                  <PluginComposerCommands />
-                ) : null}
+                {pluginComposerHost !== null ? <PluginComposerCommands /> : null}
               </ComposerCommandOwnerProvider>
               <ComposerPopupHost
                 open={composerMenuOpen}

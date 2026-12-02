@@ -47,6 +47,7 @@ interface RootComposeSecondaryContentProps {
   contentClassName?: string;
   isSecondaryPanelOpen: boolean;
   onToggleSecondaryPanel: () => void;
+  projectId: string | null;
   secondaryPanel: RootSecondaryPanelProps;
 }
 
@@ -70,6 +71,7 @@ export function RootComposeSecondaryContent({
   contentClassName,
   isSecondaryPanelOpen,
   onToggleSecondaryPanel,
+  projectId,
   secondaryPanel,
 }: RootComposeSecondaryContentProps) {
   const paneContext = useOptionalPaneContext();
@@ -114,7 +116,7 @@ export function RootComposeSecondaryContent({
           style={PAGE_SHELL_CONTENT_STYLE}
         >
           <RootComposeCompactHome composer={children}>
-            <PluginHomepageSections />
+            <PluginHomepageSections projectId={projectId} />
             {compactHomeIntro}
           </RootComposeCompactHome>
         </div>
@@ -129,7 +131,7 @@ export function RootComposeSecondaryContent({
             style={PAGE_SHELL_CONTENT_STYLE}
           >
             {children}
-            <PluginHomepageSections />
+            <PluginHomepageSections projectId={projectId} />
           </div>
         </div>
       )}

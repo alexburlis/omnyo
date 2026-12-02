@@ -160,9 +160,38 @@ describe("PluginHomepageSections", () => {
         homepageSections: [{ id: "b", title: "Fine", component: Fine }],
       }),
     );
-    renderRoute("/", <PluginHomepageSections />);
+    renderRoute("/", <PluginHomepageSections projectId={null} />);
     expect(screen.getByText("plugin broken crashed")).toBeDefined();
     expect(screen.getByText("fine section body")).toBeDefined();
+  });
+
+  it("passes the composer projectId to homepage sections even on root routes", () => {
+    function ProjectProbe({ projectId }: { projectId: string | null }) {
+      return (
+        <div data-testid="homepage-project-probe">
+          {projectId ?? "no project"}
+        </div>
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "probe",
+      registrationSet({
+        homepageSections: [
+          { id: "proj", title: "Probe", component: ProjectProbe },
+        ],
+      }),
+    );
+
+    const view = renderRoute("/", <PluginHomepageSections projectId="proj_alpha" />);
+    expect(screen.getByTestId("homepage-project-probe").textContent).toBe(
+      "proj_alpha",
+    );
+
+    view.rerender(<PluginHomepageSections projectId={null} />);
+    expect(screen.getByTestId("homepage-project-probe").textContent).toBe(
+      "no project",
+    );
   });
 });
 

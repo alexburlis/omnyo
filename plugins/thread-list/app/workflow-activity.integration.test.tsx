@@ -96,7 +96,6 @@ function mountServerWork(
     activeProjectId: null,
     isCompactViewport: false,
     onNavigate: vi.fn(),
-    searchQuery: "",
   };
 
   const thread = makeSidebarThread({

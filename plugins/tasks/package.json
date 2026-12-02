@@ -27,7 +27,7 @@
   ],
   "engines": {
     "omnyo": ">=0.0",
-    "omnyoPluginSdk": ">=0.4.102 >=0.6.44"
+    "omnyoPluginSdk": ">=0.4.102 >=0.6.61"
   },
   "omnyo": {
     "name": "Tasks",

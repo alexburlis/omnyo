@@ -80,7 +80,10 @@ import type {
 
 /** Props passed to a `homepageSection` component. */
 export interface PluginHomepageSectionProps {
-  /** Project in view on the compose surface; null when none is selected. */
+  /**
+   * Project selected in the New thread composer; null when the composer is
+   * set to "No project".
+   */
   projectId: string | null;
 }
 
@@ -249,10 +252,9 @@ export interface PluginThreadListProps {
    */
   onNavigate: () => void;
   /**
-   * Compatibility value for the former sidebar search field. Omnyo now searches
-   * threads in the quick palette, so the host always supplies "".
-   *
-   * @deprecated The quick palette owns thread search. Ignore this value.
+   * @internal Retired: the sidebar search field was removed and the quick
+   * palette owns thread search. The host still passes "" so lists built
+   * against older SDKs keep rendering.
    */
   searchQuery: string;
 }
@@ -360,7 +362,12 @@ export interface ExperimentalPluginBrowserPage {
 }
 
 export interface ExperimentalPluginBrowserToolbarActionProps {
-  /** Thread that owns the Browser tab. */
+  /**
+   * Owner of the Browser tab. In a thread's side panel it is the thread id. On
+   * the New thread screen and plugin pages it is an opaque panel key that is
+   * not a thread id. Pass it with `tabId` as the `threadId` of
+   * `sdk.experimental_desktopBrowsers` calls to reach this tab.
+   */
   threadId: string;
   /** Browser tab currently rendering the action. */
   tabId: string;
@@ -2413,6 +2420,14 @@ export interface PluginCommandShortcut {
   shift?: boolean;
 }
 
+/** The fields of a keydown that {@link PluginSdkApp.experimental_matchesShortcutKey} reads; DOM and React keyboard events both fit. */
+export interface ExperimentalShortcutKeyEvent {
+  key: string;
+  code: string;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
 /**
  * A command registered with `app.commands.register`, listed in Omnyo's quick
  * palette (Mod+Shift+P) under the plugin's name
@@ -3063,7 +3078,13 @@ export type PluginComposerScope =
 export interface ComposerCustomization {
   /** Unique within the plugin; letters, digits, `-`, `_`. */
   id: string;
-  /** Composer kinds where this customization is active; omit for all kinds. */
+  /**
+   * Composer kinds where this customization is active; omit for all kinds.
+   * The sent-message editor reports `"thread"` and runs only what the user
+   * invokes there: `plusMenu` rows, the popups they open, and composer
+   * commands. It mounts no `actions`, `banners`, `sendMenu` rows or
+   * `richText` effects.
+   */
   scopes?: readonly PluginComposerScope["kind"][];
   actions?: readonly { id: string; component: ComponentType }[];
   banners?: readonly {
@@ -4791,6 +4812,19 @@ export interface PluginSdkApp {
   experimental_copyToClipboard(
     content: ExperimentalClipboardContent,
   ): Promise<boolean>;
+  /**
+   * Whether `event` presses `key` (a `PluginCommandShortcut` key such as
+   * `"k"`, `"["` or `"Enter"`), compared the way Omnyo compares keys for its own
+   * keybindings; the caller checks modifiers. Letter, digit and punctuation
+   * keys match by physical position when the active layout types a non-Latin
+   * character there, so Ctrl+K is found on Cyrillic, Greek, Hebrew or Arabic
+   * layouts, while Latin layouts such as Dvorak keep their own letters.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_matchesShortcutKey(
+    event: ExperimentalShortcutKeyEvent,
+    key: string,
+  ): boolean;
   /**
    * The desktop client's native File resolver, or null in a browser without
    * the capability. Generated Files have a null classification. Native errors

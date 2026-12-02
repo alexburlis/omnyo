@@ -5,7 +5,7 @@ import {
   parseMcpElicitation,
   validateMcpFormContent,
 } from "../internal/mcp-elicitation.js";
-import { threadIndicators } from "@omnyo/domain";
+import { matchesAppShortcutKey, threadIndicators } from "@omnyo/domain";
 import * as React from "react";
 import {
   createContext,
@@ -1729,6 +1729,7 @@ const testPluginSdkApp = {
   ): Promise<boolean> {
     return activeClipboard?.(content) ?? Promise.resolve(true);
   },
+  experimental_matchesShortcutKey: matchesAppShortcutKey,
   experimental_getNativeFileResolver() {
     return null;
   },

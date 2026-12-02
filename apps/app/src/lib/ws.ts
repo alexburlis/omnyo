@@ -117,6 +117,27 @@ type RealtimeConnectionLifecycle =
       pongDeadline: number;
     };
 
+function parseRealtimeMessage(parsed: unknown) {
+  if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) {
+    return null;
+  }
+
+  switch (parsed.type) {
+    case "pong":
+      return pongMessageLenientSchema.safeParse(parsed);
+    case "thread-open":
+      return threadOpenSignalLenientSchema.safeParse(parsed);
+    case "thread-pane-action":
+      return threadPaneActionSignalLenientSchema.safeParse(parsed);
+    case "plugin-signal":
+      return pluginSignalLenientSchema.safeParse(parsed);
+    case "changed":
+      return changedMessageLenientSchema.safeParse(parsed);
+    default:
+      return null;
+  }
+}
+
 export class WebSocketManager {
   private lifecycle: RealtimeConnectionLifecycle = { kind: "idle" };
   private subscriptions = new RealtimeTargetRetention();
@@ -516,71 +537,68 @@ export class WebSocketManager {
       return;
     }
 
-    if (pongMessageLenientSchema.safeParse(parsed).success) {
-      this.clearPongTimer();
+    const result = parseRealtimeMessage(parsed);
 
-      if (typeof parsed === "object" && parsed !== null) {
-        const seq: unknown = Reflect.get(parsed, "realtimeSeq");
+    if (result === null) {
+      console.error("Ignored invalid realtime message", parsed);
 
-        if (typeof seq === "number" && Number.isFinite(seq)) {
-          this.serverRealtimeSeq = seq;
-          this.resolveInitialRealtimeSeqWaiters(seq);
+      return;
+    }
+
+    if (!result.success) {
+      console.error("Ignored invalid realtime message", result.error);
+
+      return;
+    }
+
+    const message = result.data;
+
+    switch (message.type) {
+      case "pong": {
+        this.clearPongTimer();
+
+        if (typeof parsed === "object" && parsed !== null) {
+          const seq: unknown = Reflect.get(parsed, "realtimeSeq");
+
+          if (typeof seq === "number" && Number.isFinite(seq)) {
+            this.serverRealtimeSeq = seq;
+            this.resolveInitialRealtimeSeqWaiters(seq);
+          }
         }
+
+        return;
       }
 
-      return;
-    }
+      case "thread-open":
+        if (message.file !== null) {
+          this.pendingOpenFileByThreadId.set(message.threadId, message.file);
+        }
 
-    const threadOpen = threadOpenSignalLenientSchema.safeParse(parsed);
+        for (const cb of this.threadOpenCallbacks) {
+          cb(message);
+        }
 
-    if (threadOpen.success) {
-      if (threadOpen.data.file !== null) {
-        this.pendingOpenFileByThreadId.set(
-          threadOpen.data.threadId,
-          threadOpen.data.file,
-        );
-      }
+        return;
+      case "thread-pane-action":
+        for (const cb of this.threadPaneActionCallbacks) {
+          cb(message);
+        }
 
-      for (const cb of this.threadOpenCallbacks) {
-        cb(threadOpen.data);
-      }
+        return;
+      case "plugin-signal":
+        for (const cb of this.pluginSignalCallbacks) {
+          cb(message);
+        }
 
-      return;
-    }
+        return;
+      case "changed":
+        if (this.initialRealtimeSeqWaiters.size > 0) {
+          this.resolveInitialRealtimeSeqWaiters(null);
+        }
 
-    const threadPaneAction =
-      threadPaneActionSignalLenientSchema.safeParse(parsed);
-
-    if (threadPaneAction.success) {
-      for (const cb of this.threadPaneActionCallbacks) {
-        cb(threadPaneAction.data);
-      }
-
-      return;
-    }
-
-    const pluginSignal = pluginSignalLenientSchema.safeParse(parsed);
-
-    if (pluginSignal.success) {
-      for (const cb of this.pluginSignalCallbacks) {
-        cb(pluginSignal.data);
-      }
-
-      return;
-    }
-
-    const msg = changedMessageLenientSchema.safeParse(parsed);
-
-    if (msg.success) {
-      if (this.initialRealtimeSeqWaiters.size > 0) {
-        this.resolveInitialRealtimeSeqWaiters(null);
-      }
-
-      for (const cb of this.callbacks) {
-        cb(msg.data);
-      }
-    } else {
-      console.error("Ignored invalid realtime message", msg.error);
+        for (const cb of this.callbacks) {
+          cb(message);
+        }
     }
   }
 

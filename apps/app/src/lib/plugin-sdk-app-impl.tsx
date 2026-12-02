@@ -10,7 +10,7 @@ import { useProjectSidebarItems } from "./plugin-project-sidebar-items";
 import { PluginImagePreview } from "@/components/plugin/PluginImagePreview";
 import { PluginResponsiveDrawerShell } from "@/components/plugin/PluginResponsiveDrawerShell";
 import { useThreadInitialLoadPending } from "@/components/thread/ThreadInitialLoad";
-import { threadIndicators } from "@omnyo/domain";
+import { matchesAppShortcutKey, threadIndicators } from "@omnyo/domain";
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -163,6 +163,7 @@ export const pluginSdkAppImplementation = {
   experimental_useCodeTheme: useCodeTheme,
   experimental_copyToClipboard: copyToClipboard,
   experimental_getNativeFileResolver: getNativeFileResolver,
+  experimental_matchesShortcutKey: matchesAppShortcutKey,
 } satisfies PluginSdkApp;
 
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";

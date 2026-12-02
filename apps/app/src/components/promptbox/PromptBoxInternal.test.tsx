@@ -1017,6 +1017,20 @@ describe("PromptBoxInternal composer popups", () => {
     },
   );
 
+  it("opens popups from plus-menu rows even when scoped customizations are suppressed", async () => {
+    registerPopup();
+    renderPromptBox("hello world", {
+      props: { suppressPluginComposerCustomizations: true },
+    });
+    await waitForPromptFocus();
+
+    await openPopupFromMenu();
+
+    expect(
+      await screen.findByRole("dialog", { name: "Saved prompts" }),
+    ).toBeTruthy();
+  });
+
   it("switches between popups in one customization by popup id", async () => {
     registerPopup();
     renderPromptBox("draft");
@@ -6260,9 +6274,13 @@ describe("thread URL clipboard paste", () => {
     }
   });
 
-  it.each(["ctrlKey", "metaKey"])(
-    "keeps %s+Shift+V literal and converts the next normal clipboard paste through the SDK",
-    async (modifier) => {
+  it.each([
+    { modifier: "ctrlKey", key: "V" },
+    { modifier: "metaKey", key: "V" },
+    { modifier: "ctrlKey", key: "\u041c" },
+  ])(
+    "keeps $modifier+Shift+V ($key) literal and converts the next normal clipboard paste through the SDK",
+    async ({ modifier, key }) => {
       const lookup = vi
         .spyOn(sdk.threads, "resolveMentions")
         .mockResolvedValue([resolved]);
@@ -6271,14 +6289,14 @@ describe("thread URL clipboard paste", () => {
         const { changes, promptBoxRef } = renderPromptBox("");
         await focusPromptEnd(promptBoxRef);
         fireEvent.keyDown(getPromptEditorElement(), {
-          key: "V",
+          key,
           code: "KeyV",
           shiftKey: true,
           [modifier]: true,
         });
         pastePlainText(url);
         fireEvent.keyUp(getPromptEditorElement(), {
-          key: "V",
+          key,
           code: "KeyV",
         });
         await act(async () => {

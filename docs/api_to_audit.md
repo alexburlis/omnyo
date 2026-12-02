@@ -266,6 +266,30 @@ manual reassignment asks to replace the current binding or cancel. Audit
 cross-platform conflicts and plugin lifecycle before extending the context
 model or default binding policy.
 
+## `experimental_matchesShortcutKey` (`@omnyo/plugin-sdk/app`)
+
+`experimental_matchesShortcutKey(event, key)` says whether a keydown presses
+`key`, compared the way Omnyo compares keys for its own and plugins' keybindings.
+The caller checks modifiers. Letter, digit and punctuation keys match by
+physical position (`event.code`) when the layout types a non-Latin character
+there (or, with Alt held, anything but an ASCII letter or digit); otherwise
+they match the typed character with Shift removed from US punctuation, so
+Latin layouts such as Dvorak and AZERTY keep their own letters. Without Alt,
+the typed character also matches, which keeps shortcuts saved under a
+non-Latin character working.
+
+Docs: `frontend-renderer-slots.md`.
+
+Core callers: `matchesAppShortcut` in `@omnyo/domain` (app commands, plugin
+commands, the desktop embedded browser and shortcut conflicts), the desktop
+reload shortcut and the composer's paste-as-plain-text check all call the same
+`matchesAppShortcutKey`; the SDK function is that function. Plugin callers:
+Prompt Library's Mod+S and Tasks' single-key shortcuts.
+
+Before stabilizing, decide whether plugins also need a full-chord matcher that
+resolves `mod` per platform, and whether settings should label shortcuts with
+the active layout's characters (`navigator.keyboard.getLayoutMap()`).
+
 ## Discoverable RPC
 
 `api.rpc.register` accepts optional `experimental_discoverable` and `experimental_description` options. Method definitions accept `experimental_description`. Discoverable registration exports wire schemas through Standard JSON Schema; validation-only schemas remain usable without publication. Descriptions are published separately and absent descriptions become null. Discovery advertises methods without changing RPC authorization or dispatch.
@@ -647,6 +671,11 @@ parity test lists it as a runtime-only export; nothing in this repository
 calls it (the runtime test in `PluginAppOverlays.test.tsx` only checks it
 still resolves). Its `experimental_archiveEnvironmentThreads` moved to
 `experimental_useArchiveEnvironmentThreads`. Remove at the next major version.
+
+`PluginThreadListProps.searchQuery` is `@internal` the same way. The sidebar
+search field it carried is gone, so the host passes `""`. Lists built against
+older SDKs still read it (often `searchQuery.trim()`), so the runtime keeps
+passing it until the next major.
 
 ## Settings schemas and server writes
 
@@ -3501,16 +3530,13 @@ place of a whole sidebar would strand the user) plus one toast.
    of them) and a replaced list must not remove them. Confirm no real sidebar
    needs to claim more, and that passing those regions down as props — letting
    a plugin place them, at the risk of dropping them — stays the wrong trade.
-4. **Search compatibility.** Confirm released plugins no longer need the
-   required deprecated `searchQuery` field before removing it in a deliberate
-   breaking change. Until then, the host supplies `""`.
-5. **Accessibility.** Confirm the host can still guarantee list semantics,
+4. **Accessibility.** Confirm the host can still guarantee list semantics,
    focus order, and the mobile close behavior when a plugin owns the markup —
    `onNavigate` is currently the plugin's responsibility to call.
-6. **Scope shape.** Confirm `inbox` and `project` are the durable scope kinds
+5. **Scope shape.** Confirm `inbox` and `project` are the durable scope kinds
    before stabilizing `experimental_scope`, and whether other selections
    (a machine, a topic) belong in the same union or in separate props.
-7. **Scope ownership.** Validate with Chat Topics and the bundled list that
+6. **Scope ownership.** Validate with Chat Topics and the bundled list that
    following the opened location never fights a user's rail choice, that a
    scope pointing at a removed project degrades to the inbox on every client, and
    whether the scope should stay per device or sync like
@@ -4317,12 +4343,18 @@ the caller.
 **What it does.** Renders a plugin component beside the address bar in each
 open Browser tab. The component receives the owning `threadId`, active `tabId`,
 current `url`, and compact-viewport hint. Each tab mount has its own crash
-boundary.
+boundary. `threadId` is the tab's desktop-browser owner key: a thread id in a
+thread's side panel, an opaque panel key on the New thread screen and plugin
+pages. `sdk.experimental_desktopBrowsers` scopes take the same key under the
+same misleading name.
 
 **Audit before stabilizing.** Confirm the toolbar can hold multiple plugin
 controls without crowding the address field, whether ordering needs a user
 preference, and whether plugins need browser instance or environment identity
-instead of resolving it server-side from the thread and tab ids.
+instead of resolving it server-side from the thread and tab ids. Rename the
+owner key here and in the desktop-browser scopes together, and decide whether
+the toolbar should also receive a nullable thread id; thread-scoped plugins
+call `sdk.threads.*` with a panel key today and get a 404.
 
 ## `ExperimentalPluginBrowserToolbarActionProps.experimental_page` (`@omnyo/plugin-sdk/app`)
 
