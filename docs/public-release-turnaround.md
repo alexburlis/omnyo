@@ -91,7 +91,12 @@ Expected signal: A comparable baseline and candidate complete the same delivery 
 
 ## Context / Tool Boundary
 
-Run from the public source checkout. Notarization still uses the existing
+Use the public `alexburlis/omnyo` repository and its linked worktrees for all
+Omnyo release source, including private coordinator and desktop releases. Bind
+every candidate and operator job to reviewed public `main`. Keep private
+publication credentials and receipts in the protected publisher.
+
+Notarization uses the existing
 external credential overlay and protected runner. GitHub writes belong to
 the exact approved Mac version and download/update channel. The coordinator
 operator stages and offers the runtime separately through the existing signed
