@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Board } from "../contract";
 import type { SourceState } from "../source-contract";
 import { fitViewport, nodeChange, worldWindow, type Rect, type Viewport } from "../lib/layout";
@@ -53,18 +53,8 @@ export function BoardCanvas({
   topInset,
 }: BoardCanvasProps) {
   const layer = useBoardLayer({ board });
-  const [surfaceSize, setSurfaceSize] = useState({ width: 0, height: 0 });
   const [interacting, setInteracting] = useState(false);
   const detailRef = useRef<SemanticDetail>("evidence");
-
-  const handleViewportChange = useCallback(
-    (_viewport: Viewport, nextSize: { width: number; height: number }) => {
-      setSurfaceSize((current) =>
-        current.width === nextSize.width && current.height === nextSize.height ? current : nextSize,
-      );
-    },
-    [],
-  );
 
   const worldNodes = useMemo(
     () =>
@@ -90,7 +80,6 @@ export function BoardCanvas({
       }
       showMinimap={board.nodes.length > 0}
       selectedIsland={selectedIsland}
-      onViewportChange={handleViewportChange}
       onInteractingChange={setInteracting}
       onSelect={onSelect}
       onSelectIsland={onSelectIsland}
@@ -99,11 +88,11 @@ export function BoardCanvas({
       onCommands={onCommands}
       onCreatePrompt={onCreatePrompt}
       topInset={topInset}
-      render={(viewport, gestures) => {
+      render={(viewport, gestures, size) => {
         const nextDetail = nextSemanticDetail(detailRef.current, viewport.zoom);
         detailRef.current = nextDetail;
-        const viewportWindow = worldWindow(viewport, surfaceSize, 0.35);
-        const cullWindow = worldWindow(viewport, surfaceSize, 1.25);
+        const viewportWindow = worldWindow(viewport, size, 0.35);
+        const cullWindow = worldWindow(viewport, size, 1.25);
 
         return (
           <BoardLayer

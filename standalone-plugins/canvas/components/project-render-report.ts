@@ -11,6 +11,7 @@ export function useProjectRenderReport({
   outlineVisible,
   selectedSection,
   enabled,
+  paused = false,
   onError,
 }: {
   root: RefObject<HTMLDivElement | null>;
@@ -18,6 +19,7 @@ export function useProjectRenderReport({
   outlineVisible: boolean;
   selectedSection: string | null;
   enabled: boolean;
+  paused?: boolean;
   onError(): void;
 }) {
   const rpc = useRpc<CanvasRpcContract>();
@@ -126,7 +128,7 @@ export function useProjectRenderReport({
     [boards, outlineVisible, selectedSection, rpc],
   );
 
-  useRenderReporting({ root, report, enabled, onError });
+  useRenderReporting({ root, report, enabled, paused, onError });
 
   return report;
 }

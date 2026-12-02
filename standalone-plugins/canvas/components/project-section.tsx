@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import type { Board, CanvasNode, CanvasRpcContract } from "../contract";
 import type { ProjectSection } from "../project-contract";
-import type { Rect } from "../lib/layout";
+import type { IslandFrame, Rect } from "../lib/layout";
 import type { SemanticDetail } from "../lib/semantic";
 import { boundSourceSignature } from "../lib/node-rendering";
 import { BoardLayer, useBoardLayer } from "./board-layer";
@@ -12,6 +12,12 @@ import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 
 export type ProjectLayerModel = ReturnType<typeof useBoardLayer>;
+
+const projectNodeActions = {
+  choose: async () => {
+    throw new Error("Open a canvas chat to choose an option.");
+  },
+};
 
 type SectionSourcesState =
   | { kind: "empty" }
@@ -179,7 +185,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
 
   useEffect(
     () => onGeometry(section.id, layer),
-    [section.id, layer.layout, layer.ordered, layer.measured, layer.realization, onGeometry],
+    [section.id, layer.layout, layer.ordered, layer.measured, onGeometry],
   );
 
   function drag(event: React.PointerEvent<HTMLElement>, id: string, rect: Rect, island: boolean) {
@@ -219,6 +225,65 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     target.addEventListener("lostpointercapture", cancel);
   }
 
+  const callbacksRef = useRef({
+    boardNodes: board.nodes,
+    layoutNodes: layer.layout.nodes,
+    drag,
+    onSelect,
+    onSelectIsland,
+    onMoveNode,
+    onMoveIsland,
+  });
+
+  callbacksRef.current = {
+    boardNodes: board.nodes,
+    layoutNodes: layer.layout.nodes,
+    drag,
+    onSelect,
+    onSelectIsland,
+    onMoveNode,
+    onMoveIsland,
+  };
+
+  const handleSelectIsland = useCallback(
+    (id: string | null) => {
+      if (id !== null) callbacksRef.current.onSelectIsland(section.id, id);
+    },
+    [section.id],
+  );
+
+  const handleSelectNode = useCallback(
+    (id: string | null) => {
+      const node = callbacksRef.current.boardNodes.find((entry) => entry.id === id);
+
+      if (node) callbacksRef.current.onSelect(section.id, node);
+    },
+    [section.id],
+  );
+
+  const handleNodePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>, id: string) => {
+      const rect = callbacksRef.current.layoutNodes.get(id);
+
+      if (rect && callbacksRef.current.onMoveNode)
+        callbacksRef.current.drag(event, id, rect, false);
+    },
+    [],
+  );
+
+  const handleIslandPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLElement>, frame: IslandFrame) => {
+      if (callbacksRef.current.onMoveIsland)
+        callbacksRef.current.drag(
+          event,
+          frame.id,
+          { ...frame.rect, ...(frame.island.offset ?? { x: 0, y: 0 }) },
+          true,
+        );
+    },
+    [],
+  );
+
   if (zoom <= 0.12 && !showContentAtAnyZoom) return null;
 
   const loadError = sourcesState.kind === "error" ? sourcesState.message : actionError;
@@ -238,11 +303,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
         board={board}
         baseline={board.seenRevision}
         workspace={sectionWorkspace}
-        actions={{
-          choose: async () => {
-            throw new Error("Open a canvas chat to choose an option.");
-          },
-        }}
+        actions={projectNodeActions}
         selected={selected}
         layer={layer}
         zoom={zoom}
@@ -253,28 +314,10 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
         showContentAtAnyZoom={showContentAtAnyZoom}
         sources={effectiveSources}
         sourcesLoaded={loaded}
-        onSelectIsland={(id) => {
-          if (id !== null) onSelectIsland(section.id, id);
-        }}
-        onSelect={(id) => {
-          const node = board.nodes.find((entry) => entry.id === id);
-
-          if (node) onSelect(section.id, node);
-        }}
-        onNodePointerDown={(event, id) => {
-          const rect = layer.layout.nodes.get(id);
-
-          if (rect && onMoveNode) drag(event, id, rect, false);
-        }}
-        onIslandPointerDown={(event, frame) => {
-          if (onMoveIsland)
-            drag(
-              event,
-              frame.id,
-              { ...frame.rect, ...(frame.island.offset ?? { x: 0, y: 0 }) },
-              true,
-            );
-        }}
+        onSelectIsland={handleSelectIsland}
+        onSelect={handleSelectNode}
+        onNodePointerDown={handleNodePointerDown}
+        onIslandPointerDown={handleIslandPointerDown}
       />
     </>
   );

@@ -5,15 +5,20 @@ export function useRenderReporting({
   report,
   onError,
   enabled,
+  paused = false,
 }: {
   root: RefObject<HTMLElement | null>;
   report(): Promise<void>;
   onError(): void;
   enabled: boolean;
+  paused?: boolean;
 }) {
   const latest = useRef({ report, onError });
   latest.current = { report, onError };
   const schedule = useRef<(() => void) | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const dirtyWhilePausedRef = useRef(false);
 
   useEffect(() => {
     const element = root.current;
@@ -22,6 +27,14 @@ export function useRenderReporting({
     let timer: number | undefined;
 
     const publish = () => {
+      if (pausedRef.current) {
+        window.clearTimeout(timer);
+        dirtyWhilePausedRef.current = true;
+
+        return;
+      }
+
+      dirtyWhilePausedRef.current = false;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void latest.current.report().catch(() => latest.current.onError());
@@ -79,6 +92,13 @@ export function useRenderReporting({
       schedule.current = null;
     };
   }, [root, enabled]);
+
+  useEffect(() => {
+    if (!paused && dirtyWhilePausedRef.current) {
+      dirtyWhilePausedRef.current = false;
+      schedule.current?.();
+    }
+  }, [paused]);
 
   useEffect(() => schedule.current?.(), [report]);
 }

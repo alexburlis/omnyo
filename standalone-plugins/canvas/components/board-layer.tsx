@@ -152,7 +152,12 @@ export function useBoardLayer({
     (id: string, realized: boolean) =>
       setRealizationState((current) => {
         if (current.boardId !== board.threadId)
-          return { boardId: board.threadId, map: new Map([[id, realized]]) };
+          return {
+            boardId: board.threadId,
+            map: realized ? new Map() : new Map([[id, false]]),
+          };
+
+        if (realized && current.map.get(id) !== false) return current;
 
         if (current.map.get(id) === realized) return current;
 
@@ -452,7 +457,14 @@ export function BoardLayer({
               interacting={interacting}
               emphasis={emphasis}
               canvasNavigation
-              zoom={zoom}
+              zoom={
+                detail === undefined ||
+                node.kind === "image" ||
+                node.kind === "video" ||
+                selected === node.id
+                  ? zoom
+                  : 1
+              }
               detail={detail}
               showContentAtAnyZoom={showContentAtAnyZoom}
               sourceById={sourceById}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   memo,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -61,6 +62,7 @@ export interface WorldSurfaceProps {
       onNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string): void;
       onIslandPointerDown(event: ReactPointerEvent<HTMLElement>, frame: IslandFrame): void;
     },
+    size: { width: number; height: number },
   ): ReactNode;
   overlay?(viewport: Viewport, detail: SemanticDetail): ReactNode;
   minimumZoom?: number;
@@ -144,18 +146,6 @@ type ActiveDragDom = {
 };
 
 type BoardStyle = CSSProperties & { "--cnv-zoom"?: number; "--cnv-label-size"?: string };
-
-function zoomBucket(zoom: number): number {
-  if (zoom <= 0.12) return 0;
-
-  if (zoom < 0.35) return 1;
-
-  if (zoom < 0.7) return 2;
-
-  if (zoom < 1.25) return 3;
-
-  return 4;
-}
 
 const labelQuestionBand = 64;
 
@@ -548,7 +538,7 @@ export function WorldSurface({
       detailRef.current = nextDetail;
 
       if (board !== null) board.dataset.detail = nextDetail;
-      setDetail(nextDetail);
+      startTransition(() => setDetail(nextDetail));
     }
   }, []);
 
@@ -575,13 +565,12 @@ export function WorldSurface({
       const detailChanged = detailRef.current !== prevDetail;
       const committed = committedViewportRef.current;
       const atlasChanged = next.zoom <= 0.12 !== committed.zoom <= 0.12;
-      const bucketChanged = zoomBucket(next.zoom) !== zoomBucket(committed.zoom);
 
-      if (detailChanged || atlasChanged || bucketChanged) {
+      if (detailChanged || atlasChanged) {
         window.clearTimeout(virtualCommitTimerRef.current);
         virtualCommitTimerRef.current = undefined;
         committedViewportRef.current = next;
-        setViewport(next);
+        startTransition(() => setViewport(next));
 
         return;
       }
@@ -591,15 +580,16 @@ export function WorldSurface({
       const thresholdY = Math.max(240, curSize.height * 0.75);
 
       const pannedFar =
-        Math.abs(next.x - committed.x) >= thresholdX ||
-        Math.abs(next.y - committed.y) >= thresholdY;
+        next.zoom === committed.zoom &&
+        (Math.abs(next.x - committed.x) >= thresholdX ||
+          Math.abs(next.y - committed.y) >= thresholdY);
 
       if (pannedFar && virtualCommitTimerRef.current === undefined) {
         virtualCommitTimerRef.current = window.setTimeout(() => {
           virtualCommitTimerRef.current = undefined;
           const latest = viewportRef.current;
           committedViewportRef.current = latest;
-          setViewport(latest);
+          startTransition(() => setViewport(latest));
         }, 180);
       }
     },
@@ -622,7 +612,7 @@ export function WorldSurface({
         window.clearTimeout(virtualCommitTimerRef.current);
         virtualCommitTimerRef.current = undefined;
         committedViewportRef.current = latest;
-        setViewport(latest);
+        startTransition(() => setViewport(latest));
       }
     }, 140);
   }, []);
@@ -660,6 +650,7 @@ export function WorldSurface({
       );
     };
 
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(target);
 
@@ -822,7 +813,7 @@ export function WorldSurface({
     [fit, latest, focus, createPrompt, capture, glide, onCommands],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (initialFit === undefined || placed.current || size.width === 0 || nodes.length === 0)
       return;
     placed.current = true;
@@ -1263,7 +1254,7 @@ export function WorldSurface({
       </div>
       {empty}
       <div ref={worldRef} className="cnv-world" data-animate={animate}>
-        {render(viewport, gestures)}
+        {render(viewport, gestures, size)}
       </div>
       {overlay?.(viewport, detail)}
       <div

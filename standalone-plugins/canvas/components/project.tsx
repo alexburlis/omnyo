@@ -1435,6 +1435,7 @@ function ProjectCanvasBody({
     outlineVisible,
     selectedSection,
     enabled: project !== null,
+    paused: interacting,
     onError: () => setError("Couldn't check how modules rendered. Reload to try again."),
   });
 
