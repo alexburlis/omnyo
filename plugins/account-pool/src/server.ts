@@ -338,7 +338,7 @@ export function createAccountPoolPlugin(
           "Account Pooler retry availability for routed failed turns.",
       },
     );
-    registerUsageSource(api, hub);
+    registerUsageSource(api, hub, now);
     registerNativeClaudeRouting(api, () => config.get().switchThreshold, now);
     registerComposerPredictions(api, hub, routing);
     registerWorkflowService(api, hub, routing);

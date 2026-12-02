@@ -51,7 +51,7 @@ export function createClaudeAdapter(): ProviderAdapter {
     quotaFromHeaders,
     isQuotaRejection,
     refreshSecret: async ({ secret }) => ({ secret, refreshed: false }),
-    refreshUsage: async () => {},
+    refreshUsage: async () => ({ kind: "done" }),
     errorResponse(status, message, headers) {
       const type =
         status === 401

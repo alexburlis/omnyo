@@ -461,6 +461,53 @@ describe("codexQuotaFromUsage", () => {
   it("returns null for a payload without rate limits", () => {
     expect(codexQuotaFromUsage(ACCOUNT_ID, {}, emptyQuota(), 1)).toBeNull();
   });
+
+  it("allows included weekly capacity under a spending cap unless rate_limit.allowed is false", () => {
+    const allowed = codexQuotaFromUsage(
+      ACCOUNT_ID,
+      {
+        rate_limit: {
+          allowed: null,
+          primary_window: {
+            used_percent: 15,
+            limit_window_seconds: 604_800,
+            reset_at: 4_102_444_800,
+          },
+        },
+        credits: { has_credits: true, unlimited: false },
+        spend_control: { reached: true },
+      },
+      emptyQuota(),
+      1_000,
+    );
+
+    if (allowed === null) throw new Error("Expected a Codex quota snapshot.");
+    expect(allowed.usageRestriction?.reason).toBe("spend_control_reached");
+    expect(allowed.limitWindows[0]?.status).toBe("allowed");
+    expect(isQuotaExhausted(allowed, "other", 0.98, 1_000)).toBe(false);
+
+    const refused = codexQuotaFromUsage(
+      ACCOUNT_ID,
+      {
+        rate_limit: {
+          allowed: false,
+          primary_window: {
+            used_percent: 15,
+            limit_window_seconds: 604_800,
+            reset_at: 4_102_444_800,
+          },
+        },
+        credits: { has_credits: true, unlimited: false },
+        spend_control: { reached: true },
+      },
+      emptyQuota(),
+      1_000,
+    );
+
+    if (refused === null) throw new Error("Expected a Codex quota snapshot.");
+    expect(refused.limitWindows[0]?.status).toBe("rejected");
+    expect(isQuotaExhausted(refused, "other", 0.98, 1_000)).toBe(true);
+  });
 });
 
 describe("codex header quotas", () => {

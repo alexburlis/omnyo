@@ -11,6 +11,7 @@ import { codexAccessTokenExpiresAt } from "./credentials.js";
 import { inspectCodexModelRejection } from "./model-compatibility.js";
 import type { ProviderAdapter } from "./provider-adapter.js";
 import {
+  failedUsageRefresh,
   fetchOAuthRefresh,
   filterRequestHeaders,
   mountedUpstreamUrl,
@@ -368,8 +369,8 @@ const usageResponseSchema = z
     rate_limit_reached_type: z.object({ type: z.string().min(1) }).nullish(),
     rate_limit: z
       .object({
-        allowed: z.boolean().optional(),
-        limit_reached: z.boolean().optional(),
+        allowed: z.boolean().nullish(),
+        limit_reached: z.boolean().nullish(),
         primary_window: usageWindowSchema.nullish(),
         secondary_window: usageWindowSchema.nullish(),
       })
@@ -633,7 +634,7 @@ export function createCodexAdapter(options: {
         secret.kind !== "oauth" ||
         context.account.codexAccountId === undefined
       )
-        return;
+        return { kind: "done" };
       const observedAt = context.now();
 
       const response = await context.fetch(options.usageUrl, {
@@ -652,17 +653,13 @@ export function createCodexAdapter(options: {
               ]),
       });
 
-      if (!response.ok) {
-        await response.body?.cancel();
-
-        return;
-      }
+      if (!response.ok) return failedUsageRefresh(response, context.now());
 
       const parsed = usageResponseSchema.safeParse(
         await response.json().catch(() => null),
       );
 
-      if (!parsed.success) return;
+      if (!parsed.success) return { kind: "failed" };
 
       if (parsed.data.plan_type != null) {
         await context.accounts.setSubscriptionType(
@@ -679,6 +676,8 @@ export function createCodexAdapter(options: {
       );
 
       if (quota !== null) context.quotas.put(quota);
+
+      return { kind: "done" };
     },
     errorResponse(status, message, headers) {
       const now = (options.now ?? Date.now)();

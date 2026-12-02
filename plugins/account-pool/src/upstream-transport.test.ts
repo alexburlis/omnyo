@@ -9,6 +9,7 @@ import type { Dispatcher } from "undici";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createUpstreamTransport,
+  isHostUnreachableTransportError,
   transportErrorCode,
   observeUpstreamResponse,
 } from "./upstream-transport.js";
@@ -349,4 +350,54 @@ it("keeps diagnostic callback failures from changing the upstream response", asy
 
   expect(response.status).toBe(429);
   expect(await response.text()).toBe(body);
+});
+
+it("classifies host-unreachable errors including AggregateError causes separately from per-connection failures", () => {
+  for (const code of [
+    "ETIMEDOUT",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+  ]) {
+    const error = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("boom"), { code }),
+    });
+
+    expect(transportErrorCode(error)).toBe(code);
+    expect(isHostUnreachableTransportError(error)).toBe(true);
+  }
+
+  const happyEyeballs = new TypeError("fetch failed", {
+    cause: new AggregateError(
+      [
+        Object.assign(new Error("ipv6"), { code: "ENETUNREACH" }),
+        Object.assign(new Error("ipv4"), { code: "ETIMEDOUT" }),
+      ],
+      "",
+    ),
+  });
+
+  expect(transportErrorCode(happyEyeballs)).toBe("ENETUNREACH");
+  expect(isHostUnreachableTransportError(happyEyeballs)).toBe(true);
+
+  for (const code of [
+    "ECONNRESET",
+    "UND_ERR_SOCKET",
+    "ERR_HTTP2_INVALID_SESSION",
+    "UND_ERR_HEADERS_TIMEOUT",
+  ]) {
+    const error = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("boom"), { code }),
+    });
+
+    expect(transportErrorCode(error)).toBe(code);
+    expect(isHostUnreachableTransportError(error)).toBe(false);
+  }
+
+  expect(isHostUnreachableTransportError(new TypeError("fetch failed"))).toBe(
+    false,
+  );
 });

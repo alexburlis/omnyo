@@ -103,10 +103,10 @@ prior token valid for ten minutes. Agents should pipe API keys to
 `--api-key <key>` is an unsafe compatibility form that exposes the key in
 process arguments, shell history, and agent transcripts. Codex quota refreshes
 on add, enable, or re-login of an enabled account and every five minutes while
-an account is idle. When a request finds no
-eligible account, the pool first refreshes the OAuth accounts it considers
-exhausted, at most once every 30 seconds per account, so a plan upgrade or an
-early reset takes effect on the next turn. Use
+an account is idle (serialized per provider so multi-account pools do not burst
+the usage endpoint simultaneously). When a request finds no
+eligible account, or before falling back past included subscription quota, the pool first rechecks OAuth accounts it considers
+exhausted whose blocking reset time is unknown, at most once every 30 seconds per account, so a plan upgrade or an early reset takes effect on the next turn; accounts with a known future reset time rely on the background refresh and automatically re-enter routing once that reset passes. Use
 `omnyo pool account refresh <id>` to request an immediate refresh for one account.
 For an OAuth account in error, `refresh` also forces a new token with the stored
 refresh token and clears the error when that succeeds, so a spurious error does
@@ -264,9 +264,11 @@ Codex credits use the same fallback policy and availability pill. The pool reads
 `credits.has_credits` and `credits.unlimited` from usage responses and the
 corresponding `x-codex-credits-*` headers. Credit-only updates are accepted;
 omitted fields preserve prior observations. Workspace hard stops (the
-`workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types,
-or a reached spend control) block routing even below the subscription switch
-threshold and survive restarts. Other limit types, including unknown ones, do
+`workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types)
+block routing even below the subscription switch threshold and survive restarts.
+A reached spend control blocks credit fallback; included requests can still
+route when a current plan window shows capacity and no applicable window is
+exhausted. Other limit types, including unknown ones, do
 not restrict the account. A refreshed allowance or spending-control observation can
 clear the matching restriction. JSON account/status responses expose
 `usageRestriction` (reason and optional reset time); the pool does not change

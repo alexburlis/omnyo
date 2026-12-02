@@ -22,6 +22,7 @@ import {
 import { randomBytes, randomUUID } from "node:crypto";
 import { codexRejectionRequestDiagnostic } from "./request-body.js";
 import {
+  isHostUnreachableTransportError,
   observeUpstreamResponse,
   upstreamDiagnostic,
   type UpstreamDiagnostic,
@@ -95,7 +96,7 @@ import {
   blockingResetAt,
   governingWeeklyResetAt,
   hasExtraUsage,
-  isQuotaExhausted,
+  hasUnknownPastThresholdReset,
   isSharedQuotaExhausted,
   isUsageRestricted,
   modelFamily,
@@ -118,9 +119,17 @@ export const DEFAULT_ACCOUNT_POOL_DRAIN_TIMEOUT_MS = 60_000;
 
 const EXHAUSTED_USAGE_REFRESH_INTERVAL_MS = 30 * 1_000;
 
+const USAGE_FAILURE_INITIAL_BACKOFF_MS = 30 * 1_000;
+
+const USAGE_FAILURE_MAX_BACKOFF_MS = 5 * 60 * 1_000;
+
 const MAX_INLINE_HOLD_MS = 20_000;
 
 const TRANSIENT_RETRY_DELAYS_MS = [1_000, 2_000];
+
+const TRANSPORT_BACKOFF_INITIAL_MS = 2_000;
+
+const TRANSPORT_BACKOFF_MAX_MS = 8_000;
 
 const MAX_REFRESH_BACKOFF_MS = 60_000;
 
@@ -248,6 +257,18 @@ interface FailureSummary {
   headers: Record<string, string>;
 }
 
+interface TransportBackoff {
+  retryAt: number;
+  delayMs: number;
+  probing: boolean;
+}
+
+interface UsageCheckFailure {
+  kind: "rate-limited" | "failed";
+  retryAt: number;
+  attempts: number;
+}
+
 class UpstreamConnectionError extends Error {}
 
 export class AccountPoolHub {
@@ -259,11 +280,16 @@ export class AccountPoolHub {
   private readonly activeControllers = new Set<AbortController>();
   private readonly refreshes = new Map<string, SecretFlight>();
   private readonly refreshBackoffs = new Map<string, RefreshBackoff>();
+  private readonly transportBackoffs = new Map<
+    PoolProvider,
+    TransportBackoff
+  >();
   private readonly pacingByAccount = new Map<string, PacingFlight>();
   private affinityBindings = new Map<string, AccountBinding>();
   private activeAccounts = new Map<PoolProvider, ActiveAccount>();
   private readonly usageRefreshes = new Map<string, Promise<void>>();
   private readonly lastUsageRefreshAt = new Map<string, number>();
+  private readonly usageFailures = new Map<string, UsageCheckFailure>();
   private readonly drainWaiters = new Set<() => void>();
   private readonly catalogProbes = new Map<string, Promise<void>>();
   private readonly modelsEtags = new Map<string, string>();
@@ -304,6 +330,7 @@ export class AccountPoolHub {
     );
     this.activeAccounts = this.options.affinity.loadActiveAccounts();
     this.pacingByAccount.clear();
+    this.transportBackoffs.clear();
     this.stopped = new AbortController();
     this.stopping = null;
 
@@ -318,7 +345,7 @@ export class AccountPoolHub {
 
     try {
       while (!signal.aborted) {
-        await this.refreshUsage();
+        await this.refreshUsage(undefined, false, signal);
         await waitForDelay(DEFAULT_USAGE_REFRESH_INTERVAL_MS, signal);
       }
     } finally {
@@ -880,9 +907,7 @@ export class AccountPoolHub {
     );
 
     await abortable(
-      Promise.all(
-        accounts.map((account) => this.refreshAccountUsage(account, 0)),
-      ),
+      this.refreshAccountsSequentiallyByProvider(accounts, 0, false, signal),
       signal,
     );
     const current = await this.options.accounts.listRoutable();
@@ -1293,7 +1318,11 @@ export class AccountPoolHub {
     }
   }
 
-  async refreshUsage(accountId?: string, force = false): Promise<void> {
+  async refreshUsage(
+    accountId?: string,
+    force = false,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const accounts = (await this.options.accounts.listRoutable()).filter(
       (account) =>
         account.enabled &&
@@ -1301,14 +1330,36 @@ export class AccountPoolHub {
         (accountId === undefined || account.id === accountId),
     );
 
+    await this.refreshAccountsSequentiallyByProvider(
+      accounts,
+      force ? 0 : DEFAULT_USAGE_REFRESH_INTERVAL_MS,
+      force,
+      signal,
+    );
+  }
+
+  private async refreshAccountsSequentiallyByProvider(
+    accounts: readonly Account[],
+    minIntervalMs: number,
+    recoverError = false,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const byProvider = new Map<PoolProvider, Account[]>();
+
+    for (const account of accounts) {
+      const group = byProvider.get(account.provider);
+
+      if (group === undefined) byProvider.set(account.provider, [account]);
+      else group.push(account);
+    }
+
     await Promise.all(
-      accounts.map((account) =>
-        this.refreshAccountUsage(
-          account,
-          force ? 0 : DEFAULT_USAGE_REFRESH_INTERVAL_MS,
-          force,
-        ),
-      ),
+      [...byProvider.values()].map(async (group) => {
+        for (const account of group) {
+          if (signal?.aborted) return;
+          await this.refreshAccountUsage(account, minIntervalMs, recoverError);
+        }
+      }),
     );
   }
 
@@ -1442,7 +1493,8 @@ export class AccountPoolHub {
     candidateIds: ReadonlySet<string>,
     attempted: ReadonlySet<string>,
     family: ModelFamily,
-  ): Promise<void> {
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const now = this.options.now();
     const threshold = this.options.getSettings().switchThreshold;
 
@@ -1459,16 +1511,47 @@ export class AccountPoolHub {
 
         return (
           quota.error === null &&
-          isQuotaExhausted(quota, family, threshold, now)
+          hasUnknownPastThresholdReset(quota, family, threshold, now)
         );
       },
     );
 
-    await Promise.all(
-      accounts.map((account) =>
-        this.refreshAccountUsage(account, EXHAUSTED_USAGE_REFRESH_INTERVAL_MS),
-      ),
+    if (accounts.length === 0) return false;
+
+    await this.refreshAccountsSequentiallyByProvider(
+      accounts,
+      EXHAUSTED_USAGE_REFRESH_INTERVAL_MS,
+      false,
+      signal,
     );
+
+    return true;
+  }
+
+  private recordUsageFailure(
+    accountId: string,
+    kind: UsageCheckFailure["kind"],
+    retryAfterMs: number | null,
+  ): void {
+    const now = this.options.now();
+    const previous = this.usageFailures.get(accountId);
+    const attempts = previous?.kind === kind ? previous.attempts + 1 : 1;
+
+    const backoffMs = Math.min(
+      USAGE_FAILURE_MAX_BACKOFF_MS,
+      USAGE_FAILURE_INITIAL_BACKOFF_MS * 2 ** (attempts - 1),
+    );
+
+    const delayMs =
+      kind === "rate-limited" && retryAfterMs !== null
+        ? Math.max(retryAfterMs, backoffMs)
+        : backoffMs;
+
+    this.usageFailures.set(accountId, {
+      kind,
+      retryAt: now + delayMs,
+      attempts,
+    });
   }
 
   private async refreshAccountUsage(
@@ -1481,10 +1564,19 @@ export class AccountPoolHub {
 
     if (running !== undefined) return running;
     const now = this.options.now();
-    const last = this.lastUsageRefreshAt.get(account.id);
+    const failure = this.usageFailures.get(account.id);
 
-    if (last !== undefined && now - last < minIntervalMs) return;
-    this.lastUsageRefreshAt.set(account.id, now);
+    if (failure !== undefined) {
+      if (
+        failure.retryAt > now &&
+        (failure.kind === "rate-limited" || minIntervalMs > 0)
+      )
+        return;
+    } else {
+      const last = this.lastUsageRefreshAt.get(account.id);
+
+      if (last !== undefined && now - last < minIntervalMs) return;
+    }
 
     const recover =
       recoverError && this.options.quotas.get(account.id).error !== null;
@@ -1509,12 +1601,30 @@ export class AccountPoolHub {
         fetch: this.options.fetch,
         now: this.options.now,
       })
-      .catch(() => undefined)
+      .then((result) => {
+        if (result.kind === "done") {
+          this.usageFailures.delete(account.id);
+          this.lastUsageRefreshAt.set(account.id, this.options.now());
+        } else {
+          this.recordUsageFailure(
+            account.id,
+            result.kind,
+            result.kind === "rate-limited" ? result.retryAfterMs : null,
+          );
+        }
+      })
+      .catch(() => {
+        this.recordUsageFailure(account.id, "failed", null);
+      })
       .finally(() => this.usageRefreshes.delete(account.id));
 
     this.usageRefreshes.set(account.id, refresh);
 
     return refresh;
+  }
+
+  usageCheckFailure(accountId: string): "rate-limited" | "failed" | null {
+    return this.usageFailures.get(accountId)?.kind ?? null;
   }
 
   stop(): Promise<void> {
@@ -1697,7 +1807,29 @@ export class AccountPoolHub {
         return adapter.errorResponse(409, CLAUDE_POOL_THREAD_RETIRED);
     }
 
+    let transportProbe: TransportBackoff | null = null;
+
     try {
+      signal.throwIfAborted();
+
+      if (
+        accounts.some(
+          (account) => account.enabled && !isLegacyClaudeAccount(account),
+        )
+      ) {
+        const attempt = this.beginProviderTransportAttempt(adapter.provider);
+
+        if (attempt.retryAfterSeconds !== null) {
+          return adapter.errorResponse(
+            502,
+            "Account Pooler could not reach " + adapter.upstreamName + ".",
+            { "retry-after": String(attempt.retryAfterSeconds) },
+          );
+        }
+
+        transportProbe = attempt.probe;
+      }
+
       while (attempted.size < candidateIds.size) {
         signal.throwIfAborted();
 
@@ -1721,11 +1853,13 @@ export class AccountPoolHub {
           (selected === null || !isSubscriptionRank(selected.rank))
         ) {
           usageRefreshed = true;
-          await abortable(
-            this.refreshExhaustedUsage(candidateIds, attempted, family),
+
+          const refreshed = await abortable(
+            this.refreshExhaustedUsage(candidateIds, attempted, family, signal),
             signal,
           );
-          continue;
+
+          if (refreshed) continue;
         }
 
         if (selected === null) break;
@@ -1859,6 +1993,21 @@ export class AccountPoolHub {
             signal.throwIfAborted();
 
             if (!(error instanceof UpstreamConnectionError)) throw error;
+
+            if (isHostUnreachableTransportError(error.cause)) {
+              const retryAfterSeconds = this.recordHostUnreachable(
+                adapter.provider,
+                transportProbe,
+              );
+
+              return adapter.errorResponse(
+                502,
+                "Account Pooler could not reach " + adapter.upstreamName + ".",
+                { "retry-after": String(retryAfterSeconds) },
+              );
+            }
+
+            this.clearProviderTransportBackoff(adapter.provider);
             failure = {
               status: 502,
               message:
@@ -1869,6 +2018,8 @@ export class AccountPoolHub {
             if (await retryTransient(null)) continue;
             break;
           }
+
+          this.clearProviderTransportBackoff(adapter.provider);
 
           if (request.signal.aborted) {
             await this.discardUpstream(upstream, false);
@@ -2125,6 +2276,8 @@ export class AccountPoolHub {
           ? "Account Pooler request was canceled."
           : "Account Pooler stopped accepting requests.",
       );
+    } finally {
+      this.releaseProviderTransportProbe(adapter.provider, transportProbe);
     }
   }
 
@@ -3330,6 +3483,77 @@ export class AccountPoolHub {
   private releasePacing(accountId: string, pacing: PacingFlight): void {
     if (this.pacingByAccount.get(accountId) === pacing)
       this.pacingByAccount.delete(accountId);
+  }
+
+  private beginProviderTransportAttempt(provider: PoolProvider): {
+    probe: TransportBackoff | null;
+    retryAfterSeconds: number | null;
+  } {
+    const backoff = this.transportBackoffs.get(provider);
+
+    if (backoff === undefined) return { probe: null, retryAfterSeconds: null };
+    const now = this.options.now();
+
+    if (now < backoff.retryAt) {
+      return {
+        probe: null,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((backoff.retryAt - now) / 1_000),
+        ),
+      };
+    }
+
+    if (backoff.probing) {
+      return { probe: null, retryAfterSeconds: 1 };
+    }
+
+    backoff.probing = true;
+
+    return { probe: backoff, retryAfterSeconds: null };
+  }
+
+  private releaseProviderTransportProbe(
+    provider: PoolProvider,
+    probe: TransportBackoff | null,
+  ): void {
+    if (probe !== null && this.transportBackoffs.get(provider) === probe) {
+      probe.probing = false;
+    }
+  }
+
+  private recordHostUnreachable(
+    provider: PoolProvider,
+    probe: TransportBackoff | null,
+  ): number {
+    const now = this.options.now();
+    const existing = this.transportBackoffs.get(provider);
+
+    if (
+      existing !== undefined &&
+      existing !== probe &&
+      !existing.probing &&
+      now < existing.retryAt
+    ) {
+      return Math.max(1, Math.ceil((existing.retryAt - now) / 1_000));
+    }
+
+    const delayMs =
+      existing === undefined
+        ? TRANSPORT_BACKOFF_INITIAL_MS
+        : Math.min(existing.delayMs * 2, TRANSPORT_BACKOFF_MAX_MS);
+
+    this.transportBackoffs.set(provider, {
+      retryAt: now + delayMs,
+      delayMs,
+      probing: false,
+    });
+
+    return Math.max(1, Math.ceil(delayMs / 1_000));
+  }
+
+  private clearProviderTransportBackoff(provider: PoolProvider): void {
+    this.transportBackoffs.delete(provider);
   }
 
   private adapter(provider: PoolProvider): ProviderAdapter {
