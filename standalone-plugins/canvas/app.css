@@ -71,9 +71,8 @@
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-md, 8px) + 3px);
-  background: color-mix(in oklab, var(--background) 86%, transparent);
+  background: color-mix(in oklab, var(--background) 94%, transparent);
   box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 10%, transparent);
-  backdrop-filter: blur(10px);
   pointer-events: auto;
 }
 
@@ -278,17 +277,23 @@
   outline-offset: -2px;
 }
 
+.cnv-grid {
+  position: absolute;
+  top: 0;
+  right: -64px;
+  bottom: -64px;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+  contain: strict;
+}
+
 .cnv-world {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
-}
-
-.cnv-board[data-animate="true"] {
-  transition:
-    background-position 160ms var(--motion-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-    background-size 160ms var(--motion-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
+  will-change: transform;
 }
 
 .cnv-world[data-animate="true"] {
@@ -326,6 +331,7 @@
   color: var(--foreground);
   border-radius: var(--radius);
   cursor: default;
+  contain: layout style;
 }
 
 .cnv-node[data-change="new"] {
@@ -821,8 +827,9 @@
   background: var(--cnv-island-fill);
   box-shadow:
     0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent),
-    0 22px 48px -32px color-mix(in oklab, var(--foreground) 45%, transparent);
+    0 8px 20px -14px color-mix(in oklab, var(--foreground) 30%, transparent);
   pointer-events: none;
+  contain: layout style;
 }
 
 :where(:root.dark) .cnv-island {
@@ -985,6 +992,8 @@
 
 .cnv-island-label {
   position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1005,27 +1014,23 @@
   text-align: left;
   cursor: zoom-in;
   opacity: 0;
-  transform: translateY(6px) scale(0.98);
   transform-origin: top left;
   transition:
     opacity 180ms var(--motion-ease-out, ease-out),
-    transform 180ms var(--motion-ease-out, ease-out),
     background-color var(--motion-duration-fast, 120ms);
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
 .cnv-island-labels[data-visible="true"] .cnv-island-label {
   opacity: 1;
-  transform: none;
   pointer-events: auto;
 }
 
 .cnv-island-labels[data-animate="true"] .cnv-island-label {
   transition:
     opacity 180ms var(--motion-ease-out, ease-out),
-    transform 180ms var(--motion-ease-out, ease-out),
-    left 160ms var(--motion-ease-in-out, ease-in-out),
-    top 160ms var(--motion-ease-in-out, ease-in-out);
+    transform 160ms var(--motion-ease-in-out, ease-in-out);
 }
 
 .cnv-island-label:hover {
@@ -1068,7 +1073,6 @@
     animation: none;
   }
 
-  .cnv-board[data-animate="true"],
   .cnv-world[data-animate="true"],
   .cnv-node-head,
   .cnv-island-head,

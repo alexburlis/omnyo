@@ -27,6 +27,51 @@ export function readRenderReports(
 
   const nodes = new Map(board.nodes.map((node) => [node.id, node]));
   const measured = elements.map((element) => ({ element, rect: element.getBoundingClientRect() }));
+  const overlapsByElement = new Map<HTMLElement, string[]>();
+
+  if (!compact && measured.length > 1) {
+    const sorted = [...measured].sort((a, b) => a.rect.left - b.rect.left);
+
+    for (let i = 0; i < sorted.length; i += 1) {
+      const current = sorted[i];
+
+      if (current === undefined) continue;
+      const limitRight = current.rect.right - zoom;
+
+      for (let j = i + 1; j < sorted.length; j += 1) {
+        const candidate = sorted[j];
+
+        if (candidate === undefined || candidate.rect.left >= limitRight) break;
+
+        if (
+          Math.min(current.rect.right, candidate.rect.right) -
+            Math.max(current.rect.left, candidate.rect.left) >
+            zoom &&
+          Math.min(current.rect.bottom, candidate.rect.bottom) -
+            Math.max(current.rect.top, candidate.rect.top) >
+            zoom
+        ) {
+          let currentList = overlapsByElement.get(current.element);
+
+          if (currentList === undefined) {
+            currentList = [];
+            overlapsByElement.set(current.element, currentList);
+          }
+
+          currentList.push(candidate.element.dataset.nodeId ?? "another module");
+
+          let candidateList = overlapsByElement.get(candidate.element);
+
+          if (candidateList === undefined) {
+            candidateList = [];
+            overlapsByElement.set(candidate.element, candidateList);
+          }
+
+          candidateList.push(current.element.dataset.nodeId ?? "another module");
+        }
+      }
+    }
+  }
 
   return measured.flatMap(({ element, rect }) => {
     const node = nodes.get(element.dataset.nodeId ?? "");
@@ -46,6 +91,10 @@ export function readRenderReports(
     });
 
     const issues: string[] = [];
+
+    if (!compact) {
+      for (const other of overlapsByElement.get(element) ?? []) issues.push(`Overlaps ${other}`);
+    }
 
     const semantic =
       node.views?.overview === undefined
@@ -79,17 +128,6 @@ export function readRenderReports(
 
     if (reports.some((report) => report.success && report.data.overflowY))
       issues.push("HTML content has vertical overflow");
-
-    if (!compact)
-      for (const { element: other, rect: candidate } of measured) {
-        if (other === element) continue;
-
-        if (
-          Math.min(rect.right, candidate.right) - Math.max(rect.left, candidate.left) > zoom &&
-          Math.min(rect.bottom, candidate.bottom) - Math.max(rect.top, candidate.top) > zoom
-        )
-          issues.push(`Overlaps ${other.dataset.nodeId ?? "another module"}`);
-      }
 
     const text = reports.length
       ? reports.flatMap((report) => (report.success ? [report.data.text] : [])).join("\n")

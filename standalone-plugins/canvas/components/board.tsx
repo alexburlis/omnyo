@@ -1,17 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { Board } from "../contract";
 import type { SourceState } from "../source-contract";
-import { fitViewport, nodeChange, type Rect, type Viewport } from "../lib/layout";
+import { fitViewport, nodeChange, worldWindow, type Rect, type Viewport } from "../lib/layout";
+import { nextSemanticDetail, type SemanticDetail } from "../lib/semantic";
 import { BoardLayer, useBoardLayer } from "./board-layer";
 import type { NodeActions, NodeWorkspace } from "./node";
-import { WorldSurface, type BoardCommands, type DragPosition } from "./world";
+import { WorldSurface, type BoardCommands } from "./world";
 
 export type { BoardCommands } from "./world";
-
-type BoardDragState =
-  | { kind: "idle" }
-  | { kind: "node"; id: string; x: number; y: number }
-  | { kind: "island"; id: string; x: number; y: number };
 
 export interface BoardCanvasProps {
   board: Board;
@@ -56,40 +52,34 @@ export function BoardCanvas({
   onCreatePrompt,
   topInset,
 }: BoardCanvasProps) {
-  const [drag, setDrag] = useState<BoardDragState>({ kind: "idle" });
+  const layer = useBoardLayer({ board });
+  const [surfaceSize, setSurfaceSize] = useState({ width: 0, height: 0 });
+  const [interacting, setInteracting] = useState(false);
+  const detailRef = useRef<SemanticDetail>("evidence");
 
-  const dragging: DragPosition =
-    drag.kind === "node" ? { id: drag.id, x: drag.x, y: drag.y } : null;
+  const handleViewportChange = useCallback(
+    (_viewport: Viewport, nextSize: { width: number; height: number }) => {
+      setSurfaceSize((current) =>
+        current.width === nextSize.width && current.height === nextSize.height ? current : nextSize,
+      );
+    },
+    [],
+  );
 
-  const islandDrag: DragPosition =
-    drag.kind === "island" ? { id: drag.id, x: drag.x, y: drag.y } : null;
-
-  const onNodeDrag = useCallback((position: DragPosition) => {
-    setDrag((current) => {
-      if (position === null) return current.kind === "node" ? { kind: "idle" } : current;
-
-      return { kind: "node", id: position.id, x: position.x, y: position.y };
-    });
-  }, []);
-
-  const onIslandDrag = useCallback((position: DragPosition) => {
-    setDrag((current) => {
-      if (position === null) return current.kind === "island" ? { kind: "idle" } : current;
-
-      return { kind: "island", id: position.id, x: position.x, y: position.y };
-    });
-  }, []);
-
-  const layer = useBoardLayer({ board, dragging, islandDrag });
+  const worldNodes = useMemo(
+    () =>
+      board.nodes.map((node) => ({
+        id: node.id,
+        updatedRevision: node.updatedRevision,
+        change: nodeChange(node, baseline),
+      })),
+    [board.nodes, baseline],
+  );
 
   return (
     <WorldSurface
       layout={layer.layout}
-      nodes={board.nodes.map((node) => ({
-        id: node.id,
-        updatedRevision: node.updatedRevision,
-        change: nodeChange(node, baseline),
-      }))}
+      nodes={worldNodes}
       initialFit={initialBoardViewport}
       empty={
         board.nodes.length === 0 ? (
@@ -100,10 +90,8 @@ export function BoardCanvas({
       }
       showMinimap={board.nodes.length > 0}
       selectedIsland={selectedIsland}
-      dragging={dragging}
-      islandDrag={islandDrag}
-      onNodeDrag={onNodeDrag}
-      onIslandDrag={onIslandDrag}
+      onViewportChange={handleViewportChange}
+      onInteractingChange={setInteracting}
       onSelect={onSelect}
       onSelectIsland={onSelectIsland}
       onMove={onMove}
@@ -111,25 +99,36 @@ export function BoardCanvas({
       onCommands={onCommands}
       onCreatePrompt={onCreatePrompt}
       topInset={topInset}
-      render={(viewport, gestures) => (
-        <BoardLayer
-          board={board}
-          baseline={baseline}
-          workspace={workspace}
-          actions={actions}
-          selected={selected}
-          selectedIsland={selectedIsland}
-          sources={sources}
-          sourcesLoaded={sourcesLoaded}
-          onWidthChange={onWidthChange}
-          onSelect={onSelect}
-          onSelectIsland={onSelectIsland}
-          layer={layer}
-          zoom={viewport.zoom}
-          onNodePointerDown={gestures.onNodePointerDown}
-          onIslandPointerDown={gestures.onIslandPointerDown}
-        />
-      )}
+      render={(viewport, gestures) => {
+        const nextDetail = nextSemanticDetail(detailRef.current, viewport.zoom);
+        detailRef.current = nextDetail;
+        const viewportWindow = worldWindow(viewport, surfaceSize, 0.35);
+        const cullWindow = worldWindow(viewport, surfaceSize, 1.25);
+
+        return (
+          <BoardLayer
+            board={board}
+            baseline={baseline}
+            workspace={workspace}
+            actions={actions}
+            selected={selected}
+            selectedIsland={selectedIsland}
+            sources={sources}
+            sourcesLoaded={sourcesLoaded}
+            onWidthChange={onWidthChange}
+            onSelect={onSelect}
+            onSelectIsland={onSelectIsland}
+            layer={layer}
+            zoom={viewport.zoom}
+            detail={nextDetail}
+            viewportWindow={viewportWindow}
+            cullWindow={cullWindow}
+            interacting={interacting}
+            onNodePointerDown={gestures.onNodePointerDown}
+            onIslandPointerDown={gestures.onIslandPointerDown}
+          />
+        );
+      }}
     />
   );
 }

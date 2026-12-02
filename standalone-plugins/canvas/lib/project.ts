@@ -1,5 +1,6 @@
 import { CanvasError } from "./errors.ts";
 import { ownedBoardTables } from "./storage.ts";
+import { prepareCached, readDataVersion } from "./stmt-cache.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -117,7 +118,20 @@ function overview(projectId: string): ProjectView {
   };
 }
 
+const maxCachedProjects = 64;
+
+interface CachedProjectEntry {
+  revision: number;
+  homeViewId: string | null;
+  archivedAt: number | null;
+  project: ProjectCanvas;
+}
+
 export class ProjectService {
+  private readonly projectCache = new Map<string, CachedProjectEntry>();
+  private lastDataVersion = -1;
+  private mutationDepth = 0;
+
   constructor(
     private readonly api: PluginApi,
     private readonly service: CanvasService,
@@ -128,52 +142,100 @@ export class ProjectService {
     return this.api.storage.database();
   }
 
+  private syncDataVersion() {
+    const version = readDataVersion(this.database());
+
+    if (version !== this.lastDataVersion) {
+      this.lastDataVersion = version;
+      this.projectCache.clear();
+    }
+  }
+
+  private writeProjectCache(projectId: string, entry: CachedProjectEntry) {
+    if (this.projectCache.has(projectId)) this.projectCache.delete(projectId);
+    this.projectCache.set(projectId, entry);
+
+    if (this.projectCache.size > maxCachedProjects) {
+      const oldest = this.projectCache.keys().next().value;
+
+      if (oldest !== undefined) this.projectCache.delete(oldest);
+    }
+  }
+
+  private invalidateProject(projectId?: string) {
+    if (projectId === undefined) this.projectCache.clear();
+    else this.projectCache.delete(projectId);
+  }
+
   get(projectId: string): ProjectCanvas {
-    const value = this.database()
-      .prepare("SELECT revision,home_view_id,archived_at FROM canvas_projects WHERE project_id=?")
-      .get(projectId);
+    this.syncDataVersion();
+    const db = this.database();
+
+    const value = prepareCached(
+      db,
+      "SELECT revision,home_view_id,archived_at FROM canvas_projects WHERE project_id=?",
+    ).get(projectId);
 
     const row = value === undefined ? null : projectRow.parse(value);
 
-    const views = z
-      .array(viewRow)
-      .parse(
-        this.database()
-          .prepare(`SELECT ${viewColumns} FROM canvas_views WHERE project_id=? ORDER BY ord,id`)
-          .all(projectId),
-      );
+    if (row !== null && this.mutationDepth === 0) {
+      const cached = this.projectCache.get(projectId);
 
-    return {
+      if (
+        cached !== undefined &&
+        cached.revision === row.revision &&
+        cached.homeViewId === row.home_view_id &&
+        cached.archivedAt === row.archived_at
+      ) {
+        this.writeProjectCache(projectId, cached);
+
+        return cached.project;
+      }
+    }
+
+    const views = prepareCached(
+      db,
+      `SELECT ${viewColumns} FROM canvas_views WHERE project_id=? ORDER BY ord,id`,
+    )
+      .all(projectId)
+      .map((item) => viewRow.parse(item));
+
+    const result: ProjectCanvas = {
       projectId,
       revision: row?.revision ?? 0,
       homeViewId: row?.home_view_id ?? overview(projectId).id,
       archivedAt: row?.archived_at ?? null,
-      sections: z
-        .array(sectionRow)
-        .parse(
-          this.database()
-            .prepare(
-              `SELECT ${sectionColumns} FROM canvas_regions WHERE project_id=? ORDER BY ord,id`,
-            )
-            .all(projectId),
-        ),
+      sections: prepareCached(
+        db,
+        `SELECT ${sectionColumns} FROM canvas_regions WHERE project_id=? ORDER BY ord,id`,
+      )
+        .all(projectId)
+        .map((item) => sectionRow.parse(item)),
       views: views.length === 0 && row === null ? [overview(projectId)] : views,
-      chats: z
-        .array(projectChatSchema)
-        .parse(
-          this.database()
-            .prepare(
-              `SELECT ${chatColumns} FROM canvas_chats WHERE project_id=? ORDER BY created_at,thread_id`,
-            )
-            .all(projectId),
-        ),
+      chats: prepareCached(
+        db,
+        `SELECT ${chatColumns} FROM canvas_chats WHERE project_id=? ORDER BY created_at,thread_id`,
+      )
+        .all(projectId)
+        .map((item) => projectChatSchema.parse(item)),
     };
+
+    if (row !== null && this.mutationDepth === 0)
+      this.writeProjectCache(projectId, {
+        revision: row.revision,
+        homeViewId: row.home_view_id,
+        archivedAt: row.archived_at,
+        project: result,
+      });
+
+    return result;
   }
 
   getSection(id: string): ProjectSection | null {
-    const row = this.database()
-      .prepare(`SELECT ${sectionColumns} FROM canvas_regions WHERE id=?`)
-      .get(id);
+    const row = prepareCached(
+      this.database(),
+      `SELECT ${sectionColumns} FROM canvas_regions WHERE id=?`,
+    ).get(id);
 
     return row === undefined ? null : sectionRow.parse(row);
   }
@@ -183,11 +245,84 @@ export class ProjectService {
   }
 
   link(threadId: string): ProjectChat | null {
-    const row = this.database()
-      .prepare(`SELECT ${chatColumns} FROM canvas_chats WHERE thread_id=?`)
-      .get(threadId);
+    const row = prepareCached(
+      this.database(),
+      `SELECT ${chatColumns} FROM canvas_chats WHERE thread_id=?`,
+    ).get(threadId);
 
     return row === undefined ? null : projectChatSchema.parse(row);
+  }
+
+  linksAndSections(
+    threadIds: readonly string[],
+  ): Map<string, { link: ProjectChat | null; section: ProjectSection | null }> {
+    const out = new Map<string, { link: ProjectChat | null; section: ProjectSection | null }>();
+
+    if (threadIds.length === 0) return out;
+    const db = this.database();
+    const linkByThread = new Map<string, ProjectChat>();
+    const aliasedOldKeys = new Set<string>();
+    const chunkSize = 400;
+
+    for (let i = 0; i < threadIds.length; i += chunkSize) {
+      const chunk = threadIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(",");
+
+      for (const row of db
+        .prepare(`SELECT ${chatColumns} FROM canvas_chats WHERE thread_id IN (${placeholders})`)
+        .all(...chunk)) {
+        const parsed = projectChatSchema.parse(row);
+        linkByThread.set(parsed.threadId, parsed);
+      }
+
+      for (const row of db
+        .prepare(
+          `SELECT old_key,board_key FROM canvas_board_aliases WHERE old_key IN (${placeholders})`,
+        )
+        .all(...chunk)) {
+        aliasedOldKeys.add(aliasRow.parse(row).old_key);
+      }
+    }
+
+    const sectionTargetByThread = new Map<string, string>();
+    const neededSectionIds = new Set<string>();
+
+    for (const threadId of threadIds) {
+      const link = linkByThread.get(threadId);
+
+      const targetKey = link?.regionId
+        ? link.regionId
+        : aliasedOldKeys.has(threadId)
+          ? this.resolveBoard(threadId)
+          : threadId;
+
+      sectionTargetByThread.set(threadId, targetKey);
+      neededSectionIds.add(targetKey);
+    }
+
+    const sectionById = new Map<string, ProjectSection>();
+    const sectionIds = [...neededSectionIds];
+
+    for (let i = 0; i < sectionIds.length; i += chunkSize) {
+      const chunk = sectionIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(",");
+
+      for (const row of db
+        .prepare(`SELECT ${sectionColumns} FROM canvas_regions WHERE id IN (${placeholders})`)
+        .all(...chunk)) {
+        const parsed = sectionRow.parse(row);
+        sectionById.set(parsed.id, parsed);
+      }
+    }
+
+    for (const threadId of threadIds) {
+      const link = linkByThread.get(threadId) ?? null;
+      const targetId = sectionTargetByThread.get(threadId);
+      const section = targetId !== undefined ? (sectionById.get(targetId) ?? null) : null;
+      out.set(threadId, { link, section });
+    }
+
+    return out;
   }
 
   aliases(projectId: string) {
@@ -349,70 +484,82 @@ export class ProjectService {
     journal = true,
     ownershipKeys?: Set<string>,
   ): T {
-    const result = this.database().transaction(() => {
-      const current = this.get(input.projectId);
+    this.mutationDepth += 1;
+    this.invalidateProject(input.projectId);
 
-      if (current.archivedAt !== null) throw new CanvasError("This project canvas is archived");
+    try {
+      const result = this.database().transaction(() => {
+        const current = this.get(input.projectId);
 
-      if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision)
-        throw new CanvasError("Project canvas changed; read it again before editing");
-      this.ensure(input.projectId);
-      const before = this.snapshot(input.projectId, ownershipKeys);
-      const value = action();
-      this.database()
-        .prepare("UPDATE canvas_projects SET revision=revision+1 WHERE project_id=?")
-        .run(input.projectId);
-      const after = this.snapshot(input.projectId, ownershipKeys);
+        if (current.archivedAt !== null) throw new CanvasError("This project canvas is archived");
 
-      if (before.ownership !== undefined && after.ownership !== undefined) {
-        for (const board of after.ownership.boards) {
-          if (before.ownership.keys.includes(board.key)) continue;
-          before.ownership.boards.push({
-            key: board.key,
-            mode: null,
-            revision: null,
-            digest: createHash("sha256")
-              .update(
-                JSON.stringify({
-                  content: null,
-                  tables: ownedBoardTables.map((table) => [table, []]),
-                }),
-              )
-              .digest("hex"),
-          });
+        if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision)
+          throw new CanvasError("Project canvas changed; read it again before editing");
+        this.ensure(input.projectId);
+        const before = this.snapshot(input.projectId, ownershipKeys);
+        const value = action();
+        this.database()
+          .prepare("UPDATE canvas_projects SET revision=revision+1 WHERE project_id=?")
+          .run(input.projectId);
+        this.invalidateProject(input.projectId);
+        const after = this.snapshot(input.projectId, ownershipKeys);
+
+        if (before.ownership !== undefined && after.ownership !== undefined) {
+          for (const board of after.ownership.boards) {
+            if (before.ownership.keys.includes(board.key)) continue;
+            before.ownership.boards.push({
+              key: board.key,
+              mode: null,
+              revision: null,
+              digest: createHash("sha256")
+                .update(
+                  JSON.stringify({
+                    content: null,
+                    tables: ownedBoardTables.map((table) => [table, []]),
+                  }),
+                )
+                .digest("hex"),
+            });
+          }
+
+          before.ownership.keys = after.ownership.keys;
         }
 
-        before.ownership.keys = after.ownership.keys;
-      }
+        if (journal) {
+          after.journalRevision = after.revision;
+          after.historyActivityRevision = after.revision;
+          this.database()
+            .prepare(
+              "INSERT INTO canvas_project_journal(project_id,id,actor,label,before_json,after_json,created_at,state) VALUES(?,?,?,?,?,?,?,?)",
+            )
+            .run(
+              input.projectId,
+              `pcj_${randomUUID()}`,
+              this.actor(input),
+              label,
+              JSON.stringify(before),
+              JSON.stringify(after),
+              Date.now(),
+              "applied",
+            );
+        }
 
-      if (journal) {
-        after.journalRevision = after.revision;
-        after.historyActivityRevision = after.revision;
-        this.database()
-          .prepare(
-            "INSERT INTO canvas_project_journal(project_id,id,actor,label,before_json,after_json,created_at,state) VALUES(?,?,?,?,?,?,?,?)",
-          )
-          .run(
-            input.projectId,
-            `pcj_${randomUUID()}`,
-            this.actor(input),
-            label,
-            JSON.stringify(before),
-            JSON.stringify(after),
-            Date.now(),
-            "applied",
-          );
-      }
+        return value;
+      })();
 
-      return value;
-    })();
+      this.mutationDepth -= 1;
+      this.invalidateProject(input.projectId);
+      this.api.realtime.publish(projectRealtimeChannel, {
+        projectId: input.projectId,
+        revision: this.get(input.projectId).revision,
+      });
 
-    this.api.realtime.publish(projectRealtimeChannel, {
-      projectId: input.projectId,
-      revision: this.get(input.projectId).revision,
-    });
-
-    return result;
+      return result;
+    } catch (error) {
+      this.mutationDepth -= 1;
+      this.invalidateProject(input.projectId);
+      throw error;
+    }
   }
 
   private size(section: ProjectSection) {
@@ -1574,6 +1721,7 @@ export class ProjectService {
             this.database().prepare(`DELETE FROM ${table} WHERE project_id=?`).run(row.project_id);
         }
       })();
+      this.invalidateProject(row.project_id);
       changed.push(row.project_id);
       this.api.realtime.publish(projectRealtimeChannel, {
         projectId: row.project_id,

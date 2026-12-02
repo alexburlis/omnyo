@@ -9,6 +9,7 @@ import {
 import type { CanvasRpcContract } from "../contract";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { readProjectRoute } from "./project-route";
+import { readCachedProjectInfo } from "./shared-rpc";
 
 const headerAction = z.object({
   projectId: z.string(),
@@ -128,7 +129,7 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
     }
 
     let live = true;
-    void rpc.call("project.info", { projectId }).then(
+    void readCachedProjectInfo(rpc, projectId).then(
       (value) => {
         if (live) setName(value.name);
       },

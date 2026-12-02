@@ -1,5 +1,4 @@
-import { useId } from "react";
-import { z } from "zod";
+import { memo, useId } from "react";
 import type { Dataset, NodeBinding, SourceRecord } from "../source-contract";
 
 export interface BoundModuleProps {
@@ -8,29 +7,37 @@ export interface BoundModuleProps {
   source?: SourceRecord;
 }
 
+const percentFormatter = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 2,
+});
+
+const currencyFormatter = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2,
+});
+
+const numberFormatter = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 3,
+});
+
 function cellText(
   value: string | number | boolean | null | undefined,
   format?: NodeBinding["format"],
 ): string {
   if (value === null || value === undefined) return "—";
 
-  const numeric = z.number().safeParse(value);
+  if (!Number.isFinite(value)) return String(value);
 
-  if (!numeric.success) return String(value);
-  value = numeric.data;
+  const numeric = Number(value);
 
-  if (format === "percent")
-    return new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 }).format(
-      value,
-    );
+  if (format === "percent") return percentFormatter.format(numeric);
 
-  if (format === "currency")
-    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  if (format === "currency") return currencyFormatter.format(numeric);
 
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value);
+  return numberFormatter.format(numeric);
 }
 
-function DataTable({ dataset }: { dataset: Dataset }) {
+const DataTable = memo(function DataTable({ dataset }: { dataset: Dataset }) {
   return (
     <>
       <table className="cnv-module-table">
@@ -61,9 +68,13 @@ function DataTable({ dataset }: { dataset: Dataset }) {
       ) : null}
     </>
   );
-}
+});
 
-export function BoundModule({ binding, dataset, source }: BoundModuleProps) {
+export const BoundModule = memo(function BoundModule({
+  binding,
+  dataset,
+  source,
+}: BoundModuleProps) {
   const chartId = useId();
 
   if (dataset === null)
@@ -100,11 +111,9 @@ export function BoundModule({ binding, dataset, source }: BoundModuleProps) {
       }))
     : [];
 
-  const valid = values.flatMap((entry) => {
-    const numeric = z.number().safeParse(entry.value);
-
-    return numeric.success ? [{ value: numeric.data, label: entry.label }] : [];
-  });
+  const valid = values.flatMap((entry) =>
+    Number.isFinite(entry.value) ? [{ value: Number(entry.value), label: entry.label }] : [],
+  );
 
   const minimum = Math.min(0, ...valid.map((entry) => entry.value));
   const maximum = Math.max(0, ...valid.map((entry) => entry.value));
@@ -246,4 +255,4 @@ export function BoundModule({ binding, dataset, source }: BoundModuleProps) {
       </p>
     </div>
   );
-}
+});

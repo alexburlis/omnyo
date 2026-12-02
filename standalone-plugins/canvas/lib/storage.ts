@@ -48,6 +48,13 @@ export const canvasMigrations = [
   ...projectMigrations,
   "CREATE TABLE canvas_change_actors(thread_id TEXT NOT NULL,change_id TEXT NOT NULL,actor_thread_id TEXT NOT NULL,PRIMARY KEY(thread_id,change_id,actor_thread_id))",
   "CREATE INDEX canvas_change_actors_chat ON canvas_change_actors(actor_thread_id,thread_id)",
+  "CREATE INDEX IF NOT EXISTS nodes_thread_archived_ord ON nodes(thread_id, archived, ord)",
+  "CREATE INDEX IF NOT EXISTS canvas_regions_origin_thread ON canvas_regions(origin_thread_id)",
+  "CREATE INDEX IF NOT EXISTS canvas_regions_project_ord ON canvas_regions(project_id, archived_at, ord)",
+  "CREATE INDEX IF NOT EXISTS canvas_history_thread_rev ON canvas_history(thread_id, revision DESC, activity_revision DESC)",
+  "CREATE INDEX IF NOT EXISTS canvas_project_journal_project ON canvas_project_journal(project_id, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS canvas_sources_refresh ON canvas_sources(next_refresh_at)",
+  "CREATE INDEX IF NOT EXISTS canvas_board_aliases_board ON canvas_board_aliases(board_key)",
 ];
 
 const boardContentTables = [

@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -17,11 +18,15 @@ import {
   nodeChange,
   nodeEmphases,
   orderedNodes,
+  rectsIntersect,
   type IslandFrame,
+  type Rect,
 } from "../lib/layout";
+import type { SemanticDetail } from "../lib/semantic";
 import { rememberHeights, rememberedHeights, type MeasuredHeight } from "../lib/measured-heights";
 import { frameCount, measureKey } from "../lib/node-rendering";
 import { NodeCard, type NodeActions, type NodeWorkspace } from "./node";
+import { observeResize } from "./observer-pool";
 
 export const measurementBudget = { frames: 6, total: 16 };
 
@@ -270,12 +275,18 @@ export interface BoardLayerProps {
   onSelectIsland?(id: string | null): void;
   layer: ReturnType<typeof useBoardLayer>;
   zoom: number;
+  detail?: SemanticDetail;
+  viewportWindow?: Rect | null;
+  cullWindow?: Rect | null;
+  interacting?: boolean;
   showContentAtAnyZoom?: boolean;
   eager?: boolean;
   sourcesLoaded: boolean;
   onNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string): void;
   onIslandPointerDown(event: ReactPointerEvent<HTMLElement>, frame: IslandFrame): void;
 }
+
+const emptySourcesList: readonly SourceState[] = [];
 
 export function BoardLayer({
   board,
@@ -284,12 +295,16 @@ export function BoardLayer({
   actions,
   selected,
   selectedIsland = null,
-  sources = [],
+  sources = emptySourcesList,
   onWidthChange,
   onSelect,
   onSelectIsland,
   layer,
   zoom,
+  detail,
+  viewportWindow = null,
+  cullWindow = null,
+  interacting = false,
   showContentAtAnyZoom,
   eager = false,
   sourcesLoaded,
@@ -297,19 +312,35 @@ export function BoardLayer({
   onIslandPointerDown,
 }: BoardLayerProps) {
   const { layout, ordered, emphases, nodeIslands } = layer;
-  const keys = measurementKeys(layer, sourcesLoaded ? sources : null);
+  const loadedSources = sourcesLoaded ? sources : null;
+  const keys = useMemo(() => measurementKeys(layer, loadedSources), [layer, loadedSources]);
 
-  const pending = new Set(
-    eager
-      ? []
-      : chooseMeasurements(measurementCandidates(layer, keys, board.threadId)).map(
-          (candidate) => candidate.id,
-        ),
+  const sourceById = useMemo(
+    () => new Map(sources.map((entry) => [entry.source.definition.id, entry] as const)),
+    [sources],
   );
 
-  const edges = board.edges
-    .map((edge) => ({ edge, path: edgePath(edge, layout) }))
-    .filter((entry) => entry.path !== null);
+  const pending = useMemo(
+    () =>
+      new Set(
+        eager || interacting
+          ? []
+          : chooseMeasurements(measurementCandidates(layer, keys, board.threadId)).map(
+              (candidate) => candidate.id,
+            ),
+      ),
+    [eager, interacting, layer, keys, board.threadId],
+  );
+
+  const edges = useMemo(
+    () =>
+      board.edges
+        .map((edge) => ({ edge, path: edgePath(edge, layout) }))
+        .filter((entry) => entry.path !== null),
+    [board.edges, layout],
+  );
+
+  const noopSelect = useCallback(() => {}, []);
 
   return (
     <>
@@ -342,7 +373,7 @@ export function BoardLayer({
       <svg className="cnv-edges" width={1} height={1} aria-hidden="true">
         {edges.map(({ edge, path }) =>
           path === null ? null : (
-            <g key={`${edge.from}-${edge.to}`}>
+            <g key={`${edge.from}-${edge.to}`} data-edge-from={edge.from} data-edge-to={edge.to}>
               <path d={path.d} />
               {edge.label === null ? null : (
                 <text x={path.labelX} y={path.labelY} textAnchor="middle">
@@ -360,28 +391,46 @@ export function BoardLayer({
         if (rect === undefined) return null;
 
         const key = keys.get(node.id) ?? null;
+        const isPending = pending.has(node.id);
 
-        const copy = pending.has(node.id) ? (
+        const inCull =
+          cullWindow === null ||
+          selected === node.id ||
+          Boolean(node.conversation) ||
+          isPending ||
+          rectsIntersect(rect, cullWindow);
+
+        if (!inCull) return null;
+
+        const inViewport = viewportWindow === null ? true : rectsIntersect(rect, viewportWindow);
+        const change = nodeChange(node, baseline);
+        const emphasis = emphases.get(node.id);
+        const trackUnit = layout.tracks.get(node.id);
+
+        const copy = isPending ? (
           <NodeCard
             key="measure"
             node={node}
             threadId={board.threadId}
             accent={frame?.accent}
             island={frame?.id}
-            trackUnit={layout.tracks.get(node.id)}
-            emphasis={emphases.get(node.id)}
+            trackUnit={trackUnit}
+            emphasis={emphasis}
             canvasNavigation
             zoom={zoom}
-            sources={sources}
-            change={nodeChange(node, baseline)}
+            detail={detail}
+            sourceById={sourceById}
+            change={change}
             selected={false}
             workspace={workspace}
             actions={actions}
-            style={{ left: rect.x, top: rect.y, width: rect.width }}
+            left={rect.x}
+            top={rect.y}
+            width={rect.width}
             eager
             measuring
             measureKey={key}
-            onSelect={() => {}}
+            onSelect={noopSelect}
             onMeasure={layer.measure}
           />
         ) : null;
@@ -395,21 +444,26 @@ export function BoardLayer({
               accent={frame?.accent}
               island={frame?.id}
               slack={layout.slack.get(node.id)}
-              trackUnit={layout.tracks.get(node.id)}
+              trackUnit={trackUnit}
               estimatedHeight={rect.height}
               remembered={layer.measured.has(node.id)}
               eager={eager}
-              emphasis={emphases.get(node.id)}
+              inViewport={inViewport}
+              interacting={interacting}
+              emphasis={emphasis}
               canvasNavigation
               zoom={zoom}
+              detail={detail}
               showContentAtAnyZoom={showContentAtAnyZoom}
-              sources={sources}
+              sourceById={sourceById}
               onWidthChange={onWidthChange}
-              change={nodeChange(node, baseline)}
+              change={change}
               selected={selected === node.id}
               workspace={workspace}
               actions={actions}
-              style={{ left: rect.x, top: rect.y, width: rect.width }}
+              left={rect.x}
+              top={rect.y}
+              width={rect.width}
               measureKey={key}
               onSelect={onSelect}
               onHeadPointerDown={onNodePointerDown}
@@ -424,7 +478,7 @@ export function BoardLayer({
   );
 }
 
-function IslandSurface({
+const IslandSurface = memo(function IslandSurface({
   frame,
   selected,
   onMeasure,
@@ -445,15 +499,11 @@ function IslandSurface({
 
     if (target === null) return;
 
-    const observer = new ResizeObserver((entries) => {
-      const size = entries[0]?.borderBoxSize[0];
+    return observeResize(target, (entry) => {
+      const size = entry?.borderBoxSize[0];
 
       if (size !== undefined && target.isConnected) onMeasure(key, Math.ceil(size.blockSize));
     });
-
-    observer.observe(target);
-
-    return () => observer.disconnect();
   }, [key, onMeasure]);
 
   return (
@@ -504,4 +554,4 @@ function IslandSurface({
       </div>
     </section>
   );
-}
+});

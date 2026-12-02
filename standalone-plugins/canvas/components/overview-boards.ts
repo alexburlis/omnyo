@@ -84,7 +84,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
   useEffect(() => {
     let stopped = false;
     let cursor = 0;
-    const workers = Math.min(sectionIds.length, 4);
+    const workers = Math.min(sectionIds.length, 8);
     setBoards((current) => {
       const active = new Map(
         sectionIds.flatMap((id) => {

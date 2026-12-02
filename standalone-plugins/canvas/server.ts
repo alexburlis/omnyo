@@ -453,29 +453,27 @@ export default function plugin(api: PluginApi): void {
       );
 
       const available = new Set(boards.map((board) => board.threadId));
+      const validThreads = threads.filter((thread) => thread !== null);
+      const resolved = projects.linksAndSections(validThreads.map((thread) => thread.id));
 
-      return threads
-        .filter((thread) => thread !== null)
-        .map((thread) => {
-          const link = projects.link(thread.id);
+      return validThreads.map((thread) => {
+        const entry = resolved.get(thread.id);
+        const link = entry?.link ?? null;
+        const section = entry?.section ?? null;
 
-          const section = link?.regionId
-            ? projects.getSection(link.regionId)
-            : projects.getSection(projects.resolveBoard(thread.id));
-
-          return {
-            threadId: thread.id,
-            projectId: thread.projectId,
-            boardTitle:
-              section === null && available.has(thread.id)
-                ? (thread.title ?? thread.titleFallback ?? "Chat board")
-                : null,
-            link:
-              link === null && section === null
-                ? null
-                : { sectionId: section?.id ?? null, chat: link?.role === "spawned" },
-          };
-        });
+        return {
+          threadId: thread.id,
+          projectId: thread.projectId,
+          boardTitle:
+            section === null && available.has(thread.id)
+              ? (thread.title ?? thread.titleFallback ?? "Chat board")
+              : null,
+          link:
+            link === null && section === null
+              ? null
+              : { sectionId: section?.id ?? null, chat: link?.role === "spawned" },
+        };
+      });
     },
     "project.view.resolve": (input) => {
       const row = api.storage

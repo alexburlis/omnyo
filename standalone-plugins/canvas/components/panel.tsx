@@ -28,6 +28,7 @@ import { canvasNavigationTarget } from "../lib/frame-document";
 import { useBoard, useCanvasState, type CanvasState } from "./thread-data";
 import { closeFullScreen, openFullScreen, useFullScreenBoard } from "./fullscreen-state";
 import { CanvasFullScreen } from "./fullscreen";
+import { readCachedWorkspace } from "./shared-rpc";
 import { addModeMention } from "./mode-mention";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { projectPath } from "./project-route";
@@ -261,7 +262,7 @@ function useWorkspace(threadId: string, onError: (message: string) => void): Nod
   useEffect(() => {
     let live = true;
 
-    rpc.call("workspace.get", { threadId }).then(
+    readCachedWorkspace(rpc, threadId).then(
       (result) => {
         if (live) setWorkspace(result);
       },

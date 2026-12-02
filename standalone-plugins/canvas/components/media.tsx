@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { observeResize } from "./observer-pool";
 import { experimental_usePluginId } from "@omnyo/plugin-sdk/app";
 import { mediaManifestSchema, type MediaManifest } from "../media-contract";
 
@@ -37,7 +38,7 @@ function readManifest(url: string, retry: boolean): Promise<MediaManifest> {
   return pending;
 }
 
-export function ResponsiveMedia({
+export const ResponsiveMedia = memo(function ResponsiveMedia({
   assetId,
   title,
   zoom,
@@ -102,10 +103,8 @@ export function ResponsiveMedia({
     };
 
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(target);
 
-    return () => observer.disconnect();
+    return observeResize(target, measure);
   }, [readyManifest]);
 
   if (state.kind === "failed")
@@ -150,10 +149,11 @@ export function ResponsiveMedia({
         height={manifest.height}
         alt={title}
         draggable={false}
+        loading="lazy"
         decoding="async"
         onError={() => setRawState({ kind: "failed", assetId, attempt: 0 })}
         style={{ width: "100%", height: "auto" }}
       />
     </a>
   );
-}
+});

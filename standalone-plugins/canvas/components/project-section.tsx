@@ -7,6 +7,7 @@ import type { SemanticDetail } from "../lib/semantic";
 import { boundSourceSignature } from "../lib/node-rendering";
 import { BoardLayer, useBoardLayer } from "./board-layer";
 import type { NodeWorkspace } from "./node";
+import { readCachedWorkspace } from "./shared-rpc";
 import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 
@@ -24,6 +25,9 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   inView,
   zoom,
   detail,
+  viewportWindow = null,
+  cullWindow = null,
+  interacting = false,
   showContentAtAnyZoom = false,
   selected,
   workspace,
@@ -40,6 +44,9 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   inView: boolean;
   zoom: number;
   detail: SemanticDetail;
+  viewportWindow?: Rect | null;
+  cullWindow?: Rect | null;
+  interacting?: boolean;
   showContentAtAnyZoom?: boolean;
   selected: string | null;
   workspace: NodeWorkspace;
@@ -90,7 +97,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
       return;
     }
 
-    void rpc.call("workspace.get", { threadId: section.originThreadId }).then(
+    void readCachedWorkspace(rpc, section.originThreadId).then(
       (value) => {
         if (active) setSectionWorkspace(value);
       },
@@ -239,9 +246,12 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
         selected={selected}
         layer={layer}
         zoom={zoom}
+        detail={detail}
+        viewportWindow={viewportWindow}
+        cullWindow={cullWindow}
+        interacting={interacting}
         showContentAtAnyZoom={showContentAtAnyZoom}
         sources={effectiveSources}
-        eager
         sourcesLoaded={loaded}
         onSelectIsland={(id) => {
           if (id !== null) onSelectIsland(section.id, id);

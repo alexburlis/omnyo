@@ -551,6 +551,31 @@ export function wheelPanDelta(
 
 export type NodeChange = "new" | "updated" | null;
 
+export function rectsIntersect(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+export function worldWindow(
+  viewport: Viewport,
+  size: { width: number; height: number },
+  overscan = 0,
+): Rect | null {
+  if (size.width <= 0 || size.height <= 0 || viewport.zoom <= 0) return null;
+  const x = -viewport.x / viewport.zoom;
+  const y = -viewport.y / viewport.zoom;
+  const width = size.width / viewport.zoom;
+  const height = size.height / viewport.zoom;
+  const padX = width * overscan;
+  const padY = height * overscan;
+
+  return {
+    x: x - padX,
+    y: y - padY,
+    width: width + padX * 2,
+    height: height + padY * 2,
+  };
+}
+
 export function nodeChange(
   node: { createdRevision: number; updatedRevision: number },
   seenRevision: number,

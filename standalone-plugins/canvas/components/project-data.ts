@@ -52,7 +52,7 @@ export function useProjectSidebarData(
     const results: SidebarData[] = [];
     let cursor = 0;
     await Promise.all(
-      Array.from({ length: Math.min(4, ids.length) }, async () => {
+      Array.from({ length: Math.min(8, ids.length) }, async () => {
         while (cursor < ids.length) {
           const projectId = ids[cursor++];
 

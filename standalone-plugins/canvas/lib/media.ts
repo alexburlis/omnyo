@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { mediaManifestSchema, mediaVariantSchema, type MediaManifest } from "../media-contract";
+import { prepareCached, readDataVersion } from "./stmt-cache.ts";
 
 const require = createRequire(new URL("../dist/media-codec/loader.cjs", import.meta.url));
 
@@ -24,41 +25,81 @@ const asset = z.object({ mime: mediaVariantSchema.shape.mime, content: z.instanc
 
 const storedManifest = z.object({ manifest_json: z.string() });
 
+const maxManifestCache = 256;
+
 export class MediaService {
   private readonly requests = new Map<string, Promise<MediaManifest>>();
+  private readonly manifestCache = new Map<string, MediaManifest | null>();
+  private lastDataVersion = -1;
   private pending: Promise<void> = Promise.resolve();
   private disposed = false;
 
   constructor(private readonly api: PluginApi) {
     api.onDispose(() => {
       this.disposed = true;
+      this.manifestCache.clear();
     });
+  }
+
+  private syncDataVersion() {
+    const version = readDataVersion(this.api.storage.database());
+
+    if (version !== this.lastDataVersion) {
+      this.lastDataVersion = version;
+      this.manifestCache.clear();
+    }
+  }
+
+  private cacheManifest(id: string, value: MediaManifest | null) {
+    if (this.manifestCache.has(id)) this.manifestCache.delete(id);
+    this.manifestCache.set(id, value);
+
+    if (this.manifestCache.size > maxManifestCache) {
+      const oldest = this.manifestCache.keys().next().value;
+
+      if (oldest !== undefined) this.manifestCache.delete(oldest);
+    }
   }
 
   isImage(id: string): boolean {
     return (
-      this.api.storage
-        .database()
-        .prepare("SELECT 1 FROM assets WHERE id = ? AND mime LIKE 'image/%'")
-        .get(id) !== undefined
+      prepareCached(
+        this.api.storage.database(),
+        "SELECT 1 FROM assets WHERE id = ? AND mime LIKE 'image/%'",
+      ).get(id) !== undefined
     );
   }
 
   exists(id: string): boolean {
     return (
-      this.api.storage.database().prepare("SELECT 1 FROM assets WHERE id = ?").get(id) !== undefined
+      prepareCached(this.api.storage.database(), "SELECT 1 FROM assets WHERE id = ?").get(id) !==
+      undefined
     );
   }
 
   manifest(id: string): MediaManifest | null {
-    const row = this.api.storage
-      .database()
-      .prepare("SELECT manifest_json FROM canvas_media WHERE asset_id = ?")
-      .get(id);
+    this.syncDataVersion();
 
-    return row === undefined
-      ? null
-      : mediaManifestSchema.parse(JSON.parse(storedManifest.parse(row).manifest_json));
+    if (this.manifestCache.has(id)) {
+      const cached = this.manifestCache.get(id) ?? null;
+      this.cacheManifest(id, cached);
+
+      return cached;
+    }
+
+    const row = prepareCached(
+      this.api.storage.database(),
+      "SELECT manifest_json FROM canvas_media WHERE asset_id = ?",
+    ).get(id);
+
+    const parsed =
+      row === undefined
+        ? null
+        : mediaManifestSchema.parse(JSON.parse(storedManifest.parse(row).manifest_json));
+
+    if (parsed !== null) this.cacheManifest(id, parsed);
+
+    return parsed;
   }
 
   prepare(id: string): Promise<MediaManifest> {
@@ -129,7 +170,7 @@ export class MediaService {
   private async encode(id: string): Promise<MediaManifest> {
     if (this.disposed) throw new Error("Canvas image preparation stopped");
     const database = this.api.storage.database();
-    const row = database.prepare("SELECT mime, content FROM assets WHERE id = ?").get(id);
+    const row = prepareCached(database, "SELECT mime, content FROM assets WHERE id = ?").get(id);
 
     if (row === undefined) throw new Error("Image not found");
     const image = asset.parse(row);
@@ -213,16 +254,18 @@ export class MediaService {
     if (this.disposed) throw new Error("Canvas image preparation stopped");
     database.transaction(() => {
       for (const variant of variants)
-        database
-          .prepare(
-            "INSERT OR REPLACE INTO canvas_media_variants(asset_id, width, content) VALUES (?, ?, ?)",
-          )
-          .run(id, variant.width, variant.content);
-      database
-        .prepare("INSERT OR REPLACE INTO canvas_media(asset_id, manifest_json) VALUES (?, ?)")
-        .run(id, JSON.stringify(manifest));
-      database.prepare("DELETE FROM canvas_media_failures WHERE asset_id = ?").run(id);
+        prepareCached(
+          database,
+          "INSERT OR REPLACE INTO canvas_media_variants(asset_id, width, content) VALUES (?, ?, ?)",
+        ).run(id, variant.width, variant.content);
+      prepareCached(
+        database,
+        "INSERT OR REPLACE INTO canvas_media(asset_id, manifest_json) VALUES (?, ?)",
+      ).run(id, JSON.stringify(manifest));
+      prepareCached(database, "DELETE FROM canvas_media_failures WHERE asset_id = ?").run(id);
     })();
+
+    this.cacheManifest(id, manifest);
 
     return manifest;
   }

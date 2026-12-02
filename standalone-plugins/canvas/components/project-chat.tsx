@@ -1,5 +1,6 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { observeResize } from "./observer-pool";
 import {
   experimental_Icon as Icon,
   experimental_NewThreadComposer as NewThreadComposer,
@@ -41,7 +42,7 @@ type ChatDragState =
 
 type ChatComposerState = { kind: "collapsed"; recipient: string | null } | { kind: "composing" };
 
-export function ProjectChatSurface({
+export const ProjectChatSurface = memo(function ProjectChatSurface({
   project,
   camera,
   size,
@@ -50,6 +51,7 @@ export function ProjectChatSurface({
   openThreadId,
   changedNodes,
   filterActive = false,
+  onRegisterCameraSync,
   onOpen,
   onClose,
   onCreated,
@@ -64,6 +66,7 @@ export function ProjectChatSurface({
   openThreadId: string | null;
   changedNodes: readonly { sectionId: string; nodeId: string; rect: Rect }[];
   filterActive?: boolean;
+  onRegisterCameraSync?(listener: ((viewport: Viewport) => void) | null): void;
   onOpen(threadId: string): void;
   onClose(): void;
   onCreated(threadId: string): void;
@@ -118,6 +121,9 @@ export function ProjectChatSurface({
 
   const [openCardHeight, setOpenCardHeight] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const connectorsRef = useRef<SVGGElement>(null);
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
   const dragCleanup = useRef<(() => void) | null>(null);
   const dragRequestRef = useRef(0);
   const mountedRef = useRef(true);
@@ -134,11 +140,10 @@ export function ProjectChatSurface({
   const measureOpenCard = useCallback((element: HTMLElement) => {
     const measure = () => setOpenCardHeight(element.offsetHeight || null);
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    const unobserve = observeResize(element, measure);
 
     return () => {
-      observer.disconnect();
+      unobserve();
       setOpenCardHeight(null);
     };
   }, []);
@@ -216,17 +221,127 @@ export function ProjectChatSurface({
     return { x: chat.x + (section?.x ?? 0), y: chat.y + (section?.y ?? 0) };
   }
 
-  function screenPoint(chat: ProjectChat) {
+  function screenPoint(chat: ProjectChat, activeCamera: Viewport = cameraRef.current) {
     const point = worldPoint(chat);
 
-    return { x: camera.x + point.x * camera.zoom, y: camera.y + point.y * camera.zoom };
+    return {
+      x: activeCamera.x + point.x * activeCamera.zoom,
+      y: activeCamera.y + point.y * activeCamera.zoom,
+    };
   }
 
   const openCard = compact ? undefined : cards.find((entry) => entry.threadId === openThreadId);
 
   const openCardRect = openCard
-    ? openChatCardRect(screenPoint(openCard), size, openCardHeight)
+    ? openChatCardRect(screenPoint(openCard, camera), size, openCardHeight)
     : null;
+
+  const syncCamera = useCallback(
+    (nextCamera: Viewport) => {
+      cameraRef.current = nextCamera;
+      const container = root.current;
+
+      if (container === null || compact || nextCamera.zoom <= 0.12) return;
+
+      const activeOpenCardRect = openCard
+        ? openChatCardRect(
+            {
+              x:
+                nextCamera.x +
+                (drag.kind !== "idle" && drag.threadId === openCard.threadId
+                  ? drag.x
+                  : openCard.x +
+                    (project.sections.find((entry) => entry.id === openCard.regionId)?.x ?? 0)) *
+                  nextCamera.zoom,
+              y:
+                nextCamera.y +
+                (drag.kind !== "idle" && drag.threadId === openCard.threadId
+                  ? drag.y
+                  : openCard.y +
+                    (project.sections.find((entry) => entry.id === openCard.regionId)?.y ?? 0)) *
+                  nextCamera.zoom,
+            },
+            size,
+            openCardHeight,
+          )
+        : null;
+
+      for (const el of container.querySelectorAll<HTMLElement>("[data-chat-card-id]")) {
+        const tid = el.dataset.chatCardId;
+
+        if (!tid) continue;
+
+        if (tid === openThreadId && activeOpenCardRect) {
+          el.style.left = `${activeOpenCardRect.x}px`;
+          el.style.top = `${activeOpenCardRect.y}px`;
+          continue;
+        }
+
+        const chat = cards.find((c) => c.threadId === tid);
+
+        if (!chat) continue;
+
+        const point =
+          drag.kind !== "idle" && drag.threadId === chat.threadId
+            ? drag
+            : {
+                x: chat.x + (project.sections.find((entry) => entry.id === chat.regionId)?.x ?? 0),
+                y: chat.y + (project.sections.find((entry) => entry.id === chat.regionId)?.y ?? 0),
+              };
+
+        const sx = nextCamera.x + point.x * nextCamera.zoom;
+        const sy = nextCamera.y + point.y * nextCamera.zoom;
+
+        if (el.classList.contains("cnv-project-attention")) {
+          el.style.left = `${Math.max(8, Math.min(size.width - 220, sx))}px`;
+          el.style.top = `${Math.max(8, Math.min(size.height - 50, sy))}px`;
+        } else {
+          el.style.left = `${sx}px`;
+          el.style.top = `${sy}px`;
+        }
+      }
+
+      const group = connectorsRef.current;
+
+      if (group && activeOpenCardRect) {
+        const paths = group.querySelectorAll<SVGPathElement>("path");
+        let index = 0;
+
+        for (const node of connectors) {
+          const path = paths[index++];
+
+          if (!path) break;
+
+          const line = chatConnector(activeOpenCardRect, {
+            x: nextCamera.x + node.rect.x * nextCamera.zoom,
+            y: nextCamera.y + node.rect.y * nextCamera.zoom,
+            width: node.rect.width * nextCamera.zoom,
+            height: node.rect.height * nextCamera.zoom,
+          });
+
+          if (line)
+            path.setAttribute("d", `M${line.from.x},${line.from.y} L${line.to.x},${line.to.y}`);
+        }
+      }
+    },
+    [
+      compact,
+      openCard,
+      size,
+      openCardHeight,
+      openThreadId,
+      cards,
+      connectors,
+      drag,
+      project.sections,
+    ],
+  );
+
+  useEffect(() => {
+    onRegisterCameraSync?.(syncCamera);
+
+    return () => onRegisterCameraSync?.(null);
+  }, [onRegisterCameraSync, syncCamera]);
 
   function startDrag(event: React.PointerEvent<HTMLElement>, chat: ProjectChat) {
     if (
@@ -239,29 +354,53 @@ export function ProjectChatSurface({
     dragCleanup.current?.();
     const start = { x: event.clientX, y: event.clientY };
     const element = event.currentTarget;
+    const cardElement = element.closest<HTMLElement>(".cnv-project-chat-card");
+    const activeCam = cameraRef.current;
+
+    const activeOpenRect =
+      openCard && openCard.threadId === chat.threadId
+        ? openChatCardRect(screenPoint(openCard, activeCam), size, openCardHeight)
+        : null;
 
     const origin =
-      openCardRect && openCard?.threadId === chat.threadId
+      activeOpenRect && openCard?.threadId === chat.threadId
         ? {
-            x: (openCardRect.x - camera.x) / camera.zoom,
-            y: (openCardRect.y - camera.y) / camera.zoom,
+            x: (activeOpenRect.x - activeCam.x) / activeCam.zoom,
+            y: (activeOpenRect.y - activeCam.y) / activeCam.zoom,
           }
         : worldPoint(chat);
 
-    const dropPoint = (next: PointerEvent) => ({
-      x: origin.x + (next.clientX - start.x) / camera.zoom,
-      y: origin.y + (next.clientY - start.y) / camera.zoom,
-    });
+    const dropPoint = (next: PointerEvent) => {
+      const z = cameraRef.current.zoom;
+
+      return {
+        x: origin.x + (next.clientX - start.x) / z,
+        y: origin.y + (next.clientY - start.y) / z,
+      };
+    };
+
+    const initialLeft = cardElement?.style.left ?? "";
+    const initialTop = cardElement?.style.top ?? "";
 
     element.setPointerCapture(event.pointerId);
 
     const move = (next: PointerEvent) => {
-      if (next.pointerId === event.pointerId)
-        setDrag({ kind: "dragging", threadId: chat.threadId, ...dropPoint(next) });
+      if (next.pointerId !== event.pointerId || cardElement === null) return;
+      const world = dropPoint(next);
+      const cam = cameraRef.current;
+      cardElement.style.left = `${cam.x + world.x * cam.zoom}px`;
+      cardElement.style.top = `${cam.y + world.y * cam.zoom}px`;
+    };
+
+    const resetPosition = () => {
+      if (cardElement === null) return;
+      cardElement.style.left = initialLeft;
+      cardElement.style.top = initialTop;
     };
 
     const cancel = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
+      resetPosition();
       dragCleanup.current?.();
       setDrag({ kind: "idle" });
     };
@@ -271,6 +410,7 @@ export function ProjectChatSurface({
       dragCleanup.current?.();
 
       if (Math.hypot(next.clientX - start.x, next.clientY - start.y) < 4) {
+        resetPosition();
         setDrag({ kind: "idle" });
 
         return;
@@ -353,7 +493,7 @@ export function ProjectChatSurface({
     <div ref={root} className="cnv-project-chat-layer">
       {openCardRect && camera.zoom > 0.12 ? (
         <svg className="cnv-project-chat-connectors" aria-hidden="true">
-          <g>
+          <g ref={connectorsRef}>
             {connectors.map((node) => {
               const line = chatConnector(openCardRect, {
                 x: camera.x + node.rect.x * camera.zoom,
@@ -385,6 +525,7 @@ export function ProjectChatSurface({
               return thread?.hasPendingInteraction ? (
                 <button
                   key={chat.threadId}
+                  data-chat-card-id={chat.threadId}
                   type="button"
                   className="cnv-project-attention"
                   title="This chat needs you. Click to open it."
@@ -405,6 +546,7 @@ export function ProjectChatSurface({
             const card = (
               <section
                 key={chat.threadId}
+                data-chat-card-id={chat.threadId}
                 ref={open && !compact ? measureOpenCard : undefined}
                 className="cnv-project-chat-card"
                 data-open={open || compact}
@@ -718,4 +860,4 @@ export function ProjectChatSurface({
       </section>
     </div>
   );
-}
+});

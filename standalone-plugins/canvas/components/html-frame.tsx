@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { IslandAccent } from "../contract";
+import { registerFrameWindow, themeFrameVariables } from "../lib/frame-bridge";
 import {
   frameDocument,
   frameHeightMessage,
@@ -7,10 +8,9 @@ import {
   framePanMessage,
   frameRenderMessage,
   frameWheelMessage,
-  themeVariables,
 } from "../lib/frame-document";
 
-export function HtmlFrame({
+export const HtmlFrame = memo(function HtmlFrame({
   html,
   title,
   accent,
@@ -47,19 +47,9 @@ export function HtmlFrame({
   const source = loaded?.source ?? null;
 
   useEffect(() => {
-    const styles = getComputedStyle(document.documentElement);
+    const theme = themeFrameVariables(accent);
 
-    const variables = new Map(
-      themeVariables.map((name) => [name, styles.getPropertyValue(name).trim()] as const),
-    );
-
-    const accentValue =
-      accent === undefined || accent === "neutral"
-        ? ""
-        : styles.getPropertyValue(`--cnv-accent-${accent}`).trim();
-
-    if (accentValue !== "") variables.set("--canvas-accent", accentValue);
-    const next = frameDocument(html, variables, styles.colorScheme, canvasNavigation, data);
+    const next = frameDocument(html, theme.variables, theme.colorScheme, canvasNavigation, data);
 
     setLoaded((current) =>
       current?.source === next
@@ -72,17 +62,30 @@ export function HtmlFrame({
     if (loaded !== null) documentListener.current?.();
   }, [loaded]);
 
+  const receiveRef = useRef<(event: MessageEvent) => void>(() => {});
+  const unregisterRef = useRef<() => void>(() => {});
+  const stopPanRef = useRef<() => void>(() => {});
+
+  const syncWindowListener = useCallback(() => {
+    unregisterRef.current();
+    unregisterRef.current = registerFrameWindow(frame.current?.contentWindow, (event) =>
+      receiveRef.current(event),
+    );
+  }, []);
+
   useEffect(() => {
     wheelAnchor.current = null;
-    let stopPan = () => {};
+    stopPanRef.current = () => {};
 
-    function receive(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow) return;
+    receiveRef.current = (event: MessageEvent) => {
+      const targetFrame = frame.current;
+
+      if (targetFrame === null) return;
 
       const navigation = frameNavigationMessage.safeParse(event.data);
 
       if (navigation.success) {
-        frame.current?.dispatchEvent(
+        targetFrame.dispatchEvent(
           new CustomEvent("canvas-navigate", {
             bubbles: true,
             detail: navigation.data.canvasFrameNavigate,
@@ -94,9 +97,9 @@ export function HtmlFrame({
 
       const render = frameRenderMessage.safeParse(event.data);
 
-      if (render.success && frame.current) {
-        frame.current.dataset.frameReport = JSON.stringify(render.data.canvasFrameReport);
-        frame.current.dispatchEvent(new CustomEvent("canvas-frame-report", { bubbles: true }));
+      if (render.success) {
+        targetFrame.dataset.frameReport = JSON.stringify(render.data.canvasFrameReport);
+        targetFrame.dispatchEvent(new CustomEvent("canvas-frame-report", { bubbles: true }));
       }
 
       const result = frameHeightMessage.safeParse(event.data);
@@ -111,9 +114,9 @@ export function HtmlFrame({
       if (!canvasNavigation) return;
       const pan = framePanMessage.safeParse(event.data);
 
-      if (pan.success && frame.current) {
-        stopPan();
-        const target = frame.current;
+      if (pan.success) {
+        stopPanRef.current();
+        const target = targetFrame;
         const rect = target.getBoundingClientRect();
 
         if (target.clientWidth === 0 || target.clientHeight === 0) return;
@@ -123,53 +126,47 @@ export function HtmlFrame({
         overlay.style.cssText =
           "position:fixed;inset:0;z-index:2147483647;cursor:grabbing;touch-action:none";
 
-        function move(event: PointerEvent) {
-          if ((event.buttons & 4) === 0) {
-            stopPan();
+        function move(nextEvent: PointerEvent) {
+          if ((nextEvent.buttons & 4) === 0) {
+            stopPanRef.current();
 
             return;
           }
 
-          event.preventDefault();
+          nextEvent.preventDefault();
           target.dispatchEvent(
             new CustomEvent("canvas-frame-pan", {
               bubbles: true,
-              detail: { deltaX: event.clientX - x, deltaY: event.clientY - y },
+              detail: { deltaX: nextEvent.clientX - x, deltaY: nextEvent.clientY - y },
             }),
           );
-          x = event.clientX;
-          y = event.clientY;
+          x = nextEvent.clientX;
+          y = nextEvent.clientY;
         }
 
-        stopPan = () => {
+        const cleanupPan = () => {
           overlay.remove();
-          window.removeEventListener("blur", stopPan);
+          window.removeEventListener("blur", cleanupPan);
         };
 
+        stopPanRef.current = cleanupPan;
         overlay.addEventListener("pointermove", move);
-        overlay.addEventListener("pointerup", () => stopPan());
-        overlay.addEventListener("pointercancel", () => stopPan());
-        overlay.addEventListener("auxclick", (event) => event.preventDefault());
-        window.addEventListener("blur", stopPan);
+        overlay.addEventListener("pointerup", cleanupPan);
+        overlay.addEventListener("pointercancel", cleanupPan);
+        overlay.addEventListener("auxclick", (auxEvent) => auxEvent.preventDefault());
+        window.addEventListener("blur", cleanupPan);
         document.body.append(overlay);
 
         return;
       }
 
       const wheel = frameWheelMessage.safeParse(event.data);
-      const target = frame.current;
 
-      if (
-        !wheel.success ||
-        target === null ||
-        target.clientWidth === 0 ||
-        target.clientHeight === 0
-      )
-        return;
+      if (!wheel.success || targetFrame.clientWidth === 0 || targetFrame.clientHeight === 0) return;
 
-      const rect = target.getBoundingClientRect();
+      const rect = targetFrame.getBoundingClientRect();
       const input = wheel.data.canvasFrameWheel;
-      const board = target.closest(".cnv-board")?.getBoundingClientRect();
+      const board = targetFrame.closest(".cnv-board")?.getBoundingClientRect();
 
       const geometry = [
         window.screenX,
@@ -193,13 +190,13 @@ export function HtmlFrame({
         anchor = {
           geometry,
           pointerRevision: input.pointerRevision,
-          clientX: rect.left + (input.clientX * rect.width) / target.clientWidth,
-          clientY: rect.top + (input.clientY * rect.height) / target.clientHeight,
+          clientX: rect.left + (input.clientX * rect.width) / targetFrame.clientWidth,
+          clientY: rect.top + (input.clientY * rect.height) / targetFrame.clientHeight,
         };
         wheelAnchor.current = anchor;
       }
 
-      target.dispatchEvent(
+      targetFrame.dispatchEvent(
         new WheelEvent("wheel", {
           ...input,
           bubbles: true,
@@ -208,15 +205,16 @@ export function HtmlFrame({
           clientY: anchor.clientY,
         }),
       );
-    }
+    };
 
-    window.addEventListener("message", receive);
+    syncWindowListener();
 
     return () => {
-      stopPan();
-      window.removeEventListener("message", receive);
+      stopPanRef.current();
+      unregisterRef.current();
+      unregisterRef.current = () => {};
     };
-  }, [canvasNavigation, source]);
+  }, [canvasNavigation, loaded?.generation, source, syncWindowListener]);
 
   if (source === null)
     return (
@@ -232,6 +230,7 @@ export function HtmlFrame({
       sandbox="allow-scripts"
       srcDoc={source}
       style={{ height }}
+      onLoad={syncWindowListener}
     />
   );
-}
+});

@@ -1,6 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasNode } from "../contract";
 import { frameCount } from "../lib/node-rendering";
+import { observeIntersection, observeResize } from "./observer-pool";
+
+const maxOffscreenHeavy = 6;
+
+const offscreenLru = new Map<string, () => void>();
+
+function touchOffscreenHeavy(key: string, unrealize: () => void) {
+  if (offscreenLru.has(key)) offscreenLru.delete(key);
+  offscreenLru.set(key, unrealize);
+
+  while (offscreenLru.size > maxOffscreenHeavy) {
+    const oldest = offscreenLru.entries().next().value;
+
+    if (oldest === undefined) break;
+    offscreenLru.delete(oldest[0]);
+    oldest[1]();
+  }
+}
+
+function removeOffscreenHeavy(key: string) {
+  offscreenLru.delete(key);
+}
 
 export type FramePhase = "initial" | "started" | "debouncing";
 
@@ -43,7 +65,8 @@ export type MeasurementEvent =
   | { type: "FRAME_HEIGHT" }
   | { type: "FRAME_SETTLED"; context: MeasurementContext }
   | { type: "MEDIA_READY"; assetId: string }
-  | { type: "MEDIA_TIMEOUT" };
+  | { type: "MEDIA_TIMEOUT" }
+  | { type: "UNREALIZE" };
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
@@ -90,6 +113,8 @@ export function transitionMeasurement(
   state: MeasurementState,
   event: MeasurementEvent,
 ): MeasurementState {
+  if (event.type === "UNREALIZE") return state.kind === "deferred" ? state : { kind: "deferred" };
+
   switch (event.type) {
     case "REALIZE":
       return state.kind === "deferred" ? enterAfterRealize(event.context) : state;
@@ -280,6 +305,9 @@ interface MeasurementProps {
   measureKey: string | null;
   remembered: boolean;
   measuring: boolean;
+  inViewport?: boolean;
+  interacting?: boolean;
+  protectedLive?: boolean;
   onMeasure?(id: string, height: number, key: string): void;
   onRealization?(id: string, realized: boolean): void;
 }
@@ -291,6 +319,9 @@ export function useNodeMeasurement({
   measureKey,
   remembered,
   measuring,
+  inViewport = true,
+  interacting = false,
+  protectedLive = false,
   onMeasure,
   onRealization,
 }: MeasurementProps) {
@@ -307,7 +338,7 @@ export function useNodeMeasurement({
   contextRef.current = context;
 
   const [rawState, setRawState] = useState<MeasurementState>(() =>
-    eager || !heavy || typeof IntersectionObserver === "undefined"
+    eager || !heavy || (inViewport && typeof IntersectionObserver === "undefined")
       ? enterAfterRealize(context)
       : { kind: "deferred" },
   );
@@ -326,30 +357,64 @@ export function useNodeMeasurement({
   const settledKey = state.kind === "settled" ? state.reportedKey : null;
   const realization = useRef(onRealization);
   realization.current = onRealization;
+  const lruKey = `${threadId ?? ""}::${node.id}::${measuring ? "m" : "c"}`;
+
+  const evictableOffscreen =
+    realized && heavy && !eager && !protectedLive && !measuring && !inViewport;
 
   useEffect(() => {
-    if (realized) realization.current?.(node.id, true);
+    realization.current?.(node.id, realized);
   }, [realized, node.id]);
+
+  useEffect(() => {
+    if (!evictableOffscreen) {
+      removeOffscreenHeavy(lruKey);
+
+      return;
+    }
+
+    touchOffscreenHeavy(lruKey, () => send({ type: "UNREALIZE" }));
+
+    return () => removeOffscreenHeavy(lruKey);
+  }, [evictableOffscreen, lruKey, send]);
 
   useEffect(() => {
     const target = element.current;
 
-    if (realized || target === null) return;
+    if (realized || target === null || !inViewport || interacting) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          send({ type: "REALIZE", context: contextRef.current });
-          observer.disconnect();
-        } else realization.current?.(node.id, false);
-      },
+    if (typeof IntersectionObserver === "undefined") {
+      send({ type: "REALIZE", context: contextRef.current });
+
+      return;
+    }
+
+    let stopped = false;
+    let stop: (() => void) | null = null;
+
+    const unobserve = observeIntersection(
+      target,
       { root: target.closest(".cnv-board"), rootMargin: "200px" },
+      (entry) => {
+        if (stopped) return;
+
+        if (entry.isIntersecting) {
+          stopped = true;
+          stop?.();
+          send({ type: "REALIZE", context: contextRef.current });
+        } else {
+          realization.current?.(node.id, false);
+        }
+      },
     );
 
-    observer.observe(target);
+    stop = unobserve;
 
-    return () => observer.disconnect();
-  }, [realized, node.id, send]);
+    return () => {
+      stopped = true;
+      unobserve();
+    };
+  }, [realized, inViewport, interacting, node.id, send]);
 
   useEffect(() => {
     if (state.kind !== "waitingData" || remembered) return;
@@ -394,32 +459,33 @@ export function useNodeMeasurement({
 
     const body = content.current;
 
-    const observer = new ResizeObserver((entries) => {
-      if (!target.isConnected) return;
+    const unobserveTarget = observeResize(target, (entry) => {
+      if (!target.isConnected || entry === undefined) return;
+      const boxSize = entry.borderBoxSize[0];
 
-      for (const entry of entries) {
-        if (entry.target === target) {
-          const size = entry.borderBoxSize[0];
-
-          if (size !== undefined && size.blockSize > 0)
-            onMeasure(node.id, Math.ceil(size.blockSize), settledKey);
-        } else if (body !== null && entry.target === body) {
-          const size = entry.contentBoxSize[0];
-
-          if (size === undefined) continue;
-          body.style.containIntrinsicBlockSize = `auto ${size.blockSize}px`;
-          body.style.contentVisibility = "auto";
-          observer.unobserve(body);
-        }
-      }
+      if (boxSize !== undefined && boxSize.blockSize > 0)
+        onMeasure(node.id, Math.ceil(boxSize.blockSize), settledKey);
     });
 
-    observer.observe(target);
+    let unobserveBody: (() => void) | null = null;
 
-    if (body && !measuring && target.closest(".cnv-world") && !body.style.contentVisibility)
-      observer.observe(body);
+    if (body && !measuring && target.closest(".cnv-world") && !body.style.contentVisibility) {
+      unobserveBody = observeResize(body, (entry) => {
+        if (!body.isConnected || entry === undefined) return;
+        const boxSize = entry.contentBoxSize[0];
 
-    return () => observer.disconnect();
+        if (boxSize === undefined) return;
+        body.style.containIntrinsicBlockSize = `auto ${boxSize.blockSize}px`;
+        body.style.contentVisibility = "auto";
+        unobserveBody?.();
+        unobserveBody = null;
+      });
+    }
+
+    return () => {
+      unobserveTarget();
+      unobserveBody?.();
+    };
   }, [node.id, onMeasure, settledKey, measuring]);
 
   const frameDocument = useCallback(

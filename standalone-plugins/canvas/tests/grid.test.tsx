@@ -45,29 +45,45 @@ it("keeps the painted grid registered to the board while zooming and panning", (
   );
 
   const surface = container.querySelector<HTMLElement>(".cnv-board");
+  const grid = surface?.querySelector<HTMLElement>(".cnv-grid");
 
-  if (!surface || !commands) throw new Error("Missing board controls");
+  if (!surface || !grid || !commands) throw new Error("Missing board controls");
   const controls = commands;
+
+  const parseTranslate3d = (transform: string) => {
+    const match = /translate3d\(([-\d.e+]+)px,\s*([-\d.e+]+)px/.exec(transform);
+
+    return { x: Number(match?.[1] ?? NaN), y: Number(match?.[2] ?? NaN) };
+  };
 
   for (const zoom of [0.1, 0.5, 1, 2, 2.5]) {
     act(() => controls.restore({ x: 13, y: -27, zoom }));
-    const pitches = surface.style.backgroundSize.split(",").map(parseFloat);
+    const pitches = grid.style.backgroundSize.split(",").map(parseFloat);
 
-    const positions = surface.style.backgroundPosition
+    const positions = grid.style.backgroundPosition
       .split(",")
       .map((value) => value.trim().split(" ").map(parseFloat));
 
-    const strengths = [...surface.style.backgroundImage.matchAll(/([\d.]+)%, transparent/g)].map(
+    const strengths = [...grid.style.backgroundImage.matchAll(/([\d.]+)%, transparent/g)].map(
       (match) => Number(match[1]),
     );
+
+    const tx = parseTranslate3d(grid.style.transform);
 
     expect(strengths.length).toBeGreaterThan(1);
     expect(strengths.reduce((sum, value) => sum + value, 0)).toBeCloseTo(14, 5);
 
     for (const [index, strength] of strengths.entries()) {
       const pitch = pitches[index] ?? NaN;
-      expect((positions[index]?.[0] ?? NaN) + pitch / 2).toBeCloseTo(13);
-      expect((positions[index]?.[1] ?? NaN) + pitch / 2).toBeCloseTo(-27);
+
+      const modX =
+        ((((positions[index]?.[0] ?? NaN) + tx.x + pitch / 2 - 13) % pitch) + pitch) % pitch;
+
+      const modY =
+        ((((positions[index]?.[1] ?? NaN) + tx.y + pitch / 2 + 27) % pitch) + pitch) % pitch;
+
+      expect(Math.min(modX, pitch - modX)).toBeCloseTo(0, 4);
+      expect(Math.min(modY, pitch - modY)).toBeCloseTo(0, 4);
 
       if (strength > 0) {
         expect(pitch).toBeGreaterThanOrEqual(12);
@@ -75,20 +91,28 @@ it("keeps the painted grid registered to the board while zooming and panning", (
       }
     }
 
-    expect(surface.style.backgroundImage).not.toContain("calc(");
+    expect(grid.style.backgroundImage).not.toContain("calc(");
     expect(surface.style.getPropertyValue("--cnv-zoom")).toBe(String(zoom));
   }
 
   act(() => controls.restore({ x: -80, y: 120, zoom: 2 }));
-  const pitches = surface.style.backgroundSize.split(",").map(parseFloat);
+  const pitches = grid.style.backgroundSize.split(",").map(parseFloat);
 
-  const positions = surface.style.backgroundPosition
+  const positions = grid.style.backgroundPosition
     .split(",")
     .map((value) => value.trim().split(" ").map(parseFloat));
 
+  const tx = parseTranslate3d(grid.style.transform);
+
   for (const [index, pitch] of pitches.entries()) {
-    expect((positions[index]?.[0] ?? NaN) + pitch / 2).toBeCloseTo(-80);
-    expect((positions[index]?.[1] ?? NaN) + pitch / 2).toBeCloseTo(120);
+    const modX =
+      ((((positions[index]?.[0] ?? NaN) + tx.x + pitch / 2 + 80) % pitch) + pitch) % pitch;
+
+    const modY =
+      ((((positions[index]?.[1] ?? NaN) + tx.y + pitch / 2 - 120) % pitch) + pitch) % pitch;
+
+    expect(Math.min(modX, pitch - modX)).toBeCloseTo(0, 4);
+    expect(Math.min(modY, pitch - modY)).toBeCloseTo(0, 4);
   }
 });
 

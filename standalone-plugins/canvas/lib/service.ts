@@ -2,6 +2,7 @@ import { linkedBoardKeys, publishProjectChange } from "./board-notifications.ts"
 import { CanvasError } from "./errors.ts";
 import { isDeepStrictEqual } from "node:util";
 import { canvasMigrations, boardTables } from "./storage.ts";
+import { prepareCached, readDataVersion } from "./stmt-cache.ts";
 import { createHash } from "node:crypto";
 import type { PluginApi, JsonValue } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -251,8 +252,66 @@ function composeLabel(before: Composition | null, after: Composition | null): st
     : `Arrange ${next.island.title}`;
 }
 
+const maxCachedBoards = 64;
+
+interface CachedBoardEntry {
+  revision: number;
+  seenRevision: number;
+  compositionJson: string | null;
+  layoutJson: string | null;
+  islandsJson: string | null;
+  board: Board;
+}
+
+const emptyStringList: string[] = [];
+
+const boardThreadRowSchema = z.object({
+  enabled: z.number(),
+  revision: z.number(),
+  seen_revision: z.number(),
+  composition_json: z.string().nullable(),
+  layout_json: z.string().nullable(),
+  islands_json: z.string().nullable(),
+});
+
+function toNodeFast(row: NodeRow): CanvasNode {
+  const extraFields = row.extras_json === "{}" || row.extras_json === "" ? {} : extras(row);
+
+  const options =
+    row.options_json === "[]"
+      ? emptyStringList
+      : z.array(z.string()).parse(JSON.parse(row.options_json));
+
+  return {
+    ...extraFields,
+    id: row.id,
+    kind: row.kind,
+    order: row.ord,
+    section: row.section,
+    title: row.title,
+    body: row.body,
+    tone: row.tone,
+    pinned: row.pinned === 1,
+    wide: row.wide === 1,
+    href: row.href,
+    language: row.language,
+    html: row.html,
+    options,
+    recommended: row.recommended,
+    progress: row.progress,
+    state: row.state,
+    assetId: row.asset_id,
+    position: row.x === null || row.y === null ? null : { x: row.x, y: row.y },
+    createdRevision: row.created_revision,
+    updatedRevision: row.updated_revision,
+    updatedAt: row.updated_at,
+  };
+}
+
 export class CanvasService {
   private readonly pending = new Map<string, number>();
+  private readonly boardCache = new Map<string, CachedBoardEntry>();
+  private lastDataVersion = -1;
   private signalTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly journal: CanvasJournal;
 
@@ -271,7 +330,33 @@ export class CanvasService {
     api.onDispose(() => {
       if (this.signalTimer !== undefined) clearTimeout(this.signalTimer);
       this.pending.clear();
+      this.boardCache.clear();
     });
+  }
+
+  private invalidateBoard(threadId?: string): void {
+    if (threadId === undefined) this.boardCache.clear();
+    else this.boardCache.delete(threadId);
+  }
+
+  private syncDataVersion(): void {
+    const version = readDataVersion(this.database());
+
+    if (version !== this.lastDataVersion) {
+      this.lastDataVersion = version;
+      this.boardCache.clear();
+    }
+  }
+
+  private writeBoardCache(threadId: string, entry: CachedBoardEntry): void {
+    if (this.boardCache.has(threadId)) this.boardCache.delete(threadId);
+    this.boardCache.set(threadId, entry);
+
+    if (this.boardCache.size > maxCachedBoards) {
+      const oldest = this.boardCache.keys().next().value;
+
+      if (oldest !== undefined) this.boardCache.delete(oldest);
+    }
   }
 
   private database() {
@@ -294,16 +379,16 @@ export class CanvasService {
       if (visited.has(key)) throw new CanvasError("Canvas board links form a cycle");
       visited.add(key);
 
-      const row = this.database()
-        .prepare("SELECT board_key FROM canvas_board_aliases WHERE old_key = ?")
-        .get(key);
+      const row = prepareCached(
+        this.database(),
+        "SELECT board_key FROM canvas_board_aliases WHERE old_key = ?",
+      ).get(key);
 
       if (row === undefined) {
-        const link = this.database()
-          .prepare(
-            "SELECT region_id FROM canvas_chats WHERE thread_id = ? AND region_id IS NOT NULL",
-          )
-          .get(key);
+        const link = prepareCached(
+          this.database(),
+          "SELECT region_id FROM canvas_chats WHERE thread_id = ? AND region_id IS NOT NULL",
+        ).get(key);
 
         return link === undefined ? key : z.object({ region_id: z.string() }).parse(link).region_id;
       }
@@ -344,6 +429,7 @@ export class CanvasService {
   }
 
   private notify(threadId: string, revision: number): void {
+    this.invalidateBoard(threadId);
     this.pending.set(threadId, revision);
 
     if (this.signalTimer !== undefined) return;
@@ -384,11 +470,10 @@ export class CanvasService {
   }
 
   private mode(threadId: string) {
-    const row = this.database()
-      .prepare(
-        "SELECT enabled, started_by, revision, seen_revision, moved_to, carried_from FROM canvas_threads WHERE thread_id = ?",
-      )
-      .get(threadId);
+    const row = prepareCached(
+      this.database(),
+      "SELECT enabled, started_by, revision, seen_revision, moved_to, carried_from FROM canvas_threads WHERE thread_id = ?",
+    ).get(threadId);
 
     return row === undefined
       ? {
@@ -532,9 +617,11 @@ export class CanvasService {
     const { revision } = this.requireCanvas(threadId);
     const next = revision + 1;
 
-    this.database()
-      .prepare("UPDATE canvas_threads SET revision = ? WHERE thread_id = ?")
-      .run(next, threadId);
+    prepareCached(
+      this.database(),
+      "UPDATE canvas_threads SET revision = ? WHERE thread_id = ?",
+    ).run(next, threadId);
+    this.invalidateBoard(threadId);
 
     return next;
   }
@@ -1458,9 +1545,11 @@ export class CanvasService {
     const current = this.requireCanvas(threadId);
     const seen = Math.min(Math.max(current.seen_revision, revision), current.revision);
 
-    this.database()
-      .prepare("UPDATE canvas_threads SET seen_revision = ? WHERE thread_id = ?")
-      .run(seen, threadId);
+    prepareCached(
+      this.database(),
+      "UPDATE canvas_threads SET seen_revision = ? WHERE thread_id = ?",
+    ).run(seen, threadId);
+    this.invalidateBoard(threadId);
 
     if (seen !== current.seen_revision) this.notify(threadId, current.revision);
 
@@ -1468,50 +1557,111 @@ export class CanvasService {
   }
 
   board(threadId: string): Board | null {
-    if (!this.isCanvas(threadId)) return null;
+    this.syncDataVersion();
+    const db = this.database();
 
-    const thread = this.requireCanvas(threadId);
+    const rawThread = prepareCached(
+      db,
+      "SELECT enabled, revision, seen_revision, composition_json, layout_json, islands_json FROM canvas_threads WHERE thread_id = ?",
+    ).get(threadId);
 
-    const nodes = z
-      .array(nodeRowSchema)
-      .parse(
-        this.database()
-          .prepare("SELECT * FROM nodes WHERE thread_id = ? AND archived = 0 ORDER BY ord")
-          .all(threadId),
-      )
-      .map(toNode);
+    const parsedThread = boardThreadRowSchema.safeParse(rawThread);
+
+    if (!parsedThread.success || parsedThread.data.enabled !== 1) {
+      this.boardCache.delete(threadId);
+
+      return null;
+    }
+
+    const threadRow = parsedThread.data;
+    const cached = this.boardCache.get(threadId);
+
+    if (
+      cached !== undefined &&
+      cached.revision === threadRow.revision &&
+      cached.seenRevision === threadRow.seen_revision &&
+      cached.compositionJson === threadRow.composition_json &&
+      cached.layoutJson === threadRow.layout_json &&
+      cached.islandsJson === threadRow.islands_json
+    ) {
+      this.writeBoardCache(threadId, cached);
+
+      return cached.board;
+    }
+
+    const rawNodes = prepareCached(
+      db,
+      "SELECT * FROM nodes WHERE thread_id = ? AND archived = 0 ORDER BY ord",
+    ).all(threadId);
+
+    const nodes = rawNodes.map((row) => toNodeFast(nodeRowSchema.parse(row)));
+
+    const rawSections = prepareCached(
+      db,
+      "SELECT name FROM sections WHERE thread_id = ? AND name IN (SELECT section FROM nodes WHERE thread_id = ? AND archived = 0) ORDER BY ord",
+    ).all(threadId, threadId);
 
     const sections = z
       .array(sectionRowSchema)
-      .parse(
-        this.database()
-          .prepare(
-            "SELECT name FROM sections WHERE thread_id = ? AND name IN (SELECT section FROM nodes WHERE thread_id = ? AND archived = 0) ORDER BY ord",
-          )
-          .all(threadId, threadId),
-      )
+      .parse(rawSections)
       .map((row) => row.name);
+
+    const rawEdges = prepareCached(
+      db,
+      "SELECT e.from_id, e.to_id, e.label FROM edges e JOIN nodes a ON a.thread_id = e.thread_id AND a.id = e.from_id AND a.archived = 0 JOIN nodes b ON b.thread_id = e.thread_id AND b.id = e.to_id AND b.archived = 0 WHERE e.thread_id = ?",
+    ).all(threadId);
 
     const edges: CanvasEdge[] = z
       .array(edgeRowSchema)
-      .parse(
-        this.database()
-          .prepare(
-            "SELECT e.from_id, e.to_id, e.label FROM edges e JOIN nodes a ON a.thread_id = e.thread_id AND a.id = e.from_id AND a.archived = 0 JOIN nodes b ON b.thread_id = e.thread_id AND b.id = e.to_id AND b.archived = 0 WHERE e.thread_id = ?",
-          )
-          .all(threadId),
-      )
+      .parse(rawEdges)
       .map((row) => ({ from: row.from_id, to: row.to_id, label: row.label }));
 
-    return {
+    let parts: Decomposition;
+
+    if (threadRow.layout_json === null) {
+      parts = decompose(
+        threadRow.composition_json === null
+          ? null
+          : compositionSchema.parse(JSON.parse(threadRow.composition_json)),
+      );
+    } else {
+      const skeleton = z.json().parse(JSON.parse(threadRow.layout_json));
+      const referenced = placeholderIds(skeleton);
+
+      const stored =
+        threadRow.islands_json === null
+          ? {}
+          : z.record(z.string(), z.json()).parse(JSON.parse(threadRow.islands_json));
+
+      const islandMap = new Map<string, JsonValue>();
+
+      for (const [id, value] of Object.entries(stored)) {
+        if (referenced.has(id)) islandMap.set(id, value);
+      }
+
+      parts = { skeleton, islands: islandMap };
+    }
+
+    const result: Board = {
       threadId,
-      revision: thread.revision,
-      seenRevision: thread.seen_revision,
+      revision: threadRow.revision,
+      seenRevision: threadRow.seen_revision,
       sections,
       nodes,
       edges,
-      composition: this.composition(threadId),
+      composition: assemble(parts.skeleton, parts.islands),
     };
+
+    this.writeBoardCache(threadId, {
+      revision: threadRow.revision,
+      seenRevision: threadRow.seen_revision,
+      compositionJson: threadRow.composition_json,
+      layoutJson: threadRow.layout_json,
+      islandsJson: threadRow.islands_json,
+      board: result,
+    });
+
+    return result;
   }
 
   private layoutRow(threadId: string) {
@@ -1522,11 +1672,10 @@ export class CanvasService {
         islands_json: z.string().nullable(),
       })
       .parse(
-        this.database()
-          .prepare(
-            "SELECT composition_json, layout_json, islands_json FROM canvas_threads WHERE thread_id = ?",
-          )
-          .get(threadId),
+        prepareCached(
+          this.database(),
+          "SELECT composition_json, layout_json, islands_json FROM canvas_threads WHERE thread_id = ?",
+        ).get(threadId),
       );
   }
 
@@ -1558,13 +1707,15 @@ export class CanvasService {
   }
 
   private writeLayout(threadId: string, layout: Decomposition): void {
-    this.database()
-      .prepare("UPDATE canvas_threads SET layout_json = ?, islands_json = ? WHERE thread_id = ?")
-      .run(
-        JSON.stringify(layout.skeleton),
-        JSON.stringify(Object.fromEntries(layout.islands)),
-        threadId,
-      );
+    prepareCached(
+      this.database(),
+      "UPDATE canvas_threads SET layout_json = ?, islands_json = ? WHERE thread_id = ?",
+    ).run(
+      JSON.stringify(layout.skeleton),
+      JSON.stringify(Object.fromEntries(layout.islands)),
+      threadId,
+    );
+    this.invalidateBoard(threadId);
   }
 
   private composition(threadId: string): Composition | null {
@@ -1648,6 +1799,7 @@ export class CanvasService {
             .run(asset_id, asset_id);
       }
     })();
+    this.invalidateBoard(threadId);
   }
 }
 

@@ -29,7 +29,28 @@ export function useRenderReporting({
     };
 
     schedule.current = publish;
-    const changes = new MutationObserver(publish);
+
+    const ignoredCameraMutation = (record: MutationRecord): boolean => {
+      if (record.type !== "attributes" || record.attributeName !== "style") return false;
+      const node = record.target;
+
+      if (!(node instanceof Element)) return false;
+
+      if (
+        node.matches(
+          ".cnv-board, .cnv-world, .cnv-grid, .cnv-minimap, .cnv-island-labels, .cnv-island-label, .cnv-project-chat-layer, .cnv-project-chat-card, .cnv-project-attention, [data-project-section-id]",
+        )
+      )
+        return true;
+
+      return node.closest(".cnv-minimap, .cnv-island-labels") !== null;
+    };
+
+    const changes = new MutationObserver((records) => {
+      if (records.every(ignoredCameraMutation)) return;
+      publish();
+    });
+
     changes.observe(element, {
       childList: true,
       subtree: true,

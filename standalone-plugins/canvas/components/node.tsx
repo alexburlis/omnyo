@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   experimental_FileLink,
   experimental_usePluginId,
@@ -66,6 +73,9 @@ interface NodeCardProps {
   workspace: NodeWorkspace;
   actions: NodeActions;
   style?: React.CSSProperties;
+  left?: number;
+  top?: number;
+  width?: number;
   emphasis?: FlowLeaf["emphasis"];
   accent?: IslandAccent;
   island?: string;
@@ -73,13 +83,17 @@ interface NodeCardProps {
   trackUnit?: number;
   canvasNavigation?: boolean;
   zoom?: number;
+  detail?: SemanticDetail;
   showContentAtAnyZoom?: boolean;
   compact?: boolean;
   sources?: readonly SourceState[];
+  sourceById?: ReadonlyMap<string, SourceState>;
   estimatedHeight?: number;
   remembered?: boolean;
   eager?: boolean;
   measuring?: boolean;
+  inViewport?: boolean;
+  interacting?: boolean;
   measureKey?: string | null;
   onWidthChange?(id: string, width: number, trackUnit?: number): void;
   onSelect(id: string): void;
@@ -88,7 +102,9 @@ interface NodeCardProps {
   onRealization?(id: string, realized: boolean): void;
 }
 
-export function NodeCard({
+const emptySources: readonly SourceState[] = [];
+
+export const NodeCard = memo(function NodeCard({
   threadId,
   node,
   change,
@@ -96,6 +112,9 @@ export function NodeCard({
   workspace,
   actions,
   style,
+  left,
+  top,
+  width,
   emphasis,
   accent,
   island,
@@ -103,13 +122,17 @@ export function NodeCard({
   trackUnit,
   canvasNavigation = false,
   zoom = 1,
+  detail: detailProp,
   showContentAtAnyZoom = false,
   compact = false,
-  sources = [],
+  sources = emptySources,
+  sourceById: sourceByIdProp,
   estimatedHeight,
   remembered = false,
   eager = false,
   measuring = false,
+  inViewport = true,
+  interacting = false,
   measureKey = "",
   onWidthChange,
   onSelect,
@@ -133,31 +156,50 @@ export function NodeCard({
     measureKey,
     remembered,
     measuring,
+    inViewport,
+    interacting,
+    protectedLive: selected || Boolean(node.conversation),
     onMeasure,
     onRealization,
   });
 
   const resize = useRef<{ x: number; width: number } | null>(null);
   const [draftWidth, setDraftWidth] = useState<number | null>(null);
-  const source = sources.find((entry) => entry.source.definition.id === node.binding?.sourceId);
 
-  const detail = useSemanticDetail(zoom, compact);
+  const sourceById = useMemo(
+    () =>
+      sourceByIdProp ??
+      new Map(sources.map((entry) => [entry.source.definition.id, entry] as const)),
+    [sourceByIdProp, sources],
+  );
+
+  const source = node.binding ? sourceById.get(node.binding.sourceId) : undefined;
+
+  const computedDetail = useSemanticDetail(detailProp === undefined ? zoom : 1, compact);
+  const detail = compact ? "evidence" : (detailProp ?? computedDetail);
   const tile = !showContentAtAnyZoom && showsTitleTile(detail, node.views?.overview !== undefined);
 
   const review =
     node.evidence?.sourceIds.some(
-      (id) =>
-        sources.find((entry) => entry.source.definition.id === id)?.dataset?.revision !==
-        node.evidence?.revisions[id],
+      (id) => sourceById.get(id)?.dataset?.revision !== node.evidence?.revisions[id],
     ) ?? false;
 
-  useEffect(() => setDraftWidth(null), [style?.width, node.width]);
+  const baseWidth = width ?? style?.width;
 
-  const cardStyle = { ...style };
+  useEffect(() => setDraftWidth(null), [baseWidth, node.width]);
+
+  const cardStyle: React.CSSProperties =
+    style !== undefined
+      ? { ...style }
+      : {
+          ...(left !== undefined ? { left } : undefined),
+          ...(top !== undefined ? { top } : undefined),
+          ...(width !== undefined ? { width } : undefined),
+        };
 
   if (draftWidth !== null) cardStyle.width = draftWidth;
 
-  if (!settled && estimatedHeight !== undefined) {
+  if (estimatedHeight !== undefined && (!settled || tile)) {
     cardStyle.height = estimatedHeight;
     cardStyle.overflow = "clip";
     cardStyle.overflowClipMargin = 10;
@@ -173,6 +215,7 @@ export function NodeCard({
       ref={element}
       className="cnv-node"
       data-node-id={measuring ? undefined : node.id}
+      data-fixed={node.position !== null || undefined}
       data-measuring={measuring || undefined}
       aria-hidden={measuring || undefined}
       inert={measuring}
@@ -244,7 +287,7 @@ export function NodeCard({
         </div>
       )}
       <div ref={content} className="cnv-node-content">
-        {node.conversation && threadId ? (
+        {tile ? null : node.conversation && threadId ? (
           <CanvasConversation threadId={threadId} regionId={node.conversation.id} />
         ) : !realized ? (
           <div aria-busy="true" style={{ minHeight: 120 }} />
@@ -258,7 +301,7 @@ export function NodeCard({
             zoom={zoom}
             detail={detail}
             compact={compact}
-            sources={sources}
+            sourceById={sourceById}
             onFrameHeight={frameHeight}
             onFrameDocument={frameDocument}
             onMediaReady={mediaReady}
@@ -328,9 +371,9 @@ export function NodeCard({
       ) : null}
     </div>
   );
-}
+});
 
-function NodeContent({
+const NodeContent = memo(function NodeContent({
   node,
   accent,
   workspace,
@@ -339,7 +382,7 @@ function NodeContent({
   zoom,
   detail,
   compact,
-  sources,
+  sourceById,
   onFrameHeight,
   onFrameDocument,
   onMediaReady,
@@ -352,26 +395,21 @@ function NodeContent({
   zoom: number;
   detail: SemanticDetail;
   compact: boolean;
-  sources: readonly SourceState[];
+  sourceById: ReadonlyMap<string, SourceState>;
   onFrameHeight(): void;
   onFrameDocument(): void;
   onMediaReady(assetId: string): void;
 }) {
   if (node.binding) {
     const binding = node.binding;
-    const state = sources.find((entry) => entry.source.definition.id === node.binding?.sourceId);
-    const authored = node.binding.view === "html";
-    const bound = authored ? [node.binding.sourceId, ...(node.binding.sources ?? [])] : [];
+    const state = sourceById.get(binding.sourceId);
+    const authored = binding.view === "html";
+    const bound = authored ? [binding.sourceId, ...(binding.sources ?? [])] : [];
 
     const data = authored
       ? frameData(
           state?.dataset ?? null,
-          Object.fromEntries(
-            bound.map((id) => [
-              id,
-              sources.find((entry) => entry.source.definition.id === id)?.dataset ?? null,
-            ]),
-          ),
+          Object.fromEntries(bound.map((id) => [id, sourceById.get(id)?.dataset ?? null])),
         )
       : null;
 
@@ -447,7 +485,7 @@ function NodeContent({
     case "note":
       return <Body body={node.body} />;
   }
-}
+});
 
 function Body({ body }: { body: string | null }) {
   return body === null || body.trim() === "" ? null : <Markdown content={body} />;

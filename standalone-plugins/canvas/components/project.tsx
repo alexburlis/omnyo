@@ -1,5 +1,3 @@
-import { maxZoom, nodeChange } from "../lib/layout";
-import type { NodeWorkspace } from "./node";
 import { ProjectContentsTree, ProjectOutline } from "./project-outline";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
@@ -30,12 +28,24 @@ import {
   type ProjectView,
 } from "../project-contract";
 import type { SourceState } from "../source-contract";
-import type { BoardLayout, Rect, Viewport } from "../lib/layout";
+import {
+  layoutBoard,
+  maxZoom,
+  nodeChange,
+  nodeEmphases,
+  readingGroups,
+  worldWindow as worldCullWindow,
+  type BoardLayout,
+  type Rect,
+  type Viewport,
+} from "../lib/layout";
+import { rememberedHeights, type MeasuredHeight } from "../lib/measured-heights";
 import { islandGroups, updateIsland } from "../lib/composition";
 import { WorldSurface, type BoardCommands, type WorldNode } from "./world";
 import { useSemanticDetail } from "./semantic-detail";
 import { ProjectChatSurface, type CanvasChatTarget } from "./project-chat";
 import { ProjectSectionLayer, type ProjectLayerModel } from "./project-section";
+import { readCachedWorkspace } from "./shared-rpc";
 import {
   fitProjectSurface,
   intersects,
@@ -48,8 +58,9 @@ import {
 } from "./project-geometry";
 import { EditorWorkbench, type WorkbenchMode } from "./editor";
 import { useWorkspaceEditor } from "./workspace-data";
-import { readingGroups } from "../lib/layout";
 import { useProjectRenderReport } from "./project-render-report";
+
+type NodeWorkspace = import("./node").NodeWorkspace;
 
 const projectSignal = z.object({ projectId: z.string() });
 
@@ -60,6 +71,48 @@ const storedCamera = z.object({
 });
 
 type Geometry = { board: Board; layer: ProjectLayerModel };
+
+type EffectiveGeometry = {
+  board: Board;
+  layer: Pick<ProjectLayerModel, "layout" | "origin" | "emphases">;
+  remembered?: ReadonlyMap<string, MeasuredHeight>;
+};
+
+function buildSectionGeometry(section: ProjectSection, board: Board): EffectiveGeometry {
+  const remembered = rememberedHeights(board.threadId);
+  const heights = new Map([...remembered].map(([id, entry]) => [id, entry.height]));
+  const localLayout = layoutBoard(board, heights);
+
+  const translate = <T extends { x: number; y: number }>(rect: T): T => ({
+    ...rect,
+    x: rect.x + section.x,
+    y: rect.y + section.y,
+  });
+
+  const layout: BoardLayout =
+    section.x === 0 && section.y === 0
+      ? localLayout
+      : {
+          ...localLayout,
+          nodes: new Map([...localLayout.nodes].map(([id, rect]) => [id, translate(rect)])),
+          islands: localLayout.islands.map((frame) => ({ ...frame, rect: translate(frame.rect) })),
+          sections: localLayout.sections.map((entry) => ({
+            ...entry,
+            rect: translate(entry.rect),
+          })),
+          bounds: translate(localLayout.bounds),
+        };
+
+  return {
+    board,
+    remembered,
+    layer: {
+      layout,
+      origin: { x: section.x, y: section.y },
+      emphases: nodeEmphases(board),
+    },
+  };
+}
 
 type RightPanelState =
   | { kind: "none" }
@@ -365,10 +418,15 @@ function ProjectCanvasBody({
   const formRequestRef = useRef(0);
   const adoptingRef = useRef(false);
   const [camera, setCamera] = useState(() => remembered(projectId) ?? { x: 40, y: 80, zoom: 0.8 });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
   const cameraDetail = useSemanticDetail(camera.zoom);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [interacting, setInteracting] = useState(false);
   const commands = useRef<BoardCommands | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const islandLabelRefs = useRef(new Map<string, HTMLButtonElement>());
+  const chatCameraSyncRef = useRef<((viewport: Viewport) => void) | null>(null);
   const compact = useIsCompactViewport();
 
   const [panelLayout, setPanelLayout] = useState<PanelLayoutState>(() => ({
@@ -559,10 +617,6 @@ function ProjectCanvasBody({
 
   const [fullScreen, setFullScreen] = useState(false);
 
-  const [sectionDraft, setSectionDraft] = useState<{ id: string; x: number; y: number } | null>(
-    null,
-  );
-
   const sectionDragCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => sectionDragCleanupRef.current?.(), []);
 
@@ -719,15 +773,8 @@ function ProjectCanvasBody({
   });
 
   const sections = useMemo(
-    () =>
-      (project?.sections ?? [])
-        .filter((entry) => entry.archivedAt === null)
-        .map((section) =>
-          sectionDraft?.id === section.id
-            ? { ...section, x: sectionDraft.x, y: sectionDraft.y }
-            : section,
-        ),
-    [project?.sections, sectionDraft],
+    () => (project?.sections ?? []).filter((entry) => entry.archivedAt === null),
+    [project?.sections],
   );
 
   const atlasSections = sections.slice(0, 64);
@@ -739,10 +786,40 @@ function ProjectCanvasBody({
   if (pendingAtlasSection && !atlasSections.includes(pendingAtlasSection))
     atlasSections[63] = pendingAtlasSection;
 
+  const baseGeometry = useMemo(() => {
+    const map = new Map<string, EffectiveGeometry>();
+
+    for (const section of sections) {
+      const board = boards.get(section.id);
+
+      if (board) map.set(section.id, buildSectionGeometry(section, board));
+    }
+
+    return map;
+  }, [sections, boards]);
+
+  const baseGeometryRef = useRef(baseGeometry);
+  baseGeometryRef.current = baseGeometry;
+
+  const effectiveGeometry = useMemo(() => {
+    const map = new Map<string, EffectiveGeometry>(baseGeometry);
+
+    for (const [id, entry] of geometry) {
+      const board = boards.get(id);
+
+      if (board && entry.board === board) map.set(id, entry);
+    }
+
+    return map;
+  }, [baseGeometry, geometry, boards]);
+
+  const effectiveGeometryRef = useRef(effectiveGeometry);
+  effectiveGeometryRef.current = effectiveGeometry;
+
   const sectionRect = useCallback(
     (section: ProjectSection): Rect => {
-      const old = geometry.get(section.id)?.layer.layout.bounds;
-      const original = geometry.get(section.id)?.layer.origin;
+      const old = effectiveGeometry.get(section.id)?.layer.layout.bounds;
+      const original = effectiveGeometry.get(section.id)?.layer.origin;
 
       return old
         ? {
@@ -752,12 +829,14 @@ function ProjectCanvasBody({
           }
         : { x: section.x, y: section.y, width: 1400, height: 800 };
     },
-    [geometry, project?.sections],
+    [effectiveGeometry],
   );
 
   const bounds = useMemo(() => unionRects(sections.map(sectionRect)), [sections, sectionRect]);
   const expanded = useMemo(() => worldWindow(camera, size, 1), [camera, size]);
   const viewportRect = useMemo(() => worldWindow(camera, size), [camera, size]);
+  const viewportWindow = useMemo(() => worldCullWindow(camera, size, 0.35), [camera, size]);
+  const cullWindow = useMemo(() => worldCullWindow(camera, size, 1.25), [camera, size]);
 
   useEffect(() => {
     if (camera.zoom <= 0.12 || size.width === 0) return;
@@ -767,27 +846,26 @@ function ProjectCanvasBody({
         refreshBoard(section.id);
   }, [sections, boards, sectionRect, expanded, refreshBoard, camera.zoom, size.width]);
 
-  const onGeometry = useCallback(
-    (sectionId: string, layer: ProjectLayerModel) => {
-      setGeometry((current) => {
-        const board = boards.get(sectionId);
+  const onGeometry = useCallback((sectionId: string, layer: ProjectLayerModel) => {
+    setGeometry((current) => {
+      const board = boardsRef.current.get(sectionId);
+      const prev = current.get(sectionId);
 
-        if (
-          !board ||
-          (current.get(sectionId)?.layer.layout === layer.layout &&
-            current.get(sectionId)?.layer.measured === layer.measured &&
-            current.get(sectionId)?.layer.realization === layer.realization &&
-            current.get(sectionId)?.board === board &&
-            current.get(sectionId)?.layer.origin.x === layer.origin.x &&
-            current.get(sectionId)?.layer.origin.y === layer.origin.y)
-        )
-          return current;
+      if (
+        !board ||
+        (prev &&
+          prev.board === board &&
+          prev.layer.layout === layer.layout &&
+          prev.layer.measured === layer.measured &&
+          prev.layer.origin.x === layer.origin.x &&
+          prev.layer.origin.y === layer.origin.y) ||
+        (!prev && layer.measured === baseGeometryRef.current.get(sectionId)?.remembered)
+      )
+        return current;
 
-        return new Map(current).set(sectionId, { board, layer });
-      });
-    },
-    [boards],
-  );
+      return new Map(current).set(sectionId, { board, layer });
+    });
+  }, []);
 
   const pendingCamera = useRef<Viewport | null>(null);
   const cameraTimer = useRef<number | undefined>(undefined);
@@ -815,9 +893,50 @@ function ProjectCanvasBody({
     };
   }, [flushCamera]);
 
+  const handleViewportLive = useCallback(
+    (viewport: Viewport, _nextSize: { width: number; height: number }) => {
+      cameraRef.current = viewport;
+      pendingCamera.current = viewport;
+      cameraTimer.current ??= window.setTimeout(flushCamera, 250);
+      chatCameraSyncRef.current?.(viewport);
+
+      if (viewport.zoom > 0.12) {
+        const currentGeo = effectiveGeometryRef.current;
+
+        for (const [key, el] of islandLabelRefs.current) {
+          const split = key.indexOf(":");
+
+          if (split <= 0) continue;
+          const sectionId = key.slice(0, split);
+          const islandId = key.slice(split + 1);
+
+          const frame = currentGeo
+            .get(sectionId)
+            ?.layer.layout.islands.find((entry) => entry.id === islandId);
+
+          if (!frame) continue;
+          const lx = viewport.x + (frame.rect.x + 24) * viewport.zoom;
+          const ly = viewport.y + (frame.rect.y + 24) * viewport.zoom;
+          el.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+          el.style.maxWidth = `${Math.max(180, (frame.rect.width - 48) * viewport.zoom)}px`;
+        }
+      }
+    },
+    [flushCamera],
+  );
+
+  const registerChatCameraSync = useCallback((listener: ((viewport: Viewport) => void) | null) => {
+    chatCameraSyncRef.current = listener;
+  }, []);
+
   const updateCamera = useCallback(
     (viewport: Viewport, nextSize: { width: number; height: number }) => {
-      setCamera(viewport);
+      cameraRef.current = viewport;
+      setCamera((current) =>
+        current.x === viewport.x && current.y === viewport.y && current.zoom === viewport.zoom
+          ? current
+          : viewport,
+      );
       setSize((current) =>
         current.width === nextSize.width && current.height === nextSize.height ? current : nextSize,
       );
@@ -858,7 +977,7 @@ function ProjectCanvasBody({
           sections.filter((section) => intersects(sectionRect(section), rect)).length <= 1,
         );
 
-        const distance = Math.hypot(next.x - camera.x, next.y - camera.y);
+        const distance = Math.hypot(next.x - cameraRef.current.x, next.y - cameraRef.current.y);
         setCrossfade(
           distance > fitSize.width * 5 &&
             !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -874,7 +993,7 @@ function ProjectCanvasBody({
         });
       else fit();
     },
-    [size, camera, cancelNavigationFit, sections, sectionRect],
+    [size, cancelNavigationFit, sections, sectionRect],
   );
 
   const selectBoardNode = (sectionId: string, nodeId: string) => {
@@ -891,7 +1010,7 @@ function ProjectCanvasBody({
         return;
       }
 
-      const rect = geometry.get(sectionId)?.layer.layout.nodes.get(nodeId);
+      const rect = effectiveGeometry.get(sectionId)?.layer.layout.nodes.get(nodeId);
 
       if (rect) {
         show(rect);
@@ -902,12 +1021,12 @@ function ProjectCanvasBody({
         refreshBoard(sectionId);
       }
     },
-    [geometry, show, refreshBoard, outlineVisible],
+    [effectiveGeometry, show, refreshBoard, outlineVisible],
   );
 
   useEffect(() => {
     if (pendingNavigation.kind !== "node") return;
-    const value = geometry.get(pendingNavigation.sectionId);
+    const value = effectiveGeometry.get(pendingNavigation.sectionId);
     const rect = value?.layer.layout.nodes.get(pendingNavigation.nodeId);
 
     if (rect) jumpNode(pendingNavigation.sectionId, pendingNavigation.nodeId);
@@ -915,7 +1034,7 @@ function ProjectCanvasBody({
       setPendingNavigation({ kind: "idle" });
       setError("That canvas module is no longer available.");
     }
-  }, [pendingNavigation, geometry, jumpNode]);
+  }, [pendingNavigation, effectiveGeometry, jumpNode]);
 
   useEffect(() => {
     const element = root.current;
@@ -1006,7 +1125,7 @@ function ProjectCanvasBody({
 
   function targetRect(view: ProjectView) {
     const currentGeometry = new Map(
-      [...geometry].filter(([id, value]) => value.board === boards.get(id)),
+      [...effectiveGeometry].filter(([id, value]) => value.board === boards.get(id)),
     );
 
     if (view.id === projectOverviewId(projectId) && view.createdBy === "system") {
@@ -1043,7 +1162,19 @@ function ProjectCanvasBody({
           : { kind: "view", title: view.title, sectionId: target.sectionId },
       );
 
-      if (!boards.has(target.sectionId)) refreshBoard(target.sectionId);
+      if (view.id === projectOverviewId(projectId) && view.createdBy === "system") {
+        let started = 0;
+
+        for (const section of sections) {
+          if (boards.has(section.id)) continue;
+          refreshBoard(section.id);
+          started += 1;
+
+          if (started >= 8) break;
+        }
+      } else if (!boards.has(target.sectionId)) {
+        refreshBoard(target.sectionId);
+      }
 
       return false;
     }
@@ -1199,7 +1330,7 @@ function ProjectCanvasBody({
     sectionRect,
     show,
     compactMode,
-    geometry,
+    effectiveGeometry,
     boards,
   ]);
 
@@ -1256,7 +1387,7 @@ function ProjectCanvasBody({
     setOutlineWorkspace(emptyWorkspace);
 
     if (originThreadId)
-      void rpc.call("workspace.get", { threadId: originThreadId }).then(
+      void readCachedWorkspace(rpc, originThreadId).then(
         (value) => {
           if (active) setOutlineWorkspace(value);
         },
@@ -1616,7 +1747,7 @@ function ProjectCanvasBody({
     if (event.key.toLowerCase() === "f") {
       const rect =
         selectedNode && selectedSection
-          ? geometry.get(selectedSection)?.layer.layout.nodes.get(selectedNode)
+          ? effectiveGeometry.get(selectedSection)?.layer.layout.nodes.get(selectedNode)
           : centerSection
             ? sectionRect(centerSection)
             : undefined;
@@ -1661,7 +1792,7 @@ function ProjectCanvasBody({
   }, []);
 
   const targetSection = sections.find((section) => section.id === selectedSection) ?? centerSection;
-  const targetLayer = targetSection ? geometry.get(targetSection.id)?.layer : undefined;
+  const targetLayer = targetSection ? effectiveGeometry.get(targetSection.id)?.layer : undefined;
 
   const targetNode =
     targetSection && selectedNode
@@ -1696,7 +1827,7 @@ function ProjectCanvasBody({
     const positions = new Map<string, Rect>();
 
     for (const section of sections) {
-      const value = geometry.get(section.id);
+      const value = effectiveGeometry.get(section.id);
 
       if (!value) continue;
 
@@ -1719,7 +1850,12 @@ function ProjectCanvasBody({
     };
 
     return { nodes, layout };
-  }, [sections, geometry, bounds]);
+  }, [sections, effectiveGeometry, bounds, sectionRect]);
+
+  const sectionRectsMap = useMemo(
+    () => new Map(sections.map((section) => [section.id, sectionRect(section)] as const)),
+    [sections, sectionRect],
+  );
 
   const selectLayerIsland = useCallback(
     (sectionId: string, islandId: string) => {
@@ -1773,18 +1909,25 @@ function ProjectCanvasBody({
     sectionDragCleanupRef.current?.();
     const start = { x: event.clientX, y: event.clientY };
     const target = event.currentTarget;
+    const wrapper = target.closest<HTMLElement>("[data-project-section-id]");
     target.setPointerCapture(event.pointerId);
 
+    const snapDelta = (next: PointerEvent) => {
+      const zoom = cameraRef.current.zoom;
+      const sx = Math.round((section.x + (next.clientX - start.x) / zoom) / 40) * 40;
+      const sy = Math.round((section.y + (next.clientY - start.y) / zoom) / 40) * 40;
+
+      return { x: sx, y: sy, dx: sx - section.x, dy: sy - section.y };
+    };
+
     const move = (next: PointerEvent) => {
-      if (next.pointerId === event.pointerId)
-        setSectionDraft({
-          id: section.id,
-          x: Math.round((section.x + (next.clientX - start.x) / camera.zoom) / 40) * 40,
-          y: Math.round((section.y + (next.clientY - start.y) / camera.zoom) / 40) * 40,
-        });
+      if (next.pointerId !== event.pointerId || wrapper === null) return;
+      const { dx, dy } = snapDelta(next);
+      wrapper.style.transform = dx === 0 && dy === 0 ? "" : `translate3d(${dx}px, ${dy}px, 0)`;
     };
 
     const cleanupDrag = () => {
+      if (wrapper !== null) wrapper.style.transform = "";
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", stop);
       target.removeEventListener("pointercancel", cancel);
@@ -1794,10 +1937,8 @@ function ProjectCanvasBody({
 
     const stop = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
+      const { x, y } = snapDelta(next);
       cleanupDrag();
-      const x = Math.round((section.x + (next.clientX - start.x) / camera.zoom) / 40) * 40;
-      const y = Math.round((section.y + (next.clientY - start.y) / camera.zoom) / 40) * 40;
-      setSectionDraft(null);
 
       if (Math.hypot(next.clientX - start.x, next.clientY - start.y) >= 4)
         run(rpc.call("project.section.move", { ...mutation, sectionId: section.id, x, y }));
@@ -1805,7 +1946,6 @@ function ProjectCanvasBody({
 
     const cancel = () => {
       cleanupDrag();
-      setSectionDraft(null);
     };
 
     sectionDragCleanupRef.current = cleanupDrag;
@@ -1857,7 +1997,7 @@ function ProjectCanvasBody({
               ? "Save view of this group"
               : "Save view of this section",
           () => {
-            const content = geometry.get(section.id);
+            const content = effectiveGeometry.get(section.id);
 
             const rect =
               viewAnchor?.kind === "node"
@@ -2202,7 +2342,9 @@ function ProjectCanvasBody({
           {...projectSurfaceOptions}
           fitBounds={fitProjectSurface}
           initialViewport={camera}
+          onViewportLive={handleViewportLive}
           onViewportChange={updateCamera}
+          onInteractingChange={setInteracting}
           onSelect={() => {
             setSelection((current) =>
               current.kind === "node" ? { kind: "section", sectionId: current.sectionId } : current,
@@ -2216,6 +2358,13 @@ function ProjectCanvasBody({
               {(viewport.zoom <= 0.12 ? atlasSections : sections).map((section) => {
                 const rect = sectionRect(section);
                 const board = boards.get(section.id);
+
+                const renderLayer =
+                  board !== undefined &&
+                  viewport.zoom > 0.12 &&
+                  (cullWindow === null ||
+                    selectedSection === section.id ||
+                    intersects(rect, cullWindow));
 
                 return (
                   <div
@@ -2343,19 +2492,23 @@ function ProjectCanvasBody({
                           <p>
                             {board?.nodes.find(
                               (node) =>
-                                geometry.get(section.id)?.layer.emphases.get(node.id) === "lead",
+                                effectiveGeometry.get(section.id)?.layer.emphases.get(node.id) ===
+                                "lead",
                             )?.body ?? section.question}
                           </p>
                         </div>
                       ) : null}
                     </section>
-                    {board ? (
+                    {renderLayer ? (
                       <ProjectSectionLayer
                         section={section}
                         board={board}
-                        inView={intersects(sectionRect(section), viewportRect)}
+                        inView={intersects(rect, viewportRect)}
                         zoom={viewport.zoom}
                         detail={cameraDetail}
+                        viewportWindow={viewportWindow}
+                        cullWindow={cullWindow}
+                        interacting={interacting}
                         selected={selectedSection === section.id ? selectedNode : null}
                         workspace={emptyWorkspace}
                         sources={selectedSection === section.id ? editor.sources : emptySources}
@@ -2377,33 +2530,42 @@ function ProjectCanvasBody({
               {viewport.zoom > 0.12 && (detail === "overview" || detail === "map") ? (
                 <div className="cnv-island-labels" data-visible="true">
                   {sections.flatMap((section) =>
-                    (geometry.get(section.id)?.layer.layout.islands ?? []).map((frame) => (
-                      <button
-                        key={`${section.id}:${frame.id}`}
-                        type="button"
-                        className="cnv-island-label"
-                        data-accent={frame.accent}
-                        style={{
-                          left: viewport.x + (frame.rect.x + 24) * viewport.zoom,
-                          top: viewport.y + (frame.rect.y + 24) * viewport.zoom,
-                          maxWidth: Math.max(180, (frame.rect.width - 48) * viewport.zoom),
-                        }}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={() => {
-                          setSelection((current) =>
-                            current.kind !== "none" && current.sectionId === section.id
-                              ? current
-                              : { kind: "section", sectionId: section.id },
-                          );
-                          show(frame.rect);
-                        }}
-                      >
-                        <span className="cnv-island-label-title">
-                          <span className="cnv-island-pip" aria-hidden="true" />
-                          {frame.island.title}
-                        </span>
-                      </button>
-                    )),
+                    (effectiveGeometry.get(section.id)?.layer.layout.islands ?? []).map((frame) => {
+                      const labelKey = `${section.id}:${frame.id}`;
+                      const lx = viewport.x + (frame.rect.x + 24) * viewport.zoom;
+                      const ly = viewport.y + (frame.rect.y + 24) * viewport.zoom;
+
+                      return (
+                        <button
+                          key={labelKey}
+                          ref={(el) => {
+                            if (el) islandLabelRefs.current.set(labelKey, el);
+                            else islandLabelRefs.current.delete(labelKey);
+                          }}
+                          type="button"
+                          className="cnv-island-label"
+                          data-accent={frame.accent}
+                          style={{
+                            transform: `translate3d(${lx}px, ${ly}px, 0)`,
+                            maxWidth: Math.max(180, (frame.rect.width - 48) * viewport.zoom),
+                          }}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={() => {
+                            setSelection((current) =>
+                              current.kind !== "none" && current.sectionId === section.id
+                                ? current
+                                : { kind: "section", sectionId: section.id },
+                            );
+                            show(frame.rect);
+                          }}
+                        >
+                          <span className="cnv-island-label-title">
+                            <span className="cnv-island-pip" aria-hidden="true" />
+                            {frame.island.title}
+                          </span>
+                        </button>
+                      );
+                    }),
                   )}
                 </div>
               ) : null}
@@ -2459,14 +2621,17 @@ function ProjectCanvasBody({
         camera={camera}
         size={size}
         target={chatTarget}
-        sectionRects={new Map(sections.map((section) => [section.id, sectionRect(section)]))}
+        sectionRects={sectionRectsMap}
         openThreadId={openChat}
         filterActive={historyChat !== null && historyChat === openChat}
         changedNodes={chatChanges.flatMap((change) => {
-          const rect = geometry.get(change.sectionId)?.layer.layout.nodes.get(change.nodeId);
+          const rect = effectiveGeometry
+            .get(change.sectionId)
+            ?.layer.layout.nodes.get(change.nodeId);
 
           return rect ? [{ sectionId: change.sectionId, nodeId: change.nodeId, rect }] : [];
         })}
+        onRegisterCameraSync={registerChatCameraSync}
         onOpen={openChatRoute}
         onClose={() => {
           setOpenChat(null);
@@ -2700,7 +2865,7 @@ function ProjectCanvasBody({
                   </button>
                 </summary>
                 <div role="group">
-                  {geometry.get(section.id)?.layer.layout.islands.map((frame) => (
+                  {effectiveGeometry.get(section.id)?.layer.layout.islands.map((frame) => (
                     <button
                       key={frame.id}
                       role="treeitem"
