@@ -620,7 +620,8 @@ export function SiteFooter({
           <div className={`${prefix}-brand`}>
             {mark ?? <OmnyoMark className={`${prefix}-mark`} />}
             <p className={variant === "home" ? "foot-tag" : undefined}>
-              The unified interface for coding agents.
+              Free, MIT-licensed app for running Claude Code and Codex side by
+              side on your own machines.
             </p>
             {variant === "home" ? (
               <div className="foot-get">
@@ -698,7 +699,8 @@ export function SiteFooter({
         <div className="site-footer-brand">
           <SiteBrand />
           <p className="site-footer-tag">
-            The unified interface for coding agents.
+            Free, MIT-licensed app for running Claude Code and Codex side by
+            side on your own machines.
           </p>
         </div>
         <div className="site-footer-cols">

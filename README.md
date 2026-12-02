@@ -5,14 +5,35 @@
   </picture>
 </p>
 <h1 align="center">Omnyo</h1>
-<p align="center"><strong>A local-first workspace for coding agents</strong></p>
+<p align="center"><strong>The free, MIT-licensed app for running Claude Code and Codex side by side on your own machines</strong></p>
 <p align="center">
   <a href="https://omnyohq.com">Website</a> ·
+  <a href="https://github.com/alexburlis/omnyo/releases/tag/macos">Download for macOS</a> ·
   <a href="docs/configuration.md">Configuration</a> ·
   <a href="docs/cli-guide-and-skill.md">CLI guide</a>
 </p>
 
-Run Claude Code, Codex, and other supported coding agents on your own machines. Follow their threads in one browser workspace, step in when an agent needs you, and give parallel tasks their own Git worktrees.
+## What Omnyo is
+
+Omnyo is a free, MIT-licensed app for running Claude Code and Codex side by side on your own machines, with the subscriptions you already have. It drives the real Claude Code and Codex command-line tools with the sign-in each one already has; it does not replace them and sells no AI service.
+
+- **One inbox.** Every Claude Code and Codex chat is listed as working, waiting or done, so you can open the one that needs you.
+- **Parallel work without collisions.** Each chat can run in its own Git worktree and branch.
+- **Agents that check each other.** A chat can start a chat on the other agent, for example to have Codex review what Claude Code wrote, and gets the result back.
+- **Away from your desk.** Follow and answer chats from any browser, including your phone's, through Omnyo connect or your own Tailscale network.
+- **Scheduled agents.** Run a Claude Code or Codex prompt, or a script, on a cron schedule.
+
+Omnyo is free. There is no Omnyo subscription, and you need no Omnyo account on your own machines; the optional Omnyo connect remote access uses a free account.
+
+Omnyo began as a fork of [bb](https://github.com/get-bb/bb) and is developed separately, with selected bb changes brought in and credited in [upstream credits](docs/upstream-credits.md).
+
+## Download
+
+- **Mac (Apple silicon, macOS 13 or later):** [Download Omnyo for macOS](https://github.com/alexburlis/omnyo/releases/download/macos/Omnyo-macOS.zip). All macOS builds are on the [macOS release page](https://github.com/alexburlis/omnyo/releases/tag/macos).
+- **Windows and iPhone:** apps coming soon. Until then, any browser, including your phone's, opens your Omnyo server.
+- **Website:** [omnyohq.com](https://omnyohq.com)
+
+To run Omnyo from source instead, follow the steps below.
 
 ## Start from source
 

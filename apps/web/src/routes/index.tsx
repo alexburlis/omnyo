@@ -6,7 +6,7 @@ import { QUESTIONS } from "../home/content";
 import LandingPage from "../home/page";
 import { getPublicMacDownload } from "../landing/mac-download";
 import { pageMeta } from "../landing/page-head";
-import { SITE_URL } from "../landing/site";
+import { MACOS_DOWNLOAD_URL, REPO_URL, SITE_URL } from "../landing/site";
 
 const PAGE_TITLE = "Omnyo: run Claude Code and Codex side by side";
 
@@ -22,8 +22,24 @@ const structuredData = () =>
       url: `${SITE_URL}/`,
       description: PAGE_DESCRIPTION,
       applicationCategory: "DeveloperApplication",
-      operatingSystem: "macOS, Windows, iOS",
+      operatingSystem: "macOS",
+      downloadUrl: MACOS_DOWNLOAD_URL,
+      license: "https://opensource.org/licenses/MIT",
+      sameAs: [REPO_URL],
+      publisher: {
+        "@type": "Organization",
+        name: "Omnyo",
+        url: `${SITE_URL}/`,
+      },
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      name: "Omnyo",
+      url: `${SITE_URL}/`,
+      logo: `${SITE_URL}/logo.png`,
+      sameAs: [REPO_URL],
     },
     {
       "@context": "https://schema.org",
