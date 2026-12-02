@@ -10,10 +10,15 @@ WORKDIR /repo
 
 COPY . .
 
-RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." --filter "@omnyo/app..." --filter omnyo \
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." --filter "@omnyo/app..." --filter "@omnyo/plugin-registry..." --filter "@omnyo/plugin-build..." --filter omnyo \
   && pnpm --filter @omnyo/relay rebuild better-sqlite3 \
+  && pnpm --filter @omnyo/plugin-registry run generate \
+  && pnpm --filter @omnyo/templates run generate:templates \
+  && pnpm --filter @omnyo/templates run generate:plugin-scaffold \
+  && pnpm --filter @omnyo/plugin-build run generate \
   && pnpm --filter "@omnyo/app^..." run --if-present build \
-  && pnpm --filter @omnyo/app run build:assets \
+  && OMNYO_WEB_SOURCE_REVISION=0000000000000000000000000000000000000000 pnpm --filter @omnyo/app exec vite build --logLevel warn \
+  && node /repo/scripts/precompress-app-dist.mjs /repo/apps/app/dist \
   && pnpm --filter @omnyo/relay run build \
   && pnpm --filter @omnyo/relay deploy --legacy --prod --ignore-scripts /out \
   && mkdir -p /out/public-assets/assets \
