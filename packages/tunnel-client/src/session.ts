@@ -4,6 +4,7 @@ import {
   type RequestOptions,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { COMPRESSIBLE_CONTENT_TYPE_REGEX } from "hono/utils/compress";
 import { WebSocket as NodeWebSocket } from "ws";
 import {
   HEARTBEAT_REQUEST,
@@ -161,6 +162,21 @@ function responseHeaderPairs(response: IncomingMessage): HeaderPair[] {
   }
 
   return headers;
+}
+
+function isCompressibleBody(response: IncomingMessage): boolean {
+  const encoding = response.headers["content-encoding"];
+
+  if (encoding !== undefined && encoding.trim().toLowerCase() !== "identity") {
+    return false;
+  }
+
+  const contentType = response.headers["content-type"];
+
+  return (
+    contentType !== undefined &&
+    COMPRESSIBLE_CONTENT_TYPE_REGEX.test(contentType)
+  );
 }
 
 const PATH_BASE = "http://origin.invalid";
@@ -383,7 +399,11 @@ export class TunnelSession {
       }
 
       if (tunnel.readyState === NodeWebSocket.OPEN) {
-        this.sendRaw(HEARTBEAT_REQUEST, Buffer.byteLength(HEARTBEAT_REQUEST));
+        this.sendRaw(
+          HEARTBEAT_REQUEST,
+          Buffer.byteLength(HEARTBEAT_REQUEST),
+          true,
+        );
       }
     }, HEARTBEAT_INTERVAL_MS);
 
@@ -546,11 +566,15 @@ export class TunnelSession {
   }
 
   private send(frame: Frame): void {
+    this.sendFrame(frame, true);
+  }
+
+  private sendFrame(frame: Frame, compress: boolean): void {
     if (this.lifecycle.kind === "disposed") return;
 
     if (this.options.tunnel.readyState === NodeWebSocket.OPEN) {
       const encoded = encodeFrame(frame);
-      this.sendRaw(encoded, encoded.byteLength);
+      this.sendRaw(encoded, encoded.byteLength, compress);
     }
   }
 
@@ -567,10 +591,14 @@ export class TunnelSession {
     }
   }
 
-  private sendRaw(data: string | Uint8Array, byteLength: number): void {
+  private sendRaw(
+    data: string | Uint8Array,
+    byteLength: number,
+    compress: boolean,
+  ): void {
     if (this.lifecycle.kind === "disposed") return;
 
-    this.options.tunnel.send(data);
+    this.options.tunnel.send(data, { compress });
     this.bytesSent += byteLength;
     this.lastSentAt = Date.now();
   }
@@ -849,6 +877,7 @@ export class TunnelSession {
         status: res.statusCode ?? 502,
         headers: respHeaders,
       });
+      const compressBody = isCompressibleBody(res);
       let responseBytes = 0;
 
       for await (const chunk of res) {
@@ -863,7 +892,10 @@ export class TunnelSession {
 
         responseBytes += value.byteLength;
 
-        for (const frame of chunkBody(streamId, value)) this.send(frame);
+        for (const frame of chunkBody(streamId, value)) {
+          this.sendFrame(frame, compressBody);
+        }
+
         await this.waitForSendBuffer(stream.abort.signal);
       }
 

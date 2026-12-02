@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@omnyo/tunnel-contract": "workspace:*",
+    "hono": "^4.13.18",
     "ws": "^8.18.0"
   },
   "devDependencies": {

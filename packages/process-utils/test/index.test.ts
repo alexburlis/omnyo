@@ -388,8 +388,11 @@ describe("process utils", () => {
     ).toBeNull();
   });
 
-  it("scrubs inherited Omnyo runtime env vars and node mode", () => {
+  it("scrubs inherited Omnyo runtime env vars, node mode, and shell argv overrides", () => {
     const env: NodeJS.ProcessEnv = {
+      ARGV0: "/opt/omnyo-fixture.AppImage",
+      APPIMAGE: "/opt/omnyo-fixture.AppImage",
+      APPDIR: "/tmp/omnyo-fixture-mount",
       OMNYO_DATA_DIR: "/tmp/omnyo-data",
       OMNYO_HOST_DAEMON_PORT: "38887",
       NODE_ENV: "development",
@@ -401,6 +404,8 @@ describe("process utils", () => {
 
     const sanitizedEnv = sanitizeInheritedChildProcessEnv({ env });
     expect(sanitizedEnv).toEqual({
+      APPIMAGE: "/opt/omnyo-fixture.AppImage",
+      APPDIR: "/tmp/omnyo-fixture-mount",
       NODE_OPTIONS: "--enable-source-maps",
       OPENAI_API_KEY: "external-secret",
       PATH: "/bin",

@@ -17,6 +17,7 @@ export function sanitizeInheritedChildProcessEnv(
       process.platform === "win32" ? key.toUpperCase() : key;
 
     if (
+      normalizedKey === "ARGV0" ||
       normalizedKey === "NODE_ENV" ||
       normalizedKey.startsWith("OMNYO_") ||
       normalizedKey === "PI_OMNYO_TOOLS_FILE"

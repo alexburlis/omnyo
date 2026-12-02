@@ -230,6 +230,7 @@ function defaultSpawnUserShellEnv(
 
     try {
       child = spawn(args.command, args.args, {
+        detached: process.platform !== "win32",
         env: args.env,
         stdio: ["ignore", "pipe", "pipe"],
       });
