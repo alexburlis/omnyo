@@ -86,6 +86,10 @@ installed: pi ships as a Bun standalone binary, and Bun's `node:net` could not
 attach a read handle to a borrowed stdio fd, which silently dropped every
 dynamic tool result.
 
+SoL-Pi can interrupt a run to compact its context. After successful manual
+compaction, the bridge waits up to one second for SoL-Pi to mark the next run
+as a continuation. If the marker does not arrive, Omnyo reports the interruption.
+
 The recorded-conformance replay of Omnyo's committed pi recordings
 (`packages/provider-bridge-protocol/recordings/pi`) runs in
 `@omnyo/provider-parity` (`pi-recorded-conformance.test.ts`), because the

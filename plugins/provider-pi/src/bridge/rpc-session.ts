@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runSettlementError } from "./run-settlement.js";
+import { PI_RUN_INTERRUPTED, runSettlementError } from "./run-settlement.js";
 import { experimental_buildBridgeToolCallContent as buildBridgeToolCallContent } from "@omnyo/plugin-sdk/provider-bridge";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import {
@@ -87,6 +87,19 @@ interface StartReport {
   previousSettlement: SettlementReport | null;
 }
 
+interface ObservedRun {
+  end?: PiRpcEvent;
+  leafId?: string | null;
+  recoveryError?: string;
+  overflowRecovered?: boolean;
+  manualCompactionContinued?: boolean;
+}
+
+interface ManualCompactionContinuation {
+  sawAgentStart: boolean;
+  finish(continued: boolean): void;
+}
+
 function parseSettlementReport(value: unknown): SettlementReport | null {
   if (
     !value ||
@@ -130,6 +143,8 @@ function readinessTimeoutMs(): number {
 const CHANNEL_REQUEST_TIMEOUT_MS = 30_000;
 
 const AGENT_END_LEAF_TIMEOUT_MS = 5_000;
+
+const MANUAL_COMPACTION_CONTINUATION_MS = 1_000;
 
 type PiSessionConstructionOutcome = { ok: true } | { ok: false; error: Error };
 
@@ -175,15 +190,10 @@ export class PiRpcSession {
   private supportsSettlement = false;
   private agentRunsStarted = 0;
   private agentRunsSettled = 0;
-  private readonly runs = new Map<
-    number,
-    {
-      end?: PiRpcEvent;
-      leafId?: string | null;
-      recoveryError?: string;
-      overflowRecovered?: boolean;
-    }
-  >();
+  private readonly runs = new Map<number, ObservedRun>();
+  private manualCompactionContinuation:
+    | ManualCompactionContinuation
+    | undefined;
   private deliveredRunActive = false;
   private isCompacting = false;
   private manualCompactionCompletionCount = 0;
@@ -237,6 +247,10 @@ export class PiRpcSession {
     fields: Record<string, unknown>,
   ): void {
     this.child?.respondToExtensionUi(id, fields);
+  }
+
+  hasExited(): boolean {
+    return this.closed || !this.child || this.child.exited;
   }
 
   getLiveModel(): PiRpcSessionState["model"] | undefined {
@@ -531,6 +545,7 @@ export class PiRpcSession {
       "Pi session closed before input was consumed",
     );
     this.closed = true;
+    this.manualCompactionContinuation?.finish(false);
 
     if (!child || child.exited) {
       return this.lastKnownLeafId ?? undefined;
@@ -552,6 +567,7 @@ export class PiRpcSession {
 
   kill(): void {
     this.closed = true;
+    this.manualCompactionContinuation?.finish(false);
     this.child?.kill();
   }
 
@@ -601,7 +617,7 @@ export class PiRpcSession {
   }
 
   private requireChild(): PiRpcChild {
-    if (!this.child || this.child.exited) {
+    if (this.closed || !this.child || this.child.exited) {
       throw new Error("No active Pi session");
     }
 
@@ -661,6 +677,7 @@ export class PiRpcSession {
     }
 
     const event = raw as PiRpcEvent;
+    this.observeManualCompactionContinuation(event);
 
     if (event.type === "agent_settled" && this.supportsSettlement) {
       this.deliverInOrder(async () => {
@@ -690,7 +707,11 @@ export class PiRpcSession {
 
         if (this.closed) return;
 
-        if (this.deliveredRunActive) this.reportSupersededRunFailure(runId - 1);
+        if (
+          this.deliveredRunActive &&
+          !this.runs.get(runId - 1)?.manualCompactionContinued
+        )
+          this.reportSupersededRunFailure(runId - 1);
         else this.onEvent(event);
         this.deliveredRunActive = true;
       });
@@ -777,6 +798,20 @@ export class PiRpcSession {
       if (event.type === "compaction_end" && event.reason === "manual") {
         this.manualCompactionCompletionCount += 1;
         this.lastCompactionEndDelivery = delivery;
+
+        if (
+          this.supportsSettlement &&
+          !this.closed &&
+          run?.end !== undefined &&
+          !run.recoveryError &&
+          runSettlementError(run.end, run.end.messages) ===
+            PI_RUN_INTERRUPTED &&
+          event.aborted === false &&
+          event.errorMessage === undefined &&
+          event.result != null
+        ) {
+          this.waitForManualCompactionContinuation(run);
+        }
       }
 
       return;
@@ -785,6 +820,62 @@ export class PiRpcSession {
     this.deliverInOrder(() => {
       this.onEvent(event);
     });
+  }
+
+  private waitForManualCompactionContinuation(run: ObservedRun): void {
+    this.manualCompactionContinuation?.finish(false);
+    let release!: () => void;
+
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const continuation: ManualCompactionContinuation = {
+      sawAgentStart: false,
+      finish: (continued) => {
+        clearTimeout(timer);
+        this.manualCompactionContinuation = undefined;
+        run.manualCompactionContinued = continued;
+        release();
+      },
+    };
+
+    const timer = setTimeout(
+      () => continuation.finish(false),
+      MANUAL_COMPACTION_CONTINUATION_MS,
+    );
+
+    timer.unref?.();
+    this.manualCompactionContinuation = continuation;
+    void this.deliverInOrder(() => pending);
+  }
+
+  private observeManualCompactionContinuation(event: PiRpcEvent): void {
+    const continuation = this.manualCompactionContinuation;
+
+    if (continuation === undefined) return;
+
+    if (event.type === "agent_start") {
+      if (continuation.sawAgentStart) continuation.finish(false);
+      else continuation.sawAgentStart = true;
+    } else if (continuation.sawAgentStart && event.type === "message_start") {
+      const message = event.message;
+      continuation.finish(
+        typeof message === "object" &&
+          message !== null &&
+          "role" in message &&
+          message.role === "custom" &&
+          "display" in message &&
+          message.display === false &&
+          "customType" in message &&
+          message.customType === "sol-pi-online-context-compact",
+      );
+    } else if (
+      event.type === "agent_end" ||
+      event.type === "compaction_start"
+    ) {
+      continuation.finish(false);
+    }
   }
 
   private deliverInOrder(deliver: () => void | Promise<void>): Promise<void> {
@@ -833,8 +924,16 @@ export class PiRpcSession {
       return;
     }
 
-    const messages = run.end.messages ?? [];
-    const error = run.recoveryError ?? runSettlementError(event, messages);
+    const messages = run.manualCompactionContinued
+      ? []
+      : (run.end.messages ?? []);
+
+    const error =
+      run.recoveryError ??
+      (run.manualCompactionContinued
+        ? undefined
+        : runSettlementError(event, messages));
+
     const checkpoint = leafId ?? run.leafId;
 
     const finalEvent: PiRpcEvent = {
@@ -866,6 +965,7 @@ export class PiRpcSession {
       !run?.end ||
       run.end.willRetry === true ||
       run.overflowRecovered === true ||
+      run.manualCompactionContinued === true ||
       run.recoveryError !== undefined
     ) {
       return;
@@ -1181,6 +1281,7 @@ export class PiRpcSession {
   private handleExit(info: PiRpcChildExitInfo): void {
     const wasClosed = this.closed;
     this.closed = true;
+    this.manualCompactionContinuation?.finish(false);
     this.ready.reject(new PiRpcChildExitedError(info));
 
     for (const [, reply] of this.channelReplies) {

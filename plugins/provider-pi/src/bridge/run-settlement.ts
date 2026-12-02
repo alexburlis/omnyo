@@ -1,3 +1,6 @@
+export const PI_RUN_INTERRUPTED =
+  "Pi run interrupted unexpectedly; no automatic resume was attempted";
+
 export function runSettlementError(
   event: Record<string, unknown>,
   messages: unknown,
@@ -19,7 +22,7 @@ export function runSettlementError(
     : undefined;
 
   if (event.aborted === true || last?.stopReason === "aborted") {
-    return "Pi run interrupted unexpectedly; no automatic resume was attempted";
+    return PI_RUN_INTERRUPTED;
   }
 
   if (last?.stopReason === "error") {
