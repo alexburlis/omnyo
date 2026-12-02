@@ -5,7 +5,7 @@ import { useShelvedThreads } from "@/hooks/queries/thread-queries";
 export function useNonArchivedThreads(
   sidebarThreads: readonly ThreadListEntry[] | undefined,
 ): readonly ThreadListEntry[] {
-  const shelvedQuery = useShelvedThreads();
+  const shelvedQuery = useShelvedThreads({ enabled: false });
   const shelvedPages = shelvedQuery.data?.pages;
 
   return useMemo(() => {

@@ -66,13 +66,19 @@ export interface ProjectIconProject {
   id: string;
   kind: Project["kind"];
   customIcon?: string | null;
+  customIconUrl?: string | null;
   sources: readonly ProjectSource[];
 }
 
 export function selectProjectIconSource(
   project: ProjectIconProject,
 ): ProjectSource | null {
-  if (project.kind === "personal" || project.customIcon) return null;
+  if (
+    project.kind === "personal" ||
+    project.customIcon ||
+    project.customIconUrl
+  )
+    return null;
 
   return (
     project.sources.find((source) => source.isDefault) ??
@@ -422,7 +428,7 @@ export function useProjectIcon(
 
   return {
     url,
-    image: project.customIcon ?? image.data ?? null,
+    image: project.customIcon ?? project.customIconUrl ?? image.data ?? null,
     refresh: resolved.refetch,
   };
 }

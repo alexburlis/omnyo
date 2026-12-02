@@ -27,6 +27,7 @@ import type {
 } from "@omnyo/server-contract";
 import type { HostProviderCliStatusResponse as ProviderCliStatusResponse } from "@omnyo/server-contract";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
+import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
 import { isAbortLikeError } from "@/lib/mutation-errors";
 import {
   modelCatalogCacheKey,
@@ -584,7 +585,8 @@ export function useSystemExecutionOptions(
 export function systemConfigQueryOptions() {
   return queryOptions({
     queryKey: systemConfigQueryKey(),
-    queryFn: ({ signal }) => sdk.system.config({ signal }),
+    queryFn: async ({ signal }) =>
+      hydrateSystemConfigKeybindings(await sdk.system.config({ signal })),
     staleTime: 5 * 60_000,
   });
 }

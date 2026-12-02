@@ -8,6 +8,7 @@ import {
   APP_SURFACE_DESKTOP,
   APP_SURFACE_HEADER_NAME,
   APP_SURFACE_WEB,
+  BOOT_COMPACT_HEADER_NAME,
   type RequestAppSurface,
 } from "@omnyo/config/app-surface";
 import { isInsideNativeShell } from "@/lib/native-shell";
@@ -31,6 +32,10 @@ export function getAppSurface(): RequestAppSurface {
 export function appSurfaceRequestInit(init?: RequestInit): RequestInit {
   const headers = new Headers(init?.headers);
   headers.set(APP_SURFACE_HEADER_NAME, getAppSurface());
+
+  if (!headers.has(BOOT_COMPACT_HEADER_NAME)) {
+    headers.set(BOOT_COMPACT_HEADER_NAME, "1");
+  }
 
   return {
     ...init,

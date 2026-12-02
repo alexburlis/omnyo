@@ -12,6 +12,27 @@ const systemConfigResponseSchema = z
     dataDir: z.string().min(1).optional(),
     hostDaemonPort: z.number().int().min(1).max(65_535),
     voiceTranscriptionEnabled: z.boolean(),
+    serverAccess: z
+      .object({
+        providers: z
+          .array(
+            z
+              .object({
+                id: z.string(),
+                availability: z
+                  .object({
+                    status: z.string(),
+                    serverUrl: z.string().nullable().optional(),
+                  })
+                  .nullable()
+                  .optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 
@@ -26,6 +47,7 @@ export type ServerProbeFetch = (
 ) => Promise<Response>;
 
 export interface CompatibleServerProbeResult {
+  connectServerUrl: string | null;
   dataDir: string | null;
   kind: "compatible";
   serverUrl: string;
@@ -235,7 +257,18 @@ export async function probeOmnyoServer(
     };
   }
 
+  const connectProvider = configResult.value.serverAccess?.providers?.find(
+    (provider) => provider.id === "connect",
+  );
+
+  const connectServerUrl =
+    connectProvider?.availability?.status === "available" &&
+    typeof connectProvider.availability.serverUrl === "string"
+      ? connectProvider.availability.serverUrl
+      : null;
+
   return {
+    connectServerUrl,
     dataDir: configResult.value.dataDir ?? null,
     kind: "compatible",
     serverUrl: args.serverUrl,

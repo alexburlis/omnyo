@@ -1,5 +1,7 @@
 export const APP_SURFACE_HEADER_NAME = "x-omnyo-app-surface";
 
+export const BOOT_COMPACT_HEADER_NAME = "x-omnyo-boot-compact";
+
 export const APP_SURFACE_ENV_NAME = "OMNYO_APP_SURFACE";
 
 export const APP_SURFACE_VALUES = ["desktop", "web"] as const;

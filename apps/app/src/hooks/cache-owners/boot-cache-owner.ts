@@ -17,9 +17,11 @@ import {
   systemVersionResponseSchema,
   threadListResponseSchema,
   type BootPartName,
+  type SystemConfigResponse,
   type ThreadListResponse,
   type UiPreferencesResponse,
 } from "@omnyo/server-contract";
+import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
 import {
   hostsQueryKey,
   pluginListQueryKey,
@@ -139,11 +141,17 @@ const installedPluginsSchema = pluginListResponseSchema.shape.plugins;
 const safeModeSchema = pluginSafeModeResponseSchema.shape.enabled;
 
 export const BOOT_DISPLAY_PARTS: readonly DisplayPart[] = [
-  schemaPart(
-    "systemConfig",
-    systemConfigQueryKey(),
-    systemConfigResponseSchema,
-  ),
+  displayPart<SystemConfigResponse, SystemConfigResponse>({
+    name: "systemConfig",
+    queryKey: systemConfigQueryKey(),
+    parse: (value) => {
+      const parsed = systemConfigResponseSchema.safeParse(value);
+
+      return parsed.success ? parsed.data : null;
+    },
+    toData: hydrateSystemConfigKeybindings,
+    toStored: (data) => data,
+  }),
   displayPart<UiPreferencesResponse, UiPreferencesResponse>({
     name: "uiPreferences",
     queryKey: uiPreferencesQueryKey(),

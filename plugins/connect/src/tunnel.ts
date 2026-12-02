@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { isIP, type createConnection } from "node:net";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import {
   connect as tlsConnect,
   type ConnectionOptions,
@@ -38,6 +39,27 @@ const TUNNEL_CLEAN_CLOSE_CODE = 1000;
 
 const TUNNEL_REPLACED_RETRY_MS = 5 * 60_000;
 
+const NETWORK_WATCH_INTERVAL_MS = 5_000;
+
+export function computeNetworkFingerprint(
+  interfaces: Record<string, NetworkInterfaceInfo[] | undefined> = networkInterfaces(),
+): string {
+  const entries: string[] = [];
+
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (list === undefined) continue;
+
+    for (const info of list) {
+      if (info.internal) continue;
+      entries.push(`${name}:${info.family}:${info.address}`);
+    }
+  }
+
+  entries.sort();
+
+  return entries.join("|");
+}
+
 export interface ConnectIdentity {
   serverId: string;
   serverUrl: string;
@@ -53,6 +75,8 @@ interface ConnectTunnelOptions {
   enabled: boolean;
   getLoopbackBaseUrl: () => string;
   tunnelProofToken?: string | (() => string | undefined);
+  getNetworkFingerprint?: () => string;
+  networkCheckIntervalMs?: number;
   log: PluginLogger;
   onStatusChange?: (status: ConnectStatus) => void;
 }
@@ -119,6 +143,8 @@ export class ConnectTunnel {
   private remoteClients = 0;
   private shareRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private shareActivationEpoch = 0;
+  private networkWatchTimer: ReturnType<typeof setInterval> | undefined;
+  private lastNetworkFingerprint: string | null = null;
 
   constructor(private readonly options: ConnectTunnelOptions) {
     this.enabled = options.enabled;
@@ -133,6 +159,7 @@ export class ConnectTunnel {
       this.tunnelState = { kind: "idle" };
     }
 
+    this.startNetworkWatcher();
     this.openTunnel();
     this.startShareActivation();
     this.publish();
@@ -330,6 +357,10 @@ export class ConnectTunnel {
     const previous = this.tunnelState;
     this.tunnelState = { kind: nextState };
 
+    if (nextState === "stopped") {
+      this.stopNetworkWatcher();
+    }
+
     if (this.shareRetryTimer) {
       clearTimeout(this.shareRetryTimer);
       this.shareRetryTimer = undefined;
@@ -338,6 +369,62 @@ export class ConnectTunnel {
     this.cleanupTunnelLifecycle(previous);
     this.remoteClients = 0;
     this.backoff.reset();
+  }
+
+  private readNetworkFingerprint(): string {
+    return (this.options.getNetworkFingerprint ?? computeNetworkFingerprint)();
+  }
+
+  private startNetworkWatcher(): void {
+    if (this.networkWatchTimer !== undefined) return;
+    this.lastNetworkFingerprint = this.readNetworkFingerprint();
+
+    const intervalMs =
+      this.options.networkCheckIntervalMs ?? NETWORK_WATCH_INTERVAL_MS;
+
+    const timer = setInterval(() => {
+      this.checkNetworkChange();
+    }, intervalMs);
+
+    timer.unref?.();
+    this.networkWatchTimer = timer;
+  }
+
+  private stopNetworkWatcher(): void {
+    if (this.networkWatchTimer !== undefined) {
+      clearInterval(this.networkWatchTimer);
+      this.networkWatchTimer = undefined;
+    }
+
+    this.lastNetworkFingerprint = null;
+  }
+
+  private checkNetworkChange(): void {
+    if (this.tunnelState.kind === "stopped") return;
+
+    const next = this.readNetworkFingerprint();
+
+    if (next === this.lastNetworkFingerprint) return;
+    this.lastNetworkFingerprint = next;
+
+    if (this.identity === null || !this.enabled) return;
+
+    if (this.tunnelState.kind === "connected") {
+      this.options.log.info("network interface change detected; probing tunnel");
+      this.tunnelState.session.probeNow();
+
+      return;
+    }
+
+    if (this.tunnelState.kind === "backoff") {
+      clearTimeout(this.tunnelState.timer);
+      this.backoff.reset();
+      this.options.log.info(
+        "network interface change detected; reconnecting immediately",
+      );
+      this.openTunnel();
+      this.publish();
+    }
   }
 
   private startShareActivation(): void {

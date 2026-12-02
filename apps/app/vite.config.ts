@@ -25,7 +25,7 @@ export const sharedViteConfig = {
     bundleStats(),
     routeModulePreload(
       "src/views/SplitWorkspaceRoute.tsx",
-      ["src/lib/plugin-frontend.ts"],
+      [],
       ["src/app-entry.tsx"],
     ),
     splitPrefetch(),

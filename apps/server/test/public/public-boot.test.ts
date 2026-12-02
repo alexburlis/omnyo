@@ -171,4 +171,19 @@ describe("/api/v1/boot", () => {
 
       expect(second.serverIdentity).toBe(first.serverIdentity);
     }));
+
+  it("forwards compact boot headers to strip default keybindings", () =>
+    withTestHarness(async (harness) => {
+      const boot = await readBoot(
+        harness,
+        "/api/v1/boot?parts=systemConfig,hosts",
+        { "x-omnyo-boot-compact": "1" },
+      );
+
+      expect(boot.parts.systemConfig?.status).toBe(200);
+      expect(boot.parts.systemConfig?.body).toMatchObject({
+        defaultKeybindings: [],
+        keybindings: [],
+      });
+    }));
 });

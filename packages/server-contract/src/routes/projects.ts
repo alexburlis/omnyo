@@ -235,6 +235,7 @@ export const projectsRoutes = {
     queryRequest(projectAttachmentContentQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
+  customIcon: getRoute("/projects/:id/custom-icon", binaryResponse<Uint8Array>()),
 };
 
 export const filesRoutes = {

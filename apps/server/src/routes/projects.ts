@@ -10,8 +10,10 @@ import {
   setMachineEnvironmentVariable,
   deleteMachineEnvironmentVariable,
 } from "../services/machines/environment-storage.js";
+import { createHash } from "node:crypto";
 import {
   APP_SURFACE_HEADER_NAME,
+  BOOT_COMPACT_HEADER_NAME,
   parseRequestAppSurface,
 } from "@omnyo/config/app-surface";
 import {
@@ -122,6 +124,32 @@ import {
 type ProjectResponseProjectFields = Omit<ProjectResponse, "sources">;
 
 const ATTACHMENT_CONTENT_CACHE_CONTROL = "private, immutable, max-age=31536000";
+
+const CUSTOM_ICON_DATA_URL_PREFIX = "data:image/png;base64,";
+
+function customProjectIconHash(customIcon: string): string {
+  return createHash("sha256").update(customIcon).digest("hex").slice(0, 12);
+}
+
+function customProjectIconUrl(projectId: string, customIcon: string): string {
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/custom-icon?v=${customProjectIconHash(customIcon)}`;
+}
+
+function compactProjectCustomIcon<
+  T extends { id: string; customIcon?: string | null },
+>(project: T): T {
+  const customIcon = project.customIcon ?? null;
+
+  if (customIcon === null) {
+    return project;
+  }
+
+  return {
+    ...project,
+    customIcon: null,
+    customIconUrl: customProjectIconUrl(project.id, customIcon),
+  };
+}
 
 function toProjectResponseProjectFields(
   project: ProjectResponseProjectFields,
@@ -299,7 +327,11 @@ function buildProjectsWithThreadsResponseFromRows(
   }));
 }
 
-function buildSidebarBootstrapResponse(deps: AppDeps, ownerUserId: string) {
+function buildSidebarBootstrapResponse(
+  deps: AppDeps,
+  ownerUserId: string,
+  compactIcons = false,
+) {
   const personalProject = getPersonalProject(deps.db);
 
   if (!personalProject) {
@@ -333,8 +365,12 @@ function buildSidebarBootstrapResponse(deps: AppDeps, ownerUserId: string) {
     orderedProjectIds: listActiveProjects(deps.db, { ownerUserId }).map(
       (project) => project.id,
     ),
-    projects,
-    personalProject: personalProjectResponse,
+    projects: compactIcons
+      ? projects.map(compactProjectCustomIcon)
+      : projects,
+    personalProject: compactIcons
+      ? compactProjectCustomIcon(personalProjectResponse)
+      : personalProjectResponse,
   };
 }
 
@@ -547,7 +583,11 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
 
   get(routes.sidebarBootstrap, (context) =>
     context.json(
-      buildSidebarBootstrapResponse(deps, getRequestPrincipal(context).userId),
+      buildSidebarBootstrapResponse(
+        deps,
+        getRequestPrincipal(context).userId,
+        context.req.header(BOOT_COMPACT_HEADER_NAME) === "1",
+      ),
     ),
   );
 
@@ -1323,6 +1363,51 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     headers.set("content-length", String(content.byteLength));
 
     return new Response(new Uint8Array(content), {
+      status: 200,
+      headers,
+    });
+  });
+
+  get(routes.customIcon, (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    const project = requirePublicProject(
+      deps.db,
+      context.req.param("id"),
+      ownerUserId,
+    );
+
+    const customIcon = project.customIcon ?? null;
+
+    if (
+      customIcon === null ||
+      !customIcon.startsWith(CUSTOM_ICON_DATA_URL_PREFIX)
+    ) {
+      throw new ApiError(404, "not_found", "Project custom icon not found");
+    }
+
+    const etag = `"${customProjectIconHash(customIcon)}"`;
+
+    const headers = new Headers({
+      "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+      "content-type": "image/png",
+      etag,
+    });
+
+    if (
+      requestMatchesEntityTag(context.req.header("if-none-match"), etag)
+    ) {
+      return new Response(null, { status: 304, headers });
+    }
+
+    const bytes = Buffer.from(
+      customIcon.slice(CUSTOM_ICON_DATA_URL_PREFIX.length),
+      "base64",
+    );
+
+    headers.set("content-length", String(bytes.byteLength));
+
+    return new Response(new Uint8Array(bytes), {
       status: 200,
       headers,
     });

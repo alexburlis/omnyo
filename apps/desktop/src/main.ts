@@ -20,7 +20,10 @@ import {
   resolveDesktopBuildPlatform,
 } from "../scripts/desktop-release-channel.mjs";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
-import { registerServerChoiceIpc } from "./server-choice-ipc.js";
+import {
+  registerServerChoiceIpc,
+} from "./server-choice-ipc.js";
+import { resolveLocalShortcutForRemoteTarget } from "./local-server-shortcut.js";
 import { randomUUID } from "node:crypto";
 import { prepareDesktopProfilePathV1 } from "./desktop-profile-v1.js";
 import { arch, homedir, release, type as osType } from "node:os";
@@ -2125,6 +2128,14 @@ async function applyServerTarget(): Promise<void> {
       }),
     );
   } else if (target.kind === "connect") {
+    if (await tryOpenLocalShortcut(target.server.url, isCurrent)) {
+      if (isCurrent()) {
+        refreshApplicationMenu();
+      }
+
+      return;
+    }
+
     serverMoveCoordinator.stopWatcher();
 
     const result = await authenticateConnectTarget(
@@ -2183,6 +2194,14 @@ async function applyServerTarget(): Promise<void> {
       connectSessionRenewal?.stop();
     }
   } else {
+    if (await tryOpenLocalShortcut(target.url, isCurrent)) {
+      if (isCurrent()) {
+        refreshApplicationMenu();
+      }
+
+      return;
+    }
+
     serverMoveCoordinator.stopWatcher();
     await loadRemoteServerTarget(target.url, isCurrent);
 
@@ -2192,6 +2211,51 @@ async function applyServerTarget(): Promise<void> {
   }
 
   refreshApplicationMenu();
+}
+
+async function tryOpenLocalShortcut(
+  remoteServerUrl: string,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const shortcut = await resolveLocalShortcutForRemoteTarget({
+    builtinServerUrl,
+    localServerMove,
+    probeServer: probeOmnyoServer,
+    remoteServerUrl,
+    timeoutMs: ATTACH_PROBE_TIMEOUT_MS,
+  });
+
+  if (!isCurrent()) {
+    return true;
+  }
+
+  if (shortcut === null) {
+    return false;
+  }
+
+  desktopLogger.info(
+    `[desktop] ${shortcut.matchedRemoteOrigin} is served by this machine's local Omnyo server; opening ${shortcut.localServerUrl} directly`,
+  );
+
+  if (currentRuntime === null) {
+    setCurrentRuntime({
+      appProcess: null,
+      ownership: "attached",
+      serverUrl: shortcut.localServerUrl,
+      userDataPath: null,
+    });
+  }
+
+  serverMoveCoordinator.startWatcher();
+  startSystemConfigSync(shortcut.localServerUrl);
+  await loadOmnyoApp(
+    resolveDesktopWindowUrl({
+      env: process.env,
+      serverUrl: shortcut.localServerUrl,
+    }),
+  );
+
+  return true;
 }
 
 async function loadRemoteServerTarget(

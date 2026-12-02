@@ -75,6 +75,7 @@ export const projectSchema = z.object({
   name: z.string(),
   gitRemoteUrl: z.string().nullable(),
   customIcon: projectCustomIconSchema.nullable().optional(),
+  customIconUrl: z.string().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

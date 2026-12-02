@@ -38,7 +38,7 @@ function startSession() {
 
   session.start();
 
-  const tick = (ms = 20_000) => {
+  const tick = (ms = 10_000) => {
     monotonicMs += ms;
     vi.advanceTimersByTime(ms);
   };
@@ -136,6 +136,34 @@ describe("tunnel heartbeat", () => {
     }
 
     expect(tunnel.terminate).toHaveBeenCalledTimes(1);
+    session.dispose();
+  });
+
+  it("cancels probeNow timer when a heartbeat ack arrives", () => {
+    const { tunnel, session, tick } = startSession();
+    expect(tunnel.heartbeatsSent()).toBe(0);
+
+    session.probeNow();
+    expect(tunnel.heartbeatsSent()).toBe(1);
+
+    tick(1_000);
+    tunnel.answerHeartbeat();
+    tick(6_000);
+
+    expect(tunnel.terminate).not.toHaveBeenCalled();
+    session.dispose();
+  });
+
+  it("terminates the tunnel if probeNow goes unanswered for 5 seconds", () => {
+    const { tunnel, session, warnings, tick } = startSession();
+
+    session.probeNow();
+    expect(tunnel.heartbeatsSent()).toBe(1);
+    tick(4_999);
+    expect(tunnel.terminate).not.toHaveBeenCalled();
+    tick(1);
+    expect(tunnel.terminate).toHaveBeenCalledTimes(1);
+    expect(warnings).toContain("tunnel probe timed out; reconnecting");
     session.dispose();
   });
 });

@@ -16,6 +16,7 @@ import {
 } from "../request-context.js";
 import {
   APP_SURFACE_HEADER_NAME,
+  BOOT_COMPACT_HEADER_NAME,
   parseRequestAppSurface,
 } from "@omnyo/config/app-surface";
 import { serverAccessStatus } from "../services/machines/server-access.js";
@@ -237,6 +238,7 @@ export function registerSystemRoutes(
   async function buildSystemConfigResponse(
     serverUrl: string,
     includeOwnerServerAccess: boolean,
+    omitDefaultKeybindings = false,
   ) {
     const keybindingOverrides = readAppKeybindingOverrides();
     const allServerAccess = await serverAccessStatus(deps);
@@ -289,11 +291,15 @@ export function registerSystemRoutes(
       serverAccess: includeOwnerServerAccess
         ? allServerAccess
         : memberServerAccess,
-      keybindings: applyAppKeybindingOverrides(
-        DEFAULT_APP_KEYBINDINGS,
-        keybindingOverrides,
-      ),
-      defaultKeybindings: DEFAULT_APP_KEYBINDINGS,
+      keybindings: omitDefaultKeybindings
+        ? []
+        : applyAppKeybindingOverrides(
+            DEFAULT_APP_KEYBINDINGS,
+            keybindingOverrides,
+          ),
+      defaultKeybindings: omitDefaultKeybindings
+        ? []
+        : DEFAULT_APP_KEYBINDINGS,
       keybindingOverrides,
       experiments: getExperiments(deps.db),
       performanceDiagnosticsAvailable:
@@ -329,9 +335,15 @@ export function registerSystemRoutes(
     const principal = getRequestPrincipal(context);
     const serverUrl = resolveSystemServerUrl(context.req, deps.config);
 
+    const omitDefaultKeybindings =
+      context.req.header(BOOT_COMPACT_HEADER_NAME) === "1" ||
+      parseRequestAppSurface(context.req.header(APP_SURFACE_HEADER_NAME)) ===
+        "mobile";
+
     const config = await buildSystemConfigResponse(
       serverUrl,
       principal.role === "owner",
+      omitDefaultKeybindings,
     );
 
     if (principal.role === "member") {

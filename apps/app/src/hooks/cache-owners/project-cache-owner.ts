@@ -441,7 +441,9 @@ function applyProjectPatch<T extends ProjectResponse>(
   return {
     ...project,
     ...(patch.name !== undefined ? { name: patch.name } : {}),
-    ...(patch.customIcon !== undefined ? { customIcon: patch.customIcon } : {}),
+    ...(patch.customIcon !== undefined
+      ? { customIcon: patch.customIcon, customIconUrl: null }
+      : {}),
   };
 }
 
@@ -903,7 +905,10 @@ export function rollbackProjectUpdateTransaction({
         : {}),
       ...(transaction.patch.customIcon !== undefined &&
       current.customIcon === transaction.patch.customIcon
-        ? { customIcon: previous.customIcon }
+        ? {
+            customIcon: previous.customIcon,
+            customIconUrl: previous.customIconUrl ?? null,
+          }
         : {}),
     };
   };

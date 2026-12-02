@@ -40,11 +40,17 @@ describe("index.html startup read", () => {
 
     new Function(bootScript())();
 
-    expect(fetchSpy).toHaveBeenCalledWith("/api/v1/boot", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "x-omnyo-app-surface": "web" },
-    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/v1/boot?parts=systemConfig,uiPreferences,serverMove,appUpdate,pluginInstallJobs,pluginUpdateJobs,hosts,sidebarBootstrap,plugins,systemVersion,systemProviders,pluginSafeMode,threadAttention",
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          "x-omnyo-app-surface": "web",
+          "x-omnyo-boot-compact": "1",
+        },
+      },
+    );
 
     const page = readInlinePageBoot(Reflect.get(window, "__omnyoBootV1"));
     expect(page?.settled).toBe(false);
@@ -68,7 +74,10 @@ describe("index.html startup read", () => {
     new Function(bootScript())();
 
     expect(fetchSpy.mock.calls[0]?.[1]).toMatchObject({
-      headers: { "x-omnyo-app-surface": "mobile" },
+      headers: {
+        "x-omnyo-app-surface": "mobile",
+        "x-omnyo-boot-compact": "1",
+      },
     });
   });
 

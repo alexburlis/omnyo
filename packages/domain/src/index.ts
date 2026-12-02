@@ -16,6 +16,8 @@ export * from "./ui-preferences.js";
 
 export * from "./app-keybindings.js";
 
+export * from "./default-app-keybindings.js";
+
 export * from "./app-theme.js";
 
 export * from "./background-task.js";
