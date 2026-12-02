@@ -11,6 +11,12 @@ import {
 } from "../contract";
 import { COMMON_PICKER_EMOJIS } from "../server/slack/emoji-map";
 import {
+  prefetchTeamChatImage,
+  teamChatImageSrcSet,
+  teamChatImageThumbUrl,
+} from "./image-urls";
+import { LightboxImage } from "./LightboxImage";
+import {
   formatBytes,
   formatClockTime,
   formatDayDivider,
@@ -374,20 +380,39 @@ export function MessageRow({
 
         {images.length > 0 ? (
           <div className="flex flex-wrap gap-2 pt-1">
-            {images.map((img) => (
-              <button
-                key={img.id}
-                type="button"
-                onClick={() => onOpenLightbox(img)}
-                className="overflow-hidden rounded-lg border border-border bg-surface-recessed transition-opacity hover:opacity-90"
-              >
-                <img
-                  src={img.downloadUrl}
-                  alt={img.fileName}
-                  className="max-h-60 max-w-xs object-contain"
-                />
-              </button>
-            ))}
+            {images.map((img) => {
+              const thumbSrc = teamChatImageThumbUrl(
+                img.downloadUrl,
+                img.mime,
+                640,
+              );
+
+              const thumbSrcSet = teamChatImageSrcSet(
+                img.downloadUrl,
+                img.mime,
+              );
+
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => onOpenLightbox(img)}
+                  onMouseEnter={() => prefetchTeamChatImage(img.downloadUrl)}
+                  onFocus={() => prefetchTeamChatImage(img.downloadUrl)}
+                  className="overflow-hidden rounded-lg border border-border bg-surface-recessed transition-opacity hover:opacity-90"
+                >
+                  <img
+                    src={thumbSrc}
+                    srcSet={thumbSrcSet}
+                    sizes="320px"
+                    alt={img.fileName}
+                    loading="lazy"
+                    decoding="async"
+                    className="max-h-60 max-w-xs object-contain"
+                  />
+                </button>
+              );
+            })}
           </div>
         ) : null}
 
@@ -792,20 +817,7 @@ export function ChannelTimeline({
             {lightboxImage?.fileName ?? "Image preview"}
           </DialogTitle>
           {lightboxImage ? (
-            <div className="flex flex-col items-center gap-3">
-              <img
-                src={lightboxImage.downloadUrl}
-                alt={lightboxImage.fileName}
-                className="max-h-[75dvh] max-w-full rounded object-contain"
-              />
-              <a
-                href={lightboxImage.downloadUrl}
-                download={lightboxImage.fileName}
-                className="text-xs font-medium text-muted-foreground underline hover:text-foreground"
-              >
-                Download {lightboxImage.fileName}
-              </a>
-            </div>
+            <LightboxImage key={lightboxImage.id} attachment={lightboxImage} />
           ) : null}
         </DialogContent>
       </Dialog>

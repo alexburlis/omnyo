@@ -58,11 +58,16 @@ describe("ConversationMessageContent assistant images", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen
-        .getByRole("img", { name: "Generated diagram" })
-        .getAttribute("src"),
-    ).toBe("/api/v1/threads/thr_image/host-files/workspace/output/diagram.png");
+    const diagram = screen.getByRole("img", { name: "Generated diagram" });
+    expect(diagram.getAttribute("src")).toBe(
+      "/api/v1/threads/thr_image/host-files/workspace/output/diagram.png?thumbnailWidth=640&thumbnailMode=fast",
+    );
+    expect(diagram.getAttribute("data-markdown-image-original-src")).toBe(
+      "/api/v1/threads/thr_image/host-files/workspace/output/diagram.png",
+    );
+    expect(diagram.getAttribute("srcset")).toContain(
+      "thumbnailWidth=320&thumbnailMode=fast 320w",
+    );
     expect(screen.getByLabelText("Clip").getAttribute("src")).toBe(
       "/api/v1/threads/thr_image/host-files/workspace/output/clip.mp4",
     );
@@ -154,9 +159,13 @@ describe("ConversationMessageContent user images", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen.getByRole("img", { name: "diagram" }).getAttribute("src"),
-    ).toBe("/api/v1/threads/thr_image/host-files/workspace/output/diagram.png");
+    const diagram = screen.getByRole("img", { name: "diagram" });
+    expect(diagram.getAttribute("src")).toBe(
+      "/api/v1/threads/thr_image/host-files/workspace/output/diagram.png?thumbnailWidth=640&thumbnailMode=fast",
+    );
+    expect(diagram.getAttribute("data-markdown-image-original-src")).toBe(
+      "/api/v1/threads/thr_image/host-files/workspace/output/diagram.png",
+    );
   });
 });
 

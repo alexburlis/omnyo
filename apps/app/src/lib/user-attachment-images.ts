@@ -1,3 +1,4 @@
+import type { FileThumbnailMode } from "@omnyo/server-contract";
 import {
   buildProjectAttachmentContentUrl,
   buildThreadHostFileContentUrl,
@@ -9,6 +10,7 @@ export type UserAttachmentThumbnailWidth = "160" | "320" | "640";
 
 export interface UserAttachmentImageSrcOptions {
   thumbnailWidth?: UserAttachmentThumbnailWidth;
+  thumbnailMode?: FileThumbnailMode;
 }
 
 export interface UserAttachmentThumbnailSources {
@@ -20,21 +22,29 @@ export function toUserAttachmentImageSrc(
   pathOrUrl: string,
   projectId?: string,
   threadId?: string,
-  { thumbnailWidth }: UserAttachmentImageSrcOptions = {},
+  { thumbnailWidth, thumbnailMode }: UserAttachmentImageSrcOptions = {},
 ): string {
   if (/^(https?:|data:|blob:)/i.test(pathOrUrl)) {
     return pathOrUrl;
   }
 
   if (threadId && isAbsoluteLocalPath({ path: pathOrUrl })) {
-    return buildThreadHostFileContentUrl(threadId, pathOrUrl, thumbnailWidth);
+    return buildThreadHostFileContentUrl(
+      threadId,
+      pathOrUrl,
+      thumbnailWidth,
+      thumbnailMode,
+    );
   }
 
   if (projectId) {
+    const supportsThumbnail = isProjectAttachmentPath({ path: pathOrUrl });
+
     return buildProjectAttachmentContentUrl(
       projectId,
       pathOrUrl,
-      isProjectAttachmentPath({ path: pathOrUrl }) ? thumbnailWidth : undefined,
+      supportsThumbnail ? thumbnailWidth : undefined,
+      supportsThumbnail ? thumbnailMode : undefined,
     );
   }
 
@@ -77,6 +87,9 @@ export function userAttachmentThumbnailSources(
   return responsiveThumbnailSources(
     toUserAttachmentImageSrc(path, projectId, threadId),
     (thumbnailWidth) =>
-      toUserAttachmentImageSrc(path, projectId, threadId, { thumbnailWidth }),
+      toUserAttachmentImageSrc(path, projectId, threadId, {
+        thumbnailWidth,
+        thumbnailMode: "fast",
+      }),
   );
 }

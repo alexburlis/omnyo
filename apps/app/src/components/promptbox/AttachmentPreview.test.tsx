@@ -231,11 +231,11 @@ describe("AttachmentPreview", () => {
     const images = getAllByRole("img");
     expect(images.map((image) => image.getAttribute("src"))).toEqual([
       "blob:local-1",
-      "/api/v1/projects/proj_source/attachments/content?path=restored-2-def.png&thumbnailWidth=160",
+      "/api/v1/projects/proj_source/attachments/content?path=restored-2-def.png&thumbnailWidth=160&thumbnailMode=fast",
     ]);
     expect(images[0]?.getAttribute("srcset")).toBeNull();
     expect(images[1]?.getAttribute("srcset")).toContain(
-      "thumbnailWidth=320 2x",
+      "thumbnailWidth=320&thumbnailMode=fast 2x",
     );
     expect(
       images.every((image) => image.getAttribute("decoding") === "async"),

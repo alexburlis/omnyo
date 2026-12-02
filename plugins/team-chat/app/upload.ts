@@ -12,6 +12,7 @@ export interface UploadProgress {
   status: "uploading" | "staged" | "error";
   errorMessage: string | null;
   attachment: AttachmentSummary | null;
+  localPreviewUrl?: string;
 }
 
 export async function uploadAttachmentChunked(args: {

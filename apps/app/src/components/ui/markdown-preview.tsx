@@ -7,6 +7,7 @@ import {
   createContext,
   isValidElement,
   memo,
+  useEffect,
   useLayoutEffect,
   useContext,
   useMemo,
@@ -43,6 +44,9 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ImageLightbox, getWrappedImageIndex } from "./image-lightbox.js";
 import { InlineImageGalleryContext } from "./inline-image-gallery-context.js";
+import { TimelineImagePriorityContext } from "@/components/thread/timeline/timeline-image-priority";
+import { buildFastInlineImageSources } from "@/lib/file-content-urls";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
 import { normalizeMathFences } from "./markdown-math-fences.js";
 import { repairMessageDirectiveLines } from "./markdown-message-directive-repair.js";
 import {
@@ -203,8 +207,10 @@ interface MarkdownImageRendererArgs {
 }
 
 interface ExpandedMarkdownImage {
+  imagePlaceholders?: readonly string[];
   imageSources: readonly string[];
   index: number;
+  placeholderUrl?: string;
   url: string;
 }
 
@@ -1305,14 +1311,22 @@ function MarkdownRenderedImage({
   src,
 }: MarkdownImageRendererArgs) {
   const openGallery = useContext(InlineImageGalleryContext);
+  const imagePriority = useContext(TimelineImagePriorityContext);
   const imageUrl = typeof src === "string" ? src : "";
 
   if (!imageUrl) return null;
 
+  const fastPreview = buildFastInlineImageSources(imageUrl, "markdown");
+
+  const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
+    imageAttributes;
+
   return (
     <img
-      {...imageAttributes}
-      src={imageUrl}
+      {...restAttributes}
+      src={fastPreview?.src ?? imageUrl}
+      srcSet={fastPreview?.srcSet ?? srcSet}
+      sizes={fastPreview?.sizes ?? sizes}
       alt={typeof alt === "string" ? alt : "Image"}
       className={cn(
         "my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain",
@@ -1321,9 +1335,20 @@ function MarkdownRenderedImage({
           Number(imageAttributes.height) > 0
         ) && "aspect-video w-full",
       )}
-      loading="lazy"
+      loading={loading ?? imagePriority}
+      decoding="async"
+      fetchPriority={
+        fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
+      }
       data-markdown-image=""
       data-markdown-image-offset={sourceOffset}
+      data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
+      onPointerEnter={
+        fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+      }
+      onPointerDown={
+        fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+      }
       onClick={(event) => {
         if (openGallery) {
           openGallery(event.currentTarget);
@@ -1342,13 +1367,31 @@ function MarkdownRenderedImage({
         const imageIndex = images.indexOf(event.currentTarget);
 
         const imageSources = images.map(
-          (image) => image.getAttribute("src") ?? image.src,
+          (image) =>
+            image.getAttribute("data-markdown-image-original-src") ??
+            image.getAttribute("src") ??
+            image.src,
+        );
+
+        const imagePlaceholders = images.map(
+          (image) =>
+            image.currentSrc || image.getAttribute("src") || image.src,
         );
 
         setExpandedImage({
+          imagePlaceholders,
           imageSources,
           index: imageIndex,
-          url: event.currentTarget.getAttribute("src") ?? imageUrl,
+          placeholderUrl:
+            event.currentTarget.currentSrc ||
+            event.currentTarget.getAttribute("src") ||
+            imageUrl,
+          url:
+            event.currentTarget.getAttribute(
+              "data-markdown-image-original-src",
+            ) ??
+            event.currentTarget.getAttribute("src") ??
+            imageUrl,
         });
       }}
     />
@@ -2593,14 +2636,38 @@ function MarkdownPreviewComponent({
     timeline,
   );
 
-  const imageSources = expandedImage?.imageSources ?? [];
+  const imageSources = expandedImage?.imageSources;
   const expandedImageIndex = expandedImage?.index ?? -1;
 
   const hasImageNavigation =
-    expandedImageIndex !== -1 && imageSources.length > 1;
+    expandedImageIndex !== -1 && (imageSources?.length ?? 0) > 1;
+
+  useEffect(() => {
+    if (
+      expandedImageIndex === -1 ||
+      imageSources === undefined ||
+      imageSources.length <= 1
+    )
+      return;
+
+    const prevIndex = getWrappedImageIndex({
+      currentIndex: expandedImageIndex,
+      direction: "previous",
+      itemCount: imageSources.length,
+    });
+
+    const nextIndex = getWrappedImageIndex({
+      currentIndex: expandedImageIndex,
+      direction: "next",
+      itemCount: imageSources.length,
+    });
+
+    prefetchImageUrl(imageSources[prevIndex]);
+    prefetchImageUrl(imageSources[nextIndex]);
+  }, [expandedImageIndex, imageSources]);
 
   const stepExpandedImage = (direction: "previous" | "next") => {
-    if (expandedImageIndex === -1) return;
+    if (expandedImageIndex === -1 || imageSources === undefined) return;
 
     const nextIndex = getWrappedImageIndex({
       currentIndex: expandedImageIndex,
@@ -2609,10 +2676,17 @@ function MarkdownPreviewComponent({
     });
 
     const nextImageSource = imageSources[nextIndex];
+    const nextPlaceholderUrl = expandedImage?.imagePlaceholders?.[nextIndex];
     setExpandedImage(
       nextImageSource === undefined
         ? null
-        : { imageSources, index: nextIndex, url: nextImageSource },
+        : {
+            imagePlaceholders: expandedImage?.imagePlaceholders,
+            imageSources,
+            index: nextIndex,
+            placeholderUrl: nextPlaceholderUrl,
+            url: nextImageSource,
+          },
     );
   };
 
@@ -2664,6 +2738,7 @@ function MarkdownPreviewComponent({
 
       <ImageLightbox
         imageSrc={expandedImage?.url ?? null}
+        placeholderSrc={expandedImage?.placeholderUrl ?? null}
         imageAlt="Expanded image"
         title="Expanded image preview"
         hasMultipleImages={hasImageNavigation}

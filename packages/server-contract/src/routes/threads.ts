@@ -35,6 +35,7 @@ import {
   updateThreadTabsRequestSchema,
   type ThreadTabsWireResponse,
 } from "../api/thread-tabs.js";
+import { fileThumbnailQuerySchema } from "../api-types.js";
 import {
   archiveReadyThreadRequestSchema,
   importNativeThreadRequestSchema,
@@ -572,6 +573,7 @@ export const threadsRoutes = {
   ),
   storageFile: getRoute(
     "/threads/:id/thread-storage/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   hostFile: getRoute(

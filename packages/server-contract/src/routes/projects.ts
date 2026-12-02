@@ -24,6 +24,7 @@ import {
   createProjectRequestSchema,
   createProjectSourceRequestSchema,
   deleteSkillRequestSchema,
+  fileThumbnailQuerySchema,
   hostFileListRequestSchema,
   hostFileReadRequestSchema,
   hostFileWriteRequestSchema,
@@ -159,10 +160,12 @@ export const projectsRoutes = {
   ),
   file: getRoute(
     "/projects/:id/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   hostFile: getRoute(
     "/projects/:id/hosts/:hostId/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   paths: getRoute(
@@ -284,6 +287,7 @@ export const filesRoutes = {
 export const filePreviewsRoutes = {
   content: getRoute(
     "/file-previews/:id/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
 };

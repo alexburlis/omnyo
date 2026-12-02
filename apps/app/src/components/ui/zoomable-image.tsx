@@ -1,4 +1,10 @@
-import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
@@ -15,6 +21,7 @@ const initialView: View = { scale: 1, x: 0, y: 0 };
 
 export function ZoomableImage({
   src,
+  placeholderSrc,
   alt,
   onClose,
   checkerStyle,
@@ -22,6 +29,7 @@ export function ZoomableImage({
 }: {
   checkerStyle: CSSProperties;
   className?: string;
+  placeholderSrc?: string | null;
   src: string;
   alt: string;
   onClose: () => void;
@@ -30,6 +38,19 @@ export function ZoomableImage({
   const surface = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(initialView);
   const [isZoomAnimating, setIsZoomAnimating] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const element = image.current;
+
+    if (element?.complete && element.naturalWidth > 0) {
+      setLoadedSrc(src);
+    }
+  }, [src]);
+
+  const showPlaceholder =
+    Boolean(placeholderSrc) && placeholderSrc !== src && loadedSrc !== src;
+
   const current = useRef(initialView);
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture>({ kind: "idle" });
@@ -215,15 +236,38 @@ export function ZoomableImage({
           zoom(current.current.scale > 1 ? 1 : 3, point(event));
         }}
       >
+        {showPlaceholder && placeholderSrc ? (
+          <img
+            aria-hidden="true"
+            src={placeholderSrc}
+            alt=""
+            draggable={false}
+            onDragStart={(event) => event.preventDefault()}
+            data-zoom-animating={isZoomAnimating ? "true" : undefined}
+            className={cn(
+              "pointer-events-none absolute max-h-[82dvh] max-w-full object-contain motion-safe:data-[zoom-animating=true]:transition-transform motion-safe:data-[zoom-animating=true]:duration-(--motion-duration-base) motion-safe:data-[zoom-animating=true]:ease-(--motion-ease-smooth)",
+              className,
+            )}
+            style={{
+              ...checkerStyle,
+              transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+              WebkitTouchCallout: "none",
+            }}
+          />
+        ) : null}
         <img
           ref={image}
           src={src}
           alt={alt}
+          decoding="async"
           draggable={false}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setLoadedSrc(src)}
           onDragStart={(event) => event.preventDefault()}
           data-zoom-animating={isZoomAnimating ? "true" : undefined}
           className={cn(
             "max-h-[82dvh] max-w-full object-contain motion-safe:data-[zoom-animating=true]:transition-transform motion-safe:data-[zoom-animating=true]:duration-(--motion-duration-base) motion-safe:data-[zoom-animating=true]:ease-(--motion-ease-smooth)",
+            showPlaceholder && "opacity-0",
             className,
           )}
           style={{

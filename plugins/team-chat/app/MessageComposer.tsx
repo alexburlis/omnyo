@@ -13,6 +13,7 @@ import {
   type UserGroupSummary,
 } from "../contract";
 import { formatBytes } from "./types";
+import { teamChatImageThumbUrl } from "./image-urls";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
 
 interface MessageComposerProps {
@@ -86,6 +87,7 @@ export function MessageComposer({
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const retryFilesRef = useRef<Map<string, File>>(new Map());
+  const localPreviewUrlsRef = useRef<Map<string, string>>(new Map());
   const dragCounterRef = useRef(0);
   const stagedToCleanRef = useRef<Set<string>>(new Set());
   const storageKeyRef = useRef(storageKey);
@@ -111,6 +113,14 @@ export function MessageComposer({
     setUploads([]);
     retryFilesRef.current.clear();
 
+    const localPreviewUrls = localPreviewUrlsRef.current;
+
+    for (const url of localPreviewUrls.values()) {
+      URL.revokeObjectURL(url);
+    }
+
+    localPreviewUrls.clear();
+
     const stagedToClean = stagedToCleanRef.current;
     const toDelete = [...stagedToClean];
     stagedToClean.clear();
@@ -122,6 +132,11 @@ export function MessageComposer({
     }
 
     return () => {
+      for (const url of localPreviewUrls.values()) {
+        URL.revokeObjectURL(url);
+      }
+
+      localPreviewUrls.clear();
       const orphaned = [...stagedToClean];
       stagedToClean.clear();
 
@@ -252,6 +267,18 @@ export function MessageComposer({
 
       retryFilesRef.current.set(localId, file);
 
+      let localPreviewUrl = localPreviewUrlsRef.current.get(localId);
+
+      if (
+        localPreviewUrl === undefined &&
+        file.type.startsWith("image/") &&
+        typeof URL !== "undefined" &&
+        typeof URL.createObjectURL === "function"
+      ) {
+        localPreviewUrl = URL.createObjectURL(file);
+        localPreviewUrlsRef.current.set(localId, localPreviewUrl);
+      }
+
       setUploads((prev) => {
         const entry: UploadProgress = {
           localId,
@@ -261,6 +288,7 @@ export function MessageComposer({
           status: "uploading",
           errorMessage: null,
           attachment: null,
+          ...(localPreviewUrl ? { localPreviewUrl } : {}),
         };
 
         const exists = prev.some((u) => u.localId === localId);
@@ -325,6 +353,13 @@ export function MessageComposer({
     attachment: AttachmentSummary | null,
   ) => {
     retryFilesRef.current.delete(localId);
+    const localPreviewUrl = localPreviewUrlsRef.current.get(localId);
+
+    if (localPreviewUrl !== undefined) {
+      URL.revokeObjectURL(localPreviewUrl);
+      localPreviewUrlsRef.current.delete(localId);
+    }
+
     setUploads((prev) => prev.filter((u) => u.localId !== localId));
 
     if (attachment) {
@@ -367,40 +402,52 @@ export function MessageComposer({
           broadcastToChannel: payload.broadcastToChannel,
         });
 
-    void request.catch((err) => {
-      for (const id of payload.attachmentIds) {
-        stagedToCleanRef.current.add(id);
-      }
+    void request.then(
+      () => {
+        for (const item of payload.uploadsSnapshot) {
+          const url = localPreviewUrlsRef.current.get(item.localId);
 
-      if (storageKeyRef.current === payload.submittedAtKey) {
-        failedSendRef.current = {
-          body: payload.body,
-          attachmentIds: payload.attachmentIds,
-          attachments: payload.attachments,
-          broadcastToChannel: payload.broadcastToChannel,
-        };
+          if (url !== undefined) {
+            URL.revokeObjectURL(url);
+            localPreviewUrlsRef.current.delete(item.localId);
+          }
+        }
+      },
+      (err) => {
+        for (const id of payload.attachmentIds) {
+          stagedToCleanRef.current.add(id);
+        }
 
-        if (bodyRef.current === "") {
+        if (storageKeyRef.current === payload.submittedAtKey) {
+          failedSendRef.current = {
+            body: payload.body,
+            attachmentIds: payload.attachmentIds,
+            attachments: payload.attachments,
+            broadcastToChannel: payload.broadcastToChannel,
+          };
+
+          if (bodyRef.current === "") {
+            writeDraft(payload.submittedAtKey, payload.body);
+            setBody(payload.body);
+          }
+
+          if (
+            uploadsRef.current.length === 0 &&
+            payload.uploadsSnapshot.length > 0
+          ) {
+            setUploads(payload.uploadsSnapshot);
+          }
+
+          if (payload.broadcastToChannel) {
+            setBroadcastToChannel(true);
+          }
+
+          setSendError(err instanceof Error ? err.message : "Failed to send");
+        } else {
           writeDraft(payload.submittedAtKey, payload.body);
-          setBody(payload.body);
         }
-
-        if (
-          uploadsRef.current.length === 0 &&
-          payload.uploadsSnapshot.length > 0
-        ) {
-          setUploads(payload.uploadsSnapshot);
-        }
-
-        if (payload.broadcastToChannel) {
-          setBroadcastToChannel(true);
-        }
-
-        setSendError(err instanceof Error ? err.message : "Failed to send");
-      } else {
-        writeDraft(payload.submittedAtKey, payload.body);
-      }
-    });
+      },
+    );
   };
 
   const handleSubmit = () => {
@@ -557,10 +604,18 @@ export function MessageComposer({
               key={up.localId}
               className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed px-2 py-1 text-xs"
             >
-              {up.attachment?.isImage ? (
+              {up.localPreviewUrl || up.attachment?.isImage ? (
                 <img
-                  src={up.attachment.downloadUrl}
+                  src={
+                    up.localPreviewUrl ??
+                    teamChatImageThumbUrl(
+                      up.attachment!.downloadUrl,
+                      up.attachment!.mime,
+                      320,
+                    )
+                  }
                   alt={up.fileName}
+                  decoding="async"
                   className="size-8 rounded object-cover"
                 />
               ) : (

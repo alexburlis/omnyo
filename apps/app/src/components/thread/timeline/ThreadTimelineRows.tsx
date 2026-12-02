@@ -16,6 +16,7 @@ import {
 } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { TimelineImageGallery } from "./TimelineImageGallery";
+import { TimelineImagePriorityContext } from "./timeline-image-priority";
 import { TimelineTurnActivityLine } from "./TimelineTurnActivityLine";
 import {
   findUpdatePauseResumedAt,
@@ -2822,6 +2823,17 @@ function TimelineRowsList({
       >
         {height !== null ? (
           <div aria-hidden="true" data-history-spacer="" style={{ height }} />
+        ) : isTopLevelList && index >= items.length - 3 ? (
+          <TimelineImagePriorityContext.Provider value="eager">
+            <MemoizedTimelineRowView
+              activeLatestBundleId={activeLatestBundleId}
+              row={item.row}
+              scopeActive={scopeActive}
+              showAssistantMessageActions={showAssistantMessageActions}
+              spacing={spacing}
+              compactActivityIntents={compactActivityIntents}
+            />
+          </TimelineImagePriorityContext.Provider>
         ) : (
           <MemoizedTimelineRowView
             activeLatestBundleId={activeLatestBundleId}

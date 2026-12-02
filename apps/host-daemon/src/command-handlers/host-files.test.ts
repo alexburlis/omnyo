@@ -16,6 +16,7 @@ import {
   readHostFileChunk,
   readHostRelativeFile,
 } from "./host-files.js";
+import { closeCachedChunkHandles } from "./file-read.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -643,5 +644,59 @@ describe("readHostFileChunk", () => {
         readHostFileChunk({ ...base, path: fifo }),
       ).rejects.toMatchObject({ code: "invalid_path" });
     }
+  });
+
+  it("pools open file handles across concurrent chunks and cleans up cleanly", async () => {
+    const rootPath = await makeTempDir("omnyo-file-chunks-pool-");
+    const filePath = path.join(rootPath, "multi.bin");
+    const payload = Buffer.alloc(1024);
+
+    for (let i = 0; i < payload.length; i += 1) {
+      payload[i] = i % 251;
+    }
+
+    await fs.writeFile(filePath, payload);
+
+    const meta = await readHostFileChunk({
+      type: "host.read_file_chunk",
+      path: filePath,
+      rootPath,
+      offset: 0,
+      length: 0,
+      revision: null,
+    });
+
+    const parts = await Promise.all([
+      readHostFileChunk({
+        type: "host.read_file_chunk",
+        path: filePath,
+        rootPath,
+        offset: 0,
+        length: 256,
+        revision: meta.revision,
+      }),
+      readHostFileChunk({
+        type: "host.read_file_chunk",
+        path: filePath,
+        rootPath,
+        offset: 256,
+        length: 256,
+        revision: meta.revision,
+      }),
+      readHostFileChunk({
+        type: "host.read_file_chunk",
+        path: filePath,
+        rootPath,
+        offset: 512,
+        length: 512,
+        revision: meta.revision,
+      }),
+    ]);
+
+    expect(
+      Buffer.concat(parts.map((part) => Buffer.from(part.content))),
+    ).toEqual(payload);
+
+    await expect(closeCachedChunkHandles()).resolves.toBeUndefined();
   });
 });

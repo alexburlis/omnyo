@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { TimelineConversationAttachments } from "@omnyo/server-contract";
 import type { PromptTextMention } from "@omnyo/domain";
 import { fileNameFromPath } from "@omnyo/thread-view";
@@ -24,14 +24,18 @@ import type {
 } from "./types.js";
 import { IMAGE_ANCHOR_ATTR, pairSentImageAnchors } from "./sent-image-anchors";
 
+import { getLocalAttachmentPreviewSrc } from "@/lib/attachment-local-previews";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
 import {
   responsiveThumbnailSources,
   userAttachmentThumbnailSources,
 } from "@/lib/user-attachment-images";
+import { TimelineImagePriorityContext } from "./timeline-image-priority";
 
 interface ConversationImageItem {
   alt: string;
   src: string;
+  localPreviewSrc?: string;
   anchorLabel: string | null;
   thumbnail?: { src: string; srcSet: string };
 }
@@ -97,6 +101,8 @@ export function buildAttachmentItems({
       anchorLabel: null,
     })),
     ...attachments.localImagePaths.map((path, index) => {
+      const localPreviewSrc = getLocalAttachmentPreviewSrc(path);
+
       const src = resolveUserAttachmentImageSrc
         ? resolveUserAttachmentImageSrc(path, projectId)
         : path;
@@ -107,6 +113,7 @@ export function buildAttachmentItems({
           ? responsiveThumbnailSources(src, (thumbnailWidth) =>
               resolveUserAttachmentImageSrc(path, projectId, {
                 thumbnailWidth,
+                thumbnailMode: "fast",
               }),
             )
           : userAttachmentThumbnailSources(path, projectId);
@@ -114,6 +121,7 @@ export function buildAttachmentItems({
       return {
         alt: fileNameFromPath(path),
         src,
+        ...(localPreviewSrc ? { localPreviewSrc } : {}),
         anchorLabel: anchorLabels[index] ?? null,
         ...(thumbnail === null ? {} : { thumbnail }),
       };
@@ -136,6 +144,7 @@ export function ConversationAttachments({
   projectId,
 }: ConversationAttachmentsProps) {
   const openAttachment = useAttachmentOpener();
+  const imagePriority = useContext(TimelineImagePriorityContext);
 
   const [expandedImageIndex, setExpandedImageIndex] = useState<number | null>(
     null,
@@ -156,6 +165,25 @@ export function ConversationAttachments({
 
     setExpandedImageIndex(null);
   }, [expandedImageIndex, imageItems.length]);
+
+  useEffect(() => {
+    if (expandedImageIndex === null || imageItems.length <= 1) return;
+
+    const prevIndex = getWrappedImageIndex({
+      currentIndex: expandedImageIndex,
+      direction: "previous",
+      itemCount: imageItems.length,
+    });
+
+    const nextIndex = getWrappedImageIndex({
+      currentIndex: expandedImageIndex,
+      direction: "next",
+      itemCount: imageItems.length,
+    });
+
+    prefetchImageUrl(imageItems[prevIndex]?.src);
+    prefetchImageUrl(imageItems[nextIndex]?.src);
+  }, [expandedImageIndex, imageItems]);
 
   if (filePaths.length === 0 && imageItems.length === 0) {
     return null;
@@ -178,6 +206,16 @@ export function ConversationAttachments({
                   : "border-border bg-surface-recessed",
               )}
               onClick={() => setExpandedImageIndex(index)}
+              onPointerEnter={() => {
+                if (!imageItem.localPreviewSrc) {
+                  prefetchImageUrl(imageItem.src);
+                }
+              }}
+              onPointerDown={() => {
+                if (!imageItem.localPreviewSrc) {
+                  prefetchImageUrl(imageItem.src);
+                }
+              }}
               {...(imageItem.anchorLabel
                 ? {
                     "aria-label": `${imageItem.anchorLabel}, ${imageItem.alt}`,
@@ -194,15 +232,24 @@ export function ConversationAttachments({
                 </span>
               ) : null}
               <img
-                src={imageItem.thumbnail?.src ?? imageItem.src}
-                srcSet={imageItem.thumbnail?.srcSet}
+                src={
+                  imageItem.localPreviewSrc ??
+                  imageItem.thumbnail?.src ??
+                  imageItem.src
+                }
+                srcSet={
+                  imageItem.localPreviewSrc
+                    ? undefined
+                    : imageItem.thumbnail?.srcSet
+                }
                 alt={imageItem.alt}
                 className={cn(
                   "object-cover",
                   align === "end" ? "h-20 w-36" : "h-16 w-24",
                 )}
-                loading="lazy"
+                loading={imagePriority}
                 decoding="async"
+                fetchPriority={imagePriority === "eager" ? "high" : undefined}
               />
             </button>
           ))}
@@ -293,7 +340,14 @@ export function ConversationAttachments({
       ) : null}
       <ImageLightbox
         title="Attached image preview"
-        imageSrc={currentImageItem?.src ?? null}
+        imageSrc={
+          currentImageItem?.localPreviewSrc ?? currentImageItem?.src ?? null
+        }
+        placeholderSrc={
+          currentImageItem?.localPreviewSrc
+            ? null
+            : (currentImageItem?.thumbnail?.src ?? null)
+        }
         imageAlt={currentImageItem?.alt ?? "Attached image"}
         hasMultipleImages={hasMultipleImages}
         onPrevious={() => {

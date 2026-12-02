@@ -15,7 +15,11 @@ vi.mock("./api-server", () => ({
               query,
             }: {
               param: { id: string };
-              query: { path: string; thumbnailWidth?: string };
+              query: {
+                path: string;
+                thumbnailWidth?: string;
+                thumbnailMode?: string;
+              };
             }) => {
               const url = new URL(
                 `http://localhost/api/v1/projects/${param.id}/attachments/content`,
@@ -25,6 +29,9 @@ vi.mock("./api-server", () => ({
 
               if (query.thumbnailWidth !== undefined)
                 url.searchParams.set("thumbnailWidth", query.thumbnailWidth);
+
+              if (query.thumbnailMode !== undefined)
+                url.searchParams.set("thumbnailMode", query.thumbnailMode);
 
               return url;
             },
@@ -41,7 +48,7 @@ vi.mock("./api-server", () => ({
               query,
             }: {
               param: { id: string; filePath: string };
-              query?: { thumbnailWidth?: string };
+              query?: { thumbnailWidth?: string; thumbnailMode?: string };
             }) => {
               const url = new URL(
                 `http://localhost/api/v1/threads/${param.id}/host-files/${param.filePath}`,
@@ -49,6 +56,9 @@ vi.mock("./api-server", () => ({
 
               if (query?.thumbnailWidth !== undefined)
                 url.searchParams.set("thumbnailWidth", query.thumbnailWidth);
+
+              if (query?.thumbnailMode !== undefined)
+                url.searchParams.set("thumbnailMode", query.thumbnailMode);
 
               return url;
             },
@@ -68,10 +78,14 @@ describe("sent attachment image sources", () => {
     );
 
     expect(sources?.src).toBe(
-      "/api/v1/projects/project-1/attachments/content?path=uploaded+photo.png&thumbnailWidth=160",
+      "/api/v1/projects/project-1/attachments/content?path=uploaded+photo.png&thumbnailWidth=160&thumbnailMode=fast",
     );
-    expect(sources?.srcSet).toContain("thumbnailWidth=320 2x");
-    expect(sources?.srcSet).toContain("thumbnailWidth=640 4x");
+    expect(sources?.srcSet).toContain(
+      "thumbnailWidth=320&thumbnailMode=fast 2x",
+    );
+    expect(sources?.srcSet).toContain(
+      "thumbnailWidth=640&thumbnailMode=fast 4x",
+    );
     expect(
       toUserAttachmentImageSrc("uploaded photo.png", "project-1"),
     ).not.toContain("thumbnailWidth");
@@ -97,8 +111,8 @@ describe("sent attachment image sources", () => {
         "thread-1",
       ),
     ).toEqual({
-      src: `${host}?thumbnailWidth=160`,
-      srcSet: `${host}?thumbnailWidth=160 1x, ${host}?thumbnailWidth=320 2x, ${host}?thumbnailWidth=640 4x`,
+      src: `${host}?thumbnailWidth=160&thumbnailMode=fast`,
+      srcSet: `${host}?thumbnailWidth=160&thumbnailMode=fast 1x, ${host}?thumbnailWidth=320&thumbnailMode=fast 2x, ${host}?thumbnailWidth=640&thumbnailMode=fast 4x`,
     });
     expect(
       toUserAttachmentImageSrc(
@@ -114,7 +128,7 @@ describe("sent attachment image sources", () => {
         "thread-1",
       )?.src,
     ).toBe(
-      "/api/v1/projects/project-1/attachments/content?path=uploaded+photo.png&thumbnailWidth=160",
+      "/api/v1/projects/project-1/attachments/content?path=uploaded+photo.png&thumbnailWidth=160&thumbnailMode=fast",
     );
   });
 

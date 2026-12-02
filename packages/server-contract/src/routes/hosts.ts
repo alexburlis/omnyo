@@ -55,6 +55,7 @@ import {
 import {
   createHostJoinCodeRequestSchema,
   createMachineRequestSchema,
+  fileThumbnailQuerySchema,
   hostCloneDefaultPathQuerySchema,
   hostDirectoryQuerySchema,
   hostListQuerySchema,
@@ -243,6 +244,7 @@ export const hostsRoutes = {
   ),
   file: getRoute(
     "/hosts/:id/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   cloneDefaultPath: getRoute(

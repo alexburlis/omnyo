@@ -16,6 +16,7 @@ import {
   type UserGroupSummary,
 } from "../contract";
 import { MessageRow } from "./ChannelTimeline";
+import { LightboxImage } from "./LightboxImage";
 import { MessageComposer } from "./MessageComposer";
 import {
   applyMessageDeleteOptimistic,
@@ -522,20 +523,7 @@ export function ThreadPane({
             {lightboxImage?.fileName ?? "Image preview"}
           </DialogTitle>
           {lightboxImage ? (
-            <div className="flex flex-col items-center gap-3">
-              <img
-                src={lightboxImage.downloadUrl}
-                alt={lightboxImage.fileName}
-                className="max-h-[75dvh] max-w-full rounded object-contain"
-              />
-              <a
-                href={lightboxImage.downloadUrl}
-                download={lightboxImage.fileName}
-                className="text-xs font-medium text-muted-foreground underline hover:text-foreground"
-              >
-                Download {lightboxImage.fileName}
-              </a>
-            </div>
+            <LightboxImage key={lightboxImage.id} attachment={lightboxImage} />
           ) : null}
         </DialogContent>
       </Dialog>

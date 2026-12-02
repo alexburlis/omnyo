@@ -29,6 +29,7 @@ import {
   environmentDiffQuerySchema,
   environmentPathsQuerySchema,
   environmentStatusQuerySchema,
+  fileThumbnailQuerySchema,
   listEnvironmentsQuerySchema,
   restartTerminalRequestSchema,
   terminalInputRequestSchema,
@@ -193,6 +194,7 @@ export const environmentsRoutes = {
   ),
   file: getRoute(
     "/environments/:id/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   revisionFile: getRoute(

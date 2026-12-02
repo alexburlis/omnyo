@@ -248,10 +248,20 @@ describe("plugins/team-chat app", () => {
 
     await screen.findByText("New messages");
     await screen.findByText("1 reply");
+    const previewImg = screen.getByAltText("preview.png");
+    expect(previewImg.getAttribute("src")).toBe(
+      "/api/v1/plugins/team-chat/http/attachments/download?id=att_img&w=640",
+    );
+    expect(previewImg.getAttribute("srcset")).toContain("&w=320 1x");
+    expect(previewImg.getAttribute("srcset")).toContain("&w=640 2x");
+    expect(previewImg.getAttribute("srcset")).toContain("&w=960 3x");
+    expect(previewImg.getAttribute("loading")).toBe("lazy");
+    expect(previewImg.getAttribute("decoding")).toBe("async");
+
     fireEvent.click(screen.getByText("1 reply"));
     expect(onReplyThread).toHaveBeenCalledWith("msg_root");
 
-    fireEvent.click(screen.getByAltText("preview.png").closest("button")!);
+    fireEvent.click(previewImg.closest("button")!);
     await screen.findByRole("dialog");
     timelineSlot.unmount();
 

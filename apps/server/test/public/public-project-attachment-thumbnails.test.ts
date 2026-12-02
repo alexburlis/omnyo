@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { storeAttachment } from "../../src/services/projects/attachments.js";
+import { clearThumbnailMemoryCacheForTests } from "../../src/services/lib/lossless-thumbnails.js";
 import {
   animatedPng,
   jpegWithExtraneousScanBytes,
@@ -205,5 +206,76 @@ it("serves exact originals for high-depth, animated, narrow, over-tall and undec
         digest(fixture.bytes),
       );
     }
+  });
+});
+
+it("serves smaller fast WebP thumbnails, supports 16-bit PNGs, caches on disk, and short-circuits 304", async () => {
+  await withTestHarness(async (harness) => {
+    const { project } = seedThreadFixture(harness);
+    const original = await pattern(1600, 900);
+    const highDepth = await sharp(original).toColourspace("rgb16").png().toBuffer();
+
+    const uploaded = await storeAttachment(
+      harness.db,
+      harness.deps.config.dataDir,
+      project.id,
+      new File([new Uint8Array(original)], "fast.png", { type: "image/png" }),
+    );
+
+    const uploadedHighDepth = await storeAttachment(
+      harness.db,
+      harness.deps.config.dataDir,
+      project.id,
+      new File([new Uint8Array(highDepth)], "high-depth-fast.png", {
+        type: "image/png",
+      }),
+    );
+
+    const url = `/api/v1/projects/${project.id}/attachments/content?path=${encodeURIComponent(uploaded.path)}`;
+    const lossless = await harness.app.request(`${url}&thumbnailWidth=640`);
+
+    const fast = await harness.app.request(
+      `${url}&thumbnailWidth=640&thumbnailMode=fast`,
+    );
+
+    expect(lossless.status).toBe(200);
+    expect(fast.status).toBe(200);
+    expect(fast.headers.get("content-type")).toBe("image/webp");
+    expect(fast.headers.get("cache-control")).toBe(
+      "private, immutable, max-age=31536000",
+    );
+
+    const losslessBytes = Buffer.from(await lossless.arrayBuffer());
+    const fastBytes = Buffer.from(await fast.arrayBuffer());
+    expect(fastBytes.length).toBeLessThan(losslessBytes.length);
+
+    const fastMeta = await sharp(fastBytes).metadata();
+    expect(fastMeta.width).toBe(640);
+    expect(fastMeta.height).toBe(360);
+
+    const revalidated = await harness.app.request(
+      `${url}&thumbnailWidth=640&thumbnailMode=fast`,
+      { headers: { "if-none-match": fast.headers.get("etag")! } },
+    );
+
+    expect(revalidated.status).toBe(304);
+    expect((await revalidated.arrayBuffer()).byteLength).toBe(0);
+
+    clearThumbnailMemoryCacheForTests();
+
+    const fromDisk = await harness.app.request(
+      `${url}&thumbnailWidth=640&thumbnailMode=fast`,
+    );
+
+    expect(fromDisk.status).toBe(200);
+    expect(digest(new Uint8Array(await fromDisk.arrayBuffer()))).toBe(
+      digest(fastBytes),
+    );
+
+    const hdUrl = `/api/v1/projects/${project.id}/attachments/content?path=${encodeURIComponent(uploadedHighDepth.path)}&thumbnailWidth=640&thumbnailMode=fast`;
+    const hdFast = await harness.app.request(hdUrl);
+    expect(hdFast.status).toBe(200);
+    expect(hdFast.headers.get("content-type")).toBe("image/webp");
+    expect((await sharp(Buffer.from(await hdFast.arrayBuffer())).metadata()).width).toBe(640);
   });
 });

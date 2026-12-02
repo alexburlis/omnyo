@@ -785,6 +785,109 @@ describe("plugins/team-chat server", () => {
 
     expect(pngDownload.headers.get("content-type")).toBe("image/png");
     expect(pngDownload.headers.get("content-disposition")).toContain("inline");
+    expect(pngDownload.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable",
+    );
+    const origEtag = pngDownload.headers.get("etag");
+    expect(origEtag).toBeTruthy();
+
+    const cachedOrig = await host.harness.behavior.fetchHttp(
+      "GET",
+      `/attachments/download?id=${encodeURIComponent(pngId)}`,
+      { headers: { "if-none-match": origEtag! } },
+      { experimental_callerUser: OWNER },
+    );
+
+    expect(cachedOrig.status).toBe(304);
+
+    const sharpSpec = "sharp";
+
+    const sharpMod = await import(sharpSpec)
+      .then((m: { default?: (input: unknown) => { png(): { toBuffer(): Promise<Buffer> } } }) => m.default ?? null)
+      .catch(() => null);
+
+    if (sharpMod !== null) {
+      const largePng = await sharpMod({
+        create: {
+          width: 1200,
+          height: 600,
+          channels: 4,
+          background: { r: 40, g: 120, b: 220, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      const largeInit = await host.harness.behavior.fetchHttp(
+        "POST",
+        "/attachments/upload-init",
+        {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            channelId: GENERAL_CHANNEL_ID,
+            fileName: "banner.png",
+            mime: "image/png",
+            sizeBytes: largePng.byteLength,
+          }),
+        },
+        { experimental_callerUser: OWNER },
+      );
+
+      const { attachmentId: largeId } = (await largeInit.json()) as {
+        attachmentId: string;
+      };
+
+      await host.harness.behavior.fetchHttp(
+        "POST",
+        `/attachments/upload-chunk?attachmentId=${encodeURIComponent(largeId)}`,
+        { body: new Uint8Array(largePng) },
+        { experimental_callerUser: OWNER },
+      );
+
+      await host.harness.behavior.fetchHttp(
+        "POST",
+        "/attachments/upload-complete",
+        {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ attachmentId: largeId }),
+        },
+        { experimental_callerUser: OWNER },
+      );
+
+      await host.harness.behavior.callRpc(
+        "messages.send",
+        {
+          channelId: GENERAL_CHANNEL_ID,
+          body: "large banner",
+          attachmentIds: [largeId],
+        },
+        { experimental_callerUser: OWNER },
+      );
+
+      const thumbRes = await host.harness.behavior.fetchHttp(
+        "GET",
+        `/attachments/download?id=${encodeURIComponent(largeId)}&w=640`,
+        undefined,
+        { experimental_callerUser: OWNER },
+      );
+
+      expect(thumbRes.status).toBe(200);
+      expect(thumbRes.headers.get("content-type")).toBe("image/webp");
+      expect(thumbRes.headers.get("cache-control")).toBe(
+        "private, max-age=31536000, immutable",
+      );
+      const thumbEtag = thumbRes.headers.get("etag");
+      expect(thumbEtag).toBeTruthy();
+
+      const thumbRevalidated = await host.harness.behavior.fetchHttp(
+        "GET",
+        `/attachments/download?id=${encodeURIComponent(largeId)}&w=640`,
+        { headers: { "if-none-match": thumbEtag! } },
+        { experimental_callerUser: OWNER },
+      );
+
+      expect(thumbRevalidated.status).toBe(304);
+    }
 
     const db = host.api.storage.database();
 

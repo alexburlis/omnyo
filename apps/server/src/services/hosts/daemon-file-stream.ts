@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { join } from "node:path";
 import {
   HOST_FILE_CHUNK_MAX_BYTES,
   type HostDaemonOnlineRpcResultByType,
@@ -13,11 +14,18 @@ import {
 } from "./daemon-file-response.js";
 import { parseSingleByteRange } from "./file-byte-range.js";
 import {
+  fastThumbnailMimeTypes,
   losslessThumbnailMimeTypes,
   prepareLosslessThumbnail,
+  type ThumbnailMode,
 } from "../lib/lossless-thumbnails.js";
 
 const THUMBNAIL_TAG_TOKEN = "t1";
+
+const FAST_THUMBNAIL_TAG_TOKEN = "f1";
+
+const FAST_THUMBNAIL_CACHE_CONTROL =
+  "private, max-age=60, stale-while-revalidate=86400";
 
 const THUMBNAIL_SOURCE_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -32,13 +40,21 @@ type ReadChunk = (
   signal: AbortSignal,
 ) => Promise<FileChunk>;
 
+interface ThumbnailRequest {
+  width: number;
+  mode: ThumbnailMode;
+}
+
 interface ThumbnailResponseArgs {
+  cacheDir: string;
   headers: Headers;
   key: string;
   logger: Pick<ServerLogger, "warn">;
   metadata: FileChunk;
+  mode: ThumbnailMode;
   read: ReadChunk;
   request: Request;
+  sourceKey: string;
   width: number;
 }
 
@@ -147,29 +163,44 @@ async function readWholeFile(
   return content;
 }
 
-function isThumbnailSource(metadata: FileChunk): boolean {
+function isThumbnailSource(
+  metadata: FileChunk,
+  mode: ThumbnailMode,
+): boolean {
+  const allowed =
+    mode === "fast" ? fastThumbnailMimeTypes : losslessThumbnailMimeTypes;
+
   return (
-    losslessThumbnailMimeTypes.has(metadata.mimeType ?? "") &&
+    allowed.has(metadata.mimeType ?? "") &&
     metadata.sizeBytes > 0 &&
     metadata.sizeBytes <= THUMBNAIL_SOURCE_MAX_BYTES
   );
 }
 
 async function createThumbnailResponse({
+  cacheDir,
   headers,
   key,
   logger,
   metadata,
+  mode,
   read,
   request,
+  sourceKey,
   width,
 }: ThumbnailResponseArgs): Promise<Response> {
-  const entityTag = `W/"file-${metadata.revision}-w${width}-${THUMBNAIL_TAG_TOKEN}"`;
+  const token =
+    mode === "fast" ? FAST_THUMBNAIL_TAG_TOKEN : THUMBNAIL_TAG_TOKEN;
+
+  const entityTag = `W/"file-${metadata.revision}-w${width}-${token}"`;
   headers.set("etag", entityTag);
   headers.set("last-modified", new Date(metadata.modifiedAtMs).toUTCString());
 
   if (!headers.has("cache-control"))
-    headers.set("cache-control", "private, no-cache");
+    headers.set(
+      "cache-control",
+      mode === "fast" ? FAST_THUMBNAIL_CACHE_CONTROL : "private, no-cache",
+    );
 
   if (
     requestMatchesEntityTag(
@@ -183,8 +214,13 @@ async function createThumbnailResponse({
   const thumbnail = await prepareLosslessThumbnail(
     key,
     width,
-    { read: () => readWholeFile(read, metadata, request.signal), remote: true },
+    {
+      read: () => readWholeFile(read, metadata, request.signal),
+      remote: true,
+      sourceKey,
+    },
     logger,
+    { mode, cacheDir },
   );
 
   if (thumbnail === null)
@@ -210,7 +246,7 @@ export async function serveDaemonFileStream(
   target: { hostId: string; path: string; rootPath: string },
   request: Request,
   prepareHeaders: (metadata: FileChunk) => Headers,
-  thumbnailWidth: number | null,
+  thumbnail: ThumbnailRequest | null,
 ): Promise<Response> {
   const read: ReadChunk = (offset, length, revision, signal) =>
     callHostRetryableOnlineRpc(deps, {
@@ -230,7 +266,7 @@ export async function serveDaemonFileStream(
   try {
     const firstLength =
       request.method === "GET" &&
-      thumbnailWidth === null &&
+      thumbnail === null &&
       !request.headers.has("range") &&
       !request.headers.has("if-none-match") &&
       /\.(?:avif|gif|jpe?g|png|webp)$/iu.test(target.path)
@@ -252,15 +288,20 @@ export async function serveDaemonFileStream(
       );
     const headers = prepareHeaders(metadata);
 
-    if (thumbnailWidth !== null && isThumbnailSource(metadata)) {
+    if (thumbnail !== null && isThumbnailSource(metadata, thumbnail.mode)) {
+      const sourceKey = `host:${target.hostId}:${target.path}:${metadata.revision}`;
+
       return await createThumbnailResponse({
+        cacheDir: join(deps.config.dataDir, "cache", "thumbnails"),
         headers,
-        key: `host:${target.hostId}:${target.path}:${metadata.revision}`,
+        key: sourceKey,
         logger: deps.logger,
         metadata,
+        mode: thumbnail.mode,
         read,
         request,
-        width: thumbnailWidth,
+        sourceKey,
+        width: thumbnail.width,
       });
     }
 

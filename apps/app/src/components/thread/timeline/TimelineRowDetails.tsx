@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   assertNever,
   fileNameFromPath,
@@ -30,7 +30,12 @@ import {
   type TimelineWorkRowFullOutput,
   type TimelineWorkRowFullOutputState,
 } from "./useTimelineWorkRowFullOutput.js";
-import { buildThreadHostFileContentUrl } from "@/lib/file-content-urls";
+import {
+  buildFastInlineImageSources,
+  buildThreadHostFileContentUrl,
+} from "@/lib/file-content-urls";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
+import { TimelineImagePriorityContext } from "./timeline-image-priority";
 import type { ThreadTimelineImageViewSrcResolver } from "./types.js";
 
 interface WorkRowBodyProps {
@@ -65,7 +70,7 @@ interface OutputPreviewNoteProps {
 function resolveImageViewSources(
   resolveImageViewSrc: ThreadTimelineImageViewSrcResolver | undefined,
   row: ImageWorkRow,
-): { original: string; preview: string } | null {
+): { original: string; preview: string; srcSet?: string } | null {
   if (!row.path || (row.workKind === "image-generation" && row.error)) {
     return null;
   }
@@ -77,17 +82,17 @@ function resolveImageViewSources(
   }
 
   const original = buildThreadHostFileContentUrl(row.threadId, row.path);
+  const fast = buildFastInlineImageSources(original, "card");
 
   return {
     original,
-    preview:
-      row.workKind === "image-view"
-        ? buildThreadHostFileContentUrl(row.threadId, row.path, "960")
-        : original,
+    preview: fast?.src ?? original,
+    ...(fast ? { srcSet: fast.srcSet } : {}),
   };
 }
 
 function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
+  const imagePriority = useContext(TimelineImagePriorityContext);
   const [loadError, setLoadError] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const sources = resolveImageViewSources(resolveImageViewSrc, row);
@@ -123,20 +128,27 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
           CONTROL_PRESS_FEEDBACK,
         )}
         onClick={() => setLightboxOpen(true)}
+        onPointerEnter={() => prefetchImageUrl(sources.original)}
+        onPointerDown={() => prefetchImageUrl(sources.original)}
         aria-label={`Open image preview: ${imageName}`}
       >
         <img
           src={sources.preview}
+          srcSet={sources.srcSet}
           alt=""
           className="block h-auto w-full object-contain"
-          loading="lazy"
+          loading={imagePriority}
           decoding="async"
+          fetchPriority={imagePriority === "eager" ? "high" : undefined}
           onError={() => setLoadError(true)}
         />
       </button>
       <ImageLightbox
         imageAlt={imageAlt}
         imageSrc={lightboxOpen ? sources.original : null}
+        placeholderSrc={
+          sources.preview !== sources.original ? sources.preview : null
+        }
         onClose={() => setLightboxOpen(false)}
         title={imageAlt}
       />

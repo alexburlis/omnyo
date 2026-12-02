@@ -305,3 +305,24 @@ export function rejectMultipleWorkspaceSelectors(
     });
   }
 }
+
+export const fileThumbnailWidthSchema = z.enum([
+  "160",
+  "320",
+  "640",
+  "960",
+  "1280",
+]);
+
+export type FileThumbnailWidth = z.infer<typeof fileThumbnailWidthSchema>;
+
+export const fileThumbnailModeSchema = z.enum(["lossless", "fast"]);
+
+export type FileThumbnailMode = z.infer<typeof fileThumbnailModeSchema>;
+
+export const fileThumbnailQuerySchema = z.object({
+  thumbnailWidth: fileThumbnailWidthSchema.optional(),
+  thumbnailMode: fileThumbnailModeSchema.optional(),
+});
+
+export type FileThumbnailQuery = z.infer<typeof fileThumbnailQuerySchema>;

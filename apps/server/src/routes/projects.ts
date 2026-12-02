@@ -50,6 +50,7 @@ import {
   type ProjectWithThreadsResponse,
   type PublicApiSchema,
 } from "@omnyo/server-contract";
+import { join } from "node:path";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../types.js";
@@ -98,7 +99,10 @@ import {
   writeProjectSkill,
 } from "../services/skills/skill-listing.js";
 import { requestMatchesEntityTag } from "../services/hosts/daemon-file-response.js";
-import { prepareAttachmentThumbnail } from "../services/lib/lossless-thumbnails.js";
+import {
+  attachmentThumbnailEntityTag,
+  prepareAttachmentThumbnail,
+} from "../services/lib/lossless-thumbnails.js";
 import { parseBoundedPositiveOptionalInteger } from "../services/lib/validation.js";
 import {
   beginProjectDeletion,
@@ -1333,31 +1337,73 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       query.path,
     );
 
+    const thumbnailWidth =
+      query.thumbnailWidth === undefined ? null : Number(query.thumbnailWidth);
+
+    const thumbnailMode = query.thumbnailMode ?? "lossless";
+
+    const thumbnailEtag =
+      thumbnailWidth === null
+        ? null
+        : attachmentThumbnailEntityTag(
+            metadata.etag,
+            thumbnailWidth,
+            thumbnailMode,
+          );
+
+    const ifNoneMatch = context.req.header("if-none-match");
+
+    if (
+      thumbnailEtag !== null &&
+      requestMatchesEntityTag(ifNoneMatch, thumbnailEtag)
+    ) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+          etag: thumbnailEtag,
+        },
+      });
+    }
+
+    if (requestMatchesEntityTag(ifNoneMatch, metadata.etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+          etag: metadata.etag,
+        },
+      });
+    }
+
     const thumbnail =
-      query.thumbnailWidth === undefined
+      thumbnailWidth === null
         ? null
         : await prepareAttachmentThumbnail(
             metadata,
-            Number(query.thumbnailWidth),
+            thumbnailWidth,
             deps.logger,
+            {
+              mode: thumbnailMode,
+              cacheDir: join(deps.config.dataDir, "cache", "thumbnails"),
+            },
           );
 
-    const attachment = thumbnail ?? metadata;
+    const responseEtag =
+      thumbnail !== null && thumbnailEtag !== null
+        ? thumbnailEtag
+        : metadata.etag;
+
+    const responseMimeType =
+      thumbnail !== null
+        ? thumbnail.mimeType
+        : (metadata.mimeType ?? "application/octet-stream");
 
     const headers = new Headers({
       "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
-      "content-type": attachment.mimeType ?? "application/octet-stream",
-      etag: attachment.etag,
+      "content-type": responseMimeType,
+      etag: responseEtag,
     });
-
-    if (
-      requestMatchesEntityTag(
-        context.req.header("if-none-match"),
-        attachment.etag,
-      )
-    ) {
-      return new Response(null, { status: 304, headers });
-    }
 
     const content = thumbnail?.content ?? (await readAttachmentBytes(metadata));
     headers.set("content-length", String(content.byteLength));

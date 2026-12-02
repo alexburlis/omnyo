@@ -48,9 +48,15 @@ it("loads responsive thumbnails while opening the untouched native image", async
 
   render(<ConversationAttachments {...items} projectId="project-1" />);
   const thumbnail = screen.getByRole("img", { name: "photo.png" });
-  expect(thumbnail.getAttribute("src")).toContain("thumbnailWidth=160");
-  expect(thumbnail.getAttribute("srcset")).toContain("thumbnailWidth=320 2x");
-  expect(thumbnail.getAttribute("srcset")).toContain("thumbnailWidth=640 4x");
+  expect(thumbnail.getAttribute("src")).toContain(
+    "thumbnailWidth=160&thumbnailMode=fast",
+  );
+  expect(thumbnail.getAttribute("srcset")).toContain(
+    "thumbnailWidth=320&thumbnailMode=fast 2x",
+  );
+  expect(thumbnail.getAttribute("srcset")).toContain(
+    "thumbnailWidth=640&thumbnailMode=fast 4x",
+  );
   fireEvent.click(thumbnail);
   await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
 
@@ -78,8 +84,12 @@ it("loads host-file thumbnails for absolute paths while opening the exact host f
 
   render(<ConversationAttachments {...items} projectId="project-1" />);
   const thumbnail = screen.getByRole("img", { name: "shot.png" });
-  expect(thumbnail.getAttribute("src")).toBe(`${original}?thumbnailWidth=160`);
-  expect(thumbnail.getAttribute("srcset")).toContain("thumbnailWidth=320 2x");
+  expect(thumbnail.getAttribute("src")).toBe(
+    `${original}?thumbnailWidth=160&thumbnailMode=fast`,
+  );
+  expect(thumbnail.getAttribute("srcset")).toContain(
+    "thumbnailWidth=320&thumbnailMode=fast 2x",
+  );
   fireEvent.click(thumbnail);
   await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
 

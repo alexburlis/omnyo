@@ -26,7 +26,7 @@ function inlineImage() {
   return image;
 }
 
-it("shows viewed images from a 960 derivative and opens the exact original", async () => {
+it("shows viewed images from a fast responsive derivative and opens the exact original", async () => {
   render(
     <WorkRowBody
       row={imageViewRow({ threadId: "thread-1" })}
@@ -35,8 +35,12 @@ it("shows viewed images from a 960 derivative and opens the exact original", asy
   );
 
   const image = inlineImage();
-  expect(image.getAttribute("src")).toBe(`${ORIGINAL}?thumbnailWidth=960`);
-  expect(image.getAttribute("srcset")).toBeNull();
+  expect(image.getAttribute("src")).toBe(
+    `${ORIGINAL}?thumbnailWidth=640&thumbnailMode=fast`,
+  );
+  expect(image.getAttribute("srcset")).toBe(
+    `${ORIGINAL}?thumbnailWidth=320&thumbnailMode=fast 1x, ${ORIGINAL}?thumbnailWidth=640&thumbnailMode=fast 2x, ${ORIGINAL}?thumbnailWidth=960&thumbnailMode=fast 3x`,
+  );
   fireEvent.click(image);
   await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
 
@@ -47,7 +51,7 @@ it("shows viewed images from a 960 derivative and opens the exact original", asy
   expect(original.getAttribute("src")).toBe(ORIGINAL);
 });
 
-it("keeps generated images on their exact original", () => {
+it("uses fast responsive previews for generated images while opening the exact original", async () => {
   render(
     <WorkRowBody
       row={{
@@ -61,5 +65,19 @@ it("keeps generated images on their exact original", () => {
     />,
   );
 
-  expect(inlineImage().getAttribute("src")).toBe(ORIGINAL);
+  const image = inlineImage();
+  expect(image.getAttribute("src")).toBe(
+    `${ORIGINAL}?thumbnailWidth=640&thumbnailMode=fast`,
+  );
+  expect(image.getAttribute("srcset")).toContain(
+    "thumbnailWidth=320&thumbnailMode=fast 1x",
+  );
+  fireEvent.click(image);
+  await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+
+  const original = within(screen.getByRole("dialog")).getByRole("img", {
+    name: "Generated image: dashboard-main.png",
+  });
+
+  expect(original.getAttribute("src")).toBe(ORIGINAL);
 });

@@ -1,7 +1,16 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import {
   experimental_getHttpCallerUser,
@@ -22,6 +31,316 @@ const UPLOAD_INIT_PATH = "/attachments/upload-init";
 const UPLOAD_CHUNK_PATH = "/attachments/upload-chunk";
 
 const UPLOAD_COMPLETE_PATH = "/attachments/upload-complete";
+
+const THUMBNAIL_WIDTHS = new Set([320, 640, 960]);
+
+const THUMBNAIL_MAX_PIXELS = 16_777_216;
+
+const THUMBNAIL_MAX_WEBP_DIMENSION = 16_383;
+
+const THUMBNAIL_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+const THUMBNAIL_CACHE_MAX_ENTRIES = 256;
+
+const THUMBNAIL_MAX_CONCURRENT_ENCODES = 4;
+
+interface SharpMetadata {
+  format?: string;
+  pages?: number;
+  depth?: string;
+  space?: string;
+  width?: number;
+  height?: number;
+  orientation?: number;
+}
+
+interface SharpPipeline {
+  timeout(options: { seconds: number }): SharpPipeline;
+  metadata(): Promise<SharpMetadata>;
+  autoOrient(): SharpPipeline;
+  keepIccProfile(): SharpPipeline;
+  toColourspace(space: string): SharpPipeline;
+  resize(options: {
+    width: number;
+    withoutEnlargement?: boolean;
+    fastShrinkOnLoad?: boolean;
+  }): SharpPipeline;
+  webp(options: {
+    quality: number;
+    smartSubsample?: boolean;
+    effort: number;
+  }): SharpPipeline;
+  toBuffer(): Promise<Buffer>;
+}
+
+interface SharpFn {
+  (
+    input: Uint8Array | string,
+    options?: { limitInputPixels?: number | false },
+  ): SharpPipeline;
+  concurrency(n: number): number;
+  cache(options: { memory: number; files: number; items: number }): void;
+}
+
+let sharpLoader: Promise<SharpFn | null> | null = null;
+
+async function loadSharp(): Promise<SharpFn | null> {
+  if (sharpLoader === null) {
+    const specifier = "sharp";
+    sharpLoader = import(specifier)
+      .then((mod: unknown) => {
+        const candidate =
+          typeof mod === "object" && mod !== null && "default" in mod
+            ? (mod as { default: unknown }).default
+            : mod;
+
+        if (typeof candidate !== "function") return null;
+        const fn = candidate as SharpFn;
+        fn.concurrency(1);
+        fn.cache({ memory: 16, files: 0, items: 8 });
+
+        return fn;
+      })
+      .catch(() => null);
+  }
+
+  return sharpLoader;
+}
+
+const thumbnailMemoryCache = new Map<string, Buffer | null>();
+
+let thumbnailMemoryBytes = 0;
+
+const thumbnailInFlight = new Map<string, Promise<Buffer | null>>();
+
+let activeThumbEncodes = 0;
+
+const thumbEncodeWaiters: Array<() => void> = [];
+
+async function withThumbEncodeSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeThumbEncodes >= THUMBNAIL_MAX_CONCURRENT_ENCODES) {
+    await new Promise<void>((resolveWaiter) => {
+      thumbEncodeWaiters.push(resolveWaiter);
+    });
+  }
+
+  activeThumbEncodes += 1;
+
+  try {
+    return await fn();
+  } finally {
+    activeThumbEncodes -= 1;
+    const next = thumbEncodeWaiters.shift();
+
+    if (next !== undefined) next();
+  }
+}
+
+function rememberTeamChatThumb(key: string, buf: Buffer | null): void {
+  if (buf !== null && buf.length > THUMBNAIL_CACHE_MAX_BYTES) return;
+
+  if (thumbnailMemoryCache.has(key)) {
+    const prev = thumbnailMemoryCache.get(key) ?? null;
+    thumbnailMemoryCache.delete(key);
+    thumbnailMemoryBytes -= prev?.length ?? 0;
+  }
+
+  thumbnailMemoryCache.set(key, buf);
+  thumbnailMemoryBytes += buf?.length ?? 0;
+
+  while (
+    thumbnailMemoryCache.size > THUMBNAIL_CACHE_MAX_ENTRIES ||
+    thumbnailMemoryBytes > THUMBNAIL_CACHE_MAX_BYTES
+  ) {
+    const first = thumbnailMemoryCache.entries().next().value;
+
+    if (first === undefined) break;
+    thumbnailMemoryCache.delete(first[0]);
+    thumbnailMemoryBytes -= first[1]?.length ?? 0;
+  }
+}
+
+function isAnimatedPngBytes(input: Uint8Array): boolean {
+  let offset = 8;
+
+  while (offset + 8 <= input.length) {
+    const len =
+      ((input[offset]! << 24) |
+        (input[offset + 1]! << 16) |
+        (input[offset + 2]! << 8) |
+        input[offset + 3]!) >>>
+      0;
+
+    const type = String.fromCharCode(
+      input[offset + 4]!,
+      input[offset + 5]!,
+      input[offset + 6]!,
+      input[offset + 7]!,
+    );
+
+    if (type === "acTL") return true;
+
+    if (type === "IDAT" || type === "IEND") return false;
+    offset += 8 + len + 4;
+  }
+
+  return false;
+}
+
+function parseThumbWidth(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number(raw);
+
+  return Number.isInteger(parsed) && THUMBNAIL_WIDTHS.has(parsed)
+    ? parsed
+    : null;
+}
+
+function entityTagOpaque(tag: string): string {
+  return tag.trim().replace(/^W\//u, "");
+}
+
+function matchesIfNoneMatch(
+  ifNoneMatch: string | undefined,
+  candidateTag: string,
+): boolean {
+  if (!ifNoneMatch) return false;
+  const trimmed = ifNoneMatch.trim();
+
+  if (trimmed === "*") return true;
+
+  return trimmed
+    .split(",")
+    .map(entityTagOpaque)
+    .includes(entityTagOpaque(candidateTag));
+}
+
+async function generateTeamChatThumbnail(args: {
+  dataDir: string;
+  attachmentId: string;
+  blobFullPath: string;
+  width: number;
+}): Promise<Buffer | null> {
+  const diskPath = pathInside(
+    args.dataDir,
+    join("thumbnails", args.attachmentId, `${args.width}.webp`),
+  );
+
+  const memKey = `${args.dataDir}\0${args.attachmentId}:${args.width}`;
+
+  if (thumbnailMemoryCache.has(memKey)) {
+    const cached = thumbnailMemoryCache.get(memKey) ?? null;
+    thumbnailMemoryCache.delete(memKey);
+    thumbnailMemoryCache.set(memKey, cached);
+
+    return cached;
+  }
+
+  const inflight = thumbnailInFlight.get(memKey);
+
+  if (inflight !== undefined) return inflight;
+
+  const operation = (async (): Promise<Buffer | null> => {
+    const onDisk = await readFile(diskPath).catch(() => null);
+
+    if (onDisk !== null) {
+      rememberTeamChatThumb(memKey, onDisk);
+
+      return onDisk;
+    }
+
+    const sharp = await loadSharp();
+
+    if (sharp === null) return null;
+
+    return withThumbEncodeSlot(async () => {
+      const input = await readFile(args.blobFullPath).catch(() => null);
+
+      if (input === null) return null;
+
+      try {
+        const meta = await sharp(input, { limitInputPixels: false })
+          .timeout({ seconds: 15 })
+          .metadata();
+
+        if (
+          (meta.format !== "jpeg" &&
+            meta.format !== "png" &&
+            meta.format !== "webp") ||
+          (meta.pages ?? 1) > 1 ||
+          (meta.depth !== "uchar" && meta.depth !== "ushort") ||
+          (meta.space !== "srgb" &&
+            meta.space !== "rgb16" &&
+            meta.space !== "b-w" &&
+            meta.space !== "grey16") ||
+          meta.width === undefined ||
+          meta.height === undefined ||
+          meta.width * meta.height > THUMBNAIL_MAX_PIXELS
+        ) {
+          rememberTeamChatThumb(memKey, null);
+
+          return null;
+        }
+
+        const rotated = meta.orientation !== undefined && meta.orientation >= 5;
+        const imgW = rotated ? meta.height : meta.width;
+        const imgH = rotated ? meta.width : meta.height;
+
+        if (
+          imgW <= args.width ||
+          Math.ceil((imgH * args.width) / imgW) > THUMBNAIL_MAX_WEBP_DIMENSION
+        ) {
+          rememberTeamChatThumb(memKey, null);
+
+          return null;
+        }
+
+        if (meta.format === "png" && isAnimatedPngBytes(input)) {
+          rememberTeamChatThumb(memKey, null);
+
+          return null;
+        }
+
+        let pipeline = sharp(input, { limitInputPixels: THUMBNAIL_MAX_PIXELS })
+          .autoOrient()
+          .keepIccProfile();
+
+        if (meta.space !== "srgb" || meta.depth !== "uchar") {
+          pipeline = pipeline.toColourspace("srgb");
+        }
+
+        const encoded = await pipeline
+          .resize({
+            width: args.width,
+            withoutEnlargement: true,
+            fastShrinkOnLoad: true,
+          })
+          .timeout({ seconds: 15 })
+          .webp({ quality: 82, smartSubsample: true, effort: 1 })
+          .toBuffer();
+
+        rememberTeamChatThumb(memKey, encoded);
+
+        const tmpThumb = `${diskPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+        void mkdir(dirname(diskPath), { recursive: true })
+          .then(() => writeFile(tmpThumb, encoded))
+          .then(() => rename(tmpThumb, diskPath))
+          .catch(() => rm(tmpThumb, { force: true }).catch(() => undefined));
+
+        return encoded;
+      } catch {
+        rememberTeamChatThumb(memKey, null);
+
+        return null;
+      }
+    });
+  })();
+
+  thumbnailInFlight.set(memKey, operation);
+  void operation.finally(() => thumbnailInFlight.delete(memKey));
+
+  return operation;
+}
 
 const ACTIVE_OR_HTML_MIMES = new Set([
   "image/svg+xml",
@@ -346,6 +665,9 @@ export async function sweepExpiredUploads(args: {
       );
     }
 
+    const thumbDir = pathInside(args.dataDir, join("thumbnails", row.id));
+    await rm(thumbDir, { recursive: true, force: true }).catch(() => undefined);
+
     args.db
       .prepare(`UPDATE attachments SET status = 'deleted' WHERE id = ?`)
       .run(row.id);
@@ -473,6 +795,13 @@ export async function removeAttachmentBlob(args: {
       () => undefined,
     );
   }
+
+  const thumbDir = pathInside(
+    args.dataDir,
+    join("thumbnails", args.attachmentId),
+  );
+
+  await rm(thumbDir, { recursive: true, force: true }).catch(() => undefined);
 }
 
 export function registerTeamChatAttachments(
@@ -725,6 +1054,15 @@ export function registerTeamChatAttachments(
       await mkdir(dirname(blobFullPath), { recursive: true });
       await rename(tmpPath, blobFullPath);
 
+      if (raster !== null && raster.mime !== "image/gif") {
+        void generateTeamChatThumbnail({
+          dataDir,
+          attachmentId: row.id,
+          blobFullPath,
+          width: 640,
+        }).catch(() => undefined);
+      }
+
       db.prepare(
         `UPDATE attachments
          SET status = 'staged',
@@ -810,9 +1148,72 @@ export function registerTeamChatAttachments(
       const safeName = sanitizeFileName(row.file_name);
       const contentType = inline ? row.mime : safeDownloadMime(row.mime);
 
+      const cacheControl =
+        row.status === "attached"
+          ? "private, max-age=31536000, immutable"
+          : "private, max-age=60";
+
+      const requestedWidth =
+        inline && row.mime !== "image/gif"
+          ? parseThumbWidth(context.req.query("w"))
+          : null;
+
+      const origEtag = `"tc-${row.id}-${fileStat.size}-orig"`;
+
+      const thumbEtag =
+        requestedWidth === null
+          ? null
+          : `"tc-${row.id}-${fileStat.size}-w${requestedWidth}"`;
+
+      const ifNoneMatch = context.req.header("if-none-match");
+
+      if (thumbEtag !== null && matchesIfNoneMatch(ifNoneMatch, thumbEtag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag: thumbEtag,
+            "cache-control": cacheControl,
+          },
+        });
+      }
+
+      if (matchesIfNoneMatch(ifNoneMatch, origEtag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag: origEtag,
+            "cache-control": cacheControl,
+          },
+        });
+      }
+
       const disposition = inline
         ? `inline; filename="${safeName}"`
         : `attachment; filename="${safeName}"`;
+
+      if (requestedWidth !== null) {
+        const thumbBytes = await generateTeamChatThumbnail({
+          dataDir,
+          attachmentId: row.id,
+          blobFullPath,
+          width: requestedWidth,
+        });
+
+        if (thumbBytes !== null) {
+          return new Response(new Uint8Array(thumbBytes), {
+            status: 200,
+            headers: {
+              "content-type": "image/webp",
+              "content-length": String(thumbBytes.length),
+              "content-disposition": disposition,
+              "x-content-type-options": "nosniff",
+              "content-security-policy": "sandbox",
+              etag: thumbEtag!,
+              "cache-control": cacheControl,
+            },
+          });
+        }
+      }
 
       const webStream = Readable.toWeb(
         createReadStream(blobFullPath),
@@ -826,7 +1227,8 @@ export function registerTeamChatAttachments(
           "content-disposition": disposition,
           "x-content-type-options": "nosniff",
           "content-security-policy": "sandbox",
-          "cache-control": "private, max-age=3600",
+          etag: origEtag,
+          "cache-control": cacheControl,
         },
       });
     },

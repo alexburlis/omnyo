@@ -186,9 +186,11 @@ describe("GeneratedConversationMessage images", () => {
   it("routes images in generated system messages through the current thread", () => {
     renderChildCompleted("![report](reports/result.png)");
 
-    expect(
-      screen.getByRole("img", { name: "report" }).getAttribute("src"),
-    ).toBe(
+    const report = screen.getByRole("img", { name: "report" });
+    expect(report.getAttribute("src")).toBe(
+      "/api/v1/threads/thr_parent/host-files/workspace/reports/result.png?thumbnailWidth=640&thumbnailMode=fast",
+    );
+    expect(report.getAttribute("data-markdown-image-original-src")).toBe(
       "/api/v1/threads/thr_parent/host-files/workspace/reports/result.png",
     );
   });

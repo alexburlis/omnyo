@@ -36,6 +36,7 @@ import {
   requirePublicProject,
   requirePublicThread,
 } from "../lib/entity-lookup.js";
+import { prewarmAttachmentThumbnails } from "../lib/lossless-thumbnails.js";
 import { LOCAL_OWNER_USER_ID } from "../../request-context.js";
 
 const HEIF_IMAGE_MIME_TYPES = new Set([
@@ -399,6 +400,18 @@ export async function storeAttachment(
     file.type || null,
     ownerUserId,
   );
+
+  if (isImage) {
+    void readAttachmentMetadata(dataDir, projectId, storedName)
+      .then((metadata) =>
+        prewarmAttachmentThumbnails({
+          bytes,
+          metadata,
+          cacheDir: join(dataDir, "cache", "thumbnails"),
+        }),
+      )
+      .catch(() => undefined);
+  }
 
   return {
     type: isImage ? "localImage" : "localFile",
