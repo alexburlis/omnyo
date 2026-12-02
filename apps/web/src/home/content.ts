@@ -94,7 +94,7 @@ export const BEATS = [
     problem: "You step away, and the agent stops to ask a question.",
     title: "Answer from anywhere.",
     detail:
-      "Follow and steer your chats from your phone or any browser with Omnyo connect. Phone notifications wait until you step away from your desk.",
+      "Follow and steer your chats from your phone or any browser with Omnyo connect. With the iPhone app, coming soon, phone notifications wait until you step away from your desk.",
   },
   {
     view: "schedule",
@@ -274,7 +274,7 @@ export const QUESTIONS = [
   {
     question: "Which platforms does it run on?",
     answer:
-      "Mac, Windows, iOS and the web. An Android app is coming. Phones and browsers are screens for the Omnyo server that runs on one of your computers.",
+      "The desktop app is for Mac today, and any browser, including your phone's, opens the Omnyo server that runs on one of your computers. Windows and iPhone apps are coming soon, then Android.",
   },
   {
     question: "Can I bring my existing chats?",

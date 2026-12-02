@@ -139,7 +139,8 @@ export function ComparisonPage({
               Compare side by side <span aria-hidden="true">↓</span>
             </a>
             <a className="fx-link" href="#together">
-              Run both in Omnyo <span aria-hidden="true">↓</span>
+              {body.together.heroLink ?? "Run both in Omnyo"}{" "}
+              <span aria-hidden="true">↓</span>
             </a>
           </div>
         </header>

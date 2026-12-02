@@ -12,13 +12,13 @@ export interface Platform {
 
 export const PLATFORMS: readonly Platform[] = [
   { id: "mac", name: "Mac", action: "Download", href: MACOS_DOWNLOAD_URL },
-  { id: "windows", name: "Windows", action: "Download" },
-  { id: "ios", name: "iOS", action: "App Store" },
+  { id: "windows", name: "Windows", action: "Soon", soon: true },
+  { id: "ios", name: "iOS", action: "Soon", soon: true },
   { id: "web", name: "Web", action: "Open" },
   { id: "android", name: "Android", action: "Soon", soon: true },
 ];
 
-export const PLATFORM_LINE = "Mac · Windows · iOS · Web · Android soon";
+export const PLATFORM_LINE = "Mac · Web · Windows, iOS and Android soon";
 
 export const PLATFORMS_ANCHOR = "/#download";
 
@@ -37,14 +37,14 @@ export const DIRECT_DOWNLOADS: readonly DirectDownload[] = [
   },
   {
     id: "windows",
-    label: "Download for Windows",
-    note: "64-bit Windows",
+    label: "Windows app coming soon",
+    note: "Mac app available today",
   },
   {
     id: "ios",
-    label: "Get Omnyo for iPhone",
-    tabletLabel: "Get Omnyo for iPad",
-    note: "For iPhone and iPad",
+    label: "iPhone app coming soon",
+    tabletLabel: "iPad app coming soon",
+    note: "Works in your browser today",
   },
 ];
 

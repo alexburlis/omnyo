@@ -2,11 +2,11 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Answer your agents from your phone",
-  lede: "Your chats keep running on your own computer, and the iPhone app or any browser lets you follow them, get notified and reply.",
+  lede: "Your chats keep running on your own computer, and your phone's browser lets you follow them and reply. The iPhone app, with push notifications, is coming soon.",
   sections: [
     {
       heading: "Pair your phone with one code",
-      body: "Sign your Omnyo server in to a free Omnyo account and it gets an address like `you.omnyo.link`. Add a mobile device in Settings → Mobile and scan the code with the iPhone app.",
+      body: "Sign your Omnyo server in to a free Omnyo account and it gets an address like `you.omnyo.link`. Open that address in your phone's browser. When the iPhone app arrives, you pair it by scanning a code from Settings → Mobile.",
       bullets: [
         "Codes last 10 minutes and work once",
         "Revoke a lost phone from the omnyo.link dashboard",
@@ -16,7 +16,7 @@ export const page: FeaturePageBody = {
     },
     {
       heading: "A push when a chat needs you",
-      body: "The iPhone app gets a push when a chat finishes, needs your input or fails. While the desktop app sees you at your computer, pushes wait until you step away.",
+      body: "The iPhone app, coming soon, gets a push when a chat finishes, needs your input or fails. While the desktop app sees you at your computer, pushes wait until you step away.",
       bullets: ["Per chat: All activity, Needs input only or Muted"],
       visual: "remote-push",
     },
@@ -49,14 +49,14 @@ export const page: FeaturePageBody = {
     },
     {
       label: "Platforms",
-      value: "iPhone app, or any phone browser. Android app coming soon.",
+      value: "Any phone browser today. iPhone app coming soon, then Android.",
     },
   ],
   faq: [
     {
       question: "Can I use Claude Code from my phone?",
       answer:
-        "Yes, through Omnyo. Claude Code runs as an Omnyo chat on your own computer, and the iPhone app or a phone browser lets you read it and reply. Codex chats work the same way.",
+        "Yes, through Omnyo. Claude Code runs as an Omnyo chat on your own computer, and your phone's browser lets you read it and reply. Codex chats work the same way. An iPhone app is coming soon.",
     },
     {
       question: "Is this Claude Code's own Remote Control?",

@@ -9,7 +9,7 @@ export const meta: FeatureMeta = {
   visual: "remote",
   seoTitle: "Remote Control for Claude Code on Your Phone | Omnyo",
   seoDescription:
-    "Reach the Claude Code and Codex chats on your own Omnyo server from an iPhone or any browser, through Omnyo connect or your own Tailscale network.",
+    "Reach the Claude Code and Codex chats on your own Omnyo server from any phone browser, through Omnyo connect or your own Tailscale network.",
   keyword: "claude code remote control",
   tile: null,
 };

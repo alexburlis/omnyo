@@ -108,7 +108,7 @@ const ROLES = [
   {
     glyph: "phone",
     title: "Your phone steers them all",
-    detail: "iPhone app or any browser",
+    detail: "Any browser, iPhone app soon",
   },
 ] as const;
 

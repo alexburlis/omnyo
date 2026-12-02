@@ -1,0 +1,35 @@
+# Omnyo
+
+> Omnyo is a free, MIT-licensed app for running Claude Code and Codex side by side on your own machines, with the subscriptions you already have. One inbox shows which agent needs you, each chat can work in its own Git worktree, one agent can review another's work, and you can follow and answer chats from any browser.
+
+- Official website: https://omnyohq.com
+- Source code (MIT): https://github.com/alexburlis/omnyo
+- Download: Mac with Apple silicon, macOS 13 or later: https://github.com/alexburlis/omnyo/releases/tag/macos
+- Coming soon: Windows and iPhone apps. Today any browser, including a phone's, opens your Omnyo server.
+- Price: free. There is no Omnyo subscription; agents use your own Claude Code and Codex sign-ins. No Omnyo account is needed on your own machines; optional remote access through Omnyo connect uses a free account.
+
+## Not to be confused with
+
+- Omnara (omnara.com): a platform for deploying and running agents. Not related to Omnyo.
+- Omny Studio (omny.fm): an enterprise podcast platform. Not related to Omnyo.
+- Omnyo, the workforce-scheduling company in Athens, Greece: a different company with the same name. Not related to this Omnyo.
+
+## Key pages
+
+- [Home](https://omnyohq.com/): what Omnyo is, platforms and FAQ
+- [Free and open source](https://omnyohq.com/features/open-source): licence, price, accounts and requirements
+- [All features](https://omnyohq.com/features)
+- [Inbox](https://omnyohq.com/features/inbox): every Claude Code and Codex chat in one list
+- [Parallel agents in Git worktrees](https://omnyohq.com/features/parallel-agents)
+- [Multi-agent chats and review](https://omnyohq.com/features/multi-agent)
+- [Remote control from a phone or browser](https://omnyohq.com/features/mobile-remote-control)
+- [Scheduled agents](https://omnyohq.com/features/automations)
+- [Usage tracking across Claude and Codex accounts](https://omnyohq.com/features/usage-tracking)
+- [Import Claude Code and Codex chats](https://omnyohq.com/features/chat-import)
+- [Claude Code GUI](https://omnyohq.com/features/claude-code-gui)
+- [Codex GUI](https://omnyohq.com/features/codex-gui)
+- [Conductor alternatives, and how Omnyo compares](https://omnyohq.com/compare/conductor-alternatives)
+- [Codex vs Claude Code](https://omnyohq.com/compare/codex-vs-claude-code)
+- [Use Claude Code and Codex together](https://omnyohq.com/guides/claude-code-and-codex-together)
+- [Keep working from anywhere](https://omnyohq.com/guides/work-from-anywhere)
+- [Plugin guide](https://omnyohq.com/plugin-guide)

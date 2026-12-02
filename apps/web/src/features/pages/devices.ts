@@ -10,7 +10,7 @@ export const page: FeaturePageBody = {
       bullets: [
         "Server: macOS, Linux, Windows through WSL2, or Windows 11 natively in alpha.",
         "Machines that run agents: any other Mac, Windows or Linux computer you add.",
-        "Screens: the desktop app, the iPhone app or any browser. They run nothing themselves, so closing one leaves your agents running.",
+        "Screens: the Mac desktop app or any browser, and soon the iPhone app. They run nothing themselves, so closing one leaves your agents running.",
       ],
       visual: "devices-machines",
     },
@@ -32,7 +32,7 @@ export const page: FeaturePageBody = {
         "Omnyo connect gives your server an address such as `https://you.omnyo.link` through Omnyo's relay, with a free account. The relay terminates TLS, so traffic through it is not end-to-end encrypted.",
         "Tailscale Serve keeps traffic on your own tailnet, and Tailscale's access rules decide who gets in.",
         "On a network you trust, `omnyo-app --server-bind-host 0.0.0.0` opens the server to the LAN. That API has no sign-in, so never expose it to the internet.",
-        "Pair the iPhone app with a code from Settings → Mobile, and switch the desktop app between servers from its Server menu.",
+        "Open your server's address in any phone browser, and switch the desktop app between servers from its Server menu. The iPhone app, coming soon, pairs with a code from Settings → Mobile.",
       ],
       visual: "devices-routes",
     },

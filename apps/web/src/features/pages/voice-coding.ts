@@ -6,7 +6,7 @@ export const page: FeaturePageBody = {
   sections: [
     {
       heading: "Speak on your phone, the Mac transcribes",
-      body: "Dictate in the iPhone app or any browser. The recording goes to the Mac that runs your Omnyo server, which transcribes it and puts the text in your draft.",
+      body: "Dictate in any browser, including your phone's, and in the iPhone app when it arrives. The recording goes to the Mac that runs your Omnyo server, which transcribes it and puts the text in your draft.",
       bullets: ["The phone does no transcription itself"],
       visual: "voice-phone",
     },

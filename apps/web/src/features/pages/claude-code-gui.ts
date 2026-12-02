@@ -39,7 +39,7 @@ export const page: FeaturePageBody = {
     {
       label: "Platforms",
       value:
-        "Mac with Apple silicon (macOS 13 or later), Windows, iPhone and the web.",
+        "Mac with Apple silicon (macOS 13 or later) and the web. Windows and iPhone apps are coming soon.",
     },
     {
       label: "Account",

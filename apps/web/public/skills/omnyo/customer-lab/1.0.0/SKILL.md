@@ -28,13 +28,13 @@ Reduce the request to a decision: what changed, which person is affected, what t
 
 ## 2. Route to the right method
 
-| Question or change                                                                              | Primary skill               | Add a linked method only for a separate necessary question                           |
-| ----------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| Page comprehension, positioning, credibility, CTA, campaign destination, pricing presentation   | `landing-page-tester`       | Onboarding if reaching first value is also in scope                                  |
-| Signup, install, permissions, account connection, initial setup, first useful result            | `onboarding-tester`         | Developer adoption if following public technical instructions is the key uncertainty |
-| Returning-user task, context switching, persistence, output correctness, interruption, recovery | `product-workflow-tester`   | Onboarding only when setup changed too                                               |
-| Developer quickstart, library/component/SDK/CLI adoption, customization, integration            | `developer-adoption-tester` | Landing page for a separate acquisition question                                     |
-| Concept, package, proposed price, feature tradeoff, reasons to try/buy/switch                   | `buyer-offer-panel`         | Landing page if the actual presentation is also being tested                         |
+| Question or change | Primary skill | Add a linked method only for a separate necessary question |
+| --- | --- | --- |
+| Page comprehension, positioning, credibility, CTA, campaign destination, pricing presentation | `landing-page-tester` | Onboarding if reaching first value is also in scope |
+| Signup, install, permissions, account connection, initial setup, first useful result | `onboarding-tester` | Developer adoption if following public technical instructions is the key uncertainty |
+| Returning-user task, context switching, persistence, output correctness, interruption, recovery | `product-workflow-tester` | Onboarding only when setup changed too |
+| Developer quickstart, library/component/SDK/CLI adoption, customization, integration | `developer-adoption-tester` | Landing page for a separate acquisition question |
+| Concept, package, proposed price, feature tradeoff, reasons to try/buy/switch | `buyer-offer-panel` | Landing page if the actual presentation is also being tested |
 
 Route by the decision, not a keyword. A rewritten pricing-page explanation is not automatically a purchase-intent panel. Do not run all five merely because they are available.
 

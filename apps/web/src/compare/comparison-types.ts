@@ -45,6 +45,8 @@ export interface ComparisonSource {
 
 export interface ComparisonTogether {
   heading: string;
+  /** Hero link to this section. Defaults to "Run both in Omnyo". */
+  heroLink?: string;
   lede: string;
   visual: string;
   sections: readonly FeatureSection[];
