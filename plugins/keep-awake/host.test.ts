@@ -178,6 +178,7 @@ describe("builtin Keep Awake host entry", () => {
   it("does not retain a worker lease when setEnabled(true) runs with an aborted lifecycle", () => {
     const spawn = vi.fn(() => createChild());
     const retainWorker = vi.fn(() => ({ dispose: vi.fn() }));
+
     const entry = createKeepAwakeHostEntry({
       platform: "darwin",
       pid: 1234,
@@ -187,14 +188,11 @@ describe("builtin Keep Awake host entry", () => {
     const controller = new AbortController();
     controller.abort();
 
-    const result = entry.handlers.setEnabled(
-      { enabled: true },
-      {
-        signal: controller.signal,
-        lifecycle: { signal: controller.signal },
-        experimental_retainWorker: retainWorker,
-      } as unknown as Parameters<typeof entry.handlers.setEnabled>[1],
-    );
+    const result = entry.handlers.setEnabled({ enabled: true }, {
+      signal: controller.signal,
+      lifecycle: { signal: controller.signal },
+      experimental_retainWorker: retainWorker,
+    } as unknown as Parameters<typeof entry.handlers.setEnabled>[1]);
 
     expect(result).toEqual({ enabled: false, supported: true });
     expect(spawn).not.toHaveBeenCalled();

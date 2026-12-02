@@ -128,17 +128,53 @@ export function createMobileRealtime(
 
   const connectionStateCallbacks = new Set<() => void>();
 
+  type RealtimeLifecycle =
+    | { kind: "disposed" }
+    | {
+        kind: "active";
+        desired: "disconnected" | "connected";
+        suspended: boolean;
+      };
+
+  type HeartbeatState =
+    | { kind: "stopped" }
+    | { kind: "idle"; pingTimer: ReturnType<typeof setInterval> }
+    | {
+        kind: "awaiting-pong";
+        pingTimer: ReturnType<typeof setInterval>;
+        pongTimer: ReturnType<typeof setTimeout>;
+      };
+
   let activeRawSocket: RealtimeSocketLike | null = null;
   let sdkUnsubscribes: OmnyoRealtimeUnsubscribe[] = [];
-  let started = false;
-  let suspended = false;
-  let disposed = false;
+
+  let lifecycle: RealtimeLifecycle = {
+    kind: "active",
+    desired: "disconnected",
+    suspended: false,
+  };
+
   let hasConnected = false;
-  let pingTimer: ReturnType<typeof setInterval> | null = null;
-  let pongTimer: ReturnType<typeof setTimeout> | null = null;
+  let heartbeat: HeartbeatState = { kind: "stopped" };
   let lastServerActivityAt = 0;
   let disconnectedAt: number | null = null;
   let connectionState: MobileRealtimeConnectionState = "connecting";
+
+  function isDisposed(): boolean {
+    return lifecycle.kind === "disposed";
+  }
+
+  function isSuspended(): boolean {
+    return lifecycle.kind === "active" && lifecycle.suspended;
+  }
+
+  function isRunnable(): boolean {
+    return (
+      lifecycle.kind === "active" &&
+      lifecycle.desired === "connected" &&
+      !lifecycle.suspended
+    );
+  }
 
   function setConnectionState(next: MobileRealtimeConnectionState): void {
     if (connectionState === next) return;
@@ -154,19 +190,20 @@ export function createMobileRealtime(
   }
 
   function clearPongTimer(): void {
-    if (pongTimer !== null) {
-      clearTimeout(pongTimer);
-      pongTimer = null;
-    }
+    if (heartbeat.kind !== "awaiting-pong") return;
+    clearTimeout(heartbeat.pongTimer);
+    heartbeat = { kind: "idle", pingTimer: heartbeat.pingTimer };
   }
 
   function stopPingLoop(): void {
-    if (pingTimer !== null) {
-      clearInterval(pingTimer);
-      pingTimer = null;
+    if (heartbeat.kind === "stopped") return;
+    clearInterval(heartbeat.pingTimer);
+
+    if (heartbeat.kind === "awaiting-pong") {
+      clearTimeout(heartbeat.pongTimer);
     }
 
-    clearPongTimer();
+    heartbeat = { kind: "stopped" };
   }
 
   function sendPing(): void {
@@ -175,18 +212,24 @@ export function createMobileRealtime(
     if (Date.now() - lastServerActivityAt < REALTIME_PONG_TIMEOUT_MS) return;
     sendRaw({ type: "ping" });
 
-    if (pongTimer !== null) return;
-    pongTimer = setTimeout(() => {
-      pongTimer = null;
+    if (heartbeat.kind !== "idle") return;
+    const pingTimer = heartbeat.pingTimer;
+
+    const pongTimer = setTimeout(() => {
+      if (heartbeat.kind !== "awaiting-pong") return;
+      heartbeat = { kind: "idle", pingTimer };
       reconnectNow();
     }, REALTIME_PONG_TIMEOUT_MS);
+
+    heartbeat = { kind: "awaiting-pong", pingTimer, pongTimer };
   }
 
   function startPingLoop(): void {
-    if (pingTimer !== null) return;
+    if (heartbeat.kind !== "stopped") return;
 
     if (!activeRawSocket || activeRawSocket.readyState !== SOCKET_OPEN) return;
-    pingTimer = setInterval(sendPing, REALTIME_PING_INTERVAL_MS);
+    const pingTimer = setInterval(sendPing, REALTIME_PING_INTERVAL_MS);
+    heartbeat = { kind: "idle", pingTimer };
   }
 
   function noteServerActivity(): void {
@@ -214,7 +257,7 @@ export function createMobileRealtime(
   }
 
   function emitChanged(message: ChangedMessage): void {
-    if (disposed) return;
+    if (isDisposed()) return;
 
     for (const callback of changedCallbacks) callback(message);
   }
@@ -237,16 +280,20 @@ export function createMobileRealtime(
   const websocketFactory: MobileSdkRealtimeSocketFactory = (url) => {
     const raw = socketFactory(url);
     activeRawSocket = raw;
-    let rawOpened = false;
-    let rawClosed = false;
-    let rawErrorMessage: string | null = null;
-    let connectionTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const clearConnectionTimer = () => {
-      if (connectionTimer !== null) {
-        clearTimeout(connectionTimer);
-        connectionTimer = null;
-      }
+    type RawSocketPhase =
+      | {
+          kind: "opening";
+          timer: ReturnType<typeof setTimeout>;
+          errorMessage: string | null;
+        }
+      | { kind: "open" }
+      | { kind: "closed" };
+
+    const clearConnectionTimer = (
+      current: Extract<RawSocketPhase, { kind: "opening" }>,
+    ) => {
+      clearTimeout(current.timer);
     };
 
     const adapter: MobileSdkRealtimeSocket = {
@@ -255,32 +302,38 @@ export function createMobileRealtime(
       onmessage: null,
       onopen: null,
       get readyState() {
-        return rawClosed ? 3 : raw.readyState;
+        return rawPhase.kind === "closed" ? 3 : raw.readyState;
       },
       send() {},
       close() {
-        if (rawClosed) return;
-        rawClosed = true;
-        clearConnectionTimer();
+        if (rawPhase.kind === "closed") return;
+
+        if (rawPhase.kind === "opening") {
+          clearConnectionTimer(rawPhase);
+        }
+
+        rawPhase = { kind: "closed" };
         teardownRawSocket(raw);
       },
     };
 
-    connectionTimer = setTimeout(() => {
-      connectionTimer = null;
-
-      if (rawClosed || activeRawSocket !== raw) return;
-      rawClosed = true;
-      teardownRawSocket(raw);
-      setConnectionState(hasConnected ? "reconnecting" : "connecting");
-      emitConnectFailed("handshake timeout");
-      adapter.onclose?.();
-    }, connectionTimeoutMs);
+    let rawPhase: RawSocketPhase = {
+      kind: "opening",
+      timer: setTimeout(() => {
+        if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
+        rawPhase = { kind: "closed" };
+        teardownRawSocket(raw);
+        setConnectionState(hasConnected ? "reconnecting" : "connecting");
+        emitConnectFailed("handshake timeout");
+        adapter.onclose?.();
+      }, connectionTimeoutMs),
+      errorMessage: null,
+    };
 
     raw.onopen = () => {
-      if (rawClosed || activeRawSocket !== raw) return;
-      rawOpened = true;
-      clearConnectionTimer();
+      if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
+      clearConnectionTimer(rawPhase);
+      rawPhase = { kind: "open" };
       const previousDisconnectedAt = disconnectedAt;
       disconnectedAt = null;
       lastServerActivityAt = Date.now();
@@ -305,7 +358,7 @@ export function createMobileRealtime(
     };
 
     raw.onmessage = (event) => {
-      if (rawClosed || activeRawSocket !== raw) return;
+      if (rawPhase.kind === "closed" || activeRawSocket !== raw) return;
 
       if (typeof event.data !== "string") return;
       noteServerActivity();
@@ -344,18 +397,23 @@ export function createMobileRealtime(
     };
 
     raw.onclose = (event) => {
-      if (rawClosed || activeRawSocket !== raw) return;
-      rawClosed = true;
-      clearConnectionTimer();
+      if (rawPhase.kind === "closed" || activeRawSocket !== raw) return;
+      const previousPhase = rawPhase;
+
+      if (previousPhase.kind === "opening") {
+        clearConnectionTimer(previousPhase);
+      }
+
+      rawPhase = { kind: "closed" };
       activeRawSocket = null;
 
-      if (disposed) return;
+      if (isDisposed()) return;
 
-      if (!rawOpened) {
+      if (previousPhase.kind === "opening") {
         const message =
-          rawErrorMessage ?? (event.reason.length > 0 ? event.reason : null);
+          previousPhase.errorMessage ??
+          (event.reason.length > 0 ? event.reason : null);
 
-        rawErrorMessage = null;
         markSocketLost(Date.now());
         emitConnectFailed(message);
         adapter.onclose?.();
@@ -363,7 +421,7 @@ export function createMobileRealtime(
         return;
       }
 
-      if (pongTimer !== null) {
+      if (heartbeat.kind === "awaiting-pong") {
         markSocketLost(lastServerActivityAt);
         detachSdkListeners();
         attachSdkListeners();
@@ -376,9 +434,11 @@ export function createMobileRealtime(
     };
 
     raw.onerror = (event) => {
-      if (rawClosed || activeRawSocket !== raw) return;
+      if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
 
-      if (event.message !== null) rawErrorMessage = event.message;
+      if (event.message !== null) {
+        rawPhase = { ...rawPhase, errorMessage: event.message };
+      }
     };
 
     return adapter;
@@ -391,7 +451,7 @@ export function createMobileRealtime(
   });
 
   function attachSdkListeners(): void {
-    if (sdkUnsubscribes.length > 0 || disposed || suspended || !started) return;
+    if (sdkUnsubscribes.length > 0 || !isRunnable()) return;
 
     sdkUnsubscribes = [
       sdk.subscribe({ event: "thread:changed", callback: emitChanged }),
@@ -412,7 +472,7 @@ export function createMobileRealtime(
   }
 
   function reconnectNow(): void {
-    if (disposed || suspended || !started) return;
+    if (!isRunnable()) return;
 
     if (activeRawSocket !== null) {
       const watermark =
@@ -430,7 +490,7 @@ export function createMobileRealtime(
   }
 
   function probeOrReconnect(): void {
-    if (disposed || suspended || !started) return;
+    if (!isRunnable()) return;
 
     if (!activeRawSocket) {
       if (sdkUnsubscribes.length > 0) reconnectNow();
@@ -451,14 +511,17 @@ export function createMobileRealtime(
 
   return {
     connect() {
-      if (disposed) return;
-      started = true;
+      if (lifecycle.kind !== "active") return;
+      lifecycle = { ...lifecycle, desired: "connected" };
 
-      if (suspended) return;
+      if (lifecycle.suspended) return;
       attachSdkListeners();
     },
     disconnect() {
-      started = false;
+      if (lifecycle.kind === "active") {
+        lifecycle = { ...lifecycle, desired: "disconnected" };
+      }
+
       stopPingLoop();
       const hadSocket = activeRawSocket !== null;
       detachSdkListeners();
@@ -470,26 +533,29 @@ export function createMobileRealtime(
       setConnectionState("connecting");
     },
     suspend() {
-      if (suspended) return;
-      suspended = true;
+      if (lifecycle.kind !== "active" || lifecycle.suspended) return;
+      const wasConnected = lifecycle.desired === "connected";
+      lifecycle = { ...lifecycle, suspended: true };
       detachSdkListeners();
 
-      if (started) {
+      if (wasConnected) {
         markSocketLost(Date.now());
       } else {
         stopPingLoop();
       }
     },
     resume() {
-      if (!suspended) {
+      if (lifecycle.kind !== "active") return;
+
+      if (!lifecycle.suspended) {
         probeOrReconnect();
 
         return;
       }
 
-      suspended = false;
+      lifecycle = { ...lifecycle, suspended: false };
 
-      if (!started || disposed) return;
+      if (lifecycle.desired !== "connected") return;
       attachSdkListeners();
     },
     probeOrReconnect,
@@ -508,11 +574,10 @@ export function createMobileRealtime(
     onConnectionStateChange: (callback) =>
       listen(connectionStateCallbacks, callback),
     getConnectionState: () => connectionState,
-    isSuspended: () => suspended,
+    isSuspended,
     dispose() {
-      if (disposed) return;
-      disposed = true;
-      started = false;
+      if (lifecycle.kind === "disposed") return;
+      lifecycle = { kind: "disposed" };
       stopPingLoop();
       detachSdkListeners();
       changedCallbacks.clear();

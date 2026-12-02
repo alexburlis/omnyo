@@ -48,7 +48,7 @@ export function profileStorageKey(profileId: string): string {
   return `${PROFILE_STORAGE_KEY_PREFIX}${profileId}`;
 }
 
-export type ProfileStoreStatus = "idle" | "loading" | "ready";
+export type ProfileStoreStatus = "idle" | "loading" | "ready" | "error";
 
 export interface ProfileStoreState {
   status: ProfileStoreStatus;
@@ -85,6 +85,10 @@ function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(
     Object.entries(value).filter(([, v]) => v !== undefined),
   ) as T;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function serializeProfile(profile: ServerProfile): string {
@@ -140,8 +144,31 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     for (const listener of listeners) listener();
   }
 
+  async function persist<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      setState({
+        ...state,
+        status: "error",
+        loadError: errorMessage(error),
+      });
+      throw error;
+    }
+  }
+
   async function writeIndex(index: ProfileIndex): Promise<void> {
-    await storage.setItem(PROFILE_INDEX_STORAGE_KEY, JSON.stringify(index));
+    await persist(() =>
+      storage.setItem(PROFILE_INDEX_STORAGE_KEY, JSON.stringify(index)),
+    );
+  }
+
+  async function writeProfileItem(key: string, json: string): Promise<void> {
+    await persist(() => storage.setItem(key, json));
+  }
+
+  async function deleteProfileItem(key: string): Promise<void> {
+    await persist(() => storage.deleteItem(key));
   }
 
   function currentIndex(): ProfileIndex {
@@ -152,59 +179,68 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
   }
 
   async function doLoad(): Promise<ProfileStoreState> {
-    setState({ ...state, status: "loading" });
-    const savedIndex = await storage.getItem(PROFILE_INDEX_STORAGE_KEY);
-    const index = parseIndex(savedIndex);
+    setState({ ...state, status: "loading", loadError: null });
 
-    const loaded = await Promise.all(
-      index.ids.map(async (id) => ({
-        id,
-        profile: parseProfile(await storage.getItem(profileStorageKey(id))),
-      })),
-    );
+    try {
+      const savedIndex = await storage.getItem(PROFILE_INDEX_STORAGE_KEY);
+      const index = parseIndex(savedIndex);
 
-    const profiles: ServerProfile[] = [];
-    const loadError: string | null = null;
+      const loaded = await Promise.all(
+        index.ids.map(async (id) => ({
+          id,
+          profile: parseProfile(await storage.getItem(profileStorageKey(id))),
+        })),
+      );
 
-    for (const { id, profile } of loaded) {
-      if (profile && profile.id === id) {
-        profiles.push(profile);
-      } else {
-        throw new Error(
-          "Saved server profile could not be read. No profiles were replaced.",
-        );
+      const profiles: ServerProfile[] = [];
+
+      for (const { id, profile } of loaded) {
+        if (profile && profile.id === id) {
+          profiles.push(profile);
+        } else {
+          throw new Error(
+            "Saved server profile could not be read. No profiles were replaced.",
+          );
+        }
       }
+
+      const migratedProfiles = profiles.map((profile) => {
+        const serverUrl =
+          migrateLegacyRelayServerUrl(profile.serverUrl) ??
+          (profile.mode === "direct"
+            ? migrateLegacyPrivateServerUrl(profile.serverUrl)
+            : null);
+
+        return serverUrl === null ? profile : { ...profile, serverUrl };
+      });
+
+      await Promise.all(
+        migratedProfiles.map((profile, idx) =>
+          profile !== profiles[idx]
+            ? storage.setItem(
+                profileStorageKey(profile.id),
+                serializeProfile(profile),
+              )
+            : Promise.resolve(),
+        ),
+      );
+
+      setState({
+        status: "ready",
+        profiles: migratedProfiles,
+        activeProfileId: index.activeProfileId,
+        loadError: null,
+      });
+
+      return state;
+    } catch (error) {
+      setState({
+        ...state,
+        status: "error",
+        loadError: errorMessage(error),
+      });
+      throw error;
     }
-
-    const migratedProfiles = profiles.map((profile) => {
-      const serverUrl =
-        migrateLegacyRelayServerUrl(profile.serverUrl) ??
-        (profile.mode === "direct"
-          ? migrateLegacyPrivateServerUrl(profile.serverUrl)
-          : null);
-
-      return serverUrl === null ? profile : { ...profile, serverUrl };
-    });
-
-    await Promise.all(
-      migratedProfiles.map((profile, idx) =>
-        profile !== profiles[idx]
-          ? storage.setItem(
-              profileStorageKey(profile.id),
-              serializeProfile(profile),
-            )
-          : Promise.resolve(),
-      ),
-    );
-
-    setState({
-      status: "ready",
-      profiles: migratedProfiles,
-      activeProfileId: index.activeProfileId,
-      loadError,
-    });
-
-    return state;
   }
 
   function load(): Promise<ProfileStoreState> {
@@ -246,7 +282,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
         });
 
         const json = serializeProfile(profile);
-        await storage.setItem(profileStorageKey(profile.id), json);
+        await writeProfileItem(profileStorageKey(profile.id), json);
         const profiles = [...state.profiles, profile];
         const activeProfileId = state.activeProfileId ?? profile.id;
         await writeIndex({ ids: profiles.map((p) => p.id), activeProfileId });
@@ -271,7 +307,10 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
         const merged = { ...existing, ...withoutUndefined(patch) };
         const profile = serverProfileSchema.parse(merged);
-        await storage.setItem(profileStorageKey(id), serializeProfile(profile));
+        await writeProfileItem(
+          profileStorageKey(id),
+          serializeProfile(profile),
+        );
         setState({
           ...state,
           profiles: state.profiles.map((p) => (p.id === id ? profile : p)),
@@ -293,7 +332,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
         await writeIndex({ ids: profiles.map((p) => p.id), activeProfileId });
         setState({ ...state, profiles, activeProfileId });
-        await storage.deleteItem(profileStorageKey(id));
+        await deleteProfileItem(profileStorageKey(id));
       });
     },
 

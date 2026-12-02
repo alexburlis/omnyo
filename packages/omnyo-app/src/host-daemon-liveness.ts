@@ -28,21 +28,42 @@ function systemLoadPerCpu(): number {
 export function startHostDaemonLivenessMonitor(
   args: HostDaemonLivenessMonitorArgs,
 ) {
+  type LivenessState =
+    | {
+        kind: "scheduled";
+        timer: ReturnType<typeof setTimeout>;
+        overloadReported: boolean;
+      }
+    | {
+        kind: "probing";
+        request: AbortController;
+        timeout: ReturnType<typeof setTimeout>;
+        overloadReported: boolean;
+      }
+    | { kind: "stopped" };
+
   const healthUrl = `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${args.port}${DEFAULT_HOST_DAEMON_LOCAL_HEALTH_PATH}`;
   let lastHealthyAt = performance.now();
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout>;
-  let activeRequest: AbortController | null = null;
-  let overloadReported = false;
+  let state: LivenessState = { kind: "stopped" };
+
+  function currentState(): LivenessState {
+    return state;
+  }
 
   function stop(): void {
-    stopped = true;
-    clearTimeout(timer);
-    activeRequest?.abort();
+    if (state.kind === "scheduled") {
+      clearTimeout(state.timer);
+    } else if (state.kind === "probing") {
+      clearTimeout(state.timeout);
+      state.request.abort();
+    }
+
+    state = { kind: "stopped" };
   }
 
   async function check(expectedAt: number): Promise<void> {
-    if (stopped) return;
+    if (state.kind !== "scheduled") return;
+    let overloadReported = state.overloadReported;
 
     if (Date.now() - expectedAt > PROBE_INTERVAL_MS) {
       lastHealthyAt = performance.now();
@@ -50,9 +71,9 @@ export function startHostDaemonLivenessMonitor(
 
     const startedAt = Date.now();
     const request = new AbortController();
-    activeRequest = request;
     const timeout = setTimeout(() => request.abort(), PROBE_TIMEOUT_MS);
     timeout.unref();
+    state = { kind: "probing", request, timeout, overloadReported };
     let healthy = false;
 
     try {
@@ -64,10 +85,9 @@ export function startHostDaemonLivenessMonitor(
       healthy = false;
     } finally {
       clearTimeout(timeout);
-      activeRequest = null;
     }
 
-    if (stopped) return;
+    if (currentState().kind !== "probing") return;
 
     if (
       healthy ||
@@ -79,8 +99,7 @@ export function startHostDaemonLivenessMonitor(
     const unresponsiveForMs = performance.now() - lastHealthyAt;
 
     if (unresponsiveForMs < UNRESPONSIVE_TIMEOUT_MS) {
-      overloadReported = false;
-      schedule();
+      schedule(false);
 
       return;
     }
@@ -96,7 +115,7 @@ export function startHostDaemonLivenessMonitor(
         args.onOverloadedDelay(unresponsiveForMs, loadPerCpu);
       }
 
-      schedule();
+      schedule(overloadReported);
 
       return;
     }
@@ -105,15 +124,18 @@ export function startHostDaemonLivenessMonitor(
     args.onUnresponsive(unresponsiveForMs);
   }
 
-  function schedule(): void {
+  function schedule(overloadReported: boolean): void {
     const expectedAt = Date.now() + PROBE_INTERVAL_MS;
-    timer = setTimeout(() => {
+
+    const timer = setTimeout(() => {
       void check(expectedAt);
     }, PROBE_INTERVAL_MS);
+
     timer.unref();
+    state = { kind: "scheduled", timer, overloadReported };
   }
 
-  schedule();
+  schedule(false);
 
   return { stop };
 }

@@ -257,33 +257,41 @@ export async function runNightlyBackup(
 }
 
 export function startBackupSchedule(options: NightlyBackupOptions): () => void {
-  let timer: NodeJS.Timeout | null = null;
-  let stopped = false;
+  type BackupScheduleState =
+    | { kind: "scheduled"; timer: NodeJS.Timeout }
+    | { kind: "running" }
+    | { kind: "stopped" };
+
+  let scheduleState: BackupScheduleState = { kind: "running" };
   let previousAt = Number.NEGATIVE_INFINITY;
 
   pruneExpiredBackups(options);
 
   function schedule(): void {
+    if (scheduleState.kind === "stopped") return;
     const now = options.now();
     const at = nextBackupAt(Math.max(now, previousAt));
     previousAt = at;
 
-    timer = setTimeout(() => {
-      timer = null;
+    const timer = setTimeout(() => {
+      if (scheduleState.kind !== "scheduled") return;
+      scheduleState = { kind: "running" };
       void runNightlyBackup(options).finally(() => {
-        if (!stopped) schedule();
+        if (scheduleState.kind !== "stopped") schedule();
       });
     }, at - now);
 
     timer.unref();
+    scheduleState = { kind: "scheduled", timer };
   }
 
   schedule();
 
   return () => {
-    stopped = true;
+    if (scheduleState.kind === "scheduled") {
+      clearTimeout(scheduleState.timer);
+    }
 
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    scheduleState = { kind: "stopped" };
   };
 }

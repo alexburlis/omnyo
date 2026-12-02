@@ -280,9 +280,14 @@ it("migrates active and inactive relay profiles in place and retries a partial w
 
   const { store } = makeStore(storage);
   await expect(store.load()).rejects.toThrow("storage failure");
-  expect(store.getSnapshot().status).toBe("loading");
+  expect(store.getSnapshot()).toMatchObject({
+    status: "error",
+    loadError: "storage failure",
+  });
   fail = false;
   const state = await store.load();
+  expect(state.status).toBe("ready");
+  expect(state.loadError).toBeNull();
   expect(state.activeProfileId).toBe("active");
   expect(state.profiles).toEqual([
     { ...profiles[0], serverUrl: "https://bee.omnyo.link" },
@@ -296,4 +301,56 @@ it("migrates active and inactive relay profiles in place and retries a partial w
     profiles: state.profiles,
   });
   expect(storage.entries).toEqual(bytes);
+});
+
+it("transitions to explicit error state on unreadable load and persistence failure, then recovers", async () => {
+  const storage = createMemorySecureStorage({
+    [PROFILE_INDEX_STORAGE_KEY]: JSON.stringify({
+      ids: ["broken"],
+      activeProfileId: "broken",
+    }),
+  });
+
+  const { store } = makeStore(storage);
+
+  await expect(store.load()).rejects.toThrow(
+    "Saved server profile could not be read",
+  );
+  expect(store.getSnapshot()).toMatchObject({
+    status: "error",
+    loadError:
+      "Saved server profile could not be read. No profiles were replaced.",
+  });
+
+  await storage.setItem(
+    PROFILE_INDEX_STORAGE_KEY,
+    JSON.stringify({ ids: [], activeProfileId: null }),
+  );
+  await expect(store.load()).resolves.toMatchObject({
+    status: "ready",
+    loadError: null,
+    profiles: [],
+  });
+
+  const write = storage.setItem.bind(storage);
+  let failWrite = true;
+  storage.setItem = async (key, value) => {
+    if (failWrite && key === PROFILE_INDEX_STORAGE_KEY)
+      throw new Error("disk full");
+    await write(key, value);
+  };
+
+  await expect(store.addProfile(direct)).rejects.toThrow("disk full");
+  expect(store.getSnapshot()).toMatchObject({
+    status: "error",
+    loadError: "disk full",
+  });
+
+  failWrite = false;
+  const recovered = await store.load();
+  expect(recovered).toMatchObject({
+    status: "ready",
+    loadError: null,
+    profiles: [],
+  });
 });

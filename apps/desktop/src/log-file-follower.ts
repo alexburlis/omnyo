@@ -68,13 +68,20 @@ function lastLines(text: string, count: number): string {
 export function createLogFileFollower(
   args: CreateLogFileFollowerArgs,
 ): LogFileFollower {
-  let stopped = false;
+  type FollowerState =
+    | { kind: "active"; timer: ReturnType<typeof setTimeout> | null }
+    | { kind: "stopped" };
+
+  let followerState: FollowerState = { kind: "active", timer: null };
   let offset = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
   let decoder = new StringDecoder("utf8");
 
+  function isStopped(): boolean {
+    return followerState.kind === "stopped";
+  }
+
   const emit = (text: string): void => {
-    if (!stopped && text.length > 0) {
+    if (!isStopped() && text.length > 0) {
       args.onChunk(text);
     }
   };
@@ -117,21 +124,23 @@ export function createLogFileFollower(
   function schedule(read: () => Promise<void>): void {
     read()
       .catch((error: unknown) => {
-        if (!stopped) {
+        if (!isStopped()) {
           args.onError(
             error instanceof Error ? error : new Error(String(error)),
           );
         }
       })
       .finally(() => {
-        if (stopped) {
+        if (followerState.kind !== "active") {
           return;
         }
 
-        timer = setTimeout(
+        const timer = setTimeout(
           () => schedule(readAppended),
           args.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
         );
+
+        followerState = { kind: "active", timer };
       });
   }
 
@@ -139,12 +148,11 @@ export function createLogFileFollower(
 
   return {
     stop() {
-      stopped = true;
-
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
+      if (followerState.kind === "active" && followerState.timer !== null) {
+        clearTimeout(followerState.timer);
       }
+
+      followerState = { kind: "stopped" };
     },
   };
 }

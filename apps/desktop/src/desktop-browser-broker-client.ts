@@ -163,33 +163,65 @@ export function createDesktopBrowserBrokerClient(args: {
   homeDir: string;
   getServerUrl(): string;
 }) {
-  let socket: WebSocket | null = null;
-  let retry: ReturnType<typeof setTimeout> | null = null;
-  let stopped = false;
-  let generation = 0;
+  type BrokerClientState =
+    | { kind: "idle"; generation: number }
+    | { kind: "connecting"; generation: number }
+    | { kind: "connected"; generation: number; socket: WebSocket }
+    | {
+        kind: "retry-scheduled";
+        generation: number;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    | { kind: "stopped"; generation: number };
+
+  let clientState: BrokerClientState = { kind: "idle", generation: 0 };
   let registryServerOrigin: string | null = null;
   const differentServers = new Map<string, number>();
 
-  function disconnect(): void {
-    generation += 1;
-    const previous = socket;
-    socket = null;
-    previous?.terminate();
+  function currentState(): BrokerClientState {
+    return clientState;
+  }
+
+  function resetToIdle(): void {
+    if (clientState.kind === "retry-scheduled") {
+      clearTimeout(clientState.timer);
+    } else if (clientState.kind === "connected") {
+      clientState.socket.terminate();
+    }
+
     args.broker.setHostId(null);
+
+    if (clientState.kind !== "stopped") {
+      clientState = { kind: "idle", generation: clientState.generation + 1 };
+    }
   }
 
   function schedule(): void {
-    if (stopped || retry !== null) return;
-    retry = setTimeout(() => {
-      retry = null;
+    if (clientState.kind !== "idle") return;
+    const scheduledGeneration = clientState.generation;
+
+    const timer = setTimeout(() => {
+      if (
+        clientState.kind !== "retry-scheduled" ||
+        clientState.generation !== scheduledGeneration
+      )
+        return;
+      clientState = { kind: "idle", generation: scheduledGeneration };
       void connect();
     }, 2000);
-    retry.unref();
+
+    timer.unref();
+    clientState = {
+      kind: "retry-scheduled",
+      generation: scheduledGeneration,
+      timer,
+    };
   }
 
   async function connect(): Promise<void> {
-    if (stopped || socket !== null) return;
-    const currentGeneration = generation;
+    if (clientState.kind !== "idle") return;
+    const currentGeneration = clientState.generation;
+    clientState = { kind: "connecting", generation: currentGeneration };
 
     try {
       const serverUrl = args.getServerUrl();
@@ -210,9 +242,16 @@ export function createDesktopBrowserBrokerClient(args: {
         differentServers,
       });
 
-      if (stopped || generation !== currentGeneration) return;
+      const afterRead = currentState();
+
+      if (
+        afterRead.kind !== "connecting" ||
+        afterRead.generation !== currentGeneration
+      )
+        return;
 
       if (new URL(args.getServerUrl()).origin !== serverOrigin) {
+        clientState = { kind: "idle", generation: currentGeneration };
         schedule();
 
         return;
@@ -224,7 +263,11 @@ export function createDesktopBrowserBrokerClient(args: {
         handshakeTimeout: 5000,
       });
 
-      socket = connection;
+      clientState = {
+        kind: "connected",
+        generation: currentGeneration,
+        socket: connection,
+      };
 
       const sendRegistration = () => {
         if (connection.readyState !== WebSocket.OPEN) return;
@@ -248,9 +291,12 @@ export function createDesktopBrowserBrokerClient(args: {
       let requests = Promise.resolve();
       let pending = 0;
       connection.on("open", () => {
+        const current = currentState();
+
         if (
-          stopped ||
-          generation !== currentGeneration ||
+          current.kind !== "connected" ||
+          current.generation !== currentGeneration ||
+          current.socket !== connection ||
           new URL(args.getServerUrl()).origin !== serverOrigin
         ) {
           connection.terminate();
@@ -320,13 +366,24 @@ export function createDesktopBrowserBrokerClient(args: {
         offInstances();
         offChanged();
 
-        if (socket !== connection) return;
-        socket = null;
+        const current = currentState();
+
+        if (current.kind !== "connected" || current.socket !== connection)
+          return;
+        clientState = { kind: "idle", generation: current.generation };
         args.broker.setHostId(null);
         schedule();
       });
     } catch {
-      schedule();
+      const current = currentState();
+
+      if (
+        current.kind === "connecting" &&
+        current.generation === currentGeneration
+      ) {
+        clientState = { kind: "idle", generation: currentGeneration };
+        schedule();
+      }
     }
   }
 
@@ -334,17 +391,22 @@ export function createDesktopBrowserBrokerClient(args: {
 
   return {
     reconnect() {
-      if (retry !== null) clearTimeout(retry);
-      retry = null;
-      disconnect();
+      if (clientState.kind === "stopped") return;
+      resetToIdle();
       void connect();
     },
     stop() {
-      stopped = true;
+      if (clientState.kind === "retry-scheduled") {
+        clearTimeout(clientState.timer);
+      } else if (clientState.kind === "connected") {
+        clientState.socket.terminate();
+      }
 
-      if (retry !== null) clearTimeout(retry);
-      retry = null;
-      disconnect();
+      args.broker.setHostId(null);
+      clientState = {
+        kind: "stopped",
+        generation: clientState.generation + 1,
+      };
     },
   };
 }

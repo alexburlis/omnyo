@@ -69,25 +69,39 @@ export function meteredBody(
   onEnd: (outcome: "complete" | "aborted") => void,
 ): MeteredBody {
   const reader = body.getReader();
-  let control: ReadableStreamDefaultController<Uint8Array> | null = null;
-  let ended = false;
 
-  const finish = (outcome: "complete" | "aborted") => {
-    if (ended) return false;
-    ended = true;
+  type MeteredBodyState =
+    | {
+        kind: "open";
+        controller: ReadableStreamDefaultController<Uint8Array> | null;
+      }
+    | { kind: "ended" };
+
+  let bodyState: MeteredBodyState = { kind: "open", controller: null };
+
+  const currentBodyState = (): MeteredBodyState => bodyState;
+
+  const finish = (
+    outcome: "complete" | "aborted",
+  ): ReadableStreamDefaultController<Uint8Array> | null | undefined => {
+    if (bodyState.kind === "ended") return undefined;
+    const { controller } = bodyState;
+    bodyState = { kind: "ended" };
     onEnd(outcome);
 
-    return true;
+    return controller;
   };
 
   reader.closed.catch((error: unknown) => {
-    if (finish("aborted")) control?.error(error);
+    finish("aborted")?.error(error);
   });
 
   const stream = new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        control = controller;
+        if (bodyState.kind === "open") {
+          bodyState = { kind: "open", controller };
+        }
       },
       async pull(controller) {
         let chunk: ReadableStreamReadResult<Uint8Array>;
@@ -95,12 +109,12 @@ export function meteredBody(
         try {
           chunk = await reader.read();
         } catch (error) {
-          if (finish("aborted")) controller.error(error);
+          if (finish("aborted") !== undefined) controller.error(error);
 
           return;
         }
 
-        if (ended) return;
+        if (currentBodyState().kind === "ended") return;
 
         if (chunk.done) {
           finish("complete");
@@ -111,7 +125,7 @@ export function meteredBody(
 
         onBytes(chunk.value.byteLength);
 
-        if (ended) return;
+        if (currentBodyState().kind === "ended") return;
         controller.enqueue(chunk.value);
       },
       cancel(reason) {
@@ -126,9 +140,11 @@ export function meteredBody(
   return {
     stream,
     abort(reason) {
-      if (!finish("aborted")) return;
+      const controller = finish("aborted");
+
+      if (controller === undefined) return;
       const error = new Error(reason);
-      control?.error(error);
+      controller?.error(error);
       reader.cancel(error).catch(() => undefined);
     },
   };

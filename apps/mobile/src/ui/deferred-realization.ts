@@ -16,22 +16,36 @@ export function scheduleDeferredRealization(
   realize: () => void,
   scheduler: FrameScheduler,
 ): () => void {
-  let done = false;
-  let frameHandle: number | null = null;
-  let remaining = DEFERRED_REALIZATION_FRAMES;
+  type RealizationState =
+    | {
+        kind: "pending";
+        frameHandle: number | null;
+        timeoutHandle: ReturnType<typeof setTimeout>;
+        remaining: number;
+      }
+    | { kind: "settled" };
+
+  const cancelPending = (
+    pending: Extract<RealizationState, { kind: "pending" }>,
+  ) => {
+    if (pending.frameHandle !== null) {
+      scheduler.cancelAnimationFrame(pending.frameHandle);
+    }
+
+    scheduler.clearTimeout(pending.timeoutHandle);
+  };
 
   const finish = () => {
-    if (done) return;
-    done = true;
-
-    if (frameHandle !== null) scheduler.cancelAnimationFrame(frameHandle);
-    scheduler.clearTimeout(timeoutHandle);
+    if (state.kind !== "pending") return;
+    const pending = state;
+    state = { kind: "settled" };
+    cancelPending(pending);
     realize();
   };
 
   const tick = () => {
-    frameHandle = null;
-    remaining -= 1;
+    if (state.kind !== "pending") return;
+    const remaining = state.remaining - 1;
 
     if (remaining <= 0) {
       finish();
@@ -39,21 +53,32 @@ export function scheduleDeferredRealization(
       return;
     }
 
-    frameHandle = scheduler.requestAnimationFrame(tick);
+    state = {
+      ...state,
+      remaining,
+      frameHandle: scheduler.requestAnimationFrame(tick),
+    };
   };
 
-  const timeoutHandle = scheduler.setTimeout(
-    finish,
-    DEFERRED_REALIZATION_TIMEOUT_MS,
-  );
+  let state: RealizationState = {
+    kind: "pending",
+    frameHandle: null,
+    timeoutHandle: scheduler.setTimeout(
+      finish,
+      DEFERRED_REALIZATION_TIMEOUT_MS,
+    ),
+    remaining: DEFERRED_REALIZATION_FRAMES,
+  };
 
-  frameHandle = scheduler.requestAnimationFrame(tick);
+  state = {
+    ...state,
+    frameHandle: scheduler.requestAnimationFrame(tick),
+  };
 
   return () => {
-    if (done) return;
-    done = true;
-
-    if (frameHandle !== null) scheduler.cancelAnimationFrame(frameHandle);
-    scheduler.clearTimeout(timeoutHandle);
+    if (state.kind !== "pending") return;
+    const pending = state;
+    state = { kind: "settled" };
+    cancelPending(pending);
   };
 }

@@ -49,33 +49,53 @@ export function createDesktopRealtimeSocketFactory(
 ): DesktopRealtimeSocketController {
   let activeSocket: OmnyoRealtimeSocket | null = null;
 
+  type SocketState =
+    | { kind: "connecting" }
+    | {
+        kind: "active";
+        rawSocket: WebSocket;
+        heartbeatTimer: ReturnType<typeof setInterval> | null;
+        heartbeatDeadline: ReturnType<typeof setTimeout> | null;
+      }
+    | { kind: "closing" }
+    | { kind: "closed" };
+
   const websocket: OmnyoRealtimeSocketFactory = (url) => {
-    let rawSocket: WebSocket | null = null;
-    let closed = false;
-    let closeNotified = false;
-    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-    let heartbeatDeadline: ReturnType<typeof setTimeout> | null = null;
+    let socketState: SocketState = { kind: "connecting" };
+
+    const currentState = (): SocketState => socketState;
 
     const notifyClose = (): void => {
-      if (closeNotified) {
+      if (socketState.kind === "closed") {
         return;
       }
 
-      closeNotified = true;
+      socketState = { kind: "closed" };
       adapter.onclose?.();
     };
 
     const clearHeartbeat = (): void => {
-      if (heartbeatTimer !== null) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
+      if (socketState.kind !== "active") {
+        return;
       }
 
-      if (heartbeatDeadline !== null) {
-        clearTimeout(heartbeatDeadline);
-        heartbeatDeadline = null;
+      if (socketState.heartbeatTimer !== null) {
+        clearInterval(socketState.heartbeatTimer);
       }
+
+      if (socketState.heartbeatDeadline !== null) {
+        clearTimeout(socketState.heartbeatDeadline);
+      }
+
+      socketState = {
+        ...socketState,
+        heartbeatTimer: null,
+        heartbeatDeadline: null,
+      };
     };
+
+    const isTerminated = (): boolean =>
+      socketState.kind === "closing" || socketState.kind === "closed";
 
     const adapter: OmnyoRealtimeSocket = {
       onclose: null,
@@ -83,51 +103,56 @@ export function createDesktopRealtimeSocketFactory(
       onmessage: null,
       onopen: null,
       get readyState() {
-        if (closed) {
+        const current = currentState();
+
+        if (current.kind === "closing" || current.kind === "closed") {
           return SOCKET_CLOSED;
         }
 
-        if (rawSocket === null) {
+        if (current.kind === "connecting") {
           return SOCKET_CONNECTING;
         }
 
-        return rawSocket.readyState;
+        return current.rawSocket.readyState;
       },
       send(data: string) {
+        const current = currentState();
+
         if (
-          closed ||
-          rawSocket === null ||
-          rawSocket.readyState !== SOCKET_OPEN
+          current.kind !== "active" ||
+          current.rawSocket.readyState !== SOCKET_OPEN
         ) {
           return;
         }
 
-        rawSocket.send(data);
+        current.rawSocket.send(data);
       },
       close() {
-        if (closed) {
+        const current = currentState();
+
+        if (current.kind === "closing" || current.kind === "closed") {
           return;
         }
 
-        closed = true;
         clearHeartbeat();
 
         if (activeSocket === adapter) {
           activeSocket = null;
         }
 
-        if (rawSocket !== null) {
-          if (
-            rawSocket.readyState === SOCKET_CONNECTING ||
-            rawSocket.readyState === SOCKET_OPEN ||
-            rawSocket.readyState === SOCKET_CLOSING
-          ) {
-            rawSocket.close();
+        if (
+          current.kind === "active" &&
+          (current.rawSocket.readyState === SOCKET_CONNECTING ||
+            current.rawSocket.readyState === SOCKET_OPEN ||
+            current.rawSocket.readyState === SOCKET_CLOSING)
+        ) {
+          socketState = { kind: "closing" };
+          current.rawSocket.close();
 
-            return;
-          }
+          return;
         }
 
+        socketState = { kind: "closing" };
         queueMicrotask(notifyClose);
       },
     };
@@ -139,7 +164,7 @@ export function createDesktopRealtimeSocketFactory(
         const cookie =
           args.getCookie === undefined ? "" : await args.getCookie();
 
-        if (closed) {
+        if (isTerminated()) {
           return;
         }
 
@@ -160,10 +185,17 @@ export function createDesktopRealtimeSocketFactory(
             : { handshakeTimeout: args.handshakeTimeoutMs }),
         });
 
-        rawSocket = next;
+        socketState = {
+          kind: "active",
+          rawSocket: next,
+          heartbeatTimer: null,
+          heartbeatDeadline: null,
+        };
 
         next.on("open", () => {
-          if (closed) {
+          const current = currentState();
+
+          if (current.kind !== "active") {
             next.close();
 
             return;
@@ -174,34 +206,44 @@ export function createDesktopRealtimeSocketFactory(
             args.heartbeatTimeoutMs !== undefined
           ) {
             const timeoutMs = args.heartbeatTimeoutMs;
-            heartbeatTimer = setInterval(() => {
+
+            const heartbeatTimer = setInterval(() => {
               args.onHeartbeatTick?.();
+              const tickState = currentState();
 
               if (
-                heartbeatDeadline !== null ||
+                tickState.kind !== "active" ||
+                tickState.heartbeatDeadline !== null ||
                 next.readyState !== WebSocket.OPEN
               ) {
                 return;
               }
 
               next.send(JSON.stringify({ type: "ping" }));
-              heartbeatDeadline = setTimeout(() => {
+
+              const heartbeatDeadline = setTimeout(() => {
                 next.close();
               }, timeoutMs);
+
+              socketState = { ...tickState, heartbeatDeadline };
             }, args.heartbeatIntervalMs);
+
+            socketState = { ...current, heartbeatTimer };
           }
 
           adapter.onopen?.();
         });
 
         next.on("message", (data) => {
-          if (closed) {
+          const current = currentState();
+
+          if (current.kind !== "active") {
             return;
           }
 
-          if (heartbeatDeadline !== null) {
-            clearTimeout(heartbeatDeadline);
-            heartbeatDeadline = null;
+          if (current.heartbeatDeadline !== null) {
+            clearTimeout(current.heartbeatDeadline);
+            socketState = { ...current, heartbeatDeadline: null };
           }
 
           const text = rawDataToString(data);
@@ -216,18 +258,17 @@ export function createDesktopRealtimeSocketFactory(
             activeSocket = null;
           }
 
-          closed = true;
           notifyClose();
         });
 
         next.on("error", (error) => {
-          if (!closed) {
+          if (!isTerminated()) {
             args.onError?.(error);
             adapter.onerror?.();
           }
         });
       } catch (error) {
-        if (!closed) {
+        if (!isTerminated()) {
           args.onError?.(error);
           adapter.onerror?.();
         }

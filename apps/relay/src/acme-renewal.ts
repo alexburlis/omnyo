@@ -35,12 +35,35 @@ export function startCertificateRenewal(
   options: CertificateRenewalOptions,
 ): CertificateRenewal {
   const { log, now } = options;
+
+  type RenewalLifecycle =
+    | { kind: "idle"; timer: ReturnType<typeof setInterval> }
+    | {
+        kind: "renewing";
+        timer: ReturnType<typeof setInterval>;
+        promise: Promise<void>;
+      }
+    | { kind: "stopped" };
+
   let current = options.current;
-  let running: Promise<void> | null = null;
-  let stopped = false;
+
+  const timer = setInterval(() => {
+    void check();
+  }, options.intervalMs ?? RENEWAL_CHECK_INTERVAL_MS);
+
+  timer.unref();
+  let lifecycle: RenewalLifecycle = { kind: "idle", timer };
+
+  function currentLifecycle(): RenewalLifecycle {
+    return lifecycle;
+  }
 
   async function run(): Promise<void> {
-    if (stopped || !isRenewalDue(current.notAfter, now())) return;
+    if (
+      currentLifecycle().kind === "stopped" ||
+      !isRenewalDue(current.notAfter, now())
+    )
+      return;
     log.info("acme.renewal_started", {
       notAfter: new Date(current.notAfter).toISOString(),
     });
@@ -48,7 +71,7 @@ export function startCertificateRenewal(
     try {
       const renewed = await options.renew();
 
-      if (stopped) return;
+      if (currentLifecycle().kind === "stopped") return;
       options.apply(renewed.material);
       current = renewed;
       log.info("acme.renewed", {
@@ -63,24 +86,33 @@ export function startCertificateRenewal(
   }
 
   function check(): Promise<void> {
-    running ??= run().finally(() => {
-      running = null;
+    if (lifecycle.kind === "renewing") {
+      return lifecycle.promise;
+    }
+
+    if (lifecycle.kind === "stopped") {
+      return Promise.resolve();
+    }
+
+    const activeTimer = lifecycle.timer;
+
+    const promise = run().finally(() => {
+      if (lifecycle.kind === "renewing") {
+        lifecycle = { kind: "idle", timer: lifecycle.timer };
+      }
     });
 
-    return running;
+    lifecycle = { kind: "renewing", timer: activeTimer, promise };
+
+    return promise;
   }
-
-  const timer = setInterval(() => {
-    void check();
-  }, options.intervalMs ?? RENEWAL_CHECK_INTERVAL_MS);
-
-  timer.unref();
 
   return {
     check,
     stop() {
-      stopped = true;
-      clearInterval(timer);
+      if (lifecycle.kind === "stopped") return;
+      clearInterval(lifecycle.timer);
+      lifecycle = { kind: "stopped" };
     },
   };
 }

@@ -48,22 +48,25 @@ export function createConnectSessionRenewal(
       clearTimeout(handle as ReturnType<typeof setTimeout>);
     });
 
-  let generation = 0;
-  let expiresAt: number | null = null;
-  let serverUrl: string | null = null;
-  let timer: unknown = null;
+  type RenewalState =
+    | { kind: "stopped"; generation: number }
+    | {
+        kind: "scheduled";
+        generation: number;
+        expiresAt: number;
+        serverUrl: string;
+        timer: unknown;
+      };
+
+  let renewal: RenewalState = { kind: "stopped", generation: 0 };
   let inFlight: Promise<void> | null = null;
 
   function retire(): void {
-    generation += 1;
-
-    if (timer !== null) {
-      clearTimeoutFn(timer);
-      timer = null;
+    if (renewal.kind === "scheduled" && renewal.timer !== null) {
+      clearTimeoutFn(renewal.timer);
     }
 
-    expiresAt = null;
-    serverUrl = null;
+    renewal = { kind: "stopped", generation: renewal.generation + 1 };
   }
 
   function start(session: {
@@ -71,27 +74,38 @@ export function createConnectSessionRenewal(
     remoteServerUrl: string;
   }): void {
     retire();
-    const startedGeneration = generation;
-    expiresAt = session.expiresAt;
-    serverUrl = session.remoteServerUrl;
-    timer = setTimeoutFn(
+    const startedGeneration = renewal.generation;
+
+    const timer = setTimeoutFn(
       () => {
-        if (generation !== startedGeneration) {
+        if (renewal.kind !== "scheduled") {
           return;
         }
 
-        timer = null;
+        if (renewal.generation !== startedGeneration) {
+          return;
+        }
+
+        renewal = { ...renewal, timer: null };
         void renewNow();
       },
       Math.max(minDelayMs, session.expiresAt - now() - leadMs),
     );
+
+    renewal = {
+      kind: "scheduled",
+      generation: startedGeneration,
+      expiresAt: session.expiresAt,
+      serverUrl: session.remoteServerUrl,
+      timer,
+    };
   }
 
   async function runRenewal(
     remoteServerUrl: string,
     startedGeneration: number,
   ): Promise<void> {
-    const isCurrent = (): boolean => generation === startedGeneration;
+    const isCurrent = (): boolean => renewal.generation === startedGeneration;
     const result = await args.authenticate(remoteServerUrl, isCurrent);
 
     if (!isCurrent()) {
@@ -111,9 +125,7 @@ export function createConnectSessionRenewal(
   }
 
   function renewNow(): Promise<void> {
-    const remoteServerUrl = serverUrl;
-
-    if (remoteServerUrl === null) {
+    if (renewal.kind !== "scheduled") {
       return Promise.resolve();
     }
 
@@ -121,7 +133,7 @@ export function createConnectSessionRenewal(
       return inFlight;
     }
 
-    inFlight = runRenewal(remoteServerUrl, generation).finally(() => {
+    inFlight = runRenewal(renewal.serverUrl, renewal.generation).finally(() => {
       inFlight = null;
     });
 
@@ -130,7 +142,7 @@ export function createConnectSessionRenewal(
 
   return {
     renewIfDue(): void {
-      if (expiresAt === null || expiresAt - now() > leadMs) {
+      if (renewal.kind !== "scheduled" || renewal.expiresAt - now() > leadMs) {
         return;
       }
 

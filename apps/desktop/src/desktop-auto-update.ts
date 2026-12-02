@@ -166,23 +166,40 @@ export function createDesktopAutoUpdateService(
     feed !== null &&
     (args.platform === "macos" || args.platform === "windows");
 
-  let selected: PrivateReleaseInfo | null = null;
-  let downloaded: { file: string; release: PrivateReleaseInfo } | null = null;
-  let generation = 0;
+  type AutoUpdateCandidateState =
+    | { kind: "idle"; generation: number }
+    | { kind: "selected"; generation: number; candidate: PrivateReleaseInfo }
+    | {
+        kind: "downloaded";
+        generation: number;
+        candidate: { file: string; release: PrivateReleaseInfo };
+      };
+
+  let candidateState: AutoUpdateCandidateState = {
+    kind: "idle",
+    generation: 0,
+  };
+
   let installing: Promise<void> | null = null;
+
+  function currentCandidateState(): AutoUpdateCandidateState {
+    return candidateState;
+  }
 
   const scheduler = createDesktopUpdateScheduler({
     enabled,
     initialInfo: createBaseInfo(args.currentVersion, args.platform),
     now,
     runCheck,
-    shouldSkipCheck: () => downloaded !== null || installing !== null,
+    shouldSkipCheck: () =>
+      candidateState.kind === "downloaded" || installing !== null,
   });
 
   function fail(message: string): void {
-    generation += 1;
-    selected = null;
-    downloaded = null;
+    candidateState = {
+      kind: "idle",
+      generation: candidateState.generation + 1,
+    };
     scheduler.updateInfo({
       ...scheduler.getInfo(),
       downloadState: "failed",
@@ -194,9 +211,8 @@ export function createDesktopAutoUpdateService(
   }
 
   async function runCheck(checkedAt: string): Promise<void> {
-    const checkGeneration = ++generation;
-    selected = null;
-    downloaded = null;
+    const checkGeneration = candidateState.generation + 1;
+    candidateState = { kind: "idle", generation: checkGeneration };
 
     try {
       await args.verifyInstalledArtifact();
@@ -205,7 +221,13 @@ export function createDesktopAutoUpdateService(
         assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
       const result = await args.updater.checkForUpdates();
 
-      if (generation !== checkGeneration || result === null || feed === null)
+      const afterCheck = currentCandidateState();
+
+      if (
+        afterCheck.generation !== checkGeneration ||
+        result === null ||
+        feed === null
+      )
         return;
 
       const candidate = parsePrivateReleaseInfo(
@@ -230,7 +252,11 @@ export function createDesktopAutoUpdateService(
         return;
       }
 
-      selected = candidate;
+      candidateState = {
+        kind: "selected",
+        generation: checkGeneration,
+        candidate,
+      };
       scheduler.updateInfo({
         ...scheduler.getInfo(),
         lastCheckedAt: checkedAt,
@@ -241,7 +267,7 @@ export function createDesktopAutoUpdateService(
       assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
       await args.updater.downloadUpdate();
     } catch {
-      if (generation === checkGeneration)
+      if (currentCandidateState().generation === checkGeneration)
         fail(
           "Private update check or download failed; installation is unavailable.",
         );
@@ -260,7 +286,10 @@ export function createDesktopAutoUpdateService(
     args.updater.setAutoDownload(false);
     args.updater.setForceDevUpdateConfig(args.forceDevUpdateConfig);
     args.updater.onUpdateDownloaded((event) => {
-      if (selected === null || feed === null || installing !== null) return;
+      const current = currentCandidateState();
+
+      if (current.kind !== "selected" || feed === null || installing !== null)
+        return;
 
       try {
         assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
@@ -275,14 +304,20 @@ export function createDesktopAutoUpdateService(
 
         if (
           candidate === null ||
-          candidate.version !== selected.version ||
-          JSON.stringify(candidate.files) !== JSON.stringify(selected.files) ||
+          candidate.version !== current.candidate.version ||
+          JSON.stringify(candidate.files) !==
+            JSON.stringify(current.candidate.files) ||
           JSON.stringify(candidate.omnyoPrivate) !==
-            JSON.stringify(selected.omnyoPrivate) ||
+            JSON.stringify(current.candidate.omnyoPrivate) ||
           !event.downloadedFile
         )
           return;
-        downloaded = { file: event.downloadedFile, release: candidate };
+
+        candidateState = {
+          kind: "downloaded",
+          generation: current.generation,
+          candidate: { file: event.downloadedFile, release: candidate },
+        };
         scheduler.updateInfo({
           ...scheduler.getInfo(),
           downloadState: "downloaded",
@@ -301,10 +336,12 @@ export function createDesktopAutoUpdateService(
   }
 
   function getDownloadedCandidate() {
-    if (downloaded === null)
+    const current = currentCandidateState();
+
+    if (current.kind !== "downloaded")
       throw new Error("No verified private update is downloaded");
 
-    return downloaded;
+    return current.candidate;
   }
 
   return {
@@ -319,7 +356,9 @@ export function createDesktopAutoUpdateService(
         await lifecycle.acquireInstallHold();
         await lifecycle.stageNativeUpdate();
 
-        if (downloaded !== candidate)
+        const current = currentCandidateState();
+
+        if (current.kind !== "downloaded" || current.candidate !== candidate)
           throw new Error("Private update candidate was invalidated");
         await lifecycle.finishQuit();
         args.updater.quitAndInstall();

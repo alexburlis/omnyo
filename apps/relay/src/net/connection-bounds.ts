@@ -26,10 +26,12 @@ export const DEFAULT_CONNECTION_BOUNDS: Readonly<ConnectionBounds> = {
   maxConnectionsPerClient: 128,
 };
 
-interface HeaderDeadline {
+type SocketBoundPhase = "idle" | "serving" | "upgraded" | "closed";
+
+interface SocketBoundSlot {
+  phase: SocketBoundPhase;
   timer: NodeJS.Timeout | null;
   inFlight: number;
-  upgraded: boolean;
 }
 
 export interface ConnectionActivity {
@@ -44,15 +46,44 @@ export function boundHttpConnections(
   >,
 ): ConnectionActivity {
   server.timeout = bounds.idleTimeoutMs;
-  const deadlines = new WeakMap<Duplex, HeaderDeadline>();
+  const slots = new WeakMap<Duplex, SocketBoundSlot>();
+
+  function clearHeaderTimer(slot: SocketBoundSlot): void {
+    if (slot.timer !== null) {
+      clearTimeout(slot.timer);
+      slot.timer = null;
+    }
+  }
+
+  function transitionToIdle(socket: Socket, slot: SocketBoundSlot): void {
+    if (slot.phase === "closed" || slot.phase === "upgraded") return;
+    clearHeaderTimer(slot);
+
+    const timer = setTimeout(
+      () => socket.destroy(),
+      bounds.requestHeadersTimeoutMs,
+    );
+
+    timer.unref();
+    slot.phase = "idle";
+    slot.timer = timer;
+    slot.inFlight = 0;
+  }
+
+  function transitionToTerminal(
+    slot: SocketBoundSlot,
+    terminalPhase: "upgraded" | "closed",
+  ): void {
+    clearHeaderTimer(slot);
+    slot.phase = terminalPhase;
+    slot.inFlight = 0;
+  }
 
   server.on("timeout", (socket: Socket) => {
-    const deadline = deadlines.get(socket);
+    const slot = slots.get(socket);
 
     if (
-      deadline !== undefined &&
-      !deadline.upgraded &&
-      deadline.inFlight > 0 &&
+      slot?.phase === "serving" &&
       !socket.writableNeedDrain &&
       socket.writableLength === 0
     )
@@ -61,38 +92,38 @@ export function boundHttpConnections(
     socket.destroy();
   });
 
-  function arm(socket: Duplex, deadline: HeaderDeadline): void {
-    deadline.timer = setTimeout(
+  server.on("connection", (socket: Socket) => {
+    const timer = setTimeout(
       () => socket.destroy(),
       bounds.requestHeadersTimeoutMs,
     );
-    deadline.timer.unref();
-  }
 
-  function disarm(deadline: HeaderDeadline): void {
-    if (deadline.timer !== null) clearTimeout(deadline.timer);
-    deadline.timer = null;
-  }
+    timer.unref();
 
-  server.on("connection", (socket: Socket) => {
-    const deadline: HeaderDeadline = {
-      timer: null,
+    const slot: SocketBoundSlot = {
+      phase: "idle",
+      timer,
       inFlight: 0,
-      upgraded: false,
     };
 
-    deadlines.set(socket, deadline);
-    arm(socket, deadline);
-    socket.once("close", () => disarm(deadline));
+    slots.set(socket, slot);
+    socket.once("close", () => transitionToTerminal(slot, "closed"));
   });
 
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
     const socket = request.socket;
-    const deadline = deadlines.get(socket);
+    const slot = slots.get(socket);
 
-    if (deadline === undefined) return;
-    disarm(deadline);
-    deadline.inFlight += 1;
+    if (
+      slot === undefined ||
+      slot.phase === "upgraded" ||
+      slot.phase === "closed"
+    )
+      return;
+
+    clearHeaderTimer(slot);
+    slot.phase = "serving";
+    slot.inFlight += 1;
 
     const requestTimer = setTimeout(() => {
       if (!request.complete) socket.destroy();
@@ -103,29 +134,33 @@ export function boundHttpConnections(
     request.once("end", clearRequestTimer);
     response.once("close", clearRequestTimer);
     response.once("close", () => {
-      deadline.inFlight -= 1;
+      if (slot.phase !== "serving") return;
+      slot.inFlight -= 1;
 
-      if (deadline.inFlight === 0 && !deadline.upgraded && !socket.destroyed)
-        arm(socket, deadline);
+      if (slot.inFlight > 0) return;
+
+      if (socket.destroyed) {
+        transitionToTerminal(slot, "closed");
+
+        return;
+      }
+
+      transitionToIdle(socket, slot);
     });
   });
 
   server.on("upgrade", (_request: IncomingMessage, socket: Duplex) => {
-    const deadline = deadlines.get(socket);
+    const slot = slots.get(socket);
 
-    if (deadline === undefined) return;
-    deadline.upgraded = true;
-    disarm(deadline);
+    if (slot === undefined || slot.phase === "closed") return;
+    transitionToTerminal(slot, "upgraded");
   });
 
   return {
     idle(socket) {
-      const deadline = deadlines.get(socket);
+      const slot = slots.get(socket);
 
-      return (
-        deadline === undefined ||
-        (deadline.inFlight === 0 && !deadline.upgraded)
-      );
+      return slot === undefined || slot.phase === "idle";
     },
   };
 }

@@ -136,22 +136,29 @@ interface StreamBase {
   grant: VisitorGrant;
   requestHeaders: HeaderPair[];
   bufferedBytes: number;
-  done: boolean;
-  ended: StreamEnd | null;
   detachSignal: () => void;
 }
 
+type HttpStreamPhase =
+  | {
+      kind: "awaiting-head";
+      resolve: (response: Response) => void;
+      headTimer: ReturnType<typeof setTimeout> | null;
+    }
+  | {
+      kind: "streaming";
+      controller: ReadableStreamDefaultController<Uint8Array>;
+      queue: Uint8Array[];
+      handedBytes: number;
+      bodyEnded: boolean;
+      wantsData: boolean;
+    }
+  | { kind: "closed"; end: StreamEnd | null };
+
 interface HttpStream extends StreamBase {
   kind: "http";
-  resolve: ((response: Response) => void) | null;
   headTimeoutMs: number;
-  headTimer: ReturnType<typeof setTimeout> | null;
-  controller: ReadableStreamDefaultController<Uint8Array> | null;
-  queue: Uint8Array[];
-  handedBytes: number;
-  bodyEnded: boolean;
-  bodyClosed: boolean;
-  wantsData: boolean;
+  phase: HttpStreamPhase;
 }
 
 interface PendingWsMessage {
@@ -159,12 +166,19 @@ interface PendingWsMessage {
   isBinary: boolean;
 }
 
+type WsStreamPhase =
+  | {
+      kind: "awaiting-ack";
+      settle: (result: TunnelWsOpenResult) => void;
+      ackTimer: ReturnType<typeof setTimeout> | null;
+    }
+  | { kind: "accepted"; preBind: PendingWsMessage[] }
+  | { kind: "bound"; visitor: WebSocket }
+  | { kind: "closed"; end: StreamEnd | null };
+
 interface WsStream extends StreamBase {
   kind: "ws";
-  settle: ((result: TunnelWsOpenResult) => void) | null;
-  ackTimer: ReturnType<typeof setTimeout> | null;
-  visitor: WebSocket | null;
-  preBind: PendingWsMessage[];
+  phase: WsStreamPhase;
   uploadPendingBytes: number;
   visitorPendingBytes: number;
 }
@@ -513,11 +527,14 @@ export function createTunnelRegistry(
     if (entry.backlogBytes > streamLimit / 2) return;
 
     for (const stream of [...entry.pausedUploads]) {
-      if (stream.done) {
+      if (stream.phase.kind === "closed") {
         entry.pausedUploads.delete(stream);
       } else if (stream.uploadPendingBytes <= streamLimit / 2) {
         entry.pausedUploads.delete(stream);
-        stream.visitor?.resume();
+
+        if (stream.phase.kind === "bound") {
+          stream.phase.visitor.resume();
+        }
       }
     }
   }
@@ -538,9 +555,14 @@ export function createTunnelRegistry(
     });
   }
 
-  function release(stream: Stream): void {
-    if (stream.done) return;
-    stream.done = true;
+  function isStreamClosed(stream: Stream): boolean {
+    return stream.phase.kind === "closed";
+  }
+
+  function release(stream: Stream, end: StreamEnd | null = null): void {
+    if (stream.phase.kind === "closed") return;
+    const previousPhase = stream.phase;
+    stream.phase = { kind: "closed", end };
     stream.entry.streams.delete(stream.id);
     const held = stream.kind === "ws" ? stream.visitorPendingBytes : 0;
     bufferedTotal -= stream.bufferedBytes - held;
@@ -548,22 +570,26 @@ export function createTunnelRegistry(
     stream.bufferedBytes = 0;
     stream.detachSignal();
 
-    if (stream.kind === "http") {
-      if (stream.headTimer !== null) clearTimeout(stream.headTimer);
-      stream.headTimer = null;
-      stream.queue = [];
-    } else {
-      if (stream.ackTimer !== null) clearTimeout(stream.ackTimer);
-      stream.ackTimer = null;
-      stream.preBind = [];
+    if (previousPhase.kind === "awaiting-head") {
+      if (previousPhase.headTimer !== null) {
+        clearTimeout(previousPhase.headTimer);
+      }
+    } else if (previousPhase.kind === "awaiting-ack") {
+      if (previousPhase.ackTimer !== null) {
+        clearTimeout(previousPhase.ackTimer);
+      }
+    }
+
+    if (stream.kind === "ws") {
       stream.entry.pausedUploads.delete(stream);
     }
   }
 
   function endStream(stream: Stream, end: StreamEnd): void {
-    if (stream.done) return;
-    release(stream);
-    stream.ended = end;
+    const previousPhase = stream.phase;
+
+    if (previousPhase.kind === "closed") return;
+    release(stream, end);
 
     if (end.tellTunnel) {
       sendControl(
@@ -577,38 +603,38 @@ export function createTunnelRegistry(
       );
     }
 
-    if (stream.kind === "http") {
-      if (stream.resolve !== null) {
-        const resolve = stream.resolve;
-        stream.resolve = null;
-        resolve(
-          end.offline === true
-            ? tunnelOfflineResponse(stream.requestHeaders)
-            : relayTextResponse(end.message, end.status),
-        );
-      } else if (stream.controller !== null && !stream.bodyClosed) {
-        stream.bodyClosed = true;
-
-        try {
-          stream.controller.error(new Error(end.message));
-        } catch {}
-      }
+    if (previousPhase.kind === "awaiting-head") {
+      previousPhase.resolve(
+        end.offline === true
+          ? tunnelOfflineResponse(stream.requestHeaders)
+          : relayTextResponse(end.message, end.status),
+      );
 
       return;
     }
 
-    if (stream.settle !== null) {
-      const settle = stream.settle;
-      stream.settle = null;
-      settle({
+    if (previousPhase.kind === "streaming") {
+      try {
+        previousPhase.controller.error(new Error(end.message));
+      } catch {}
+
+      return;
+    }
+
+    if (previousPhase.kind === "awaiting-ack") {
+      previousPhase.settle({
         kind: "refused",
         response:
           end.offline === true
             ? tunnelOfflineResponse(stream.requestHeaders)
             : relayTextResponse(end.message, end.status),
       });
-    } else if (stream.visitor !== null) {
-      closeSocket(stream.visitor, end.wsCode, end.message);
+
+      return;
+    }
+
+    if (previousPhase.kind === "bound") {
+      closeSocket(previousPhase.visitor, end.wsCode, end.message);
     }
   }
 
@@ -622,7 +648,12 @@ export function createTunnelRegistry(
       cause,
       bufferedBytes: stream.bufferedBytes,
     });
-    const visitor = stream.kind === "ws" ? stream.visitor : null;
+
+    const visitor =
+      stream.kind === "ws" && stream.phase.kind === "bound"
+        ? stream.phase.visitor
+        : null;
+
     endStream(stream, {
       message: STREAM_OVERFLOW_MESSAGE,
       status: 502,
@@ -653,7 +684,7 @@ export function createTunnelRegistry(
   }
 
   function enforceLimits(stream: Stream): void {
-    if (!stream.done && stream.bufferedBytes > streamLimit) {
+    if (stream.phase.kind !== "closed" && stream.bufferedBytes > streamLimit) {
       overflow(stream, "stream");
     }
 
@@ -932,15 +963,15 @@ export function createTunnelRegistry(
   }
 
   function deliverChunk(stream: HttpStream, data: Uint8Array): void {
-    if (stream.controller === null || stream.bodyClosed) return;
+    if (stream.phase.kind !== "streaming") return;
     addBuffered(stream, data.byteLength);
 
-    if (stream.wantsData && stream.queue.length === 0) {
-      stream.wantsData = false;
-      stream.handedBytes = data.byteLength;
-      stream.controller.enqueue(data);
+    if (stream.phase.wantsData && stream.phase.queue.length === 0) {
+      stream.phase.wantsData = false;
+      stream.phase.handedBytes = data.byteLength;
+      stream.phase.controller.enqueue(data);
     } else {
-      stream.queue.push(data);
+      stream.phase.queue.push(data);
     }
 
     enforceLimits(stream);
@@ -948,43 +979,43 @@ export function createTunnelRegistry(
 
   function closeBodyIfDrained(stream: HttpStream): void {
     if (
-      !stream.bodyEnded ||
-      stream.queue.length > 0 ||
-      stream.handedBytes > 0 ||
-      stream.bodyClosed
+      stream.phase.kind !== "streaming" ||
+      !stream.phase.bodyEnded ||
+      stream.phase.queue.length > 0 ||
+      stream.phase.handedBytes > 0
     ) {
       return;
     }
 
-    stream.bodyClosed = true;
+    const { controller } = stream.phase;
     release(stream);
 
     try {
-      stream.controller?.close();
+      controller.close();
     } catch {}
   }
 
   function pullBody(stream: HttpStream): void {
-    if (stream.done) return;
-    addBuffered(stream, -stream.handedBytes);
-    stream.handedBytes = 0;
-    const next = stream.queue.shift();
+    if (stream.phase.kind !== "streaming") return;
+    addBuffered(stream, -stream.phase.handedBytes);
+    stream.phase.handedBytes = 0;
+    const next = stream.phase.queue.shift();
 
     if (next !== undefined) {
-      stream.handedBytes = next.byteLength;
-      stream.controller?.enqueue(next);
+      stream.phase.handedBytes = next.byteLength;
+      stream.phase.controller.enqueue(next);
       closeBodyIfDrained(stream);
 
       return;
     }
 
-    if (stream.bodyEnded) {
+    if (stream.phase.bodyEnded) {
       closeBodyIfDrained(stream);
 
       return;
     }
 
-    stream.wantsData = true;
+    stream.phase.wantsData = true;
   }
 
   function onResponseHead(
@@ -992,13 +1023,17 @@ export function createTunnelRegistry(
     status: number,
     headers: HeaderPair[],
   ): void {
-    if (stream.resolve === null) return;
+    if (stream.phase.kind !== "awaiting-head") return;
 
-    if (stream.headTimer !== null) clearTimeout(stream.headTimer);
-    stream.headTimer = null;
-    const resolve = stream.resolve;
+    if (stream.phase.headTimer !== null) clearTimeout(stream.phase.headTimer);
+    stream.phase.headTimer = null;
+    const { resolve } = stream.phase;
     const relayed = withoutHopHeaders(headers);
     const nullBody = NULL_BODY_STATUSES.has(status);
+
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null =
+      null;
+
     let response: Response;
 
     try {
@@ -1008,7 +1043,7 @@ export function createTunnelRegistry(
           : new ReadableStream<Uint8Array>(
               {
                 start: (controller) => {
-                  stream.controller = controller;
+                  streamController = controller;
                 },
                 pull: () => pullBody(stream),
                 cancel: () =>
@@ -1034,16 +1069,28 @@ export function createTunnelRegistry(
       return;
     }
 
-    stream.resolve = null;
+    if (nullBody || streamController === null) {
+      release(stream);
+    } else {
+      stream.phase = {
+        kind: "streaming",
+        controller: streamController,
+        queue: [],
+        handedBytes: 0,
+        bodyEnded: false,
+        wantsData: false,
+      };
+    }
 
-    if (nullBody) release(stream);
     resolve(response);
   }
 
-  function sendToVisitor(stream: WsStream, message: PendingWsMessage): void {
-    const visitor = stream.visitor;
-
-    if (visitor === null || visitor.readyState !== WebSocket.OPEN) return;
+  function sendToVisitor(
+    stream: WsStream,
+    visitor: WebSocket,
+    message: PendingWsMessage,
+  ): void {
+    if (visitor.readyState !== WebSocket.OPEN) return;
     const bytes = message.data.byteLength;
 
     if (stream.bufferedBytes + bytes > streamLimit) {
@@ -1066,7 +1113,7 @@ export function createTunnelRegistry(
     if (settled <= 0) return;
     stream.visitorPendingBytes -= settled;
 
-    if (stream.done) {
+    if (stream.phase.kind === "closed") {
       bufferedTotal -= settled;
       addUserBuffered(stream.ownerUserId, -settled);
     } else {
@@ -1091,8 +1138,8 @@ export function createTunnelRegistry(
 
         return;
       case "body-end":
-        if (stream.kind === "http" && stream.controller !== null) {
-          stream.bodyEnded = true;
+        if (stream.kind === "http" && stream.phase.kind === "streaming") {
+          stream.phase.bodyEnded = true;
           closeBodyIfDrained(stream);
         }
 
@@ -1105,36 +1152,36 @@ export function createTunnelRegistry(
             wsCode: INTERNAL_ERROR_CLOSE_CODE,
             tellTunnel: false,
           });
-        } else if (stream.settle !== null) {
+        } else if (stream.phase.kind === "awaiting-ack") {
           endStream(stream, {
             message: `the origin refused the WebSocket: ${frame.reason}`,
             status: 502,
             wsCode: INTERNAL_ERROR_CLOSE_CODE,
             tellTunnel: false,
           });
-        } else {
-          const visitor = stream.visitor;
-          release(stream);
+        } else if (stream.phase.kind !== "closed") {
+          const visitor =
+            stream.phase.kind === "bound" ? stream.phase.visitor : null;
+
+          release(stream, {
+            message: frame.reason,
+            status: 502,
+            wsCode: safeCloseCode(frame.code),
+            tellTunnel: false,
+          });
 
           if (visitor !== null) {
             closeSocket(visitor, safeCloseCode(frame.code), frame.reason);
-          } else {
-            stream.ended = {
-              message: frame.reason,
-              status: 502,
-              wsCode: safeCloseCode(frame.code),
-              tellTunnel: false,
-            };
           }
         }
 
         return;
       case "ws-open-ack":
-        if (stream.kind === "ws" && stream.settle !== null) {
-          if (stream.ackTimer !== null) clearTimeout(stream.ackTimer);
-          stream.ackTimer = null;
-          const settle = stream.settle;
-          stream.settle = null;
+        if (stream.kind === "ws" && stream.phase.kind === "awaiting-ack") {
+          if (stream.phase.ackTimer !== null)
+            clearTimeout(stream.phase.ackTimer);
+          const { settle } = stream.phase;
+          stream.phase = { kind: "accepted", preBind: [] };
           settle(acceptedWs(stream, frame.protocol));
         }
 
@@ -1142,12 +1189,18 @@ export function createTunnelRegistry(
       case "ws-data":
         if (stream.kind !== "ws") return;
 
-        if (stream.visitor === null) {
-          stream.preBind.push({ data: frame.data, isBinary: frame.isBinary });
+        if (stream.phase.kind === "accepted") {
+          stream.phase.preBind.push({
+            data: frame.data,
+            isBinary: frame.isBinary,
+          });
           addBuffered(stream, frame.data.byteLength);
           enforceLimits(stream);
-        } else {
-          sendToVisitor(stream, { data: frame.data, isBinary: frame.isBinary });
+        } else if (stream.phase.kind === "bound") {
+          sendToVisitor(stream, stream.phase.visitor, {
+            data: frame.data,
+            isBinary: frame.isBinary,
+          });
         }
 
         return;
@@ -1163,7 +1216,7 @@ export function createTunnelRegistry(
     data: RawData,
     isBinary: boolean,
   ): void {
-    if (stream.done) return;
+    if (stream.phase.kind === "closed") return;
 
     const frame = encodeFrame({
       type: "ws-data",
@@ -1193,7 +1246,7 @@ export function createTunnelRegistry(
     }
 
     if (
-      !stream.done &&
+      !isStreamClosed(stream) &&
       !entry.backlogReleased &&
       (stream.uploadPendingBytes > streamLimit ||
         entry.backlogBytes > streamLimit)
@@ -1211,8 +1264,8 @@ export function createTunnelRegistry(
       });
     });
 
-    if (stream.done) {
-      const end = stream.ended;
+    if (stream.phase.kind === "closed") {
+      const { end } = stream.phase;
       closeSocket(
         visitor,
         end?.wsCode ?? GOING_AWAY_CLOSE_CODE,
@@ -1222,7 +1275,10 @@ export function createTunnelRegistry(
       return;
     }
 
-    stream.visitor = visitor;
+    if (stream.phase.kind !== "accepted") return;
+
+    const pending = stream.phase.preBind;
+    stream.phase = { kind: "bound", visitor };
     let pongPending = false;
     visitor.on("ping", (data) => {
       if (pongPending || visitor.readyState !== WebSocket.OPEN) return;
@@ -1235,11 +1291,11 @@ export function createTunnelRegistry(
       forwardVisitorMessage(stream, visitor, data, isBinary),
     );
     visitor.on("close", (code, reason) => {
-      const done = stream.done;
+      const wasOpen = stream.phase.kind !== "closed";
       release(stream);
       settleVisitorBytes(stream, stream.visitorPendingBytes);
 
-      if (done) return;
+      if (!wasOpen) return;
       sendControl(
         stream,
         encodeFrame({
@@ -1251,13 +1307,10 @@ export function createTunnelRegistry(
       );
     });
 
-    const pending = stream.preBind;
-    stream.preBind = [];
-
     for (const message of pending) {
-      if (stream.done) return;
+      if (stream.phase.kind !== "bound") return;
       addBuffered(stream, -message.data.byteLength);
-      sendToVisitor(stream, message);
+      sendToVisitor(stream, visitor, message);
     }
   }
 
@@ -1302,7 +1355,7 @@ export function createTunnelRegistry(
           offset < value.byteLength;
           offset += MAX_CHUNK_BYTES
         ) {
-          if (stream.done) {
+          if (stream.phase.kind === "closed") {
             await reader.cancel();
 
             return;
@@ -1325,7 +1378,7 @@ export function createTunnelRegistry(
         }
       }
 
-      if (!stream.done) {
+      if (stream.phase.kind !== "closed") {
         sendControl(
           stream,
           encodeFrame({ type: "body-end", streamId: stream.id }),
@@ -1350,13 +1403,13 @@ export function createTunnelRegistry(
   function noSignal(): void {}
 
   function armHeadTimer(stream: HttpStream): void {
-    if (stream.done || stream.resolve === null) return;
+    if (stream.phase.kind !== "awaiting-head") return;
 
-    if (stream.headTimer !== null) {
-      clearTimeout(stream.headTimer);
+    if (stream.phase.headTimer !== null) {
+      clearTimeout(stream.phase.headTimer);
     }
 
-    stream.headTimer = setTimeout(
+    stream.phase.headTimer = setTimeout(
       () =>
         endStream(stream, {
           message: "timed out waiting for the tunnel client",
@@ -1411,6 +1464,12 @@ export function createTunnelRegistry(
 
     if (openFrame === null) return headersTooLargeResponse();
 
+    let resolveResponse!: (response: Response) => void;
+
+    const response = new Promise<Response>((resolve) => {
+      resolveResponse = resolve;
+    });
+
     const stream: HttpStream = {
       kind: "http",
       id,
@@ -1419,23 +1478,14 @@ export function createTunnelRegistry(
       grant: request.grant,
       requestHeaders: headers,
       bufferedBytes: 0,
-      done: false,
-      ended: null,
       detachSignal: noSignal,
-      resolve: null,
       headTimeoutMs,
-      headTimer: null,
-      controller: null,
-      queue: [],
-      handedBytes: 0,
-      bodyEnded: false,
-      bodyClosed: false,
-      wantsData: false,
+      phase: {
+        kind: "awaiting-head",
+        resolve: resolveResponse,
+        headTimer: null,
+      },
     };
-
-    const response = new Promise<Response>((resolve) => {
-      stream.resolve = resolve;
-    });
 
     entry.streams.set(stream.id, stream);
     armHeadTimer(stream);
@@ -1482,6 +1532,18 @@ export function createTunnelRegistry(
       return { kind: "refused", response: headersTooLargeResponse() };
     }
 
+    let settleResult!: (result: TunnelWsOpenResult) => void;
+
+    const result = new Promise<TunnelWsOpenResult>((resolve) => {
+      settleResult = resolve;
+    });
+
+    const awaitingPhase: Extract<WsStreamPhase, { kind: "awaiting-ack" }> = {
+      kind: "awaiting-ack",
+      settle: settleResult,
+      ackTimer: null,
+    };
+
     const stream: WsStream = {
       kind: "ws",
       id,
@@ -1490,23 +1552,14 @@ export function createTunnelRegistry(
       grant: request.grant,
       requestHeaders: headers,
       bufferedBytes: 0,
-      done: false,
-      ended: null,
       detachSignal: noSignal,
-      settle: null,
-      ackTimer: null,
-      visitor: null,
-      preBind: [],
+      phase: awaitingPhase,
       uploadPendingBytes: 0,
       visitorPendingBytes: 0,
     };
 
-    const result = new Promise<TunnelWsOpenResult>((resolve) => {
-      stream.settle = resolve;
-    });
-
     entry.streams.set(stream.id, stream);
-    stream.ackTimer = setTimeout(
+    awaitingPhase.ackTimer = setTimeout(
       () =>
         endStream(stream, {
           message: "timed out waiting for the tunnel client",

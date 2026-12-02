@@ -26,6 +26,7 @@ import {
 import {
   createDirectProof,
   directAccessState,
+  type DirectAccessHold,
 } from "../../../../apps/server/src/services/machines/direct-access-state.js";
 
 registerServerMoveFixtureCleanup();
@@ -136,7 +137,10 @@ describe("online direct-access retirement", () => {
                     ? async () => {
                         directAccessState(server.deps).holds.set(
                           "host-online-worker",
-                          "replacement-handoff-owner",
+                          {
+                            kind: "challenge",
+                            challenge: "replacement-handoff-owner",
+                          },
                         );
                       }
                     : undefined,
@@ -159,6 +163,7 @@ describe("online direct-access retirement", () => {
         const configBefore = await readFile(configPath);
         const state = directAccessState(server.deps);
         let heldChallenge: string | undefined;
+        let heldHold: DirectAccessHold | undefined;
 
         if (
           [
@@ -177,11 +182,13 @@ describe("online direct-access retirement", () => {
             "retired-primary-session",
           );
 
-          handoff.committed = mode !== "uncommitted-handoff";
-          handoff.http = true;
-          handoff.ws = true;
+          handoff.stage =
+            mode === "uncommitted-handoff"
+              ? { kind: "probing", http: true, ws: true }
+              : { kind: "committed" };
           handoff.expiresAt = Date.now() - 1;
           heldChallenge = handoff.challenge;
+          heldHold = { kind: "challenge", challenge: handoff.challenge };
 
           if (mode !== "foreign-handoff") {
             server.db
@@ -191,8 +198,8 @@ describe("online direct-access retirement", () => {
               .run();
           }
         } else if (mode === "reserving-handoff") {
-          heldChallenge = "reserving";
-          state.holds.set("host-online-worker", heldChallenge);
+          heldHold = { kind: "reserving" };
+          state.holds.set("host-online-worker", heldHold);
         }
 
         const requests = Array.from({ length: completes ? 2 : 1 }, () =>
@@ -211,7 +218,10 @@ describe("online direct-access retirement", () => {
               ),
             )
             .toBe(true);
-          state.holds.set("host-online-worker", "replacement-handoff-owner");
+          state.holds.set("host-online-worker", {
+            kind: "challenge",
+            challenge: "replacement-handoff-owner",
+          });
           await writeFile(releaseResume, "resume");
         }
 
@@ -314,12 +324,15 @@ describe("online direct-access retirement", () => {
           ).toHaveLength(1);
         }
 
-        expect(state.holds.get("host-online-worker")).toBe(
+        expect(state.holds.get("host-online-worker")).toEqual(
           completes
             ? undefined
             : mode === "changed-hold" || mode === "changed-hold-on-release"
-              ? "replacement-handoff-owner"
-              : heldChallenge,
+              ? {
+                  kind: "challenge",
+                  challenge: "replacement-handoff-owner",
+                }
+              : heldHold,
         );
 
         if (completes && heldChallenge !== undefined) {

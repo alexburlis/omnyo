@@ -442,19 +442,34 @@ export function createServerMovedWatcher(
     args.watch ?? ((dataDir, listener) => watchDirectory(dataDir, listener));
 
   const schedule = args.schedule ?? scheduleWithTimer;
-  let active = false;
-  let watcher: ServerMovedWatcherHandle | null = null;
-  let cancelDebouncedCheck: (() => void) | null = null;
-  let cancelPoll: (() => void) | null = null;
-  let generation = 0;
-  let checking = false;
-  let recheckRequested = false;
+
+  type WatchMode =
+    | { kind: "stopped"; generation: number }
+    | {
+        kind: "watching";
+        generation: number;
+        watcher: ServerMovedWatcherHandle;
+        cancelDebouncedCheck: (() => void) | null;
+      }
+    | {
+        kind: "polling";
+        generation: number;
+        cancelDebouncedCheck: (() => void) | null;
+        cancelPoll: (() => void) | null;
+      };
+
+  type CheckActivity = "idle" | "checking" | "recheck-queued";
+
+  let mode: WatchMode = { kind: "stopped", generation: 0 };
+  let checkActivity: CheckActivity = "idle";
   let deliveredMoveId: string | null = null;
 
-  function closeWatcher(): void {
-    const current = watcher;
-    watcher = null;
-    current?.close();
+  function currentMode(): WatchMode {
+    return mode;
+  }
+
+  function currentCheckActivity(): CheckActivity {
+    return checkActivity;
   }
 
   async function readCommittedMove(
@@ -466,7 +481,7 @@ export function createServerMovedWatcher(
     });
 
     if (
-      checkGeneration !== generation ||
+      checkGeneration !== currentMode().generation ||
       move === null ||
       move.moveId === deliveredMoveId
     ) {
@@ -475,28 +490,33 @@ export function createServerMovedWatcher(
 
     const committed = await args.confirmMove(
       move,
-      () => checkGeneration !== generation,
+      () => checkGeneration !== currentMode().generation,
     );
 
-    return committed && checkGeneration === generation ? move : null;
+    return committed && checkGeneration === currentMode().generation
+      ? move
+      : null;
   }
 
   async function checkLock(): Promise<void> {
-    if (checking) {
-      recheckRequested = true;
+    if (checkActivity !== "idle") {
+      checkActivity = "recheck-queued";
 
       return;
     }
 
-    checking = true;
-    recheckRequested = false;
+    checkActivity = "checking";
     let move: DesktopServerMove | null;
 
     try {
-      move = await readCommittedMove(generation);
-    } finally {
-      checking = false;
+      move = await readCommittedMove(mode.generation);
+    } catch (error) {
+      checkActivity = "idle";
+      throw error;
     }
+
+    const recheckRequested = currentCheckActivity() === "recheck-queued";
+    checkActivity = "idle";
 
     if (move !== null) {
       deliveredMoveId = move.moveId;
@@ -505,90 +525,150 @@ export function createServerMovedWatcher(
       return;
     }
 
-    if (recheckRequested && active) {
-      recheckRequested = false;
+    if (recheckRequested && currentMode().kind !== "stopped") {
       scheduleCheck();
     }
   }
 
   function scheduleCheck(): void {
-    cancelDebouncedCheck?.();
-    cancelDebouncedCheck = schedule(() => {
-      cancelDebouncedCheck = null;
+    const current = currentMode();
+
+    if (current.kind === "stopped") {
+      return;
+    }
+
+    current.cancelDebouncedCheck?.();
+
+    const cancel = schedule(() => {
+      const latest = currentMode();
+
+      if (
+        latest.kind !== "stopped" &&
+        latest.generation === current.generation
+      ) {
+        mode = { ...latest, cancelDebouncedCheck: null };
+      }
+
       void checkLock();
     }, args.debounceMs);
+
+    mode = { ...current, cancelDebouncedCheck: cancel };
   }
 
   function schedulePoll(): void {
-    const pollGeneration = generation;
-    cancelPoll = schedule(() => {
-      cancelPoll = null;
+    const current = currentMode();
+
+    if (current.kind !== "polling") {
+      return;
+    }
+
+    const pollGeneration = current.generation;
+
+    const cancel = schedule(() => {
+      const latest = currentMode();
+
+      if (latest.kind === "polling" && latest.generation === pollGeneration) {
+        mode = { ...latest, cancelPoll: null };
+      }
+
       void checkLock().then(() => {
-        if (pollGeneration === generation) {
+        if (currentMode().generation === pollGeneration) {
           schedulePoll();
         }
       });
     }, args.pollIntervalMs);
+
+    mode = { ...current, cancelPoll: cancel };
   }
 
   function fallBackToPolling(reason: string): void {
-    closeWatcher();
-    cancelPoll?.();
+    const current = currentMode();
+
+    if (current.kind === "stopped") {
+      return;
+    }
+
+    if (current.kind === "watching") {
+      current.watcher.close();
+    } else {
+      current.cancelPoll?.();
+    }
+
+    mode = {
+      kind: "polling",
+      generation: current.generation,
+      cancelDebouncedCheck: current.cancelDebouncedCheck,
+      cancelPoll: null,
+    };
     args.logWarning(
       `[desktop] ${reason}; checking ${join(args.dataDir, SERVER_MOVED_FILE_NAME)} every ${args.pollIntervalMs}ms instead`,
     );
     schedulePoll();
   }
 
-  function startWatching(): void {
-    const startGeneration = generation;
-
+  function startWatching(startGeneration: number): void {
     try {
-      watcher = watch(args.dataDir, (_eventType, filename) => {
+      const handle = watch(args.dataDir, (_eventType, filename) => {
         if (filename !== null && filename !== SERVER_MOVED_FILE_NAME) {
           return;
         }
 
         scheduleCheck();
       });
+
+      mode = {
+        kind: "watching",
+        generation: startGeneration,
+        watcher: handle,
+        cancelDebouncedCheck: null,
+      };
+      handle.on("error", (error) => {
+        if (currentMode().generation !== startGeneration) {
+          return;
+        }
+
+        fallBackToPolling(
+          `stopped watching ${args.dataDir} for a server move: ${errorMessage(error)}`,
+        );
+      });
     } catch (error) {
+      mode = {
+        kind: "polling",
+        generation: startGeneration,
+        cancelDebouncedCheck: null,
+        cancelPoll: null,
+      };
       fallBackToPolling(
         `could not watch ${args.dataDir} for a server move: ${errorMessage(error)}`,
       );
-
-      return;
     }
-
-    watcher.on("error", (error) => {
-      if (startGeneration !== generation) {
-        return;
-      }
-
-      fallBackToPolling(
-        `stopped watching ${args.dataDir} for a server move: ${errorMessage(error)}`,
-      );
-    });
   }
 
   return {
     start() {
-      if (active) {
+      if (mode.kind !== "stopped") {
         return;
       }
 
-      active = true;
-      generation += 1;
-      startWatching();
+      const nextGeneration = mode.generation + 1;
+      startWatching(nextGeneration);
       scheduleCheck();
     },
     stop() {
-      active = false;
-      generation += 1;
-      cancelDebouncedCheck?.();
-      cancelDebouncedCheck = null;
-      cancelPoll?.();
-      cancelPoll = null;
-      closeWatcher();
+      if (mode.kind === "stopped") {
+        return;
+      }
+
+      mode.cancelDebouncedCheck?.();
+
+      if (mode.kind === "watching") {
+        mode.watcher.close();
+      } else {
+        mode.cancelPoll?.();
+      }
+
+      checkActivity = "idle";
+      mode = { kind: "stopped", generation: mode.generation + 1 };
     },
   };
 }
