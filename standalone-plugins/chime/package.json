@@ -19,6 +19,7 @@
     "normalize:sounds": "python3 scripts/normalize-sounds.py",
     "install:runtime": "node ../install-runtime.mjs --plugin chime",
     "package:runtime": "node ../package-runtime.mjs --plugin chime --create-evidence-directory",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled",
     "smoke:live": "node scripts/smoke-live.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
@@ -29,6 +30,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@testing-library/react": "16.3.2",
     "@types/better-sqlite3": "^7.6.12",

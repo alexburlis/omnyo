@@ -43,6 +43,8 @@ const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
   "decisions",
   "glance",
   "inline-ui",
+  "leftover-processes",
+  "local-voice",
   "project-actions",
   "pursue",
   "self-improvement",
@@ -84,6 +86,14 @@ const OMNYO_FORKS = new Set([
 ]);
 
 function expectedAuthor(plugin: (typeof BUNDLED_PLUGINS)[number]) {
+  if (plugin.name === "chime") {
+    return {
+      name: "Guilherme J. Tramontina",
+      github: "gtramontina",
+      url: "https://github.com/gtramontina",
+    };
+  }
+
   if (OMNYO_MADE_CORE_PLUGINS.has(plugin.name)) {
     return {
       name: "Omnyo",

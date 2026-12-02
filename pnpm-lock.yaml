@@ -1510,6 +1510,9 @@ importers:
       omnyo-plugin-chat-topics:
         specifier: workspace:*
         version: link:../../standalone-plugins/chat-topics
+      omnyo-plugin-chime-local:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/chime
       omnyo-plugin-concurrency-limit:
         specifier: workspace:*
         version: link:../../plugins/concurrency-limit
@@ -1552,6 +1555,12 @@ importers:
       omnyo-plugin-keep-awake:
         specifier: workspace:*
         version: link:../../plugins/keep-awake
+      omnyo-plugin-leftover-processes:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/leftover-processes
+      omnyo-plugin-local-voice:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/local-voice
       omnyo-plugin-memory:
         specifier: workspace:*
         version: link:../../plugins/memory
@@ -5832,6 +5841,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6103,6 +6115,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6167,6 +6182,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk

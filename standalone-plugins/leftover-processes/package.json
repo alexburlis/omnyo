@@ -20,6 +20,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "build": "omnyo plugin build",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
     "package:runtime": "node ../package-runtime.mjs --plugin leftover-processes",
     "install:runtime": "node ../install-runtime.mjs --plugin leftover-processes"
@@ -30,6 +31,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@testing-library/react": "16.3.2",

@@ -248,6 +248,12 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       repoDir: "standalone-plugins",
     },
     {
+      name: "chime",
+      pluginId: "chime-local",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
       name: "glance",
       pluginId: "glance",
       defaultEnabled: true,
@@ -256,6 +262,18 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
     {
       name: "inline-ui",
       pluginId: "inline-ui",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
+      name: "leftover-processes",
+      pluginId: "leftover-processes",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
+      name: "local-voice",
+      pluginId: "local-voice",
       defaultEnabled: true,
       repoDir: "standalone-plugins",
     },

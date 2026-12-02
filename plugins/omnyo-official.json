@@ -254,5 +254,17 @@
   "workdesk": {
     "category": "tasks-and-workflows",
     "screenshots": []
+  },
+  "chime": {
+    "category": "notifications",
+    "screenshots": []
+  },
+  "leftover-processes": {
+    "category": "utilities",
+    "screenshots": []
+  },
+  "local-voice": {
+    "category": "thread-content",
+    "screenshots": []
   }
 }

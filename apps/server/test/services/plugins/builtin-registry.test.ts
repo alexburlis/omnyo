@@ -22,6 +22,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "canvas",
   "chat-groups",
   "chat-topics",
+  "chime-local",
   "concurrency-limit",
   "connect",
   "custom-instructions",
@@ -36,6 +37,8 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "inline-ui",
   "inline-vis",
   "keep-awake",
+  "leftover-processes",
+  "local-voice",
   "memory",
   "monaco-editor",
   "omnyo-account",
@@ -79,12 +82,15 @@ describe("bundled plugin ids", () => {
     expect(unprefixed).toEqual(UNPREFIXED_BUNDLED_PLUGIN_IDS);
   });
 
-  it("enables all 13 bundled active standalone plugins by default including chat-topics", () => {
+  it("enables all 16 bundled active standalone plugins by default including chat-topics", () => {
     for (const id of [
       "canvas",
       "chat-topics",
+      "chime-local",
       "glance",
       "inline-ui",
+      "leftover-processes",
+      "local-voice",
       "project-actions",
       "pursue",
       "self-improvement",

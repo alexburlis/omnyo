@@ -16,6 +16,7 @@
     "build": "pnpm build:helper && pnpm build:plugin",
     "build:helper": "node scripts/build-helper.mjs && node scripts/accept-helper.mjs",
     "build:plugin": "omnyo plugin build && node scripts/stage-assets.mjs",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings --format=agent",
     "format": "oxfmt .",
@@ -27,6 +28,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@playwright/test": "1.64.0",
