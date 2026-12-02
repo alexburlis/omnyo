@@ -77,7 +77,10 @@ import {
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
 import { useProjectSidebarItems } from "@/lib/plugin-project-sidebar-items";
-import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
+import {
+  FRAMED_RAIL_BOTTOM_SPACING_CLASS,
+  NAV_RAIL_WIDTH_CLASS,
+} from "./navRailWidth";
 import { InboxRailTile, ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
@@ -823,7 +826,8 @@ export function AppNavRail({
       <nav
         aria-label="Primary navigation"
         className={cn(
-          "flex min-h-0 flex-1 flex-col items-center pb-2 md:pb-1.75",
+          "flex min-h-0 flex-1 flex-col items-center pb-2",
+          isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
           !reservesChromeRow && !isFramed && "pt-2",
         )}
       >
