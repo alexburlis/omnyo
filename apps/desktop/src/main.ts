@@ -20,9 +20,7 @@ import {
   resolveDesktopBuildPlatform,
 } from "../scripts/desktop-release-channel.mjs";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
-import {
-  registerServerChoiceIpc,
-} from "./server-choice-ipc.js";
+import { registerServerChoiceIpc } from "./server-choice-ipc.js";
 import { resolveLocalShortcutForRemoteTarget } from "./local-server-shortcut.js";
 import { randomUUID } from "node:crypto";
 import { prepareDesktopProfilePathV1 } from "./desktop-profile-v1.js";
@@ -66,6 +64,7 @@ import {
 } from "./private-windows-update-artifact.js";
 import {
   createPrivateDesktopUpdateInstaller,
+  resolvePrivateDesktopUpdateRuntime,
   type PrivateDesktopUpdateRuntime,
   type PrivateUpdateArtifact,
 } from "./private-update-install.js";
@@ -3721,22 +3720,18 @@ async function runDesktopApp(): Promise<void> {
       currentVersion: () => desktopVersion,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
       runtime(): PrivateDesktopUpdateRuntime {
-        if (currentRuntime === null)
-          return serverTargetStore?.getTarget().kind !== "builtin"
-            ? { kind: "remote-only" }
-            : { kind: "unknown" };
-
-        if (currentRuntime.ownership !== "spawned") return { kind: "attached" };
-
-        if (currentRuntime.appProcess === null || builtinDataDir === null)
-          return { kind: "unknown" };
-
-        return {
-          kind: "owned",
-          child: currentRuntime.appProcess.childProcess,
-          dataDir: builtinDataDir,
-          serverUrl: currentRuntime.serverUrl,
-        };
+        return resolvePrivateDesktopUpdateRuntime({
+          targetKind: serverTargetStore?.getTarget().kind,
+          currentRuntime:
+            currentRuntime === null
+              ? null
+              : {
+                  ownership: currentRuntime.ownership,
+                  child: currentRuntime.appProcess?.childProcess ?? null,
+                  serverUrl: currentRuntime.serverUrl,
+                },
+          builtinDataDir,
+        });
       },
       async inspectArtifact() {
         if (desktopAutoUpdateService === null)

@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createPrivateDesktopUpdateInstaller } from "../src/private-update-install.js";
+import {
+  createPrivateDesktopUpdateInstaller,
+  resolvePrivateDesktopUpdateRuntime,
+} from "../src/private-update-install.js";
 
 const owned: { child: ChildProcess; root: string }[] = [];
 
@@ -519,5 +522,91 @@ describe("private desktop install owner and restart boundary", () => {
     expect(released.body.id).toBe(acquired.body.id);
     expect(released.body.ownerId).toBe(acquired.body.ownerId);
     expect(released.body.expectedServerHostId).toBe("fixture-host");
+  });
+  it("treats remote targets attached via local shortcut as remote-only across recovery and next install", async () => {
+    const j = await journey();
+
+    expect(
+      resolvePrivateDesktopUpdateRuntime({
+        targetKind: "custom",
+        currentRuntime: {
+          ownership: "attached",
+          child: null,
+          serverUrl: "http://127.0.0.1:38886",
+        },
+        builtinDataDir: "/tmp/omnyo-data",
+      }),
+    ).toEqual({ kind: "remote-only" });
+
+    expect(
+      resolvePrivateDesktopUpdateRuntime({
+        targetKind: "connect",
+        currentRuntime: {
+          ownership: "attached",
+          child: null,
+          serverUrl: "http://127.0.0.1:38886",
+        },
+        builtinDataDir: "/tmp/omnyo-data",
+      }),
+    ).toEqual({ kind: "remote-only" });
+
+    expect(
+      resolvePrivateDesktopUpdateRuntime({
+        targetKind: "builtin",
+        currentRuntime: {
+          ownership: "attached",
+          child: null,
+          serverUrl: "http://127.0.0.1:38886",
+        },
+        builtinDataDir: "/tmp/omnyo-data",
+      }),
+    ).toEqual({ kind: "attached" });
+
+    expect(
+      resolvePrivateDesktopUpdateRuntime({
+        targetKind: "custom",
+        currentRuntime: {
+          ownership: "spawned",
+          child: j.child,
+          serverUrl: "http://127.0.0.1:38886",
+        },
+        builtinDataDir: "/tmp/omnyo-data",
+      }),
+    ).toEqual({
+      kind: "owned",
+      child: j.child,
+      dataDir: "/tmp/omnyo-data",
+      serverUrl: "http://127.0.0.1:38886",
+    });
+
+    const shortcutRuntime = resolvePrivateDesktopUpdateRuntime({
+      targetKind: "custom",
+      currentRuntime: {
+        ownership: "attached",
+        child: null,
+        serverUrl: "http://127.0.0.1:38886",
+      },
+      builtinDataDir: "/tmp/omnyo-data",
+    });
+
+    j.setKind("remote-only");
+    await j.boundary.install();
+    await j.replace(version);
+    j.setKind(shortcutRuntime.kind);
+    await j.recreateBoundary().recover();
+    expect(JSON.parse(await readFile(j.journalPath, "utf8")).phase).toBe(
+      "released",
+    );
+
+    await j.recreateBoundary().install();
+    expect(await j.requests()).toEqual([]);
+    expect(j.calls).toEqual([
+      "native",
+      "shutdown",
+      "install",
+      "native",
+      "shutdown",
+      "install",
+    ]);
   });
 });
