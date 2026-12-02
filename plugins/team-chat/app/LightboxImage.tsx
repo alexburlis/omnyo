@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { AttachmentSummary } from "../contract";
+import type { AttachmentSummary } from "../contract-shared";
 import { teamChatImageThumbUrl } from "./image-urls";
 
 export function LightboxImage({

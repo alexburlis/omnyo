@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   experimental_useAppNavigate,
   usePluginResource,
@@ -6,16 +14,47 @@ import {
   useRealtimeConnectionState,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
-import type {
-  MessageSummary,
-  ReactionSummary,
-  TeamChatBootstrap,
-  teamChatRpcContract,
-} from "../contract";
+import type { teamChatRpcContract } from "../contract";
+import type { TeamChatBootstrap } from "../contract-shared";
+import {
+  applyMessageDeleteOptimistic,
+  applyMessageEditOptimistic,
+  applyMessageReactionOptimistic,
+  buildDerivedIndexes,
+  getChatStore,
+  getLastVisitedChannelId,
+  recomputeBootstrapUnreadTotals,
+  setLastVisitedChannelId,
+  toggleReactionOptimistic,
+  useChannelMessages,
+  useChannelPins,
+  useMyThreads,
+  useThreadData,
+  type ChatRealtimeEvent,
+  type DerivedBootstrapIndexes,
+  type TeamChatRpcClient,
+} from "./store";
 
-export type TeamChatRpcClient = ReturnType<
-  typeof useRpc<typeof teamChatRpcContract>
->;
+export type {
+  ChatRealtimeEvent,
+  DerivedBootstrapIndexes,
+  TeamChatRpcClient,
+};
+
+export {
+  applyMessageDeleteOptimistic,
+  applyMessageEditOptimistic,
+  applyMessageReactionOptimistic,
+  getChatStore,
+  getLastVisitedChannelId,
+  recomputeBootstrapUnreadTotals,
+  setLastVisitedChannelId,
+  toggleReactionOptimistic,
+  useChannelMessages,
+  useChannelPins,
+  useMyThreads,
+  useThreadData,
+};
 
 export interface TeamMeSummary {
   userId: string;
@@ -32,25 +71,6 @@ const onlineListeners = new Set<(ids: readonly string[]) => void>();
 let currentOnlineUserIds: readonly string[] = [];
 
 let openChatNavigator: (() => void) | null = null;
-
-export interface ChatRealtimeEvent {
-  type?: string;
-  channelId?: string;
-  parentMessageId?: string | null;
-  messageId?: string;
-  onlineUserIds?: string[];
-  jobId?: string;
-  status?: string;
-  phase?: string;
-  processedChannels?: number;
-  totalChannels?: number;
-  processedMessages?: number;
-  totalMessages?: number;
-  downloadedFiles?: number;
-  downloadedBytes?: number;
-  skippedFiles?: number;
-  currentChannelName?: string | null;
-}
 
 export function setOnlineUserIds(ids: readonly string[]) {
   currentOnlineUserIds = ids;
@@ -114,67 +134,6 @@ export function useTeamMeResource() {
 
 type BootstrapPatch = (current: TeamChatBootstrap) => TeamChatBootstrap;
 
-interface BootstrapTxEntry {
-  id: number;
-  patch: BootstrapPatch;
-  settled: boolean;
-}
-
-interface BootstrapOptimisticStore {
-  txs: BootstrapTxEntry[];
-  listeners: Set<() => void>;
-  nextId: number;
-  version: number;
-}
-
-const bootstrapOptimisticStores = new WeakMap<
-  object,
-  BootstrapOptimisticStore
->();
-
-function getBootstrapStore(rpc: object): BootstrapOptimisticStore {
-  let store = bootstrapOptimisticStores.get(rpc);
-
-  if (store === undefined) {
-    store = { txs: [], listeners: new Set(), nextId: 1, version: 0 };
-    bootstrapOptimisticStores.set(rpc, store);
-  }
-
-  return store;
-}
-
-function notifyBootstrapStore(store: BootstrapOptimisticStore): void {
-  store.version += 1;
-
-  for (const listener of store.listeners) {
-    listener();
-  }
-}
-
-export function recomputeBootstrapUnreadTotals(
-  bootstrap: TeamChatBootstrap,
-): TeamChatBootstrap {
-  let totalUnreadCount = 0;
-  let mentionOrDmUnreadCount = 0;
-
-  for (const channel of bootstrap.channels) {
-    if (channel.muted) continue;
-    totalUnreadCount += channel.unreadCount;
-
-    if (channel.kind === "dm") {
-      mentionOrDmUnreadCount += channel.unreadCount;
-    } else {
-      mentionOrDmUnreadCount += channel.mentionUnreadCount;
-    }
-  }
-
-  return {
-    ...bootstrap,
-    totalUnreadCount,
-    mentionOrDmUnreadCount,
-  };
-}
-
 export function beginBootstrapOptimistic(
   rpc: object,
   patch: BootstrapPatch,
@@ -182,158 +141,49 @@ export function beginBootstrapOptimistic(
   commit: (invalidate?: () => void) => void;
   rollback: () => void;
 } {
-  const store = getBootstrapStore(rpc);
-  const id = store.nextId++;
-  store.txs = [...store.txs, { id, patch, settled: false }];
-  notifyBootstrapStore(store);
-
-  return {
-    commit: (invalidate) => {
-      store.txs = store.txs.map((entry) =>
-        entry.id === id ? { ...entry, settled: true } : entry,
-      );
-      invalidate?.();
-    },
-    rollback: () => {
-      const next = store.txs.filter((entry) => entry.id !== id);
-
-      if (next.length !== store.txs.length) {
-        store.txs = next;
-        notifyBootstrapStore(store);
-      }
-    },
-  };
-}
-
-export function toggleReactionOptimistic(
-  reactions: readonly ReactionSummary[],
-  emoji: string,
-  currentUserId: string,
-): ReactionSummary[] {
-  const existing = reactions.find((entry) => entry.emoji === emoji);
-
-  if (existing === undefined) {
-    return [
-      ...reactions,
-      {
-        emoji,
-        count: 1,
-        userIds: [currentUserId],
-        reactedByMe: true,
-      },
-    ];
-  }
-
-  if (existing.reactedByMe) {
-    const nextCount = existing.count - 1;
-
-    if (nextCount <= 0) {
-      return reactions.filter((entry) => entry.emoji !== emoji);
-    }
-
-    return reactions.map((entry) =>
-      entry.emoji === emoji
-        ? {
-            ...entry,
-            count: nextCount,
-            userIds: entry.userIds.filter((uid) => uid !== currentUserId),
-            reactedByMe: false,
-          }
-        : entry,
-    );
-  }
-
-  return reactions.map((entry) =>
-    entry.emoji === emoji
-      ? {
-          ...entry,
-          count: entry.count + 1,
-          userIds: entry.userIds.includes(currentUserId)
-            ? entry.userIds
-            : [...entry.userIds, currentUserId],
-          reactedByMe: true,
-        }
-      : entry,
-  );
-}
-
-export function applyMessageReactionOptimistic(
-  message: MessageSummary,
-  emoji: string,
-  currentUserId: string,
-): MessageSummary {
-  return {
-    ...message,
-    reactions: toggleReactionOptimistic(
-      message.reactions,
-      emoji,
-      currentUserId,
-    ),
-  };
-}
-
-export function applyMessageEditOptimistic(
-  message: MessageSummary,
-  body: string,
-  editedAt: number,
-): MessageSummary {
-  return {
-    ...message,
-    body,
-    editedAt,
-  };
-}
-
-export function applyMessageDeleteOptimistic(
-  message: MessageSummary,
-  deletedAt: number,
-): MessageSummary {
-  return {
-    ...message,
-    deletedAt,
-  };
+  return getChatStore(rpc).beginOptimistic(patch);
 }
 
 export function useTeamChatBootstrap() {
   const rpc = useRpc<typeof teamChatRpcContract>();
-  const store = getBootstrapStore(rpc);
-  const [, setVersion] = useState(store.version);
+  const store = getChatStore(rpc);
+  const invalidateRef = useRef<() => void>(() => {});
 
   const bootstrapState = usePluginResource<TeamChatBootstrap>({
     key: ["team-chat", "bootstrap"],
-    load: () => rpc.call("bootstrap", {}),
-    staleTime: 30_000,
+    load: async () => {
+      const initialChannelId = getLastVisitedChannelId();
+      const data = await rpc.call("bootstrap", { initialChannelId });
+
+      store.syncFromResource(data, false, null, () =>
+        invalidateRef.current(),
+      );
+
+      if (data.onlineUserIds) {
+        setOnlineUserIds(data.onlineUserIds);
+      }
+
+      return data;
+    },
+    staleTime: 60_000,
   });
 
-  useEffect(() => {
-    const listener = () => setVersion(store.version);
-    store.listeners.add(listener);
+  invalidateRef.current = bootstrapState.invalidate;
 
-    return () => {
-      store.listeners.delete(listener);
-    };
-  }, [store]);
-
-  const lastServerDataRef = useRef(bootstrapState.data);
-  const wasRefreshingRef = useRef(bootstrapState.isRefreshing);
-
-  useEffect(() => {
-    const dataChanged = bootstrapState.data !== lastServerDataRef.current;
-
-    const refreshFinished =
-      wasRefreshingRef.current && !bootstrapState.isRefreshing;
-
-    lastServerDataRef.current = bootstrapState.data;
-    wasRefreshingRef.current = bootstrapState.isRefreshing;
-
-    if (
-      (dataChanged || refreshFinished) &&
-      store.txs.some((entry) => entry.settled)
-    ) {
-      store.txs = store.txs.filter((entry) => !entry.settled);
-      notifyBootstrapStore(store);
-    }
-  }, [bootstrapState.data, bootstrapState.isRefreshing, store]);
+  useLayoutEffect(() => {
+    store.syncFromResource(
+      bootstrapState.data,
+      bootstrapState.isRefreshing,
+      bootstrapState.error,
+      bootstrapState.invalidate,
+    );
+  }, [
+    store,
+    bootstrapState.data,
+    bootstrapState.isRefreshing,
+    bootstrapState.error,
+    bootstrapState.invalidate,
+  ]);
 
   useEffect(() => {
     if (bootstrapState.data?.onlineUserIds) {
@@ -341,19 +191,30 @@ export function useTeamChatBootstrap() {
     }
   }, [bootstrapState.data?.onlineUserIds]);
 
-  const mergedData = useMemo(() => {
-    if (bootstrapState.data === undefined) return undefined;
+  const storeSnapshot = useSyncExternalStore(
+    store.subscribeBootstrap,
+    store.getBootstrapSnapshot,
+    store.getBootstrapSnapshot,
+  );
 
-    return store.txs.reduce(
-      (acc, entry) => entry.patch(acc),
-      bootstrapState.data,
-    );
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, [bootstrapState.data, store.version]);
+  const mergedData = storeSnapshot ?? bootstrapState.data;
+
+  const derived = useMemo(() => {
+    if (storeSnapshot !== undefined) {
+      return store.getDerivedIndexes();
+    }
+
+    if (bootstrapState.data !== undefined) {
+      return buildDerivedIndexes(bootstrapState.data);
+    }
+
+    return store.getDerivedIndexes();
+  }, [store, storeSnapshot, bootstrapState.data]);
 
   return {
     ...bootstrapState,
     data: mergedData,
+    derived,
   };
 }
 
@@ -395,6 +256,8 @@ export function scheduleBootstrapInvalidate(invalidate: () => void): void {
 
 export function TeamChatRealtimeOverlay() {
   const navigate = experimental_useAppNavigate();
+  const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
   const teamMeState = useTeamMeResource();
   const bootstrapState = useTeamChatBootstrap();
   const connectionState = useRealtimeConnectionState();
@@ -434,10 +297,19 @@ export function TeamChatRealtimeOverlay() {
       return;
     }
 
-    scheduleOverlayBootstrapInvalidate();
+    const delta = store.applyRealtimeEvent(event, rpc);
+
+    if (delta.needsBootstrapRefresh) {
+      scheduleOverlayBootstrapInvalidate();
+    }
+
+    const annotated: ChatRealtimeEvent =
+      !delta.needsActiveChannelRefresh && !delta.needsActiveThreadRefresh
+        ? { ...event, __handledByStore: true }
+        : event;
 
     for (const listener of chatListeners) {
-      listener(event);
+      listener(annotated);
     }
   });
 

@@ -23,8 +23,11 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_UPLOAD_CHUNK_BYTES,
 } from "../contract";
+import { prepareCached } from "./stmt-cache";
 
 const DOWNLOAD_PATH = "/attachments/download";
+
+const UPLOAD_SINGLE_PATH = "/attachments/upload";
 
 const UPLOAD_INIT_PATH = "/attachments/upload-init";
 
@@ -613,11 +616,10 @@ function isChannelMember(
   channelId: string,
   userId: string,
 ): boolean {
-  const row = db
-    .prepare<[string, string], { ok: number }>(
-      `SELECT 1 AS ok FROM channel_members WHERE channel_id = ? AND user_id = ? LIMIT 1`,
-    )
-    .get(channelId, userId);
+  const row = prepareCached<[string, string], { ok: number }>(
+    db,
+    `SELECT 1 AS ok FROM channel_members WHERE channel_id = ? AND user_id = ? LIMIT 1`,
+  ).get(channelId, userId);
 
   return row !== undefined;
 }
@@ -668,9 +670,10 @@ export async function sweepExpiredUploads(args: {
     const thumbDir = pathInside(args.dataDir, join("thumbnails", row.id));
     await rm(thumbDir, { recursive: true, force: true }).catch(() => undefined);
 
-    args.db
-      .prepare(`UPDATE attachments SET status = 'deleted' WHERE id = ?`)
-      .run(row.id);
+    prepareCached<[string], unknown>(
+      args.db,
+      `UPDATE attachments SET status = 'deleted' WHERE id = ?`,
+    ).run(row.id);
   }
 
   let removedCount = expired.length;
@@ -812,6 +815,157 @@ export function registerTeamChatAttachments(
 
   api.http.route(
     "POST",
+    UPLOAD_SINGLE_PATH,
+    async (context) => {
+      const caller = experimental_getHttpCallerUser(context);
+
+      if (!caller) {
+        return context.json({ error: "Authentication required" }, 401);
+      }
+
+      const channelId =
+        context.req.header("x-channel-id")?.trim() ??
+        context.req.query("channelId")?.trim() ??
+        "";
+
+      if (!channelId) {
+        return context.json({ error: "Missing channelId" }, 400);
+      }
+
+      if (!isChannelMember(db, channelId, caller.userId)) {
+        return context.json({ error: "Not a member of this channel" }, 403);
+      }
+
+      const rawNameHeader =
+        context.req.header("x-file-name")?.trim() ??
+        context.req.query("fileName")?.trim() ??
+        "attachment";
+
+      let decodedName = rawNameHeader;
+
+      try {
+        decodedName = decodeURIComponent(rawNameHeader);
+      } catch {}
+
+      const claimedMime =
+        context.req.header("x-file-mime")?.trim() ?? undefined;
+
+      let bytes: Uint8Array;
+
+      if (context.req.raw.body) {
+        const reader = context.req.raw.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+
+            if (done) break;
+
+            if (value && value.byteLength > 0) {
+              total += value.byteLength;
+
+              if (total > MAX_UPLOAD_CHUNK_BYTES) {
+                await reader.cancel().catch(() => undefined);
+
+                return context.json(
+                  { error: "Single-shot upload exceeds 4 MB limit" },
+                  413,
+                );
+              }
+
+              chunks.push(value);
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+
+        bytes =
+          chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+      } else {
+        bytes = new Uint8Array(await context.req.raw.arrayBuffer());
+
+        if (bytes.byteLength > MAX_UPLOAD_CHUNK_BYTES) {
+          return context.json(
+            { error: "Single-shot upload exceeds 4 MB limit" },
+            413,
+          );
+        }
+      }
+
+      if (bytes.byteLength <= 0 || bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        return context.json(
+          { error: "Uploaded file missing or invalid size" },
+          400,
+        );
+      }
+
+      const id = `att_${randomUUID().replace(/-/gu, "")}`;
+      const safeName = sanitizeFileName(decodedName);
+      const raster = detectInlineRaster(bytes);
+      const finalMime = raster ? raster.mime : safeDownloadMime(claimedMime);
+      const blobRelPath = join("blobs", id, safeName);
+      const blobFullPath = pathInside(dataDir, blobRelPath);
+
+      await mkdir(dirname(blobFullPath), { recursive: true });
+      await writeFile(blobFullPath, bytes);
+
+      if (raster !== null && raster.mime !== "image/gif") {
+        void generateTeamChatThumbnail({
+          dataDir,
+          attachmentId: id,
+          blobFullPath,
+          width: 640,
+        }).catch(() => undefined);
+      }
+
+      const now = Date.now();
+
+      prepareCached(
+        db,
+        `INSERT INTO attachments (
+          id, channel_id, message_id, uploader_user_id, status, file_name, mime, size_bytes, width, height, blob_path, created_at
+        ) VALUES (?, ?, NULL, ?, 'staged', ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        channelId,
+        caller.userId,
+        safeName,
+        finalMime,
+        bytes.byteLength,
+        raster?.width ?? null,
+        raster?.height ?? null,
+        blobRelPath,
+        now,
+      );
+
+      return context.json(
+        {
+          attachment: {
+            id,
+            channelId,
+            messageId: null,
+            uploaderUserId: caller.userId,
+            status: "staged",
+            fileName: safeName,
+            mime: finalMime,
+            sizeBytes: bytes.byteLength,
+            width: raster?.width ?? null,
+            height: raster?.height ?? null,
+            isImage: raster !== null,
+            downloadUrl: attachmentDownloadUrl(id),
+          },
+        },
+        201,
+      );
+    },
+    { auth: "local-binary" },
+  );
+
+  api.http.route(
+    "POST",
     UPLOAD_INIT_PATH,
     async (context) => {
       const caller = experimental_getHttpCallerUser(context);
@@ -849,7 +1003,8 @@ export function registerTeamChatAttachments(
       const now = Date.now();
       const claimedMime = safeDownloadMime(parsed.data.mime);
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT INTO attachments (
           id, channel_id, message_id, uploader_user_id, status, file_name, mime, size_bytes, width, height, blob_path, created_at
         ) VALUES (?, ?, NULL, ?, 'uploading', ?, ?, 0, NULL, NULL, ?, ?)`,
@@ -894,11 +1049,10 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Missing attachmentId" }, 400);
       }
 
-      const row = db
-        .prepare<[string], AttachmentRow>(
-          `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
-        )
-        .get(attachmentId);
+      const row = prepareCached<[string], AttachmentRow>(
+        db,
+        `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
+      ).get(attachmentId);
 
       if (!row || row.uploader_user_id !== caller.userId) {
         return context.json({ error: "Attachment not found" }, 404);
@@ -985,10 +1139,10 @@ export function registerTeamChatAttachments(
       }
 
       const totalBytes = existingBytes + writtenThisChunk;
-      db.prepare(`UPDATE attachments SET size_bytes = ? WHERE id = ?`).run(
-        totalBytes,
-        row.id,
-      );
+      prepareCached(
+        db,
+        `UPDATE attachments SET size_bytes = ? WHERE id = ?`,
+      ).run(totalBytes, row.id);
 
       return context.json({ ok: true, receivedBytes: totalBytes });
     },
@@ -1013,11 +1167,10 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Missing attachmentId" }, 400);
       }
 
-      const row = db
-        .prepare<[string], AttachmentRow>(
-          `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
-        )
-        .get(parsed.data.attachmentId);
+      const row = prepareCached<[string], AttachmentRow>(
+        db,
+        `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
+      ).get(parsed.data.attachmentId);
 
       if (!row || row.uploader_user_id !== caller.userId) {
         return context.json({ error: "Attachment not found" }, 404);
@@ -1063,7 +1216,8 @@ export function registerTeamChatAttachments(
         }).catch(() => undefined);
       }
 
-      db.prepare(
+      prepareCached(
+        db,
         `UPDATE attachments
          SET status = 'staged',
              file_name = ?,
@@ -1119,11 +1273,10 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Missing attachment id" }, 400);
       }
 
-      const row = db
-        .prepare<[string], AttachmentRow>(
-          `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
-        )
-        .get(attachmentId);
+      const row = prepareCached<[string], AttachmentRow>(
+        db,
+        `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
+      ).get(attachmentId);
 
       if (!row || row.status === "deleted" || row.status === "uploading") {
         return context.json({ error: "Attachment not found" }, 404);

@@ -2,7 +2,7 @@ import {
   GENERAL_CHANNEL_ID,
   type ChannelSummary,
   type TeamProfile,
-} from "../contract";
+} from "../contract-shared";
 
 export type TeamChatRoute =
   | { kind: "threads" }
@@ -11,7 +11,7 @@ export type TeamChatRoute =
   | { kind: "channel"; channelId: string; rootMessageId: string | null };
 
 export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
-  const cleaned = subPath.replace(/^\/+|\/+$/gu, "");
+  const cleaned = subPath.split(/[?#]/u, 1)[0]!.replace(/^\/+|\/+$/gu, "");
 
   if (cleaned === "threads") {
     return { kind: "threads" };
@@ -84,7 +84,9 @@ export function channelDisplayName(
       channel.memberUserIds.length === 1 ||
       (currentUserId && channel.dmPeerUserId === currentUserId)
     ) {
-      const selfId = channel.dmPeerUserId ?? channel.memberUserIds[0] ?? currentUserId;
+      const selfId =
+        channel.dmPeerUserId ?? channel.memberUserIds[0] ?? currentUserId;
+
       const self = selfId ? profilesById.get(selfId) : undefined;
 
       return `${self?.displayName ?? selfId ?? "You"} (you)`;
@@ -100,12 +102,66 @@ export function channelDisplayName(
   return channel.name ?? channel.slug ?? channel.id;
 }
 
+const clockTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const dayDividerFormatter = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
+const clockTimeCache = new Map<number, string>();
+
+const dayLabelCache = new Map<string, string>();
+
+const MAX_FORMAT_CACHE = 512;
+
+let cachedTodayAtMs = 0;
+
+let cachedStartOfTodayMs = 0;
+
+let cachedEndOfTodayMs = 0;
+
+function getStartOfTodayMs(nowMs: number): number {
+  if (
+    nowMs < cachedStartOfTodayMs ||
+    nowMs >= cachedEndOfTodayMs ||
+    nowMs - cachedTodayAtMs > 30_000
+  ) {
+    const now = new Date(nowMs);
+    cachedStartOfTodayMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    cachedEndOfTodayMs = cachedStartOfTodayMs + 86_400_000;
+    cachedTodayAtMs = nowMs;
+  }
+
+  return cachedStartOfTodayMs;
+}
+
 export function formatClockTime(ms: number): string {
   try {
-    return new Date(ms).toLocaleTimeString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    const minuteKey = Math.floor(ms / 60_000);
+    const cached = clockTimeCache.get(minuteKey);
+
+    if (cached !== undefined) return cached;
+
+    const formatted = clockTimeFormatter.format(ms);
+
+    if (clockTimeCache.size >= MAX_FORMAT_CACHE) {
+      const oldest = clockTimeCache.keys().next().value;
+
+      if (oldest !== undefined) clockTimeCache.delete(oldest);
+    }
+
+    clockTimeCache.set(minuteKey, formatted);
+
+    return formatted;
   } catch {
     return "";
   }
@@ -113,13 +169,7 @@ export function formatClockTime(ms: number): string {
 
 export function formatDayDivider(ms: number): string {
   const target = new Date(ms);
-  const now = new Date();
-
-  const startOfToday = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
+  const startOfToday = getStartOfTodayMs(Date.now());
 
   const startOfTarget = new Date(
     target.getFullYear(),
@@ -133,14 +183,26 @@ export function formatDayDivider(ms: number): string {
 
   if (diffDays === 1) return "Yesterday";
 
-  return target.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
+  const key = `${target.getFullYear()}-${target.getMonth()}-${target.getDate()}`;
+  const cached = dayLabelCache.get(key);
+
+  if (cached !== undefined) return cached;
+
+  const formatted = dayDividerFormatter.format(target);
+
+  if (dayLabelCache.size >= MAX_FORMAT_CACHE) {
+    const oldest = dayLabelCache.keys().next().value;
+
+    if (oldest !== undefined) dayLabelCache.delete(oldest);
+  }
+
+  dayLabelCache.set(key, formatted);
+
+  return formatted;
 }
 
 export function isSameDay(leftMs: number, rightMs: number): boolean {
+  if (Math.abs(leftMs - rightMs) > 86_400_000) return false;
   const a = new Date(leftMs);
   const b = new Date(rightMs);
 

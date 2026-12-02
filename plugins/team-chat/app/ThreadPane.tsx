@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
@@ -6,24 +6,21 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import {
-  teamChatRpcContract,
-  type AttachmentSummary,
-  type ChannelSummary,
-  type CustomEmojiSummary,
-  type MessageSummary,
-  type TeamProfile,
-  type UserGroupSummary,
-} from "../contract";
+import type { teamChatRpcContract } from "../contract";
+import type {
+  AttachmentSummary,
+  ChannelSummary,
+  CustomEmojiSummary,
+  TeamProfile,
+  UserGroupSummary,
+} from "../contract-shared";
 import { MessageRow } from "./ChannelTimeline";
 import { LightboxImage } from "./LightboxImage";
 import { MessageComposer } from "./MessageComposer";
 import {
-  applyMessageDeleteOptimistic,
-  applyMessageEditOptimistic,
-  applyMessageReactionOptimistic,
+  getChatStore,
   subscribeChatRealtimeEvent,
-  useTeamChatBootstrap,
+  useThreadData,
 } from "./state";
 import { channelDisplayName } from "./types";
 
@@ -32,6 +29,7 @@ interface ThreadPaneProps {
   compact: boolean;
   profiles: readonly TeamProfile[];
   profilesById: ReadonlyMap<string, TeamProfile>;
+  mentionHandles?: ReadonlySet<string>;
   channels: readonly ChannelSummary[];
   currentUserId: string;
   currentUserRole: "owner" | "member";
@@ -44,11 +42,12 @@ interface ThreadPaneProps {
   onTogglePin?: (messageId: string, pinned: boolean) => void;
 }
 
-export function ThreadPane({
+export const ThreadPane = memo(function ThreadPane({
   rootMessageId,
   compact,
   profiles,
   profilesById,
+  mentionHandles,
   channels,
   currentUserId,
   currentUserRole,
@@ -61,105 +60,53 @@ export function ThreadPane({
   onTogglePin,
 }: ThreadPaneProps) {
   const rpc = useRpc<typeof teamChatRpcContract>();
-  const bootstrapState = useTeamChatBootstrap();
-  const [rootMessage, setRootMessage] = useState<MessageSummary | null>(null);
-  const [replies, setReplies] = useState<MessageSummary[]>([]);
-  const [channelId, setChannelId] = useState<string>("");
-  const [channelName, setChannelName] = useState<string>("Thread");
-
-  const [channelKind, setChannelKind] = useState<"public" | "private" | "dm">(
-    "public",
-  );
-
-  const [loading, setLoading] = useState(true);
+  const store = getChatStore(rpc);
+  const threadState = useThreadData(rpc, rootMessageId);
   const [threadError, setThreadError] = useState<string | null>(null);
+  const [showThreadSkeleton, setShowThreadSkeleton] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevReplyCountRef = useRef(0);
 
   const [lightboxImage, setLightboxImage] = useState<AttachmentSummary | null>(
     null,
   );
 
-  const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
-  invalidateBootstrapRef.current = bootstrapState.invalidate;
-  const activeRootRef = useRef(rootMessageId);
-  activeRootRef.current = rootMessageId;
-  const loadingInFlightRef = useRef(false);
-  const reloadQueuedRef = useRef(false);
-  const mutationGenRef = useRef(0);
-  const inFlightMutationsRef = useRef(0);
-  const latestGenByMessageRef = useRef(new Map<string, number>());
-
-  const loadThreadRef = useRef<
-    (options?: { silent?: boolean }) => Promise<void>
-  >(async () => {});
-
-  const loadThread = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (loadingInFlightRef.current) {
-        reloadQueuedRef.current = true;
-
-        return;
-      }
-
-      const requestedRootId = rootMessageId;
-      const startedGen = mutationGenRef.current;
-      loadingInFlightRef.current = true;
-
-      if (!options?.silent) {
-        setLoading(true);
-      }
-
-      try {
-        const res = await rpc.call("messages.getThread", {
-          rootMessageId: requestedRootId,
-        });
-
-        if (activeRootRef.current !== requestedRootId) {
-          return;
-        }
-
-        if (
-          inFlightMutationsRef.current === 0 &&
-          mutationGenRef.current === startedGen
-        ) {
-          setRootMessage(res.rootMessage);
-          setReplies(res.replies);
-        }
-
-        setChannelId(res.channelId);
-        setChannelName(res.channelName);
-        setChannelKind(res.channelKind);
-
-        if (!options?.silent) {
-          invalidateBootstrapRef.current();
-        }
-      } finally {
-        loadingInFlightRef.current = false;
-
-        if (activeRootRef.current === requestedRootId) {
-          setLoading(false);
-        }
-
-        if (reloadQueuedRef.current) {
-          reloadQueuedRef.current = false;
-          void loadThreadRef.current({ silent: true });
-        }
-      }
-    },
-    [rootMessageId, rpc],
-  );
-
-  loadThreadRef.current = loadThread;
+  useEffect(() => {
+    setThreadError(null);
+    prevReplyCountRef.current = 0;
+    void store.loadThread(rpc, rootMessageId);
+  }, [rootMessageId, rpc, store]);
 
   useEffect(() => {
-    reloadQueuedRef.current = false;
-    setThreadError(null);
-    void loadThread();
-  }, [loadThread]);
+    const waiting =
+      threadState.loading &&
+      (!threadState.rootMessage ||
+        (threadState.replies.length === 0 && !threadState.loaded));
+
+    if (!waiting) {
+      setShowThreadSkeleton(false);
+
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setShowThreadSkeleton(true);
+    }, 120);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    threadState.loaded,
+    threadState.loading,
+    threadState.replies.length,
+    threadState.rootMessage,
+  ]);
 
   useEffect(
     () =>
       subscribeChatRealtimeEvent((event) => {
-        if (event.type === "read.updated") {
+        if (event.type === "read.updated" || event.__handledByStore) {
           return;
         }
 
@@ -168,238 +115,109 @@ export function ThreadPane({
           event.messageId === rootMessageId ||
           event.parentMessageId === rootMessageId
         ) {
-          void loadThread({ silent: true });
+          void store.loadThread(rpc, rootMessageId, {
+            silent: true,
+            force: true,
+          });
         }
       }),
-    [loadThread, rootMessageId],
+    [rootMessageId, rpc, store],
   );
 
-  const patchMessage = (
-    messageId: string,
-    updater: (msg: MessageSummary) => MessageSummary,
-  ) => {
-    setRootMessage((prev) =>
-      prev && prev.id === messageId ? updater(prev) : prev,
-    );
-    setReplies((prev) =>
-      prev.map((entry) => (entry.id === messageId ? updater(entry) : entry)),
-    );
-  };
-
-  const findMessage = (messageId: string): MessageSummary | undefined => {
-    if (rootMessage?.id === messageId) return rootMessage;
-
-    return replies.find((entry) => entry.id === messageId);
-  };
-
-  const handleToggleReaction = (messageId: string, emoji: string) => {
-    const previous = findMessage(messageId);
-
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setThreadError(null);
-
-    patchMessage(messageId, (msg) =>
-      applyMessageReactionOptimistic(msg, emoji, currentUserId),
-    );
-
-    void rpc
-      .call("reactions.toggle", { messageId, emoji })
-      .then(
-        (res) => {
-          if (latestGenByMessageRef.current.get(messageId) === gen) {
-            patchMessage(messageId, (msg) => ({
-              ...msg,
-              reactions: res.reactions,
-            }));
-          }
-        },
-        (err: unknown) => {
-          if (latestGenByMessageRef.current.get(messageId) === gen) {
-            patchMessage(messageId, () => previous);
-          }
-
-          setThreadError(
-            err instanceof Error ? err.message : "Could not update reaction",
-          );
-        },
-      )
-      .finally(() => {
-        inFlightMutationsRef.current = Math.max(
-          0,
-          inFlightMutationsRef.current - 1,
-        );
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      setThreadError(null);
+      store.toggleReaction(rpc, {
+        channelId: threadState.channelId || undefined,
+        rootMessageId,
+        messageId,
+        emoji,
+        currentUserId,
+        onError: setThreadError,
       });
-  };
+    },
+    [currentUserId, rootMessageId, rpc, store, threadState.channelId],
+  );
 
-  const handleEditMessage = async (messageId: string, body: string) => {
-    const previous = findMessage(messageId);
-
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setThreadError(null);
-
-    patchMessage(messageId, (msg) =>
-      applyMessageEditOptimistic(msg, body, Date.now()),
-    );
-
-    try {
-      const res = await rpc.call("messages.edit", { messageId, body });
-
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        patchMessage(messageId, () => res.message);
-      }
-    } catch (err) {
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        patchMessage(messageId, () => previous);
-      }
-
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
-    }
-  };
-
-  const handleDeleteMessage = async (messageId: string) => {
-    const previous = findMessage(messageId);
-
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setThreadError(null);
-
-    patchMessage(messageId, (msg) =>
-      applyMessageDeleteOptimistic(msg, Date.now()),
-    );
-
-    try {
-      const res = await rpc.call("messages.delete", { messageId });
-
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        patchMessage(messageId, () => res.message);
-      }
-    } catch (err) {
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        patchMessage(messageId, () => previous);
-      }
-
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
-    }
-  };
-
-  const handleSendReply = async ({
-    body,
-    attachmentIds,
-    attachments = [],
-    broadcastToChannel,
-  }: {
-    body: string;
-    attachmentIds: string[];
-    attachments?: AttachmentSummary[];
-    broadcastToChannel?: boolean;
-  }) => {
-    if (!rootMessage) return;
-    const gen = (mutationGenRef.current += 1);
-    inFlightMutationsRef.current += 1;
-    const tempId = `optimistic_reply_${gen}_${Date.now()}`;
-    const now = Date.now();
-    const prevRoot = rootMessage;
-
-    const optimisticReply: MessageSummary = {
-      id: tempId,
-      channelId,
-      seq: (replies.at(-1)?.seq ?? rootMessage.seq) + 1,
-      parentMessageId: rootMessage.id,
-      broadcastToChannel: Boolean(broadcastToChannel),
-      authorUserId: currentUserId,
-      body,
-      createdAt: now,
-      editedAt: null,
-      deletedAt: null,
-      reactions: [],
-      attachments,
-      replyCount: 0,
-      latestReplyAt: null,
-      replyParticipantUserIds: [],
-      mentionUserIds: [],
-      mentionsChannel: false,
-    };
-
-    setReplies((prev) => [...prev, optimisticReply]);
-    setRootMessage((prev) =>
-      prev
-        ? {
-            ...prev,
-            replyCount: prev.replyCount + 1,
-            latestReplyAt: now,
-            replyParticipantUserIds: prev.replyParticipantUserIds.includes(
-              currentUserId,
-            )
-              ? prev.replyParticipantUserIds
-              : [...prev.replyParticipantUserIds, currentUserId],
-          }
-        : prev,
-    );
-
-    try {
-      const { message } = await rpc.call("messages.send", {
-        channelId,
+  const handleEditMessage = useCallback(
+    async (messageId: string, body: string) => {
+      setThreadError(null);
+      await store.editMessage(rpc, {
+        channelId: threadState.channelId || undefined,
+        rootMessageId,
+        messageId,
         body,
-        parentMessageId: rootMessage.id,
-        broadcastToChannel,
+      });
+    },
+    [rootMessageId, rpc, store, threadState.channelId],
+  );
+
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      setThreadError(null);
+      await store.deleteMessage(rpc, {
+        channelId: threadState.channelId || undefined,
+        rootMessageId,
+        messageId,
+      });
+    },
+    [rootMessageId, rpc, store, threadState.channelId],
+  );
+
+  const handleSendReply = useCallback(
+    async ({
+      body,
+      attachmentIds,
+      attachments = [],
+      resolveAttachments,
+      broadcastToChannel,
+    }: {
+      body: string;
+      attachmentIds: string[];
+      attachments?: AttachmentSummary[];
+      resolveAttachments?: () => Promise<AttachmentSummary[]>;
+      broadcastToChannel?: boolean;
+    }) => {
+      if (!threadState.channelId) return;
+      setThreadError(null);
+      await store.sendThreadReply(rpc, {
+        rootMessageId,
+        channelId: threadState.channelId,
+        body,
         attachmentIds,
+        attachments,
+        resolveAttachments,
+        broadcastToChannel,
+        currentUserId,
       });
+    },
+    [currentUserId, rootMessageId, rpc, store, threadState.channelId],
+  );
 
-      setReplies((prev) => {
-        const hasReal = prev.some((entry) => entry.id === message.id);
+  const rootMessage = threadState.rootMessage;
+  const replies = threadState.replies;
 
-        if (hasReal) {
-          return prev.filter((entry) => entry.id !== tempId);
-        }
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
 
-        return prev.map((entry) => (entry.id === tempId ? message : entry));
-      });
-    } catch (err) {
-      setReplies((prev) => prev.filter((entry) => entry.id !== tempId));
-      setRootMessage((prev) =>
-        prev
-          ? {
-              ...prev,
-              replyCount: prevRoot.replyCount,
-              latestReplyAt: prevRoot.latestReplyAt,
-              replyParticipantUserIds: prevRoot.replyParticipantUserIds,
-            }
-          : prev,
-      );
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
+    if (!el) return;
+
+    if (replies.length > prevReplyCountRef.current) {
+      el.scrollTop = el.scrollHeight;
     }
-  };
 
+    prevReplyCountRef.current = replies.length;
+  }, [replies.length, rootMessageId]);
+  const channelId = threadState.channelId;
   const activeChannel = channels.find((channel) => channel.id === channelId);
 
   const headerChannelLabel = activeChannel
-    ? `${activeChannel.kind === "dm" ? "" : "#"}${channelDisplayName(activeChannel, profilesById)}`
-    : channelKind === "dm"
+    ? `${activeChannel.kind === "dm" ? "" : "#"}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
+    : threadState.channelKind === "dm"
       ? "Direct message"
-      : `#${channelName}`;
+      : `#${threadState.channelName}`;
+
+  const displayError = threadError ?? threadState.error;
 
   const inner = (
     <div
@@ -424,13 +242,16 @@ export function ThreadPane({
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-        {threadError ? (
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+      >
+        {displayError ? (
           <div
             role="alert"
             className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
           >
-            <span>{threadError}</span>
+            <span>{displayError}</span>
             <button
               type="button"
               aria-label="Dismiss thread error"
@@ -441,10 +262,13 @@ export function ThreadPane({
             </button>
           </div>
         ) : null}
-        {loading && !rootMessage ? (
-          <p className="py-6 text-center text-xs text-muted-foreground">
-            Loading thread…
-          </p>
+        {threadState.loading && !rootMessage ? (
+          showThreadSkeleton ? (
+            <div className="space-y-3 py-2">
+              <div className="h-14 animate-pulse rounded-lg bg-surface-recessed" />
+              <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
+            </div>
+          ) : null
         ) : rootMessage ? (
           <>
             <div className="border-b border-border-hairline pb-3">
@@ -452,6 +276,7 @@ export function ThreadPane({
                 message={rootMessage}
                 grouped={false}
                 profilesById={profilesById}
+                mentionHandles={mentionHandles}
                 currentUserId={currentUserId}
                 currentUserRole={currentUserRole}
                 customEmojisByName={customEmojisByName}
@@ -467,13 +292,32 @@ export function ThreadPane({
               />
             </div>
 
-            <div className="mt-2 space-y-1">
+            {replies.length > 0 ? (
+              <div className="my-2 flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+                <span>
+                  {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                </span>
+                <div className="h-px flex-1 bg-border-hairline" />
+              </div>
+            ) : threadState.loading && showThreadSkeleton ? (
+              <div className="mt-3 space-y-2">
+                <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
+                <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
+              </div>
+            ) : threadState.loaded ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                No replies yet. Add the first reply below.
+              </p>
+            ) : null}
+
+            <div className="space-y-1">
               {replies.map((reply) => (
                 <MessageRow
                   key={reply.id}
                   message={reply}
                   grouped={false}
                   profilesById={profilesById}
+                  mentionHandles={mentionHandles}
                   currentUserId={currentUserId}
                   currentUserRole={currentUserRole}
                   customEmojisByName={customEmojisByName}
@@ -518,7 +362,7 @@ export function ThreadPane({
           if (!open) setLightboxImage(null);
         }}
       >
-        <DialogContent className="max-w-4xl p-4">
+        <DialogContent className="max-w-4xl p-4 duration-(--motion-duration-fast)">
           <DialogTitle className="truncate text-sm font-medium">
             {lightboxImage?.fileName ?? "Image preview"}
           </DialogTitle>
@@ -549,4 +393,4 @@ export function ThreadPane({
       {inner}
     </aside>
   );
-}
+});

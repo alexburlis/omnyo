@@ -2,7 +2,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_UPLOAD_CHUNK_BYTES,
   type AttachmentSummary,
-} from "../contract";
+} from "../contract-shared";
 
 export interface UploadProgress {
   localId: string;
@@ -26,6 +26,41 @@ export async function uploadAttachmentChunked(args: {
 
   if (args.file.size > MAX_ATTACHMENT_BYTES) {
     throw new Error(`"${args.file.name}" exceeds the 25 MB limit`);
+  }
+
+  if (args.file.size <= MAX_UPLOAD_CHUNK_BYTES) {
+    const singleRes = await fetch(
+      "/api/v1/plugins/team-chat/http/attachments/upload",
+      {
+        method: "POST",
+        headers: {
+          "x-omnyo-upload": "1",
+          "x-channel-id": args.channelId,
+          "x-file-name": encodeURIComponent(args.file.name || "pasted-file"),
+          "x-file-mime": args.file.type || "application/octet-stream",
+          "content-type": "application/octet-stream",
+        },
+        body: args.file,
+      },
+    );
+
+    if (singleRes.ok) {
+      const result = (await singleRes.json()) as {
+        attachment: AttachmentSummary;
+      };
+
+      args.onProgress?.(args.file.size);
+
+      return result.attachment;
+    }
+
+    if (singleRes.status !== 404) {
+      const body = (await singleRes.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+
+      throw new Error(body?.error ?? "Failed to upload attachment");
+    }
   }
 
   const initRes = await fetch(

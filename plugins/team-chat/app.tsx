@@ -16,27 +16,30 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import type { teamChatRpcContract } from "./contract";
 import {
   GENERAL_CHANNEL_ID,
-  teamChatRpcContract,
   type AttachmentSummary,
-  type MessageSummary,
-} from "./contract";
+  type ChannelBookmark,
+  type ChannelSummary,
+} from "./contract-shared";
 import { ChannelTimeline } from "./app/ChannelTimeline";
+import { ChatMarkdown } from "./app/ChatMarkdown";
 import { ChatSidebar } from "./app/ChatSidebar";
 import { MessageComposer } from "./app/MessageComposer";
 import { SearchModal } from "./app/SearchModal";
 import { SlackImportView } from "./app/SlackImportView";
 import {
   TeamChatRealtimeOverlay,
-  applyMessageDeleteOptimistic,
-  applyMessageEditOptimistic,
-  applyMessageReactionOptimistic,
   beginBootstrapOptimistic,
+  getChatStore,
   recomputeBootstrapUnreadTotals,
-  scheduleBootstrapInvalidate,
+  setLastVisitedChannelId,
   subscribeChatRealtimeEvent,
   triggerOpenTeamChat,
+  useChannelMessages,
+  useChannelPins,
+  useOnlineUserIds,
   useTeamChatBadge,
   useTeamChatBootstrap,
 } from "./app/state";
@@ -104,47 +107,56 @@ function useContainerCompactThread(
 
 export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
   const navigate = experimental_useAppNavigate();
   const bootstrapState = useTeamChatBootstrap();
   const bootstrap = bootstrapState.data;
   const route = parseTeamChatSubPath(subPath);
-  const highlightMessageId = useReactiveMsgQueryParam(subPath);
+  const routeHighlightMessageId = useReactiveMsgQueryParam(subPath);
+
+  const activeChannelId =
+    route.kind === "channel" ? route.channelId : GENERAL_CHANNEL_ID;
+
+  const activeRootMessageId =
+    route.kind === "channel" ? route.rootMessageId : null;
+
+  const channelState = useChannelMessages(rpc, activeChannelId);
+  const pinsState = useChannelPins(rpc, activeChannelId);
+  const onlineUserIds = useOnlineUserIds(bootstrap?.onlineUserIds ?? []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const compactThread = useContainerCompactThread(containerRef);
   const [searchOpen, setSearchOpen] = useState(false);
   const [channelDetailsOpen, setChannelDetailsOpen] = useState(false);
+
+  const [detailsTab, setDetailsTab] = useState<
+    "about" | "bookmarks" | "members"
+  >("about");
+
   const [nameDraft, setNameDraft] = useState("");
   const [topicDraft, setTopicDraft] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState("");
   const [bookmarkTitleDraft, setBookmarkTitleDraft] = useState("");
   const [bookmarkUrlDraft, setBookmarkUrlDraft] = useState("");
-  const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
-  const [pinnedMessages, setPinnedMessages] = useState<MessageSummary[]>([]);
-  const [pinsLoading, setPinsLoading] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
+
+  const [localHighlightMessageId, setLocalHighlightMessageId] = useState<
+    string | null
+  >(null);
+
+  const [showLoadSkeleton, setShowLoadSkeleton] = useState(false);
+
+  const highlightMessageId =
+    routeHighlightMessageId ?? localHighlightMessageId;
 
   const [channelDetailsError, setChannelDetailsError] = useState<string | null>(
     null,
   );
 
-  const [messages, setMessages] = useState<MessageSummary[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMessages, setLoadingMessages] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  const [initialLastReadSeqByChannel, setInitialLastReadSeqByChannel] =
-    useState<{ channelId: string; seq: number } | null>(null);
-
   const profiles = useMemo(
     () => bootstrap?.profiles ?? [],
     [bootstrap?.profiles],
-  );
-
-  const profilesById = useMemo(
-    () => new Map(profiles.map((p) => [p.userId, p])),
-    [profiles],
   );
 
   const channels = useMemo(
@@ -152,235 +164,89 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     [bootstrap?.channels],
   );
 
-  const archivedChannels = useMemo(
-    () => bootstrap?.archivedChannels ?? [],
-    [bootstrap?.archivedChannels],
-  );
-
-  const allChannels = useMemo(
-    () => [...channels, ...archivedChannels],
-    [channels, archivedChannels],
-  );
-
-  const channelsById = useMemo(
-    () => new Map(allChannels.map((channel) => [channel.id, channel])),
-    [allChannels],
-  );
-
   const userGroups = useMemo(
     () => bootstrap?.userGroups ?? [],
     [bootstrap?.userGroups],
   );
 
-  const userGroupHandles = useMemo(
-    () => new Set(userGroups.map((group) => group.handle)),
-    [userGroups],
-  );
+  const {
+    profilesById,
+    allChannels,
+    channelsById,
+    mentionHandles,
+    userGroupHandles,
+    customEmojisByName,
+  } = bootstrapState.derived;
 
-  const customEmojisByName = useMemo(
-    () =>
-      new Map(
-        (bootstrap?.customEmojis ?? []).map((emoji) => [emoji.name, emoji]),
-      ),
-    [bootstrap?.customEmojis],
-  );
+  const activeChannel = channelsById.get(activeChannelId) ?? null;
+  const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+  const hasBootstrap = bootstrap !== undefined;
 
-  const activeChannelId =
-    route.kind === "channel" ? route.channelId : GENERAL_CHANNEL_ID;
-
-  const activeChannel =
-    allChannels.find((c) => c.id === activeChannelId) ?? null;
-
-  const activeChannelRef = useRef(activeChannel);
-  activeChannelRef.current = activeChannel;
-
-  const invalidateBootstrapRef = useRef(bootstrapState.invalidate);
-  invalidateBootstrapRef.current = bootstrapState.invalidate;
-  const routeKindRef = useRef(route.kind);
-  routeKindRef.current = route.kind;
   const activeChannelIdRef = useRef(activeChannelId);
   activeChannelIdRef.current = activeChannelId;
-  const messagesInFlightRef = useRef(false);
-  const messagesReloadQueuedRef = useRef(false);
-  const mutationGenRef = useRef(0);
-  const inFlightMutationsRef = useRef(0);
-  const latestGenByMessageRef = useRef(new Map<string, number>());
-
-  const loadMessagesRef = useRef<
-    (options?: { silent?: boolean }) => Promise<void>
-  >(async () => {});
-
-  const loadMessages = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (route.kind !== "channel") return;
-
-      const requestedChannelId = activeChannelId;
-
-      if (requestedChannelId.startsWith("optimistic_")) {
-        setMessages([]);
-        setHasMore(false);
-        setLoadingMessages(false);
-
-        return;
-      }
-
-      if (messagesInFlightRef.current) {
-        messagesReloadQueuedRef.current = true;
-
-        return;
-      }
-
-      const startedGen = mutationGenRef.current;
-      messagesInFlightRef.current = true;
-
-      if (!options?.silent) {
-        setLoadingMessages(true);
-      }
-
-      try {
-        const currentChannel = activeChannelRef.current;
-
-        if (
-          currentChannel &&
-          currentChannel.id === requestedChannelId &&
-          !currentChannel.isMember &&
-          currentChannel.kind === "public" &&
-          currentChannel.archivedAt === null
-        ) {
-          const joinTx = beginBootstrapOptimistic(rpc, (current) => ({
-            ...current,
-            channels: current.channels.map((ch) =>
-              ch.id === requestedChannelId
-                ? {
-                    ...ch,
-                    isMember: true,
-                    memberUserIds: ch.memberUserIds.includes(
-                      current.currentUserId,
-                    )
-                      ? ch.memberUserIds
-                      : [...ch.memberUserIds, current.currentUserId],
-                  }
-                : ch,
-            ),
-          }));
-
-          try {
-            await rpc.call("channels.join", { channelId: requestedChannelId });
-            joinTx.commit(() =>
-              scheduleBootstrapInvalidate(() =>
-                invalidateBootstrapRef.current(),
-              ),
-            );
-          } catch (joinError) {
-            joinTx.rollback();
-            throw joinError;
-          }
-        }
-
-        const res = await rpc.call("messages.list", {
-          channelId: requestedChannelId,
-          limit: 50,
-        });
-
-        if (
-          routeKindRef.current !== "channel" ||
-          activeChannelIdRef.current !== requestedChannelId
-        ) {
-          return;
-        }
-
-        if (
-          inFlightMutationsRef.current === 0 &&
-          mutationGenRef.current === startedGen
-        ) {
-          setMessages(res.messages);
-          setHasMore(res.hasMore);
-        }
-
-        setInitialLastReadSeqByChannel((prev) =>
-          prev?.channelId === requestedChannelId
-            ? prev
-            : { channelId: requestedChannelId, seq: res.channel.lastReadSeq },
-        );
-
-        if (res.channel.latestSeq > res.channel.lastReadSeq) {
-          const readSeq = res.channel.latestSeq;
-
-          const readTx = beginBootstrapOptimistic(rpc, (current) =>
-            recomputeBootstrapUnreadTotals({
-              ...current,
-              channels: current.channels.map((ch) =>
-                ch.id === requestedChannelId
-                  ? {
-                      ...ch,
-                      lastReadSeq: readSeq,
-                      unreadCount: 0,
-                      mentionUnreadCount: 0,
-                    }
-                  : ch,
-              ),
-            }),
-          );
-
-          void rpc
-            .call("reads.mark", {
-              channelId: requestedChannelId,
-              seq: readSeq,
-            })
-            .then(
-              () => {
-                readTx.commit(() =>
-                  scheduleBootstrapInvalidate(() =>
-                    invalidateBootstrapRef.current(),
-                  ),
-                );
-              },
-              () => {
-                readTx.rollback();
-              },
-            );
-        }
-      } catch {
-        if (
-          !options?.silent &&
-          activeChannelIdRef.current === requestedChannelId
-        ) {
-          setMessages([]);
-          setHasMore(false);
-        }
-      } finally {
-        messagesInFlightRef.current = false;
-
-        if (activeChannelIdRef.current === requestedChannelId) {
-          setLoadingMessages(false);
-        }
-
-        if (messagesReloadQueuedRef.current) {
-          messagesReloadQueuedRef.current = false;
-          void loadMessagesRef.current({ silent: true });
-        }
-      }
-    },
-    [activeChannelId, route.kind, rpc],
-  );
-
-  loadMessagesRef.current = loadMessages;
+  const currentUserIdRef = useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
 
   useEffect(() => {
-    messagesReloadQueuedRef.current = false;
-
     if (route.kind === "channel") {
-      setInitialLastReadSeqByChannel((prev) =>
-        prev?.channelId === activeChannelId ? prev : null,
-      );
-      void loadMessages();
+      store.setActiveRouteView(activeChannelId, activeRootMessageId);
+      setLastVisitedChannelId(activeChannelId);
+    } else {
+      store.setActiveRouteView(null, null);
     }
-  }, [activeChannelId, loadMessages, route.kind]);
+  }, [activeChannelId, activeRootMessageId, route.kind, store]);
+
+  useEffect(() => {
+    if (route.kind !== "channel" || !hasBootstrap) return;
+    void store.loadChannel(rpc, activeChannelId);
+    store.prefetchIdleChannels(rpc, activeChannelId);
+  }, [activeChannelId, hasBootstrap, route.kind, rpc, store]);
+
+  useEffect(() => {
+    const shouldDelay =
+      route.kind === "channel" &&
+      channelState.loading &&
+      channelState.messages.length === 0;
+
+    if (!shouldDelay) {
+      setShowLoadSkeleton(false);
+
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setShowLoadSkeleton(true);
+    }, 120);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [channelState.loading, channelState.messages.length, route.kind]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   useEffect(
     () =>
       subscribeChatRealtimeEvent((event) => {
-        if (event.type === "read.updated") {
+        if (event.type === "read.updated" || event.__handledByStore) {
           return;
         }
 
@@ -388,310 +254,183 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           route.kind === "channel" &&
           (event.type === "reconcile" || event.channelId === activeChannelId)
         ) {
-          void loadMessages({ silent: true });
+          void store.loadChannel(rpc, activeChannelId, {
+            silent: true,
+            force: true,
+          });
         }
       }),
-    [activeChannelId, loadMessages, route.kind],
+    [activeChannelId, route.kind, rpc, store],
   );
 
-  const handleLoadMore = async () => {
-    const oldestSeq = messages[0]?.seq;
+  const handleLoadMore = useCallback(() => {
+    void store.loadMoreChannel(rpc, activeChannelIdRef.current);
+  }, [rpc, store]);
 
-    if (!oldestSeq || loadingMore) return;
-    setLoadingMore(true);
+  const handleCopyLink = useCallback(
+    (messageId: string, rootMessageId?: string) => {
+      if (typeof window === "undefined") return;
+      const sub = buildChannelSubPath(activeChannelIdRef.current, rootMessageId);
+      const url = `${window.location.origin}/plugins/team-chat/chat/${sub}?msg=${encodeURIComponent(messageId)}`;
+      void navigator.clipboard?.writeText(url).catch(() => undefined);
+    },
+    [],
+  );
 
-    try {
-      const res = await rpc.call("messages.list", {
-        channelId: activeChannelId,
-        beforeSeq: oldestSeq,
-        limit: 50,
+  const handleReplyThread = useCallback(
+    (rootId: string) => {
+      navigate.toPluginPanel("chat", {
+        subPath: buildChannelSubPath(activeChannelIdRef.current, rootId),
+      });
+    },
+    [navigate],
+  );
+
+  const handlePrefetchThread = useCallback(
+    (rootId: string) => {
+      store.prefetchThread(rpc, rootId);
+    },
+    [rpc, store],
+  );
+
+  const jumpToMessage = useCallback(
+    (
+      channelId: string,
+      targetMsgId: string,
+      rootMessageId?: string | null,
+    ) => {
+      setLocalHighlightMessageId(targetMsgId);
+      navigate.toPluginPanel("chat", {
+        subPath: buildChannelSubPath(channelId, rootMessageId),
       });
 
-      setMessages((prev) => [...res.messages, ...prev]);
-      setHasMore(res.hasMore);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+      window.setTimeout(() => {
+        const el = document.getElementById(`team-chat-msg-${targetMsgId}`);
 
-  const handleCopyLink = (messageId: string, rootMessageId?: string) => {
-    if (typeof window === "undefined") return;
-    const sub = buildChannelSubPath(activeChannelId, rootMessageId);
-    const url = `${window.location.origin}/plugins/team-chat/chat/${sub}?msg=${encodeURIComponent(messageId)}`;
-    void navigator.clipboard?.writeText(url).catch(() => undefined);
-  };
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      }, 60);
+    },
+    [navigate],
+  );
 
-  const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+  const openChannelDetails = useCallback(
+    (tab: "about" | "bookmarks" | "members" = "about") => {
+      if (!activeChannel) return;
+      setNameDraft(activeChannel.name ?? "");
+      setTopicDraft(activeChannel.topic ?? "");
+      setDescriptionDraft(activeChannel.description ?? "");
+      setBookmarkTitleDraft("");
+      setBookmarkUrlDraft("");
+      setChannelDetailsError(null);
+      setDetailsTab(tab);
+      setChannelDetailsOpen(true);
+    },
+    [activeChannel],
+  );
 
-  const handleOpenPins = useCallback(async () => {
-    if (!activeChannelId) return;
+  const handleOpenPins = useCallback(() => {
+    const channelId = activeChannelIdRef.current;
+
+    if (!channelId) return;
     setPinsOpen(true);
-    setPinsLoading(true);
+    void store.loadPins(rpc, channelId, { force: !pinsState.loaded });
+  }, [pinsState.loaded, rpc, store]);
 
-    try {
-      const res = await rpc.call("pins.list", { channelId: activeChannelId });
-
-      setPinnedMessages(res.messages);
-    } catch (err) {
-      setPanelError(
-        err instanceof Error ? err.message : "Could not load pinned messages",
-      );
-    } finally {
-      setPinsLoading(false);
-    }
-  }, [activeChannelId, rpc]);
-
-  const handleTogglePin = (messageId: string, nextPinned: boolean) => {
-    setPanelError(null);
-
-    setMessages((prev) =>
-      prev.map((entry) =>
-        entry.id === messageId
-          ? {
-              ...entry,
-              pinned: nextPinned,
-              pinnedBy: nextPinned ? currentUserId : null,
-              pinnedAt: nextPinned ? Date.now() : null,
-            }
-          : entry,
-      ),
-    );
-
-    if (!nextPinned) {
-      setPinnedMessages((prev) =>
-        prev.filter((entry) => entry.id !== messageId),
-      );
-    }
-
-    const req = nextPinned
-      ? rpc.call("messages.pin", { messageId })
-      : rpc.call("messages.unpin", { messageId });
-
-    void req.then(
-      () => {
-        scheduleBootstrapInvalidate(() => bootstrapState.invalidate());
-      },
-      (err: unknown) => {
-        setPanelError(
-          err instanceof Error ? err.message : "Could not update pin",
-        );
-        void loadMessages({ silent: true });
-      },
-    );
-  };
-
-  const handleToggleReaction = (messageId: string, emoji: string) => {
-    const previous = messages.find((entry) => entry.id === messageId);
-
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setPanelError(null);
-
-    setMessages((prev) =>
-      prev.map((entry) =>
-        entry.id === messageId
-          ? applyMessageReactionOptimistic(entry, emoji, currentUserId)
-          : entry,
-      ),
-    );
-
-    void rpc
-      .call("reactions.toggle", { messageId, emoji })
-      .then(
-        (res) => {
-          if (latestGenByMessageRef.current.get(messageId) === gen) {
-            setMessages((prev) =>
-              prev.map((entry) =>
-                entry.id === messageId
-                  ? { ...entry, reactions: res.reactions }
-                  : entry,
-              ),
-            );
-          }
-        },
-        (err: unknown) => {
-          if (latestGenByMessageRef.current.get(messageId) === gen) {
-            setMessages((prev) =>
-              prev.map((entry) => (entry.id === messageId ? previous : entry)),
-            );
-          }
-
-          setPanelError(
-            err instanceof Error ? err.message : "Could not update reaction",
-          );
-        },
-      )
-      .finally(() => {
-        inFlightMutationsRef.current = Math.max(
-          0,
-          inFlightMutationsRef.current - 1,
-        );
+  const handleTogglePin = useCallback(
+    (messageId: string, nextPinned: boolean) => {
+      setPanelError(null);
+      store.togglePin(rpc, {
+        channelId: activeChannelIdRef.current,
+        messageId,
+        nextPinned,
+        currentUserId: currentUserIdRef.current,
+        onError: setPanelError,
       });
-  };
+    },
+    [rpc, store],
+  );
 
-  const handleEditMessage = async (messageId: string, body: string) => {
-    const previous = messages.find((entry) => entry.id === messageId);
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      setPanelError(null);
+      store.toggleReaction(rpc, {
+        channelId: activeChannelIdRef.current,
+        messageId,
+        emoji,
+        currentUserId: currentUserIdRef.current,
+        onError: setPanelError,
+      });
+    },
+    [rpc, store],
+  );
 
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setPanelError(null);
+  const handleEditMessage = useCallback(
+    async (messageId: string, body: string) => {
+      setPanelError(null);
+      await store.editMessage(rpc, {
+        channelId: activeChannelIdRef.current,
+        messageId,
+        body,
+      });
+    },
+    [rpc, store],
+  );
 
-    setMessages((prev) =>
-      prev.map((entry) =>
-        entry.id === messageId
-          ? applyMessageEditOptimistic(entry, body, Date.now())
-          : entry,
-      ),
-    );
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      setPanelError(null);
+      await store.deleteMessage(rpc, {
+        channelId: activeChannelIdRef.current,
+        messageId,
+      });
+    },
+    [rpc, store],
+  );
 
-    try {
-      const res = await rpc.call("messages.edit", { messageId, body });
-
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        setMessages((prev) =>
-          prev.map((entry) => (entry.id === messageId ? res.message : entry)),
-        );
-      }
-    } catch (err) {
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        setMessages((prev) =>
-          prev.map((entry) => (entry.id === messageId ? previous : entry)),
-        );
-      }
-
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
-    }
-  };
-
-  const handleDeleteMessage = async (messageId: string) => {
-    const previous = messages.find((entry) => entry.id === messageId);
-
-    if (!previous) return;
-    const gen = (mutationGenRef.current += 1);
-    latestGenByMessageRef.current.set(messageId, gen);
-    inFlightMutationsRef.current += 1;
-    setPanelError(null);
-
-    setMessages((prev) =>
-      prev.map((entry) =>
-        entry.id === messageId
-          ? applyMessageDeleteOptimistic(entry, Date.now())
-          : entry,
-      ),
-    );
-
-    try {
-      const res = await rpc.call("messages.delete", { messageId });
-
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        setMessages((prev) =>
-          prev.map((entry) => (entry.id === messageId ? res.message : entry)),
-        );
-      }
-    } catch (err) {
-      if (latestGenByMessageRef.current.get(messageId) === gen) {
-        setMessages((prev) =>
-          prev.map((entry) => (entry.id === messageId ? previous : entry)),
-        );
-      }
-
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
-    }
-  };
-
-  const handleSendMessage = async ({
-    body,
-    attachmentIds,
-    attachments = [],
-  }: {
-    body: string;
-    attachmentIds: string[];
-    attachments?: AttachmentSummary[];
-  }) => {
-    const gen = (mutationGenRef.current += 1);
-    inFlightMutationsRef.current += 1;
-    const targetChannelId = activeChannelId;
-    const tempId = `optimistic_msg_${gen}_${Date.now()}`;
-    const now = Date.now();
-    setPanelError(null);
-
-    const optimisticMessage: MessageSummary = {
-      id: tempId,
-      channelId: targetChannelId,
-      seq: (messages.at(-1)?.seq ?? 0) + 1,
-      parentMessageId: null,
-      broadcastToChannel: false,
-      authorUserId: currentUserId,
+  const handleSendMessage = useCallback(
+    async ({
       body,
-      createdAt: now,
-      editedAt: null,
-      deletedAt: null,
-      reactions: [],
-      attachments,
-      replyCount: 0,
-      latestReplyAt: null,
-      replyParticipantUserIds: [],
-      mentionUserIds: [],
-      mentionsChannel: false,
-    };
-
-    setMessages((prev) => [...prev, optimisticMessage]);
-
-    try {
-      const { message } = await rpc.call("messages.send", {
-        channelId: targetChannelId,
+      attachmentIds,
+      attachments = [],
+      resolveAttachments,
+    }: {
+      body: string;
+      attachmentIds: string[];
+      attachments?: AttachmentSummary[];
+      resolveAttachments?: () => Promise<AttachmentSummary[]>;
+    }) => {
+      setPanelError(null);
+      await store.sendChannelMessage(rpc, {
+        channelId: activeChannelIdRef.current,
         body,
         attachmentIds,
+        attachments,
+        resolveAttachments,
+        currentUserId: currentUserIdRef.current,
       });
-
-      setMessages((prev) => {
-        const hasReal = prev.some((entry) => entry.id === message.id);
-
-        if (hasReal) {
-          return prev.filter((entry) => entry.id !== tempId);
-        }
-
-        return prev.map((entry) => (entry.id === tempId ? message : entry));
-      });
-    } catch (err) {
-      setMessages((prev) => prev.filter((entry) => entry.id !== tempId));
-      throw err;
-    } finally {
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
-    }
-  };
+    },
+    [rpc, store],
+  );
 
   const timelineLastReadSeq =
-    initialLastReadSeqByChannel?.channelId === activeChannelId
-      ? initialLastReadSeqByChannel.seq
-      : (activeChannel?.lastReadSeq ?? 0);
+    channelState.initialLastReadSeq ?? activeChannel?.lastReadSeq ?? 0;
 
-  const invitableMembers =
-    activeChannel && !activeChannel.audienceLocked
-      ? profiles.filter(
-          (profile) =>
-            (profile.source ?? "omnyo") === "omnyo" &&
-            !profile.revokedAt &&
-            !activeChannel.memberUserIds.includes(profile.userId),
-        )
-      : [];
+  const invitableMembers = useMemo(
+    () =>
+      activeChannel && !activeChannel.audienceLocked
+        ? profiles.filter(
+            (profile) =>
+              (profile.source ?? "omnyo") === "omnyo" &&
+              !profile.revokedAt &&
+              !activeChannel.memberUserIds.includes(profile.userId),
+          )
+        : [],
+    [activeChannel, profiles],
+  );
+
+  const pinnedMessages = pinsState.messages;
 
   return (
     <div
@@ -703,6 +442,36 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
+              {route.kind === "channel" && activeChannel ? (
+                activeChannel.kind === "private" ? (
+                  <Icon
+                    name="Lock"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                ) : activeChannel.kind === "dm" ? (
+                  activeChannel.isGroupDm ? (
+                    <Icon
+                      name="Users"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                  ) : (
+                    <span
+                      aria-label={
+                        activeChannel.dmPeerUserId &&
+                        onlineUserIds.includes(activeChannel.dmPeerUserId)
+                          ? "Online"
+                          : "Offline"
+                      }
+                      className={`size-2.5 shrink-0 rounded-full ${
+                        activeChannel.dmPeerUserId &&
+                        onlineUserIds.includes(activeChannel.dmPeerUserId)
+                          ? "bg-success"
+                          : "border border-muted-foreground/50"
+                      }`}
+                    />
+                  )
+                ) : null
+              ) : null}
               <h1 className="truncate text-sm font-semibold text-foreground">
                 {route.kind === "threads"
                   ? "Threads"
@@ -721,10 +490,26 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               ) : null}
             </div>
             {route.kind === "channel" &&
-            (activeChannel?.topic ?? activeChannel?.description) ? (
-              <p className="truncate text-xs text-muted-foreground">
-                {activeChannel.topic ?? activeChannel.description}
-              </p>
+            activeChannel &&
+            activeChannel.kind !== "dm" ? (
+              activeChannel.topic ?? activeChannel.description ? (
+                <button
+                  type="button"
+                  title="Edit topic & details"
+                  onClick={() => openChannelDetails("about")}
+                  className="block max-w-full truncate text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {activeChannel.topic ?? activeChannel.description}
+                </button>
+              ) : !activeChannel.archivedAt ? (
+                <button
+                  type="button"
+                  onClick={() => openChannelDetails("about")}
+                  className="block text-left text-[11px] text-muted-foreground/75 transition-colors hover:text-foreground"
+                >
+                  Add a topic
+                </button>
+              ) : null
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -733,9 +518,10 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  void handleOpenPins();
-                }}
+                onPointerDown={() => store.prefetchPins(rpc, activeChannel.id)}
+                onMouseEnter={() => store.prefetchPins(rpc, activeChannel.id)}
+                onFocus={() => store.prefetchPins(rpc, activeChannel.id)}
+                onClick={handleOpenPins}
                 aria-label="Pinned messages"
               >
                 <Icon name="Pin" className="mr-1 size-3.5" />
@@ -752,29 +538,33 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  setNameDraft(activeChannel.name ?? "");
-                  setTopicDraft(activeChannel.topic ?? "");
-                  setDescriptionDraft(activeChannel.description ?? "");
-                  setBookmarkTitleDraft("");
-                  setBookmarkUrlDraft("");
-                  setChannelDetailsError(null);
-                  setChannelDetailsOpen(true);
-                }}
+                onClick={() =>
+                  openChannelDetails(
+                    activeChannel.kind === "private" ? "members" : "about",
+                  )
+                }
               >
+                <Icon
+                  name={activeChannel.kind === "private" ? "Users" : "Info"}
+                  className="mr-1 size-3.5"
+                />
                 {activeChannel.kind === "private"
                   ? `Members (${activeChannel.memberUserIds.length})`
-                  : "Topic"}
+                  : "Details"}
               </Button>
             ) : null}
             <Button
               type="button"
               size="sm"
               variant="outline"
+              aria-label="Search"
               onClick={() => setSearchOpen(true)}
             >
               <Icon name="Search" className="mr-1.5 size-3.5" />
-              Search
+              <span>Search</span>
+              <kbd className="ml-1.5 hidden rounded border border-border px-1 py-0 text-[10px] font-normal text-muted-foreground sm:inline">
+                ⌘F
+              </kbd>
             </Button>
           </div>
         </header>
@@ -791,6 +581,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 <a
                   key={bm.id}
                   href={bm.url}
+                  title={bm.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground hover:bg-state-hover"
@@ -805,6 +596,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               ) : (
                 <span
                   key={bm.id}
+                  title={bm.url}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-muted-foreground"
                 >
                   {bm.emoji ? (
@@ -816,6 +608,17 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 </span>
               );
             })}
+            {!activeChannel.archivedAt && activeChannel.kind !== "dm" ? (
+              <button
+                type="button"
+                aria-label="Add bookmark"
+                title="Add bookmark"
+                onClick={() => openChannelDetails("bookmarks")}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon name="Plus" className="size-3" />
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -832,6 +635,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
         ) : route.kind === "import" || route.kind === "export" ? (
           <SlackImportView
             initialTab={route.kind === "export" ? "export" : "import"}
+            hideTitle
           />
         ) : (
           <>
@@ -883,7 +687,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                       }));
 
                       void rpc.call("slackImport.dismiss", {}).then(
-                        () => tx.commit(bootstrapState.invalidate),
+                        () => tx.commit(),
                         (err: unknown) => {
                           tx.rollback();
                           setPanelError(
@@ -910,30 +714,41 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               </div>
             ) : null}
 
-            {loadingMessages && messages.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                Loading messages…
-              </div>
+            {channelState.loading && channelState.messages.length === 0 ? (
+              showLoadSkeleton ? (
+                <div className="flex flex-1 flex-col gap-3 px-4 py-4">
+                  <div className="h-12 animate-pulse rounded-lg bg-surface-recessed" />
+                  <div className="h-16 animate-pulse rounded-lg bg-surface-recessed" />
+                  <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
+                </div>
+              ) : (
+                <div className="flex-1" />
+              )
             ) : (
               <ChannelTimeline
-                messages={messages}
+                messages={channelState.messages}
                 profilesById={profilesById}
+                mentionHandles={mentionHandles}
                 currentUserId={currentUserId}
                 currentUserRole={bootstrap?.currentUserRole ?? "owner"}
+                channelName={
+                  activeChannel
+                    ? channelDisplayName(activeChannel, profilesById, currentUserId)
+                    : undefined
+                }
+                channelTopic={
+                  activeChannel?.topic ?? activeChannel?.description ?? null
+                }
+                isDm={activeChannel?.kind === "dm"}
                 customEmojisByName={customEmojisByName}
                 userGroupHandles={userGroupHandles}
                 lastReadSeq={timelineLastReadSeq}
                 highlightMessageId={highlightMessageId}
-                hasMore={hasMore}
-                loadingMore={loadingMore}
-                onLoadMore={() => {
-                  void handleLoadMore();
-                }}
-                onReplyThread={(rootId) => {
-                  navigate.toPluginPanel("chat", {
-                    subPath: buildChannelSubPath(activeChannelId, rootId),
-                  });
-                }}
+                hasMore={channelState.hasMore}
+                loadingMore={channelState.loadingMore}
+                onLoadMore={handleLoadMore}
+                onReplyThread={handleReplyThread}
+                onPrefetchThread={handlePrefetchThread}
                 onToggleReaction={handleToggleReaction}
                 onTogglePin={
                   activeChannel?.archivedAt ? undefined : handleTogglePin
@@ -960,15 +775,59 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                       variant="outline"
                       onClick={() => {
                         setPanelError(null);
+                        const channelId = activeChannel.id;
+
+                        const tx = beginBootstrapOptimistic(rpc, (current) => {
+                          const target = (current.archivedChannels ?? []).find(
+                            (c) => c.id === channelId,
+                          );
+
+                          if (!target) return current;
+
+                          return recomputeBootstrapUnreadTotals({
+                            ...current,
+                            channels: [
+                              ...current.channels,
+                              { ...target, archivedAt: null },
+                            ],
+                            archivedChannels: (
+                              current.archivedChannels ?? []
+                            ).filter((c) => c.id !== channelId),
+                          });
+                        });
+
                         void rpc
-                          .call("channels.unarchive", {
-                            channelId: activeChannel.id,
-                          })
+                          .call("channels.unarchive", { channelId })
                           .then(
-                            () => {
-                              bootstrapState.invalidate();
+                            (res) => {
+                              const updated = res?.channel as
+                                | ChannelSummary
+                                | undefined;
+
+                              tx.rollback();
+
+                              if (updated) {
+                                store.patchBootstrap((current) =>
+                                  recomputeBootstrapUnreadTotals({
+                                    ...current,
+                                    channels: current.channels.some(
+                                      (c) => c.id === updated.id,
+                                    )
+                                      ? current.channels.map((c) =>
+                                          c.id === updated.id ? updated : c,
+                                        )
+                                      : [...current.channels, updated],
+                                    archivedChannels: (
+                                      current.archivedChannels ?? []
+                                    ).filter((c) => c.id !== updated.id),
+                                  }),
+                                );
+                              } else {
+                                bootstrapState.invalidate();
+                              }
                             },
                             (err: unknown) => {
+                              tx.rollback();
                               setPanelError(
                                 err instanceof Error
                                   ? err.message
@@ -1008,8 +867,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           compact={compactThread}
           profiles={profiles}
           profilesById={profilesById}
+          mentionHandles={mentionHandles}
           channels={allChannels}
-          currentUserId={bootstrap?.currentUserId ?? "local-owner"}
+          currentUserId={currentUserId}
           currentUserRole={bootstrap?.currentUserRole ?? "owner"}
           customEmojisByName={customEmojisByName}
           userGroupHandles={userGroupHandles}
@@ -1028,274 +888,496 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       <SearchModal
         open={searchOpen}
         onOpenChange={setSearchOpen}
+        activeChannelId={route.kind === "channel" ? activeChannelId : null}
         profilesById={profilesById}
         channelsById={channelsById}
         onSelectResult={(channelId, targetMsgId, rootMessageId) => {
-          const targetSubPath = buildChannelSubPath(channelId, rootMessageId);
-
-          if (navigate.experimental_navigateToPath) {
-            navigate.experimental_navigateToPath(
-              `/plugins/team-chat/chat/${targetSubPath}?msg=${encodeURIComponent(targetMsgId)}`,
-            );
-          } else {
-            navigate.toPluginPanel("chat", {
-              subPath: targetSubPath,
-            });
-          }
+          jumpToMessage(channelId, targetMsgId, rootMessageId);
         }}
       />
 
       {activeChannel && activeChannel.kind !== "dm" ? (
         <Dialog open={channelDetailsOpen} onOpenChange={setChannelDetailsOpen}>
-          <DialogContent>
+          <DialogContent className="duration-(--motion-duration-fast)">
             <DialogHeader>
               <DialogTitle>
                 #{channelDisplayName(activeChannel, profilesById, currentUserId)}
               </DialogTitle>
             </DialogHeader>
+            <div
+              role="tablist"
+              aria-label="Channel details sections"
+              className="flex gap-1 rounded-lg border border-border bg-surface-recessed p-1 text-xs"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailsTab === "about"}
+                onClick={() => setDetailsTab("about")}
+                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  detailsTab === "about"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                About
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailsTab === "bookmarks"}
+                onClick={() => setDetailsTab("bookmarks")}
+                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  detailsTab === "bookmarks"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Bookmarks ({activeChannel.bookmarks?.length ?? 0})
+              </button>
+              {activeChannel.kind === "private" ? (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailsTab === "members"}
+                  onClick={() => setDetailsTab("members")}
+                  className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    detailsTab === "members"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Members ({activeChannel.memberUserIds.length})
+                </button>
+              ) : null}
+            </div>
             <div className="space-y-4">
               {channelDetailsError ? (
                 <p className="text-xs text-destructive" role="alert">
                   {channelDetailsError}
                 </p>
               ) : null}
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const nextName = nameDraft.trim();
-                  const nextTopic = topicDraft.trim() || null;
-                  const nextDescription = descriptionDraft.trim() || null;
-                  const channelId = activeChannel.id;
+              {detailsTab === "about" ? (
+                <>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const nextName = nameDraft.trim();
+                      const nextTopic = topicDraft.trim() || null;
+                      const nextDescription = descriptionDraft.trim() || null;
+                      const channelId = activeChannel.id;
 
-                  const canRename =
-                    channelId !== GENERAL_CHANNEL_ID &&
-                    nextName.length > 0 &&
-                    nextName !== (activeChannel.name ?? "") &&
-                    (bootstrap?.currentUserRole === "owner" ||
-                      activeChannel.createdBy === currentUserId);
+                      const canRename =
+                        channelId !== GENERAL_CHANNEL_ID &&
+                        nextName.length > 0 &&
+                        nextName !== (activeChannel.name ?? "") &&
+                        (bootstrap?.currentUserRole === "owner" ||
+                          activeChannel.createdBy === currentUserId);
 
-                  setChannelDetailsError(null);
-                  setPanelError(null);
-                  setChannelDetailsOpen(false);
+                      setChannelDetailsError(null);
+                      setPanelError(null);
+                      setChannelDetailsOpen(false);
 
-                  const tx = beginBootstrapOptimistic(rpc, (current) => ({
-                    ...current,
-                    channels: current.channels.map((ch) =>
-                      ch.id === channelId
-                        ? {
-                            ...ch,
-                            topic: nextTopic,
-                            description: nextDescription,
-                            ...(canRename ? { name: nextName } : {}),
-                          }
-                        : ch,
-                    ),
-                  }));
+                      const tx = beginBootstrapOptimistic(rpc, (current) => ({
+                        ...current,
+                        channels: current.channels.map((ch) =>
+                          ch.id === channelId
+                            ? {
+                                ...ch,
+                                topic: nextTopic,
+                                description: nextDescription,
+                                ...(canRename ? { name: nextName } : {}),
+                              }
+                            : ch,
+                        ),
+                      }));
 
-                  void rpc
-                    .call("channels.update", {
-                      channelId,
-                      ...(canRename ? { name: nextName } : {}),
-                      topic: nextTopic,
-                      description: nextDescription,
-                    })
-                    .then(
-                      () => tx.commit(bootstrapState.invalidate),
-                      (err) => {
-                        tx.rollback();
-                        setPanelError(
-                          err instanceof Error
-                            ? err.message
-                            : "Could not update channel details",
-                        );
-                      },
-                    );
-                }}
-                className="space-y-2"
-              >
-                {activeChannel.id !== GENERAL_CHANNEL_ID &&
-                (bootstrap?.currentUserRole === "owner" ||
-                  activeChannel.createdBy === currentUserId) ? (
-                  <label className="block space-y-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      Channel name
-                    </span>
-                    <Input
-                      value={nameDraft}
-                      onChange={(e) => setNameDraft(e.target.value)}
-                      placeholder="channel-name"
-                    />
-                  </label>
-                ) : null}
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Channel topic
-                  </span>
-                  <Input
-                    value={topicDraft}
-                    onChange={(e) => setTopicDraft(e.target.value)}
-                    placeholder="What this channel is for"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Description / purpose
-                  </span>
-                  <Input
-                    value={descriptionDraft}
-                    onChange={(e) => setDescriptionDraft(e.target.value)}
-                    placeholder="Optional longer description"
-                  />
-                </label>
-                <div className="flex justify-end">
-                  <Button type="submit" size="sm">
-                    Save details
-                  </Button>
-                </div>
-              </form>
+                      void rpc
+                        .call("channels.update", {
+                          channelId,
+                          ...(canRename ? { name: nextName } : {}),
+                          topic: nextTopic,
+                          description: nextDescription,
+                        })
+                        .then(
+                          (res) => {
+                            const updated = res?.channel as
+                              | ChannelSummary
+                              | undefined;
 
-              <div className="space-y-2 border-t border-border pt-3">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Bookmarks ({activeChannel.bookmarks?.length ?? 0})
-                </p>
-                {(activeChannel.bookmarks?.length ?? 0) > 0 ? (
-                  <div className="max-h-28 space-y-1 overflow-y-auto">
-                    {(activeChannel.bookmarks ?? []).map((bm) => (
-                      <div
-                        key={bm.id}
-                        className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1 text-xs"
-                      >
-                        <span className="min-w-0 truncate">
-                          {bm.emoji ? `${bm.emoji} ` : ""}
-                          {bm.title}
-                        </span>
-                        <button
-                          type="button"
-                          className="shrink-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => {
-                            void rpc
-                              .call("bookmarks.delete", { bookmarkId: bm.id })
-                              .then(
-                                () => {
-                                  bootstrapState.invalidate();
-                                },
-                                (err: unknown) => {
-                                  setChannelDetailsError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : "Could not remove bookmark",
-                                  );
-                                },
+                            if (updated) {
+                              tx.rollback();
+                              store.patchChannelInBootstrap(
+                                channelId,
+                                () => updated,
                               );
-                          }}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {!activeChannel.archivedAt ? (
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      value={bookmarkTitleDraft}
-                      onChange={(e) => setBookmarkTitleDraft(e.target.value)}
-                      placeholder="Bookmark title"
-                      className="h-8 text-xs"
-                    />
-                    <Input
-                      value={bookmarkUrlDraft}
-                      onChange={(e) => setBookmarkUrlDraft(e.target.value)}
-                      placeholder="https://..."
-                      className="h-8 text-xs"
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={
-                        bookmarkBusy ||
-                        bookmarkTitleDraft.trim().length === 0 ||
-                        bookmarkUrlDraft.trim().length === 0
-                      }
-                      onClick={() => {
-                        setBookmarkBusy(true);
-                        setChannelDetailsError(null);
-                        void rpc
-                          .call("bookmarks.create", {
-                            channelId: activeChannel.id,
-                            title: bookmarkTitleDraft.trim(),
-                            url: bookmarkUrlDraft.trim(),
-                          })
-                          .then(
-                            () => {
-                              setBookmarkTitleDraft("");
-                              setBookmarkUrlDraft("");
-                              bootstrapState.invalidate();
+                            } else {
+                              tx.commit();
+                            }
+                          },
+                          (err) => {
+                            tx.rollback();
+                            setPanelError(
+                              err instanceof Error
+                                ? err.message
+                                : "Could not update channel details",
+                            );
+                          },
+                        );
+                    }}
+                    className="space-y-2"
+                  >
+                    {activeChannel.id !== GENERAL_CHANNEL_ID &&
+                    (bootstrap?.currentUserRole === "owner" ||
+                      activeChannel.createdBy === currentUserId) ? (
+                      <label className="block space-y-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Channel name
+                        </span>
+                        <Input
+                          value={nameDraft}
+                          onChange={(e) => setNameDraft(e.target.value)}
+                          placeholder="channel-name"
+                        />
+                      </label>
+                    ) : null}
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Channel topic
+                      </span>
+                      <Input
+                        value={topicDraft}
+                        onChange={(e) => setTopicDraft(e.target.value)}
+                        placeholder="What this channel is for"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Description / purpose
+                      </span>
+                      <Input
+                        value={descriptionDraft}
+                        onChange={(e) => setDescriptionDraft(e.target.value)}
+                        placeholder="Optional longer description"
+                      />
+                    </label>
+                    <div className="flex justify-end">
+                      <Button type="submit" size="sm">
+                        Save details
+                      </Button>
+                    </div>
+                  </form>
+
+                  {activeChannel.id !== GENERAL_CHANNEL_ID &&
+                  bootstrap?.currentUserRole === "owner" ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                      <span className="text-xs text-muted-foreground">
+                        {activeChannel.archivedAt
+                          ? "Channel is archived (read-only)."
+                          : "Archive channel to hide from active list."}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const channelId = activeChannel.id;
+
+                          const willUnarchive = Boolean(
+                            activeChannel.archivedAt,
+                          );
+
+                          setChannelDetailsError(null);
+                          setChannelDetailsOpen(false);
+
+                          const tx = beginBootstrapOptimistic(rpc, (current) => {
+                            if (willUnarchive) {
+                              const target = (
+                                current.archivedChannels ?? []
+                              ).find((c) => c.id === channelId);
+
+                              if (!target) return current;
+
+                              return recomputeBootstrapUnreadTotals({
+                                ...current,
+                                channels: [
+                                  ...current.channels,
+                                  { ...target, archivedAt: null },
+                                ],
+                                archivedChannels: (
+                                  current.archivedChannels ?? []
+                                ).filter((c) => c.id !== channelId),
+                              });
+                            }
+
+                            const target = current.channels.find(
+                              (c) => c.id === channelId,
+                            );
+
+                            if (!target) return current;
+
+                            return recomputeBootstrapUnreadTotals({
+                              ...current,
+                              channels: current.channels.filter(
+                                (c) => c.id !== channelId,
+                              ),
+                              archivedChannels: [
+                                ...(current.archivedChannels ?? []),
+                                { ...target, archivedAt: Date.now() },
+                              ],
+                            });
+                          });
+
+                          const req = willUnarchive
+                            ? rpc.call("channels.unarchive", { channelId })
+                            : rpc.call("channels.archive", { channelId });
+
+                          void req.then(
+                            (res) => {
+                              const updated =
+                                res && "channel" in res
+                                  ? (res.channel as ChannelSummary)
+                                  : undefined;
+
+                              if (updated) {
+                                tx.rollback();
+                                store.patchBootstrap((current) => {
+                                  if (willUnarchive) {
+                                    return recomputeBootstrapUnreadTotals({
+                                      ...current,
+                                      channels: current.channels.some(
+                                        (c) => c.id === updated.id,
+                                      )
+                                        ? current.channels.map((c) =>
+                                            c.id === updated.id ? updated : c,
+                                          )
+                                        : [...current.channels, updated],
+                                      archivedChannels: (
+                                        current.archivedChannels ?? []
+                                      ).filter((c) => c.id !== updated.id),
+                                    });
+                                  }
+
+                                  return recomputeBootstrapUnreadTotals({
+                                    ...current,
+                                    channels: current.channels.filter(
+                                      (c) => c.id !== updated.id,
+                                    ),
+                                    archivedChannels: [
+                                      ...(
+                                        current.archivedChannels ?? []
+                                      ).filter((c) => c.id !== updated.id),
+                                      updated,
+                                    ],
+                                  });
+                                });
+                              } else {
+                                tx.commit();
+                              }
                             },
                             (err: unknown) => {
+                              tx.rollback();
+                              setPanelError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not change archive state",
+                              );
+                            },
+                          );
+                        }}
+                      >
+                        {activeChannel.archivedAt
+                          ? "Unarchive"
+                          : "Archive channel"}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+
+              {detailsTab === "bookmarks" ? (
+                <div className="space-y-3">
+                  {(activeChannel.bookmarks?.length ?? 0) > 0 ? (
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                      {(activeChannel.bookmarks ?? []).map((bm) => (
+                        <div
+                          key={bm.id}
+                          className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-foreground">
+                              {bm.emoji ? `${bm.emoji} ` : ""}
+                              {bm.title}
+                            </p>
+                            <p className="truncate text-[11px] text-muted-foreground">
+                              {bm.url}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="shrink-0 text-muted-foreground hover:text-destructive"
+                            onClick={() => {
+                              const channelId = activeChannel.id;
+                              const bookmarkId = bm.id;
+                              setChannelDetailsError(null);
+
+                              const tx = beginBootstrapOptimistic(
+                                rpc,
+                                (current) => ({
+                                  ...current,
+                                  channels: current.channels.map((ch) =>
+                                    ch.id === channelId
+                                      ? {
+                                          ...ch,
+                                          bookmarks: (ch.bookmarks ?? []).filter(
+                                            (b) => b.id !== bookmarkId,
+                                          ),
+                                        }
+                                      : ch,
+                                  ),
+                                }),
+                              );
+
+                              void rpc
+                                .call("bookmarks.delete", { bookmarkId })
+                                .then(
+                                  () => {
+                                    tx.commit();
+                                  },
+                                  (err: unknown) => {
+                                    tx.rollback();
+                                    setChannelDetailsError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not remove bookmark",
+                                    );
+                                  },
+                                );
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-2 text-xs text-muted-foreground">
+                      No bookmarks saved yet.
+                    </p>
+                  )}
+                  {!activeChannel.archivedAt ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const channelId = activeChannel.id;
+                        const title = bookmarkTitleDraft.trim();
+                        const url = bookmarkUrlDraft.trim();
+
+                        if (!title || !url) return;
+                        const tempId = `optimistic_bm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+
+                        const tempBookmark: ChannelBookmark = {
+                          id: tempId,
+                          channelId,
+                          title,
+                          url,
+                          emoji: null,
+                          kind: "link",
+                          createdBy: currentUserId,
+                          createdAt: Date.now(),
+                        };
+
+                        setChannelDetailsError(null);
+                        setBookmarkTitleDraft("");
+                        setBookmarkUrlDraft("");
+
+                        const tx = beginBootstrapOptimistic(rpc, (current) => ({
+                          ...current,
+                          channels: current.channels.map((ch) =>
+                            ch.id === channelId
+                              ? {
+                                  ...ch,
+                                  bookmarks: [
+                                    ...(ch.bookmarks ?? []),
+                                    tempBookmark,
+                                  ],
+                                }
+                              : ch,
+                          ),
+                        }));
+
+                        void rpc
+                          .call("bookmarks.create", {
+                            channelId,
+                            title,
+                            url,
+                          })
+                          .then(
+                            (res) => {
+                              const bookmark = res?.bookmark as
+                                | ChannelBookmark
+                                | undefined;
+
+                              tx.rollback();
+
+                              if (bookmark) {
+                                store.patchChannelInBootstrap(channelId, (ch) => ({
+                                  ...ch,
+                                  bookmarks: [
+                                    ...(ch.bookmarks ?? []).filter(
+                                      (b) => b.id !== bookmark.id,
+                                    ),
+                                    bookmark,
+                                  ],
+                                }));
+                              } else {
+                                bootstrapState.invalidate();
+                              }
+                            },
+                            (err: unknown) => {
+                              tx.rollback();
+                              setBookmarkTitleDraft((prev) => prev || title);
+                              setBookmarkUrlDraft((prev) => prev || url);
                               setChannelDetailsError(
                                 err instanceof Error
                                   ? err.message
                                   : "Could not add bookmark",
                               );
                             },
-                          )
-                          .finally(() => setBookmarkBusy(false));
-                      }}
-                    >
-                      Add
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              {activeChannel.id !== GENERAL_CHANNEL_ID &&
-              bootstrap?.currentUserRole === "owner" ? (
-                <div className="flex items-center justify-between border-t border-border pt-3">
-                  <span className="text-xs text-muted-foreground">
-                    {activeChannel.archivedAt
-                      ? "Channel is archived (read-only)."
-                      : "Archive channel to hide from active list."}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const req = activeChannel.archivedAt
-                        ? rpc.call("channels.unarchive", {
-                            channelId: activeChannel.id,
-                          })
-                        : rpc.call("channels.archive", {
-                            channelId: activeChannel.id,
-                          });
-
-                      void req.then(
-                        () => {
-                          setChannelDetailsOpen(false);
-                          bootstrapState.invalidate();
-                        },
-                        (err: unknown) => {
-                          setChannelDetailsError(
-                            err instanceof Error
-                              ? err.message
-                              : "Could not change archive state",
                           );
-                        },
-                      );
-                    }}
-                  >
-                    {activeChannel.archivedAt ? "Unarchive" : "Archive channel"}
-                  </Button>
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <Input
+                        value={bookmarkTitleDraft}
+                        onChange={(e) => setBookmarkTitleDraft(e.target.value)}
+                        placeholder="Bookmark title"
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        value={bookmarkUrlDraft}
+                        onChange={(e) => setBookmarkUrlDraft(e.target.value)}
+                        placeholder="https://..."
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          bookmarkTitleDraft.trim().length === 0 ||
+                          bookmarkUrlDraft.trim().length === 0
+                        }
+                      >
+                        Add
+                      </Button>
+                    </form>
+                  ) : null}
                 </div>
               ) : null}
 
-              {activeChannel.kind === "private" ? (
-                <div className="space-y-2 border-t border-border pt-3">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    Channel members ({activeChannel.memberUserIds.length})
-                  </p>
+              {detailsTab === "members" && activeChannel.kind === "private" ? (
+                <div className="space-y-2">
                   <div className="max-h-36 space-y-1 overflow-y-auto">
                     {activeChannel.memberUserIds.map((uid) => {
                       const member = profilesById.get(uid);
@@ -1371,7 +1453,21 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                                     userId,
                                   })
                                   .then(
-                                    () => tx.commit(bootstrapState.invalidate),
+                                    (res) => {
+                                      const updated = res?.channel as
+                                        | ChannelSummary
+                                        | undefined;
+
+                                      if (updated) {
+                                        tx.rollback();
+                                        store.patchChannelInBootstrap(
+                                          channelId,
+                                          () => updated,
+                                        );
+                                      } else {
+                                        tx.commit();
+                                      }
+                                    },
                                     (err) => {
                                       tx.rollback();
                                       setChannelDetailsError(
@@ -1407,14 +1503,14 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       ) : null}
       {activeChannel ? (
         <Dialog open={pinsOpen} onOpenChange={setPinsOpen}>
-          <DialogContent>
+          <DialogContent className="duration-(--motion-duration-fast)">
             <DialogHeader>
               <DialogTitle>
                 Pinned messages ({pinnedMessages.length})
               </DialogTitle>
             </DialogHeader>
             <div className="max-h-96 space-y-2 overflow-y-auto">
-              {pinsLoading ? (
+              {pinsState.loading && pinnedMessages.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">
                   Loading pinned messages…
                 </p>
@@ -1439,9 +1535,13 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           {new Date(msg.createdAt).toLocaleString()}
                         </span>
                       </div>
-                      <p className="whitespace-pre-wrap text-foreground">
-                        {msg.body || "(attachment)"}
-                      </p>
+                      <div className="prose-sm max-w-none text-foreground">
+                        <ChatMarkdown
+                          content={msg.body || "(attachment)"}
+                          mentionHandles={mentionHandles}
+                          customEmojisByName={customEmojisByName}
+                        />
+                      </div>
                       <div className="flex items-center justify-end gap-2 pt-1">
                         <Button
                           type="button"
@@ -1449,9 +1549,11 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           variant="ghost"
                           onClick={() => {
                             setPinsOpen(false);
-                            navigate.toPluginPanel("chat", {
-                              subPath: `${buildChannelSubPath(msg.channelId)}?msg=${encodeURIComponent(msg.id)}`,
-                            });
+                            jumpToMessage(
+                              msg.channelId,
+                              msg.id,
+                              msg.parentMessageId,
+                            );
                           }}
                         >
                           Jump
@@ -1484,18 +1586,23 @@ function useTeamChatPaletteItems(
 ): readonly ExperimentalPluginPaletteItem[] {
   const navigate = experimental_useAppNavigate();
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
   const bootstrapState = useTeamChatBootstrap();
   const bootstrap = bootstrapState.data;
+  const { profilesById } = bootstrapState.derived;
 
   return useMemo(() => {
     if (!bootstrap) return [];
 
-    const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));
     const q = query.trim().toLowerCase();
     const items: ExperimentalPluginPaletteItem[] = [];
 
     for (const channel of bootstrap.channels) {
-      const label = channelDisplayName(channel, profilesById);
+      const label = channelDisplayName(
+        channel,
+        profilesById,
+        bootstrap.currentUserId,
+      );
 
       if (q && !label.toLowerCase().includes(q)) continue;
 
@@ -1533,9 +1640,9 @@ function useTeamChatPaletteItems(
         subtitle: `@${member.handle}`,
         section: "Teammates",
         icon: "UserRound",
-        run: async () => {
+        run: () => {
           const existing = bootstrap.channels.find(
-            (ch) => ch.kind === "dm" && ch.dmPeerUserId === member.userId,
+            (ch) => ch.kind === "dm" && !ch.isGroupDm && ch.dmPeerUserId === member.userId,
           );
 
           if (existing) {
@@ -1546,15 +1653,74 @@ function useTeamChatPaletteItems(
             return;
           }
 
-          const { channel } = await rpc.call("channels.openDm", {
-            peerUserId: member.userId,
-            peerProfile: member,
+          const tempId = `optimistic_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const now = Date.now();
+
+          const optimisticDm: ChannelSummary = {
+            id: tempId,
+            kind: "dm",
+            slug: null,
+            name: null,
+            topic: null,
+            createdBy: bootstrap.currentUserId,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            isMember: true,
+            muted: false,
+            lastReadSeq: 0,
+            latestSeq: 0,
+            unreadCount: 0,
+            mentionUnreadCount: 0,
+            dmPeerUserId: member.userId,
+            memberUserIds: [bootstrap.currentUserId, member.userId],
+          };
+
+          const tx = beginBootstrapOptimistic(rpc, (current) => ({
+            ...current,
+            channels: [...current.channels, optimisticDm],
+          }));
+
+          store.seedOptimisticChannel(optimisticDm);
+          navigate.toPluginPanel("chat", {
+            subPath: buildChannelSubPath(tempId),
           });
 
-          bootstrapState.invalidate();
-          navigate.toPluginPanel("chat", {
-            subPath: buildChannelSubPath(channel.id),
-          });
+          const pendingDm = rpc
+            .call("channels.openDm", {
+              peerUserId: member.userId,
+              peerProfile: member,
+            })
+            .then(
+              ({ channel }) => {
+                tx.rollback();
+                const wasViewing = store.getActiveViewedChannelId() === tempId;
+                store.migrateOptimisticChannel(tempId, channel);
+
+                if (wasViewing) {
+                  navigate.toPluginPanel("chat", {
+                    subPath: buildChannelSubPath(channel.id),
+                  });
+                }
+
+                return channel.id;
+              },
+              (err: unknown) => {
+                tx.rollback();
+                store.rollbackOptimisticChannel(tempId);
+
+                if (store.getActiveViewedChannelId() === tempId) {
+                  navigate.toPluginPanel("chat", {
+                    subPath: buildChannelSubPath(GENERAL_CHANNEL_ID),
+                  });
+                }
+
+                throw err;
+              },
+            );
+
+          store.registerPendingChannel(tempId, pendingDm);
+          void pendingDm.catch(() => undefined);
         },
       });
     }
@@ -1592,7 +1758,7 @@ function useTeamChatPaletteItems(
     }
 
     return items;
-  }, [bootstrap, bootstrapState, navigate, query, rpc]);
+  }, [bootstrap, navigate, profilesById, query, rpc, store]);
 }
 
 function TeamChatSlackImportSettingsSection() {

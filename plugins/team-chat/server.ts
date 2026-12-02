@@ -5,6 +5,7 @@ import {
   sweepExpiredUploads,
 } from "./server/attachments";
 import { registerTeamChatService } from "./server/service";
+import { prepareCached } from "./server/stmt-cache";
 
 function callerUserIdFromWsHeaders(headers: Headers): string {
   const role = headers.get("x-omnyo-gate-user-role")?.trim();
@@ -26,10 +27,10 @@ export default function registerTeamChatPlugin(api: PluginApi): void {
   const listOnlineUserIds = (): string[] => [...onlineConnections.keys()];
 
   const publishPresence = () => {
-    const userIds = db
-      .prepare<[], { user_id: string }>(
-        `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
-      )
+    const userIds = prepareCached<[], { user_id: string }>(
+      db,
+      `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
+    )
       .all()
       .map((row) => row.user_id);
 

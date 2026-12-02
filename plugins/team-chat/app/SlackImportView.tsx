@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { teamChatRpcContract } from "../contract";
 import {
   DEFAULT_IMPORT_ATTACHMENT_BYTES,
   MAX_IMPORT_ATTACHMENT_BYTES,
   MAX_UPLOAD_CHUNK_BYTES,
-  teamChatRpcContract,
   type SlackIdentitySummary,
   type SlackImportJob,
   type SlackImportProgress,
-} from "../contract";
-import { subscribeChatRealtimeEvent, useTeamChatBootstrap } from "./state";
+} from "../contract-shared";
+import { getChatStore, subscribeChatRealtimeEvent, useTeamChatBootstrap } from "./state";
 import { formatBytes } from "./types";
 
 interface TeamMemberRosterItem {
@@ -38,10 +38,14 @@ const CAP_OPTIONS = [
 
 export function SlackImportView({
   initialTab = "import",
+  hideTitle = false,
 }: {
   initialTab?: "import" | "export";
+  hideTitle?: boolean;
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
+  const initialCached = store.getSlackImportState();
   const bootstrapState = useTeamChatBootstrap();
   const bootstrap = bootstrapState.data;
   const isOwner = bootstrap?.currentUserRole === "owner";
@@ -75,12 +79,27 @@ export function SlackImportView({
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  const [job, setJob] = useState<SlackImportJob | null>(null);
-  const [identities, setIdentities] = useState<SlackIdentitySummary[]>([]);
-  const [skippedFilesCount, setSkippedFilesCount] = useState(0);
-  const [freeDiskBytes, setFreeDiskBytes] = useState(0);
-  const [maxAllowedBudgetBytes, setMaxAllowedBudgetBytes] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [job, setJob] = useState<SlackImportJob | null>(
+    () => initialCached?.job ?? null,
+  );
+
+  const [identities, setIdentities] = useState<SlackIdentitySummary[]>(
+    () => initialCached?.identities ?? [],
+  );
+
+  const [skippedFilesCount, setSkippedFilesCount] = useState(
+    () => initialCached?.skippedFilesCount ?? 0,
+  );
+
+  const [freeDiskBytes, setFreeDiskBytes] = useState(
+    () => initialCached?.freeDiskBytes ?? 0,
+  );
+
+  const [maxAllowedBudgetBytes, setMaxAllowedBudgetBytes] = useState(
+    () => initialCached?.maxAllowedBudgetBytes ?? 0,
+  );
+
+  const [loading, setLoading] = useState(() => initialCached === null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -104,7 +123,7 @@ export function SlackImportView({
     useState<ReadonlySet<string> | null>(null);
 
   const [liveProgress, setLiveProgress] = useState<SlackImportProgress | null>(
-    null,
+    () => initialCached?.job?.progress ?? null,
   );
 
   const [selectedInviteKeys, setSelectedInviteKeys] = useState<Set<string>>(
@@ -120,6 +139,9 @@ export function SlackImportView({
   const [linkTargetByKey, setLinkTargetByKey] = useState<
     Record<string, string>
   >({});
+
+  const [teamFilter, setTeamFilter] = useState("");
+  const [busyRowKeys, setBusyRowKeys] = useState<Set<string>>(new Set());
 
   const [teamMembers, setTeamMembers] = useState<TeamMemberRosterItem[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInviteRosterItem[]>([]);
@@ -137,6 +159,13 @@ export function SlackImportView({
 
     try {
       const state = await rpc.call("slackImport.getState", {});
+      store.setSlackImportState({
+        job: state.job,
+        identities: state.identities,
+        skippedFilesCount: state.skippedFilesCount,
+        freeDiskBytes: state.freeDiskBytes,
+        maxAllowedBudgetBytes: state.maxAllowedBudgetBytes,
+      });
       setJob(state.job);
       setIdentities(state.identities);
       setSkippedFilesCount(state.skippedFilesCount);
@@ -177,7 +206,7 @@ export function SlackImportView({
     } finally {
       setLoading(false);
     }
-  }, [isOwner, rpc]);
+  }, [isOwner, rpc, store]);
 
   const loadTeamRoster = useCallback(async (requireSync: boolean) => {
     const endpoint = requireSync
@@ -263,6 +292,18 @@ export function SlackImportView({
       identities.filter((id) => !id.isBot && !id.isDeleted && !id.isExternal),
     [identities],
   );
+
+  const filteredHumanIdentities = useMemo(() => {
+    const q = teamFilter.trim().toLowerCase();
+
+    if (!q) return humanIdentities;
+
+    return humanIdentities.filter(
+      (id) =>
+        id.displayName.toLowerCase().includes(q) ||
+        id.slackUsername.toLowerCase().includes(q),
+    );
+  }, [humanIdentities, teamFilter]);
 
   const secondaryIdentities = useMemo(
     () => identities.filter((id) => id.isBot || id.isDeleted || id.isExternal),
@@ -379,9 +420,27 @@ export function SlackImportView({
 
   const handleStartImport = async () => {
     if (!job) return;
+    const prevJob = job;
+    const prevProgress = liveProgress;
     setError(null);
     setNotice(null);
     setBusyAction(true);
+
+    const optimisticProgress: SlackImportProgress = {
+      phase: "Starting import",
+      processedChannels: 0,
+      totalChannels:
+        selectedChannelIds?.size ?? job.summary?.publicChannelCount ?? 0,
+      processedMessages: 0,
+      totalMessages: job.summary?.totalMessages ?? 0,
+      downloadedFiles: 0,
+      downloadedBytes: 0,
+      skippedFiles: 0,
+      currentChannelName: null,
+    };
+
+    setJob({ ...job, status: "running", progress: optimisticProgress });
+    setLiveProgress(optimisticProgress);
 
     try {
       const parsedGb = Number.parseFloat(totalBudgetGb);
@@ -403,6 +462,8 @@ export function SlackImportView({
       await refreshState();
       bootstrapState.invalidate();
     } catch (err) {
+      setJob(prevJob);
+      setLiveProgress(prevProgress);
       setError(
         err instanceof Error ? err.message : "Could not start Slack import",
       );
@@ -433,12 +494,15 @@ export function SlackImportView({
 
   const handleCancelImport = async () => {
     if (!job) return;
+    const prevJob = job;
     setBusyAction(true);
+    setJob({ ...job, status: "cancelled" });
 
     try {
       await rpc.call("slackImport.cancel", { jobId: job.id });
       await refreshState();
     } catch (err) {
+      setJob(prevJob);
       setError(err instanceof Error ? err.message : "Could not cancel import");
     } finally {
       setBusyAction(false);
@@ -490,52 +554,82 @@ export function SlackImportView({
     const nextUrls: Record<string, string> = { ...joinUrlsByInviteId };
 
     try {
-      for (const person of targets) {
-        const key = `${person.slackTeamId}:${person.slackUserId}`;
-        const gh = (githubByKey[key] ?? "").trim() || null;
+      const settled = await Promise.allSettled(
+        targets.map(async (person) => {
+          const key = `${person.slackTeamId}:${person.slackUserId}`;
+          const gh = (githubByKey[key] ?? "").trim() || null;
 
-        const res = await fetch("/api/v1/team/invites", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
+          const res = await fetch("/api/v1/team/invites", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              expectedGithubLogin: gh,
+              note: `Slack: ${person.displayName} (@${person.slackUsername})`,
+            }),
+          });
+
+          if (!res.ok) {
+            const payload = (await res.json().catch(() => null)) as {
+              error?: { message?: string };
+              message?: string;
+            } | null;
+
+            throw new Error(
+              payload?.error?.message ??
+                payload?.message ??
+                `Could not create invite for @${person.slackUsername}`,
+            );
+          }
+
+          const data = (await res.json()) as {
+            invite: { id: string };
+            joinUrl: string;
+          };
+
+          return {
+            person,
+            inviteId: data.invite.id,
+            joinUrl: data.joinUrl,
+            gh,
+          };
+        }),
+      );
+
+      let firstError: string | null = null;
+
+      for (const item of settled) {
+        if (item.status === "fulfilled") {
+          const { person, inviteId, joinUrl, gh } = item.value;
+          nextUrls[inviteId] = joinUrl;
+          createdRecords.push({
+            slackTeamId: person.slackTeamId,
+            slackUserId: person.slackUserId,
+            inviteId,
             expectedGithubLogin: gh,
-            note: `Slack: ${person.displayName} (@${person.slackUsername})`,
-          }),
-        });
-
-        if (!res.ok) {
-          const payload = (await res.json().catch(() => null)) as {
-            error?: { message?: string };
-            message?: string;
-          } | null;
-
-          throw new Error(
-            payload?.error?.message ??
-              payload?.message ??
-              `Could not create invite for @${person.slackUsername}`,
-          );
+          });
+        } else if (!firstError) {
+          firstError =
+            item.reason instanceof Error
+              ? item.reason.message
+              : "Failed creating an invite link";
         }
-
-        const data = (await res.json()) as {
-          invite: { id: string };
-          joinUrl: string;
-        };
-
-        nextUrls[data.invite.id] = data.joinUrl;
-        createdRecords.push({
-          slackTeamId: person.slackTeamId,
-          slackUserId: person.slackUserId,
-          inviteId: data.invite.id,
-          expectedGithubLogin: gh,
-        });
       }
 
-      await rpc.call("slackImport.recordInvites", { invites: createdRecords });
-      setJoinUrlsByInviteId(nextUrls);
-      await Promise.all([refreshState(), loadTeamRoster(false)]);
-      setNotice(
-        `Created ${createdRecords.length} invite link${createdRecords.length === 1 ? "" : "s"}.`,
-      );
+      if (createdRecords.length > 0) {
+        await rpc.call("slackImport.recordInvites", { invites: createdRecords });
+        setJoinUrlsByInviteId(nextUrls);
+        await Promise.all([refreshState(), loadTeamRoster(false)]);
+      }
+
+      if (firstError) {
+        setError(firstError);
+      }
+
+      if (createdRecords.length > 0) {
+        setNotice(
+          `Created ${createdRecords.length} invite link${createdRecords.length === 1 ? "" : "s"}.`,
+        );
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed creating invite links",
@@ -546,12 +640,17 @@ export function SlackImportView({
   };
 
   const handleRegenerateInvite = async (person: SlackIdentitySummary) => {
-    setBusyAction(true);
+    const key = `${person.slackTeamId}:${person.slackUserId}`;
+
+    setBusyRowKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+
+      return next;
+    });
     setError(null);
 
     try {
-      const key = `${person.slackTeamId}:${person.slackUserId}`;
-
       const gh =
         (githubByKey[key] ?? person.expectedGithubLogin ?? "").trim() || null;
 
@@ -593,7 +692,12 @@ export function SlackImportView({
         err instanceof Error ? err.message : "Could not regenerate invite",
       );
     } finally {
-      setBusyAction(false);
+      setBusyRowKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+
+        return next;
+      });
     }
   };
 
@@ -602,9 +706,29 @@ export function SlackImportView({
     targetUserId: string,
   ) => {
     if (!targetUserId) return;
-    setBusyAction(true);
+    const key = `${person.slackTeamId}:${person.slackUserId}`;
+    const prevIdentities = identities;
+
+    setBusyRowKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+
+      return next;
+    });
     setError(null);
     setNotice(null);
+    setIdentities((prev) =>
+      prev.map((id) =>
+        id.slackTeamId === person.slackTeamId &&
+        id.slackUserId === person.slackUserId
+          ? {
+              ...id,
+              claimState: "verified",
+              claimedUserId: targetUserId,
+            }
+          : id,
+      ),
+    );
 
     try {
       await rpc.call("slackImport.claimIdentity", {
@@ -616,11 +740,17 @@ export function SlackImportView({
       bootstrapState.invalidate();
       setNotice(`Linked @${person.slackUsername} to workspace member.`);
     } catch (err) {
+      setIdentities(prevIdentities);
       setError(
         err instanceof Error ? err.message : "Could not confirm teammate link",
       );
     } finally {
-      setBusyAction(false);
+      setBusyRowKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+
+        return next;
+      });
     }
   };
 
@@ -697,17 +827,31 @@ export function SlackImportView({
     (p) => p.inviteId && joinUrlsByInviteId[p.inviteId],
   ).length;
 
+  const activeImportStep =
+    !showUploadStep && job
+      ? job.status === "completed" ||
+        (job.status === "failed" && job.summary !== null)
+        ? 3
+        : job.status === "running"
+          ? 2
+          : 2
+      : 1;
+
   return (
     <div data-testid="slack-import-view" className="flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-3xl space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-foreground">
-              {activeTab === "export"
-                ? "Export workspace to Slack format"
-                : "Import workspace from Slack"}
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
+            {!hideTitle ? (
+              <h2 className="text-lg font-semibold text-foreground">
+                {activeTab === "export"
+                  ? "Export workspace to Slack format"
+                  : "Import workspace from Slack"}
+              </h2>
+            ) : null}
+            <p
+              className={`${hideTitle ? "" : "mt-1 "}text-sm text-muted-foreground`}
+            >
               {activeTab === "export"
                 ? "Download a Slack-compatible Export ZIP of your Omnyo channels, DMs, threads, pins, bookmarks, user groups, custom emojis, and attachments."
                 : "Bring Slack channels, archived history, threads, pins, bookmarks, custom emojis, files, and teammate permissions into Omnyo using Slack's Export ZIP."}
@@ -751,6 +895,34 @@ export function SlackImportView({
             ) : null}
           </div>
         </div>
+
+        {activeTab === "import" ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {[
+              { step: 1, label: "1. Upload ZIP" },
+              { step: 2, label: "2. Review & Start" },
+              { step: 3, label: "3. Invite Team" },
+            ].map((item) => {
+              const reached = activeImportStep >= item.step;
+              const current = activeImportStep === item.step;
+
+              return (
+                <span
+                  key={item.step}
+                  className={`rounded-full border px-2.5 py-0.5 font-medium ${
+                    current
+                      ? "border-foreground/40 bg-state-active text-foreground"
+                      : reached
+                        ? "border-border bg-card text-foreground"
+                        : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {item.label}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
 
         {error ? (
           <div
@@ -1395,10 +1567,20 @@ export function SlackImportView({
                   </div>
                 </div>
 
+                {humanIdentities.length > 0 ? (
+                  <Input
+                    value={teamFilter}
+                    onChange={(e) => setTeamFilter(e.target.value)}
+                    placeholder="Filter teammates..."
+                    className="h-8 text-xs"
+                  />
+                ) : null}
+
                 <div className="divide-y divide-border rounded-lg border border-border">
-                  {humanIdentities.map((person) => {
+                  {filteredHumanIdentities.map((person) => {
                     const key = `${person.slackTeamId}:${person.slackUserId}`;
                     const checked = selectedInviteKeys.has(key);
+                    const rowBusy = busyAction || busyRowKeys.has(key);
 
                     const invite = person.inviteId
                       ? inviteStatusById.get(person.inviteId)
@@ -1467,7 +1649,7 @@ export function SlackImportView({
                             <Button
                               type="button"
                               size="sm"
-                              disabled={busyAction}
+                              disabled={rowBusy}
                               onClick={() => {
                                 void handleLinkOrConfirm(
                                   person,
@@ -1518,7 +1700,7 @@ export function SlackImportView({
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  disabled={busyAction}
+                                  disabled={rowBusy}
                                   onClick={() => {
                                     void handleRegenerateInvite(person);
                                   }}
@@ -1555,7 +1737,7 @@ export function SlackImportView({
                                       type="button"
                                       size="sm"
                                       variant="outline"
-                                      disabled={busyAction}
+                                      disabled={rowBusy}
                                       onClick={() => {
                                         void handleLinkOrConfirm(
                                           person,

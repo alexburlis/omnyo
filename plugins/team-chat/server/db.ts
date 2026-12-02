@@ -1,6 +1,7 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
 import { GENERAL_CHANNEL_ID } from "../contract";
+import { prepareCached } from "./stmt-cache";
 
 export const TEAM_CHAT_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS team_profiles (
@@ -240,28 +241,74 @@ export const TEAM_CHAT_MIGRATIONS: string[] = [
     group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
     PRIMARY KEY (slack_team_id, slack_group_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS channel_members_user_channel_idx
+    ON channel_members (user_id, channel_id)`,
+  `CREATE INDEX IF NOT EXISTS messages_channel_timeline_seq_idx
+    ON messages (channel_id, seq DESC)
+    WHERE parent_message_id IS NULL OR broadcast_to_channel = 1`,
+  `CREATE INDEX IF NOT EXISTS messages_channel_unread_idx
+    ON messages (channel_id, seq, author_user_id)
+    WHERE deleted_at IS NULL AND (parent_message_id IS NULL OR broadcast_to_channel = 1)`,
+  `CREATE INDEX IF NOT EXISTS messages_parent_seq_idx
+    ON messages (parent_message_id, seq)
+    WHERE parent_message_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS messages_parent_live_author_idx
+    ON messages (parent_message_id, author_user_id, created_at)
+    WHERE parent_message_id IS NOT NULL AND deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS messages_author_channel_idx
+    ON messages (author_user_id, channel_id)`,
+  `CREATE INDEX IF NOT EXISTS messages_author_parent_idx
+    ON messages (author_user_id, parent_message_id, deleted_at, id)`,
+  `CREATE INDEX IF NOT EXISTS messages_channel_author_idx
+    ON messages (channel_id, author_user_id)`,
+  `CREATE INDEX IF NOT EXISTS message_mentions_target_msg_idx
+    ON message_mentions (target_kind, target_id, message_id)`,
+  `CREATE INDEX IF NOT EXISTS message_reactions_msg_created_idx
+    ON message_reactions (message_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS slack_identity_team_chat_user_idx
+    ON slack_identity_map (team_chat_user_id)`,
+  `CREATE INDEX IF NOT EXISTS channel_pins_message_idx
+    ON channel_pins (message_id)`,
+  `CREATE INDEX IF NOT EXISTS attachments_status_filename_idx
+    ON attachments (status, file_name)
+    WHERE status = 'attached'`,
+  `CREATE INDEX IF NOT EXISTS team_profiles_source_revoked_idx
+    ON team_profiles (source, revoked_at, user_id)`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {
   const db = api.storage.database();
 
   db.pragma("foreign_keys = ON");
+
+  try {
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("temp_store = MEMORY");
+    db.pragma("cache_size = -32768");
+    db.pragma("mmap_size = 268435456");
+    db.pragma("busy_timeout = 5000");
+  } catch {}
+
   api.storage.migrate(db, TEAM_CHAT_MIGRATIONS);
 
   const now = Date.now();
-  db.prepare(
+  prepareCached(
+    db,
     `INSERT OR IGNORE INTO channels (
       id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
     ) VALUES (?, 'public', 'general', 'general', ?, NULL, 'local-owner', ?, ?, NULL)`,
   ).run(GENERAL_CHANNEL_ID, "Team-wide announcements and daily chat", now, now);
 
-  db.prepare(
+  prepareCached(
+    db,
     `INSERT OR IGNORE INTO team_profiles (
       user_id, handle, display_name, avatar_url, role, updated_at
     ) VALUES ('local-owner', 'owner', 'Owner', NULL, 'owner', ?)`,
   ).run(now);
 
-  db.prepare(
+  prepareCached(
+    db,
     `INSERT OR IGNORE INTO channel_members (
       channel_id, user_id, muted, last_read_seq, joined_at
     ) VALUES (?, 'local-owner', 0, 0, ?)`,

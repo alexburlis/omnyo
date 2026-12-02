@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import {
   Dialog,
@@ -7,23 +7,69 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  teamChatRpcContract,
-  type ChannelSummary,
-  type SearchResultItem,
-  type TeamProfile,
-} from "../contract";
+import type { teamChatRpcContract } from "../contract";
+import type {
+  ChannelSummary,
+  SearchResultItem,
+  TeamProfile,
+} from "../contract-shared";
+import { getChatStore } from "./state";
 import { channelDisplayName, formatClockTime } from "./types";
 
-export function SearchModal({
+function HighlightedSnippet({
+  text,
+  tokens,
+}: {
+  text: string;
+  tokens: readonly string[];
+}) {
+  const parts = useMemo(() => {
+    if (tokens.length === 0 || !text) return [text];
+
+    const escaped = tokens
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+      .filter(Boolean);
+
+    if (escaped.length === 0) return [text];
+    const re = new RegExp(`(${escaped.join("|")})`, "giu");
+
+    return text.split(re);
+  }, [text, tokens]);
+
+  const lowerSet = useMemo(
+    () => new Set(tokens.map((t) => t.toLowerCase())),
+    [tokens],
+  );
+
+  return (
+    <>
+      {parts.map((part, idx) =>
+        lowerSet.has(part.toLowerCase()) ? (
+          <mark
+            key={idx}
+            className="rounded-xs bg-warning/30 px-0.5 text-foreground"
+          >
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+export const SearchModal = memo(function SearchModal({
   open,
   onOpenChange,
+  activeChannelId = null,
   profilesById,
   channelsById,
   onSelectResult,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  activeChannelId?: string | null;
   profilesById: ReadonlyMap<string, TeamProfile>;
   channelsById?: ReadonlyMap<string, ChannelSummary>;
   onSelectResult: (
@@ -33,12 +79,39 @@ export function SearchModal({
   ) => void;
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
   const [query, setQuery] = useState("");
+  const [inThisChannel, setInThisChannel] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(true);
   const [hasFile, setHasFile] = useState(false);
   const [onlyPinned, setOnlyPinned] = useState(false);
+  const [threadsOnly, setThreadsOnly] = useState(false);
   const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
+
+  const queryTokens = useMemo(
+    () => query.trim().split(/\s+/u).filter(Boolean),
+    [query],
+  );
+
+  const selectResult = useCallback(
+    (item: SearchResultItem) => {
+      if (item.message.parentMessageId) {
+        onSelectResult(
+          item.message.channelId,
+          item.message.id,
+          item.message.parentMessageId,
+        );
+      } else {
+        onSelectResult(item.message.channelId, item.message.id);
+      }
+
+      onOpenChange(false);
+    },
+    [onOpenChange, onSelectResult],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -46,39 +119,114 @@ export function SearchModal({
 
     if (!trimmed) {
       setResults([]);
+      setSelectedIndex(0);
+      setLoading(false);
 
       return;
     }
 
+    const filterChannelId =
+      inThisChannel && activeChannelId && !activeChannelId.startsWith("optimistic_")
+        ? activeChannelId
+        : undefined;
+
+    const cacheKey = JSON.stringify([
+      trimmed,
+      filterChannelId ?? null,
+      includeArchived,
+      hasFile,
+      onlyPinned,
+      threadsOnly,
+    ]);
+
+    const applyFilter = (items: SearchResultItem[]): SearchResultItem[] =>
+      threadsOnly
+        ? items.filter(
+            (item) =>
+              item.message.parentMessageId !== null ||
+              item.message.replyCount > 0,
+          )
+        : items;
+
+    const cached = store.getCachedSearchResults(cacheKey);
+
+    if (cached !== undefined) {
+      setResults(cached);
+      setSelectedIndex(0);
+      setLoading(false);
+
+      return;
+    }
+
+    const localHits = store.searchLocalCachedMessages({
+      query: trimmed,
+      channelId: filterChannelId,
+      includeArchived,
+      hasFile,
+      onlyPinned,
+      threadsOnly,
+      limit: 25,
+    });
+
+    if (localHits.length > 0) {
+      setResults(localHits);
+      setSelectedIndex(0);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    const reqId = ++reqIdRef.current;
     let cancelled = false;
-    setLoading(true);
 
     const timer = setTimeout(() => {
       void rpc
         .call("search.messages", {
           query: trimmed,
           limit: 25,
+          ...(filterChannelId ? { channelId: filterChannelId } : {}),
           includeArchived,
           ...(hasFile ? { hasFile: true } : {}),
           ...(onlyPinned ? { onlyPinned: true } : {}),
         })
         .then((res) => {
-          if (!cancelled) setResults(res.results);
+          if (!cancelled && reqIdRef.current === reqId) {
+            const filtered = applyFilter(res.results);
+            store.setCachedSearchResults(cacheKey, filtered);
+            setResults(filtered);
+            setSelectedIndex(0);
+          }
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!cancelled && reqIdRef.current === reqId) {
+            setLoading(false);
+          }
         });
-    }, 150);
+    }, 40);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [hasFile, includeArchived, onlyPinned, open, query, rpc]);
+  }, [
+    activeChannelId,
+    hasFile,
+    inThisChannel,
+    includeArchived,
+    onlyPinned,
+    open,
+    query,
+    rpc,
+    store,
+    threadsOnly,
+  ]);
+
+  const clampedIndex =
+    results.length > 0 ? Math.min(selectedIndex, results.length - 1) : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-xl duration-(--motion-duration-fast)">
         <DialogHeader>
           <DialogTitle>Search messages</DialogTitle>
         </DialogHeader>
@@ -86,89 +234,183 @@ export function SearchModal({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (results.length === 0) return;
+
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelectedIndex((prev) => (prev + 1) % results.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelectedIndex(
+                  (prev) => (prev - 1 + results.length) % results.length,
+                );
+              } else if (e.key === "Enter") {
+                const chosen = results[clampedIndex];
+
+                if (chosen) {
+                  e.preventDefault();
+                  selectResult(chosen);
+                }
+              }
+            }}
             placeholder="Search channels and direct messages…"
             aria-label="Search query"
             autoFocus
           />
-          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={includeArchived}
-                onChange={(e) => setIncludeArchived(e.target.checked)}
-              />
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {activeChannelId && !activeChannelId.startsWith("optimistic_") ? (
+              <button
+                type="button"
+                aria-pressed={inThisChannel}
+                onClick={() => setInThisChannel((prev) => !prev)}
+                className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                  inThisChannel
+                    ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                    : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                }`}
+              >
+                In this channel
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-pressed={includeArchived}
+              onClick={() => setIncludeArchived((prev) => !prev)}
+              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                includeArchived
+                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              }`}
+            >
               Include archived
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={hasFile}
-                onChange={(e) => setHasFile(e.target.checked)}
-              />
-              Has file
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={onlyPinned}
-                onChange={(e) => setOnlyPinned(e.target.checked)}
-              />
+            </button>
+            <button
+              type="button"
+              aria-pressed={hasFile}
+              onClick={() => setHasFile((prev) => !prev)}
+              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                hasFile
+                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              }`}
+            >
+              Has files
+            </button>
+            <button
+              type="button"
+              aria-pressed={onlyPinned}
+              onClick={() => setOnlyPinned((prev) => !prev)}
+              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                onlyPinned
+                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              }`}
+            >
               Pinned only
-            </label>
+            </button>
+            <button
+              type="button"
+              aria-pressed={threadsOnly}
+              onClick={() => setThreadsOnly((prev) => !prev)}
+              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                threadsOnly
+                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              }`}
+            >
+              Threads only
+            </button>
           </div>
           <div className="max-h-80 space-y-1.5 overflow-y-auto">
-            {loading ? (
+            {query.trim().length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">
+                Search messages, filenames, and threads across Team Chat.
+              </p>
+            ) : loading && results.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 Searching…
               </p>
-            ) : query.trim().length > 0 && results.length === 0 ? (
+            ) : results.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 No matching messages found.
               </p>
             ) : (
-              results.map((item) => {
+              results.map((item, idx) => {
                 const author = profilesById.get(item.message.authorUserId);
                 const channel = channelsById?.get(item.message.channelId);
+
+                const isThread =
+                  item.message.parentMessageId !== null ||
+                  item.message.replyCount > 0;
+
+                const isSelected = idx === clampedIndex;
 
                 return (
                   <button
                     key={item.message.id}
                     type="button"
-                    onClick={() => {
-                      if (item.message.parentMessageId) {
-                        onSelectResult(
-                          item.message.channelId,
-                          item.message.id,
-                          item.message.parentMessageId,
-                        );
-                      } else {
-                        onSelectResult(item.message.channelId, item.message.id);
-                      }
-
-                      onOpenChange(false);
-                    }}
-                    className="block w-full rounded-lg border border-border p-2.5 text-left hover:bg-state-hover"
+                    aria-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => selectResult(item)}
+                    className={`block w-full rounded-lg border p-2.5 text-left transition-colors ${
+                      isSelected
+                        ? "border-foreground/40 bg-state-active"
+                        : "border-border hover:bg-state-hover"
+                    }`}
                   >
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">
-                        {channel
-                          ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
-                          : item.channelKind === "dm"
-                            ? (author?.displayName ?? "Direct message")
-                            : `#${item.channelName}`}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-medium text-foreground">
+                          {channel
+                            ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
+                            : item.channelKind === "dm"
+                              ? (author?.displayName ?? "Direct message")
+                              : `#${item.channelName}`}
+                        </span>
+                        <span>·</span>
+                        <span className="truncate">
+                          {author?.displayName ?? item.message.authorUserId}
+                        </span>
+                        {isThread ? (
+                          <span className="rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium">
+                            Thread
+                          </span>
+                        ) : null}
+                        {item.message.attachments.length > 0 ? (
+                          <span className="rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium">
+                            {item.message.attachments.length}{" "}
+                            {item.message.attachments.length === 1
+                              ? "file"
+                              : "files"}
+                          </span>
+                        ) : null}
                       </span>
-                      <span>{formatClockTime(item.message.createdAt)}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatClockTime(item.message.createdAt)}
+                      </span>
                     </div>
                     <p className="mt-1 text-sm text-foreground">
-                      {item.snippet}
+                      <span className="sr-only">{item.snippet}</span>
+                      <span aria-hidden="true">
+                        <HighlightedSnippet
+                          text={item.snippet}
+                          tokens={queryTokens}
+                        />
+                      </span>
                     </p>
                   </button>
                 );
               })
             )}
           </div>
+          {results.length > 0 ? (
+            <p className="text-[11px] text-muted-foreground">
+              ↑↓ to navigate · Enter to jump · Esc to close
+            </p>
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>
   );
-}
+});
