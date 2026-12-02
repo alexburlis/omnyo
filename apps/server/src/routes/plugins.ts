@@ -322,6 +322,7 @@ const MACHINE_FORBIDDEN_PLUGIN_RPCS: ReadonlyMap<
       "slackImport.recordInvites",
       "slackImport.claimIdentity",
       "slackImport.exportSkippedCsv",
+      "slackExport.create",
     ]),
   ],
 ]);
@@ -1390,10 +1391,16 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: problem.error }, problem.status);
     }
 
-    if (id === "team-chat" && subPath.startsWith("/slack-import/upload-")) {
+    if (
+      id === "team-chat" &&
+      (subPath.startsWith("/slack-import/upload-") ||
+        subPath.startsWith("/slack-export/"))
+    ) {
       assertInteractiveOwnerForSlackImport(
         context,
-        "upload Slack import archives",
+        subPath.startsWith("/slack-export/")
+          ? "export Slack workspace archives"
+          : "upload Slack import archives",
       );
     }
 

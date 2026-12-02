@@ -5,9 +5,11 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   QUICK_REACTION_EMOJIS,
   type AttachmentSummary,
+  type CustomEmojiSummary,
   type MessageSummary,
   type TeamProfile,
 } from "../contract";
+import { COMMON_PICKER_EMOJIS } from "../server/slack/emoji-map";
 import {
   formatBytes,
   formatClockTime,
@@ -19,6 +21,8 @@ import {
 interface ChannelTimelineProps {
   messages: readonly MessageSummary[];
   profilesById: ReadonlyMap<string, TeamProfile>;
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
+  userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
   currentUserRole: "owner" | "member";
   lastReadSeq: number;
@@ -28,6 +32,7 @@ interface ChannelTimelineProps {
   onLoadMore: () => void;
   onReplyThread: (rootMessageId: string) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
+  onTogglePin?: (messageId: string, pinned: boolean) => void;
   onEditMessage: (messageId: string, body: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onCopyLink: (messageId: string) => void;
@@ -69,17 +74,36 @@ function ProfileAvatar({
 function highlightMentionsPlainText(
   segment: string,
   handles: ReadonlySet<string>,
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>,
 ): string {
-  return segment.replace(
+  const withMentions = segment.replace(
     /(^|[\s(])@([a-zA-Z0-9._-]{1,48})/gu,
     (full, prefix: string, token: string) => {
       const lower = token.toLowerCase();
 
-      if (lower === "channel" || handles.has(lower)) {
+      if (
+        lower === "channel" ||
+        lower === "here" ||
+        lower === "everyone" ||
+        handles.has(lower)
+      ) {
         return `${prefix}**\`@${token}\`**`;
       }
 
       return full;
+    },
+  );
+
+  if (!customEmojisByName || customEmojisByName.size === 0) {
+    return withMentions;
+  }
+
+  return withMentions.replace(
+    /:([a-zA-Z0-9_+-]+):/gu,
+    (full, name: string) => {
+      const custom = customEmojisByName.get(name.toLowerCase());
+
+      return custom ? `![:${custom.name}:](${custom.imageUrl})` : full;
     },
   );
 }
@@ -87,15 +111,25 @@ function highlightMentionsPlainText(
 function highlightMentionsForMarkdown(
   body: string,
   profilesById: ReadonlyMap<string, TeamProfile>,
+  userGroupHandles?: ReadonlySet<string>,
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>,
 ): string {
   const handles = new Set<string>(
     [...profilesById.values()].map((p) => p.handle.toLowerCase()),
   );
 
+  if (userGroupHandles) {
+    for (const h of userGroupHandles) {
+      handles.add(h.toLowerCase());
+    }
+  }
+
   return body
     .split(/(```[\s\S]*?```|`[^`\n]+`)/gu)
     .map((part, index) =>
-      index % 2 === 1 ? part : highlightMentionsPlainText(part, handles),
+      index % 2 === 1
+        ? part
+        : highlightMentionsPlainText(part, handles, customEmojisByName),
     )
     .join("");
 }
@@ -104,11 +138,14 @@ export function MessageRow({
   message,
   grouped,
   profilesById,
+  customEmojisByName,
+  userGroupHandles,
   currentUserId,
   currentUserRole,
   highlighted,
   onReplyThread,
   onToggleReaction,
+  onTogglePin,
   onEditMessage,
   onDeleteMessage,
   onCopyLink,
@@ -118,11 +155,14 @@ export function MessageRow({
   message: MessageSummary;
   grouped: boolean;
   profilesById: ReadonlyMap<string, TeamProfile>;
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
+  userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
   currentUserRole: "owner" | "member";
   highlighted: boolean;
   onReplyThread?: (rootMessageId: string) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
+  onTogglePin?: (messageId: string, pinned: boolean) => void;
   onEditMessage: (messageId: string, body: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onCopyLink: (messageId: string) => void;
@@ -174,6 +214,19 @@ export function MessageRow({
             <span className="text-xs text-muted-foreground">
               @{author?.handle ?? message.authorUserId}
             </span>
+            {author?.statusEmoji ? (
+              <span
+                title={author.statusText ?? undefined}
+                className="text-xs"
+              >
+                {author.statusEmoji}
+              </span>
+            ) : null}
+            {author?.title ? (
+              <span className="text-[11px] text-muted-foreground">
+                · {author.title}
+              </span>
+            ) : null}
             {author?.source === "slack_bot" ? (
               <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
                 Bot
@@ -201,8 +254,27 @@ export function MessageRow({
             {message.editedAt ? (
               <span className="text-xs text-muted-foreground">(edited)</span>
             ) : null}
+            {message.pinned ? (
+              <span className="inline-flex items-center gap-0.5 rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                <Icon name="Pin" className="size-2.5" />
+                Pinned
+              </span>
+            ) : null}
           </div>
         )}
+
+        {!hideThreadSummary &&
+        message.broadcastToChannel &&
+        message.parentMessageId &&
+        onReplyThread ? (
+          <button
+            type="button"
+            onClick={() => onReplyThread(message.parentMessageId!)}
+            className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            replied to a thread
+          </button>
+        ) : null}
 
         {isDeleted ? (
           <p className="text-sm italic text-muted-foreground">
@@ -252,7 +324,12 @@ export function MessageRow({
         ) : (
           <div className="prose-sm max-w-none text-sm text-foreground">
             <Markdown
-              content={highlightMentionsForMarkdown(message.body, profilesById)}
+              content={highlightMentionsForMarkdown(
+                message.body,
+                profilesById,
+                userGroupHandles,
+                customEmojisByName,
+              )}
             />
           </div>
         )}
@@ -340,21 +417,40 @@ export function MessageRow({
 
         {message.reactions.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1 pt-0.5">
-            {message.reactions.map((reaction) => (
-              <button
-                key={reaction.emoji}
-                type="button"
-                onClick={() => onToggleReaction(message.id, reaction.emoji)}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
-                  reaction.reactedByMe
-                    ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                    : "border-border bg-card text-muted-foreground hover:bg-state-hover"
-                }`}
-              >
-                <span>{reaction.emoji}</span>
-                <span>{reaction.count}</span>
-              </button>
-            ))}
+            {message.reactions.map((reaction) => {
+              const customName =
+                reaction.emoji.startsWith(":") && reaction.emoji.endsWith(":")
+                  ? reaction.emoji.slice(1, -1).toLowerCase()
+                  : null;
+
+              const customEmojiObj = customName
+                ? customEmojisByName?.get(customName)
+                : undefined;
+
+              return (
+                <button
+                  key={reaction.emoji}
+                  type="button"
+                  onClick={() => onToggleReaction(message.id, reaction.emoji)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                    reaction.reactedByMe
+                      ? "border-foreground/40 bg-state-active font-medium text-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-state-hover"
+                  }`}
+                >
+                  {customEmojiObj ? (
+                    <img
+                      src={customEmojiObj.imageUrl}
+                      alt={reaction.emoji}
+                      className="size-3.5 object-contain"
+                    />
+                  ) : (
+                    <span>{reaction.emoji}</span>
+                  )}
+                  <span>{reaction.count}</span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
 
@@ -428,6 +524,16 @@ export function MessageRow({
           >
             Link
           </button>
+          {onTogglePin ? (
+            <button
+              type="button"
+              aria-label={message.pinned ? "Unpin message" : "Pin message"}
+              onClick={() => onTogglePin(message.id, !message.pinned)}
+              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              {message.pinned ? "Unpin" : "Pin"}
+            </button>
+          ) : null}
           {canEdit ? (
             <button
               type="button"
@@ -455,30 +561,68 @@ export function MessageRow({
       ) : null}
 
       {customEmojiOpen ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
+        <div className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-md border border-border bg-card p-2 shadow-md">
+          <div className="grid grid-cols-8 gap-1">
+            {COMMON_PICKER_EMOJIS.map((item) => (
+              <button
+                key={item.name}
+                type="button"
+                title={`:${item.name}:`}
+                onClick={() => {
+                  onToggleReaction(message.id, item.emoji);
+                  setCustomEmojiOpen(false);
+                }}
+                className="rounded p-1 text-sm hover:bg-state-hover"
+              >
+                {item.emoji}
+              </button>
+            ))}
+            {customEmojisByName
+              ? [...customEmojisByName.values()].slice(0, 16).map((ce) => (
+                  <button
+                    key={ce.name}
+                    type="button"
+                    title={`:${ce.name}:`}
+                    onClick={() => {
+                      onToggleReaction(message.id, `:${ce.name}:`);
+                      setCustomEmojiOpen(false);
+                    }}
+                    className="flex items-center justify-center rounded p-1 hover:bg-state-hover"
+                  >
+                    <img
+                      src={ce.imageUrl}
+                      alt={`:${ce.name}:`}
+                      className="size-4 object-contain"
+                    />
+                  </button>
+                ))
+              : null}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
 
-            if (customEmoji.trim()) {
-              onToggleReaction(message.id, customEmoji.trim());
-              setCustomEmoji("");
-              setCustomEmojiOpen(false);
-            }
-          }}
-          className="absolute right-2 top-5 z-20 flex items-center gap-1 rounded-md border border-border bg-card p-1 shadow-md"
-        >
-          <input
-            value={customEmoji}
-            onChange={(e) => setCustomEmoji(e.target.value)}
-            placeholder="Emoji"
-            aria-label="Custom emoji"
-            className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs"
-            autoFocus
-          />
-          <Button type="submit" size="sm">
-            Add
-          </Button>
-        </form>
+              if (customEmoji.trim()) {
+                onToggleReaction(message.id, customEmoji.trim());
+                setCustomEmoji("");
+                setCustomEmojiOpen(false);
+              }
+            }}
+            className="flex items-center gap-1"
+          >
+            <input
+              value={customEmoji}
+              onChange={(e) => setCustomEmoji(e.target.value)}
+              placeholder="Emoji"
+              aria-label="Custom emoji"
+              className="w-full rounded border border-border bg-transparent px-1.5 py-0.5 text-xs"
+              autoFocus
+            />
+            <Button type="submit" size="sm">
+              Add
+            </Button>
+          </form>
+        </div>
       ) : null}
     </div>
   );
@@ -487,6 +631,8 @@ export function MessageRow({
 export function ChannelTimeline({
   messages,
   profilesById,
+  customEmojisByName,
+  userGroupHandles,
   currentUserId,
   currentUserRole,
   lastReadSeq,
@@ -496,6 +642,7 @@ export function ChannelTimeline({
   onLoadMore,
   onReplyThread,
   onToggleReaction,
+  onTogglePin,
   onEditMessage,
   onDeleteMessage,
   onCopyLink,
@@ -616,11 +763,14 @@ export function ChannelTimeline({
                 message={message}
                 grouped={grouped}
                 profilesById={profilesById}
+                customEmojisByName={customEmojisByName}
+                userGroupHandles={userGroupHandles}
                 currentUserId={currentUserId}
                 currentUserRole={currentUserRole}
                 highlighted={highlightMessageId === message.id}
                 onReplyThread={onReplyThread}
                 onToggleReaction={onToggleReaction}
+                onTogglePin={onTogglePin}
                 onEditMessage={onEditMessage}
                 onDeleteMessage={onDeleteMessage}
                 onCopyLink={onCopyLink}

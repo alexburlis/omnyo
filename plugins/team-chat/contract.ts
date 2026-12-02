@@ -78,6 +78,10 @@ export const teamProfileSchema = z.object({
   claimState: slackClaimStateSchema.optional(),
   claimedDisplayName: z.string().nullable().optional(),
   claimedHandle: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  statusText: z.string().nullable().optional(),
+  statusEmoji: z.string().nullable().optional(),
+  timezone: z.string().nullable().optional(),
 });
 
 export type TeamProfile = z.infer<typeof teamProfileSchema>;
@@ -108,6 +112,41 @@ export const reactionSummarySchema = z.object({
 
 export type ReactionSummary = z.infer<typeof reactionSummarySchema>;
 
+export const channelBookmarkSchema = z.object({
+  id: z.string(),
+  channelId: z.string(),
+  title: z.string(),
+  url: z.string(),
+  emoji: z.string().nullable(),
+  kind: z.enum(["link", "canvas", "list"]),
+  createdBy: z.string(),
+  createdAt: z.number().int(),
+});
+
+export type ChannelBookmark = z.infer<typeof channelBookmarkSchema>;
+
+export const userGroupSchema = z.object({
+  id: z.string(),
+  handle: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  memberUserIds: z.array(z.string()),
+  createdBy: z.string(),
+  createdAt: z.number().int(),
+});
+
+export type UserGroupSummary = z.infer<typeof userGroupSchema>;
+
+export const customEmojiSchema = z.object({
+  name: z.string(),
+  imageUrl: z.string(),
+  mime: z.string(),
+  createdBy: z.string(),
+  createdAt: z.number().int(),
+});
+
+export type CustomEmojiSummary = z.infer<typeof customEmojiSchema>;
+
 export const messageSummarySchema = z.object({
   id: z.string(),
   channelId: z.string(),
@@ -126,6 +165,9 @@ export const messageSummarySchema = z.object({
   replyParticipantUserIds: z.array(z.string()),
   mentionUserIds: z.array(z.string()),
   mentionsChannel: z.boolean(),
+  pinned: z.boolean().optional(),
+  pinnedBy: z.string().nullable().optional(),
+  pinnedAt: z.number().int().nullable().optional(),
 });
 
 export type MessageSummary = z.infer<typeof messageSummarySchema>;
@@ -136,6 +178,7 @@ export const channelSummarySchema = z.object({
   slug: z.string().nullable(),
   name: z.string().nullable(),
   topic: z.string().nullable(),
+  description: z.string().nullable().optional(),
   createdBy: z.string(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
@@ -149,6 +192,9 @@ export const channelSummarySchema = z.object({
   dmPeerUserId: z.string().nullable(),
   memberUserIds: z.array(z.string()),
   audienceLocked: z.boolean().optional(),
+  isGroupDm: z.boolean().optional(),
+  pinnedCount: z.number().int().optional(),
+  bookmarks: z.array(channelBookmarkSchema).optional(),
 });
 
 export type ChannelSummary = z.infer<typeof channelSummarySchema>;
@@ -198,11 +244,14 @@ export const slackPrescanChannelSchema = z.object({
   name: z.string(),
   slackKind: z.enum(["public", "private", "dm", "mpim"]),
   isGeneral: z.boolean(),
+  isArchived: z.boolean().optional(),
   memberCount: z.number().int(),
   messageCount: z.number().int(),
   fileCount: z.number().int(),
   fileBytes: z.number().int(),
   oversizedCount: z.number().int(),
+  pinCount: z.number().int().optional(),
+  bookmarkCount: z.number().int().optional(),
 });
 
 export type SlackPrescanChannel = z.infer<typeof slackPrescanChannelSchema>;
@@ -218,6 +267,7 @@ export const slackPrescanSummarySchema = z.object({
   dmCount: z.number().int(),
   mpimCount: z.number().int(),
   skippedArchivedCount: z.number().int(),
+  archivedChannelCount: z.number().int().optional(),
   skippedEmptyOrSlackbotDmCount: z.number().int(),
   activeHumanUserCount: z.number().int(),
   botUserCount: z.number().int(),
@@ -228,6 +278,12 @@ export const slackPrescanSummarySchema = z.object({
   eligibleFileBytes: z.number().int(),
   oversizedFileCount: z.number().int(),
   unknownSizeFileCount: z.number().int(),
+  pinnedMessageCount: z.number().int().optional(),
+  userGroupCount: z.number().int().optional(),
+  canvasCount: z.number().int().optional(),
+  listCount: z.number().int().optional(),
+  customEmojiCount: z.number().int().optional(),
+  embeddedFileCount: z.number().int().optional(),
   freeDiskBytes: z.number().int(),
   maxAllowedBudgetBytes: z.number().int(),
   channels: z.array(slackPrescanChannelSchema),
@@ -294,11 +350,14 @@ export const bootstrapOutputSchema = z.object({
   currentUserId: z.string(),
   currentUserRole: z.enum(["owner", "member"]),
   channels: z.array(channelSummarySchema),
+  archivedChannels: z.array(channelSummarySchema).optional(),
   profiles: z.array(teamProfileSchema),
   onlineUserIds: z.array(z.string()),
   totalUnreadCount: z.number().int(),
   mentionOrDmUnreadCount: z.number().int(),
   totalThreadUnreadCount: z.number().int(),
+  userGroups: z.array(userGroupSchema).optional(),
+  customEmojis: z.array(customEmojiSchema).optional(),
   showSlackImportOffer: z.boolean().optional(),
   slackImportStatus: z
     .enum(["idle", "scanned", "running", "completed", "failed", "cancelled"])
@@ -332,7 +391,8 @@ export const teamChatRpcContract = defineRpcContract({
     input: z.object({
       kind: z.enum(["public", "private"]),
       name: z.string().trim().min(1).max(64),
-      topic: z.string().trim().max(240).optional(),
+      topic: z.string().trim().max(500).optional(),
+      description: z.string().trim().max(500).optional(),
       memberUserIds: z.array(z.string().min(1)).optional(),
     }),
     output: z.object({ channel: channelSummarySchema }),
@@ -341,7 +401,8 @@ export const teamChatRpcContract = defineRpcContract({
     input: z.object({
       channelId: z.string().min(1),
       name: z.string().trim().min(1).max(64).optional(),
-      topic: z.string().trim().max(240).nullable().optional(),
+      topic: z.string().trim().max(500).nullable().optional(),
+      description: z.string().trim().max(500).nullable().optional(),
       muted: z.boolean().optional(),
     }),
     output: z.object({ channel: channelSummarySchema }),
@@ -358,10 +419,20 @@ export const teamChatRpcContract = defineRpcContract({
     input: z.object({ channelId: z.string().min(1) }),
     output: z.object({ ok: z.literal(true) }),
   },
+  "channels.unarchive": {
+    input: z.object({ channelId: z.string().min(1) }),
+    output: z.object({ channel: channelSummarySchema }),
+  },
   "channels.openDm": {
     input: z.object({
       peerUserId: z.string().min(1),
       peerProfile: teamProfileInputSchema.optional(),
+    }),
+    output: z.object({ channel: channelSummarySchema }),
+  },
+  "channels.openGroupDm": {
+    input: z.object({
+      memberUserIds: z.array(z.string().min(1)).min(2).max(20),
     }),
     output: z.object({ channel: channelSummarySchema }),
   },
@@ -467,9 +538,83 @@ export const teamChatRpcContract = defineRpcContract({
     input: z.object({
       query: z.string().trim().min(1).max(200),
       channelId: z.string().min(1).optional(),
+      includeArchived: z.boolean().optional(),
+      authorUserId: z.string().min(1).optional(),
+      hasFile: z.boolean().optional(),
+      onlyPinned: z.boolean().optional(),
       limit: z.number().int().min(1).max(50).optional(),
     }),
     output: z.object({ results: z.array(searchResultItemSchema) }),
+  },
+  "messages.pin": {
+    input: z.object({ messageId: z.string().min(1) }),
+    output: z.object({ message: messageSummarySchema }),
+  },
+  "messages.unpin": {
+    input: z.object({ messageId: z.string().min(1) }),
+    output: z.object({ message: messageSummarySchema }),
+  },
+  "pins.list": {
+    input: z.object({ channelId: z.string().min(1) }),
+    output: z.object({ messages: z.array(messageSummarySchema) }),
+  },
+  "bookmarks.create": {
+    input: z.object({
+      channelId: z.string().min(1),
+      title: z.string().trim().min(1).max(120),
+      url: z.string().trim().min(1).max(2048),
+      emoji: z.string().trim().max(32).nullable().optional(),
+      kind: z.enum(["link", "canvas", "list"]).optional(),
+    }),
+    output: z.object({ bookmark: channelBookmarkSchema }),
+  },
+  "bookmarks.delete": {
+    input: z.object({ bookmarkId: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "userGroups.list": {
+    input: z.object({}).nullable().optional(),
+    output: z.object({ groups: z.array(userGroupSchema) }),
+  },
+  "userGroups.create": {
+    input: z.object({
+      handle: z.string().trim().min(1).max(48),
+      name: z.string().trim().min(1).max(80),
+      description: z.string().trim().max(240).nullable().optional(),
+      memberUserIds: z.array(z.string().min(1)).optional(),
+    }),
+    output: z.object({ group: userGroupSchema }),
+  },
+  "userGroups.update": {
+    input: z.object({
+      groupId: z.string().min(1),
+      handle: z.string().trim().min(1).max(48).optional(),
+      name: z.string().trim().min(1).max(80).optional(),
+      description: z.string().trim().max(240).nullable().optional(),
+      memberUserIds: z.array(z.string().min(1)).optional(),
+    }),
+    output: z.object({ group: userGroupSchema }),
+  },
+  "userGroups.delete": {
+    input: z.object({ groupId: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "emojis.list": {
+    input: z.object({}).nullable().optional(),
+    output: z.object({ emojis: z.array(customEmojiSchema) }),
+  },
+  "emojis.delete": {
+    input: z.object({ name: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "profile.updateStatus": {
+    input: z.object({
+      title: z.string().trim().max(120).nullable().optional(),
+      statusText: z.string().trim().max(120).nullable().optional(),
+      statusEmoji: z.string().trim().max(32).nullable().optional(),
+      timezone: z.string().trim().max(80).nullable().optional(),
+    }),
+    output: z.object({ profile: teamProfileSchema }),
   },
   "attachments.delete": {
     input: z.object({ attachmentId: z.string().min(1) }),
@@ -491,7 +636,10 @@ export const teamChatRpcContract = defineRpcContract({
     }),
   },
   "slackImport.prescan": {
-    input: z.object({ uploadId: z.string().min(1) }),
+    input: z.object({
+      uploadId: z.string().min(1),
+      includeArchived: z.boolean().optional(),
+    }),
     output: z.object({
       jobId: z.string(),
       summary: slackPrescanSummarySchema,
@@ -508,6 +656,7 @@ export const teamChatRpcContract = defineRpcContract({
         .optional(),
       totalBudgetBytes: z.number().int().min(0).optional(),
       selectedChannelIds: z.array(z.string().min(1)).optional(),
+      includeArchived: z.boolean().optional(),
     }),
     output: z.object({
       job: slackImportJobSchema,
@@ -569,6 +718,35 @@ export const teamChatRpcContract = defineRpcContract({
       fileName: z.string(),
       csv: z.string(),
       count: z.number().int(),
+    }),
+  },
+  "slackExport.create": {
+    input: z
+      .object({
+        includeArchived: z.boolean().optional(),
+        includePrivateAndDms: z.boolean().optional(),
+        includeFiles: z.boolean().optional(),
+      })
+      .nullable()
+      .optional(),
+    output: z.object({
+      exportId: z.string(),
+      fileName: z.string(),
+      sizeBytes: z.number().int(),
+      downloadUrl: z.string(),
+      stats: z.object({
+        users: z.number().int(),
+        publicChannels: z.number().int(),
+        privateChannels: z.number().int(),
+        mpims: z.number().int(),
+        dms: z.number().int(),
+        messages: z.number().int(),
+        files: z.number().int(),
+        pins: z.number().int(),
+        bookmarks: z.number().int(),
+        userGroups: z.number().int(),
+        customEmojis: z.number().int(),
+      }),
     }),
   },
 });

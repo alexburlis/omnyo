@@ -10,6 +10,7 @@ import {
   type AttachmentSummary,
   type ChannelSummary,
   type TeamProfile,
+  type UserGroupSummary,
 } from "../contract";
 import { formatBytes } from "./types";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
@@ -20,6 +21,7 @@ interface MessageComposerProps {
   placeholder: string;
   profiles: readonly TeamProfile[];
   channels: readonly ChannelSummary[];
+  userGroups?: readonly UserGroupSummary[];
   showAlsoSendToChannel?: boolean;
   onSend: (args: {
     body: string;
@@ -67,6 +69,7 @@ export function MessageComposer({
   placeholder,
   profiles,
   channels,
+  userGroups = [],
   showAlsoSendToChannel = false,
   onSend,
   onSendWithAttachments,
@@ -158,6 +161,39 @@ export function MessageComposer({
               },
             ]
           : []),
+        ...(q === "" || "here".startsWith(q)
+          ? [
+              {
+                kind: "mention" as const,
+                token: "@here",
+                label: "@here",
+                hint: "Notify active members",
+              },
+            ]
+          : []),
+        ...(q === "" || "everyone".startsWith(q)
+          ? [
+              {
+                kind: "mention" as const,
+                token: "@everyone",
+                label: "@everyone",
+                hint: "Notify everyone",
+              },
+            ]
+          : []),
+        ...userGroups
+          .filter(
+            (g) =>
+              g.handle.toLowerCase().includes(q) ||
+              g.name.toLowerCase().includes(q),
+          )
+          .slice(0, 4)
+          .map((g) => ({
+            kind: "mention" as const,
+            token: `@${g.handle}`,
+            label: `${g.name}`,
+            hint: `@${g.handle} (${g.memberUserIds.length})`,
+          })),
         ...profiles
           .filter(
             (p) =>
@@ -192,14 +228,14 @@ export function MessageComposer({
           kind: "channel" as const,
           token: `#${c.slug ?? c.name ?? c.id}`,
           label: `#${c.name ?? c.id}`,
-          hint: c.topic ?? "",
+          hint: c.topic ?? c.description ?? "",
         }));
 
       return items.length > 0 ? { prefix: "#", items } : null;
     }
 
     return null;
-  }, [body, channels, profiles]);
+  }, [body, channels, profiles, userGroups]);
 
   const applyAutocomplete = (token: string, prefix: string) => {
     const pattern =

@@ -46,6 +46,11 @@ export function ChatSidebar({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [dmOpen, setDmOpen] = useState(false);
+
+  const [selectedGroupDmMembers, setSelectedGroupDmMembers] = useState<
+    string[]
+  >([]);
+
   const [newName, setNewName] = useState("");
   const [newTopic, setNewTopic] = useState("");
   const [newKind, setNewKind] = useState<"public" | "private">("public");
@@ -71,7 +76,9 @@ export function ChatSidebar({
     [bootstrap?.profiles],
   );
 
+  const currentUserId = bootstrap?.currentUserId;
   const channels = bootstrap?.channels ?? [];
+  const archivedChannels = bootstrap?.archivedChannels ?? [];
   const regularChannels = channels.filter((c) => c.kind !== "dm");
   const dmChannels = channels.filter((c) => c.kind === "dm");
 
@@ -268,6 +275,38 @@ export function ChatSidebar({
       );
   };
 
+  const handleOpenGroupDm = () => {
+    if (selectedGroupDmMembers.length < 2) {
+      if (selectedGroupDmMembers.length === 1 && selectedGroupDmMembers[0]) {
+        handleOpenDm(selectedGroupDmMembers[0]);
+      }
+
+      return;
+    }
+
+    const memberIds = [...selectedGroupDmMembers];
+
+    setSidebarError(null);
+    setDmOpen(false);
+    setSelectedGroupDmMembers([]);
+
+    void rpc
+      .call("channels.openGroupDm", {
+        memberUserIds: memberIds,
+      })
+      .then(
+        ({ channel }) => {
+          void bootstrapState.invalidate();
+          openRoute(buildChannelSubPath(channel.id));
+        },
+        (err: unknown) => {
+          setSidebarError(
+            err instanceof Error ? err.message : "Failed to open group DM",
+          );
+        },
+      );
+  };
+
   const activeChannelId = route.kind === "channel" ? route.channelId : null;
 
   return (
@@ -376,7 +415,7 @@ export function ChatSidebar({
                       </span>
                     )}
                     <span className="truncate">
-                      {channelDisplayName(channel, profilesById)}
+                      {channelDisplayName(channel, profilesById, currentUserId)}
                     </span>
                     {!channel.isMember ? (
                       <span className="text-[10px] text-muted-foreground">
@@ -504,6 +543,43 @@ export function ChatSidebar({
               </div>
             );
           })}
+          {archivedChannels.length > 0 ? (
+            <details className="pt-1.5">
+              <summary className="cursor-pointer select-none px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                Archived ({archivedChannels.length})
+              </summary>
+              <div className="mt-0.5 space-y-0.5">
+                {archivedChannels.map((channel) => {
+                  const active = activeChannelId === channel.id;
+
+                  return (
+                    <button
+                      key={channel.id}
+                      type="button"
+                      onClick={() => openRoute(buildChannelSubPath(channel.id))}
+                      className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                        active
+                          ? "bg-state-active text-foreground"
+                          : "text-muted-foreground/80 hover:bg-state-hover hover:text-foreground"
+                      }`}
+                    >
+                      <Icon
+                        name="Archive"
+                        className="size-3 shrink-0 opacity-70"
+                      />
+                      <span className="truncate">
+                        {channelDisplayName(
+                          channel,
+                          profilesById,
+                          currentUserId,
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </details>
+          ) : null}
         </div>
       </div>
 
@@ -530,7 +606,10 @@ export function ChatSidebar({
             dmChannels.map((channel) => {
               const active = activeChannelId === channel.id;
 
+              const isGroup = channel.isGroupDm === true;
+
               const isOnline =
+                !isGroup &&
                 channel.dmPeerUserId !== null &&
                 onlineSet.has(channel.dmPeerUserId);
 
@@ -550,16 +629,23 @@ export function ChatSidebar({
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      aria-label={isOnline ? "Online" : "Offline"}
-                      className={`size-2 shrink-0 rounded-full ${
-                        isOnline
-                          ? "bg-success"
-                          : "border border-muted-foreground/50"
-                      }`}
-                    />
+                    {isGroup ? (
+                      <Icon
+                        name="Users"
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    ) : (
+                      <span
+                        aria-label={isOnline ? "Online" : "Offline"}
+                        className={`size-2 shrink-0 rounded-full ${
+                          isOnline
+                            ? "bg-success"
+                            : "border border-muted-foreground/50"
+                        }`}
+                      />
+                    )}
                     <span className="truncate">
-                      {channelDisplayName(channel, profilesById)}
+                      {channelDisplayName(channel, profilesById, currentUserId)}
                     </span>
                   </span>
                   {hasUnread ? (
@@ -682,7 +768,16 @@ export function ChatSidebar({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={dmOpen} onOpenChange={setDmOpen}>
+      <Dialog
+        open={dmOpen}
+        onOpenChange={(open) => {
+          setDmOpen(open);
+
+          if (!open) {
+            setSelectedGroupDmMembers([]);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Start a direct message</DialogTitle>
@@ -693,32 +788,62 @@ export function ChatSidebar({
                 No teammates joined yet. Invite teammates in Settings → Team.
               </p>
             ) : (
-              teammates.map((member) => (
-                <button
-                  key={member.userId}
-                  type="button"
-                  onClick={() => {
-                    handleOpenDm(member.userId);
-                  }}
-                  className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-state-hover"
-                >
-                  <span className="flex items-center gap-2">
-                    <span
-                      className={`size-2 rounded-full ${
-                        onlineSet.has(member.userId)
-                          ? "bg-success"
-                          : "border border-muted-foreground/50"
-                      }`}
-                    />
-                    <span className="font-medium">{member.displayName}</span>
-                    <span className="text-xs text-muted-foreground">
-                      @{member.handle}
-                    </span>
-                  </span>
-                </button>
-              ))
+              teammates.map((member) => {
+                const checked = selectedGroupDmMembers.includes(member.userId);
+
+                return (
+                  <div
+                    key={member.userId}
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-state-hover"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleOpenDm(member.userId);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <span
+                        className={`size-2 shrink-0 rounded-full ${
+                          onlineSet.has(member.userId)
+                            ? "bg-success"
+                            : "border border-muted-foreground/50"
+                        }`}
+                      />
+                      <span className="truncate font-medium">
+                        {member.displayName}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        @{member.handle}
+                      </span>
+                    </button>
+                    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`Include ${member.displayName} in group DM`}
+                        onChange={(e) => {
+                          setSelectedGroupDmMembers((prev) =>
+                            e.target.checked
+                              ? [...prev, member.userId]
+                              : prev.filter((id) => id !== member.userId),
+                          );
+                        }}
+                      />
+                      <span>Group</span>
+                    </label>
+                  </div>
+                );
+              })
             )}
           </div>
+          {selectedGroupDmMembers.length >= 2 ? (
+            <DialogFooter>
+              <Button type="button" onClick={handleOpenGroupDm}>
+                Start group DM ({selectedGroupDmMembers.length + 1})
+              </Button>
+            </DialogFooter>
+          ) : null}
         </DialogContent>
       </Dialog>
 

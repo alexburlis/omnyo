@@ -184,6 +184,62 @@ export const TEAM_CHAT_MIGRATIONS: string[] = [
     value TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `ALTER TABLE channels ADD COLUMN description TEXT`,
+  `ALTER TABLE channels ADD COLUMN is_group_dm INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE team_profiles ADD COLUMN title TEXT`,
+  `ALTER TABLE team_profiles ADD COLUMN status_text TEXT`,
+  `ALTER TABLE team_profiles ADD COLUMN status_emoji TEXT`,
+  `ALTER TABLE team_profiles ADD COLUMN timezone TEXT`,
+  `CREATE TABLE IF NOT EXISTS channel_pins (
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    pinned_by TEXT NOT NULL,
+    pinned_at INTEGER NOT NULL,
+    PRIMARY KEY (channel_id, message_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_pins_channel_pinned_idx
+    ON channel_pins (channel_id, pinned_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS channel_bookmarks (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    emoji TEXT,
+    kind TEXT NOT NULL DEFAULT 'link' CHECK(kind IN ('link', 'canvas', 'list')),
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_bookmarks_channel_idx
+    ON channel_bookmarks (channel_id, sort_order ASC, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS user_groups (
+    id TEXT PRIMARY KEY,
+    handle TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_group_members (
+    group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS custom_emojis (
+    name TEXT PRIMARY KEY,
+    blob_path TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS slack_usergroup_map (
+    slack_team_id TEXT NOT NULL,
+    slack_group_id TEXT NOT NULL,
+    group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (slack_team_id, slack_group_id)
+  )`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

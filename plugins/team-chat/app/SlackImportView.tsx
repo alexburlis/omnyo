@@ -36,11 +36,44 @@ const CAP_OPTIONS = [
   { label: "1 GB (Slack max)", value: MAX_IMPORT_ATTACHMENT_BYTES },
 ] as const;
 
-export function SlackImportView() {
+export function SlackImportView({
+  initialTab = "import",
+}: {
+  initialTab?: "import" | "export";
+}) {
   const rpc = useRpc<typeof teamChatRpcContract>();
   const bootstrapState = useTeamChatBootstrap();
   const bootstrap = bootstrapState.data;
   const isOwner = bootstrap?.currentUserRole === "owner";
+
+  const [activeTab, setActiveTab] = useState<"import" | "export">(initialTab);
+  const [includeArchived, setIncludeArchived] = useState(true);
+  const [includeArchivedInExport, setIncludeArchivedInExport] = useState(true);
+  const [exporting, setExporting] = useState(false);
+
+  const [exportResult, setExportResult] = useState<{
+    exportId: string;
+    fileName: string;
+    sizeBytes: number;
+    downloadUrl: string;
+    stats: {
+      users: number;
+      publicChannels: number;
+      privateChannels: number;
+      mpims: number;
+      dms: number;
+      messages: number;
+      files: number;
+      pins: number;
+      bookmarks: number;
+      userGroups: number;
+      customEmojis: number;
+    };
+  } | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const [job, setJob] = useState<SlackImportJob | null>(null);
   const [identities, setIdentities] = useState<SlackIdentitySummary[]>([]);
@@ -362,6 +395,7 @@ export function SlackImportView() {
         jobId: job.id,
         perFileCapBytes,
         totalBudgetBytes: requestedBudgetBytes,
+        includeArchived,
         ...(selectedChannelIds
           ? { selectedChannelIds: [...selectedChannelIds] }
           : {}),
@@ -374,6 +408,26 @@ export function SlackImportView() {
       );
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleCreateExport = async () => {
+    setError(null);
+    setNotice(null);
+    setExporting(true);
+
+    try {
+      const result = await rpc.call("slackExport.create", {
+        includeArchived: includeArchivedInExport,
+      });
+
+      setExportResult(result);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not export workspace",
+      );
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -649,25 +703,53 @@ export function SlackImportView() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-foreground">
-              Import workspace from Slack
+              {activeTab === "export"
+                ? "Export workspace to Slack format"
+                : "Import workspace from Slack"}
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Bring active Slack channels, threads, files, and teammate
-              permissions into Omnyo using Slack&apos;s official Export ZIP.
-              Archived chats are automatically skipped.
+              {activeTab === "export"
+                ? "Download a Slack-compatible Export ZIP of your Omnyo channels, DMs, threads, pins, bookmarks, user groups, custom emojis, and attachments."
+                : "Bring Slack channels, archived history, threads, pins, bookmarks, custom emojis, files, and teammate permissions into Omnyo using Slack's Export ZIP."}
             </p>
           </div>
-          {job && !showUploadStep ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={job.status === "running"}
-              onClick={() => setForceNewUpload(true)}
-            >
-              Import another export
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab("import")}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  activeTab === "import"
+                    ? "bg-state-active text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Import from Slack
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("export")}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  activeTab === "export"
+                    ? "bg-state-active text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Export to Slack ZIP
+              </button>
+            </div>
+            {activeTab === "import" && job && !showUploadStep ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={job.status === "running"}
+                onClick={() => setForceNewUpload(true)}
+              >
+                Import another export
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {error ? (
@@ -697,6 +779,90 @@ export function SlackImportView() {
           </div>
         ) : null}
 
+        {activeTab === "export" ? (
+          <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                Slack Workspace Export ZIP
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Generates a standard Slack Export archive containing{" "}
+                <code>users.json</code>, <code>channels.json</code>,{" "}
+                <code>groups.json</code>, <code>mpims.json</code>,{" "}
+                <code>dms.json</code>, <code>usergroups.json</code>,{" "}
+                <code>emoji.json</code>, daily message logs, and embedded files
+                in <code>__uploads/</code> and <code>__emojis/</code>.
+              </p>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-foreground">
+              <input
+                type="checkbox"
+                checked={includeArchivedInExport}
+                onChange={(e) => setIncludeArchivedInExport(e.target.checked)}
+              />
+              <span>Include archived channels</span>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                disabled={exporting}
+                onClick={() => {
+                  void handleCreateExport();
+                }}
+              >
+                {exporting ? (
+                  <>
+                    <Icon
+                      name="Spinner"
+                      className="mr-1.5 size-3.5 animate-spin"
+                    />
+                    Building ZIP…
+                  </>
+                ) : (
+                  <>
+                    <Icon name="Download" className="mr-1.5 size-3.5" />
+                    Generate Slack Export ZIP
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {exportResult ? (
+              <div className="space-y-3 rounded-lg border border-border bg-background p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {exportResult.fileName}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {(
+                        exportResult.stats.publicChannels +
+                        exportResult.stats.privateChannels +
+                        exportResult.stats.mpims +
+                        exportResult.stats.dms
+                      ).toLocaleString()}{" "}
+                      conversations ·{" "}
+                      {exportResult.stats.messages.toLocaleString()} messages ·{" "}
+                      {exportResult.stats.users} users ·{" "}
+                      {formatBytes(exportResult.sizeBytes)}
+                    </p>
+                  </div>
+                  <a
+                    href={exportResult.downloadUrl}
+                    download={exportResult.fileName}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    <Icon name="Download" className="size-3.5" />
+                    Download ZIP
+                  </a>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <>
         {showUploadStep ? (
           <div className="space-y-4 rounded-xl border border-border bg-card p-5">
             <div className="space-y-3">
@@ -869,13 +1035,16 @@ export function SlackImportView() {
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs text-muted-foreground">Active channels</p>
+                <p className="text-xs text-muted-foreground">Channels</p>
                 <p className="mt-1 text-base font-semibold text-foreground">
                   {summary.publicChannelCount + summary.privateChannelCount}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {summary.publicChannelCount} public ·{" "}
                   {summary.privateChannelCount} private
+                  {(summary.archivedChannelCount ?? 0) > 0
+                    ? ` · ${summary.archivedChannelCount} archived`
+                    : ""}
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-background p-3">
@@ -884,9 +1053,8 @@ export function SlackImportView() {
                   {summary.dmCount + summary.mpimCount}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {summary.skippedArchivedCount +
-                    summary.skippedEmptyOrSlackbotDmCount}{" "}
-                  archived/empty skipped
+                  {summary.mpimCount} group ·{" "}
+                  {summary.skippedEmptyOrSlackbotDmCount} empty/slackbot skipped
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-background p-3">
@@ -909,11 +1077,79 @@ export function SlackImportView() {
               </div>
             </div>
 
+            {(() => {
+              const totalBookmarks = summary.channels.reduce(
+                (acc, ch) => acc + (ch.bookmarkCount ?? 0),
+                0,
+              );
+
+              if (
+                (summary.userGroupCount ?? 0) +
+                  (summary.customEmojiCount ?? 0) +
+                  (summary.pinnedMessageCount ?? 0) +
+                  totalBookmarks +
+                  (summary.canvasCount ?? 0) +
+                  (summary.listCount ?? 0) +
+                  (summary.embeddedFileCount ?? 0) ===
+                0
+              ) {
+                return null;
+              }
+
+              return (
+                <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                  {(summary.userGroupCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.userGroupCount} user groups
+                    </span>
+                  ) : null}
+                  {(summary.customEmojiCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.customEmojiCount} custom emojis
+                    </span>
+                  ) : null}
+                  {(summary.pinnedMessageCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.pinnedMessageCount} pins
+                    </span>
+                  ) : null}
+                  {totalBookmarks > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {totalBookmarks} bookmarks
+                    </span>
+                  ) : null}
+                  {(summary.canvasCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.canvasCount} canvases
+                    </span>
+                  ) : null}
+                  {(summary.listCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.listCount} lists
+                    </span>
+                  ) : null}
+                  {(summary.embeddedFileCount ?? 0) > 0 ? (
+                    <span className="rounded border border-border px-2 py-0.5">
+                      {summary.embeddedFileCount} embedded ZIP files
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })()}
+
             <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
               <summary className="cursor-pointer font-medium text-foreground">
                 Customize import limits & channels
               </summary>
               <div className="mt-3 space-y-4">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={includeArchived}
+                    onChange={(e) => setIncludeArchived(e.target.checked)}
+                  />
+                  <span>Include archived channels (read-only)</span>
+                </label>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="space-y-1">
                     <span className="font-medium text-muted-foreground">
@@ -1006,6 +1242,11 @@ export function SlackImportView() {
                             <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">
                               {ch.slackKind}
                             </span>
+                            {ch.isArchived ? (
+                              <span className="rounded border border-border bg-muted px-1 text-[10px] text-muted-foreground">
+                                archived
+                              </span>
+                            ) : null}
                           </span>
                           <span className="text-muted-foreground">
                             {ch.messageCount} msgs
@@ -1366,6 +1607,8 @@ export function SlackImportView() {
             ) : null}
           </div>
         ) : null}
+          </>
+        )}
       </div>
     </div>
   );

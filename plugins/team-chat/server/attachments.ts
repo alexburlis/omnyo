@@ -433,6 +433,29 @@ export async function sweepExpiredUploads(args: {
     }
   } catch {}
 
+  const slackExportsDir = pathInside(
+    args.dataDir,
+    join("host-data", "slack-exports"),
+  );
+
+  try {
+    const exportEntries = await readdir(slackExportsDir, {
+      withFileTypes: true,
+    });
+
+    for (const entry of exportEntries) {
+      const fullPath = join(slackExportsDir, entry.name);
+      const info = await stat(fullPath).catch(() => null);
+
+      if (!info || info.mtimeMs < cutoff) {
+        await rm(fullPath, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        removedCount += 1;
+      }
+    }
+  } catch {}
+
   return removedCount;
 }
 

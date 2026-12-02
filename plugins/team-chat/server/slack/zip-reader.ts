@@ -30,6 +30,8 @@ const CENTRAL_FILE_HEADER_SIGNATURE = 0x02014b50;
 
 const LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 
+const MIN_VALID_SLACK_EPOCH_SEC = 1_356_998_400;
+
 const CHURN_SUBTYPES = new Set([
   "channel_join",
   "channel_leave",
@@ -70,17 +72,25 @@ export interface SlackUserRecord {
   name?: string;
   real_name?: string;
   deleted?: boolean;
+  is_admin?: boolean;
+  is_owner?: boolean;
+  is_primary_owner?: boolean;
   is_bot?: boolean;
   is_app_user?: boolean;
   is_restricted?: boolean;
   is_ultra_restricted?: boolean;
   is_stranger?: boolean;
+  tz?: string;
   profile?: {
     display_name?: string;
     display_name_normalized?: string;
     real_name?: string;
     real_name_normalized?: string;
     email?: string;
+    title?: string;
+    status_text?: string;
+    status_emoji?: string;
+    image_512?: string;
     image_192?: string;
     image_72?: string;
     image_48?: string;
@@ -88,15 +98,45 @@ export interface SlackUserRecord {
   };
 }
 
+export interface SlackPinRecord {
+  id?: string;
+  type?: string;
+  user?: string;
+  owner?: string;
+  created?: number | string;
+}
+
+export interface SlackBookmarkRecord {
+  id?: string;
+  channel_id?: string;
+  title?: string;
+  link?: string;
+  url?: string;
+  emoji?: string;
+  type?: string;
+}
+
 export interface SlackChannelRecord {
   id: string;
   name?: string;
   is_archived?: boolean;
   is_general?: boolean;
+  creator?: string;
+  user?: string;
   members?: string[];
   topic?: { value?: string };
   purpose?: { value?: string };
-  created?: number;
+  created?: number | string;
+  updated?: number | string;
+  pins?: SlackPinRecord[];
+  bookmarks?: SlackBookmarkRecord[];
+  properties?: {
+    canvas?: {
+      file_id?: string;
+      is_empty?: boolean;
+    };
+  };
+  folderPrefix?: string;
 }
 
 export interface SlackFileRecord {
@@ -109,31 +149,142 @@ export interface SlackFileRecord {
   url_private?: string;
   url_private_download?: string;
   permalink?: string;
+  external_url?: string;
   is_external?: boolean;
   mode?: string;
+  preview?: string;
+  plain_text?: string;
+  initial_comment?: { user?: string; comment?: string };
+  pinned_to?: string[];
+  channels?: string[];
+  groups?: string[];
+  ims?: string[];
+  shares?: Record<
+    string,
+    Record<string, Array<{ channel_name?: string; ts?: string }>>
+  >;
+}
+
+export interface SlackMessageAttachmentRecord {
+  pretext?: string;
+  title?: string;
+  title_link?: string;
+  text?: string;
+  fallback?: string;
+  author_name?: string;
+  author_link?: string;
+  footer?: string;
+  ts?: number | string;
+  image_url?: string;
+  is_msg_unfurl?: boolean;
+  is_share?: boolean;
+  channel_name?: string;
+  from_url?: string;
+  fields?: Array<{ title?: string; value?: string }>;
+  blocks?: Array<Record<string, unknown>>;
+  files?: SlackFileRecord[];
 }
 
 export interface SlackMessageRecord {
   type?: string;
   subtype?: string;
+  hidden?: boolean;
   ts?: string;
   thread_ts?: string;
+  deleted_ts?: string;
   user?: string;
   bot_id?: string;
   username?: string;
+  bot_profile?: {
+    id?: string;
+    name?: string;
+    app_id?: string;
+    icons?: {
+      image_72?: string;
+      image_48?: string;
+      image_36?: string;
+    };
+  };
+  icons?: {
+    image_72?: string;
+    image_48?: string;
+    image_36?: string;
+  };
+  user_profile?: {
+    display_name?: string;
+    real_name?: string;
+    name?: string;
+    image_72?: string;
+  };
   text?: string;
   edited?: { user?: string; ts?: string };
   reactions?: Array<{ name?: string; users?: string[]; count?: number }>;
+  file?: SlackFileRecord;
   files?: SlackFileRecord[];
-  attachments?: Array<{
-    pretext?: string;
-    title?: string;
-    title_link?: string;
-    text?: string;
-    fallback?: string;
-    fields?: Array<{ title?: string; value?: string }>;
-  }>;
+  comment?: { user?: string; comment?: string };
+  pinned_to?: string[];
+  pinned_info?: {
+    channel_id?: string;
+    pinned_by?: string;
+    pinned_ts?: number;
+  };
+  root?: SlackMessageRecord;
+  message?: SlackMessageRecord;
+  previous_message?: SlackMessageRecord;
+  room?: {
+    id?: string;
+    name?: string;
+    created_by?: string;
+    date_start?: number;
+    date_end?: number;
+    participants?: string[];
+    participant_history?: string[];
+  };
+  attachments?: SlackMessageAttachmentRecord[];
   blocks?: Array<Record<string, unknown>>;
+}
+
+export interface SlackUserGroupRecord {
+  id: string;
+  team_id?: string;
+  name?: string;
+  handle?: string;
+  description?: string;
+  created_by?: string;
+  date_create?: number;
+  users?: string[];
+  prefs?: { channels?: string[]; groups?: string[] };
+  date_delete?: number;
+}
+
+export interface SlackCanvasRecord {
+  id: string;
+  title?: string;
+  name?: string;
+  user?: string;
+  created?: number;
+  url_private_download?: string;
+  url_private?: string;
+  channels?: string[];
+  groups?: string[];
+  ims?: string[];
+  shares?: Record<
+    string,
+    Record<string, Array<{ channel_name?: string; ts?: string }>>
+  >;
+}
+
+export interface SlackListRecord {
+  id: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  creator?: string;
+  date_created?: number;
+  fields?: Array<{ column_id?: string; id?: string; label?: string; name?: string; type?: string }>;
+  items?: Array<Record<string, unknown>>;
+  channels?: string[];
+  groups?: string[];
 }
 
 function readUInt64LEAsSafeNumber(
@@ -150,9 +301,22 @@ function readUInt64LEAsSafeNumber(
   return Number(big);
 }
 
+function isIgnorableMacZipPath(rawPath: string): boolean {
+  const cleaned = rawPath.replace(/^(?:\.\/)+/u, "");
+
+  return (
+    cleaned === "__MACOSX" ||
+    cleaned.startsWith("__MACOSX/") ||
+    cleaned === ".DS_Store" ||
+    cleaned.endsWith("/.DS_Store") ||
+    cleaned.split("/").some((seg) => seg.startsWith("._"))
+  );
+}
+
 function normalizeAndValidateZipEntryPath(rawPath: string): {
   normalized: string;
   isDirectory: boolean;
+  ignored: boolean;
 } {
   if (rawPath.includes("\0")) {
     throw new Error("Invalid ZIP entry path: contains NUL byte");
@@ -168,8 +332,26 @@ function normalizeAndValidateZipEntryPath(rawPath: string): {
     );
   }
 
-  const isDirectory = rawPath.endsWith("/");
-  const trimmed = isDirectory ? rawPath.slice(0, -1) : rawPath;
+  if (isIgnorableMacZipPath(rawPath)) {
+    return {
+      normalized: rawPath.normalize("NFC"),
+      isDirectory: rawPath.endsWith("/"),
+      ignored: true,
+    };
+  }
+
+  let stripped = rawPath;
+
+  while (stripped.startsWith("./")) {
+    stripped = stripped.slice(2);
+  }
+
+  if (stripped === "" && rawPath.endsWith("/")) {
+    return { normalized: "", isDirectory: true, ignored: true };
+  }
+
+  const isDirectory = stripped.endsWith("/");
+  const trimmed = isDirectory ? stripped.slice(0, -1) : stripped;
 
   if (trimmed.length === 0) {
     throw new Error("Invalid ZIP entry path: empty path");
@@ -186,8 +368,9 @@ function normalizeAndValidateZipEntryPath(rawPath: string): {
   }
 
   return {
-    normalized: segments.join("/"),
+    normalized: segments.join("/").normalize("NFC"),
     isDirectory,
+    ignored: false,
   };
 }
 
@@ -472,6 +655,7 @@ export async function openBoundedZip(
 
     const entries: ZipEntryMeta[] = [];
     const entriesByPath = new Map<string, ZipEntryMeta>();
+    let parsedRecords = 0;
     let cursor = 0;
 
     while (cursor < cdSize) {
@@ -546,8 +730,15 @@ export async function openBoundedZip(
         .subarray(cursor + 46, cursor + 46 + fileNameLen)
         .toString("utf8");
 
-      const { normalized, isDirectory } =
+      const { normalized, isDirectory, ignored } =
         normalizeAndValidateZipEntryPath(rawName);
+
+      parsedRecords += 1;
+
+      if (ignored) {
+        cursor = recordEnd;
+        continue;
+      }
 
       if (!isDirectory) {
         if (compressionMethod !== 0 && compressionMethod !== 8) {
@@ -586,9 +777,9 @@ export async function openBoundedZip(
       cursor = recordEnd;
     }
 
-    if (entries.length !== totalEntries || cursor !== cdSize) {
+    if (parsedRecords !== totalEntries || cursor !== cdSize) {
       throw new Error(
-        `Invalid ZIP: EOCD entry count (${totalEntries}) disagrees with parsed entries (${entries.length})`,
+        `Invalid ZIP: EOCD entry count (${totalEntries}) disagrees with parsed entries (${parsedRecords})`,
       );
     }
 
@@ -596,7 +787,7 @@ export async function openBoundedZip(
       entryPath: string,
       budget?: ZipReadBudget,
     ): Promise<Buffer> => {
-      const meta = entriesByPath.get(entryPath);
+      const meta = entriesByPath.get(entryPath.normalize("NFC"));
 
       if (!meta) {
         throw new Error(`ZIP entry not found: "${entryPath}"`);
@@ -711,11 +902,13 @@ export async function openBoundedZip(
       entryPath: string,
       budget?: ZipReadBudget,
     ): Promise<T | null> => {
-      if (!entriesByPath.has(entryPath)) {
+      const normalizedKey = entryPath.normalize("NFC");
+
+      if (!entriesByPath.has(normalizedKey)) {
         return null;
       }
 
-      const buf = await readEntryBuffer(entryPath, budget);
+      const buf = await readEntryBuffer(normalizedKey, budget);
 
       return JSON.parse(buf.toString("utf8")) as T;
     };
@@ -736,6 +929,7 @@ export async function openBoundedZip(
 export function detectExportRootPrefix(archive: BoundedZipArchive): string {
   if (
     archive.entriesByPath.has("users.json") ||
+    archive.entriesByPath.has("org_users.json") ||
     archive.entriesByPath.has("channels.json")
   ) {
     return "";
@@ -749,7 +943,17 @@ export function detectExportRootPrefix(archive: BoundedZipArchive): string {
 
     if (
       parts.length === 2 &&
-      (parts[1] === "users.json" || parts[1] === "channels.json")
+      (parts[1] === "users.json" ||
+        parts[1] === "org_users.json" ||
+        parts[1] === "channels.json")
+    ) {
+      firstLevel.add(`${parts[0]}/`);
+    }
+
+    if (
+      parts.length === 4 &&
+      parts[1] === "teams" &&
+      (parts[3] === "channels.json" || parts[3] === "users.json")
     ) {
       firstLevel.add(`${parts[0]}/`);
     }
@@ -767,6 +971,27 @@ export function parseSlackTsMs(ts: string | undefined): number {
   const num = Number.parseFloat(ts);
 
   if (!Number.isFinite(num) || num < 0) return 0;
+
+  return Math.round(num * 1000);
+}
+
+export function parseSlackEpochMs(
+  raw: number | string | undefined,
+): number | null {
+  if (raw === undefined || raw === null) return null;
+
+  const num =
+    typeof raw === "number" ? raw : Number.parseFloat(String(raw).trim());
+
+  if (!Number.isFinite(num) || num <= 0) return null;
+
+  if (num > 1_000_000_000_000) {
+    return num >= MIN_VALID_SLACK_EPOCH_SEC * 1000 ? Math.round(num) : null;
+  }
+
+  if (num < MIN_VALID_SLACK_EPOCH_SEC) {
+    return null;
+  }
 
   return Math.round(num * 1000);
 }
@@ -798,19 +1023,64 @@ export function isChurnSlackMessage(msg: SlackMessageRecord): boolean {
   return msg.subtype !== undefined && CHURN_SUBTYPES.has(msg.subtype);
 }
 
+export function collectMessageFiles(msg: SlackMessageRecord): SlackFileRecord[] {
+  const out: SlackFileRecord[] = [];
+  const seenIds = new Set<string>();
+
+  const pushFile = (f: SlackFileRecord | undefined) => {
+    if (!f) return;
+
+    if (f.id) {
+      if (seenIds.has(f.id)) return;
+      seenIds.add(f.id);
+    }
+
+    out.push(f);
+  };
+
+  for (const f of msg.files ?? []) {
+    pushFile(f);
+  }
+
+  if (msg.file) {
+    pushFile(msg.file);
+  }
+
+  for (const att of msg.attachments ?? []) {
+    for (const f of att.files ?? []) {
+      pushFile(f);
+    }
+  }
+
+  return out;
+}
+
+export function getSlackDmMembers(ch: SlackChannelRecord): string[] {
+  if (Array.isArray(ch.members) && ch.members.length > 0) {
+    return ch.members;
+  }
+
+  if (ch.user) {
+    return [ch.user];
+  }
+
+  return [];
+}
+
 export function listChannelDayEntries(
   archive: BoundedZipArchive,
   rootPrefix: string,
   channel: SlackChannelRecord,
 ): string[] {
+  const basePrefix = (channel.folderPrefix ?? rootPrefix).normalize("NFC");
   const candidateFolders: string[] = [];
 
   if (channel.name) {
-    candidateFolders.push(`${rootPrefix}${channel.name}/`);
+    candidateFolders.push(`${basePrefix}${channel.name.normalize("NFC")}/`);
   }
 
   if (channel.id && channel.id !== channel.name) {
-    candidateFolders.push(`${rootPrefix}${channel.id}/`);
+    candidateFolders.push(`${basePrefix}${channel.id.normalize("NFC")}/`);
   }
 
   const found: string[] = [];
@@ -824,7 +1094,7 @@ export function listChannelDayEntries(
       ) {
         const rest = entry.name.slice(folder.length);
 
-        if (!rest.includes("/")) {
+        if (!rest.includes("/") && !rest.startsWith("._")) {
           found.push(entry.name);
         }
       }
@@ -944,6 +1214,32 @@ export async function measureDiskBudget(dataDir: string): Promise<{
   }
 }
 
+function parseEmojiManifest(
+  raw: unknown,
+): Map<string, string> {
+  const out = new Map<string, string>();
+
+  if (!raw || typeof raw !== "object") {
+    return out;
+  }
+
+  const record =
+    "emoji" in raw &&
+    raw.emoji &&
+    typeof raw.emoji === "object" &&
+    !Array.isArray(raw.emoji)
+      ? (raw.emoji as Record<string, unknown>)
+      : (raw as Record<string, unknown>);
+
+  for (const [name, val] of Object.entries(record)) {
+    if (typeof val === "string" && name.trim().length > 0) {
+      out.set(name.trim().toLowerCase(), val.trim());
+    }
+  }
+
+  return out;
+}
+
 export interface SlackExportLoadedMetadata {
   archive: BoundedZipArchive;
   budget: ZipReadBudget;
@@ -955,6 +1251,15 @@ export interface SlackExportLoadedMetadata {
   privateChannels: SlackChannelRecord[];
   mpimChannels: SlackChannelRecord[];
   dmChannels: SlackChannelRecord[];
+  userGroups: SlackUserGroupRecord[];
+  canvases: SlackCanvasRecord[];
+  lists: SlackListRecord[];
+  bookmarks: SlackBookmarkRecord[];
+  emojiManifest: Map<string, string>;
+  embeddedFilesById: Map<string, string>;
+  embeddedEmojisByName: Map<string, string>;
+  embeddedAvatarsById: Map<string, string>;
+  embeddedCanvasesById: Map<string, string>;
   exportScope: "public_only" | "full_with_private_and_dms";
 }
 
@@ -970,68 +1275,240 @@ export async function loadSlackExportMetadata(
 
   const rootPrefix = detectExportRootPrefix(archive);
 
-  const usersRaw =
-    (await archive.readEntryJson<SlackUserRecord[]>(
-      `${rootPrefix}users.json`,
-      budget,
-    )) ?? [];
-
-  const orgUsersRaw =
-    (await archive.readEntryJson<SlackUserRecord[]>(
-      `${rootPrefix}org_users.json`,
-      budget,
-    )) ?? [];
-
   const usersById = new Map<string, SlackUserRecord>();
+  const publicChannelsById = new Map<string, SlackChannelRecord>();
+  const privateChannelsById = new Map<string, SlackChannelRecord>();
+  const mpimChannelsById = new Map<string, SlackChannelRecord>();
+  const dmChannelsById = new Map<string, SlackChannelRecord>();
+  const userGroupsById = new Map<string, SlackUserGroupRecord>();
+  const canvasesById = new Map<string, SlackCanvasRecord>();
+  const listsById = new Map<string, SlackListRecord>();
+  const bookmarks: SlackBookmarkRecord[] = [];
+  const emojiManifest = new Map<string, string>();
 
-  for (const u of [...usersRaw, ...orgUsersRaw]) {
-    if (u?.id) {
-      usersById.set(u.id, u);
+  const loadWorkspaceSlice = async (prefix: string) => {
+    const usersRaw =
+      (await archive.readEntryJson<SlackUserRecord[]>(
+        `${prefix}users.json`,
+        budget,
+      )) ?? [];
+
+    const orgUsersRaw =
+      (await archive.readEntryJson<SlackUserRecord[]>(
+        `${prefix}org_users.json`,
+        budget,
+      )) ?? [];
+
+    for (const u of [...usersRaw, ...orgUsersRaw]) {
+      if (u?.id) {
+        usersById.set(u.id, u);
+      }
+    }
+
+    const pubs =
+      (await archive.readEntryJson<SlackChannelRecord[]>(
+        `${prefix}channels.json`,
+        budget,
+      )) ?? [];
+
+    for (const ch of pubs) {
+      if (ch?.id && !publicChannelsById.has(ch.id)) {
+        publicChannelsById.set(ch.id, { ...ch, folderPrefix: prefix });
+      }
+    }
+
+    const privs =
+      (await archive.readEntryJson<SlackChannelRecord[]>(
+        `${prefix}groups.json`,
+        budget,
+      )) ?? [];
+
+    for (const ch of privs) {
+      if (ch?.id && !privateChannelsById.has(ch.id)) {
+        privateChannelsById.set(ch.id, { ...ch, folderPrefix: prefix });
+      }
+    }
+
+    const mpims =
+      (await archive.readEntryJson<SlackChannelRecord[]>(
+        `${prefix}mpims.json`,
+        budget,
+      )) ?? [];
+
+    for (const ch of mpims) {
+      if (ch?.id && !mpimChannelsById.has(ch.id)) {
+        mpimChannelsById.set(ch.id, { ...ch, folderPrefix: prefix });
+      }
+    }
+
+    const dms =
+      (await archive.readEntryJson<SlackChannelRecord[]>(
+        `${prefix}dms.json`,
+        budget,
+      )) ?? [];
+
+    for (const ch of dms) {
+      if (ch?.id && !dmChannelsById.has(ch.id)) {
+        dmChannelsById.set(ch.id, { ...ch, folderPrefix: prefix });
+      }
+    }
+
+    const groups =
+      (await archive.readEntryJson<SlackUserGroupRecord[]>(
+        `${prefix}usergroups.json`,
+        budget,
+      )) ?? [];
+
+    for (const ug of groups) {
+      if (ug?.id && !userGroupsById.has(ug.id)) {
+        userGroupsById.set(ug.id, ug);
+      }
+    }
+
+    const sliceCanvases =
+      (await archive.readEntryJson<SlackCanvasRecord[]>(
+        `${prefix}canvases.json`,
+        budget,
+      )) ?? [];
+
+    for (const c of sliceCanvases) {
+      if (c?.id && !canvasesById.has(c.id)) {
+        canvasesById.set(c.id, c);
+      }
+    }
+
+    const sliceLists =
+      (await archive.readEntryJson<SlackListRecord[]>(
+        `${prefix}lists.json`,
+        budget,
+      )) ?? [];
+
+    for (const l of sliceLists) {
+      if (l?.id && !listsById.has(l.id)) {
+        listsById.set(l.id, l);
+      }
+    }
+
+    const sliceBookmarks =
+      (await archive.readEntryJson<SlackBookmarkRecord[]>(
+        `${prefix}bookmarks.json`,
+        budget,
+      )) ?? [];
+
+    for (const bm of sliceBookmarks) {
+      if (bm) {
+        bookmarks.push(bm);
+      }
+    }
+
+    const emojiRaw =
+      (await archive.readEntryJson<unknown>(
+        `${prefix}emoji.json`,
+        budget,
+      )) ??
+      (await archive.readEntryJson<unknown>(
+        `${prefix}custom_emoji.json`,
+        budget,
+      ));
+
+    for (const [k, v] of parseEmojiManifest(emojiRaw)) {
+      if (!emojiManifest.has(k)) {
+        emojiManifest.set(k, v);
+      }
+    }
+  };
+
+  await loadWorkspaceSlice(rootPrefix);
+
+  const gridTeamPrefixes = new Set<string>();
+  const teamsBase = `${rootPrefix}teams/`;
+
+  for (const entry of archive.entries) {
+    if (entry.isDirectory || !entry.name.startsWith(teamsBase)) continue;
+    const rest = entry.name.slice(teamsBase.length);
+    const slash = rest.indexOf("/");
+
+    if (slash > 0) {
+      gridTeamPrefixes.add(`${teamsBase}${rest.slice(0, slash + 1)}`);
     }
   }
 
+  for (const teamPrefix of [...gridTeamPrefixes].sort()) {
+    await loadWorkspaceSlice(teamPrefix);
+  }
+
   const users = [...usersById.values()];
+  const publicChannels = [...publicChannelsById.values()];
+  const privateChannels = [...privateChannelsById.values()];
+  const mpimChannels = [...mpimChannelsById.values()];
+  const dmChannels = [...dmChannelsById.values()];
+  const userGroups = [...userGroupsById.values()];
+  const canvases = [...canvasesById.values()];
+  const lists = [...listsById.values()];
 
-  const publicChannels =
-    (await archive.readEntryJson<SlackChannelRecord[]>(
-      `${rootPrefix}channels.json`,
-      budget,
-    )) ?? [];
+  const embeddedFilesById = new Map<string, string>();
+  const embeddedEmojisByName = new Map<string, string>();
+  const embeddedAvatarsById = new Map<string, string>();
+  const embeddedCanvasesById = new Map<string, string>();
 
-  const privateChannels =
-    (await archive.readEntryJson<SlackChannelRecord[]>(
-      `${rootPrefix}groups.json`,
-      budget,
-    )) ?? [];
+  for (const entry of archive.entries) {
+    if (entry.isDirectory) continue;
 
-  const mpimChannels =
-    (await archive.readEntryJson<SlackChannelRecord[]>(
-      `${rootPrefix}mpims.json`,
-      budget,
-    )) ?? [];
+    const rel = entry.name.startsWith(rootPrefix)
+      ? entry.name.slice(rootPrefix.length)
+      : entry.name;
 
-  const dmChannels =
-    (await archive.readEntryJson<SlackChannelRecord[]>(
-      `${rootPrefix}dms.json`,
-      budget,
-    )) ?? [];
+    const parts = rel.split("/");
+
+    if (
+      parts.length >= 3 &&
+      (parts[0] === "__uploads" || parts[0] === "files") &&
+      parts[1]
+    ) {
+      embeddedFilesById.set(parts[1], entry.name);
+    } else if (parts.length === 2 && parts[0] === "__emojis" && parts[1]) {
+      const base = parts[1].replace(/\.[a-z0-9]+$/iu, "").toLowerCase();
+
+      if (base) {
+        embeddedEmojisByName.set(base, entry.name);
+      }
+    } else if (parts.length === 2 && parts[0] === "__avatars" && parts[1]) {
+      const base = parts[1].replace(/\.[a-z0-9]+$/iu, "");
+
+      if (base) {
+        embeddedAvatarsById.set(base, entry.name);
+      }
+    } else if (entry.name.toLowerCase().endsWith(".html")) {
+      const match = /(F[A-Z0-9]{6,})/u.exec(entry.name);
+
+      if (match) {
+        embeddedCanvasesById.set(match[1]!, entry.name);
+      }
+    }
+  }
 
   if (
     users.length === 0 &&
     publicChannels.length === 0 &&
-    privateChannels.length === 0
+    privateChannels.length === 0 &&
+    dmChannels.length === 0 &&
+    mpimChannels.length === 0
   ) {
     throw new Error(
       "This ZIP does not look like a Slack Workspace Export (missing users.json and channels.json)",
     );
   }
 
-  const exportScope: "public_only" | "full_with_private_and_dms" =
+  const hasPrivateOrDmsInFiles =
     archive.entriesByPath.has(`${rootPrefix}groups.json`) ||
     archive.entriesByPath.has(`${rootPrefix}dms.json`) ||
-    archive.entriesByPath.has(`${rootPrefix}mpims.json`)
-      ? "full_with_private_and_dms"
-      : "public_only";
+    archive.entriesByPath.has(`${rootPrefix}mpims.json`) ||
+    privateChannels.length > 0 ||
+    dmChannels.length > 0 ||
+    mpimChannels.length > 0;
+
+  const exportScope: "public_only" | "full_with_private_and_dms" =
+    hasPrivateOrDmsInFiles ? "full_with_private_and_dms" : "public_only";
 
   const slackTeamId = deriveSlackTeamId(users, rootPrefix);
 
@@ -1050,6 +1527,15 @@ export async function loadSlackExportMetadata(
     privateChannels,
     mpimChannels,
     dmChannels,
+    userGroups,
+    canvases,
+    lists,
+    bookmarks,
+    emojiManifest,
+    embeddedFilesById,
+    embeddedEmojisByName,
+    embeddedAvatarsById,
+    embeddedCanvasesById,
     exportScope,
   };
 }
@@ -1058,6 +1544,7 @@ export async function prescanSlackExport(args: {
   zipPath: string;
   dataDir: string;
   perFileCapBytes?: number;
+  includeArchived?: boolean;
 }): Promise<{
   summary: SlackPrescanSummary;
   metadata: SlackExportLoadedMetadata;
@@ -1071,15 +1558,18 @@ export async function prescanSlackExport(args: {
   const perFileCapBytes =
     args.perFileCapBytes ?? DEFAULT_IMPORT_ATTACHMENT_BYTES;
 
+  const includeArchived = args.includeArchived ?? false;
   const { archive, budget, rootPrefix } = metadata;
 
   let skippedArchivedCount = 0;
+  let archivedChannelCount = 0;
   let skippedEmptyOrSlackbotDmCount = 0;
   let totalMessages = 0;
   let eligibleFileCount = 0;
   let eligibleFileBytes = 0;
   let oversizedFileCount = 0;
   let unknownSizeFileCount = 0;
+  let pinnedMessageCount = 0;
   let dateRangeMinMs: number | null = null;
   let dateRangeMaxMs: number | null = null;
 
@@ -1114,13 +1604,22 @@ export async function prescanSlackExport(args: {
     channel: SlackChannelRecord,
     slackKind: "public" | "private" | "dm" | "mpim",
   ) => {
-    if (channel.is_archived === true) {
-      skippedArchivedCount += 1;
+    const isArchived = channel.is_archived === true;
 
-      return;
+    if (isArchived) {
+      archivedChannelCount += 1;
+
+      if (!includeArchived) {
+        skippedArchivedCount += 1;
+
+        return;
+      }
     }
 
-    if (slackKind === "dm" && (channel.members ?? []).includes("USLACKBOT")) {
+    const dmMembers =
+      slackKind === "dm" ? getSlackDmMembers(channel) : (channel.members ?? []);
+
+    if (slackKind === "dm" && dmMembers.includes("USLACKBOT")) {
       skippedEmptyOrSlackbotDmCount += 1;
 
       return;
@@ -1132,14 +1631,30 @@ export async function prescanSlackExport(args: {
     let fileBytes = 0;
     let channelOversized = 0;
     const seenTs = new Set<string>();
+    const channelPinTsSet = new Set<string>();
+
+    for (const pin of channel.pins ?? []) {
+      if (pin.id) {
+        channelPinTsSet.add(pin.id);
+      }
+    }
 
     for (const dayFile of dayFiles) {
-      const rows =
-        (await archive.readEntryJson<SlackMessageRecord[]>(dayFile, budget)) ??
-        [];
+      const parsed = await archive.readEntryJson<unknown>(dayFile, budget);
+      const rows = Array.isArray(parsed) ? (parsed as SlackMessageRecord[]) : [];
 
       for (const msg of rows) {
-        if (!msg.ts || isChurnSlackMessage(msg)) continue;
+        if (!msg || typeof msg !== "object" || !msg.ts || isChurnSlackMessage(msg)) {
+          continue;
+        }
+
+        if (
+          msg.subtype === "message_changed" ||
+          msg.subtype === "message_deleted" ||
+          msg.subtype === "message_replied"
+        ) {
+          continue;
+        }
 
         if (seenTs.has(msg.ts)) continue;
         seenTs.add(msg.ts);
@@ -1155,27 +1670,51 @@ export async function prescanSlackExport(args: {
 
         messageCount += 1;
 
-        for (const file of msg.files ?? []) {
-          if (file.is_external === true || file.mode === "external") {
+        if ((msg.pinned_to?.length ?? 0) > 0 || msg.pinned_info) {
+          channelPinTsSet.add(msg.ts);
+        }
+
+        for (const file of collectMessageFiles(msg)) {
+          if ((file.pinned_to?.length ?? 0) > 0) {
+            channelPinTsSet.add(msg.ts);
+          }
+
+          const embeddedEntry = file.id
+            ? metadata.embeddedFilesById.get(file.id)
+            : undefined;
+
+          if (
+            !embeddedEntry &&
+            (file.is_external === true || file.mode === "external")
+          ) {
             continue;
           }
 
           const url = file.url_private_download ?? file.url_private;
 
-          if (!url) continue;
+          if (!embeddedEntry && !url) continue;
 
-          if (typeof file.size !== "number" || !Number.isFinite(file.size)) {
+          const sizeFromZip = embeddedEntry
+            ? archive.entriesByPath.get(embeddedEntry)?.uncompressedSize
+            : undefined;
+
+          const effectiveSize =
+            typeof file.size === "number" && Number.isFinite(file.size)
+              ? file.size
+              : sizeFromZip;
+
+          if (typeof effectiveSize !== "number" || !Number.isFinite(effectiveSize)) {
             unknownSizeFileCount += 1;
             fileCount += 1;
             eligibleFileCount += 1;
-          } else if (file.size > perFileCapBytes) {
+          } else if (effectiveSize > perFileCapBytes) {
             channelOversized += 1;
             oversizedFileCount += 1;
           } else {
             fileCount += 1;
-            fileBytes += file.size;
+            fileBytes += effectiveSize;
             eligibleFileCount += 1;
-            eligibleFileBytes += file.size;
+            eligibleFileBytes += effectiveSize;
           }
         }
       }
@@ -1188,8 +1727,9 @@ export async function prescanSlackExport(args: {
     }
 
     totalMessages += messageCount;
+    pinnedMessageCount += channelPinTsSet.size;
 
-    for (const uid of channel.members ?? []) {
+    for (const uid of dmMembers) {
       bumpUserStat(uid, slackKind);
     }
 
@@ -1204,11 +1744,14 @@ export async function prescanSlackExport(args: {
             : channel.id),
       slackKind,
       isGeneral: channel.is_general === true || channel.name === "general",
-      memberCount: channel.members?.length ?? 0,
+      isArchived,
+      memberCount: dmMembers.length,
       messageCount,
       fileCount,
       fileBytes,
       oversizedCount: channelOversized,
+      pinCount: channelPinTsSet.size,
+      bookmarkCount: channel.bookmarks?.length ?? 0,
     });
   };
 
@@ -1258,6 +1801,7 @@ export async function prescanSlackExport(args: {
     dmCount: scannedChannels.filter((c) => c.slackKind === "dm").length,
     mpimCount: scannedChannels.filter((c) => c.slackKind === "mpim").length,
     skippedArchivedCount,
+    archivedChannelCount,
     skippedEmptyOrSlackbotDmCount,
     activeHumanUserCount,
     botUserCount,
@@ -1268,6 +1812,15 @@ export async function prescanSlackExport(args: {
     eligibleFileBytes,
     oversizedFileCount,
     unknownSizeFileCount,
+    pinnedMessageCount,
+    userGroupCount: metadata.userGroups.length,
+    canvasCount: metadata.canvases.length,
+    listCount: metadata.lists.length,
+    customEmojiCount: new Set([
+      ...metadata.emojiManifest.keys(),
+      ...metadata.embeddedEmojisByName.keys(),
+    ]).size,
+    embeddedFileCount: metadata.embeddedFilesById.size,
     freeDiskBytes: disk.freeDiskBytes,
     maxAllowedBudgetBytes: disk.maxAllowedBudgetBytes,
     channels: scannedChannels,

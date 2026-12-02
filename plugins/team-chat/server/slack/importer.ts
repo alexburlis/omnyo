@@ -7,12 +7,17 @@ import {
   type SlackImportProgress,
   type SlackPrescanSummary,
 } from "../../contract";
+import { attachmentDownloadUrl } from "../attachments";
 import { createPrefixedId } from "./helpers";
 import {
+  cacheCustomEmoji,
   cacheSlackAvatar,
+  convertSlackCanvasHtmlToMarkdown,
+  downloadAllowedSlackMedia,
   reconcileInterruptedFileStage,
   scrubUrl,
   stageSlackAttachment,
+  stageTextBlobAttachment,
   type MediaDownloadDeps,
   type ProcessedSlackFileResult,
   type StagedSlackFileResult,
@@ -24,16 +29,21 @@ import {
 } from "./mrkdwn";
 import {
   classifySlackUser,
+  collectMessageFiles,
   compareSlackTs,
+  getSlackDmMembers,
   isChurnSlackMessage,
   listChannelDayEntries,
   loadSlackExportMetadata,
+  parseSlackEpochMs,
   parseSlackTsMs,
   prescanSlackExport,
   slackBestDisplayName,
   slackBestUsername,
   type SlackChannelRecord,
+  type SlackFileRecord,
   type SlackMessageRecord,
+  type SlackUserRecord,
 } from "./zip-reader";
 
 const IMPORT_BATCH_SIZE = 250;
@@ -54,7 +64,9 @@ interface PreparedSlackMessage {
   mentionsChannel: boolean;
   broadcastToChannel: boolean;
   reactions: Array<{ emoji: string; userId: string }>;
-  files: NonNullable<SlackMessageRecord["files"]>;
+  files: SlackFileRecord[];
+  pinnedByUserId: string | null;
+  pinnedAtMs: number | null;
 }
 
 function slugifyChannel(raw: string): string {
@@ -92,9 +104,25 @@ function makeBotAuthorUserId(
   slackTeamId: string,
   msg: SlackMessageRecord,
 ): string {
-  const botKey = msg.bot_id ?? msg.username ?? "bot";
+  const botKey =
+    msg.bot_id ?? msg.bot_profile?.id ?? msg.username ?? "bot";
 
   return makePlaceholderUserId(slackTeamId, `BOT_${botKey}`);
+}
+
+function isSafeBookmarkUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+
+  if (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("/api/v1/plugins/team-chat/http/")
+  ) {
+    return trimmed;
+  }
+
+  return null;
 }
 
 export async function runSlackImportJob(args: {
@@ -104,6 +132,7 @@ export async function runSlackImportJob(args: {
   jobId: string;
   ownerUserId: string;
   selectedChannelIds?: string[];
+  includeArchived?: boolean;
   signal: AbortSignal;
   mediaDeps?: MediaDownloadDeps;
   onBeforeBatchCommit?: (info: {
@@ -112,6 +141,7 @@ export async function runSlackImportJob(args: {
   }) => Promise<void> | void;
 }): Promise<void> {
   const { api, db, dataDir, jobId, ownerUserId, signal, mediaDeps } = args;
+  const includeArchived = args.includeArchived ?? true;
 
   const jobRow = db
     .prepare<
@@ -201,16 +231,14 @@ export async function runSlackImportJob(args: {
   try {
     await reconcileInterruptedFileStage({ db, dataDir, jobId });
 
-    const prescanSummary: SlackPrescanSummary | null = jobRow.summary_json
-      ? (JSON.parse(jobRow.summary_json) as SlackPrescanSummary)
-      : (
-          await prescanSlackExport({
-            zipPath: jobRow.zip_path,
-            dataDir,
-            perFileCapBytes: jobRow.per_file_cap_bytes,
-          })
-        ).summary;
+    const prescanResult = await prescanSlackExport({
+      zipPath: jobRow.zip_path,
+      dataDir,
+      perFileCapBytes: jobRow.per_file_cap_bytes,
+      includeArchived,
+    });
 
+    const prescanSummary: SlackPrescanSummary = prescanResult.summary;
     const metadata = await loadSlackExportMetadata(jobRow.zip_path);
     const { archive, budget, rootPrefix, slackTeamId } = metadata;
 
@@ -224,21 +252,21 @@ export async function runSlackImportJob(args: {
     }> = [];
 
     for (const ch of metadata.publicChannels) {
-      if (ch.is_archived === true) continue;
+      if (!includeArchived && ch.is_archived === true) continue;
 
       if (selectedSet && !selectedSet.has(ch.id)) continue;
       candidateChannels.push({ record: ch, slackKind: "public" });
     }
 
     for (const ch of metadata.privateChannels) {
-      if (ch.is_archived === true) continue;
+      if (!includeArchived && ch.is_archived === true) continue;
 
       if (selectedSet && !selectedSet.has(ch.id)) continue;
       candidateChannels.push({ record: ch, slackKind: "private" });
     }
 
     for (const ch of metadata.mpimChannels) {
-      if (ch.is_archived === true) continue;
+      if (!includeArchived && ch.is_archived === true) continue;
 
       if (selectedSet && !selectedSet.has(ch.id)) continue;
       candidateChannels.push({ record: ch, slackKind: "mpim" });
@@ -251,7 +279,7 @@ export async function runSlackImportJob(args: {
     );
 
     for (const ch of metadata.dmChannels) {
-      if (ch.is_archived === true) continue;
+      if (!includeArchived && ch.is_archived === true) continue;
 
       if (!activeDmIds.has(ch.id)) continue;
 
@@ -275,11 +303,22 @@ export async function runSlackImportJob(args: {
         .map((r) => r.handle),
     );
 
+    const botIdToSlackUserId = new Map<string, string>();
+
+    for (const u of metadata.users) {
+      if (u.profile?.bot_id) {
+        botIdToSlackUserId.set(u.profile.bot_id, u.id);
+      }
+    }
+
     const userLookup = new Map<string, SlackMrkdwnUserTarget>();
     const avatarSourceByPlaceholder = new Map<string, string>();
     const nowStart = Date.now();
 
-    const ensureUserIdentity = (slackUserId: string): SlackMrkdwnUserTarget => {
+    const ensureUserIdentity = (
+      slackUserId: string,
+      inlineProfile?: SlackMessageRecord["user_profile"],
+    ): SlackMrkdwnUserTarget => {
       const existingCached = userLookup.get(slackUserId);
 
       if (existingCached) {
@@ -330,9 +369,19 @@ export async function runSlackImportJob(args: {
         }
       }
 
-      const userRecord = metadata.users.find((u) => u.id === slackUserId) ?? {
+      const foundRecord = metadata.users.find((u) => u.id === slackUserId);
+
+      const userRecord: SlackUserRecord = foundRecord ?? {
         id: slackUserId,
-        name: slackUserId,
+        name: inlineProfile?.name ?? slackUserId,
+        real_name: inlineProfile?.real_name,
+        profile: inlineProfile
+          ? {
+              display_name: inlineProfile.display_name,
+              real_name: inlineProfile.real_name,
+              image_72: inlineProfile.image_72,
+            }
+          : undefined,
       };
 
       const cls = classifySlackUser(userRecord, slackTeamId);
@@ -361,20 +410,57 @@ export async function runSlackImportJob(args: {
       const displayName = slackBestDisplayName(userRecord);
 
       const avatarUrl =
+        userRecord.profile?.image_512 ??
         userRecord.profile?.image_192 ??
         userRecord.profile?.image_72 ??
         userRecord.profile?.image_48 ??
         null;
 
-      if (avatarUrl) {
-        avatarSourceByPlaceholder.set(placeholderId, avatarUrl);
+      if (
+        avatarUrl ||
+        metadata.embeddedAvatarsById.has(slackUserId)
+      ) {
+        avatarSourceByPlaceholder.set(placeholderId, avatarUrl ?? "");
       }
+
+      const titleVal = userRecord.profile?.title?.trim().slice(0, 120) || null;
+
+      const statusTextVal =
+        userRecord.profile?.status_text?.trim().slice(0, 120) || null;
+
+      const statusEmojiRaw = userRecord.profile?.status_emoji?.trim();
+
+      const statusEmojiVal = statusEmojiRaw
+        ? normalizeSlackEmoji(statusEmojiRaw.replace(/^:|:$/gu, ""))
+        : null;
+
+      const tzVal = userRecord.tz?.trim().slice(0, 80) || null;
 
       db.prepare(
         `INSERT OR IGNORE INTO team_profiles (
-          user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source
-        ) VALUES (?, ?, ?, NULL, 'member', ?, NULL, ?)`,
-      ).run(placeholderId, handle, displayName, nowStart, source);
+          user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source,
+          title, status_text, status_emoji, timezone
+        ) VALUES (?, ?, ?, NULL, 'member', ?, NULL, ?, ?, ?, ?, ?)`,
+      ).run(
+        placeholderId,
+        handle,
+        displayName,
+        nowStart,
+        source,
+        titleVal,
+        statusTextVal,
+        statusEmojiVal,
+        tzVal,
+      );
+
+      db.prepare(
+        `UPDATE team_profiles
+         SET title = COALESCE(title, ?),
+             status_text = COALESCE(status_text, ?),
+             status_emoji = COALESCE(status_emoji, ?),
+             timezone = COALESCE(timezone, ?)
+         WHERE user_id = ? AND source != 'omnyo'`,
+      ).run(titleVal, statusTextVal, statusEmojiVal, tzVal, placeholderId);
 
       const statsRow = db
         .prepare<
@@ -437,21 +523,184 @@ export async function runSlackImportJob(args: {
       ensureUserIdentity(user.id);
     }
 
-    for (const [placeholderId, remoteUrl] of avatarSourceByPlaceholder) {
+    const userGroupsBySlackId = new Map<string, string>();
+
+    for (const ug of metadata.userGroups) {
+      if (ug.date_delete && ug.date_delete > 0) continue;
+
+      const existingUgMap = db
+        .prepare<[string, string], { group_id: string }>(
+          `SELECT group_id FROM slack_usergroup_map WHERE slack_team_id = ? AND slack_group_id = ? LIMIT 1`,
+        )
+        .get(slackTeamId, ug.id);
+
+      const baseHandle = slugifyChannel(ug.handle ?? ug.name ?? ug.id);
+      let groupId: string;
+      let finalHandle = baseHandle;
+
+      if (existingUgMap) {
+        groupId = existingUgMap.group_id;
+
+        const existingGroup = db
+          .prepare<[string], { handle: string }>(
+            `SELECT handle FROM user_groups WHERE id = ? LIMIT 1`,
+          )
+          .get(groupId);
+
+        if (existingGroup) {
+          finalHandle = existingGroup.handle;
+        }
+      } else {
+        const byHandle = db
+          .prepare<[string], { id: string }>(
+            `SELECT id FROM user_groups WHERE handle = ? LIMIT 1`,
+          )
+          .get(baseHandle);
+
+        if (byHandle) {
+          groupId = byHandle.id;
+        } else {
+          groupId = createPrefixedId("ug");
+
+          const createdBy = ug.created_by
+            ? ensureUserIdentity(ug.created_by).teamChatUserId
+            : ownerUserId;
+
+          const createdAt =
+            parseSlackEpochMs(ug.date_create) ?? nowStart;
+
+          db.prepare(
+            `INSERT INTO user_groups (id, handle, name, description, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            groupId,
+            finalHandle,
+            (ug.name?.trim() || finalHandle).slice(0, 80),
+            ug.description?.trim().slice(0, 240) || null,
+            createdBy,
+            createdAt,
+            nowStart,
+          );
+        }
+
+        db.prepare(
+          `INSERT OR IGNORE INTO slack_usergroup_map (slack_team_id, slack_group_id, group_id)
+           VALUES (?, ?, ?)`,
+        ).run(slackTeamId, ug.id, groupId);
+      }
+
+      for (const uid of ug.users ?? []) {
+        const mapped = ensureUserIdentity(uid).teamChatUserId;
+        db.prepare(
+          `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at)
+           VALUES (?, ?, ?)`,
+        ).run(groupId, mapped, nowStart);
+      }
+
+      userGroupsBySlackId.set(ug.id, finalHandle);
+    }
+
+    for (const [emojiName, entryPath] of metadata.embeddedEmojisByName) {
       if (signal.aborted) break;
 
+      const cached = await cacheCustomEmoji({
+        dataDir,
+        name: emojiName,
+        embeddedZip: { archive, entryPath, budget },
+      });
+
+      if (cached) {
+        db.prepare(
+          `INSERT OR IGNORE INTO custom_emojis (name, blob_path, mime, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).run(emojiName, cached.blobPath, cached.mime, ownerUserId, nowStart);
+      }
+    }
+
+    for (const [emojiName, rawTarget] of metadata.emojiManifest) {
+      if (signal.aborted) break;
+
+      const existing = db
+        .prepare<[string], { name: string }>(
+          `SELECT name FROM custom_emojis WHERE name = ? LIMIT 1`,
+        )
+        .get(emojiName);
+
+      if (existing) continue;
+
+      let resolved = rawTarget;
+      const visited = new Set<string>([emojiName]);
+
+      for (let depth = 0; depth < 5; depth++) {
+        if (!resolved.startsWith("alias:")) break;
+        const targetName = resolved.slice("alias:".length).trim().toLowerCase();
+
+        if (!targetName || visited.has(targetName)) {
+          resolved = "";
+          break;
+        }
+
+        visited.add(targetName);
+        resolved = metadata.emojiManifest.get(targetName) ?? "";
+      }
+
+      if (!resolved) continue;
+
+      const embeddedName = visited.size > 1
+        ? [...visited].find((n) => metadata.embeddedEmojisByName.has(n))
+        : undefined;
+
+      const embeddedEntry = embeddedName
+        ? metadata.embeddedEmojisByName.get(embeddedName)
+        : undefined;
+
+      const cached = embeddedEntry
+        ? await cacheCustomEmoji({
+            dataDir,
+            name: emojiName,
+            embeddedZip: { archive, entryPath: embeddedEntry, budget },
+          })
+        : resolved.startsWith("https://")
+          ? await cacheCustomEmoji({
+              dataDir,
+              name: emojiName,
+              sourceUrl: resolved,
+              deps: mediaDeps,
+            })
+          : null;
+
+      if (cached) {
+        db.prepare(
+          `INSERT OR IGNORE INTO custom_emojis (name, blob_path, mime, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).run(emojiName, cached.blobPath, cached.mime, ownerUserId, nowStart);
+      }
+    }
+
+    const cacheAvatarForProfile = async (
+      placeholderId: string,
+      remoteUrl: string | null,
+      slackUserId?: string,
+    ) => {
       const existingProf = db
         .prepare<[string], { avatar_url: string | null }>(
           `SELECT avatar_url FROM team_profiles WHERE user_id = ? LIMIT 1`,
         )
         .get(placeholderId);
 
-      if (existingProf?.avatar_url) continue;
+      if (existingProf?.avatar_url) return;
+
+      const embeddedPath = slackUserId
+        ? metadata.embeddedAvatarsById.get(slackUserId)
+        : undefined;
 
       const avatarFileName = await cacheSlackAvatar({
         dataDir,
         avatarId: placeholderId.replace(/[^a-zA-Z0-9_-]/gu, "_"),
         sourceUrl: remoteUrl,
+        ...(embeddedPath
+          ? { embeddedZip: { archive, entryPath: embeddedPath, budget } }
+          : {}),
         deps: mediaDeps,
       });
 
@@ -465,11 +714,69 @@ export async function runSlackImportJob(args: {
           `UPDATE slack_identity_map SET avatar_url = ? WHERE team_chat_user_id = ?`,
         ).run(localAvatarUrl, placeholderId);
       }
+    };
+
+    for (const [placeholderId, remoteUrl] of avatarSourceByPlaceholder) {
+      if (signal.aborted) break;
+      const prefix = `slack:${slackTeamId.replace(/[^a-zA-Z0-9_-]/gu, "")}:`;
+
+      const slackUserId = placeholderId.startsWith(prefix)
+        ? placeholderId.slice(prefix.length)
+        : undefined;
+
+      await cacheAvatarForProfile(placeholderId, remoteUrl || null, slackUserId);
     }
 
     const channelSlugsBySlackId = new Map<string, string>();
     const resolvedChannelIdBySlackId = new Map<string, string>();
     const preImportMaxSeqByChannelId = new Map<string, number>();
+
+    const insertBookmarksForChannel = (
+      channelId: string,
+      bookmarks: ReadonlyArray<{
+        title?: string;
+        link?: string;
+        url?: string;
+        emoji?: string;
+      }>,
+    ) => {
+      let sortOrder = 0;
+
+      for (const bm of bookmarks) {
+        const safeUrl = isSafeBookmarkUrl(bm.link ?? bm.url);
+        const title = bm.title?.trim().slice(0, 120);
+
+        if (!safeUrl || !title) continue;
+
+        const existing = db
+          .prepare<[string, string, string], { id: string }>(
+            `SELECT id FROM channel_bookmarks WHERE channel_id = ? AND title = ? AND url = ? LIMIT 1`,
+          )
+          .get(channelId, title, safeUrl);
+
+        if (existing) continue;
+
+        const emoji = bm.emoji?.trim()
+          ? normalizeSlackEmoji(bm.emoji.replace(/^:|:$/gu, ""))
+          : null;
+
+        db.prepare(
+          `INSERT INTO channel_bookmarks (
+            id, channel_id, title, url, emoji, kind, created_by, created_at, sort_order
+          ) VALUES (?, ?, ?, ?, ?, 'link', ?, ?, ?)`,
+        ).run(
+          createPrefixedId("bm"),
+          channelId,
+          title,
+          safeUrl,
+          emoji,
+          ownerUserId,
+          nowStart,
+          sortOrder,
+        );
+        sortOrder += 1;
+      }
+    };
 
     const resolveChannelForConversation = (
       ch: SlackChannelRecord,
@@ -482,10 +789,13 @@ export async function runSlackImportJob(args: {
         )
         .get(slackTeamId, ch.id);
 
+      const rawMembers =
+        slackKind === "dm" ? getSlackDmMembers(ch) : (ch.members ?? []);
+
       const memberTargetIds: string[] = [];
       const memberSet = new Set<string>();
 
-      for (const slackMemberId of ch.members ?? []) {
+      for (const slackMemberId of rawMembers) {
         const target = ensureUserIdentity(slackMemberId);
 
         if (!memberSet.has(target.teamChatUserId)) {
@@ -493,6 +803,19 @@ export async function runSlackImportJob(args: {
           memberTargetIds.push(target.teamChatUserId);
         }
       }
+
+      const topicValue = ch.topic?.value?.trim().slice(0, 500) || null;
+      const descriptionValue = ch.purpose?.value?.trim().slice(0, 500) || null;
+      const createdAt = parseSlackEpochMs(ch.created) ?? nowStart;
+
+      const createdBy = ch.creator
+        ? ensureUserIdentity(ch.creator).teamChatUserId
+        : (memberTargetIds[0] ?? ownerUserId);
+
+      const archivedAt =
+        ch.is_archived === true
+          ? (parseSlackEpochMs(ch.updated) ?? nowStart)
+          : null;
 
       let channelId: string;
 
@@ -503,6 +826,7 @@ export async function runSlackImportJob(args: {
 
         const isGeneralCandidate =
           slackKind === "public" &&
+          archivedAt === null &&
           (ch.is_general === true || rawSlug === "general");
 
         if (isGeneralCandidate) {
@@ -516,10 +840,16 @@ export async function runSlackImportJob(args: {
             channelId = GENERAL_CHANNEL_ID;
             channelSlugsBySlackId.set(ch.id, "general");
 
-            if (ch.topic?.value?.trim()) {
+            if (topicValue) {
               db.prepare(
                 `UPDATE channels SET topic = ? WHERE id = ? AND (topic IS NULL OR topic = 'Team-wide announcements and daily chat')`,
-              ).run(ch.topic.value.trim().slice(0, 240), GENERAL_CHANNEL_ID);
+              ).run(topicValue, GENERAL_CHANNEL_ID);
+            }
+
+            if (descriptionValue) {
+              db.prepare(
+                `UPDATE channels SET description = COALESCE(description, ?) WHERE id = ?`,
+              ).run(descriptionValue, GENERAL_CHANNEL_ID);
             }
           } else {
             channelId = createPrefixedId("ch");
@@ -535,15 +865,16 @@ export async function runSlackImportJob(args: {
             channelSlugsBySlackId.set(ch.id, uniqueSlug);
             db.prepare(
               `INSERT INTO channels (
-                id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
-              ) VALUES (?, 'public', ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+                id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+              ) VALUES (?, 'public', ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL)`,
             ).run(
               channelId,
               uniqueSlug,
               uniqueSlug,
-              ch.topic?.value?.trim().slice(0, 240) ?? null,
-              ownerUserId,
-              nowStart,
+              topicValue,
+              descriptionValue,
+              createdBy,
+              createdAt,
               nowStart,
             );
           }
@@ -581,14 +912,45 @@ export async function runSlackImportJob(args: {
             channelId = createPrefixedId("dm");
             db.prepare(
               `INSERT INTO channels (
-                id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
-              ) VALUES (?, 'dm', NULL, NULL, NULL, ?, ?, ?, ?, NULL)`,
-            ).run(channelId, dmKeyToUse, u1, nowStart, nowStart);
+                id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+              ) VALUES (?, 'dm', NULL, NULL, NULL, NULL, ?, 0, ?, ?, ?, ?)`,
+            ).run(
+              channelId,
+              dmKeyToUse,
+              u1,
+              createdAt,
+              nowStart,
+              archivedAt,
+            );
           }
         } else if (slackKind === "mpim") {
-          channelId = createPrefixedId("ch");
+          const uniqueMembers = [...new Set(memberTargetIds)];
+          const canonicalKey = `gdm::${[...uniqueMembers].sort().join("::")}`;
 
-          const participantNames = memberTargetIds
+          const existingMpim = db
+            .prepare<[string], { id: string }>(
+              `SELECT id FROM channels WHERE dm_key = ? LIMIT 1`,
+            )
+            .get(canonicalKey);
+
+          let dmKeyToUse = canonicalKey;
+          let reusedId: string | null = null;
+
+          if (existingMpim) {
+            const msgCount = db
+              .prepare<[string], { cnt: number }>(
+                `SELECT COUNT(*) AS cnt FROM messages WHERE channel_id = ?`,
+              )
+              .get(existingMpim.id);
+
+            if ((msgCount?.cnt ?? 0) === 0) {
+              reusedId = existingMpim.id;
+            } else {
+              dmKeyToUse = `slack:${slackTeamId}:${ch.id}`;
+            }
+          }
+
+          const participantNames = uniqueMembers
             .map((uid) => {
               const row = db
                 .prepare<[string], { display_name: string }>(
@@ -606,25 +968,28 @@ export async function runSlackImportJob(args: {
             ch.id
           ).slice(0, 64);
 
-          const slug = `mpim-${createHash("sha256")
-            .update(`${slackTeamId}:${ch.id}`)
-            .digest("hex")
-            .slice(0, 10)}`;
+          channelSlugsBySlackId.set(ch.id, slugifyChannel(mpimName));
 
-          channelSlugsBySlackId.set(ch.id, slug);
-          db.prepare(
-            `INSERT INTO channels (
-              id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
-            ) VALUES (?, 'private', ?, ?, ?, NULL, ?, ?, ?, NULL)`,
-          ).run(
-            channelId,
-            slug,
-            mpimName,
-            "Imported Slack group DM",
-            memberTargetIds[0] ?? ownerUserId,
-            nowStart,
-            nowStart,
-          );
+          if (reusedId) {
+            channelId = reusedId;
+          } else {
+            channelId = createPrefixedId("dm");
+            db.prepare(
+              `INSERT INTO channels (
+                id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+              ) VALUES (?, 'dm', NULL, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+            ).run(
+              channelId,
+              mpimName,
+              topicValue,
+              descriptionValue ?? "Imported Slack group DM",
+              dmKeyToUse,
+              createdBy,
+              createdAt,
+              nowStart,
+              archivedAt,
+            );
+          }
         } else {
           channelId = createPrefixedId("ch");
           const kind = slackKind === "private" ? "private" : "public";
@@ -644,19 +1009,19 @@ export async function runSlackImportJob(args: {
           channelSlugsBySlackId.set(ch.id, slug);
           db.prepare(
             `INSERT INTO channels (
-              id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
-            ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+              id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)`,
           ).run(
             channelId,
             kind,
             slug,
             displayName,
-            ch.topic?.value?.trim().slice(0, 240) ??
-              ch.purpose?.value?.trim().slice(0, 240) ??
-              null,
-            memberTargetIds[0] ?? ownerUserId,
+            topicValue,
+            descriptionValue,
+            createdBy,
+            createdAt,
             nowStart,
-            nowStart,
+            archivedAt,
           );
         }
 
@@ -691,6 +1056,15 @@ export async function runSlackImportJob(args: {
         joinStmt.run(channelId, uid, nowStart);
       }
 
+      const combinedBookmarks = [
+        ...(ch.bookmarks ?? []),
+        ...metadata.bookmarks.filter((b) => b.channel_id === ch.id),
+      ];
+
+      if (combinedBookmarks.length > 0) {
+        insertBookmarksForChannel(channelId, combinedBookmarks);
+      }
+
       resolvedChannelIdBySlackId.set(ch.id, channelId);
 
       return channelId;
@@ -702,6 +1076,7 @@ export async function runSlackImportJob(args: {
 
     const reusedAttIds = new Set<string>();
     const touchedChannelIds = new Set<string>();
+    const cachedBotAvatars = new Set<string>();
 
     for (const item of candidateChannels) {
       if (signal.aborted) {
@@ -726,14 +1101,59 @@ export async function runSlackImportJob(args: {
           return;
         }
 
-        const records =
-          (await archive.readEntryJson<SlackMessageRecord[]>(
-            dayFile,
-            budget,
-          )) ?? [];
+        const parsed = await archive.readEntryJson<unknown>(dayFile, budget);
+
+        const records = Array.isArray(parsed)
+          ? (parsed as SlackMessageRecord[])
+          : [];
 
         for (const rec of records) {
+          if (!rec || typeof rec !== "object") continue;
+
+          if (rec.subtype === "message_changed" && rec.message?.ts) {
+            const targetTs = rec.message.ts;
+            const prev = dedupedByTs.get(targetTs);
+
+            dedupedByTs.set(targetTs, {
+              ...prev,
+              ...rec.message,
+              reactions: rec.message.reactions ?? prev?.reactions,
+              files: rec.message.files ?? prev?.files,
+            });
+            continue;
+          }
+
+          if (rec.subtype === "message_deleted" && rec.deleted_ts) {
+            const prev = dedupedByTs.get(rec.deleted_ts);
+
+            dedupedByTs.set(rec.deleted_ts, {
+              ...prev,
+              type: "message",
+              subtype: "tombstone",
+              ts: rec.deleted_ts,
+              user: prev?.user ?? rec.previous_message?.user ?? rec.user,
+              text: "",
+            });
+            continue;
+          }
+
+          if (rec.subtype === "message_replied") {
+            if (rec.message?.ts && !dedupedByTs.has(rec.message.ts)) {
+              dedupedByTs.set(rec.message.ts, { ...rec.message });
+            }
+
+            continue;
+          }
+
           if (!rec.ts || isChurnSlackMessage(rec)) continue;
+
+          if (
+            rec.subtype === "thread_broadcast" &&
+            rec.root?.ts &&
+            !dedupedByTs.has(rec.root.ts)
+          ) {
+            dedupedByTs.set(rec.root.ts, { ...rec.root });
+          }
 
           const existing = dedupedByTs.get(rec.ts);
 
@@ -745,6 +1165,9 @@ export async function runSlackImportJob(args: {
               rec.subtype === "thread_broadcast"
                 ? "thread_broadcast"
                 : (existing.subtype ?? rec.subtype);
+
+            const recFiles = collectMessageFiles(rec);
+            const existingFiles = collectMessageFiles(existing);
 
             dedupedByTs.set(rec.ts, {
               ...existing,
@@ -760,9 +1183,9 @@ export async function runSlackImportJob(args: {
                   ? rec.reactions
                   : existing.reactions,
               files:
-                (rec.files?.length ?? 0) >= (existing.files?.length ?? 0)
-                  ? rec.files
-                  : existing.files,
+                recFiles.length >= existingFiles.length
+                  ? recFiles
+                  : existingFiles,
             });
           }
         }
@@ -779,6 +1202,32 @@ export async function runSlackImportJob(args: {
         existingMapRows.map((r) => [r.slack_ts, r.message_id]),
       );
 
+      const channelPinCandidates = new Map<
+        string,
+        { pinnedBy: string; pinnedAt: number }
+      >();
+
+      const filePinCandidates = new Map<
+        string,
+        { pinnedBy: string; pinnedAt: number }
+      >();
+
+      for (const pin of ch.pins ?? []) {
+        if (!pin.id) continue;
+
+        const pinnedBy = pin.user
+          ? ensureUserIdentity(pin.user).teamChatUserId
+          : ownerUserId;
+
+        const pinnedAt = parseSlackEpochMs(pin.created) ?? nowStart;
+
+        if (pin.type === "F") {
+          filePinCandidates.set(pin.id, { pinnedBy, pinnedAt });
+        } else {
+          channelPinCandidates.set(pin.id, { pinnedBy, pinnedAt });
+        }
+      }
+
       const preparedByTs = new Map<string, PreparedSlackMessage>();
       const earliestReplyAtByMissingRoot = new Map<string, number>();
 
@@ -793,8 +1242,22 @@ export async function runSlackImportJob(args: {
 
         let authorUserId: string;
 
-        if (raw.user) {
-          authorUserId = ensureUserIdentity(raw.user).teamChatUserId;
+        const effectiveUserId =
+          raw.subtype === "file_comment" && raw.comment?.user
+            ? raw.comment.user
+            : raw.subtype === "huddle_thread" && raw.room?.created_by
+              ? raw.room.created_by
+              : raw.user;
+
+        if (effectiveUserId) {
+          authorUserId = ensureUserIdentity(
+            effectiveUserId,
+            raw.user_profile,
+          ).teamChatUserId;
+        } else if (raw.bot_id && botIdToSlackUserId.has(raw.bot_id)) {
+          authorUserId = ensureUserIdentity(
+            botIdToSlackUserId.get(raw.bot_id)!,
+          ).teamChatUserId;
         } else {
           const botId = makeBotAuthorUserId(slackTeamId, raw);
 
@@ -803,22 +1266,69 @@ export async function runSlackImportJob(args: {
             .digest("hex")
             .slice(0, 8)}`;
 
+          const botDisplayName =
+            raw.bot_profile?.name?.trim() ||
+            raw.username?.trim() ||
+            "Slack App";
+
           db.prepare(
             `INSERT OR IGNORE INTO team_profiles (
               user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source
             ) VALUES (?, ?, ?, NULL, 'member', ?, NULL, 'slack_bot')`,
-          ).run(
-            botId,
-            botHandle,
-            raw.username?.trim() || "Slack App",
-            nowStart,
-          );
+          ).run(botId, botHandle, botDisplayName, nowStart);
+
+          const botIconUrl =
+            raw.bot_profile?.icons?.image_72 ??
+            raw.bot_profile?.icons?.image_48 ??
+            raw.icons?.image_72 ??
+            raw.icons?.image_48 ??
+            null;
+
+          if (botIconUrl && !cachedBotAvatars.has(botId)) {
+            cachedBotAvatars.add(botId);
+            await cacheAvatarForProfile(botId, botIconUrl);
+          }
+
           authorUserId = botId;
         }
 
-        const converted = convertSlackMessageContent(raw, {
+        let workingMsg = raw;
+
+        if (
+          raw.subtype === "huddle_thread" &&
+          (!raw.text ||
+            raw.text.trim() === "This content can't be displayed.")
+        ) {
+          const participants = (
+            raw.room?.participant_history ??
+            raw.room?.participants ??
+            []
+          )
+            .map((pid) => `@${ensureUserIdentity(pid).handle}`)
+            .join(", ");
+
+          const durationMin =
+            raw.room?.date_start && raw.room?.date_end
+              ? Math.max(
+                  1,
+                  Math.round(
+                    (raw.room.date_end - raw.room.date_start) / 60,
+                  ),
+                )
+              : null;
+
+          const label = durationMin ? `Huddle (${durationMin}m)` : "Huddle";
+
+          workingMsg = {
+            ...raw,
+            text: participants ? `${label} — ${participants}` : label,
+          };
+        }
+
+        const converted = convertSlackMessageContent(workingMsg, {
           usersBySlackId: userLookup,
           channelSlugsBySlackId,
+          userGroupsBySlackId,
         });
 
         const isReply = Boolean(raw.thread_ts && raw.thread_ts !== ts);
@@ -837,7 +1347,7 @@ export async function runSlackImportJob(args: {
           }
         }
 
-        const files = raw.files ?? [];
+        const files = collectMessageFiles(raw);
         let body = converted.body;
 
         if (
@@ -856,6 +1366,41 @@ export async function runSlackImportJob(args: {
           }
         }
 
+        let pinnedByUserId: string | null = null;
+        let pinnedAtMs: number | null = null;
+
+        const pinFromChannel = channelPinCandidates.get(ts);
+
+        if (pinFromChannel) {
+          pinnedByUserId = pinFromChannel.pinnedBy;
+          pinnedAtMs = pinFromChannel.pinnedAt;
+        } else if (
+          (raw.pinned_to?.includes(ch.id) ?? false) ||
+          (raw.pinned_to?.length ?? 0) > 0 ||
+          raw.pinned_info
+        ) {
+          pinnedByUserId = raw.pinned_info?.pinned_by
+            ? ensureUserIdentity(raw.pinned_info.pinned_by).teamChatUserId
+            : authorUserId;
+          pinnedAtMs =
+            parseSlackEpochMs(raw.pinned_info?.pinned_ts) ?? createdAt;
+        } else {
+          for (const f of files) {
+            if ((f.pinned_to?.length ?? 0) > 0) {
+              pinnedByUserId = authorUserId;
+              pinnedAtMs = createdAt;
+              break;
+            }
+
+            if (f.id && filePinCandidates.has(f.id)) {
+              const fPin = filePinCandidates.get(f.id)!;
+              pinnedByUserId = fPin.pinnedBy;
+              pinnedAtMs = fPin.pinnedAt;
+              break;
+            }
+          }
+        }
+
         preparedByTs.set(ts, {
           slackTs: ts,
           threadTs: raw.thread_ts ?? null,
@@ -871,6 +1416,8 @@ export async function runSlackImportJob(args: {
           broadcastToChannel: isReply ? converted.broadcastToChannel : false,
           reactions,
           files,
+          pinnedByUserId,
+          pinnedAtMs,
         });
       }
 
@@ -897,6 +1444,8 @@ export async function runSlackImportJob(args: {
             broadcastToChannel: false,
             reactions: [],
             files: [],
+            pinnedByUserId: null,
+            pinnedAtMs: null,
           });
         }
       }
@@ -946,6 +1495,10 @@ export async function runSlackImportJob(args: {
               jobRow.total_budget_bytes - downloadedBytes,
             );
 
+            const embeddedEntryPath = file.id
+              ? metadata.embeddedFilesById.get(file.id)
+              : undefined;
+
             const outcome = await stageSlackAttachment({
               db,
               dataDir,
@@ -956,6 +1509,15 @@ export async function runSlackImportJob(args: {
               perFileCapBytes: jobRow.per_file_cap_bytes,
               remainingBudgetBytes,
               reusedAttIds,
+              ...(embeddedEntryPath
+                ? {
+                    embeddedZip: {
+                      archive,
+                      entryPath: embeddedEntryPath,
+                      budget,
+                    },
+                  }
+                : {}),
               signal,
               deps: mediaDeps,
             });
@@ -1048,6 +1610,12 @@ export async function runSlackImportJob(args: {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           );
 
+          const insertPinStmt = db.prepare(
+            `INSERT OR IGNORE INTO channel_pins (
+              channel_id, message_id, pinned_by, pinned_at
+            ) VALUES (?, ?, ?, ?)`,
+          );
+
           for (const entry of rootsFirst) {
             const { msg, seq, messageId } = entry;
             let parentMessageId: string | null = null;
@@ -1064,9 +1632,20 @@ export async function runSlackImportJob(args: {
               if (outcome.kind === "staged") {
                 stagedToCommit.push(outcome);
               } else {
-                skippedNotes.push(
-                  `_Skipped file: ${outcome.fileName} (${formatSkippedSize(outcome.sizeBytes)}) — ${outcome.reason}_`,
-                );
+                if (outcome.snippetFallback) {
+                  skippedNotes.push(
+                    `**${outcome.fileName}**\n\`\`\`${outcome.snippetFallback.filetype}\n${outcome.snippetFallback.content}\n\`\`\``,
+                  );
+                } else if (outcome.externalUrl) {
+                  skippedNotes.push(
+                    `[${outcome.fileName}](${outcome.externalUrl})`,
+                  );
+                } else {
+                  skippedNotes.push(
+                    `_Skipped file: ${outcome.fileName} (${formatSkippedSize(outcome.sizeBytes)}) — ${outcome.reason}_`,
+                  );
+                }
+
                 insertSkipStmt.run(
                   createPrefixedId("skip"),
                   jobId,
@@ -1109,6 +1688,15 @@ export async function runSlackImportJob(args: {
             }
 
             insertMsgMapStmt.run(slackTeamId, ch.id, msg.slackTs, messageId);
+
+            if (msg.pinnedByUserId && msg.deletedAt === null) {
+              insertPinStmt.run(
+                channelId,
+                messageId,
+                msg.pinnedByUserId,
+                msg.pinnedAtMs ?? msg.createdAt,
+              );
+            }
 
             if (parentMessageId) {
               newThreadRootIds.push(parentMessageId);
@@ -1216,6 +1804,347 @@ export async function runSlackImportJob(args: {
 
       processedChannels += 1;
       emitProgress(`Finished #${channelName}`);
+    }
+
+    const ensureAuxiliaryChannel = (
+      auxSlackId: string,
+      slug: string,
+      name: string,
+      topic: string,
+    ): string => {
+      const existing = db
+        .prepare<[string, string], { channel_id: string }>(
+          `SELECT channel_id FROM slack_channel_map WHERE slack_team_id = ? AND slack_channel_id = ? LIMIT 1`,
+        )
+        .get(slackTeamId, auxSlackId);
+
+      if (existing) {
+        return existing.channel_id;
+      }
+
+      const channelId = createPrefixedId("ch");
+
+      const conflict = db
+        .prepare<[string], { id: string }>(
+          `SELECT id FROM channels WHERE kind != 'dm' AND archived_at IS NULL AND slug = ? LIMIT 1`,
+        )
+        .get(slug);
+
+      const finalSlug = conflict ? `${slug}-${channelId.slice(3, 7)}` : slug;
+
+      db.prepare(
+        `INSERT INTO channels (
+          id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+        ) VALUES (?, 'public', ?, ?, ?, NULL, NULL, 0, ?, ?, ?, NULL)`,
+      ).run(channelId, finalSlug, name, topic, ownerUserId, nowStart, nowStart);
+
+      db.prepare(
+        `INSERT INTO slack_channel_map (
+          slack_team_id, slack_channel_id, channel_id, slack_kind, audience_locked, last_imported_ts, history_complete, updated_at
+        ) VALUES (?, ?, ?, 'public', 0, NULL, 1, ?)`,
+      ).run(slackTeamId, auxSlackId, channelId, nowStart);
+
+      const activeMembers = db
+        .prepare<[], { user_id: string }>(
+          `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
+        )
+        .all();
+
+      for (const m of activeMembers) {
+        db.prepare(
+          `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
+           VALUES (?, ?, 0, 0, ?)`,
+        ).run(channelId, m.user_id, nowStart);
+      }
+
+      return channelId;
+    };
+
+    const postAuxiliaryDocument = async (opts: {
+      slackItemKey: string;
+      targetSlackChannelIds: string[];
+      fallbackAuxKey: string;
+      fallbackSlug: string;
+      fallbackName: string;
+      fallbackTopic: string;
+      authorUserId: string;
+      createdAt: number;
+      title: string;
+      body: string;
+      fileName: string;
+      mime: string;
+      fileContent: Buffer;
+      bookmarkKind: "canvas" | "list";
+      bookmarkEmoji: string;
+    }) => {
+      const targets = opts.targetSlackChannelIds
+        .map((sid) => ({
+          slackChannelId: sid,
+          channelId: resolvedChannelIdBySlackId.get(sid),
+        }))
+        .filter(
+          (entry): entry is { slackChannelId: string; channelId: string } =>
+            Boolean(entry.channelId),
+        );
+
+      if (targets.length === 0) {
+        targets.push({
+          slackChannelId: opts.fallbackAuxKey,
+          channelId: ensureAuxiliaryChannel(
+            opts.fallbackAuxKey,
+            opts.fallbackSlug,
+            opts.fallbackName,
+            opts.fallbackTopic,
+          ),
+        });
+      }
+
+      for (const target of targets) {
+        const alreadyImported = db
+          .prepare<[string, string, string], { message_id: string }>(
+            `SELECT message_id FROM slack_message_map
+             WHERE slack_team_id = ? AND slack_channel_id = ? AND slack_ts = ? LIMIT 1`,
+          )
+          .get(slackTeamId, target.slackChannelId, opts.slackItemKey);
+
+        if (alreadyImported) continue;
+
+        const staged = await stageTextBlobAttachment({
+          db,
+          dataDir,
+          jobId,
+          channelId: target.channelId,
+          uploaderUserId: opts.authorUserId,
+          fileName: opts.fileName,
+          mime: opts.mime,
+          content: opts.fileContent,
+        });
+
+        const tx = db.transaction(() => {
+          const maxRow = db
+            .prepare<[string], { max_seq: number }>(
+              `SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages WHERE channel_id = ?`,
+            )
+            .get(target.channelId);
+
+          const seq = (maxRow?.max_seq ?? 0) + 1;
+          const messageId = createPrefixedId("msg");
+
+          const info = db
+            .prepare(
+              `INSERT INTO messages (
+                id, channel_id, seq, parent_message_id, broadcast_to_channel,
+                author_user_id, body, created_at, edited_at, deleted_at
+              ) VALUES (?, ?, ?, NULL, 0, ?, ?, ?, NULL, NULL)`,
+            )
+            .run(
+              messageId,
+              target.channelId,
+              seq,
+              opts.authorUserId,
+              opts.body,
+              opts.createdAt,
+            );
+
+          db.prepare(
+            `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
+          ).run(info.lastInsertRowid, opts.body);
+
+          db.prepare(
+            `INSERT INTO slack_message_map (slack_team_id, slack_channel_id, slack_ts, message_id)
+             VALUES (?, ?, ?, ?)`,
+          ).run(
+            slackTeamId,
+            target.slackChannelId,
+            opts.slackItemKey,
+            messageId,
+          );
+
+          db.prepare(
+            `INSERT INTO attachments (
+              id, channel_id, message_id, uploader_user_id, status,
+              file_name, mime, size_bytes, width, height, blob_path, created_at
+            ) VALUES (?, ?, ?, ?, 'attached', ?, ?, ?, NULL, NULL, ?, ?)`,
+          ).run(
+            staged.attachmentId,
+            target.channelId,
+            messageId,
+            staged.uploaderUserId,
+            staged.fileName,
+            staged.mime,
+            staged.sizeBytes,
+            staged.blobPath,
+            opts.createdAt,
+          );
+
+          db.prepare(
+            `UPDATE slack_import_file_stage SET status = 'committed' WHERE att_id = ?`,
+          ).run(staged.attachmentId);
+
+          db.prepare(
+            `INSERT OR IGNORE INTO channel_pins (channel_id, message_id, pinned_by, pinned_at)
+             VALUES (?, ?, ?, ?)`,
+          ).run(target.channelId, messageId, opts.authorUserId, opts.createdAt);
+
+          db.prepare(
+            `INSERT INTO channel_bookmarks (
+              id, channel_id, title, url, emoji, kind, created_by, created_at, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          ).run(
+            createPrefixedId("bm"),
+            target.channelId,
+            opts.title.slice(0, 120),
+            attachmentDownloadUrl(staged.attachmentId),
+            opts.bookmarkEmoji,
+            opts.bookmarkKind,
+            opts.authorUserId,
+            opts.createdAt,
+          );
+        });
+
+        tx.immediate();
+        touchedChannelIds.add(target.channelId);
+      }
+    };
+
+    for (const canvas of metadata.canvases) {
+      if (signal.aborted) break;
+
+      const title = canvas.title?.trim() || canvas.name?.trim() || canvas.id;
+
+      const authorUserId = canvas.user
+        ? ensureUserIdentity(canvas.user).teamChatUserId
+        : ownerUserId;
+
+      const createdAt = parseSlackEpochMs(canvas.created) ?? nowStart;
+
+      let markdownContent = `# ${title}`;
+      const embeddedHtmlPath = metadata.embeddedCanvasesById.get(canvas.id);
+
+      try {
+        let htmlBuf: Buffer | undefined;
+
+        if (embeddedHtmlPath) {
+          htmlBuf = await archive.readEntryBuffer(embeddedHtmlPath, budget);
+        } else {
+          const url = canvas.url_private_download ?? canvas.url_private;
+
+          if (url) {
+            const downloaded = await downloadAllowedSlackMedia({
+              url,
+              maxBytes: 10 * 1024 * 1024,
+              signal,
+              deps: mediaDeps,
+            });
+
+            htmlBuf = downloaded.buffer;
+          }
+        }
+
+        if (htmlBuf && htmlBuf.length > 0) {
+          const convertedMd = convertSlackCanvasHtmlToMarkdown(
+            htmlBuf.toString("utf8"),
+          );
+
+          if (convertedMd.length > 0) {
+            markdownContent = convertedMd;
+          }
+        }
+      } catch {}
+
+      const targetSlackIds = [
+        ...(canvas.channels ?? []),
+        ...(canvas.groups ?? []),
+        ...(canvas.ims ?? []),
+        ...Object.keys(canvas.shares?.public ?? {}),
+        ...Object.keys(canvas.shares?.private ?? {}),
+      ];
+
+      const preview = markdownContent.slice(0, 2000);
+      const safeFile = `${slugifyChannel(title)}.md`;
+
+      await postAuxiliaryDocument({
+        slackItemKey: `canvas:${canvas.id}`,
+        targetSlackChannelIds: targetSlackIds,
+        fallbackAuxKey: "AUX_CANVASES",
+        fallbackSlug: "slack-canvases",
+        fallbackName: "slack-canvases",
+        fallbackTopic: "Imported standalone Slack canvases",
+        authorUserId,
+        createdAt,
+        title,
+        body: `**Canvas: ${title}**\n\n${preview}`,
+        fileName: safeFile,
+        mime: "text/markdown",
+        fileContent: Buffer.from(markdownContent, "utf8"),
+        bookmarkKind: "canvas",
+        bookmarkEmoji: "📄",
+      });
+    }
+
+    for (const list of metadata.lists) {
+      if (signal.aborted) break;
+
+      const title = list.name?.trim() || list.title?.trim() || list.id;
+
+      const authorUserId = list.creator
+        ? ensureUserIdentity(list.creator).teamChatUserId
+        : ownerUserId;
+
+      const createdAt = parseSlackEpochMs(list.date_created) ?? nowStart;
+
+      const fields = list.fields ?? [];
+      const items = list.items ?? [];
+      const lines: string[] = [`**List: ${title}**`];
+
+      if (list.description) {
+        lines.push(list.description);
+      }
+
+      if (fields.length > 0) {
+        lines.push(
+          `| ${fields.map((f) => f.label ?? f.name ?? f.column_id ?? "Col").join(" | ")} |`,
+        );
+        lines.push(`| ${fields.map(() => "---").join(" | ")} |`);
+
+        for (const row of items.slice(0, 50)) {
+          const cells = fields.map((f) => {
+            const key = f.column_id ?? f.id ?? f.label ?? "";
+            const val = row[key];
+
+            return val === undefined || val === null
+              ? ""
+              : String(val).replace(/\|/gu, "/").slice(0, 80);
+          });
+
+          lines.push(`| ${cells.join(" | ")} |`);
+        }
+      } else if (items.length > 0) {
+        for (const row of items.slice(0, 50)) {
+          lines.push(`- ${JSON.stringify(row).slice(0, 200)}`);
+        }
+      }
+
+      const body = lines.join("\n");
+      const targetSlackIds = [...(list.channels ?? []), ...(list.groups ?? [])];
+
+      await postAuxiliaryDocument({
+        slackItemKey: `list:${list.id}`,
+        targetSlackChannelIds: targetSlackIds,
+        fallbackAuxKey: "AUX_LISTS",
+        fallbackSlug: "slack-lists",
+        fallbackName: "slack-lists",
+        fallbackTopic: "Imported standalone Slack lists",
+        authorUserId,
+        createdAt,
+        title,
+        body,
+        fileName: `${slugifyChannel(title)}.json`,
+        mime: "application/json",
+        fileContent: Buffer.from(JSON.stringify(list, null, 2), "utf8"),
+        bookmarkKind: "list",
+        bookmarkEmoji: "📋",
+      });
     }
 
     currentChannelName = null;

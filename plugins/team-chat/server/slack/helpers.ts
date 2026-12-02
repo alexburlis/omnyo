@@ -19,6 +19,10 @@ export interface ExtendedProfileRow {
   claimed_user_id: string | null;
   claimed_display_name: string | null;
   claimed_handle: string | null;
+  title: string | null;
+  status_text: string | null;
+  status_emoji: string | null;
+  timezone: string | null;
 }
 
 export function isChannelAudienceLocked(
@@ -58,7 +62,6 @@ export function canViewerSeeProfile(
        FROM channel_members cm_viewer
        JOIN channels c ON c.id = cm_viewer.channel_id
        WHERE cm_viewer.user_id = ?
-         AND c.archived_at IS NULL
          AND (
            EXISTS (
              SELECT 1 FROM channel_members cm_target
@@ -90,6 +93,7 @@ export function listVisibleProfiles(
     .prepare<[], ExtendedProfileRow>(
       `SELECT tp.user_id, tp.handle, tp.display_name, tp.avatar_url, tp.role,
               tp.updated_at, tp.revoked_at, tp.source,
+              tp.title, tp.status_text, tp.status_emoji, tp.timezone,
               sim.claim_state, sim.claimed_user_id,
               cp.display_name AS claimed_display_name,
               cp.handle AS claimed_handle
@@ -120,6 +124,10 @@ export function listVisibleProfiles(
       role: row.role,
       revokedAt: row.revoked_at ?? null,
       source: row.source,
+      title: row.title ?? null,
+      statusText: row.status_text ?? null,
+      statusEmoji: row.status_emoji ?? null,
+      timezone: row.timezone ?? null,
       ...(row.claim_state ? { claimState: row.claim_state } : {}),
       ...(row.claim_state === "public_only"
         ? {
@@ -205,6 +213,10 @@ export function getLatestSlackImportStatus(
 
 export function buildSlackImportAvatarUrl(avatarId: string): string {
   return `/api/v1/plugins/team-chat/http/slack-import/avatar?id=${encodeURIComponent(avatarId)}`;
+}
+
+export function buildCustomEmojiUrl(name: string): string {
+  return `/api/v1/plugins/team-chat/http/custom-emoji?name=${encodeURIComponent(name)}`;
 }
 
 export function createPrefixedId(prefix: string): string {

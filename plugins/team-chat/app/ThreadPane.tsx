@@ -10,8 +10,10 @@ import {
   teamChatRpcContract,
   type AttachmentSummary,
   type ChannelSummary,
+  type CustomEmojiSummary,
   type MessageSummary,
   type TeamProfile,
+  type UserGroupSummary,
 } from "../contract";
 import { MessageRow } from "./ChannelTimeline";
 import { MessageComposer } from "./MessageComposer";
@@ -32,9 +34,13 @@ interface ThreadPaneProps {
   channels: readonly ChannelSummary[];
   currentUserId: string;
   currentUserRole: "owner" | "member";
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
+  userGroupHandles?: ReadonlySet<string>;
+  userGroups?: readonly UserGroupSummary[];
   highlightMessageId?: string | null;
   onClose: () => void;
   onCopyLink: (messageId: string, rootMessageId?: string) => void;
+  onTogglePin?: (messageId: string, pinned: boolean) => void;
 }
 
 export function ThreadPane({
@@ -45,9 +51,13 @@ export function ThreadPane({
   channels,
   currentUserId,
   currentUserRole,
+  customEmojisByName,
+  userGroupHandles,
+  userGroups,
   highlightMessageId = null,
   onClose,
   onCopyLink,
+  onTogglePin,
 }: ThreadPaneProps) {
   const rpc = useRpc<typeof teamChatRpcContract>();
   const bootstrapState = useTeamChatBootstrap();
@@ -443,9 +453,12 @@ export function ThreadPane({
                 profilesById={profilesById}
                 currentUserId={currentUserId}
                 currentUserRole={currentUserRole}
+                customEmojisByName={customEmojisByName}
+                userGroupHandles={userGroupHandles}
                 highlighted={highlightMessageId === rootMessage.id}
                 hideThreadSummary
                 onToggleReaction={handleToggleReaction}
+                onTogglePin={onTogglePin}
                 onEditMessage={handleEditMessage}
                 onDeleteMessage={handleDeleteMessage}
                 onCopyLink={(id) => onCopyLink(id)}
@@ -462,9 +475,12 @@ export function ThreadPane({
                   profilesById={profilesById}
                   currentUserId={currentUserId}
                   currentUserRole={currentUserRole}
+                  customEmojisByName={customEmojisByName}
+                  userGroupHandles={userGroupHandles}
                   highlighted={highlightMessageId === reply.id}
                   hideThreadSummary
                   onToggleReaction={handleToggleReaction}
+                  onTogglePin={onTogglePin}
                   onEditMessage={handleEditMessage}
                   onDeleteMessage={handleDeleteMessage}
                   onCopyLink={(id) => onCopyLink(id, rootMessage.id)}
@@ -488,6 +504,7 @@ export function ThreadPane({
             placeholder="Reply in thread…"
             profiles={profiles}
             channels={channels}
+            userGroups={userGroups}
             showAlsoSendToChannel
             onSend={handleSendReply}
             onSendWithAttachments={handleSendReply}

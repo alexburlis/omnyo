@@ -34,6 +34,9 @@ export function SearchModal({
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
   const [query, setQuery] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(true);
+  const [hasFile, setHasFile] = useState(false);
+  const [onlyPinned, setOnlyPinned] = useState(false);
   const [results, setResults] = useState<SearchResultItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -52,7 +55,13 @@ export function SearchModal({
 
     const timer = setTimeout(() => {
       void rpc
-        .call("search.messages", { query: trimmed, limit: 25 })
+        .call("search.messages", {
+          query: trimmed,
+          limit: 25,
+          includeArchived,
+          ...(hasFile ? { hasFile: true } : {}),
+          ...(onlyPinned ? { onlyPinned: true } : {}),
+        })
         .then((res) => {
           if (!cancelled) setResults(res.results);
         })
@@ -65,7 +74,7 @@ export function SearchModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, query, rpc]);
+  }, [hasFile, includeArchived, onlyPinned, open, query, rpc]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -81,6 +90,32 @@ export function SearchModal({
             aria-label="Search query"
             autoFocus
           />
+          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => setIncludeArchived(e.target.checked)}
+              />
+              Include archived
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={hasFile}
+                onChange={(e) => setHasFile(e.target.checked)}
+              />
+              Has file
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={onlyPinned}
+                onChange={(e) => setOnlyPinned(e.target.checked)}
+              />
+              Pinned only
+            </label>
+          </div>
           <div className="max-h-80 space-y-1.5 overflow-y-auto">
             {loading ? (
               <p className="py-4 text-center text-xs text-muted-foreground">

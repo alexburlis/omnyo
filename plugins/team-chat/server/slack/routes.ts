@@ -23,6 +23,7 @@ import {
   reconcileAcceptedSlackInvites,
   recordSlackInvites,
 } from "./claims";
+import { exportWorkspaceToSlackZip } from "./exporter";
 import {
   buildSlackImportAvatarUrl,
   canViewerSeeProfile,
@@ -34,6 +35,7 @@ import { runSlackImportJob } from "./importer";
 import {
   buildSkippedFilesCsv,
   resolveCachedAvatarFile,
+  resolveCachedCustomEmojiFile,
   type MediaDownloadDeps,
 } from "./media";
 import {
@@ -51,6 +53,10 @@ const UPLOAD_CHUNK_PATH = "/slack-import/upload-chunk";
 const UPLOAD_COMPLETE_PATH = "/slack-import/upload-complete";
 
 const AVATAR_DOWNLOAD_PATH = "/slack-import/avatar";
+
+const EXPORT_DOWNLOAD_PATH = "/slack-export/download";
+
+const CUSTOM_EMOJI_PATH = "/custom-emoji";
 
 const uploadInitSchema = z.object({
   fileName: z.string().min(1).max(255),
@@ -155,6 +161,7 @@ export function createSlackImportModule(args: {
     uploadId: string,
     ownerUserId: string,
     zipPathOverride?: string,
+    includeArchived = true,
   ): Promise<{ jobId: string; summary: SlackPrescanSummary }> => {
     const safeUploadId = sanitizePathSegment(uploadId);
 
@@ -172,6 +179,7 @@ export function createSlackImportModule(args: {
       zipPath,
       dataDir,
       perFileCapBytes: DEFAULT_IMPORT_ATTACHMENT_BYTES,
+      includeArchived,
     });
 
     const jobId = createPrefixedId("imp");
@@ -448,6 +456,103 @@ export function createSlackImportModule(args: {
 
   api.http.route(
     "GET",
+    EXPORT_DOWNLOAD_PATH,
+    async (context) => {
+      const caller = experimental_getHttpCallerUser(context);
+
+      if (!caller) {
+        return context.json({ error: "Authentication required" }, 401);
+      }
+
+      if (caller.role !== "owner") {
+        return context.json(
+          { error: "Only the owner can download Slack exports" },
+          403,
+        );
+      }
+
+      const rawId = context.req.query("id")?.trim();
+
+      if (!rawId) {
+        return context.json({ error: "Missing export id" }, 400);
+      }
+
+      let safeId: string;
+
+      try {
+        safeId = sanitizePathSegment(rawId);
+      } catch {
+        return context.json({ error: "Invalid export id" }, 400);
+      }
+
+      const zipPath = pathInside(
+        dataDir,
+        join("host-data", "slack-exports", `${safeId}.zip`),
+      );
+
+      const fileStats = await stat(zipPath).catch(() => null);
+
+      if (!fileStats || !fileStats.isFile()) {
+        return context.json({ error: "Export not found" }, 404);
+      }
+
+      const data = await readFile(zipPath);
+
+      return new Response(new Uint8Array(data), {
+        status: 200,
+        headers: {
+          "content-type": "application/zip",
+          "content-length": String(fileStats.size),
+          "content-disposition": `attachment; filename="omnyo-slack-export-${safeId}.zip"`,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    },
+    { auth: "local" },
+  );
+
+  api.http.route(
+    "GET",
+    CUSTOM_EMOJI_PATH,
+    async (context) => {
+      const caller = experimental_getHttpCallerUser(context);
+
+      if (!caller) {
+        return context.json({ error: "Authentication required" }, 401);
+      }
+
+      const name = context.req.query("name")?.trim();
+
+      if (!name) {
+        return context.json({ error: "Missing emoji name" }, 400);
+      }
+
+      const resolved = await resolveCachedCustomEmojiFile(dataDir, name);
+
+      if (!resolved) {
+        return context.json({ error: "Custom emoji not found" }, 404);
+      }
+
+      const fileStats = await stat(resolved.fullPath);
+      const data = await readFile(resolved.fullPath);
+
+      return new Response(new Uint8Array(data), {
+        status: 200,
+        headers: {
+          "content-type": resolved.mime,
+          "content-length": String(fileStats.size),
+          "cache-control": "private, max-age=86400",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "sandbox",
+        },
+      });
+    },
+    { auth: "local" },
+  );
+
+  api.http.route(
+    "GET",
     AVATAR_DOWNLOAD_PATH,
     async (context) => {
       const caller = experimental_getHttpCallerUser(context);
@@ -552,7 +657,7 @@ export function createSlackImportModule(args: {
       },
 
       "slackImport.prescan": async (
-        input: { uploadId: string },
+        input: { uploadId: string; includeArchived?: boolean },
         context: {
           experimental_callerUser?: {
             userId: string;
@@ -562,7 +667,12 @@ export function createSlackImportModule(args: {
       ) => {
         const caller = requireOwnerCaller(context.experimental_callerUser);
 
-        return persistPrescan(input.uploadId, caller.userId);
+        return persistPrescan(
+          input.uploadId,
+          caller.userId,
+          undefined,
+          input.includeArchived ?? true,
+        );
       },
 
       "slackImport.start": async (
@@ -571,6 +681,7 @@ export function createSlackImportModule(args: {
           perFileCapBytes?: number;
           totalBudgetBytes?: number;
           selectedChannelIds?: string[];
+          includeArchived?: boolean;
         },
         context: {
           experimental_callerUser?: {
@@ -629,6 +740,7 @@ export function createSlackImportModule(args: {
           jobId: row.id,
           ownerUserId: caller.userId,
           selectedChannelIds: input.selectedChannelIds,
+          includeArchived: input.includeArchived ?? true,
           signal: controller.signal,
           mediaDeps: args.mediaDeps,
         })
@@ -834,6 +946,35 @@ export function createSlackImportModule(args: {
         requireOwnerCaller(context.experimental_callerUser);
 
         return buildSkippedFilesCsv(db, input.jobId);
+      },
+
+      "slackExport.create": async (
+        input:
+          | {
+              includeArchived?: boolean;
+              includePrivateAndDms?: boolean;
+              includeFiles?: boolean;
+            }
+          | null
+          | undefined,
+        context: {
+          experimental_callerUser?: {
+            userId: string;
+            role: "owner" | "member";
+          } | null;
+        },
+      ) => {
+        const caller = requireOwnerCaller(context.experimental_callerUser);
+        args.syncAuthoritativeProfiles();
+
+        return exportWorkspaceToSlackZip({
+          db,
+          dataDir,
+          ownerUserId: caller.userId,
+          includeArchived: input?.includeArchived ?? true,
+          includePrivateAndDms: input?.includePrivateAndDms ?? true,
+          includeFiles: input?.includeFiles ?? true,
+        });
       },
     },
   };

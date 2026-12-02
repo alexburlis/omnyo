@@ -374,5 +374,104 @@ describe("plugins/team-chat slack zip reader & prescan", () => {
     expect(summary.deletedUserCount).toBe(1);
     expect(summary.externalUserCount).toBe(1);
     expect(userChannelStats.get("U2")?.privateChannelCount ?? 0).toBe(0);
+
+    const withArchived = await prescanSlackExport({
+      zipPath,
+      dataDir: dir,
+      includeArchived: true,
+    });
+
+    expect(withArchived.summary.publicChannelCount).toBe(2);
+    expect(withArchived.summary.privateChannelCount).toBe(2);
+    expect(withArchived.summary.archivedChannelCount).toBe(2);
+    expect(withArchived.summary.skippedArchivedCount).toBe(0);
+  });
+
+  it("handles ./ prefixes, __MACOSX junk, NFD unicode folders, Enterprise Grid layouts, usergroups, canvases, lists, emoji, bookmarks, and embedded files", async () => {
+    const dir = await makeTempDir();
+    const zipPath = join(dir, "enterprise-mac-unicode.zip");
+    const folderNfc = "cafe\u0301";
+    const folderNfdEntry = `./teams/T_GRID/${folderNfc}/2026-01-01.json`;
+
+    const archive = buildTestZip([
+      { name: "./__MACOSX/._users.json", content: "garbage" },
+      { name: ".DS_Store", content: "garbage" },
+      { name: "teams/T_GRID/users.json", content: "[]" },
+      {
+        name: "./org_users.json",
+        content: JSON.stringify([
+          { id: "W1", enterprise_user: { enterprise_id: "E1" }, name: "ada", real_name: "Ada" },
+        ]),
+      },
+      {
+        name: "./teams/T_GRID/channels.json",
+        content: JSON.stringify([
+          {
+            id: "C_CAFE",
+            name: "café",
+            is_archived: false,
+            members: ["W1"],
+            pins: [{ id: "1700000001.000100", type: "C" }],
+            bookmarks: [{ title: "Runbook", link: "https://example.com/runbook" }],
+          },
+        ]),
+      },
+      {
+        name: "./teams/T_GRID/usergroups.json",
+        content: JSON.stringify([
+          { id: "S1", handle: "platform", name: "Platform", users: ["W1"] },
+        ]),
+      },
+      {
+        name: "./teams/T_GRID/emoji.json",
+        content: JSON.stringify({ shipit: "alias:rocket", parrot: "https://emoji.example.com/parrot.gif" }),
+      },
+      {
+        name: "./teams/T_GRID/canvases.json",
+        content: JSON.stringify([{ id: "CV1", title: "Onboarding", document_content: "# Hi" }]),
+      },
+      {
+        name: "./teams/T_GRID/lists.json",
+        content: JSON.stringify([{ id: "LS1", name: "Launch checklist" }]),
+      },
+      {
+        name: folderNfdEntry,
+        content: JSON.stringify([
+          { type: "message", ts: "1700000001.000100", user: "W1", text: "espresso!" },
+        ]),
+      },
+      { name: "__uploads/F1/hello.txt", content: "hello" },
+      { name: "__emojis/parrot.gif", content: "GIF89a" },
+    ]);
+
+    await writeFile(zipPath, archive);
+
+    const { summary, metadata } = await prescanSlackExport({
+      zipPath,
+      dataDir: dir,
+      includeArchived: true,
+    });
+
+    expect(summary.activeHumanUserCount).toBe(1);
+    expect(summary.publicChannelCount).toBe(1);
+    expect(summary.userGroupCount).toBe(1);
+    expect(summary.customEmojiCount).toBe(2);
+    expect(summary.canvasCount).toBe(1);
+    expect(summary.listCount).toBe(1);
+    expect(summary.pinnedMessageCount).toBe(1);
+    expect(summary.embeddedFileCount).toBe(1);
+    expect(
+      summary.channels.find((c) => c.slackChannelId === "C_CAFE")?.messageCount,
+    ).toBe(1);
+    expect(
+      summary.channels.find((c) => c.slackChannelId === "C_CAFE")
+        ?.bookmarkCount,
+    ).toBe(1);
+    expect(metadata.publicChannels.map((c) => c.id)).toContain("C_CAFE");
+    expect(metadata.userGroups[0]?.handle).toBe("platform");
+    expect(metadata.emojiManifest.get("parrot")).toContain("parrot.gif");
+    expect(metadata.canvases).toHaveLength(1);
+    expect(metadata.lists).toHaveLength(1);
+    expect(metadata.embeddedFilesById.has("F1")).toBe(true);
   });
 });

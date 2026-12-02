@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import type {
   ExperimentalPluginRpcCallerUser,
   PluginApi,
@@ -9,20 +10,25 @@ import {
   GENERAL_CHANNEL_ID,
   teamChatRpcContract,
   type AttachmentSummary,
+  type ChannelBookmark,
   type ChannelSummary,
+  type CustomEmojiSummary,
   type MessageSummary,
   type ReactionSummary,
   type SearchResultItem,
   type TeamChatBootstrap,
   type TeamProfileInput,
   type ThreadEntry,
+  type UserGroupSummary,
 } from "../contract";
 import {
   attachmentDownloadUrl,
   isInlineRasterMime,
+  pathInside,
   removeAttachmentBlob,
 } from "./attachments";
 import {
+  buildCustomEmojiUrl,
   computeShowSlackImportOffer,
   getLatestSlackImportStatus,
   isChannelAudienceLocked,
@@ -36,7 +42,9 @@ interface ChannelRow {
   slug: string | null;
   name: string | null;
   topic: string | null;
+  description: string | null;
   dm_key: string | null;
+  is_group_dm: number;
   created_by: string;
   created_at: number;
   updated_at: number;
@@ -122,7 +130,7 @@ function extractMentions(
   for (const match of body.matchAll(pattern)) {
     const token = match[1]!.toLowerCase();
 
-    if (token === "channel") {
+    if (token === "channel" || token === "here" || token === "everyone") {
       mentionsChannel = true;
     } else {
       handles.add(token);
@@ -147,6 +155,35 @@ function extractMentions(
 
     if (uid && !mentionUserIds.includes(uid)) {
       mentionUserIds.push(uid);
+    }
+  }
+
+  const groupRows = db
+    .prepare<[], { id: string; handle: string }>(
+      `SELECT id, LOWER(handle) AS handle FROM user_groups`,
+    )
+    .all();
+
+  const groupByHandle = new Map(groupRows.map((g) => [g.handle, g.id]));
+
+  for (const handle of handles) {
+    const gid = groupByHandle.get(handle);
+
+    if (!gid) continue;
+
+    const members = db
+      .prepare<[string], { user_id: string }>(
+        `SELECT ugm.user_id
+         FROM user_group_members ugm
+         JOIN team_profiles tp ON tp.user_id = ugm.user_id
+         WHERE ugm.group_id = ? AND tp.source = 'omnyo' AND tp.revoked_at IS NULL`,
+      )
+      .all(gid);
+
+    for (const m of members) {
+      if (!mentionUserIds.includes(m.user_id)) {
+        mentionUserIds.push(m.user_id);
+      }
     }
   }
 
@@ -508,10 +545,48 @@ export function registerTeamChatService(args: {
     }
 
     const dmPeerUserId =
-      channel.kind === "dm"
+      channel.kind === "dm" && channel.is_group_dm !== 1
         ? (members.find((m) => m.user_id !== viewerUserId)?.user_id ??
           viewerUserId)
         : null;
+
+    const pinCountRow = db
+      .prepare<[string], { cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM channel_pins WHERE channel_id = ?`,
+      )
+      .get(channel.id);
+
+    const bookmarkRows = db
+      .prepare<
+        [string],
+        {
+          id: string;
+          channel_id: string;
+          title: string;
+          url: string;
+          emoji: string | null;
+          kind: "link" | "canvas" | "list";
+          created_by: string;
+          created_at: number;
+        }
+      >(
+        `SELECT id, channel_id, title, url, emoji, kind, created_by, created_at
+         FROM channel_bookmarks
+         WHERE channel_id = ?
+         ORDER BY sort_order ASC, created_at ASC`,
+      )
+      .all(channel.id);
+
+    const bookmarks: ChannelBookmark[] = bookmarkRows.map((bm) => ({
+      id: bm.id,
+      channelId: bm.channel_id,
+      title: bm.title,
+      url: bm.url,
+      emoji: bm.emoji,
+      kind: bm.kind,
+      createdBy: bm.created_by,
+      createdAt: bm.created_at,
+    }));
 
     return {
       id: channel.id,
@@ -519,6 +594,7 @@ export function registerTeamChatService(args: {
       slug: channel.slug,
       name: channel.name,
       topic: channel.topic,
+      description: channel.description ?? null,
       createdBy: channel.created_by,
       createdAt: channel.created_at,
       updatedAt: channel.updated_at,
@@ -532,6 +608,9 @@ export function registerTeamChatService(args: {
       dmPeerUserId,
       memberUserIds: members.map((m) => m.user_id),
       audienceLocked: isChannelAudienceLocked(db, channel.id),
+      isGroupDm: channel.is_group_dm === 1,
+      pinnedCount: pinCountRow?.cnt ?? 0,
+      bookmarks,
     };
   }
 
@@ -591,6 +670,17 @@ export function registerTeamChatService(args: {
          ORDER BY created_at DESC`,
       )
       .all(...ids);
+
+    const pinRows = db
+      .prepare<
+        string[],
+        { message_id: string; pinned_by: string; pinned_at: number }
+      >(
+        `SELECT message_id, pinned_by, pinned_at FROM channel_pins WHERE message_id IN (${placeholders})`,
+      )
+      .all(...ids);
+
+    const pinByMsgId = new Map(pinRows.map((p) => [p.message_id, p]));
 
     const reactionsByMsg = new Map<string, ReactionSummary[]>();
 
@@ -686,6 +776,7 @@ export function registerTeamChatService(args: {
     return rows.map((row) => {
       const mentions = mentionsByMsg.get(row.id);
       const stats = replyStatsByRoot.get(row.id);
+      const pinInfo = pinByMsgId.get(row.id);
 
       return {
         id: row.id,
@@ -705,8 +796,72 @@ export function registerTeamChatService(args: {
         replyParticipantUserIds: replyParticipantsByRoot.get(row.id) ?? [],
         mentionUserIds: mentions?.userIds ?? [],
         mentionsChannel: mentions?.mentionsChannel ?? false,
+        pinned: pinInfo !== undefined,
+        pinnedBy: pinInfo?.pinned_by ?? null,
+        pinnedAt: pinInfo?.pinned_at ?? null,
       };
     });
+  }
+
+  function listUserGroups(): UserGroupSummary[] {
+    const groups = db
+      .prepare<
+        [],
+        {
+          id: string;
+          handle: string;
+          name: string;
+          description: string | null;
+          created_by: string;
+          created_at: number;
+        }
+      >(
+        `SELECT id, handle, name, description, created_by, created_at
+         FROM user_groups ORDER BY LOWER(handle) ASC`,
+      )
+      .all();
+
+    return groups.map((g) => {
+      const members = db
+        .prepare<[string], { user_id: string }>(
+          `SELECT user_id FROM user_group_members WHERE group_id = ?`,
+        )
+        .all(g.id)
+        .map((m) => m.user_id);
+
+      return {
+        id: g.id,
+        handle: g.handle,
+        name: g.name,
+        description: g.description,
+        memberUserIds: members,
+        createdBy: g.created_by,
+        createdAt: g.created_at,
+      };
+    });
+  }
+
+  function listCustomEmojis(): CustomEmojiSummary[] {
+    return db
+      .prepare<
+        [],
+        {
+          name: string;
+          mime: string;
+          created_by: string;
+          created_at: number;
+        }
+      >(
+        `SELECT name, mime, created_by, created_at FROM custom_emojis ORDER BY name ASC`,
+      )
+      .all()
+      .map((row) => ({
+        name: row.name,
+        imageUrl: buildCustomEmojiUrl(row.name),
+        mime: row.mime,
+        createdBy: row.created_by,
+        createdAt: row.created_at,
+      }));
   }
 
   function listVisibleChannels(
@@ -906,7 +1061,9 @@ export function registerTeamChatService(args: {
         upsertProfiles(input.profiles);
       }
 
-      const channels = listVisibleChannels(caller.userId);
+      const allChannels = listVisibleChannels(caller.userId, true);
+      const channels = allChannels.filter((c) => c.archivedAt === null);
+      const archivedChannels = allChannels.filter((c) => c.archivedAt !== null);
       const profiles = listVisibleProfiles(db, caller.userId, caller.role);
       const onlineUserIds = presence.listOnlineUserIds();
 
@@ -926,11 +1083,14 @@ export function registerTeamChatService(args: {
         currentUserId: caller.userId,
         currentUserRole: caller.role,
         channels,
+        archivedChannels,
         profiles,
         onlineUserIds,
         totalUnreadCount,
         mentionOrDmUnreadCount,
         totalThreadUnreadCount,
+        userGroups: listUserGroups(),
+        customEmojis: listCustomEmojis(),
         showSlackImportOffer: computeShowSlackImportOffer(db, caller.role),
         slackImportStatus:
           caller.role === "owner" ? getLatestSlackImportStatus(db) : "idle",
@@ -986,14 +1146,15 @@ export function registerTeamChatService(args: {
       const tx = db.transaction(() => {
         db.prepare(
           `INSERT INTO channels (
-            id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
-          ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+            id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL)`,
         ).run(
           id,
           input.kind,
           slug,
           input.name.trim(),
           input.topic?.trim() ?? null,
+          input.description?.trim() ?? null,
           caller.userId,
           now,
           now,
@@ -1037,7 +1198,11 @@ export function registerTeamChatService(args: {
           ? slugifyChannelName(input.name)
           : existing.slug;
 
-      if (input.name !== undefined || input.topic !== undefined) {
+      if (
+        input.name !== undefined ||
+        input.topic !== undefined ||
+        input.description !== undefined
+      ) {
         if (existing.kind === "dm") {
           throw new Error("Cannot rename direct messages");
         }
@@ -1050,12 +1215,20 @@ export function registerTeamChatService(args: {
         }
 
         db.prepare(
-          `UPDATE channels SET name = COALESCE(?, name), slug = COALESCE(?, slug), topic = CASE WHEN ? THEN ? ELSE topic END, updated_at = ? WHERE id = ?`,
+          `UPDATE channels
+           SET name = COALESCE(?, name),
+               slug = COALESCE(?, slug),
+               topic = CASE WHEN ? THEN ? ELSE topic END,
+               description = CASE WHEN ? THEN ? ELSE description END,
+               updated_at = ?
+           WHERE id = ?`,
         ).run(
           input.name?.trim() ?? null,
           nextSlug,
           input.topic !== undefined ? 1 : 0,
           input.topic ?? null,
+          input.description !== undefined ? 1 : 0,
+          input.description ?? null,
           now,
           existing.id,
         );
@@ -1178,6 +1351,41 @@ export function registerTeamChatService(args: {
       return { ok: true as const };
     },
 
+    "channels.unarchive": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+      const channel = requireChannel(input.channelId);
+
+      if (channel.kind === "dm") {
+        throw new Error("Direct messages cannot be unarchived");
+      }
+
+      if (channel.created_by !== caller.userId && caller.role !== "owner") {
+        throw new Error(
+          "Only the channel creator or workspace owner can unarchive",
+        );
+      }
+
+      db.prepare(
+        `UPDATE channels SET archived_at = NULL, updated_at = ? WHERE id = ?`,
+      ).run(Date.now(), channel.id);
+
+      const updated = hydrateChannel(requireChannel(channel.id), caller.userId);
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated", channelId: channel.id },
+        {
+          userIds:
+            channel.kind === "public"
+              ? getAllProfileUserIds()
+              : getChannelMemberIds(channel.id),
+        },
+      );
+
+      return { channel: updated };
+    },
+
     "channels.openDm": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
@@ -1256,6 +1464,95 @@ export function registerTeamChatService(args: {
       };
     },
 
+    "channels.openGroupDm": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const uniqueMembers = new Set<string>([
+        caller.userId,
+        ...input.memberUserIds,
+      ]);
+
+      for (const uid of uniqueMembers) {
+        const profile = db
+          .prepare<[string], { revoked_at: number | null; source: string }>(
+            `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
+          )
+          .get(uid);
+
+        if (!profile || profile.source !== "omnyo" || profile.revoked_at !== null) {
+          throw new Error(
+            "Group DMs can only include active Omnyo teammates",
+          );
+        }
+      }
+
+      if (uniqueMembers.size < 3) {
+        throw new Error("Group DMs require at least 3 participants");
+      }
+
+      const sorted = [...uniqueMembers].sort();
+      const dmKey = `gdm::${sorted.join("::")}`;
+      const now = Date.now();
+
+      const existing = db
+        .prepare<[string], ChannelRow>(
+          `SELECT * FROM channels WHERE dm_key = ? LIMIT 1`,
+        )
+        .get(dmKey);
+
+      let channelId: string;
+
+      if (existing) {
+        channelId = existing.id;
+      } else {
+        channelId = `dm_${randomUUID().replace(/-/gu, "")}`;
+
+        const displayNames = sorted
+          .map((uid) => {
+            const p = db
+              .prepare<[string], { display_name: string }>(
+                `SELECT display_name FROM team_profiles WHERE user_id = ? LIMIT 1`,
+              )
+              .get(uid);
+
+            return p?.display_name ?? uid;
+          })
+          .sort((a, b) => a.localeCompare(b));
+
+        const groupName = displayNames.join(", ").slice(0, 64);
+
+        const tx = db.transaction(() => {
+          db.prepare(
+            `INSERT INTO channels (
+              id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+            ) VALUES (?, 'dm', NULL, ?, NULL, NULL, ?, 1, ?, ?, ?, NULL)`,
+          ).run(channelId, groupName, dmKey, caller.userId, now, now);
+
+          const joinStmt = db.prepare(
+            `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
+             VALUES (?, ?, 0, 0, ?)`,
+          );
+
+          for (const uid of sorted) {
+            joinStmt.run(channelId, uid, now);
+          }
+        });
+
+        tx();
+
+        api.realtime.publish(
+          "chat",
+          { type: "channel.updated", channelId },
+          { userIds: sorted },
+        );
+      }
+
+      return {
+        channel: hydrateChannel(requireChannel(channelId), caller.userId),
+      };
+    },
+
     "channels.inviteMember": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
@@ -1289,12 +1586,12 @@ export function registerTeamChatService(args: {
 
       const channel = requireChannel(input.channelId);
 
-      if (channel.kind === "dm") {
-        throw new Error("Cannot invite third members to a 1:1 DM");
-      }
-
       if (isChannelAudienceLocked(db, channel.id)) {
         throw new Error("Cannot add members to an imported Slack group DM");
+      }
+
+      if (channel.kind === "dm") {
+        throw new Error("Cannot invite third members to a 1:1 DM");
       }
 
       if (
@@ -1968,57 +2265,65 @@ export function registerTeamChatService(args: {
       ensureProfile(caller);
 
       const matchQuery = buildFtsQuery(input.query);
+      const trimmed = input.query.trim();
 
-      if (!matchQuery) return { results: [] };
+      if (!trimmed) return { results: [] };
 
       if (input.channelId) {
         requireChannelMember(input.channelId, caller.userId);
       }
 
       const limit = input.limit ?? 25;
+      const likePattern = `%${trimmed.toLowerCase().replace(/[\\%_]/gu, "\\$&")}%`;
+      const archiveClause = input.includeArchived ? "" : "AND c.archived_at IS NULL";
+      const channelClause = input.channelId ? "AND m.channel_id = ?" : "";
+      const authorClause = input.authorUserId ? "AND m.author_user_id = ?" : "";
 
-      const rows = input.channelId
-        ? db
-            .prepare<
-              [string, string, string, number],
-              MessageRow & {
-                channel_name: string | null;
-                channel_kind: "public" | "private" | "dm";
-              }
-            >(
-              `SELECT m.rowid, m.*, c.name AS channel_name, c.kind AS channel_kind
-               FROM messages_fts
-               JOIN messages m ON m.rowid = messages_fts.rowid
-               JOIN channels c ON c.id = m.channel_id
-               JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = ?
-               WHERE messages_fts MATCH ?
-                 AND m.channel_id = ?
-                 AND m.deleted_at IS NULL
-                 AND c.archived_at IS NULL
-               ORDER BY m.created_at DESC
-               LIMIT ?`,
-            )
-            .all(caller.userId, matchQuery, input.channelId, limit)
-        : db
-            .prepare<
-              [string, string, number],
-              MessageRow & {
-                channel_name: string | null;
-                channel_kind: "public" | "private" | "dm";
-              }
-            >(
-              `SELECT m.rowid, m.*, c.name AS channel_name, c.kind AS channel_kind
-               FROM messages_fts
-               JOIN messages m ON m.rowid = messages_fts.rowid
-               JOIN channels c ON c.id = m.channel_id
-               JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = ?
-               WHERE messages_fts MATCH ?
-                 AND m.deleted_at IS NULL
-                 AND c.archived_at IS NULL
-               ORDER BY m.created_at DESC
-               LIMIT ?`,
-            )
-            .all(caller.userId, matchQuery, limit);
+      const hasFileClause = input.hasFile
+        ? "AND EXISTS (SELECT 1 FROM attachments af WHERE af.message_id = m.id AND af.status = 'attached')"
+        : "";
+
+      const onlyPinnedClause = input.onlyPinned
+        ? "AND EXISTS (SELECT 1 FROM channel_pins cp WHERE cp.message_id = m.id)"
+        : "";
+
+      const queryClause = matchQuery
+        ? `(m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) OR EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\'))`
+        : `EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\')`;
+
+      const params: Array<string | number> = [caller.userId];
+
+      if (matchQuery) params.push(matchQuery);
+      params.push(likePattern);
+
+      if (input.channelId) params.push(input.channelId);
+
+      if (input.authorUserId) params.push(input.authorUserId);
+      params.push(limit);
+
+      const rows = db
+        .prepare<
+          Array<string | number>,
+          MessageRow & {
+            channel_name: string | null;
+            channel_kind: "public" | "private" | "dm";
+          }
+        >(
+          `SELECT m.rowid, m.*, c.name AS channel_name, c.kind AS channel_kind
+           FROM messages m
+           JOIN channels c ON c.id = m.channel_id
+           JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = ?
+           WHERE ${queryClause}
+             AND m.deleted_at IS NULL
+             ${archiveClause}
+             ${channelClause}
+             ${authorClause}
+             ${hasFileClause}
+             ${onlyPinnedClause}
+           ORDER BY m.created_at DESC
+           LIMIT ?`,
+        )
+        .all(...params);
 
       const hydrated = hydrateMessages(rows, caller.userId);
 
@@ -2030,6 +2335,450 @@ export function registerTeamChatService(args: {
       }));
 
       return { results };
+    },
+
+    "messages.pin": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const msg = db
+        .prepare<[string], MessageRow>(
+          `SELECT rowid, * FROM messages WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+        )
+        .get(input.messageId);
+
+      if (!msg) {
+        throw new Error("Message not found");
+      }
+
+      requireChannelMember(msg.channel_id, caller.userId);
+
+      db.prepare(
+        `INSERT OR IGNORE INTO channel_pins (channel_id, message_id, pinned_by, pinned_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(msg.channel_id, msg.id, caller.userId, Date.now());
+
+      const [hydrated] = hydrateMessages([msg], caller.userId);
+
+      api.realtime.publish(
+        "chat",
+        {
+          type: "pin.updated",
+          channelId: msg.channel_id,
+          messageId: msg.id,
+        },
+        { userIds: getChannelMemberIds(msg.channel_id) },
+      );
+
+      return { message: hydrated! };
+    },
+
+    "messages.unpin": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const msg = db
+        .prepare<[string], MessageRow>(
+          `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
+        )
+        .get(input.messageId);
+
+      if (!msg) {
+        throw new Error("Message not found");
+      }
+
+      requireChannelMember(msg.channel_id, caller.userId);
+
+      db.prepare(
+        `DELETE FROM channel_pins WHERE channel_id = ? AND message_id = ?`,
+      ).run(msg.channel_id, msg.id);
+
+      const [hydrated] = hydrateMessages([msg], caller.userId);
+
+      api.realtime.publish(
+        "chat",
+        {
+          type: "pin.updated",
+          channelId: msg.channel_id,
+          messageId: msg.id,
+        },
+        { userIds: getChannelMemberIds(msg.channel_id) },
+      );
+
+      return { message: hydrated! };
+    },
+
+    "pins.list": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+      requireChannelMember(input.channelId, caller.userId);
+
+      const rows = db
+        .prepare<[string], MessageRow>(
+          `SELECT m.rowid, m.*
+           FROM channel_pins cp
+           JOIN messages m ON m.id = cp.message_id
+           WHERE cp.channel_id = ? AND m.deleted_at IS NULL
+           ORDER BY cp.pinned_at DESC`,
+        )
+        .all(input.channelId);
+
+      return { messages: hydrateMessages(rows, caller.userId) };
+    },
+
+    "bookmarks.create": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+      const channel = requireChannelMember(input.channelId, caller.userId);
+
+      const trimmedUrl = input.url.trim();
+
+      if (
+        !trimmedUrl.startsWith("https://") &&
+        !trimmedUrl.startsWith("http://") &&
+        !trimmedUrl.startsWith("/api/v1/plugins/team-chat/http/")
+      ) {
+        throw new Error("Bookmarks must use an https://, http://, or team-chat attachment URL");
+      }
+
+      const id = `bm_${randomUUID().replace(/-/gu, "")}`;
+      const now = Date.now();
+      const kind = input.kind ?? "link";
+      const emoji = input.emoji?.trim() || null;
+
+      db.prepare(
+        `INSERT INTO channel_bookmarks (
+          id, channel_id, title, url, emoji, kind, created_by, created_at, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      ).run(
+        id,
+        channel.id,
+        input.title.trim(),
+        trimmedUrl,
+        emoji,
+        kind,
+        caller.userId,
+        now,
+      );
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated", channelId: channel.id },
+        {
+          userIds:
+            channel.kind === "public"
+              ? getAllProfileUserIds()
+              : getChannelMemberIds(channel.id),
+        },
+      );
+
+      return {
+        bookmark: {
+          id,
+          channelId: channel.id,
+          title: input.title.trim(),
+          url: trimmedUrl,
+          emoji,
+          kind,
+          createdBy: caller.userId,
+          createdAt: now,
+        },
+      };
+    },
+
+    "bookmarks.delete": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const existing = db
+        .prepare<[string], { id: string; channel_id: string; created_by: string }>(
+          `SELECT id, channel_id, created_by FROM channel_bookmarks WHERE id = ? LIMIT 1`,
+        )
+        .get(input.bookmarkId);
+
+      if (!existing) {
+        throw new Error("Bookmark not found");
+      }
+
+      const channel = requireChannelMember(existing.channel_id, caller.userId);
+
+      db.prepare(`DELETE FROM channel_bookmarks WHERE id = ?`).run(existing.id);
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated", channelId: channel.id },
+        {
+          userIds:
+            channel.kind === "public"
+              ? getAllProfileUserIds()
+              : getChannelMemberIds(channel.id),
+        },
+      );
+
+      return { ok: true as const };
+    },
+
+    "userGroups.list": async (_input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      return { groups: listUserGroups() };
+    },
+
+    "userGroups.create": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const handle = slugifyChannelName(input.handle);
+
+      const conflict = db
+        .prepare<[string], { id: string }>(
+          `SELECT id FROM user_groups WHERE handle = ? LIMIT 1`,
+        )
+        .get(handle);
+
+      if (conflict) {
+        throw new Error(`User group @${handle} already exists`);
+      }
+
+      const requestedMembers = input.memberUserIds ?? [];
+
+      for (const uid of requestedMembers) {
+        const valid = db
+          .prepare<[string], { user_id: string }>(
+            `SELECT user_id FROM team_profiles
+             WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
+          )
+          .get(uid);
+
+        if (!valid) {
+          throw new Error("User groups can only include active Omnyo teammates");
+        }
+      }
+
+      const id = `ug_${randomUUID().replace(/-/gu, "")}`;
+      const now = Date.now();
+      const memberIds = [...new Set(requestedMembers)];
+
+      const tx = db.transaction(() => {
+        db.prepare(
+          `INSERT INTO user_groups (id, handle, name, description, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          id,
+          handle,
+          input.name.trim(),
+          input.description?.trim() ?? null,
+          caller.userId,
+          now,
+          now,
+        );
+
+        const stmt = db.prepare(
+          `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at) VALUES (?, ?, ?)`,
+        );
+
+        for (const uid of memberIds) {
+          stmt.run(id, uid, now);
+        }
+      });
+
+      tx();
+
+      const group = listUserGroups().find((g) => g.id === id)!;
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated" },
+        { userIds: getAllProfileUserIds() },
+      );
+
+      return { group };
+    },
+
+    "userGroups.update": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const existing = db
+        .prepare<[string], { id: string; handle: string }>(
+          `SELECT id, handle FROM user_groups WHERE id = ? LIMIT 1`,
+        )
+        .get(input.groupId);
+
+      if (!existing) {
+        throw new Error("User group not found");
+      }
+
+      const nextHandle =
+        input.handle !== undefined ? slugifyChannelName(input.handle) : existing.handle;
+
+      if (nextHandle !== existing.handle) {
+        const conflict = db
+          .prepare<[string, string], { id: string }>(
+            `SELECT id FROM user_groups WHERE handle = ? AND id != ? LIMIT 1`,
+          )
+          .get(nextHandle, existing.id);
+
+        if (conflict) {
+          throw new Error(`User group @${nextHandle} already exists`);
+        }
+      }
+
+      if (input.memberUserIds !== undefined) {
+        for (const uid of input.memberUserIds) {
+          const valid = db
+            .prepare<[string], { user_id: string }>(
+              `SELECT user_id FROM team_profiles
+               WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
+            )
+            .get(uid);
+
+          if (!valid) {
+            throw new Error(
+              "User groups can only include active Omnyo teammates",
+            );
+          }
+        }
+      }
+
+      const now = Date.now();
+
+      const tx = db.transaction(() => {
+        db.prepare(
+          `UPDATE user_groups
+           SET handle = ?,
+               name = COALESCE(?, name),
+               description = CASE WHEN ? THEN ? ELSE description END,
+               updated_at = ?
+           WHERE id = ?`,
+        ).run(
+          nextHandle,
+          input.name?.trim() ?? null,
+          input.description !== undefined ? 1 : 0,
+          input.description ?? null,
+          now,
+          existing.id,
+        );
+
+        if (input.memberUserIds !== undefined) {
+          db.prepare(`DELETE FROM user_group_members WHERE group_id = ?`).run(
+            existing.id,
+          );
+
+          const stmt = db.prepare(
+            `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at) VALUES (?, ?, ?)`,
+          );
+
+          for (const uid of new Set(input.memberUserIds)) {
+            stmt.run(existing.id, uid, now);
+          }
+        }
+      });
+
+      tx();
+
+      const group = listUserGroups().find((g) => g.id === existing.id)!;
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated" },
+        { userIds: getAllProfileUserIds() },
+      );
+
+      return { group };
+    },
+
+    "userGroups.delete": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      if (caller.role !== "owner") {
+        throw new Error("Only the workspace owner can delete user groups");
+      }
+
+      db.prepare(`DELETE FROM user_groups WHERE id = ?`).run(input.groupId);
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated" },
+        { userIds: getAllProfileUserIds() },
+      );
+
+      return { ok: true as const };
+    },
+
+    "emojis.list": async (_input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      return { emojis: listCustomEmojis() };
+    },
+
+    "emojis.delete": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      if (caller.role !== "owner") {
+        throw new Error("Only the workspace owner can delete custom emojis");
+      }
+
+      const row = db
+        .prepare<[string], { blob_path: string }>(
+          `SELECT blob_path FROM custom_emojis WHERE name = ? LIMIT 1`,
+        )
+        .get(input.name);
+
+      if (row) {
+        db.prepare(`DELETE FROM custom_emojis WHERE name = ?`).run(input.name);
+
+        try {
+          const full = pathInside(dataDir, row.blob_path);
+          await rm(full, { force: true }).catch(() => undefined);
+        } catch {}
+      }
+
+      return { ok: true as const };
+    },
+
+    "profile.updateStatus": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      db.prepare(
+        `UPDATE team_profiles
+         SET title = CASE WHEN ? THEN ? ELSE title END,
+             status_text = CASE WHEN ? THEN ? ELSE status_text END,
+             status_emoji = CASE WHEN ? THEN ? ELSE status_emoji END,
+             timezone = CASE WHEN ? THEN ? ELSE timezone END,
+             updated_at = ?
+         WHERE user_id = ?`,
+      ).run(
+        input.title !== undefined ? 1 : 0,
+        input.title ?? null,
+        input.statusText !== undefined ? 1 : 0,
+        input.statusText ?? null,
+        input.statusEmoji !== undefined ? 1 : 0,
+        input.statusEmoji ?? null,
+        input.timezone !== undefined ? 1 : 0,
+        input.timezone ?? null,
+        Date.now(),
+        caller.userId,
+      );
+
+      lastSyncedRosterFingerprint = null;
+
+      const updated = listVisibleProfiles(db, caller.userId, caller.role).find(
+        (p) => p.userId === caller.userId,
+      )!;
+
+      api.realtime.publish(
+        "chat",
+        { type: "channel.updated" },
+        { userIds: getAllProfileUserIds() },
+      );
+
+      return { profile: updated };
     },
 
     "attachments.delete": async (input, context) => {

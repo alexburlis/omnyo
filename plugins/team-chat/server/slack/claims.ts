@@ -109,6 +109,11 @@ function placeholderStillReferenced(
     `SELECT 1 FROM message_reactions WHERE user_id = ? LIMIT 1`,
     `SELECT 1 FROM message_mentions WHERE target_kind = 'user' AND target_id = ? LIMIT 1`,
     `SELECT 1 FROM thread_reads WHERE user_id = ? LIMIT 1`,
+    `SELECT 1 FROM channel_pins WHERE pinned_by = ? LIMIT 1`,
+    `SELECT 1 FROM channel_bookmarks WHERE created_by = ? LIMIT 1`,
+    `SELECT 1 FROM user_groups WHERE created_by = ? LIMIT 1`,
+    `SELECT 1 FROM user_group_members WHERE user_id = ? LIMIT 1`,
+    `SELECT 1 FROM custom_emojis WHERE created_by = ? LIMIT 1`,
   ];
 
   for (const sql of checks) {
@@ -267,9 +272,36 @@ export function claimIdentityVerified(
            WHERE created_by = ? AND id IN (${placeholders})`,
         ).run(toUserId, fromUserId, ...eligibleChannels);
 
+        db.prepare(
+          `UPDATE channel_pins SET pinned_by = ?
+           WHERE pinned_by = ? AND channel_id IN (${placeholders})`,
+        ).run(toUserId, fromUserId, ...eligibleChannels);
+
+        db.prepare(
+          `UPDATE channel_bookmarks SET created_by = ?
+           WHERE created_by = ? AND channel_id IN (${placeholders})`,
+        ).run(toUserId, fromUserId, ...eligibleChannels);
+
+        db.prepare(
+          `UPDATE user_groups SET created_by = ? WHERE created_by = ?`,
+        ).run(toUserId, fromUserId);
+
+        db.prepare(
+          `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at)
+           SELECT group_id, ?, added_at FROM user_group_members WHERE user_id = ?`,
+        ).run(toUserId, fromUserId);
+
+        db.prepare(`DELETE FROM user_group_members WHERE user_id = ?`).run(
+          fromUserId,
+        );
+
+        db.prepare(
+          `UPDATE custom_emojis SET created_by = ? WHERE created_by = ?`,
+        ).run(toUserId, fromUserId);
+
         const dmChannels = db
-          .prepare<string[], { id: string }>(
-            `SELECT c.id FROM channels c
+          .prepare<string[], { id: string; is_group_dm: number }>(
+            `SELECT c.id, c.is_group_dm FROM channels c
              JOIN channel_members cm ON cm.channel_id = c.id
              WHERE c.kind = 'dm' AND c.id IN (${placeholders}) AND cm.user_id = ?`,
           )
@@ -284,9 +316,11 @@ export function claimIdentityVerified(
             .map((m) => m.user_id);
 
           if (members.length === 0) continue;
-          const u1 = members[0]!;
-          const u2 = members[1] ?? u1;
-          const canonicalKey = [u1, u2].sort().join("::");
+
+          const canonicalKey =
+            dm.is_group_dm === 1
+              ? `gdm::${[...new Set(members)].sort().join("::")}`
+              : [members[0]!, members[1] ?? members[0]!].sort().join("::");
 
           const other = db
             .prepare<[string, string], { id: string }>(
@@ -320,6 +354,39 @@ export function claimIdentityVerified(
             }
           }
         }
+      }
+    }
+
+    if (fromUserId !== toUserId) {
+      const placeholderProfile = db
+        .prepare<
+          [string],
+          {
+            title: string | null;
+            status_text: string | null;
+            status_emoji: string | null;
+            timezone: string | null;
+          }
+        >(
+          `SELECT title, status_text, status_emoji, timezone FROM team_profiles WHERE user_id = ? LIMIT 1`,
+        )
+        .get(fromUserId);
+
+      if (placeholderProfile) {
+        db.prepare(
+          `UPDATE team_profiles
+           SET title = COALESCE(title, ?),
+               status_text = COALESCE(status_text, ?),
+               status_emoji = COALESCE(status_emoji, ?),
+               timezone = COALESCE(timezone, ?)
+           WHERE user_id = ?`,
+        ).run(
+          placeholderProfile.title,
+          placeholderProfile.status_text,
+          placeholderProfile.status_emoji,
+          placeholderProfile.timezone,
+          toUserId,
+        );
       }
     }
 

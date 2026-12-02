@@ -7,6 +7,7 @@ import {
 export type TeamChatRoute =
   | { kind: "threads" }
   | { kind: "import" }
+  | { kind: "export" }
   | { kind: "channel"; channelId: string; rootMessageId: string | null };
 
 export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
@@ -18,6 +19,10 @@ export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
 
   if (cleaned === "import") {
     return { kind: "import" };
+  }
+
+  if (cleaned === "export") {
+    return { kind: "export" };
   }
 
   const parts = cleaned.split("/").filter(Boolean);
@@ -59,8 +64,32 @@ export function buildChannelSubPath(
 export function channelDisplayName(
   channel: ChannelSummary,
   profilesById: ReadonlyMap<string, TeamProfile>,
+  currentUserId?: string,
 ): string {
   if (channel.kind === "dm") {
+    if (channel.isGroupDm || channel.memberUserIds.length > 2) {
+      const others = channel.memberUserIds
+        .filter((uid) => !currentUserId || uid !== currentUserId)
+        .map((uid) => profilesById.get(uid)?.displayName ?? uid)
+        .sort((a, b) => a.localeCompare(b));
+
+      if (others.length > 0) {
+        return others.join(", ");
+      }
+
+      return channel.name ?? "Group DM";
+    }
+
+    if (
+      channel.memberUserIds.length === 1 ||
+      (currentUserId && channel.dmPeerUserId === currentUserId)
+    ) {
+      const selfId = channel.dmPeerUserId ?? channel.memberUserIds[0] ?? currentUserId;
+      const self = selfId ? profilesById.get(selfId) : undefined;
+
+      return `${self?.displayName ?? selfId ?? "You"} (you)`;
+    }
+
     const peer = channel.dmPeerUserId
       ? profilesById.get(channel.dmPeerUserId)
       : undefined;

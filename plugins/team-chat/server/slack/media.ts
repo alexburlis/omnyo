@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from "node:dns";
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { request, type RequestOptions } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
@@ -19,9 +19,15 @@ import {
   sanitizeFileName,
 } from "../attachments";
 import { createPrefixedId } from "./helpers";
-import type { SlackFileRecord } from "./zip-reader";
+import type {
+  BoundedZipArchive,
+  SlackFileRecord,
+  ZipReadBudget,
+} from "./zip-reader";
 
 export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+export const MAX_CUSTOM_EMOJI_BYTES = 512 * 1024;
 
 export const MAX_MEDIA_REDIRECTS = 5;
 
@@ -129,7 +135,24 @@ export function isAllowedSlackMediaHost(rawHostname: string): boolean {
   );
 }
 
-export function assertAllowedSlackMediaUrl(rawUrl: string): URL {
+export function isAllowedSlackAvatarHost(rawHostname: string): boolean {
+  if (isAllowedSlackMediaHost(rawHostname)) {
+    return true;
+  }
+
+  const host = normalizedHostname(rawHostname);
+
+  return (
+    host === "gravatar.com" ||
+    host.endsWith(".gravatar.com") ||
+    host.endsWith(".wp.com")
+  );
+}
+
+export function assertAllowedSlackMediaUrl(
+  rawUrl: string,
+  options?: { allowAvatarHosts?: boolean },
+): URL {
   const url = new URL(rawUrl);
 
   if (url.protocol !== "https:") {
@@ -150,7 +173,11 @@ export function assertAllowedSlackMediaUrl(rawUrl: string): URL {
     assertPublicSlackAddress(host);
   }
 
-  if (!isAllowedSlackMediaHost(host)) {
+  const allowed = options?.allowAvatarHosts
+    ? isAllowedSlackAvatarHost(host)
+    : isAllowedSlackMediaHost(host);
+
+  if (!allowed) {
     throw new Error(`Disallowed Slack media host: ${host}`);
   }
 
@@ -218,6 +245,7 @@ export async function downloadAllowedSlackMedia(args: {
   url: string;
   destPath?: string;
   maxBytes: number;
+  allowAvatarHosts?: boolean;
   signal?: AbortSignal;
   deps?: MediaDownloadDeps;
 }): Promise<{
@@ -229,7 +257,9 @@ export async function downloadAllowedSlackMedia(args: {
   const lookup = createSlackMediaLookup(args.deps?.resolveDns);
   const timeoutMs = args.deps?.timeoutMs ?? MEDIA_TIMEOUT_MS;
 
-  let currentUrl = assertAllowedSlackMediaUrl(args.url);
+  let currentUrl = assertAllowedSlackMediaUrl(args.url, {
+    allowAvatarHosts: args.allowAvatarHosts,
+  });
 
   for (let hop = 0; hop <= MAX_MEDIA_REDIRECTS; hop++) {
     const hopResult = await new Promise<
@@ -432,7 +462,9 @@ export async function downloadAllowedSlackMedia(args: {
       };
     }
 
-    currentUrl = assertAllowedSlackMediaUrl(hopResult.location);
+    currentUrl = assertAllowedSlackMediaUrl(hopResult.location, {
+      allowAvatarHosts: args.allowAvatarHosts,
+    });
   }
 
   throw new Error("Exceeded maximum redirect hops downloading Slack media");
@@ -458,6 +490,8 @@ export interface SkippedSlackFileResult {
   sizeBytes: number | null;
   reason: string;
   scrubbedPermalink: string | null;
+  externalUrl?: string | null;
+  snippetFallback?: { filetype: string; content: string };
 }
 
 export type ProcessedSlackFileResult =
@@ -541,6 +575,105 @@ export async function reconcileInterruptedFileStage(args: {
   }
 }
 
+function buildSnippetFallback(
+  file: SlackFileRecord,
+): { filetype: string; content: string } | undefined {
+  if (file.mode !== "snippet") {
+    return undefined;
+  }
+
+  const content = (file.plain_text ?? file.preview ?? "").trim();
+
+  if (content.length === 0) {
+    return undefined;
+  }
+
+  const safeLang = (file.filetype ?? "text")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/gu, "");
+
+  return {
+    filetype: safeLang || "text",
+    content: content.slice(0, 12_000),
+  };
+}
+
+function safeExternalUrl(file: SlackFileRecord): string | null {
+  const candidate = scrubUrl(file.external_url ?? file.permalink);
+
+  if (!candidate) return null;
+
+  if (candidate.startsWith("https://") || candidate.startsWith("http://")) {
+    return candidate;
+  }
+
+  return null;
+}
+
+export async function stageTextBlobAttachment(args: {
+  db: Database.Database;
+  dataDir: string;
+  jobId: string;
+  channelId: string;
+  uploaderUserId: string;
+  fileName: string;
+  mime: string;
+  content: Buffer;
+}): Promise<StagedSlackFileResult> {
+  const safeName = sanitizeFileName(args.fileName);
+  const attId = createPrefixedId("att");
+
+  const tempRelPath = join(
+    "host-data",
+    "slack-imports",
+    "tmp",
+    args.jobId,
+    attId,
+  );
+
+  const blobRelPath = join("blobs", attId, safeName);
+  const tempFullPath = pathInside(args.dataDir, tempRelPath);
+  const blobFullPath = pathInside(args.dataDir, blobRelPath);
+
+  await mkdir(dirname(tempFullPath), { recursive: true });
+  await mkdir(dirname(blobFullPath), { recursive: true });
+  await writeFile(tempFullPath, args.content);
+  await rename(tempFullPath, blobFullPath);
+
+  args.db
+    .prepare(
+      `INSERT INTO slack_import_file_stage (
+        att_id, job_id, channel_id, uploader_user_id, file_name, mime, size_bytes,
+        width, height, temp_rel_path, blob_rel_path, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'staged', ?)`,
+    )
+    .run(
+      attId,
+      args.jobId,
+      args.channelId,
+      args.uploaderUserId,
+      safeName,
+      args.mime,
+      args.content.byteLength,
+      tempRelPath,
+      blobRelPath,
+      Date.now(),
+    );
+
+  return {
+    kind: "staged",
+    attachmentId: attId,
+    channelId: args.channelId,
+    uploaderUserId: args.uploaderUserId,
+    fileName: safeName,
+    mime: args.mime,
+    sizeBytes: args.content.byteLength,
+    width: null,
+    height: null,
+    blobPath: blobRelPath,
+  };
+}
+
 export async function stageSlackAttachment(args: {
   db: Database.Database;
   dataDir: string;
@@ -551,6 +684,11 @@ export async function stageSlackAttachment(args: {
   perFileCapBytes: number;
   remainingBudgetBytes: number;
   reusedAttIds?: Set<string>;
+  embeddedZip?: {
+    archive: BoundedZipArchive;
+    entryPath: string;
+    budget?: ZipReadBudget;
+  };
   signal?: AbortSignal;
   deps?: MediaDownloadDeps;
 }): Promise<ProcessedSlackFileResult> {
@@ -558,10 +696,16 @@ export async function stageSlackAttachment(args: {
     args.file.name ?? args.file.title ?? args.file.id ?? "attachment",
   );
 
+  const embeddedEntryMeta = args.embeddedZip
+    ? args.embeddedZip.archive.entriesByPath.get(
+        args.embeddedZip.entryPath.normalize("NFC"),
+      )
+    : undefined;
+
   const sizeBytes =
     typeof args.file.size === "number" && Number.isFinite(args.file.size)
       ? args.file.size
-      : null;
+      : (embeddedEntryMeta?.uncompressedSize ?? null);
 
   const scrubbedPermalink = scrubUrl(
     args.file.permalink ??
@@ -570,8 +714,12 @@ export async function stageSlackAttachment(args: {
   );
 
   const slackFileId = args.file.id ?? null;
+  const snippetFallback = buildSnippetFallback(args.file);
 
-  if (args.file.is_external === true || args.file.mode === "external") {
+  if (
+    !args.embeddedZip &&
+    (args.file.is_external === true || args.file.mode === "external")
+  ) {
     return {
       kind: "skipped",
       slackFileId,
@@ -579,12 +727,13 @@ export async function stageSlackAttachment(args: {
       sizeBytes,
       reason: "external_link",
       scrubbedPermalink,
+      externalUrl: safeExternalUrl(args.file),
     };
   }
 
   const downloadUrl = args.file.url_private_download ?? args.file.url_private;
 
-  if (!downloadUrl) {
+  if (!args.embeddedZip && !downloadUrl) {
     return {
       kind: "skipped",
       slackFileId,
@@ -592,6 +741,7 @@ export async function stageSlackAttachment(args: {
       sizeBytes,
       reason: "missing_download_url",
       scrubbedPermalink,
+      ...(snippetFallback ? { snippetFallback } : {}),
     };
   }
 
@@ -608,6 +758,7 @@ export async function stageSlackAttachment(args: {
       sizeBytes,
       reason: "exceeds_file_cap",
       scrubbedPermalink,
+      ...(snippetFallback ? { snippetFallback } : {}),
     };
   }
 
@@ -619,6 +770,7 @@ export async function stageSlackAttachment(args: {
       sizeBytes,
       reason: "exceeds_workspace_budget",
       scrubbedPermalink,
+      ...(snippetFallback ? { snippetFallback } : {}),
     };
   }
 
@@ -725,20 +877,39 @@ export async function stageSlackAttachment(args: {
   const wireMax = Math.min(effectiveCap, args.remainingBudgetBytes);
 
   try {
-    const downloaded = await downloadAllowedSlackMedia({
-      url: downloadUrl,
-      destPath: tempFullPath,
-      maxBytes: wireMax,
-      signal: args.signal,
-      deps: args.deps,
-    });
+    let writtenBytes = 0;
+    let claimedContentType: string | undefined;
+
+    if (args.embeddedZip) {
+      const buf = await args.embeddedZip.archive.readEntryBuffer(
+        args.embeddedZip.entryPath,
+        args.embeddedZip.budget,
+      );
+
+      if (buf.byteLength > wireMax) {
+        throw new Error(`Embedded file exceeds cap ${wireMax}`);
+      }
+
+      writtenBytes = buf.byteLength;
+      claimedContentType = args.file.mimetype;
+      await writeFile(tempFullPath, buf);
+    } else {
+      const downloaded = await downloadAllowedSlackMedia({
+        url: downloadUrl!,
+        destPath: tempFullPath,
+        maxBytes: wireMax,
+        signal: args.signal,
+        deps: args.deps,
+      });
+
+      writtenBytes = downloaded.bytes;
+      claimedContentType = downloaded.contentType ?? args.file.mimetype;
+    }
 
     const head = await readHeadBytes(tempFullPath);
     const raster = detectInlineRaster(head);
 
-    const mime = raster
-      ? raster.mime
-      : safeDownloadMime(downloaded.contentType ?? args.file.mimetype);
+    const mime = raster ? raster.mime : safeDownloadMime(claimedContentType);
 
     await rename(tempFullPath, blobFullPath);
 
@@ -750,7 +921,7 @@ export async function stageSlackAttachment(args: {
       )
       .run(
         mime,
-        downloaded.bytes,
+        writtenBytes,
         raster?.width ?? null,
         raster?.height ?? null,
         attId,
@@ -763,7 +934,7 @@ export async function stageSlackAttachment(args: {
       uploaderUserId: args.uploaderUserId,
       fileName,
       mime,
-      sizeBytes: downloaded.bytes,
+      sizeBytes: writtenBytes,
       width: raster?.width ?? null,
       height: raster?.height ?? null,
       blobPath: blobRelPath,
@@ -795,6 +966,7 @@ export async function stageSlackAttachment(args: {
       sizeBytes,
       reason,
       scrubbedPermalink,
+      ...(snippetFallback ? { snippetFallback } : {}),
     };
   }
 }
@@ -802,21 +974,38 @@ export async function stageSlackAttachment(args: {
 export async function cacheSlackAvatar(args: {
   dataDir: string;
   avatarId: string;
-  sourceUrl: string;
+  sourceUrl?: string | null;
+  embeddedZip?: {
+    archive: BoundedZipArchive;
+    entryPath: string;
+    budget?: ZipReadBudget;
+  };
   deps?: MediaDownloadDeps;
 }): Promise<string | null> {
   try {
-    const result = await downloadAllowedSlackMedia({
-      url: args.sourceUrl,
-      maxBytes: MAX_AVATAR_BYTES,
-      deps: args.deps,
-    });
+    let buffer: Buffer | undefined;
 
-    if (!result.buffer || result.buffer.length === 0) {
+    if (args.embeddedZip) {
+      buffer = await args.embeddedZip.archive.readEntryBuffer(
+        args.embeddedZip.entryPath,
+        args.embeddedZip.budget,
+      );
+    } else if (args.sourceUrl) {
+      const result = await downloadAllowedSlackMedia({
+        url: args.sourceUrl,
+        maxBytes: MAX_AVATAR_BYTES,
+        allowAvatarHosts: true,
+        deps: args.deps,
+      });
+
+      buffer = result.buffer;
+    }
+
+    if (!buffer || buffer.length === 0 || buffer.length > MAX_AVATAR_BYTES) {
       return null;
     }
 
-    const raster = detectInlineRaster(result.buffer);
+    const raster = detectInlineRaster(buffer);
 
     if (!raster) {
       return null;
@@ -842,9 +1031,7 @@ export async function cacheSlackAvatar(args: {
     );
 
     await mkdir(dirname(tempPath), { recursive: true });
-    await import("node:fs/promises").then((fs) =>
-      fs.writeFile(tempPath, result.buffer!),
-    );
+    await writeFile(tempPath, buffer);
     await rename(tempPath, fullPath);
 
     return `${safeAvatarId}.${ext}`;
@@ -884,6 +1071,145 @@ export async function resolveCachedAvatarFile(
   }
 
   return null;
+}
+
+export async function cacheCustomEmoji(args: {
+  dataDir: string;
+  name: string;
+  sourceUrl?: string;
+  embeddedZip?: {
+    archive: BoundedZipArchive;
+    entryPath: string;
+    budget?: ZipReadBudget;
+  };
+  deps?: MediaDownloadDeps;
+}): Promise<{ blobPath: string; mime: string } | null> {
+  try {
+    const safeName = args.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_+-]/gu, "_");
+
+    if (!safeName) return null;
+
+    let buffer: Buffer | undefined;
+
+    if (args.embeddedZip) {
+      buffer = await args.embeddedZip.archive.readEntryBuffer(
+        args.embeddedZip.entryPath,
+        args.embeddedZip.budget,
+      );
+    } else if (args.sourceUrl) {
+      const result = await downloadAllowedSlackMedia({
+        url: args.sourceUrl,
+        maxBytes: MAX_CUSTOM_EMOJI_BYTES,
+        deps: args.deps,
+      });
+
+      buffer = result.buffer;
+    }
+
+    if (
+      !buffer ||
+      buffer.length === 0 ||
+      buffer.length > MAX_CUSTOM_EMOJI_BYTES
+    ) {
+      return null;
+    }
+
+    const raster = detectInlineRaster(buffer);
+
+    if (!raster) {
+      return null;
+    }
+
+    let ext = "png";
+
+    for (const [candidateExt, allowedMime] of INLINE_RASTER_MIMES.entries()) {
+      if (allowedMime === raster.mime) {
+        ext = candidateExt;
+        break;
+      }
+    }
+
+    const relPath = join("custom-emojis", `${safeName}.${ext}`);
+    const fullPath = pathInside(args.dataDir, relPath);
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, buffer);
+
+    return { blobPath: relPath, mime: raster.mime };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveCachedCustomEmojiFile(
+  dataDir: string,
+  nameParam: string,
+): Promise<{ fullPath: string; mime: string } | null> {
+  const safeName = nameParam
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_+-]/gu, "_");
+
+  if (!safeName || safeName !== nameParam.toLowerCase()) {
+    return null;
+  }
+
+  for (const [ext, mime] of INLINE_RASTER_MIMES.entries()) {
+    const candidate = pathInside(
+      dataDir,
+      join("custom-emojis", `${safeName}.${ext}`),
+    );
+
+    const info = await stat(candidate).catch(() => null);
+
+    if (info && info.isFile()) {
+      return { fullPath: candidate, mime };
+    }
+  }
+
+  return null;
+}
+
+export function convertSlackCanvasHtmlToMarkdown(html: string): string {
+  const withoutDangerous = html
+    .replace(/<script[\s\S]*?<\/script>/giu, "")
+    .replace(/<style[\s\S]*?<\/style>/giu, "")
+    .replace(/<iframe[\s\S]*?<\/iframe>/giu, "")
+    .replace(/<noscript[\s\S]*?<\/noscript>/giu, "");
+
+  let out = withoutDangerous
+    .replace(/<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/giu, "\n```\n$1\n```\n")
+    .replace(/<code[^>]*>([\s\S]*?)<\/code>/giu, "`$1`")
+    .replace(
+      /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/giu,
+      "[$2]($1)",
+    )
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/giu, "\n# $1\n")
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/giu, "\n## $1\n")
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/giu, "\n### $1\n")
+    .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/giu, "\n#### $1\n")
+    .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/giu, "\n> $1\n")
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/giu, "\n- $1")
+    .replace(/<hr\s*\/?>/giu, "\n---\n")
+    .replace(/<br\s*\/?>/giu, "\n")
+    .replace(/<\/(p|div|tr|section|article)>/giu, "\n")
+    .replace(/<[^>]+>/gu, "");
+
+  out = out
+    .replace(/&nbsp;/giu, " ")
+    .replace(/&quot;/giu, '"')
+    .replace(/&#39;/giu, "'")
+    .replace(/&lt;/giu, "<")
+    .replace(/&gt;/giu, ">")
+    .replace(/&amp;/giu, "&");
+
+  return out
+    .replace(/\r\n/gu, "\n")
+    .replace(/[ \t]+\n/gu, "\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
 }
 
 function escapeCsvCell(raw: string): string {

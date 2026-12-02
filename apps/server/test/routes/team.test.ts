@@ -906,6 +906,115 @@ describe("team routes & Milestone A default-deny", () => {
 
       expect(interactiveOwnerRes.status).toBe(200);
 
+      const memberExportCreateRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackExport.create",
+        {
+          method: "POST",
+          headers: {
+            ...memberHeadersReq,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ includeArchived: true }),
+        },
+      );
+
+      expect(memberExportCreateRes.status).toBe(403);
+
+      const machineExportCreateRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackExport.create",
+        {
+          method: "POST",
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-gate-machine-id": "host_1",
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ includeArchived: true }),
+        },
+      );
+
+      expect(machineExportCreateRes.status).toBe(403);
+
+      const threadExportCreateRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackExport.create",
+        {
+          method: "POST",
+          headers: {
+            [INBOX_CALLER_THREAD_HEADER]: "thr_subagent_1",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ includeArchived: true }),
+        },
+      );
+
+      expect(threadExportCreateRes.status).toBe(403);
+
+      const ownerExportCreateRes = await harness.app.request(
+        "/api/v1/plugins/team-chat/rpc/slackExport.create",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ includeArchived: true }),
+        },
+      );
+
+      expect(ownerExportCreateRes.status).toBe(200);
+
+      const exportBody = (await ownerExportCreateRes.json()) as {
+        ok: boolean;
+        result: {
+          exportId: string;
+          downloadUrl: string;
+        };
+      };
+
+      const memberDownloadRes = await harness.app.request(
+        exportBody.result.downloadUrl,
+        { headers: memberHeadersReq },
+      );
+
+      expect(memberDownloadRes.status).toBe(403);
+
+      const threadDownloadRes = await harness.app.request(
+        exportBody.result.downloadUrl,
+        {
+          headers: {
+            [INBOX_CALLER_THREAD_HEADER]: "thr_subagent_1",
+          },
+        },
+      );
+
+      expect(threadDownloadRes.status).toBe(403);
+
+      const machineDownloadRes = await harness.app.request(
+        exportBody.result.downloadUrl,
+        {
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-gate-machine-id": "host_1",
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+          },
+        },
+      );
+
+      expect(machineDownloadRes.status).toBe(403);
+
+      const ownerDownloadRes = await harness.app.request(
+        exportBody.result.downloadUrl,
+      );
+
+      expect(ownerDownloadRes.status).toBe(200);
+      expect(ownerDownloadRes.headers.get("content-type")).toBe(
+        "application/zip",
+      );
+
+      const zipMagic = new Uint8Array(await ownerDownloadRes.arrayBuffer());
+      expect(zipMagic[0]).toBe(0x50);
+      expect(zipMagic[1]).toBe(0x4b);
+
       const memberRequireSyncRes = await harness.app.request(
         "/api/v1/team/members?requireSync=1",
         { headers: memberHeadersReq },

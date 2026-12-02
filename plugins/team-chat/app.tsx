@@ -114,7 +114,15 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   const compactThread = useContainerCompactThread(containerRef);
   const [searchOpen, setSearchOpen] = useState(false);
   const [channelDetailsOpen, setChannelDetailsOpen] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
   const [topicDraft, setTopicDraft] = useState("");
+  const [descriptionDraft, setDescriptionDraft] = useState("");
+  const [bookmarkTitleDraft, setBookmarkTitleDraft] = useState("");
+  const [bookmarkUrlDraft, setBookmarkUrlDraft] = useState("");
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [pinnedMessages, setPinnedMessages] = useState<MessageSummary[]>([]);
+  const [pinsLoading, setPinsLoading] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
   const [channelDetailsError, setChannelDetailsError] = useState<string | null>(
@@ -144,15 +152,45 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     [bootstrap?.channels],
   );
 
+  const archivedChannels = useMemo(
+    () => bootstrap?.archivedChannels ?? [],
+    [bootstrap?.archivedChannels],
+  );
+
+  const allChannels = useMemo(
+    () => [...channels, ...archivedChannels],
+    [channels, archivedChannels],
+  );
+
   const channelsById = useMemo(
-    () => new Map(channels.map((channel) => [channel.id, channel])),
-    [channels],
+    () => new Map(allChannels.map((channel) => [channel.id, channel])),
+    [allChannels],
+  );
+
+  const userGroups = useMemo(
+    () => bootstrap?.userGroups ?? [],
+    [bootstrap?.userGroups],
+  );
+
+  const userGroupHandles = useMemo(
+    () => new Set(userGroups.map((group) => group.handle)),
+    [userGroups],
+  );
+
+  const customEmojisByName = useMemo(
+    () =>
+      new Map(
+        (bootstrap?.customEmojis ?? []).map((emoji) => [emoji.name, emoji]),
+      ),
+    [bootstrap?.customEmojis],
   );
 
   const activeChannelId =
     route.kind === "channel" ? route.channelId : GENERAL_CHANNEL_ID;
 
-  const activeChannel = channels.find((c) => c.id === activeChannelId) ?? null;
+  const activeChannel =
+    allChannels.find((c) => c.id === activeChannelId) ?? null;
+
   const activeChannelRef = useRef(activeChannel);
   activeChannelRef.current = activeChannel;
 
@@ -206,7 +244,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           currentChannel &&
           currentChannel.id === requestedChannelId &&
           !currentChannel.isMember &&
-          currentChannel.kind === "public"
+          currentChannel.kind === "public" &&
+          currentChannel.archivedAt === null
         ) {
           const joinTx = beginBootstrapOptimistic(rpc, (current) => ({
             ...current,
@@ -383,6 +422,63 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   };
 
   const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+
+  const handleOpenPins = useCallback(async () => {
+    if (!activeChannelId) return;
+    setPinsOpen(true);
+    setPinsLoading(true);
+
+    try {
+      const res = await rpc.call("pins.list", { channelId: activeChannelId });
+
+      setPinnedMessages(res.messages);
+    } catch (err) {
+      setPanelError(
+        err instanceof Error ? err.message : "Could not load pinned messages",
+      );
+    } finally {
+      setPinsLoading(false);
+    }
+  }, [activeChannelId, rpc]);
+
+  const handleTogglePin = (messageId: string, nextPinned: boolean) => {
+    setPanelError(null);
+
+    setMessages((prev) =>
+      prev.map((entry) =>
+        entry.id === messageId
+          ? {
+              ...entry,
+              pinned: nextPinned,
+              pinnedBy: nextPinned ? currentUserId : null,
+              pinnedAt: nextPinned ? Date.now() : null,
+            }
+          : entry,
+      ),
+    );
+
+    if (!nextPinned) {
+      setPinnedMessages((prev) =>
+        prev.filter((entry) => entry.id !== messageId),
+      );
+    }
+
+    const req = nextPinned
+      ? rpc.call("messages.pin", { messageId })
+      : rpc.call("messages.unpin", { messageId });
+
+    void req.then(
+      () => {
+        scheduleBootstrapInvalidate(() => bootstrapState.invalidate());
+      },
+      (err: unknown) => {
+        setPanelError(
+          err instanceof Error ? err.message : "Could not update pin",
+        );
+        void loadMessages({ silent: true });
+      },
+    );
+  };
 
   const handleToggleReaction = (messageId: string, emoji: string) => {
     const previous = messages.find((entry) => entry.id === messageId);
@@ -606,22 +702,49 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold text-foreground">
-              {route.kind === "threads"
-                ? "Threads"
-                : route.kind === "import"
-                  ? "Import from Slack"
-                  : activeChannel
-                    ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById)}`
-                    : "#general"}
-            </h1>
-            {route.kind === "channel" && activeChannel?.topic ? (
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-sm font-semibold text-foreground">
+                {route.kind === "threads"
+                  ? "Threads"
+                  : route.kind === "import"
+                    ? "Import from Slack"
+                    : route.kind === "export"
+                      ? "Export to Slack ZIP"
+                      : activeChannel
+                        ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
+                        : "#general"}
+              </h1>
+              {route.kind === "channel" && activeChannel?.archivedAt ? (
+                <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  Archived
+                </span>
+              ) : null}
+            </div>
+            {route.kind === "channel" &&
+            (activeChannel?.topic ?? activeChannel?.description) ? (
               <p className="truncate text-xs text-muted-foreground">
-                {activeChannel.topic}
+                {activeChannel.topic ?? activeChannel.description}
               </p>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {route.kind === "channel" && activeChannel ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  void handleOpenPins();
+                }}
+                aria-label="Pinned messages"
+              >
+                <Icon name="Pin" className="mr-1 size-3.5" />
+                Pins
+                {(activeChannel.pinnedCount ?? 0) > 0
+                  ? ` (${activeChannel.pinnedCount})`
+                  : ""}
+              </Button>
+            ) : null}
             {route.kind === "channel" &&
             activeChannel &&
             activeChannel.kind !== "dm" ? (
@@ -630,7 +753,11 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 size="sm"
                 variant="ghost"
                 onClick={() => {
+                  setNameDraft(activeChannel.name ?? "");
                   setTopicDraft(activeChannel.topic ?? "");
+                  setDescriptionDraft(activeChannel.description ?? "");
+                  setBookmarkTitleDraft("");
+                  setBookmarkUrlDraft("");
                   setChannelDetailsError(null);
                   setChannelDetailsOpen(true);
                 }}
@@ -652,6 +779,46 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           </div>
         </header>
 
+        {route.kind === "channel" &&
+        activeChannel &&
+        (activeChannel.bookmarks?.length ?? 0) > 0 ? (
+          <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border/60 bg-muted/20 px-4 py-1.5 text-xs">
+            {(activeChannel.bookmarks ?? []).map((bm) => {
+              const isHttp =
+                bm.url.startsWith("https://") || bm.url.startsWith("http://");
+
+              return isHttp ? (
+                <a
+                  key={bm.id}
+                  href={bm.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground hover:bg-state-hover"
+                >
+                  {bm.emoji ? (
+                    <span>{bm.emoji}</span>
+                  ) : (
+                    <Icon name="Link" className="size-3 text-muted-foreground" />
+                  )}
+                  <span className="max-w-48 truncate">{bm.title}</span>
+                </a>
+              ) : (
+                <span
+                  key={bm.id}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-muted-foreground"
+                >
+                  {bm.emoji ? (
+                    <span>{bm.emoji}</span>
+                  ) : (
+                    <Icon name="Link" className="size-3" />
+                  )}
+                  <span className="max-w-48 truncate">{bm.title}</span>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+
         {route.kind === "threads" ? (
           <ThreadsView
             profilesById={profilesById}
@@ -662,8 +829,10 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               });
             }}
           />
-        ) : route.kind === "import" ? (
-          <SlackImportView />
+        ) : route.kind === "import" || route.kind === "export" ? (
+          <SlackImportView
+            initialTab={route.kind === "export" ? "export" : "import"}
+          />
         ) : (
           <>
             {panelError ? (
@@ -751,6 +920,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 profilesById={profilesById}
                 currentUserId={currentUserId}
                 currentUserRole={bootstrap?.currentUserRole ?? "owner"}
+                customEmojisByName={customEmojisByName}
+                userGroupHandles={userGroupHandles}
                 lastReadSeq={timelineLastReadSeq}
                 highlightMessageId={highlightMessageId}
                 hasMore={hasMore}
@@ -764,6 +935,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   });
                 }}
                 onToggleReaction={handleToggleReaction}
+                onTogglePin={
+                  activeChannel?.archivedAt ? undefined : handleTogglePin
+                }
                 onEditMessage={handleEditMessage}
                 onDeleteMessage={handleDeleteMessage}
                 onCopyLink={handleCopyLink}
@@ -771,18 +945,58 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             )}
 
             <div className="shrink-0 p-3 pt-1">
-              <MessageComposer
-                channelId={activeChannelId}
-                placeholder={
-                  activeChannel
-                    ? `Message ${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById)}`
-                    : "Message #general"
-                }
-                profiles={profiles}
-                channels={channels}
-                onSend={handleSendMessage}
-                onSendWithAttachments={handleSendMessage}
-              />
+              {activeChannel?.archivedAt ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-2">
+                    <Icon name="Archive" className="size-3.5 shrink-0" />
+                    <span>
+                      You are viewing an archived channel (read-only).
+                    </span>
+                  </span>
+                  {bootstrap?.currentUserRole === "owner" ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setPanelError(null);
+                        void rpc
+                          .call("channels.unarchive", {
+                            channelId: activeChannel.id,
+                          })
+                          .then(
+                            () => {
+                              bootstrapState.invalidate();
+                            },
+                            (err: unknown) => {
+                              setPanelError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not unarchive channel",
+                              );
+                            },
+                          );
+                      }}
+                    >
+                      Unarchive channel
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <MessageComposer
+                  channelId={activeChannelId}
+                  placeholder={
+                    activeChannel
+                      ? `Message ${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
+                      : "Message #general"
+                  }
+                  profiles={profiles}
+                  channels={channels}
+                  userGroups={userGroups}
+                  onSend={handleSendMessage}
+                  onSendWithAttachments={handleSendMessage}
+                />
+              )}
             </div>
           </>
         )}
@@ -794,10 +1008,14 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           compact={compactThread}
           profiles={profiles}
           profilesById={profilesById}
-          channels={channels}
+          channels={allChannels}
           currentUserId={bootstrap?.currentUserId ?? "local-owner"}
           currentUserRole={bootstrap?.currentUserRole ?? "owner"}
+          customEmojisByName={customEmojisByName}
+          userGroupHandles={userGroupHandles}
+          userGroups={userGroups}
           highlightMessageId={highlightMessageId}
+          onTogglePin={activeChannel?.archivedAt ? undefined : handleTogglePin}
           onClose={() => {
             navigate.toPluginPanel("chat", {
               subPath: buildChannelSubPath(activeChannelId),
@@ -832,7 +1050,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>
-                #{channelDisplayName(activeChannel, profilesById)}
+                #{channelDisplayName(activeChannel, profilesById, currentUserId)}
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
@@ -844,8 +1062,18 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
+                  const nextName = nameDraft.trim();
                   const nextTopic = topicDraft.trim() || null;
+                  const nextDescription = descriptionDraft.trim() || null;
                   const channelId = activeChannel.id;
+
+                  const canRename =
+                    channelId !== GENERAL_CHANNEL_ID &&
+                    nextName.length > 0 &&
+                    nextName !== (activeChannel.name ?? "") &&
+                    (bootstrap?.currentUserRole === "owner" ||
+                      activeChannel.createdBy === currentUserId);
+
                   setChannelDetailsError(null);
                   setPanelError(null);
                   setChannelDetailsOpen(false);
@@ -853,14 +1081,23 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   const tx = beginBootstrapOptimistic(rpc, (current) => ({
                     ...current,
                     channels: current.channels.map((ch) =>
-                      ch.id === channelId ? { ...ch, topic: nextTopic } : ch,
+                      ch.id === channelId
+                        ? {
+                            ...ch,
+                            topic: nextTopic,
+                            description: nextDescription,
+                            ...(canRename ? { name: nextName } : {}),
+                          }
+                        : ch,
                     ),
                   }));
 
                   void rpc
                     .call("channels.update", {
                       channelId,
+                      ...(canRename ? { name: nextName } : {}),
                       topic: nextTopic,
+                      description: nextDescription,
                     })
                     .then(
                       () => tx.commit(bootstrapState.invalidate),
@@ -869,13 +1106,27 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                         setPanelError(
                           err instanceof Error
                             ? err.message
-                            : "Could not update channel topic",
+                            : "Could not update channel details",
                         );
                       },
                     );
                 }}
                 className="space-y-2"
               >
+                {activeChannel.id !== GENERAL_CHANNEL_ID &&
+                (bootstrap?.currentUserRole === "owner" ||
+                  activeChannel.createdBy === currentUserId) ? (
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Channel name
+                    </span>
+                    <Input
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      placeholder="channel-name"
+                    />
+                  </label>
+                ) : null}
                 <label className="block space-y-1">
                   <span className="text-xs font-medium text-muted-foreground">
                     Channel topic
@@ -886,12 +1137,159 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                     placeholder="What this channel is for"
                   />
                 </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Description / purpose
+                  </span>
+                  <Input
+                    value={descriptionDraft}
+                    onChange={(e) => setDescriptionDraft(e.target.value)}
+                    placeholder="Optional longer description"
+                  />
+                </label>
                 <div className="flex justify-end">
                   <Button type="submit" size="sm">
-                    Save topic
+                    Save details
                   </Button>
                 </div>
               </form>
+
+              <div className="space-y-2 border-t border-border pt-3">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Bookmarks ({activeChannel.bookmarks?.length ?? 0})
+                </p>
+                {(activeChannel.bookmarks?.length ?? 0) > 0 ? (
+                  <div className="max-h-28 space-y-1 overflow-y-auto">
+                    {(activeChannel.bookmarks ?? []).map((bm) => (
+                      <div
+                        key={bm.id}
+                        className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1 text-xs"
+                      >
+                        <span className="min-w-0 truncate">
+                          {bm.emoji ? `${bm.emoji} ` : ""}
+                          {bm.title}
+                        </span>
+                        <button
+                          type="button"
+                          className="shrink-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => {
+                            void rpc
+                              .call("bookmarks.delete", { bookmarkId: bm.id })
+                              .then(
+                                () => {
+                                  bootstrapState.invalidate();
+                                },
+                                (err: unknown) => {
+                                  setChannelDetailsError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Could not remove bookmark",
+                                  );
+                                },
+                              );
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {!activeChannel.archivedAt ? (
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={bookmarkTitleDraft}
+                      onChange={(e) => setBookmarkTitleDraft(e.target.value)}
+                      placeholder="Bookmark title"
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      value={bookmarkUrlDraft}
+                      onChange={(e) => setBookmarkUrlDraft(e.target.value)}
+                      placeholder="https://..."
+                      className="h-8 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        bookmarkBusy ||
+                        bookmarkTitleDraft.trim().length === 0 ||
+                        bookmarkUrlDraft.trim().length === 0
+                      }
+                      onClick={() => {
+                        setBookmarkBusy(true);
+                        setChannelDetailsError(null);
+                        void rpc
+                          .call("bookmarks.create", {
+                            channelId: activeChannel.id,
+                            title: bookmarkTitleDraft.trim(),
+                            url: bookmarkUrlDraft.trim(),
+                          })
+                          .then(
+                            () => {
+                              setBookmarkTitleDraft("");
+                              setBookmarkUrlDraft("");
+                              bootstrapState.invalidate();
+                            },
+                            (err: unknown) => {
+                              setChannelDetailsError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not add bookmark",
+                              );
+                            },
+                          )
+                          .finally(() => setBookmarkBusy(false));
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              {activeChannel.id !== GENERAL_CHANNEL_ID &&
+              bootstrap?.currentUserRole === "owner" ? (
+                <div className="flex items-center justify-between border-t border-border pt-3">
+                  <span className="text-xs text-muted-foreground">
+                    {activeChannel.archivedAt
+                      ? "Channel is archived (read-only)."
+                      : "Archive channel to hide from active list."}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const req = activeChannel.archivedAt
+                        ? rpc.call("channels.unarchive", {
+                            channelId: activeChannel.id,
+                          })
+                        : rpc.call("channels.archive", {
+                            channelId: activeChannel.id,
+                          });
+
+                      void req.then(
+                        () => {
+                          setChannelDetailsOpen(false);
+                          bootstrapState.invalidate();
+                        },
+                        (err: unknown) => {
+                          setChannelDetailsError(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not change archive state",
+                          );
+                        },
+                      );
+                    }}
+                  >
+                    {activeChannel.archivedAt ? "Unarchive" : "Archive channel"}
+                  </Button>
+                </div>
+              ) : null}
 
               {activeChannel.kind === "private" ? (
                 <div className="space-y-2 border-t border-border pt-3">
@@ -1007,6 +1405,76 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           </DialogContent>
         </Dialog>
       ) : null}
+      {activeChannel ? (
+        <Dialog open={pinsOpen} onOpenChange={setPinsOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Pinned messages ({pinnedMessages.length})
+              </DialogTitle>
+            </DialogHeader>
+            <div className="max-h-96 space-y-2 overflow-y-auto">
+              {pinsLoading ? (
+                <p className="py-4 text-center text-xs text-muted-foreground">
+                  Loading pinned messages…
+                </p>
+              ) : pinnedMessages.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted-foreground">
+                  No pinned messages in this conversation yet.
+                </p>
+              ) : (
+                pinnedMessages.map((msg) => {
+                  const author = profilesById.get(msg.authorUserId);
+
+                  return (
+                    <div
+                      key={msg.id}
+                      className="space-y-1.5 rounded-md border border-border p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">
+                          {author?.displayName ?? msg.authorUserId}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {new Date(msg.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap text-foreground">
+                        {msg.body || "(attachment)"}
+                      </p>
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setPinsOpen(false);
+                            navigate.toPluginPanel("chat", {
+                              subPath: `${buildChannelSubPath(msg.channelId)}?msg=${encodeURIComponent(msg.id)}`,
+                            });
+                          }}
+                        >
+                          Jump
+                        </Button>
+                        {!activeChannel.archivedAt ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleTogglePin(msg.id, false)}
+                          >
+                            Unpin
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
   );
 }
@@ -1103,6 +1571,22 @@ function useTeamChatPaletteItems(
         icon: "ExternalLink",
         run: () => {
           navigate.toPluginPanel("chat", { subPath: "import" });
+        },
+      });
+    }
+
+    if (
+      bootstrap.currentUserRole === "owner" &&
+      (!q || "export team chat slack zip download backup".includes(q))
+    ) {
+      items.push({
+        id: "team-chat:slack-export",
+        title: "Export Team Chat (Slack ZIP)",
+        subtitle: "Download a Slack-compatible export ZIP of this workspace",
+        section: "Team Chat",
+        icon: "Download",
+        run: () => {
+          navigate.toPluginPanel("chat", { subPath: "export" });
         },
       });
     }
