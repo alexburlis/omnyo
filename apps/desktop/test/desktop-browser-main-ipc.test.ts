@@ -132,6 +132,8 @@ class RecordingDesktopBrowserViewManager implements DesktopBrowserViewManager {
 
   setAutomationControlled(): void {}
 
+  setTabLeased(): void {}
+
   session(): never {
     throw new Error("session is not used by IPC tests");
   }

@@ -26,6 +26,7 @@ import type {
   DesktopBrowserHostWindow,
   DesktopBrowserNativeTab,
   DesktopBrowserViewManager,
+  OpenedChildTab,
 } from "./desktop-browser-view.js";
 import type { BrowserImportService } from "./browser-import/browser-import.js";
 import { createBrowserCookieSync } from "./browser-import/cookie-sync.js";
@@ -148,6 +149,20 @@ export function createDesktopBrowserBroker(args: {
   function revoke(lease: ControlLease): void {
     leases.delete(lease.metadata.leaseId);
     clearTimeout(lease.timer);
+
+    for (const tab of tabsFor(lease.instance, lease.threadId)) {
+      if (lease.tabs.get(tab.tabId) === tab.generation)
+        args.manager.setTabLeased(
+          {
+            hostWebContentsId: lease.instance.webContentsId,
+            threadId: lease.threadId,
+            tabId: tab.tabId,
+            generation: tab.generation,
+          },
+          false,
+        );
+    }
+
     void lease.bridge?.close().catch(() => undefined);
     publish(lease.instance, lease.threadId);
   }
@@ -156,15 +171,14 @@ export function createDesktopBrowserBroker(args: {
     for (const lease of [...leases.values()]) {
       const tabs = tabsFor(lease.instance, lease.threadId);
 
-      if (
-        [...lease.tabs].some(
-          ([id, generation]) =>
-            !tabs.some(
-              (tab) => tab.tabId === id && tab.generation === generation,
-            ),
+      for (const [id, generation] of lease.tabs) {
+        if (
+          !tabs.some((tab) => tab.tabId === id && tab.generation === generation)
         )
-      )
-        revoke(lease);
+          lease.tabs.delete(id);
+      }
+
+      if (lease.tabs.size === 0) revoke(lease);
     }
 
     for (const instance of instances.values()) {
@@ -178,7 +192,25 @@ export function createDesktopBrowserBroker(args: {
     }
   }
 
-  const unsubscribeManager = args.manager.subscribeAutomationTabs(changed);
+  function adoptIntoOpenerLease(opened: OpenedChildTab): void {
+    const instance = instanceForWindow(opened.hostWebContentsId);
+
+    if (!instance) return;
+    const lease = controlFor(instance, opened.openerTabId);
+
+    if (!lease || lease.threadId !== opened.threadId || lease.tabs.size >= 100)
+      return;
+    lease.tabs.set(opened.tabId, opened.generation);
+    args.manager.setTabLeased(opened, true);
+  }
+
+  const unsubscribeManager = args.manager.subscribeAutomationTabs((opened) => {
+    if (opened) adoptIntoOpenerLease(opened);
+    changed();
+    if (!opened || hostId === null) return;
+    const instance = instanceForWindow(opened.hostWebContentsId);
+    if (instance) reveal(instance, opened.threadId, opened.tabId);
+  });
 
   const cookieSyncHost = args.cookieSyncHost ?? electronBrowserCookieSyncHost;
 
@@ -604,6 +636,19 @@ export function createDesktopBrowserBroker(args: {
           }, command.expiresAt - Date.now());
 
           timer.unref();
+
+          for (const [tabId, generation] of tabs) {
+            args.manager.setTabLeased(
+              {
+                hostWebContentsId: instance.webContentsId,
+                threadId: command.threadId,
+                tabId,
+                generation,
+              },
+              true,
+            );
+          }
+
           leases.set(command.leaseId, {
             instance,
             threadId: command.threadId,

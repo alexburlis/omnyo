@@ -94,7 +94,7 @@ try {
   await mkdir(join(dataDir, "runtime"), { recursive: true });
   await symlink(chrome, join(dataDir, "runtime", "chrome"));
   runtime = await createRuntime({
-    runtime: { binary, version: "1.0.0-rc.4", source: "developer-artifact" },
+    runtime: { binary, version: "1.0.0", source: "developer-artifact" },
     dataDir,
     tempDir: join(root, "sessions"),
     signal,

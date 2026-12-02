@@ -728,6 +728,7 @@ export function createBrowserViewElectronMock() {
 
     constructor(
       public readonly options: {
+        webContents?: FakeWebContents;
         webPreferences: {
           partition: string;
           preload?: string;
@@ -735,8 +736,16 @@ export function createBrowserViewElectronMock() {
         };
       },
     ) {
-      this.webContents = new FakeWebContents(nextWebContentsId);
-      nextWebContentsId += 1;
+      if (options.webContents !== undefined) {
+        this.webContents = options.webContents;
+      } else {
+        this.webContents = new FakeWebContents(nextWebContentsId);
+        nextWebContentsId += 1;
+      }
+
+      this.webContents.setBackgroundThrottling(
+        options.webPreferences.backgroundThrottling ?? true,
+      );
     }
 
     setBounds(bounds: OmnyoDesktopBrowserViewBounds): void {
@@ -837,9 +846,7 @@ export function createBrowserViewElectronMock() {
       }
     },
     FakeWebContentsView: class extends FakeWebContentsView {
-      constructor(options: {
-        webPreferences: { partition: string; preload?: string };
-      }) {
+      constructor(options: ConstructorParameters<typeof FakeWebContentsView>[0]) {
         super(options);
         fakeViews.push(this);
       }

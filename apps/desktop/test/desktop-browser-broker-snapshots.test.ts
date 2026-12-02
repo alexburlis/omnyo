@@ -219,9 +219,10 @@ describe("desktop browser broker window cleanup", () => {
 
       const manager: Pick<
         DesktopBrowserViewManager,
-        "listTabs" | "subscribeAutomationTabs"
+        "listTabs" | "subscribeAutomationTabs" | "setTabLeased"
       > = {
         listTabs: () => [tab],
+        setTabLeased: vi.fn(),
         subscribeAutomationTabs: () => () => undefined,
       };
 
