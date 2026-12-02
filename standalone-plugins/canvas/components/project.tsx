@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
+  experimental_usePluginId,
   experimental_useSidebarThreads,
   ThreadTitle,
   useRealtime,
@@ -34,11 +35,11 @@ import {
   nodeChange,
   nodeEmphases,
   readingGroups,
-  worldWindow as worldCullWindow,
   type BoardLayout,
   type Rect,
   type Viewport,
 } from "../lib/layout";
+import { bufferedWorldWindow } from "../lib/spatial";
 import { rememberedHeights, type MeasuredHeight } from "../lib/measured-heights";
 import { islandGroups, updateIsland } from "../lib/composition";
 import { WorldSurface, type BoardCommands, type WorldNode } from "./world";
@@ -57,8 +58,18 @@ import {
   worldWindow,
 } from "./project-geometry";
 import { EditorWorkbench, type WorkbenchMode } from "./editor";
+import { NO_CULL_NODE_THRESHOLD } from "./board-layer";
+import { useInteractionPause } from "./render-reporting";
 import { useWorkspaceEditor } from "./workspace-data";
 import { useProjectRenderReport } from "./project-render-report";
+import {
+  fetchBoardsBatch,
+  getCachedBoard,
+  getCachedProject,
+  setCachedBoard,
+  setCachedProject,
+  useCanvasCacheAnchor,
+} from "./canvas-cache";
 
 type NodeWorkspace = import("./node").NodeWorkspace;
 
@@ -379,12 +390,36 @@ function ProjectCanvasBody({
   routeKind?: string;
   routeId?: string;
 }) {
+  useCanvasCacheAnchor();
   const rpc = useRpc<CanvasRpcContract>();
+  const pluginId = experimental_usePluginId();
   const navigate = experimental_useAppNavigate();
-  const [project, setProject] = useState<ProjectCanvas | null>(null);
+
+  const [project, setProject] = useState<ProjectCanvas | null>(
+    () => getCachedProject(projectId) ?? null,
+  );
+
   const remember = useProjectHistory(setProject);
   const [error, setError] = useState<string | null>(null);
-  const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(new Map());
+
+  const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(() => {
+    const initial = new Map<string, Board>();
+    const cachedProject = getCachedProject(projectId);
+
+    if (cachedProject !== undefined) {
+      for (const section of cachedProject.sections) {
+        const cached = getCachedBoard(section.id);
+
+        if (cached !== undefined) initial.set(section.id, cached);
+      }
+    }
+
+    return initial;
+  });
+
+  useEffect(() => {
+    if (project !== null) setCachedProject(projectId, project);
+  }, [projectId, project]);
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
 
@@ -422,10 +457,15 @@ function ProjectCanvasBody({
   cameraRef.current = camera;
   const cameraDetail = useSemanticDetail(camera.zoom);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [interacting, setInteracting] = useState(false);
+  const pauseController = useInteractionPause();
   const commands = useRef<BoardCommands | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const islandLabelRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const islandLabelRefs = useRef(
+    new Map<string, { el: HTMLButtonElement; x: number; y: number; width: number }>(),
+  );
+
+  const lastLabelZoomRef = useRef(-1);
   const chatCameraSyncRef = useRef<((viewport: Viewport) => void) | null>(null);
   const compact = useIsCompactViewport();
 
@@ -736,8 +776,10 @@ function ProjectCanvasBody({
           ({ board }) => {
             if (!mountedRef.current) return;
 
-            if (board) setBoards((current) => new Map(current).set(sectionId, board));
-            else {
+            if (board) {
+              setCachedBoard(sectionId, board);
+              setBoards((current) => new Map(current).set(sectionId, board));
+            } else {
               setPendingNavigation((current) =>
                 current.kind === "view" ? { kind: "idle" } : current,
               );
@@ -760,6 +802,73 @@ function ProjectCanvasBody({
         });
     },
     [rpc],
+  );
+
+  const refreshBoardsBatch = useCallback(
+    (sectionIds: readonly string[]) => {
+      const pendingIds: string[] = [];
+
+      for (const id of sectionIds) {
+        if (requests.current.has(id) || boardsRef.current.has(id)) continue;
+        requests.current.set(id, "loading");
+        pendingIds.push(id);
+      }
+
+      if (pendingIds.length === 0) return;
+
+      void fetchBoardsBatch(rpc, pendingIds, pluginId)
+        .then(
+          (results) => {
+            if (!mountedRef.current) return;
+
+            let missing = false;
+
+            setBoards((current) => {
+              let next: Map<string, Board> | null = null;
+
+              for (const id of pendingIds) {
+                const board = results.get(id);
+
+                if (board === undefined) continue;
+
+                if (board === null) {
+                  missing = true;
+                  continue;
+                }
+
+                setCachedBoard(id, board);
+                next ??= new Map(current);
+                next.set(id, board);
+              }
+
+              return next ?? current;
+            });
+
+            if (missing) {
+              setPendingNavigation((current) =>
+                current.kind === "view" ? { kind: "idle" } : current,
+              );
+              setError("That canvas section is no longer available.");
+            }
+          },
+          (reason) => {
+            if (!mountedRef.current) return;
+            setPendingNavigation((current) =>
+              current.kind === "view" ? { kind: "idle" } : current,
+            );
+            setError(reason instanceof Error ? reason.message : "Section could not load.");
+          },
+        )
+        .finally(() => {
+          for (const id of pendingIds) {
+            const status = requests.current.get(id);
+            requests.current.delete(id);
+
+            if (status === "reloading" && mountedRef.current) refreshBoard(id);
+          }
+        });
+    },
+    [rpc, pluginId, refreshBoard],
   );
 
   useRealtime("canvas.changed", (payload) => {
@@ -832,19 +941,66 @@ function ProjectCanvasBody({
     [effectiveGeometry],
   );
 
+  const totalLoadedNodes = useMemo(() => {
+    let total = 0;
+
+    for (const entry of boards.values()) total += entry.nodes.length;
+
+    return total;
+  }, [boards]);
+
   const bounds = useMemo(() => unionRects(sections.map(sectionRect)), [sections, sectionRect]);
   const expanded = useMemo(() => worldWindow(camera, size, 1), [camera, size]);
   const viewportRect = useMemo(() => worldWindow(camera, size), [camera, size]);
-  const viewportWindow = useMemo(() => worldCullWindow(camera, size, 0.35), [camera, size]);
-  const cullWindow = useMemo(() => worldCullWindow(camera, size, 1.25), [camera, size]);
+
+  const viewportWindow = useMemo(
+    () => bufferedWorldWindow(camera, size, 1.5, 2400),
+    [camera, size],
+  );
+
+  const cullWindow = useMemo(
+    () =>
+      totalLoadedNodes <= NO_CULL_NODE_THRESHOLD
+        ? null
+        : bufferedWorldWindow(camera, size, 3.0, 3600),
+    [totalLoadedNodes, camera, size],
+  );
 
   useEffect(() => {
-    if (camera.zoom <= 0.12 || size.width === 0) return;
+    if (size.width === 0 || sections.length === 0) return;
 
-    for (const section of sections)
-      if (!boards.has(section.id) && intersects(sectionRect(section), expanded))
-        refreshBoard(section.id);
-  }, [sections, boards, sectionRect, expanded, refreshBoard, camera.zoom, size.width]);
+    if (camera.zoom > 0.12) {
+      const visibleToLoad: string[] = [];
+
+      for (const section of sections) {
+        if (
+          !boards.has(section.id) &&
+          !requests.current.has(section.id) &&
+          intersects(sectionRect(section), expanded)
+        ) {
+          visibleToLoad.push(section.id);
+        }
+      }
+
+      if (visibleToLoad.length > 0) {
+        refreshBoardsBatch(visibleToLoad);
+
+        return;
+      }
+    }
+
+    const prefetchIds: string[] = [];
+    const prefetchCap = Math.min(sections.length, 128);
+
+    for (let index = 0; index < prefetchCap && prefetchIds.length < 16; index += 1) {
+      const section = sections[index];
+
+      if (section !== undefined && !boards.has(section.id) && !requests.current.has(section.id))
+        prefetchIds.push(section.id);
+    }
+
+    if (prefetchIds.length > 0) refreshBoardsBatch(prefetchIds);
+  }, [sections, boards, sectionRect, expanded, refreshBoardsBatch, camera.zoom, size.width]);
 
   const onGeometry = useCallback((sectionId: string, layer: ProjectLayerModel) => {
     setGeometry((current) => {
@@ -901,24 +1057,17 @@ function ProjectCanvasBody({
       chatCameraSyncRef.current?.(viewport);
 
       if (viewport.zoom > 0.12) {
-        const currentGeo = effectiveGeometryRef.current;
+        const zoomChanged = viewport.zoom !== lastLabelZoomRef.current;
 
-        for (const [key, el] of islandLabelRefs.current) {
-          const split = key.indexOf(":");
+        if (zoomChanged) lastLabelZoomRef.current = viewport.zoom;
 
-          if (split <= 0) continue;
-          const sectionId = key.slice(0, split);
-          const islandId = key.slice(split + 1);
+        for (const entry of islandLabelRefs.current.values()) {
+          const lx = viewport.x + (entry.x + 24) * viewport.zoom;
+          const ly = viewport.y + (entry.y + 24) * viewport.zoom;
+          entry.el.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
 
-          const frame = currentGeo
-            .get(sectionId)
-            ?.layer.layout.islands.find((entry) => entry.id === islandId);
-
-          if (!frame) continue;
-          const lx = viewport.x + (frame.rect.x + 24) * viewport.zoom;
-          const ly = viewport.y + (frame.rect.y + 24) * viewport.zoom;
-          el.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
-          el.style.maxWidth = `${Math.max(180, (frame.rect.width - 48) * viewport.zoom)}px`;
+          if (zoomChanged)
+            entry.el.style.maxWidth = `${Math.max(180, (entry.width - 48) * viewport.zoom)}px`;
         }
       }
     },
@@ -1163,15 +1312,7 @@ function ProjectCanvasBody({
       );
 
       if (view.id === projectOverviewId(projectId) && view.createdBy === "system") {
-        let started = 0;
-
-        for (const section of sections) {
-          if (boards.has(section.id)) continue;
-          refreshBoard(section.id);
-          started += 1;
-
-          if (started >= 8) break;
-        }
+        refreshBoardsBatch(sections.map((section) => section.id));
       } else if (!boards.has(target.sectionId)) {
         refreshBoard(target.sectionId);
       }
@@ -1435,7 +1576,7 @@ function ProjectCanvasBody({
     outlineVisible,
     selectedSection,
     enabled: project !== null,
-    paused: interacting,
+    pauseController,
     onError: () => setError("Couldn't check how modules rendered. Reload to try again."),
   });
 
@@ -2345,7 +2486,7 @@ function ProjectCanvasBody({
           initialViewport={camera}
           onViewportLive={handleViewportLive}
           onViewportChange={updateCamera}
-          onInteractingChange={setInteracting}
+          onInteractingChange={pauseController.setPaused}
           onSelect={() => {
             setSelection((current) =>
               current.kind === "node" ? { kind: "section", sectionId: current.sectionId } : current,
@@ -2509,7 +2650,7 @@ function ProjectCanvasBody({
                         detail={cameraDetail}
                         viewportWindow={viewportWindow}
                         cullWindow={cullWindow}
-                        interacting={interacting}
+                        interacting={false}
                         selected={selectedSection === section.id ? selectedNode : null}
                         workspace={emptyWorkspace}
                         sources={selectedSection === section.id ? editor.sources : emptySources}
@@ -2540,7 +2681,13 @@ function ProjectCanvasBody({
                         <button
                           key={labelKey}
                           ref={(el) => {
-                            if (el) islandLabelRefs.current.set(labelKey, el);
+                            if (el)
+                              islandLabelRefs.current.set(labelKey, {
+                                el,
+                                x: frame.rect.x,
+                                y: frame.rect.y,
+                                width: frame.rect.width,
+                              });
                             else islandLabelRefs.current.delete(labelKey);
                           }}
                           type="button"

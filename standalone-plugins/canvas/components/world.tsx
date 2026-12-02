@@ -32,7 +32,10 @@ import {
   type Viewport,
   type NodeChange,
 } from "../lib/layout";
+import { bufferedWorldWindow, rectContains } from "../lib/spatial";
 import { nextSemanticDetail, type SemanticDetail } from "../lib/semantic";
+import { EdgeCanvasRenderer, EdgeLayerContext, type EdgeLayerRegistrar } from "./edges-canvas";
+import { GridCanvasRenderer, supportsCanvas2d } from "./grid-canvas";
 
 const framePanDelta = z.object({ deltaX: z.number().finite(), deltaY: z.number().finite() });
 
@@ -79,6 +82,7 @@ export interface WorldSurfaceProps {
   showMinimap?: boolean;
   showMinimapSections?: boolean;
   draggableMinimap?: boolean;
+  liveZoomCssVar?: boolean;
   selectedIsland?: string | null;
   dragging?: DragPosition;
   islandDrag?: DragPosition;
@@ -98,7 +102,21 @@ type Point = { x: number; y: number };
 type GestureState =
   | { kind: "idle" }
   | { kind: "pinch"; origin: Viewport; center: Point; distance: number }
-  | { kind: "pan"; pointerId: number; startX: number; startY: number; origin: Viewport }
+  | {
+      kind: "pan";
+      pointerId: number;
+      pointerType: string;
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      lastTime: number;
+      vx: number;
+      vy: number;
+      moved: boolean;
+      deferredCapture: boolean;
+      origin: Viewport;
+    }
   | {
       kind: "node";
       pointerId: number;
@@ -176,6 +194,7 @@ export function WorldSurface({
   showMinimap = true,
   showMinimapSections = false,
   draggableMinimap = false,
+  liveZoomCssVar = false,
   selectedIsland = null,
   onNodeDrag,
   onIslandDrag,
@@ -189,12 +208,13 @@ export function WorldSurface({
 }: WorldSurfaceProps) {
   const surface = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const gridCanvasRef = useRef<HTMLCanvasElement>(null);
+  const edgesCanvasRef = useRef<HTMLCanvasElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const minimapViewportRef = useRef<HTMLSpanElement>(null);
   const islandLabelRefs = useRef(new Map<string, HTMLButtonElement>());
   const gestureRef = useRef<GestureState>({ kind: "idle" });
-  const [draggingUi, setDraggingUi] = useState(false);
 
   const pointers = useRef(new Map<number, Point>());
   const placed = useRef(false);
@@ -206,6 +226,7 @@ export function WorldSurface({
   const viewportRef = useRef(initialViewport);
   const committedViewportRef = useRef(initialViewport);
   const appliedViewportRef = useRef<Viewport | null>(null);
+  const lastCssZoomRef = useRef(initialViewport.zoom);
   const gridPeriodRef = useRef(24);
   const lastZoomPctRef = useRef<number | null>(null);
   const lastMinimapSizeKeyRef = useRef("");
@@ -213,6 +234,22 @@ export function WorldSurface({
   const wheelActiveRef = useRef(false);
   const wheelIdleTimerRef = useRef<number | undefined>(undefined);
   const virtualCommitTimerRef = useRef<number | undefined>(undefined);
+  const inertiaActiveRef = useRef(false);
+  const inertiaRafRef = useRef<number | undefined>(undefined);
+  const interactingStateRef = useRef(false);
+  const coveredRectRef = useRef<Rect | null>(null);
+
+  const wheelTargetCacheRef = useRef<{ target: EventTarget | null; scrollable: boolean }>({
+    target: null,
+    scrollable: false,
+  });
+
+  const gridRendererRef = useRef(new GridCanvasRenderer());
+  const edgesRendererRef = useRef(new EdgeCanvasRenderer());
+  const dragOverrideRectsRef = useRef<Map<string, Rect> | null>(null);
+  const canvasDrawRafRef = useRef<number | undefined>(undefined);
+  const edgeDrawRafRef = useRef<number | undefined>(undefined);
+  const lastCanvasDrawMsRef = useRef(0);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const sizeRef = useRef(size);
@@ -234,7 +271,11 @@ export function WorldSurface({
   onSelectRef.current = onSelect;
   const onCreatePromptRef = useRef(onCreatePrompt);
   onCreatePromptRef.current = onCreatePrompt;
+  const liveZoomCssVarRef = useRef(liveZoomCssVar);
+  liveZoomCssVarRef.current = liveZoomCssVar;
   const dragDomRef = useRef<ActiveDragDom | null>(null);
+
+  const useCanvas2d = supportsCanvas2d();
 
   const projection = useMemo(
     () =>
@@ -249,16 +290,89 @@ export function WorldSurface({
   const projectionRef = useRef(projection);
   projectionRef.current = projection;
 
-  const setGesture = useCallback((next: GestureState) => {
-    const wasDragging = gestureRef.current.kind !== "idle";
-    const nowDragging = next.kind !== "idle";
-    gestureRef.current = next;
+  const updateInteractingDom = useCallback(() => {
+    const dragging = gestureRef.current.kind !== "idle";
+    const active = dragging || wheelActiveRef.current || inertiaActiveRef.current;
 
-    if (wasDragging !== nowDragging) {
-      setDraggingUi(nowDragging);
-      onInteractingChangeRef.current?.(nowDragging);
+    if (surface.current !== null) {
+      surface.current.dataset.dragging = String(dragging);
+      surface.current.dataset.interacting = String(active);
+    }
+
+    if (active !== interactingStateRef.current) {
+      interactingStateRef.current = active;
+      onInteractingChangeRef.current?.(active);
     }
   }, []);
+
+  const setGesture = useCallback(
+    (next: GestureState) => {
+      gestureRef.current = next;
+      updateInteractingDom();
+    },
+    [updateInteractingDom],
+  );
+
+  const stopInertia = useCallback(() => {
+    if (inertiaRafRef.current !== undefined) {
+      window.cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = undefined;
+    }
+
+    if (inertiaActiveRef.current) {
+      inertiaActiveRef.current = false;
+      updateInteractingDom();
+    }
+  }, [updateInteractingDom]);
+
+  const drawCanvasesNow = useCallback((next: Viewport) => {
+    if (!supportsCanvas2d()) return;
+    lastCanvasDrawMsRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    gridRendererRef.current.draw(next, sizeRef.current);
+    edgesRendererRef.current.draw(next, sizeRef.current, dragOverrideRectsRef.current);
+  }, []);
+
+  const scheduleCanvasDraw = useCallback(() => {
+    if (!supportsCanvas2d() || canvasDrawRafRef.current !== undefined) return;
+    canvasDrawRafRef.current = window.requestAnimationFrame(() => {
+      canvasDrawRafRef.current = undefined;
+      drawCanvasesNow(viewportRef.current);
+    });
+  }, [drawCanvasesNow]);
+
+  const edgeRegistrar = useMemo<EdgeLayerRegistrar>(
+    () => ({
+      setLayer(layerId, edges, layerLayout, geometries, offset) {
+        edgesRendererRef.current.setLayer(layerId, edges, layerLayout, geometries, offset);
+
+        if (supportsCanvas2d() && edgeDrawRafRef.current === undefined) {
+          edgeDrawRafRef.current = window.requestAnimationFrame(() => {
+            edgeDrawRafRef.current = undefined;
+            edgesRendererRef.current.draw(
+              viewportRef.current,
+              sizeRef.current,
+              dragOverrideRectsRef.current,
+            );
+          });
+        }
+      },
+      removeLayer(layerId) {
+        edgesRendererRef.current.removeLayer(layerId);
+
+        if (supportsCanvas2d() && edgeDrawRafRef.current === undefined) {
+          edgeDrawRafRef.current = window.requestAnimationFrame(() => {
+            edgeDrawRafRef.current = undefined;
+            edgesRendererRef.current.draw(
+              viewportRef.current,
+              sizeRef.current,
+              dragOverrideRectsRef.current,
+            );
+          });
+        }
+      },
+    }),
+    [],
+  );
 
   const applyDomDrag = useCallback(
     (
@@ -388,6 +502,26 @@ export function WorldSurface({
         entry.el.style.top = `${nextY}px`;
       }
 
+      if (
+        active.movedOrigRects.size > 0 &&
+        supportsCanvas2d() &&
+        edgesRendererRef.current.hasEdges()
+      ) {
+        const overrideMap = dragOverrideRectsRef.current ?? new Map<string, Rect>();
+        overrideMap.clear();
+
+        for (const [id, rect] of active.movedOrigRects) {
+          overrideMap.set(id, {
+            ...rect,
+            x: drag.kind === "node" ? drag.x : rect.x + dx,
+            y: drag.kind === "node" ? drag.y : rect.y + dy,
+          });
+        }
+
+        dragOverrideRectsRef.current = overrideMap;
+        edgesRendererRef.current.draw(viewportRef.current, sizeRef.current, overrideMap);
+      }
+
       if (active.edges.length > 0) {
         const edgeNodes = new Map(currentLayout.nodes);
 
@@ -424,6 +558,11 @@ export function WorldSurface({
   const restoreDomDrag = useCallback(() => {
     const active = dragDomRef.current;
     dragDomRef.current = null;
+    dragOverrideRectsRef.current = null;
+
+    if (supportsCanvas2d() && edgesRendererRef.current.hasEdges()) {
+      edgesRendererRef.current.draw(viewportRef.current, sizeRef.current, null);
+    }
 
     if (active === null) return;
 
@@ -447,99 +586,135 @@ export function WorldSurface({
     }
   }, []);
 
-  const applyViewportToDom = useCallback((next: Viewport, force = false) => {
-    const prev = appliedViewportRef.current;
-    const zoomChanged = prev === null || next.zoom !== prev.zoom;
-    const posChanged = prev === null || next.x !== prev.x || next.y !== prev.y;
-    appliedViewportRef.current = next;
+  const applyViewportToDom = useCallback(
+    (next: Viewport, force = false, syncZoomVar = false) => {
+      const prev = appliedViewportRef.current;
+      const zoomChanged = prev === null || next.zoom !== prev.zoom;
+      const posChanged = prev === null || next.x !== prev.x || next.y !== prev.y;
+      appliedViewportRef.current = next;
 
-    const world = worldRef.current;
-    const board = surface.current;
-    const grid = gridRef.current;
+      const world = worldRef.current;
+      const board = surface.current;
+      const grid = gridRef.current;
+      const nextDetail = nextSemanticDetail(detailRef.current, next.zoom);
 
-    if (world !== null) {
-      if (force || zoomChanged || posChanged)
+      if (world !== null && (force || zoomChanged || posChanged)) {
         world.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
-
-      if (force || zoomChanged) world.style.setProperty("--cnv-zoom", String(next.zoom));
-    }
-
-    if (board !== null && (force || zoomChanged))
-      board.style.setProperty("--cnv-zoom", String(next.zoom));
-
-    if (grid !== null) {
-      if (zoomChanged || (force && grid.style.backgroundImage === "")) {
-        const state = activeGridState(next);
-        gridPeriodRef.current = state.period;
-        grid.style.backgroundImage = state.backgroundImage;
-        grid.style.backgroundSize = state.backgroundSize;
-        grid.style.backgroundPosition = state.backgroundPosition;
-        grid.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0)`;
-      } else if (posChanged) {
-        const period = gridPeriodRef.current;
-        const tx = (((next.x % period) + period) % period) - period;
-        const ty = (((next.y % period) + period) % period) - period;
-        grid.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
       }
-    }
 
-    if ((force || zoomChanged) && zoomButtonRef.current !== null) {
-      const pct = Math.round(next.zoom * 100);
+      const shouldSyncZoomVar =
+        force ||
+        syncZoomVar ||
+        ((zoomChanged || nextDetail !== detailRef.current) &&
+          (nextDetail === "map" ||
+            nextDetail === "overview" ||
+            (liveZoomCssVarRef.current && Math.abs(next.zoom - lastCssZoomRef.current) >= 0.02)));
 
-      if (force || pct !== lastZoomPctRef.current) {
-        lastZoomPctRef.current = pct;
-        zoomButtonRef.current.textContent = `${pct}%`;
-        zoomButtonRef.current.setAttribute("aria-label", `${pct}%, fit board`);
+      if (shouldSyncZoomVar) {
+        lastCssZoomRef.current = next.zoom;
+        const zoomText = String(next.zoom);
+
+        if (world !== null) world.style.setProperty("--cnv-zoom", zoomText);
+
+        if (board !== null) board.style.setProperty("--cnv-zoom", zoomText);
       }
-    }
 
-    const box = minimapViewportRef.current;
+      if (supportsCanvas2d()) {
+        if (force) {
+          if (canvasDrawRafRef.current !== undefined) {
+            window.cancelAnimationFrame(canvasDrawRafRef.current);
+            canvasDrawRafRef.current = undefined;
+          }
 
-    if (box !== null && (force || zoomChanged || posChanged)) {
-      const proj = projectionRef.current;
-      const curSize = sizeRef.current;
-      const mx = proj.x - (next.x / next.zoom) * proj.scale;
-      const my = proj.y - (next.y / next.zoom) * proj.scale;
-      box.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
-      const sizeKey = `${next.zoom}:${curSize.width}:${curSize.height}:${proj.scale}`;
+          drawCanvasesNow(next);
+        } else if (zoomChanged || posChanged) {
+          const now = typeof performance !== "undefined" ? performance.now() : 0;
 
-      if (force || sizeKey !== lastMinimapSizeKeyRef.current) {
-        lastMinimapSizeKeyRef.current = sizeKey;
-        box.style.width = `${(curSize.width / next.zoom) * proj.scale}px`;
-        box.style.height = `${(curSize.height / next.zoom) * proj.scale}px`;
-      }
-    }
-
-    const nextDetail = nextSemanticDetail(detailRef.current, next.zoom);
-
-    if (
-      (nextDetail === "overview" || nextDetail === "map") &&
-      (force || zoomChanged || posChanged)
-    ) {
-      for (const frame of layoutRef.current.islands) {
-        const el = islandLabelRefs.current.get(frame.id);
-
-        if (el === undefined) continue;
-        const lx = next.x + (frame.rect.x + islandPadding) * next.zoom;
-        const ly = next.y + (frame.rect.y + islandPadding) * next.zoom;
-        el.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
-
-        if (force || zoomChanged) {
-          const width = Math.max(180, (frame.rect.width - islandPadding * 2) * next.zoom);
-          const band = (islandPadding + frame.header) * next.zoom;
-          const labelSize = Math.round(Math.min(16, Math.max(11, band * 0.42)));
-          el.style.maxWidth = `${width}px`;
-          el.style.setProperty("--cnv-label-size", `${labelSize}px`);
+          if (now - lastCanvasDrawMsRef.current >= 8 && canvasDrawRafRef.current === undefined) {
+            drawCanvasesNow(next);
+          } else {
+            scheduleCanvasDraw();
+          }
+        }
+      } else if (grid !== null) {
+        if (zoomChanged || (force && grid.style.backgroundImage === "")) {
+          const state = activeGridState(next);
+          gridPeriodRef.current = state.period;
+          grid.style.backgroundImage = state.backgroundImage;
+          grid.style.backgroundSize = state.backgroundSize;
+          grid.style.backgroundPosition = state.backgroundPosition;
+          grid.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0)`;
+        } else if (posChanged) {
+          const period = gridPeriodRef.current;
+          const tx = (((next.x % period) + period) % period) - period;
+          const ty = (((next.y % period) + period) % period) - period;
+          grid.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
         }
       }
-    }
 
-    if (nextDetail !== detailRef.current) {
-      detailRef.current = nextDetail;
+      if ((force || zoomChanged) && zoomButtonRef.current !== null) {
+        const pct = Math.round(next.zoom * 100);
 
-      if (board !== null) board.dataset.detail = nextDetail;
-      startTransition(() => setDetail(nextDetail));
-    }
+        if (force || pct !== lastZoomPctRef.current) {
+          lastZoomPctRef.current = pct;
+          zoomButtonRef.current.textContent = `${pct}%`;
+          zoomButtonRef.current.setAttribute("aria-label", `${pct}%, fit board`);
+        }
+      }
+
+      const box = minimapViewportRef.current;
+
+      if (box !== null && (force || zoomChanged || posChanged)) {
+        const proj = projectionRef.current;
+        const curSize = sizeRef.current;
+        const mx = proj.x - (next.x / next.zoom) * proj.scale;
+        const my = proj.y - (next.y / next.zoom) * proj.scale;
+        box.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
+        const sizeKey = `${next.zoom}:${curSize.width}:${curSize.height}:${proj.scale}`;
+
+        if (force || sizeKey !== lastMinimapSizeKeyRef.current) {
+          lastMinimapSizeKeyRef.current = sizeKey;
+          box.style.width = `${(curSize.width / next.zoom) * proj.scale}px`;
+          box.style.height = `${(curSize.height / next.zoom) * proj.scale}px`;
+        }
+      }
+
+      if (
+        (nextDetail === "overview" || nextDetail === "map") &&
+        (force || zoomChanged || posChanged)
+      ) {
+        for (const frame of layoutRef.current.islands) {
+          const el = islandLabelRefs.current.get(frame.id);
+
+          if (el === undefined) continue;
+          const lx = next.x + (frame.rect.x + islandPadding) * next.zoom;
+          const ly = next.y + (frame.rect.y + islandPadding) * next.zoom;
+          el.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+
+          if (force || zoomChanged) {
+            const width = Math.max(180, (frame.rect.width - islandPadding * 2) * next.zoom);
+            const band = (islandPadding + frame.header) * next.zoom;
+            const labelSize = Math.round(Math.min(16, Math.max(11, band * 0.42)));
+            el.style.maxWidth = `${width}px`;
+            el.style.setProperty("--cnv-label-size", `${labelSize}px`);
+          }
+        }
+      }
+
+      if (nextDetail !== detailRef.current) {
+        detailRef.current = nextDetail;
+
+        if (board !== null) board.dataset.detail = nextDetail;
+        startTransition(() => setDetail(nextDetail));
+      }
+    },
+    [drawCanvasesNow, scheduleCanvasDraw],
+  );
+
+  const commitReactViewport = useCallback((next: Viewport) => {
+    committedViewportRef.current = next;
+    coveredRectRef.current = bufferedWorldWindow(next, sizeRef.current, 1.5, 1800);
+    setViewport(next);
   }, []);
 
   const commitViewport = useCallback(
@@ -547,12 +722,11 @@ export function WorldSurface({
       window.clearTimeout(virtualCommitTimerRef.current);
       virtualCommitTimerRef.current = undefined;
       viewportRef.current = next;
-      applyViewportToDom(next);
+      applyViewportToDom(next, false, true);
       onViewportLiveRef.current?.(next, sizeRef.current);
-      committedViewportRef.current = next;
-      setViewport(next);
+      commitReactViewport(next);
     },
-    [applyViewportToDom],
+    [applyViewportToDom, commitReactViewport],
   );
 
   const pushCameraLive = useCallback(
@@ -569,31 +743,26 @@ export function WorldSurface({
       if (detailChanged || atlasChanged) {
         window.clearTimeout(virtualCommitTimerRef.current);
         virtualCommitTimerRef.current = undefined;
-        committedViewportRef.current = next;
-        startTransition(() => setViewport(next));
+        startTransition(() => commitReactViewport(next));
 
         return;
       }
 
-      const curSize = sizeRef.current;
-      const thresholdX = Math.max(240, curSize.width * 0.75);
-      const thresholdY = Math.max(240, curSize.height * 0.75);
+      const needed = bufferedWorldWindow(next, sizeRef.current, 0.5, 600);
 
-      const pannedFar =
-        next.zoom === committed.zoom &&
-        (Math.abs(next.x - committed.x) >= thresholdX ||
-          Math.abs(next.y - committed.y) >= thresholdY);
+      const needsCoverage =
+        needed !== null &&
+        (coveredRectRef.current === null || !rectContains(coveredRectRef.current, needed));
 
-      if (pannedFar && virtualCommitTimerRef.current === undefined) {
+      if (needsCoverage && virtualCommitTimerRef.current === undefined) {
         virtualCommitTimerRef.current = window.setTimeout(() => {
           virtualCommitTimerRef.current = undefined;
           const latest = viewportRef.current;
-          committedViewportRef.current = latest;
-          startTransition(() => setViewport(latest));
-        }, 180);
+          startTransition(() => commitReactViewport(latest));
+        }, 50);
       }
     },
-    [applyViewportToDom],
+    [applyViewportToDom, commitReactViewport],
   );
 
   const scheduleSettleCommit = useCallback(() => {
@@ -601,7 +770,8 @@ export function WorldSurface({
     wheelIdleTimerRef.current = window.setTimeout(() => {
       wheelIdleTimerRef.current = undefined;
       wheelActiveRef.current = false;
-      onInteractingChangeRef.current?.(false);
+      wheelTargetCacheRef.current = { target: null, scrollable: false };
+      updateInteractingDom();
       const latest = viewportRef.current;
 
       if (
@@ -611,11 +781,13 @@ export function WorldSurface({
       ) {
         window.clearTimeout(virtualCommitTimerRef.current);
         virtualCommitTimerRef.current = undefined;
-        committedViewportRef.current = latest;
-        startTransition(() => setViewport(latest));
+        applyViewportToDom(latest, false, true);
+        startTransition(() => commitReactViewport(latest));
+      } else if (lastCssZoomRef.current !== latest.zoom) {
+        applyViewportToDom(latest, false, true);
       }
     }, 140);
-  }, []);
+  }, [applyViewportToDom, commitReactViewport, updateInteractingDom]);
 
   const cameraZoom = useCallback(
     (current: Viewport, factor: number, x: number, y: number) => {
@@ -633,8 +805,10 @@ export function WorldSurface({
   useEffect(() => onViewportChange?.(viewport, size), [onViewportChange, viewport, size]);
 
   useLayoutEffect(() => {
-    applyViewportToDom(viewportRef.current, true);
-  });
+    gridRendererRef.current.attach(gridCanvasRef.current);
+    edgesRendererRef.current.attach(edgesCanvasRef.current);
+    applyViewportToDom(viewportRef.current, true, true);
+  }, [applyViewportToDom, layout.islands, projection, size.width, size.height]);
 
   useLayoutEffect(() => {
     const target = surface.current;
@@ -645,6 +819,7 @@ export function WorldSurface({
       const next = { width: target.clientWidth, height: target.clientHeight };
       surfaceBoundsRef.current = target.getBoundingClientRect();
       sizeRef.current = next;
+      coveredRectRef.current = bufferedWorldWindow(committedViewportRef.current, next, 1.5, 1800);
       setSize((current) =>
         current.width === next.width && current.height === next.height ? current : next,
       );
@@ -666,6 +841,8 @@ export function WorldSurface({
 
   const glide = useCallback(
     (next: Viewport) => {
+      stopInertia();
+
       if (motionRef.current.kind === "gliding") window.clearTimeout(motionRef.current.timerId);
       commitViewport(next);
 
@@ -677,16 +854,23 @@ export function WorldSurface({
       motionRef.current = { kind: "gliding", timerId };
       setAnimate(true);
     },
-    [commitViewport, transitionMs],
+    [commitViewport, stopInertia, transitionMs],
   );
 
   useEffect(() => {
     return () => {
+      stopInertia();
+
       if (motionRef.current.kind === "gliding") window.clearTimeout(motionRef.current.timerId);
       window.clearTimeout(wheelIdleTimerRef.current);
       window.clearTimeout(virtualCommitTimerRef.current);
+
+      if (canvasDrawRafRef.current !== undefined)
+        window.cancelAnimationFrame(canvasDrawRafRef.current);
+
+      if (edgeDrawRafRef.current !== undefined) window.cancelAnimationFrame(edgeDrawRafRef.current);
     };
-  }, []);
+  }, [stopInertia]);
 
   const clear = useCallback(
     (next: Viewport): Viewport => ({ ...next, y: next.y + topInset }),
@@ -809,7 +993,7 @@ export function WorldSurface({
   const capture = useCallback(() => ({ ...viewportRef.current }), []);
 
   useEffect(
-    () => onCommands({ fit, latest, focus, createPrompt, capture, restore: glide }),
+    () => onCommands?.({ fit, latest, focus, createPrompt, capture, restore: glide }),
     [fit, latest, focus, createPrompt, capture, glide, onCommands],
   );
 
@@ -828,26 +1012,35 @@ export function WorldSurface({
     function wheel(event: WheelEvent) {
       const zooming = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.deltaY !== 0;
 
-      if (
-        !zooming &&
-        target !== null &&
-        scrollsInside(
-          event.target,
-          target,
-          worldRef.current,
-          event.deltaX,
-          event.deltaY,
-          event.shiftKey,
-        )
-      )
-        return;
+      if (!zooming && target !== null) {
+        const cached = wheelTargetCacheRef.current;
+
+        if (wheelActiveRef.current && cached.target === event.target) {
+          if (cached.scrollable) return;
+        } else {
+          const scrollable = scrollsInside(
+            event.target,
+            target,
+            worldRef.current,
+            event.deltaX,
+            event.deltaY,
+            event.shiftKey,
+          );
+
+          wheelTargetCacheRef.current = { target: event.target, scrollable };
+
+          if (scrollable) return;
+        }
+      }
+
       event.preventDefault();
 
       if (target === null) return;
+      stopInertia();
 
       if (!wheelActiveRef.current) {
         wheelActiveRef.current = true;
-        onInteractingChangeRef.current?.(true);
+        updateInteractingDom();
         surfaceBoundsRef.current = target.getBoundingClientRect();
       }
 
@@ -879,10 +1072,11 @@ export function WorldSurface({
       const input = framePanDelta.safeParse(event.detail);
 
       if (!input.success) return;
+      stopInertia();
 
       if (!wheelActiveRef.current) {
         wheelActiveRef.current = true;
-        onInteractingChangeRef.current?.(true);
+        updateInteractingDom();
       }
 
       cancelGlide();
@@ -895,20 +1089,37 @@ export function WorldSurface({
       scheduleSettleCommit();
     }
 
+    function preventGesture(event: Event) {
+      event.preventDefault();
+    }
+
     target.addEventListener("canvas-frame-pan", pan);
     target.addEventListener("wheel", wheel, { passive: false });
+    target.addEventListener("gesturestart", preventGesture, { passive: false });
+    target.addEventListener("gesturechange", preventGesture, { passive: false });
 
     return () => {
       target.removeEventListener("canvas-frame-pan", pan);
       target.removeEventListener("wheel", wheel);
+      target.removeEventListener("gesturestart", preventGesture);
+      target.removeEventListener("gesturechange", preventGesture);
     };
-  }, [cameraZoom, cancelGlide, pushCameraLive, scheduleSettleCommit]);
+  }, [
+    cameraZoom,
+    cancelGlide,
+    pushCameraLive,
+    scheduleSettleCommit,
+    stopInertia,
+    updateInteractingDom,
+  ]);
 
   function capturePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    stopInertia();
+
     if (event.button === 1) {
       event.preventDefault();
       event.stopPropagation();
-      startPan(event);
+      startPan(event, true);
 
       return;
     }
@@ -939,32 +1150,56 @@ export function WorldSurface({
     onNodeDrag?.(null);
     onIslandDrag?.(null);
     cancelGlide();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
-  function startPan(event: ReactPointerEvent<HTMLDivElement>) {
+  function startPan(event: ReactPointerEvent<HTMLDivElement>, forceMiddle = false) {
+    stopInertia();
+
     const projectBackground =
       panBackground !== undefined &&
       event.target instanceof Element &&
       event.target.matches(panBackground);
 
-    if (
-      event.button !== 1 &&
-      (event.button !== 0 || (event.target !== event.currentTarget && !projectBackground))
-    )
-      return;
+    const isBackgroundTarget = event.target === event.currentTarget || projectBackground;
 
-    if (event.button === 0) onSelect(null);
+    const isTouchBodyPan =
+      event.pointerType === "touch" &&
+      event.button === 0 &&
+      !isBackgroundTarget &&
+      !(
+        event.target instanceof Element &&
+        event.target.closest(
+          ".cnv-hud, .cnv-minimap, .cnv-node-head, .cnv-island-head, .cnv-resize-handle, button, a, input, textarea, select, [contenteditable='true']",
+        ) !== null
+      );
+
+    if (!forceMiddle && event.button !== 1) {
+      if (event.button !== 0 || (!isBackgroundTarget && !isTouchBodyPan)) return;
+    }
+
+    if (event.button === 0 && isBackgroundTarget) onSelect(null);
     cancelGlide();
     surfaceBoundsRef.current = event.currentTarget.getBoundingClientRect();
+    const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
+
     setGesture({
       kind: "pan",
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       startX: event.clientX,
       startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      lastTime: now,
+      vx: 0,
+      vy: 0,
+      moved: !isTouchBodyPan,
+      deferredCapture: isTouchBodyPan,
       origin: viewportRef.current,
     });
-    event.currentTarget.setPointerCapture(event.pointerId);
+
+    if (!isTouchBodyPan) event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
   const startNodeDrag = useCallback(
@@ -972,6 +1207,7 @@ export function WorldSurface({
       const rect = layoutRef.current.nodes.get(id);
 
       if (event.button !== 0 || rect === undefined) return;
+      stopInertia();
       event.stopPropagation();
       restoreDomDrag();
       setGesture({
@@ -983,14 +1219,15 @@ export function WorldSurface({
         origin: { x: rect.x, y: rect.y },
         position: null,
       });
-      surface.current?.setPointerCapture(event.pointerId);
+      surface.current?.setPointerCapture?.(event.pointerId);
     },
-    [restoreDomDrag, setGesture],
+    [restoreDomDrag, setGesture, stopInertia],
   );
 
   const startIslandDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, frame: IslandFrame) => {
       if (event.button !== 0) return;
+      stopInertia();
       event.stopPropagation();
       onSelectIsland?.(frame.id);
 
@@ -1005,9 +1242,9 @@ export function WorldSurface({
         origin: frame.island.offset ?? { x: 0, y: 0 },
         position: null,
       });
-      surface.current?.setPointerCapture(event.pointerId);
+      surface.current?.setPointerCapture?.(event.pointerId);
     },
-    [onIslandMove, onSelectIsland, restoreDomDrag, setGesture],
+    [onIslandMove, onSelectIsland, restoreDomDrag, setGesture, stopInertia],
   );
 
   function focusIsland(frame: IslandFrame) {
@@ -1051,6 +1288,33 @@ export function WorldSurface({
     const dy = event.clientY - current.startY;
 
     if (current.kind === "pan") {
+      if (!current.moved) {
+        if (Math.hypot(dx, dy) < 6) return;
+        current.moved = true;
+
+        if (current.deferredCapture) {
+          try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          } catch {}
+        }
+      }
+
+      if (current.pointerType === "touch") {
+        const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
+        const dt = now - current.lastTime;
+
+        if (dt > 0 && dt < 120) {
+          const instVx = (event.clientX - current.lastX) / dt;
+          const instVy = (event.clientY - current.lastY) / dt;
+          current.vx = current.vx * 0.4 + instVx * 0.6;
+          current.vy = current.vy * 0.4 + instVy * 0.6;
+        }
+
+        current.lastX = event.clientX;
+        current.lastY = event.clientY;
+        current.lastTime = now;
+      }
+
       pushCameraLive({ ...current.origin, x: current.origin.x + dx, y: current.origin.y + dy });
 
       return;
@@ -1076,6 +1340,42 @@ export function WorldSurface({
     onNodeDrag?.({ id: current.id, ...position });
   }
 
+  const startTouchInertia = useCallback(
+    (vx0: number, vy0: number) => {
+      stopInertia();
+      let vx = vx0;
+      let vy = vy0;
+      let prevTime = performance.now();
+      inertiaActiveRef.current = true;
+      updateInteractingDom();
+
+      const step = (now: number) => {
+        if (!inertiaActiveRef.current) return;
+        const dt = Math.min(32, Math.max(1, now - prevTime));
+        prevTime = now;
+        const decay = Math.exp(-dt / 140);
+        vx *= decay;
+        vy *= decay;
+        const cur = viewportRef.current;
+        pushCameraLive({ ...cur, x: cur.x + vx * dt, y: cur.y + vy * dt });
+
+        if (Math.hypot(vx, vy) < 0.02) {
+          inertiaRafRef.current = undefined;
+          inertiaActiveRef.current = false;
+          updateInteractingDom();
+          commitViewport(viewportRef.current);
+
+          return;
+        }
+
+        inertiaRafRef.current = window.requestAnimationFrame(step);
+      };
+
+      inertiaRafRef.current = window.requestAnimationFrame(step);
+    },
+    [commitViewport, pushCameraLive, stopInertia, updateInteractingDom],
+  );
+
   function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     if (gestureRef.current.kind === "pinch" && !pointers.current.has(event.pointerId)) return;
     pointers.current.delete(event.pointerId);
@@ -1089,11 +1389,20 @@ export function WorldSurface({
         setGesture({ kind: "idle" });
         commitViewport(viewportRef.current);
       } else {
+        const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
         setGesture({
           kind: "pan",
           pointerId: remaining[0],
+          pointerType: "touch",
           startX: remaining[1].x,
           startY: remaining[1].y,
+          lastX: remaining[1].x,
+          lastY: remaining[1].y,
+          lastTime: now,
+          vx: 0,
+          vy: 0,
+          moved: true,
+          deferredCapture: false,
           origin: viewportRef.current,
         });
       }
@@ -1108,7 +1417,24 @@ export function WorldSurface({
     setGesture({ kind: "idle" });
 
     if (current.kind === "pan") {
-      commitViewport(viewportRef.current);
+      if (current.pointerType === "touch" && current.moved && event.type !== "pointercancel") {
+        const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
+        const stale = now - current.lastTime > 80;
+        const speed = stale ? 0 : Math.hypot(current.vx, current.vy);
+
+        const reducedMotion =
+          typeof window !== "undefined" &&
+          typeof window.matchMedia !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        if (speed > 0.18 && !reducedMotion) {
+          startTouchInertia(current.vx, current.vy);
+
+          return;
+        }
+      }
+
+      if (current.moved) commitViewport(viewportRef.current);
 
       return;
     }
@@ -1117,9 +1443,11 @@ export function WorldSurface({
       restoreDomDrag();
     } else if (current.kind === "node") {
       dragDomRef.current = null;
+      dragOverrideRectsRef.current = null;
       onMove?.(current.id, current.position);
     } else if (current.kind === "island") {
       dragDomRef.current = null;
+      dragOverrideRectsRef.current = null;
       onIslandMove?.(current.id, current.position);
     }
 
@@ -1174,7 +1502,9 @@ export function WorldSurface({
       data-animate={animate}
       data-no-secondary-panel-swipe
       data-no-sidebar-swipe
-      data-dragging={draggingUi}
+      data-dragging="false"
+      data-interacting="false"
+      data-canvas-grid={useCanvas2d ? "true" : undefined}
       data-detail={detail}
       role="region"
       aria-label="Canvas board. Pinch or hold Command or Control while scrolling to zoom. Scroll with two fingers, drag the background or hold the middle mouse button to pan."
@@ -1216,7 +1546,14 @@ export function WorldSurface({
         onIslandDrag?.(null);
       }}
     >
-      <div ref={gridRef} className="cnv-grid" aria-hidden="true" />
+      {useCanvas2d ? (
+        <>
+          <canvas ref={gridCanvasRef} className="cnv-grid-canvas" aria-hidden="true" />
+          <canvas ref={edgesCanvasRef} className="cnv-edges-canvas" aria-hidden="true" />
+        </>
+      ) : (
+        <div ref={gridRef} className="cnv-grid" aria-hidden="true" />
+      )}
       <div
         className="cnv-hud cnv-hud-zoom"
         role="group"
@@ -1253,9 +1590,11 @@ export function WorldSurface({
         </button>
       </div>
       {empty}
-      <div ref={worldRef} className="cnv-world" data-animate={animate}>
-        {render(viewport, gestures, size)}
-      </div>
+      <EdgeLayerContext.Provider value={edgeRegistrar}>
+        <div ref={worldRef} className="cnv-world" data-animate={animate}>
+          {render(viewport, gestures, size)}
+        </div>
+      </EdgeLayerContext.Provider>
       {overlay?.(viewport, detail)}
       <div
         className="cnv-island-labels"
@@ -1340,7 +1679,7 @@ const Minimap = memo(function Minimap({
       className="cnv-minimap"
       aria-hidden="true"
       onPointerDown={(event) => {
-        if (draggable) event.currentTarget.setPointerCapture(event.pointerId);
+        if (draggable) event.currentTarget.setPointerCapture?.(event.pointerId);
         onJump(event);
       }}
       onPointerMove={(event) => {
@@ -1428,6 +1767,14 @@ function scrollsInside(
   shift: boolean,
 ): boolean {
   if (from === root || from === world || !(from instanceof Element)) return false;
+
+  if (
+    from.closest(
+      ".cnv-code, .cnv-node-content table, .cnv-node-content pre, .cnv-conversation, [data-scrollable]",
+    ) === null
+  )
+    return false;
+
   const horizontal = shift && deltaX === 0 ? deltaY : deltaX;
   const vertical = shift && deltaX === 0 ? 0 : deltaY;
 

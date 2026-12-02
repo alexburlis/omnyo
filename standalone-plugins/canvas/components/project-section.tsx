@@ -8,6 +8,7 @@ import { boundSourceSignature } from "../lib/node-rendering";
 import { BoardLayer, useBoardLayer } from "./board-layer";
 import type { NodeWorkspace } from "./node";
 import { readCachedWorkspace } from "./shared-rpc";
+import { getCachedSources, setCachedSources } from "./canvas-cache";
 import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 
@@ -44,6 +45,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   onMoveNode,
   onMoveIsland,
   onSources,
+  worldOffset,
 }: {
   section: ProjectSection;
   board: Board;
@@ -57,6 +59,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   selected: string | null;
   workspace: NodeWorkspace;
   sources: readonly SourceState[];
+  worldOffset?: { x: number; y: number };
   onSelect(sectionId: string, node: CanvasNode): void;
   onSelectIsland(sectionId: string, islandId: string): void;
   onGeometry(sectionId: string, layer: ProjectLayerModel): void;
@@ -66,8 +69,18 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
 }) {
   const rpc = useRpc<CanvasRpcContract>();
   const [sectionWorkspace, setSectionWorkspace] = useState(workspace);
-  const [sourcesState, setSourcesState] = useState<SectionSourcesState>({ kind: "empty" });
   const bound = boundSourceSignature(board.nodes);
+
+  const [sourcesState, setSourcesState] = useState<SectionSourcesState>(() => {
+    if (bound !== "") {
+      const cached = getCachedSources(section.id);
+
+      if (cached !== undefined) return { kind: "ready", bound, sources: cached };
+    }
+
+    return { kind: "empty" };
+  });
+
   const [actionError, setActionError] = useState<string | null>(null);
   const [sourceRevision, setSourceRevision] = useState(0);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -120,12 +133,21 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     };
   }, [rpc, section.originThreadId]);
 
+  const cachedSourcesHit =
+    bound !== "" &&
+    sourceRevision === 0 &&
+    getCachedSources(section.id) !== undefined &&
+    sourcesState.kind === "ready" &&
+    sourcesState.bound === bound;
+
   useEffect(() => {
     if (bound === "") {
       setSourcesState({ kind: "empty" });
 
       return;
     }
+
+    if (cachedSourcesHit) return;
 
     let active = true;
     setSourcesState((current) => ({
@@ -137,6 +159,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     void rpc.call("source.list", { board: { sectionId: section.id } }).then(
       (value) => {
         if (active) {
+          setCachedSources(section.id, value.sources);
           setSourcesState({ kind: "ready", bound, sources: value.sources });
           setActionError(null);
         }
@@ -159,7 +182,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     return () => {
       active = false;
     };
-  }, [rpc, section.id, board.revision, sourceRevision, bound]);
+  }, [rpc, section.id, board.revision, sourceRevision, bound, cachedSourcesHit]);
 
   const tilesOnly = detail === "map";
 
@@ -314,6 +337,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
         showContentAtAnyZoom={showContentAtAnyZoom}
         sources={effectiveSources}
         sourcesLoaded={loaded}
+        worldOffset={worldOffset}
         onSelectIsland={handleSelectIsland}
         onSelect={handleSelectNode}
         onNodePointerDown={handleNodePointerDown}

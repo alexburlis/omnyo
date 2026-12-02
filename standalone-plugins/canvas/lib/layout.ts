@@ -425,31 +425,98 @@ export function layoutBoard(board: Board, heights: ReadonlyMap<string, number>):
 export function union(rects: readonly Rect[]): Rect {
   if (rects.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
 
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-  const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+
+  for (const rect of rects) {
+    if (rect.x < left) left = rect.x;
+
+    if (rect.y < top) top = rect.y;
+
+    const rectRight = rect.x + rect.width;
+
+    if (rectRight > right) right = rectRight;
+
+    const rectBottom = rect.y + rect.height;
+
+    if (rectBottom > bottom) bottom = rectBottom;
+  }
 
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-export function edgePath(edge: CanvasEdge, layout: BoardLayout) {
+export interface EdgeGeometry {
+  from: string;
+  to: string;
+  label: string | null;
+  sx: number;
+  sy: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  ex: number;
+  ey: number;
+  labelX: number;
+  labelY: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function edgeGeometry(
+  edge: CanvasEdge,
+  layout: Pick<BoardLayout, "nodes">,
+): EdgeGeometry | null {
   const from = layout.nodes.get(edge.from);
   const to = layout.nodes.get(edge.to);
 
   if (from === undefined || to === undefined) return null;
 
   const forward = to.x >= from.x + from.width / 2;
-  const startX = forward ? from.x + from.width : from.x;
-  const endX = forward ? to.x : to.x + to.width;
-  const startY = from.y + Math.min(from.height / 2, 60);
-  const endY = to.y + Math.min(to.height / 2, 60);
-  const bend = Math.max(40, Math.abs(endX - startX) / 2) * (forward ? 1 : -1);
+  const sx = forward ? from.x + from.width : from.x;
+  const ex = forward ? to.x : to.x + to.width;
+  const sy = from.y + Math.min(from.height / 2, 60);
+  const ey = to.y + Math.min(to.height / 2, 60);
+  const bend = Math.max(40, Math.abs(ex - sx) / 2) * (forward ? 1 : -1);
+  const c1x = sx + bend;
+  const c1y = sy;
+  const c2x = ex - bend;
+  const c2y = ey;
 
   return {
-    d: `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`,
-    labelX: (startX + endX) / 2,
-    labelY: (startY + endY) / 2 - 6,
+    from: edge.from,
+    to: edge.to,
+    label: edge.label,
+    sx,
+    sy,
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    ex,
+    ey,
+    labelX: (sx + ex) / 2,
+    labelY: (sy + ey) / 2 - 6,
+    minX: Math.min(sx, ex, c1x, c2x),
+    minY: Math.min(sy, ey, c1y, c2y),
+    maxX: Math.max(sx, ex, c1x, c2x),
+    maxY: Math.max(sy, ey, c1y, c2y),
+  };
+}
+
+export function edgePath(edge: CanvasEdge, layout: BoardLayout) {
+  const geometry = edgeGeometry(edge, layout);
+
+  if (geometry === null) return null;
+
+  return {
+    d: `M ${geometry.sx} ${geometry.sy} C ${geometry.c1x} ${geometry.c1y}, ${geometry.c2x} ${geometry.c2y}, ${geometry.ex} ${geometry.ey}`,
+    labelX: geometry.labelX,
+    labelY: geometry.labelY,
   };
 }
 
@@ -559,14 +626,15 @@ export function worldWindow(
   viewport: Viewport,
   size: { width: number; height: number },
   overscan = 0,
+  minPadWorld = 0,
 ): Rect | null {
   if (size.width <= 0 || size.height <= 0 || viewport.zoom <= 0) return null;
   const x = -viewport.x / viewport.zoom;
   const y = -viewport.y / viewport.zoom;
   const width = size.width / viewport.zoom;
   const height = size.height / viewport.zoom;
-  const padX = width * overscan;
-  const padY = height * overscan;
+  const padX = Math.max(width * overscan, minPadWorld);
+  const padY = Math.max(height * overscan, minPadWorld);
 
   return {
     x: x - padX,

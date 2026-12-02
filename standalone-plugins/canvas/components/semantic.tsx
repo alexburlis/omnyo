@@ -12,6 +12,7 @@ interface SemanticProps {
   compact: boolean;
   canvasNavigation: boolean;
   data?: string | null;
+  initialHeight?: number;
   onHeight?(): void;
   onDocument?(): void;
 }
@@ -36,6 +37,7 @@ export function SemanticHtmlDetail({
       title={props.title}
       accent={props.accent}
       canvasNavigation={props.canvasNavigation && !props.compact}
+      initialHeight={props.initialHeight}
       onHeight={props.onHeight}
       onDocument={props.onDocument}
     />
@@ -63,6 +65,7 @@ export function SemanticLayers({
   compact,
   canvasNavigation,
   data,
+  initialHeight,
   onHeight,
   onDocument,
   children,
@@ -90,6 +93,7 @@ export function SemanticLayers({
             accent={accent}
             canvasNavigation={navigation}
             data={data}
+            initialHeight={initialHeight}
             onHeight={onHeight}
             onDocument={onDocument}
           />
@@ -118,6 +122,7 @@ export function SemanticLayers({
               accent={accent}
               canvasNavigation={navigation}
               data={data}
+              initialHeight={initialHeight}
               onHeight={onHeight}
               onDocument={onDocument}
             />

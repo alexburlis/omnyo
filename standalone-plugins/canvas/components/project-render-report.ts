@@ -3,7 +3,7 @@ import { useRpc } from "@omnyo/plugin-sdk/app";
 import type { Board, CanvasRpcContract } from "../contract";
 import type { RenderReport } from "../workspace-contract";
 import { readRenderReports } from "./render-report";
-import { useRenderReporting } from "./render-reporting";
+import { useRenderReporting, type InteractionPauseController } from "./render-reporting";
 
 export function useProjectRenderReport({
   root,
@@ -12,6 +12,7 @@ export function useProjectRenderReport({
   selectedSection,
   enabled,
   paused = false,
+  pauseController,
   onError,
 }: {
   root: RefObject<HTMLDivElement | null>;
@@ -20,6 +21,7 @@ export function useProjectRenderReport({
   selectedSection: string | null;
   enabled: boolean;
   paused?: boolean;
+  pauseController?: InteractionPauseController;
   onError(): void;
 }) {
   const rpc = useRpc<CanvasRpcContract>();
@@ -128,7 +130,7 @@ export function useProjectRenderReport({
     [boards, outlineVisible, selectedSection, rpc],
   );
 
-  useRenderReporting({ root, report, enabled, paused, onError });
+  useRenderReporting({ root, report, enabled, paused, pauseController, onError });
 
   return report;
 }

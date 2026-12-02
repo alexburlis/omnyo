@@ -1,5 +1,14 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { observeResize } from "./observer-pool";
 import {
   experimental_Icon as Icon,
@@ -122,6 +131,23 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
   const [openCardHeight, setOpenCardHeight] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const connectorsRef = useRef<SVGGElement>(null);
+
+  const cardEntriesRef = useRef(
+    new Map<
+      string,
+      {
+        el: HTMLElement;
+        baseLeft: number;
+        baseTop: number;
+        worldX: number;
+        worldY: number;
+        isOpen: boolean;
+        isAttention: boolean;
+      }
+    >(),
+  );
+
+  const connectorPathListRef = useRef<Array<SVGPathElement | null>>([]);
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
   const dragCleanup = useRef<(() => void) | null>(null);
@@ -236,6 +262,12 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
     ? openChatCardRect(screenPoint(openCard, camera), size, openCardHeight)
     : null;
 
+  useLayoutEffect(() => {
+    for (const entry of cardEntriesRef.current.values()) {
+      entry.el.style.transform = "";
+    }
+  });
+
   const syncCamera = useCallback(
     (nextCamera: Viewport) => {
       cameraRef.current = nextCamera;
@@ -266,51 +298,32 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
           )
         : null;
 
-      for (const el of container.querySelectorAll<HTMLElement>("[data-chat-card-id]")) {
-        const tid = el.dataset.chatCardId;
-
-        if (!tid) continue;
-
-        if (tid === openThreadId && activeOpenCardRect) {
-          el.style.left = `${activeOpenCardRect.x}px`;
-          el.style.top = `${activeOpenCardRect.y}px`;
+      for (const entry of cardEntriesRef.current.values()) {
+        if (entry.isOpen && activeOpenCardRect) {
+          const dx = activeOpenCardRect.x - entry.baseLeft;
+          const dy = activeOpenCardRect.y - entry.baseTop;
+          entry.el.style.transform = dx === 0 && dy === 0 ? "" : `translate3d(${dx}px, ${dy}px, 0)`;
           continue;
         }
 
-        const chat = cards.find((c) => c.threadId === tid);
+        const sx = nextCamera.x + entry.worldX * nextCamera.zoom;
+        const sy = nextCamera.y + entry.worldY * nextCamera.zoom;
 
-        if (!chat) continue;
-
-        const point =
-          drag.kind !== "idle" && drag.threadId === chat.threadId
-            ? drag
-            : {
-                x: chat.x + (project.sections.find((entry) => entry.id === chat.regionId)?.x ?? 0),
-                y: chat.y + (project.sections.find((entry) => entry.id === chat.regionId)?.y ?? 0),
-              };
-
-        const sx = nextCamera.x + point.x * nextCamera.zoom;
-        const sy = nextCamera.y + point.y * nextCamera.zoom;
-
-        if (el.classList.contains("cnv-project-attention")) {
-          el.style.left = `${Math.max(8, Math.min(size.width - 220, sx))}px`;
-          el.style.top = `${Math.max(8, Math.min(size.height - 50, sy))}px`;
-        } else {
-          el.style.left = `${sx}px`;
-          el.style.top = `${sy}px`;
-        }
+        const targetX = entry.isAttention ? Math.max(8, Math.min(size.width - 220, sx)) : sx;
+        const targetY = entry.isAttention ? Math.max(8, Math.min(size.height - 50, sy)) : sy;
+        const dx = targetX - entry.baseLeft;
+        const dy = targetY - entry.baseTop;
+        entry.el.style.transform = dx === 0 && dy === 0 ? "" : `translate3d(${dx}px, ${dy}px, 0)`;
       }
 
-      const group = connectorsRef.current;
-
-      if (group && activeOpenCardRect) {
-        const paths = group.querySelectorAll<SVGPathElement>("path");
+      if (activeOpenCardRect) {
+        const paths = connectorPathListRef.current;
         let index = 0;
 
         for (const node of connectors) {
           const path = paths[index++];
 
-          if (!path) break;
+          if (!path) continue;
 
           const line = chatConnector(activeOpenCardRect, {
             x: nextCamera.x + node.rect.x * nextCamera.zoom,
@@ -324,17 +337,7 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
         }
       }
     },
-    [
-      compact,
-      openCard,
-      size,
-      openCardHeight,
-      openThreadId,
-      cards,
-      connectors,
-      drag,
-      project.sections,
-    ],
+    [compact, openCard, size, openCardHeight, connectors, drag, project.sections],
   );
 
   useEffect(() => {
@@ -381,6 +384,8 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
 
     const initialLeft = cardElement?.style.left ?? "";
     const initialTop = cardElement?.style.top ?? "";
+
+    if (cardElement !== null) cardElement.style.transform = "";
 
     element.setPointerCapture(event.pointerId);
 
@@ -494,7 +499,7 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
       {openCardRect && camera.zoom > 0.12 ? (
         <svg className="cnv-project-chat-connectors" aria-hidden="true">
           <g ref={connectorsRef}>
-            {connectors.map((node) => {
+            {connectors.map((node, index) => {
               const line = chatConnector(openCardRect, {
                 x: camera.x + node.rect.x * camera.zoom,
                 y: camera.y + node.rect.y * camera.zoom,
@@ -505,6 +510,9 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
               return line ? (
                 <path
                   key={`${node.sectionId}:${node.nodeId}`}
+                  ref={(el) => {
+                    connectorPathListRef.current[index] = el;
+                  }}
                   d={`M${line.from.x},${line.from.y} L${line.to.x},${line.to.y}`}
                 />
               ) : null;
@@ -516,22 +524,41 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
         ? null
         : cards.map((chat) => {
             const thread = threads.find((entry) => entry.id === chat.threadId);
+            const wp = worldPoint(chat);
             const { x, y } = screenPoint(chat);
             const open = openThreadId === chat.threadId;
             const changedSection = chat.regionId ?? connectors[0]?.sectionId;
             const offscreen = x < 0 || y < 0 || x > size.width - 40 || y > size.height - 40;
 
-            if (offscreen && !open)
+            if (offscreen && !open) {
+              const ax = Math.max(8, Math.min(size.width - 220, x));
+              const ay = Math.max(8, Math.min(size.height - 50, y));
+
               return thread?.hasPendingInteraction ? (
                 <button
                   key={chat.threadId}
                   data-chat-card-id={chat.threadId}
+                  ref={(el) => {
+                    if (el) {
+                      cardEntriesRef.current.set(chat.threadId, {
+                        el,
+                        baseLeft: ax,
+                        baseTop: ay,
+                        worldX: wp.x,
+                        worldY: wp.y,
+                        isOpen: false,
+                        isAttention: true,
+                      });
+                    } else {
+                      cardEntriesRef.current.delete(chat.threadId);
+                    }
+                  }}
                   type="button"
                   className="cnv-project-attention"
                   title="This chat needs you. Click to open it."
                   style={{
-                    left: Math.max(8, Math.min(size.width - 220, x)),
-                    top: Math.max(8, Math.min(size.height - 50, y)),
+                    left: ax,
+                    top: ay,
                   }}
                   onClick={() => onOpen(chat.threadId)}
                 >
@@ -542,12 +569,35 @@ export const ProjectChatSurface = memo(function ProjectChatSurface({
                   <Icon name="ArrowRight" className="cnv-project-icon" aria-hidden />
                 </button>
               ) : null;
+            }
+
+            const baseLeft = open && openCardRect ? openCardRect.x : x;
+            const baseTop = open && openCardRect ? openCardRect.y : y;
+            let openCleanup: (() => void) | undefined;
 
             const card = (
               <section
                 key={chat.threadId}
                 data-chat-card-id={chat.threadId}
-                ref={open && !compact ? measureOpenCard : undefined}
+                ref={(el) => {
+                  if (el) {
+                    cardEntriesRef.current.set(chat.threadId, {
+                      el,
+                      baseLeft,
+                      baseTop,
+                      worldX: wp.x,
+                      worldY: wp.y,
+                      isOpen: open,
+                      isAttention: false,
+                    });
+
+                    if (open && !compact) openCleanup = measureOpenCard(el);
+                  } else {
+                    cardEntriesRef.current.delete(chat.threadId);
+                    openCleanup?.();
+                    openCleanup = undefined;
+                  }
+                }}
                 className="cnv-project-chat-card"
                 data-open={open || compact}
                 data-attention={thread?.hasPendingInteraction}

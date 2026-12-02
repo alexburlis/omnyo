@@ -201,6 +201,7 @@ function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
     "project.journal": outsideChatFixture,
     "project.redo": outsideChatFixture,
     "project.undo": outsideChatFixture,
+    "board.batch": outsideChatFixture,
 
     "node.add": () => ({ revision: 4, changeId: "4", added: ["n1"] }),
     "node.duplicate": () => ({ revision: 4, changeId: "4", id: "n1" }),

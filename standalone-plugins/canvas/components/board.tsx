@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import type { Board } from "../contract";
 import type { SourceState } from "../source-contract";
-import { fitViewport, nodeChange, worldWindow, type Rect, type Viewport } from "../lib/layout";
+import { fitViewport, nodeChange, type Rect, type Viewport } from "../lib/layout";
+import { bufferedWorldWindow } from "../lib/spatial";
 import { nextSemanticDetail, type SemanticDetail } from "../lib/semantic";
-import { BoardLayer, useBoardLayer } from "./board-layer";
+import { BoardLayer, NO_CULL_NODE_THRESHOLD, useBoardLayer } from "./board-layer";
 import type { NodeActions, NodeWorkspace } from "./node";
 import { WorldSurface, type BoardCommands } from "./world";
 
@@ -25,6 +26,7 @@ export interface BoardCanvasProps {
   onIslandMove?(id: string, offset: { x: number; y: number }): void;
   onCommands(commands: BoardCommands): void;
   onCreatePrompt?(position: { x: number; y: number }): void;
+  onInteractingChange?(interacting: boolean): void;
   topInset?: number;
 }
 
@@ -50,10 +52,10 @@ export function BoardCanvas({
   onIslandMove,
   onCommands,
   onCreatePrompt,
+  onInteractingChange,
   topInset,
 }: BoardCanvasProps) {
   const layer = useBoardLayer({ board });
-  const [interacting, setInteracting] = useState(false);
   const detailRef = useRef<SemanticDetail>("evidence");
 
   const worldNodes = useMemo(
@@ -80,7 +82,7 @@ export function BoardCanvas({
       }
       showMinimap={board.nodes.length > 0}
       selectedIsland={selectedIsland}
-      onInteractingChange={setInteracting}
+      onInteractingChange={onInteractingChange}
       onSelect={onSelect}
       onSelectIsland={onSelectIsland}
       onMove={onMove}
@@ -91,8 +93,12 @@ export function BoardCanvas({
       render={(viewport, gestures, size) => {
         const nextDetail = nextSemanticDetail(detailRef.current, viewport.zoom);
         detailRef.current = nextDetail;
-        const viewportWindow = worldWindow(viewport, size, 0.35);
-        const cullWindow = worldWindow(viewport, size, 1.25);
+        const viewportWindow = bufferedWorldWindow(viewport, size, 1.5, 2400);
+
+        const cullWindow =
+          board.nodes.length <= NO_CULL_NODE_THRESHOLD
+            ? null
+            : bufferedWorldWindow(viewport, size, 3.0, 3600);
 
         return (
           <BoardLayer
@@ -112,7 +118,6 @@ export function BoardCanvas({
             detail={nextDetail}
             viewportWindow={viewportWindow}
             cullWindow={cullWindow}
-            interacting={interacting}
             onNodePointerDown={gestures.onNodePointerDown}
             onIslandPointerDown={gestures.onIslandPointerDown}
           />

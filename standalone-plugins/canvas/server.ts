@@ -36,7 +36,9 @@ import {
   verifyInputSchema,
 } from "./contract.ts";
 import { CanvasService } from "./lib/service.ts";
+import { boundSourceSignature } from "./lib/node-rendering.ts";
 import { MediaService } from "./lib/media.ts";
+import type { MediaManifest } from "./media-contract.ts";
 import { compositionNotes, islandGroups } from "./lib/composition.ts";
 import { SourceError, SourceService } from "./lib/sources.ts";
 import { boardAddressKey, boardReferenceSchema } from "./board-contract";
@@ -47,6 +49,7 @@ import {
   sourceInputSchema,
   datasetPushInputSchema,
   sourceCredentialInputSchema,
+  type SourceState,
 } from "./source-contract.ts";
 
 export { rpcContract } from "./contract.ts";
@@ -613,6 +616,48 @@ export default function plugin(api: PluginApi): void {
       return { environmentId: environment.id, hostId: environment.hostId };
     },
     "board.get": (input) => ({ board: service.board(rpcBoard(input)) }),
+    "board.batch": (input) => {
+      const includeSources = input.includeSources !== false;
+      const includeMedia = input.includeMedia !== false;
+      const seenAssets = new Set<string>();
+
+      const entries: Array<{
+        key: string;
+        board: ReturnType<typeof service.board>;
+        sources?: SourceState[];
+      }> = [];
+
+      const mediaEntries: Array<{ assetId: string; manifest: MediaManifest }> = [];
+
+      for (const reference of input.boards) {
+        const key = boardAddressKey({ board: reference });
+        const resolved = rpcBoard({ board: reference });
+        const board = service.board(resolved);
+
+        const batchSources =
+          includeSources && board !== null && boundSourceSignature(board.nodes) !== ""
+            ? sources.list(resolved)
+            : undefined;
+
+        if (includeMedia && board !== null) {
+          for (const node of board.nodes) {
+            if (node.kind !== "image" || node.assetId === null || seenAssets.has(node.assetId))
+              continue;
+
+            seenAssets.add(node.assetId);
+            const manifest = media.manifest(node.assetId);
+
+            if (manifest !== null) mediaEntries.push({ assetId: node.assetId, manifest });
+          }
+        }
+
+        entries.push(
+          batchSources === undefined ? { key, board } : { key, board, sources: batchSources },
+        );
+      }
+
+      return { entries, media: mediaEntries };
+    },
     "board.compose": (input) => service.compose(rpcBoard(input), input, "human"),
     "board.markSeen": (input) => service.markSeen(rpcBoard(input), input.revision),
     "node.move": (input) => service.move(rpcBoard(input), input.id, input.position, "human"),

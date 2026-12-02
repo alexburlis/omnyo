@@ -7,9 +7,11 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { Board } from "../contract";
 import type { Rect, Viewport } from "../lib/layout";
+import { bufferedWorldWindow } from "../lib/spatial";
 import { nextSemanticDetail } from "../lib/semantic";
 import { rememberedHeights } from "../lib/measured-heights";
 import type { SourceState } from "../source-contract";
+import { NO_CULL_NODE_THRESHOLD } from "./board-layer";
 import {
   fitOverviewSurface,
   intersects,
@@ -149,12 +151,28 @@ export function CanvasOverview() {
 
   function render(viewport: Viewport) {
     const visible = worldWindow(viewport, size);
+    const viewportWindow = bufferedWorldWindow(viewport, size, 1.5, 2400);
     const detail = nextSemanticDetail("evidence", viewport.zoom);
     const overview = viewport.zoom < detailZoom;
     const showContent = viewport.zoom >= contentZoom;
 
+    let totalNodes = 0;
+
+    for (const row of boards.values()) {
+      if (row.kind === "ready") totalNodes += row.board.nodes.length;
+    }
+
+    const cullWindow =
+      totalNodes <= NO_CULL_NODE_THRESHOLD ? null : bufferedWorldWindow(viewport, size, 3.0, 3600);
+
     return groups.map(({ id, name, sections, chats, views, bounds, offset }) => {
       const first = sections[0];
+
+      const projectViewportWindow =
+        viewportWindow === null ? null : translate(viewportWindow, -offset.x, -offset.y);
+
+      const projectCullWindow =
+        cullWindow === null ? null : translate(cullWindow, -offset.x, -offset.y);
 
       return (
         <div
@@ -204,10 +222,13 @@ export function CanvasOverview() {
                       inView={viewport.zoom >= 0.45 && intersects(worldRect, visible)}
                       zoom={viewport.zoom}
                       detail={detail}
+                      viewportWindow={projectViewportWindow}
+                      cullWindow={projectCullWindow}
                       showContentAtAnyZoom
                       selected={selected?.sectionId === section.id ? selected.nodeId : null}
                       workspace={workspace}
                       sources={noSources}
+                      worldOffset={offset}
                       onSelect={selectNode}
                       onSelectIsland={idle}
                       onGeometry={reportLayout}
@@ -289,6 +310,7 @@ export function CanvasOverview() {
             {...projectSurfaceOptions}
             fitBounds={fitOverviewSurface}
             fitOnMount
+            liveZoomCssVar
             onViewportChange={updateSize}
             render={render}
             onSelect={() => setSelected(null)}
