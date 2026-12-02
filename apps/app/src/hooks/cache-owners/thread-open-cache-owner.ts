@@ -832,6 +832,84 @@ export function hasPersistedThreadTimelineDisplay(threadId: string): boolean {
   );
 }
 
+interface ComputePersistedDisplayBudgetArgs {
+  origin: string;
+  runtimeId: string;
+  threadId: string;
+  historySnapshot: string;
+  surfaceKey: string;
+  contextBoundarySeq: number | null;
+  now: number;
+  targetCount: number;
+}
+
+function buildEmptyPersistedDisplayRecord({
+  origin,
+  runtimeId,
+  threadId,
+  historySnapshot,
+  surfaceKey,
+  contextBoundarySeq,
+  now,
+}: Omit<
+  ComputePersistedDisplayBudgetArgs,
+  "targetCount"
+>): PersistedDisplayRecord {
+  return {
+    origin,
+    runtimeId,
+    threadId,
+    historySnapshot,
+    surfaceKey,
+    contextBoundarySeq,
+    savedAt: now,
+    accessedAt: now,
+    rows: [],
+  };
+}
+
+function computePersistedDisplayMaxBytes(
+  emptyRecord: PersistedDisplayRecord,
+  runtimeId: string,
+  targetCount: number,
+): number {
+  const recordBytes = utf8Bytes([emptyRecord]) - 2;
+
+  const envelopeBytes = utf8Bytes({
+    version: DISPLAY_CACHE_VERSION,
+    runtimeId,
+    records: [],
+  });
+
+  const distributedRowBytes =
+    Math.floor(
+      (THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES - envelopeBytes) /
+        Math.max(1, targetCount),
+    ) -
+    recordBytes +
+    1;
+
+  return Math.min(
+    THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES,
+    distributedRowBytes,
+  );
+}
+
+function hasPersistableDisplayRow(
+  rows: readonly TimelineRow[],
+  maxBytes: number,
+): boolean {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+
+    if (!row || !isCompletedDisplayRow(row)) continue;
+
+    return 2 + (utf8Bytes([row]) - 2) <= maxBytes;
+  }
+
+  return false;
+}
+
 export function schedulePersistedThreadTimelineDisplay({
   origin,
   response,
@@ -855,6 +933,24 @@ export function schedulePersistedThreadTimelineDisplay({
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
     : 1;
 
+  const preflightRecord = buildEmptyPersistedDisplayRecord({
+    origin,
+    runtimeId,
+    threadId,
+    historySnapshot,
+    surfaceKey,
+    contextBoundarySeq: response.contextBoundarySeq,
+    now: Date.now(),
+  });
+
+  const preflightMaxBytes = computePersistedDisplayMaxBytes(
+    preflightRecord,
+    runtimeId,
+    targetCount,
+  );
+
+  if (!hasPersistableDisplayRow(response.rows, preflightMaxBytes)) return;
+
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   pendingDisplayWrites.get(scope)?.cancel();
   const writeMarker = {};
@@ -876,40 +972,19 @@ export function schedulePersistedThreadTimelineDisplay({
     if (cache.runtimeId !== runtimeId) return;
     const now = Date.now();
 
-    const emptyRecord: PersistedDisplayRecord = {
+    const emptyRecord = buildEmptyPersistedDisplayRecord({
       origin,
       runtimeId,
       threadId,
       historySnapshot,
       surfaceKey,
       contextBoundarySeq: response.contextBoundarySeq,
-      savedAt: now,
-      accessedAt: now,
-      rows: [],
-    };
-
-    const recordBytes = utf8Bytes([emptyRecord]) - 2;
-
-    const envelopeBytes = utf8Bytes({
-      version: DISPLAY_CACHE_VERSION,
-      runtimeId,
-      records: [],
+      now,
     });
-
-    const distributedRowBytes =
-      Math.floor(
-        (THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES - envelopeBytes) /
-          Math.max(1, targetCount),
-      ) -
-      recordBytes +
-      1;
 
     const rows = selectPersistedDisplayRows(
       response.rows,
-      Math.min(
-        THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES,
-        distributedRowBytes,
-      ),
+      computePersistedDisplayMaxBytes(emptyRecord, runtimeId, targetCount),
     );
 
     if (rows.length === 0) return;

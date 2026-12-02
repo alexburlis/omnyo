@@ -189,7 +189,7 @@ function EmbeddedThreadChatHostedFooter({
           animateFollowLatest={
             surface.showOngoingIndicator || surface.activeThinking !== null
           }
-          shellClassName="!mx-0 !mt-0 md:!mx-0 md:!mt-0"
+          shellClassName="!mx-0 !mb-0 !mt-0 md:!mx-0 md:!mb-0 md:!mt-0"
           scrollAreaClassName="scroll-pt-4"
           contentClassName="gap-2 pt-4"
           footerClassName="chat-prompt-box"

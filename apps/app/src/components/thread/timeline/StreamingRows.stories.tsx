@@ -41,7 +41,7 @@ function PinnedTimelineStage({
     >
       <PageShell
         scrollBehavior="bottom-anchor"
-        shellClassName="!mx-0 !mt-0 md:!mx-0 md:!mt-0"
+        shellClassName="!mx-0 !mb-0 !mt-0 md:!mx-0 md:!mb-0 md:!mt-0"
         contentClassName="gap-2 pt-4"
         maxWidthClassName="max-w-none"
       >

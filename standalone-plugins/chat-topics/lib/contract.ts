@@ -1,6 +1,8 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { layoutTraceSchema, storedLayoutTraceSchema } from "./diagnostics-contract.ts";
+import { inboxStatusOrderSchema } from "./inbox-layout.ts";
+import { inboxSectionsPayloadSchema } from "./inbox-order.ts";
 import {
   tagDescriptionSchema,
   tagIconSchema,
@@ -13,6 +15,10 @@ import {
 
 const tagsOutput = z.object({ tags: z.array(tagSchema) });
 
+const inboxSectionsOutput = z.object({ sections: inboxSectionsPayloadSchema });
+
+const inboxStatusOrderOutput = z.object({ statusOrder: inboxStatusOrderSchema });
+
 export const rpcContract = defineRpcContract({
   "diagnostics.record": {
     input: z.object({ trace: layoutTraceSchema }).strict(),
@@ -21,6 +27,21 @@ export const rpcContract = defineRpcContract({
   "diagnostics.list": {
     input: z.object({}).strict(),
     output: z.object({ traces: z.array(storedLayoutTraceSchema).max(8) }),
+  },
+  "inbox.preferences.get": {
+    input: z.object({}),
+    output: z.object({
+      sections: inboxSectionsPayloadSchema.nullable(),
+      statusOrder: inboxStatusOrderSchema.nullable(),
+    }),
+  },
+  "inbox.sections.set": {
+    input: inboxSectionsPayloadSchema,
+    output: inboxSectionsOutput,
+  },
+  "inbox.statusOrder.set": {
+    input: inboxStatusOrderOutput,
+    output: inboxStatusOrderOutput,
   },
   status: {
     input: z.object({}),

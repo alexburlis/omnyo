@@ -23,12 +23,12 @@ interface PageShellProps extends PageShellBaseProps {
 }
 
 const SHELL_BLEED_CLASS =
-  "-mx-4 -mt-4 flex h-full min-h-0 flex-1 flex-col overflow-hidden md:-mx-5 md:-mt-5";
+  "-mx-4 -mb-4 -mt-4 flex h-full min-h-0 flex-1 flex-col overflow-hidden md:-mx-5 md:-mb-5 md:-mt-5";
 
 const DEFAULT_MAX_WIDTH_CLASS = "max-w-[760px]";
 
 export const THREAD_TIMELINE_SHELL_PROPS = {
-  shellClassName: "!mx-0 !mt-0 md:!mx-0 md:!mt-0",
+  shellClassName: "!mx-0 !mb-0 !mt-0 md:!mx-0 md:!mb-0 md:!mt-0",
   scrollAreaClassName: "scroll-pt-4",
   contentClassName: "gap-2 pt-4",
   footerClassName: "chat-prompt-box",
@@ -63,7 +63,7 @@ export function PageShellFooter({
       <OverflowFade placement="above" tone="background" />
       <div
         className={cn(
-          "mx-auto w-full px-4 pb-4 max-md:px-3 max-md:pb-2",
+          "mx-auto w-full px-4 pb-4 max-md:px-3 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)",
           maxWidthClassName,
           footerClassName,
         )}

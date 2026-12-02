@@ -58,13 +58,11 @@ export interface QueuedMessagesListProps {
 function QueuedMessagesCardFrame({
   attached,
   children,
-  expanded,
   height,
   queuedMessageCount,
 }: {
   attached: boolean;
   children: ReactNode;
-  expanded: boolean;
   height: number;
   queuedMessageCount: number;
 }) {
@@ -126,7 +124,6 @@ function QueuedMessagesListLoading(props: QueuedMessagesListProps) {
   return (
     <QueuedMessagesCardFrame
       attached={isAttachedToComposer(props)}
-      expanded={props.expanded}
       height={
         props.expanded
           ? getQueuedMessagesDrawerHeight(props)
@@ -149,7 +146,6 @@ function QueuedMessagesListFailure({
   return (
     <QueuedMessagesCardFrame
       attached={isAttachedToComposer(props)}
-      expanded
       height={getQueuedMessagesDrawerHeight(props)}
       queuedMessageCount={props.queuedMessages.length}
     >
@@ -187,7 +183,6 @@ export function QueuedMessagesPendingCard({
   return (
     <QueuedMessagesCardFrame
       attached={attachedToComposer}
-      expanded={expanded}
       height={
         expanded
           ? getPendingQueuedMessagesDrawerHeight(queuedMessageCount)

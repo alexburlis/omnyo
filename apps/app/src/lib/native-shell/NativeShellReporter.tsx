@@ -14,6 +14,16 @@ export function NativeShellReporter() {
   const hasReportedReady = useRef(false);
 
   useEffect(() => {
+    if (shell === null) return;
+    const root = document.documentElement;
+    root.dataset.nativePlatform = shell.handshake.platform;
+
+    return () => {
+      delete root.dataset.nativePlatform;
+    };
+  }, [shell]);
+
+  useEffect(() => {
     if (shell === null || !shell.has("safe-area")) return;
     const style = document.documentElement.style;
 

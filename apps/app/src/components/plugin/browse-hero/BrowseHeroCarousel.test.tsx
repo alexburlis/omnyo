@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
+import type { ReactNode } from "react";
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderWithoutClient,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CREATE_PLUGIN_PROMPT } from "@omnyo/client-core";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   BROWSE_ARCHETYPES,
   UTILITY_EXAMPLES,
@@ -18,6 +20,12 @@ import { BrowseArchetypeCards } from "./BrowseArchetypeCards";
 import { BrowseHeroCarousel } from "./BrowseHeroCarousel";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MINI_APP_SCENES } from "./MiniAppScenes";
+
+function render(ui: ReactNode) {
+  const { wrapper } = createQueryClientTestHarness();
+
+  return renderWithoutClient(ui, { wrapper });
+}
 
 const openComposer = vi.fn<(seed: string | undefined) => void>();
 
@@ -29,9 +37,16 @@ vi.mock("@/components/plugin/PluginNewThreadComposer", () => ({
   },
 }));
 
-vi.mock("@/hooks/mutations/thread-runtime-mutations", () => ({
-  useCreateThread: () => ({ mutateAsync: vi.fn() }),
-}));
+vi.mock(
+  "@/hooks/mutations/thread-runtime-mutations",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/hooks/mutations/thread-runtime-mutations")
+    >()),
+    useCreateThread: () => ({ mutateAsync: vi.fn() }),
+    useSendThreadMessage: () => ({ mutateAsync: vi.fn() }),
+  }),
+);
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 

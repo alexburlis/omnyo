@@ -252,6 +252,8 @@ const LOCAL_HOST_STATUS_CONNECTED_FOCUS_COOLDOWN_MS = 60_000;
 
 const LOCAL_HOST_STATUS_DISCONNECTED_FOCUS_COOLDOWN_MS = 30_000;
 
+let lastLocalHostStatusFailed = false;
+
 const localHostStatusRefreshTickAtom = atom(0);
 
 localHostStatusRefreshTickAtom.onMount = (setRefreshTick) => {
@@ -265,7 +267,10 @@ localHostStatusRefreshTickAtom.onMount = (setRefreshTick) => {
         ? LOCAL_HOST_STATUS_CONNECTED_FOCUS_COOLDOWN_MS
         : LOCAL_HOST_STATUS_DISCONNECTED_FOCUS_COOLDOWN_MS;
 
-    if (now - lastFocusRefreshAt < cooldownMs) return;
+    if (!lastLocalHostStatusFailed && now - lastFocusRefreshAt < cooldownMs) {
+      return;
+    }
+
     lastFocusRefreshAt = now;
     setRefreshTick((count) => count + 1);
   };
@@ -341,7 +346,12 @@ const localHostConnectionAtom = atom<Promise<LocalHostDaemonConnection | null>>(
 
 export const localHostStatusAtom = atom<
   Promise<HostDaemonStatusSnapshot | null>
->(async (get) => (await get(localHostConnectionAtom))?.status ?? null);
+>(async (get) => {
+  const status = (await get(localHostConnectionAtom))?.status ?? null;
+  lastLocalHostStatusFailed = status === null;
+
+  return status;
+});
 
 export const localHostDaemonReachableAtom = atom<Promise<boolean>>(
   async (get) => {

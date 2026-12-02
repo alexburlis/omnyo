@@ -409,10 +409,17 @@ describe("thread runtime mutations", () => {
         queryClient.getQueryData<ThreadTimelineResponse>(
           threadTimelineQueryKey("thread-1"),
         ),
-      ).toMatchObject({
-        activePromptMode: { mode: "plan" },
-        goal: { status: "active" },
-      });
+      ).toMatchObject(
+        _label === "Plan"
+          ? {
+              activePromptMode: null,
+              goal: { status: "active" },
+            }
+          : {
+              activePromptMode: { mode: "plan" },
+              goal: null,
+            },
+      );
 
       cancellation.resolve({ ok: true });
       await act(async () => {

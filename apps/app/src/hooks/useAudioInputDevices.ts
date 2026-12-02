@@ -14,13 +14,44 @@ const DEFAULT_AUDIO_INPUT_DEVICE_ID = "default";
 
 const AUDIO_DEVICE_FOCUS_COOLDOWN_MS = 5_000;
 
-let cachedAudioInputDevices: AudioInputDeviceOption[] = [];
+interface AudioDeviceCacheEntry {
+  devices: AudioInputDeviceOption[];
+  hasDeviceAccess: boolean;
+  lastFocusRefreshAt: number;
+  inFlightEnumeration: Promise<MediaDeviceInfo[]> | null;
+}
 
-let cachedHasAudioDeviceAccess = false;
+const audioDeviceCacheByMediaDevices = new WeakMap<
+  MediaDevices,
+  AudioDeviceCacheEntry
+>();
 
-let lastAudioFocusRefreshAt = 0;
+function getAudioDeviceCache(
+  mediaDevices: MediaDevices | null,
+): AudioDeviceCacheEntry {
+  if (mediaDevices === null) {
+    return {
+      devices: [],
+      hasDeviceAccess: false,
+      lastFocusRefreshAt: 0,
+      inFlightEnumeration: null,
+    };
+  }
 
-let inFlightAudioEnumeration: Promise<MediaDeviceInfo[]> | null = null;
+  let entry = audioDeviceCacheByMediaDevices.get(mediaDevices);
+
+  if (entry === undefined) {
+    entry = {
+      devices: [],
+      hasDeviceAccess: false,
+      lastFocusRefreshAt: 0,
+      inFlightEnumeration: null,
+    };
+    audioDeviceCacheByMediaDevices.set(mediaDevices, entry);
+  }
+
+  return entry;
+}
 
 function getMediaDevices(): MediaDevices | null {
   if (
@@ -95,13 +126,13 @@ function stopMediaStream(stream: MediaStream | null): void {
 
 export function useAudioInputDevices() {
   const [devices, setDevices] = useState<AudioInputDeviceOption[]>(
-    () => cachedAudioInputDevices,
+    () => getAudioDeviceCache(getMediaDevices()).devices,
   );
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [hasDeviceAccess, setHasDeviceAccess] = useState(
-    () => cachedHasAudioDeviceAccess,
+    () => getAudioDeviceCache(getMediaDevices()).hasDeviceAccess,
   );
 
   const [isLoading, setIsLoading] = useState(false);
@@ -116,13 +147,13 @@ export function useAudioInputDevices() {
       setIsSupported(mediaDevices !== null);
 
       if (mediaDevices === null) {
-        cachedAudioInputDevices = [];
         setDevices([]);
         setErrorMessage(null);
 
         return;
       }
 
+      const cache = getAudioDeviceCache(mediaDevices);
       setIsLoading(true);
       let permissionStream: MediaStream | null = null;
 
@@ -132,15 +163,15 @@ export function useAudioInputDevices() {
         }
 
         const enumerate = () => {
-          if (inFlightAudioEnumeration === null) {
-            inFlightAudioEnumeration = mediaDevices
+          if (cache.inFlightEnumeration === null) {
+            cache.inFlightEnumeration = mediaDevices
               .enumerateDevices()
               .finally(() => {
-                inFlightAudioEnumeration = null;
+                cache.inFlightEnumeration = null;
               });
           }
 
-          return inFlightAudioEnumeration;
+          return cache.inFlightEnumeration;
         };
 
         const availableDevices = await enumerate();
@@ -151,12 +182,12 @@ export function useAudioInputDevices() {
             (device) => device.kind === "audioinput" && device.label.length > 0,
           )
         ) {
-          cachedHasAudioDeviceAccess = true;
+          cache.hasDeviceAccess = true;
           setHasDeviceAccess(true);
         }
 
         const nextDevices = audioInputDeviceOptions(availableDevices);
-        cachedAudioInputDevices = nextDevices;
+        cache.devices = nextDevices;
         setDevices(nextDevices);
         setErrorMessage(null);
       } catch (error) {
@@ -177,31 +208,33 @@ export function useAudioInputDevices() {
       return;
     }
 
+    const cache = getAudioDeviceCache(mediaDevices);
+
     if (!isNativeIosShell()) {
       const now = Date.now();
 
       if (
-        cachedAudioInputDevices.length === 0 ||
-        now - lastAudioFocusRefreshAt >= AUDIO_DEVICE_FOCUS_COOLDOWN_MS
+        cache.devices.length === 0 ||
+        now - cache.lastFocusRefreshAt >= AUDIO_DEVICE_FOCUS_COOLDOWN_MS
       ) {
-        lastAudioFocusRefreshAt = now;
+        cache.lastFocusRefreshAt = now;
         void refresh();
       }
     }
 
     const handleDeviceChange = () => {
-      lastAudioFocusRefreshAt = Date.now();
+      cache.lastFocusRefreshAt = Date.now();
       void refresh();
     };
 
     const handleResumeRefresh = () => {
       const now = Date.now();
 
-      if (now - lastAudioFocusRefreshAt < AUDIO_DEVICE_FOCUS_COOLDOWN_MS) {
+      if (now - cache.lastFocusRefreshAt < AUDIO_DEVICE_FOCUS_COOLDOWN_MS) {
         return;
       }
 
-      lastAudioFocusRefreshAt = now;
+      cache.lastFocusRefreshAt = now;
       void refresh();
     };
 

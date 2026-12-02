@@ -5,7 +5,10 @@ import type { SystemConfigResponse } from "@omnyo/server-contract";
 export function hydrateSystemConfigKeybindings(
   config: SystemConfigResponse,
 ): SystemConfigResponse {
-  if (config.defaultKeybindings.length > 0) {
+  if (
+    !Array.isArray(config.defaultKeybindings) ||
+    config.defaultKeybindings.length > 0
+  ) {
     return config;
   }
 
@@ -14,7 +17,7 @@ export function hydrateSystemConfigKeybindings(
     defaultKeybindings: DEFAULT_APP_KEYBINDINGS,
     keybindings: applyAppKeybindingOverrides(
       DEFAULT_APP_KEYBINDINGS,
-      config.keybindingOverrides,
+      config.keybindingOverrides ?? [],
     ),
   };
 }

@@ -18,7 +18,8 @@ export function isRouteLoadingSkeletonMounted(): boolean {
 
 const SHELL_CLASS = "flex h-full min-h-0 flex-1 flex-col overflow-hidden";
 
-const STANDALONE_SHELL_BLEED_CLASS = "-mx-4 -mt-4 md:-mx-5 md:-mt-5";
+const STANDALONE_SHELL_BLEED_CLASS =
+  "-mx-4 -mb-4 -mt-4 md:-mx-5 md:-mb-5 md:-mt-5";
 
 export function RouteLoadingSkeleton({
   children,
@@ -61,7 +62,7 @@ export function RouteLoadingSkeleton({
       <div className="mx-auto min-h-0 w-full max-w-[760px] flex-1 overflow-hidden px-4">
         {children}
       </div>
-      <div className="mx-auto w-full max-w-[760px] shrink-0 px-4 pb-4">
+      <div className="mx-auto w-full max-w-[760px] shrink-0 px-4 pb-4 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)">
         <Skeleton className="h-24 w-full rounded-xl" />
       </div>
     </div>

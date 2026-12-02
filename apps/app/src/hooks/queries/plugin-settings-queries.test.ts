@@ -218,10 +218,10 @@ describe("plugin list envelope", () => {
   });
 
   it("rejects a list containing rows missing server-mandated fields", async () => {
-    const { updateState, ...noUpdateState } = ROW;
-    const { provenance, ...noProvenance } = ROW;
-    const { sourceDisplay, ...noSourceDisplay } = ROW;
-    const { isOrphanedBuiltin, ...noOrphanedBuiltin } = ROW;
+    const { updateState: _updateState, ...noUpdateState } = ROW;
+    const { provenance: _provenance, ...noProvenance } = ROW;
+    const { sourceDisplay: _sourceDisplay, ...noSourceDisplay } = ROW;
+    const { isOrphanedBuiltin: _isOrphanedBuiltin, ...noOrphanedBuiltin } = ROW;
     await expect(
       listPlugins(
         fetchReturning({

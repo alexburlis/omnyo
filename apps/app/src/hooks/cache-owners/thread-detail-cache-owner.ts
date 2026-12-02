@@ -39,7 +39,7 @@ interface ThreadDetailBootstrapIngestionArgs {
 function stripThreadIncludes(
   thread: ThreadWithIncludesResponse,
 ): ThreadResponse {
-  const { environment, host, ...threadResponse } = thread;
+  const { environment: _environment, host: _host, ...threadResponse } = thread;
 
   return threadResponse;
 }

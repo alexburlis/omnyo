@@ -6,6 +6,19 @@ import { nameInputSchema } from "./lib/naming.ts";
 import { CHANGED_CHANNEL, type ChangedPayload } from "./lib/records.ts";
 import { createFirstTurnLedger } from "./lib/first-turn.ts";
 import {
+  inboxStatusOrderSchema,
+  normalizeInboxStatusOrder,
+  sameStatusOrder,
+  statusOrderFromEntries,
+  type InboxStatusOrderEntries,
+} from "./lib/inbox-layout.ts";
+import {
+  inboxSectionsPayloadSchema,
+  normalizeInboxSectionsPayload,
+  sameInboxSectionsPayload,
+  type InboxSectionsPayload,
+} from "./lib/inbox-order.ts";
+import {
   DEFAULT_TAGS,
   NO_TAG,
   accepts,
@@ -29,6 +42,10 @@ import {
 const toolName = "chat_topics_set_name";
 
 const TAGS_KEY = "tags";
+
+const INBOX_SECTIONS_KEY = "inboxSections";
+
+const INBOX_STATUS_ORDER_KEY = "inboxStatusOrder";
 
 const namingInstruction = `Early in this first response, call chat_topics_set_name once. The title names this chat's specific subject in 2–5 words, at most 48 characters, so a busy owner recognizes it in a list. Name the subject, not the request: no filler such as "Help with", no trailing punctuation, never a truncated copy of the prompt. Good: "Cybersecurity audit coverage", "Sidebar inline rename". Bad: "Do we have good coverage for", "Help with GitHub CLI".`;
 
@@ -134,6 +151,59 @@ export default async function plugin(api: PluginApi): Promise<void> {
     storedTags === null || storedTags === undefined
       ? DEFAULT_TAGS
       : tagListSchema.parse(storedTags);
+
+  const storedInboxSections = await api.storage.kv.get(INBOX_SECTIONS_KEY);
+
+  let inboxSections: InboxSectionsPayload | null = (() => {
+    if (storedInboxSections === null || storedInboxSections === undefined) return null;
+    const parsed = inboxSectionsPayloadSchema.safeParse(storedInboxSections);
+
+    return parsed.success ? normalizeInboxSectionsPayload(parsed.data) : null;
+  })();
+
+  const storedInboxStatusOrder = await api.storage.kv.get(INBOX_STATUS_ORDER_KEY);
+
+  let inboxStatusOrder: InboxStatusOrderEntries | null = (() => {
+    if (storedInboxStatusOrder === null || storedInboxStatusOrder === undefined) return null;
+    const parsed = inboxStatusOrderSchema.safeParse(storedInboxStatusOrder);
+
+    return parsed.success ? normalizeInboxStatusOrder(parsed.data) : null;
+  })();
+
+  function setInboxSections(nextRaw: InboxSectionsPayload) {
+    return mutateMetadata("inboxSections", async () => {
+      const next = normalizeInboxSectionsPayload(nextRaw);
+
+      if (inboxSections !== null && sameInboxSectionsPayload(inboxSections, next)) {
+        return { sections: inboxSections };
+      }
+
+      await api.storage.kv.set(INBOX_SECTIONS_KEY, next);
+      inboxSections = next;
+      publish({ kind: "inbox-sections", sections: next });
+
+      return { sections: next };
+    });
+  }
+
+  function setInboxStatusOrder(entries: InboxStatusOrderEntries) {
+    return mutateMetadata("inboxStatusOrder", async () => {
+      const next = normalizeInboxStatusOrder(entries);
+
+      if (
+        inboxStatusOrder !== null &&
+        sameStatusOrder(statusOrderFromEntries(inboxStatusOrder), statusOrderFromEntries(next))
+      ) {
+        return { statusOrder: inboxStatusOrder };
+      }
+
+      await api.storage.kv.set(INBOX_STATUS_ORDER_KEY, next);
+      inboxStatusOrder = next;
+      publish({ kind: "inbox-status-order", statusOrder: next });
+
+      return { statusOrder: next };
+    });
+  }
 
   function publish(payload: ChangedPayload) {
     api.realtime.publish(CHANGED_CHANNEL, payload);
@@ -378,6 +448,12 @@ export default async function plugin(api: PluginApi): Promise<void> {
 
         return { stored: true as const };
       }),
+    "inbox.preferences.get": () => ({
+      sections: inboxSections,
+      statusOrder: inboxStatusOrder,
+    }),
+    "inbox.sections.set": (next) => setInboxSections(next),
+    "inbox.statusOrder.set": ({ statusOrder }) => setInboxStatusOrder(statusOrder),
     status,
     "tags.list": () => ({ tags: [...tags] }),
     "tag.set": ({ threadId, tagId }) => setTag(threadId, tagId),

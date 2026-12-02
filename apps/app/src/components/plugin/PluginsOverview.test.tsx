@@ -316,7 +316,7 @@ describe("PluginsOverview", () => {
     await screen.findByTestId("plugin-row-automations");
     await waitFor(() => {
       expect(requestCount("/plugins/updates/check")).toBe(1);
-      expect(requestCount("/api/v1/plugins")).toBeGreaterThan(1);
+      expect(requestCount("/api/v1/plugins")).toBe(1);
     });
     fireEvent.change(
       screen.getByRole("textbox", { name: "Search installed plugins" }),
@@ -331,7 +331,7 @@ describe("PluginsOverview", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "switch-to-installed" }),
     );
-    await waitFor(() => expect(requestCount("/plugins/updates/check")).toBe(2));
+    await waitFor(() => expect(requestCount("/plugins/updates/check")).toBe(1));
   });
 
   it("clears only Source while retaining search, category, and sort", async () => {

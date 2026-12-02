@@ -27,11 +27,19 @@
   padding: 6px 2px;
   background: var(--sidebar, var(--background));
 }
+[data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
+  background: color-mix(in oklab, var(--sidebar, var(--background)) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+[data-sidebar="panel"][data-vaul-drawer-direction] .ctf-bar {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
 .ct-task-footer {
   flex: none;
   min-width: 0;
   margin: 0 8px;
-  padding: 4px 0 max(4px, env(safe-area-inset-bottom));
+  padding: 4px 0;
   border-top: 1px solid color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 .ct-thread-usage {

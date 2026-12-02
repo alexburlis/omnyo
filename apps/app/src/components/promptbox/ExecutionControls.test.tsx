@@ -149,7 +149,7 @@ describe("ExecutionControls", () => {
       name: "Provider, model and reasoning",
     });
 
-    expect(trigger.textContent).toContain("o4-mini");
+    expect(trigger.textContent).toContain("o4-Mini");
     expect(trigger.textContent).not.toContain("Failed to load models");
   });
 

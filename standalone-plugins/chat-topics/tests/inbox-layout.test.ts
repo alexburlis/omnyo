@@ -8,7 +8,10 @@ import {
   recentlyChanged,
   revealAbove,
   shownCards,
+  normalizeInboxStatusOrder,
   orderInboxStatusRows,
+  sameStatusOrder,
+  statusOrderFromEntries,
   type ArrangeInput,
   type InboxLayout,
 } from "../lib/inbox-layout.ts";
@@ -197,5 +200,22 @@ describe("Inbox status group order", () => {
       "newer-ready",
       "older-ready",
     ]);
+  });
+
+  it("normalizes and compares synced status order maps", () => {
+    const normalized = normalizeInboxStatusOrder([
+      ["", ["a"]],
+      ["need", ["t1", "", "t1", "t2"]],
+      ["empty", []],
+    ]);
+
+    assert.deepEqual(normalized, [["need", ["t1", "t2"]]]);
+
+    const a = statusOrderFromEntries(normalized);
+    const b = statusOrderFromEntries([["need", ["t1", "t2"]]]);
+    const c = statusOrderFromEntries([["need", ["t2", "t1"]]]);
+
+    assert.equal(sameStatusOrder(a, b), true);
+    assert.equal(sameStatusOrder(a, c), false);
   });
 });

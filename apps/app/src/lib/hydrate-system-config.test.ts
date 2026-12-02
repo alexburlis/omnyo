@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyAppKeybindingOverrides } from "@omnyo/domain";
 import { DEFAULT_APP_KEYBINDINGS } from "@omnyo/domain/default-app-keybindings";
 import type { SystemConfigResponse } from "@omnyo/server-contract";
 import { hydrateSystemConfigKeybindings } from "./hydrate-system-config";
@@ -21,17 +22,28 @@ function minimalSystemConfig(
     keybindings: [],
     defaultKeybindings: [],
     keybindingOverrides: [],
-    experiments: {},
+    experiments: {
+      autoCompactBeforeCacheExpiry: false,
+      performanceDiagnostics: false,
+      serverMove: false,
+    },
     performanceDiagnosticsAvailable: false,
     appearance: {
       themeId: "default",
       customCss: null,
       faviconColor: "default",
-      resolvedCodeTheme: "github-dark",
-    } as SystemConfigResponse["appearance"],
+      resolvedCodeTheme: {
+        dark: "github-dark",
+        light: "github-light",
+        files: {},
+      },
+    },
     customThemes: [],
     pluginThemes: [],
-    featureFlags: {},
+    featureFlags: {
+      placeholder: false,
+      timelineWindowEventBudget: 1000,
+    },
     hostDaemonPort: 38887,
     localHelperPorts: [38887],
     serverUrl: "http://127.0.0.1:38886",
@@ -79,7 +91,7 @@ describe("hydrateSystemConfigKeybindings", () => {
 
     const config = minimalSystemConfig({
       defaultKeybindings: customDefaults,
-      keybindings: customDefaults,
+      keybindings: applyAppKeybindingOverrides(customDefaults, []),
     });
 
     expect(hydrateSystemConfigKeybindings(config)).toBe(config);

@@ -48,6 +48,7 @@
     --omnyo-window-frame-top: 0px;
     --omnyo-window-frame-lip: 0px;
     --omnyo-app-footer-height: 40px;
+    --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
@@ -108,6 +109,50 @@
   @media (display-mode: standalone) {
     :root {
       --omnyo-shell-height: 100lvh;
+    }
+  }
+
+  html[data-native-platform="ios"] {
+    --omnyo-ios-bottom-trim: 14px;
+  }
+
+  body {
+    --omnyo-raw-safe-bottom: var(
+      --omnyo-safe-area-bottom,
+      env(safe-area-inset-bottom, 0px)
+    );
+    --omnyo-effective-safe-bottom: var(--omnyo-raw-safe-bottom);
+    --omnyo-compact-composer-pb: max(
+      0px,
+      calc(0.5rem - var(--omnyo-effective-safe-bottom))
+    );
+  }
+
+  html[data-native-platform="ios"] body {
+    --omnyo-effective-safe-bottom: min(
+      var(--omnyo-raw-safe-bottom),
+      max(
+        20px,
+        calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
+      )
+    );
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    @media (max-width: 767px) {
+      :root {
+        --omnyo-ios-bottom-trim: 14px;
+      }
+
+      html:not([data-native-platform="android"]) body {
+        --omnyo-effective-safe-bottom: min(
+          var(--omnyo-raw-safe-bottom),
+          max(
+            20px,
+            calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
+          )
+        );
+      }
     }
   }
 
@@ -1881,6 +1926,39 @@
     .omnyo-card-lift:hover {
       translate: none;
     }
+  }
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction] {
+  background-color: var(--material-drawer-surface);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(185%);
+  border-right: 0.5px solid var(--material-drawer-border);
+  box-shadow:
+    inset -0.5px 0 0 var(--material-drawer-highlight),
+    var(--material-drawer-shadow);
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
+    [data-vaul-animate="false"]
+  ) {
+  box-shadow: none;
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction]
+  [data-overflow-fade-tone="sidebar"] {
+  display: none;
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction]
+  [data-testid="app-nav-rail"] {
+  --omnyo-rail-surface: var(--material-drawer-surface);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-sidebar="panel"][data-vaul-drawer-direction] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

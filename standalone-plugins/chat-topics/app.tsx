@@ -72,6 +72,7 @@ import { familyChildCount } from "./lib/subagents.ts";
 import { findTag, type Tag } from "./lib/tags.ts";
 import { useSubchatExpansion } from "./lib/subchat-expansion.ts";
 import { useTags } from "./lib/use-tags.ts";
+import { useInboxPreferencesSync } from "./lib/use-inbox-sync.ts";
 import "./app.css";
 import "./task-manager.css";
 
@@ -579,6 +580,7 @@ function ChatList(props: PluginThreadListProps) {
   const byId = useMemo(() => new Map(visible.map((thread) => [thread.id, thread])), [visible]);
   const ids = useMemo(() => visible.map((thread) => thread.id), [visible]);
   const allThreads = useMemo(() => visible.map(groupThreadOf), [visible]);
+  useInboxPreferencesSync();
   const tagState = useTags(ids);
   const { tags, tagIdOf, setTag } = tagState;
 

@@ -36,6 +36,16 @@ export interface InboxSections {
   showEmpty: boolean;
 }
 
+export const inboxSectionKeySchema = z.enum(INBOX_SECTION_KEYS);
+
+export const inboxSectionsPayloadSchema = z.object({
+  order: z.array(inboxSectionKeySchema),
+  hidden: z.array(inboxSectionKeySchema),
+  showEmpty: z.boolean(),
+});
+
+export type InboxSectionsPayload = z.infer<typeof inboxSectionsPayloadSchema>;
+
 const ORDER_KEY = "chat-topics:inbox-order";
 
 const HIDDEN_KEY = "chat-topics:inbox-hidden";
@@ -116,9 +126,59 @@ export function isDefaultSections(sections: InboxSections): boolean {
   );
 }
 
+export function normalizeInboxSectionsPayload(raw: {
+  order: readonly string[];
+  hidden: readonly string[];
+  showEmpty: boolean;
+}): InboxSectionsPayload {
+  return {
+    order: normalizeOrder(raw.order),
+    hidden: [...normalizeHidden(raw.hidden)].sort(),
+    showEmpty: raw.showEmpty,
+  };
+}
+
+export function serializeInboxSections(sections: InboxSections): InboxSectionsPayload {
+  return {
+    order: [...sections.order],
+    hidden: [...sections.hidden].sort(),
+    showEmpty: sections.showEmpty,
+  };
+}
+
+export function sameInboxSections(left: InboxSections, right: InboxSections): boolean {
+  return (
+    sameOrder(left.order, right.order) &&
+    left.hidden.size === right.hidden.size &&
+    [...left.hidden].every((key) => right.hidden.has(key)) &&
+    left.showEmpty === right.showEmpty
+  );
+}
+
+export function sameInboxSectionsPayload(
+  left: InboxSectionsPayload,
+  right: InboxSectionsPayload,
+): boolean {
+  return (
+    left.showEmpty === right.showEmpty &&
+    sameOrder(left.order, right.order) &&
+    sameOrder(left.hidden, right.hidden)
+  );
+}
+
 let current: InboxSections | null = null;
 
+let persister: ((next: InboxSections) => void) | null = null;
+
 const listeners = new Set<() => void>();
+
+export function setInboxSectionsPersister(next: ((sections: InboxSections) => void) | null) {
+  persister = next;
+}
+
+export function readCurrentInboxSections(): InboxSections {
+  return snapshot();
+}
 
 function readSections(): InboxSections {
   return {
@@ -143,6 +203,37 @@ function publish(next: InboxSections) {
   emit();
 }
 
+function persistAndPublish(next: InboxSections) {
+  publish(next);
+  persister?.(next);
+}
+
+export function applySyncedInboxSections(payload: {
+  order: readonly string[];
+  hidden: readonly string[];
+  showEmpty: boolean;
+}) {
+  const normalized = normalizeInboxSectionsPayload(payload);
+
+  const next: InboxSections = {
+    order: normalized.order,
+    hidden: new Set(normalized.hidden),
+    showEmpty: normalized.showEmpty,
+  };
+
+  if (sameOrder(next.order, INBOX_SECTION_KEYS)) removeStored(ORDER_KEY);
+  else writeStored(ORDER_KEY, next.order);
+
+  if (next.hidden.size === 0) removeStored(HIDDEN_KEY);
+  else writeStored(HIDDEN_KEY, normalized.hidden);
+
+  if (next.showEmpty === DEFAULT_SHOW_EMPTY) removeStored(SHOW_EMPTY_KEY);
+  else writeStored(SHOW_EMPTY_KEY, next.showEmpty);
+
+  if (sameInboxSections(snapshot(), next)) return;
+  publish(next);
+}
+
 function onStorage(event: StorageEvent) {
   if (event.key !== null && !STORED_KEYS.has(event.key)) return;
   current = null;
@@ -165,7 +256,7 @@ function reorder(order: InboxSectionKey[]) {
 
   if (sameOrder(order, sections.order)) return;
   writeStored(ORDER_KEY, order);
-  publish({ ...sections, order });
+  persistAndPublish({ ...sections, order });
 }
 
 export function moveInboxSection(
@@ -189,7 +280,7 @@ export function setInboxSectionShown(key: InboxSectionKey, shown: boolean) {
   if (shown) hidden.delete(key);
   else hidden.add(key);
   writeStored(HIDDEN_KEY, [...hidden]);
-  publish({ ...sections, hidden });
+  persistAndPublish({ ...sections, hidden });
 }
 
 export function setInboxShowEmpty(showEmpty: boolean) {
@@ -197,12 +288,16 @@ export function setInboxShowEmpty(showEmpty: boolean) {
 
   if (sections.showEmpty === showEmpty) return;
   writeStored(SHOW_EMPTY_KEY, showEmpty);
-  publish({ ...sections, showEmpty });
+  persistAndPublish({ ...sections, showEmpty });
 }
 
 export function resetInboxSections() {
   for (const key of STORED_KEYS) removeStored(key);
-  publish({ order: [...INBOX_SECTION_KEYS], hidden: new Set(), showEmpty: DEFAULT_SHOW_EMPTY });
+  persistAndPublish({
+    order: [...INBOX_SECTION_KEYS],
+    hidden: new Set(),
+    showEmpty: DEFAULT_SHOW_EMPTY,
+  });
 }
 
 export function useInboxSections(): InboxSections {

@@ -9,8 +9,10 @@ import {
   stepInboxSection,
   useInboxSections,
 } from "../lib/inbox-order.ts";
+import { useInboxPreferencesSync } from "../lib/use-inbox-sync.ts";
 
 export function InboxSectionSettings() {
+  useInboxPreferencesSync();
   const sections = useInboxSections();
   const last = sections.order.length - 1;
 
@@ -19,7 +21,7 @@ export function InboxSectionSettings() {
       <p className="ct-tags-hint">
         Choose which Inbox sections appear and in what order. Needs you can’t be hidden, and
         sections with no chats stay out unless you show empty sections. You can also right-click the
-        Inbox. This device remembers your choice.
+        Inbox. Your choice syncs across your devices.
       </p>
       <ol className="grid gap-1.5 m-0 p-0 list-none" aria-label="Inbox sections">
         {sections.order.map((key, index) => {

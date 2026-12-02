@@ -31,12 +31,20 @@ const viewportState = vi.hoisted(() => ({
   macosChrome: false,
 }));
 
-vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
-  useIsCompactViewport: () => viewportState.compact,
-  CompactViewportOverrideProvider: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
+vi.mock(
+  "@omnyo/shared-ui/hooks/use-compact-viewport",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@omnyo/shared-ui/hooks/use-compact-viewport")
+    >()),
+    useIsCompactViewport: () => viewportState.compact,
+    CompactViewportOverrideProvider: ({
+      children,
+    }: {
+      children: ReactNode;
+    }) => <>{children}</>,
+  }),
+);
 
 vi.mock("@/components/sidebar/AppSidebar", () => ({
   AppSidebar: () => <aside data-testid="app-sidebar" />,

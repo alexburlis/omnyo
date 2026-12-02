@@ -37,7 +37,6 @@ import {
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
-  type PluginRegistrationSet,
 } from "@/lib/plugin-slots";
 import { makePluginRegistrationSet as emptyRegistrationSet } from "@/test/fixtures/plugins";
 

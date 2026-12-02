@@ -124,7 +124,7 @@ export function RootComposeCompactHome({
         <div ref={composerFadeRef} data-testid="root-compose-compact-fade">
           <OverflowFade placement="above" tone="background" size="lg" />
         </div>
-        <div className="bg-background pb-4">
+        <div className="bg-background pb-(--omnyo-compact-composer-pb,0.5rem)">
           <div className={COMPACT_HOME_COLUMN_CLASS}>{composer}</div>
         </div>
       </div>

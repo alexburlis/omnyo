@@ -319,10 +319,53 @@ it.each([true, undefined, false])(
             diagnostic: expect.objectContaining({
               operation: "thread-startup",
               commandErrorCode: "command_failed",
+              failureClass: "internal",
             }),
           }),
         );
       }
+    });
+  },
+);
+
+it.each([
+  ["provider_bridge_unavailable", "connection"],
+  ["credential_rejected", "upstream-rejected"],
+  ["command_failed", "internal"],
+] as const)(
+  "maps startup command error code %s to failureClass %s",
+  async (commandErrorCode, expectedFailureClass) => {
+    const capture = vi
+      .spyOn(reporting, "captureProcessError")
+      .mockImplementation(() => {});
+
+    await withTestHarness(async (harness) => {
+      const { thread } = seedFailure(harness, null);
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        sequence:
+          getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+        type: "system/error",
+        scope: { kind: "thread" },
+        data: {
+          code: "thread_command_failed",
+          commandErrorCode,
+          expectedFailure: false,
+          message: "private-provider-message",
+        },
+      });
+      captureActionableProviderFailures(harness.db, [thread.id]);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({
+          diagnostic: expect.objectContaining({
+            operation: "thread-startup",
+            commandErrorCode,
+            failureClass: expectedFailureClass,
+          }),
+        }),
+      );
     });
   },
 );
@@ -355,6 +398,7 @@ it("maps unknown startup command error codes to other without leaking raw string
         diagnostic: expect.objectContaining({
           operation: "thread-startup",
           commandErrorCode: "other",
+          failureClass: "unknown",
         }),
       }),
     );

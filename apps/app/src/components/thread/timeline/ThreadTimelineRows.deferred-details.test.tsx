@@ -18,6 +18,7 @@ import {
   turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { HEAVY_PAYLOAD_GC_TIME_MS } from "@/hooks/queries/query-policies";
 import { sdk } from "@/lib/sdk";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
@@ -94,7 +95,9 @@ describe("deferred timeline details", () => {
     ).toBeTruthy();
     vi.useFakeTimers();
     first.unmount();
-    await act(async () => vi.advanceTimersByTimeAsync(65_000));
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(HEAVY_PAYLOAD_GC_TIME_MS + 5_000),
+    );
 
     const returned = renderExpandedRow(deferredTurn, harness);
     expect(screen.getByText("A retained completed answer.")).toBeTruthy();
@@ -103,7 +106,7 @@ describe("deferred timeline details", () => {
     vi.useRealTimers();
   });
 
-  it("refetches an oversized completed detail after the one-minute heavy-payload window", async () => {
+  it("refetches an oversized completed detail after the heavy-payload GC window", async () => {
     const largeOutput = "x".repeat(17 * 1024);
 
     const deferredCommand: TimelineRow = {
@@ -140,7 +143,9 @@ describe("deferred timeline details", () => {
     expect((await screen.findByText(/x{200}/)).textContent).toContain("x");
     vi.useFakeTimers();
     first.unmount();
-    await act(async () => vi.advanceTimersByTimeAsync(65_000));
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(HEAVY_PAYLOAD_GC_TIME_MS + 5_000),
+    );
 
     vi.useRealTimers();
     const returned = renderExpandedRow(deferredCommand, harness);

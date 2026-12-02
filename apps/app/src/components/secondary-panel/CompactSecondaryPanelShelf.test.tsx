@@ -77,7 +77,7 @@ describe("CompactSecondaryPanelShelf", () => {
     expect(shelf.className).toContain("pt-[env(safe-area-inset-top)]");
     expect(shelf.className).toContain("pr-[env(safe-area-inset-right)]");
     expect(shelf.className).toContain(
-      "pb-[var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))]",
+      "pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))]",
     );
     expect(shelf.className).toContain("pl-[env(safe-area-inset-left)]");
   });

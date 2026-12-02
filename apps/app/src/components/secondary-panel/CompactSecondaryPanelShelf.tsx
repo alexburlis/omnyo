@@ -185,7 +185,7 @@ export function CompactSecondaryPanelShelf({
             : APP_OVERLAY_LAYER.secondaryPanel,
       }}
       className={cn(
-        "fixed inset-y-0 right-0 flex h-(--omnyo-shell-height) flex-col overflow-hidden bg-sidebar pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] outline-none",
+        "fixed inset-y-0 right-0 flex h-(--omnyo-shell-height) flex-col overflow-hidden bg-sidebar pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] outline-none",
         "w-full translate-x-full data-[state=full]:translate-x-0",
         SHELF_TRANSITION_CLASS,
         SHELF_CLOSED_TRANSITION_CLASS,

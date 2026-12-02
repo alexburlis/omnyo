@@ -417,7 +417,7 @@ describe("PluginProviderModelPicker", () => {
       expect(
         screen.getByRole("button", { name: "Provider, model and reasoning" })
           .textContent,
-      ).toContain("gpt-removed"),
+      ).toContain("GPT-Removed"),
     );
     expect(onChange).not.toHaveBeenCalled();
     openPicker();

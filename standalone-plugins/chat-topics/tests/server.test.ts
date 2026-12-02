@@ -909,4 +909,83 @@ describe("chat tags", () => {
     const invalid = await test.host.harness.runCli(["tags", "add", "Bad Id", "--label", "X"]);
     assert.equal(invalid.exitCode, 1);
   });
+
+  it("persists and broadcasts synced inbox section and status order preferences", async () => {
+    const test = await fixture();
+
+    const initial = z
+      .object({
+        sections: z.nullable(z.unknown()),
+        statusOrder: z.nullable(z.unknown()),
+      })
+      .parse(await test.host.harness.callRpc("inbox.preferences.get", {}));
+
+    assert.deepEqual(initial, { sections: null, statusOrder: null });
+
+    const savedSections = z
+      .object({
+        sections: z.object({
+          order: z.array(z.string()),
+          hidden: z.array(z.string()),
+          showEmpty: z.boolean(),
+        }),
+      })
+      .parse(
+        await test.host.harness.callRpc("inbox.sections.set", {
+          order: ["run", "need", "failed", "finished", "ready", "waiting", "shelf"],
+          hidden: ["need", "shelf"],
+          showEmpty: true,
+        }),
+      );
+
+    assert.deepEqual(savedSections.sections.hidden, ["shelf"]);
+    assert.equal(savedSections.sections.showEmpty, true);
+
+    const savedOrder = z
+      .object({ statusOrder: z.array(z.tuple([z.string(), z.array(z.string())])) })
+      .parse(
+        await test.host.harness.callRpc("inbox.statusOrder.set", {
+          statusOrder: [
+            ["need", ["t1", "t1", "t2"]],
+            ["ready", ["t3"]],
+          ],
+        }),
+      );
+
+    assert.deepEqual(savedOrder.statusOrder, [
+      ["need", ["t1", "t2"]],
+      ["ready", ["t3"]],
+    ]);
+
+    const signalCount = test.host.harness.realtimeSignals.length;
+    await test.host.harness.callRpc("inbox.sections.set", savedSections.sections);
+    await test.host.harness.callRpc("inbox.statusOrder.set", {
+      statusOrder: savedOrder.statusOrder,
+    });
+    assert.equal(test.host.harness.realtimeSignals.length, signalCount);
+
+    const payloads = test.host.harness.realtimeSignals.map((signal) =>
+      changedPayloadSchema.parse(signal.payload),
+    );
+
+    assert.equal(payloads.at(-2)?.kind, "inbox-sections");
+    assert.equal(payloads.at(-1)?.kind, "inbox-status-order");
+
+    const reloaded = await test.host.harness.reload(plugin);
+    hosts.push(reloaded);
+
+    const hydrated = z
+      .object({
+        sections: z.object({
+          order: z.array(z.string()),
+          hidden: z.array(z.string()),
+          showEmpty: z.boolean(),
+        }),
+        statusOrder: z.array(z.tuple([z.string(), z.array(z.string())])),
+      })
+      .parse(await reloaded.harness.callRpc("inbox.preferences.get", {}));
+
+    assert.deepEqual(hydrated.sections, savedSections.sections);
+    assert.deepEqual(hydrated.statusOrder, savedOrder.statusOrder);
+  });
 });

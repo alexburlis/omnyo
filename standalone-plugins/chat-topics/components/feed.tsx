@@ -104,12 +104,12 @@ import {
   revealAbove,
   shownCards,
   orderInboxStatusRows,
-  readInboxStatusOrder,
   writeInboxStatusOrder,
   type InboxFocus,
   type InboxLayout,
   type ShownCard,
 } from "../lib/inbox-layout.ts";
+import { setLocalInboxStatusOrder, useSyncedInboxStatusOrder } from "../lib/use-inbox-sync.ts";
 import type { ShelfPages } from "../lib/plugin-sdk-shelf.ts";
 import { familyChildCount } from "../lib/subagents.ts";
 import type { Tag } from "../lib/tags.ts";
@@ -1441,8 +1441,15 @@ export function InboxFeed({
   const focusFrame = useRef(0);
   const [now, setNow] = useState(() => Date.now());
   const [cursor, setCursor] = useState<Cursor | null>(null);
+
   const [memory, setMemory] = useState<InboxLayout | null>(null);
-  const [statusOrder, setStatusOrder] = useState(readInboxStatusOrder);
+
+  const {
+    statusOrder,
+    hydrated: statusOrderHydrated,
+    push: pushStatusOrder,
+  } = useSyncedInboxStatusOrder();
+
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [toast, dispatchToast] = useReducer(transitionToast, { kind: "none" });
   const [notice, setNotice] = useState<string | null>(null);
@@ -1648,11 +1655,14 @@ export function InboxFeed({
   const nextStatusOrder =
     snapshot === null ? statusOrder : orderInboxStatusRows(statusOrder, statusRows);
 
-  if (nextStatusOrder !== statusOrder) setStatusOrder(nextStatusOrder);
-
   useEffect(() => {
-    if (snapshotReady) writeInboxStatusOrder(nextStatusOrder);
-  }, [snapshotReady, nextStatusOrder]);
+    if (nextStatusOrder !== statusOrder) setLocalInboxStatusOrder(nextStatusOrder);
+
+    if (!snapshotReady) return;
+    writeInboxStatusOrder(nextStatusOrder);
+
+    if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
+  }, [nextStatusOrder, statusOrder, snapshotReady, statusOrderHydrated, pushStatusOrder]);
 
   const items = useMemo(() => {
     const byKey = new Map(rootItems.map((item) => [item.key, item]));

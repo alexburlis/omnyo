@@ -125,10 +125,54 @@ export function revealAbove(layout: InboxLayout): Revealed {
 
 const STATUS_ORDER_KEY = "chat-topics:inbox-status-order";
 
-const statusOrderSchema = z.array(z.tuple([z.string(), z.array(z.string())]));
+export const inboxStatusOrderSchema = z.array(z.tuple([z.string(), z.array(z.string())]));
+
+export type InboxStatusOrderEntries = z.infer<typeof inboxStatusOrderSchema>;
+
+export function normalizeInboxStatusOrder(
+  entries: readonly (readonly [string, readonly string[]])[],
+): InboxStatusOrderEntries {
+  const groups = new Map<string, string[]>();
+
+  for (const [group, ids] of entries) {
+    if (group === "") continue;
+    const seen = new Set<string>();
+    const uniqueIds: string[] = [];
+
+    for (const id of ids) {
+      if (id === "" || seen.has(id)) continue;
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+
+    if (uniqueIds.length > 0) groups.set(group, uniqueIds);
+  }
+
+  return Array.from(groups, ([group, ids]) => [group, ids]);
+}
+
+export function statusOrderFromEntries(
+  entries: readonly (readonly [string, readonly string[]])[],
+): ReadonlyMap<string, readonly string[]> {
+  return new Map(normalizeInboxStatusOrder(entries));
+}
+
+export function sameStatusOrder(
+  left: ReadonlyMap<string, readonly string[]>,
+  right: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  return (
+    left.size === right.size &&
+    [...left].every(([group, ids]) => {
+      const other = right.get(group);
+
+      return other !== undefined && sameList(other, ids);
+    })
+  );
+}
 
 export function readInboxStatusOrder(): ReadonlyMap<string, readonly string[]> {
-  return new Map(readStored(STATUS_ORDER_KEY, statusOrderSchema, []));
+  return new Map(readStored(STATUS_ORDER_KEY, inboxStatusOrderSchema, []));
 }
 
 export function writeInboxStatusOrder(order: ReadonlyMap<string, readonly string[]>) {

@@ -100,7 +100,7 @@ function installLayout(viewport: HTMLElement, layout: Layout) {
       });
     },
     clampToContent() {
-      viewport.scrollTop = viewport.scrollTop;
+      scrollTop = Math.min(maxScroll(), Math.max(0, scrollTop));
     },
     deliverScrollEvent() {
       act(() => {

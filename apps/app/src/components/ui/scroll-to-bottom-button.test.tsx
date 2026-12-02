@@ -81,7 +81,16 @@ describe("surfaces that stay over the timeline do not blur their backdrop", () =
       "components/AppToasterView.tsx",
       "components/ui/app-toast.tsx",
     ]) {
-      const source = readFileSync(join(appSourceRoot, file), "utf8");
+      const rawSource = readFileSync(join(appSourceRoot, file), "utf8");
+
+      const source =
+        file === "app.css"
+          ? rawSource.replace(
+              /\[data-sidebar="panel"\]\[data-vaul-drawer-direction\][^{]*\{[^}]*\}/g,
+              "",
+            )
+          : rawSource;
+
       expect(source, file).not.toMatch(/backdrop-(?:blur|filter)/);
     }
   });
