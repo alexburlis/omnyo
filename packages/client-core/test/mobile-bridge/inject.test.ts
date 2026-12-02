@@ -258,6 +258,38 @@ describe("buildBridgeInjectionScript", () => {
     const native = (fakeWindow.omnyo as { native: NativeShellApi }).native;
     expect(() => native.post({ type: "ready", path: "/" })).not.toThrow();
   });
+
+  it("rejects immediately and clears the timer when postMessage throws", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { native, fakeWindow } = installBridge();
+      fakeWindow.ReactNativeWebView.postMessage = () => {
+        throw new Error("bridge torn down");
+      };
+      const promise = native.request("share", { text: "hello" });
+      await expect(promise).rejects.toThrow("native bridge unavailable");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects immediately and clears the timer when ReactNativeWebView is missing", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const fakeWindow: Record<string, unknown> = {};
+      // eslint-disable-next-line no-new-func
+      new Function("window", buildBridgeInjectionScript(handshake))(fakeWindow);
+      const native = (fakeWindow.omnyo as { native: NativeShellApi }).native;
+      const promise = native.request("clipboard", { text: "hello" });
+      await expect(promise).rejects.toThrow("native bridge unavailable");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 interface ImagePasteApi extends NativeShellApi {
