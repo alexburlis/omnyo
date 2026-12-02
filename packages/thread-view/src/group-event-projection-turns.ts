@@ -259,47 +259,91 @@ function canGroupThreadMessageInTurn(message: EventProjectionMessage): boolean {
   }
 }
 
-function findRootTurnRunningAtSequence(
+function findRootTurnsRunningAtThreadMessages(
   turnsById: ReadonlyMap<string, ProjectionTurnDraft>,
   delegatedTurnIds: ReadonlySet<string>,
-  sequence: number,
-): ProjectionTurnDraft | null {
-  let running: ProjectionTurnDraft | null = null;
+  messages: readonly EventProjectionMessage[],
+): Map<EventProjectionMessage, ProjectionTurnDraft> {
+  const turns = [...turnsById]
+    .filter(([turnId]) => !delegatedTurnIds.has(turnId))
+    .map(([, draft]) => draft)
+    .sort((left, right) => left.startedSequence - right.startedSequence);
+  const groupable = messages
+    .filter(
+      (message) =>
+        message.scope.kind === "thread" && canGroupThreadMessageInTurn(message),
+    )
+    .sort((left, right) => left.sourceSeqStart - right.sourceSeqStart);
+  const runningTurns = new Map<EventProjectionMessage, ProjectionTurnDraft>();
+  const openTurns: ProjectionTurnDraft[] = [];
+  let nextTurn = 0;
 
-  for (const [turnId, draft] of turnsById) {
-    if (delegatedTurnIds.has(turnId) || draft.startedSequence >= sequence) {
-      continue;
-    }
+  for (const message of groupable) {
+    const sequence = message.sourceSeqStart;
 
-    if (
-      draft.completionSequence !== null &&
-      draft.completionSequence < sequence
+    while (
+      nextTurn < turns.length &&
+      turns[nextTurn]!.startedSequence < sequence
     ) {
-      continue;
+      openTurns.push(turns[nextTurn]!);
+      nextTurn += 1;
     }
 
-    if (running === null || draft.startedSequence > running.startedSequence) {
-      running = draft;
+    let latest = openTurns.at(-1);
+
+    while (
+      latest !== undefined &&
+      latest.completionSequence !== null &&
+      latest.completionSequence < sequence
+    ) {
+      openTurns.pop();
+      latest = openTurns.at(-1);
+    }
+
+    if (latest !== undefined) {
+      runningTurns.set(message, latest);
     }
   }
 
-  return running;
+  return runningTurns;
+}
+
+function firstBoundaryAfter(
+  boundaries: readonly { sequence: number }[],
+  sequence: number,
+): number {
+  let low = 0;
+  let high = boundaries.length;
+
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+
+    if (boundaries[middle]!.sequence > sequence) {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
+  }
+
+  return low;
 }
 
 function applyExternalUserBoundaries(
   turnsById: Map<string, ProjectionTurnDraft>,
   messages: EventProjectionMessage[],
 ): void {
-  const userMessages = messages.flatMap((message) =>
-    message.kind === "user" && isHumanThreadInput(message)
-      ? [
-          {
-            sequence: message.sourceSeqStart,
-            turnId: message.scope.kind === "turn" ? message.scope.turnId : null,
-          },
-        ]
-      : [],
-  );
+  const userMessages = messages
+    .flatMap((message) =>
+      message.kind === "user" && isHumanThreadInput(message)
+        ? [
+            {
+              sequence: message.sourceSeqStart,
+              turnId: message.scope.kind === "turn" ? message.scope.turnId : null,
+            },
+          ]
+        : [],
+    )
+    .sort((left, right) => left.sequence - right.sequence);
 
   for (const [turnId, draft] of turnsById) {
     const span = {
@@ -310,16 +354,27 @@ function applyExternalUserBoundaries(
 
     const boundarySeqs = new Set<number>();
 
-    for (const message of userMessages) {
+    for (
+      let index = firstBoundaryAfter(userMessages, span.sequenceStart);
+      index < userMessages.length;
+      index += 1
+    ) {
+      const message = userMessages[index]!;
+
+      if (
+        span.completionSequence !== null &&
+        message.sequence >= span.completionSequence
+      ) {
+        break;
+      }
+
       if (isExternalUserBoundaryForTurn(span, message)) {
         boundarySeqs.add(message.sequence);
       }
     }
 
     if (boundarySeqs.size > 0) {
-      draft.turn.externalUserBoundarySeqs = [...boundarySeqs].sort(
-        (left, right) => left - right,
-      );
+      draft.turn.externalUserBoundarySeqs = [...boundarySeqs];
     }
   }
 }
@@ -466,17 +521,17 @@ export function groupEventProjectionTurns(
     }
   }
 
+  const runningTurns = findRootTurnsRunningAtThreadMessages(
+    turnsById,
+    args.delegatedTurnIds,
+    args.messages,
+  );
+
   for (const message of args.messages) {
     if (message.scope.kind === "thread") {
-      const runningTurn = canGroupThreadMessageInTurn(message)
-        ? findRootTurnRunningAtSequence(
-            turnsById,
-            args.delegatedTurnIds,
-            message.sourceSeqStart,
-          )
-        : null;
+      const runningTurn = runningTurns.get(message);
 
-      if (runningTurn !== null) {
+      if (runningTurn !== undefined) {
         addProjectionTurnMessage(runningTurn, message);
         continue;
       }

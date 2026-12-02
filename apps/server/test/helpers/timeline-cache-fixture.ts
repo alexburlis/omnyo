@@ -19,6 +19,7 @@ import {
   upsertHost,
   type DbConnection,
 } from "@omnyo/db";
+import { recordStatementExecutions } from "./statement-executions.js";
 
 export type Random = () => number;
 
@@ -154,46 +155,10 @@ export function countSelectedEventRows(
   db: DbConnection,
   run: () => void,
 ): number {
-  const raw = db.$client;
-  const originalPrepare = raw.prepare.bind(raw);
-  const restores = new Map<object, () => void>();
-  let count = 0;
-  Object.defineProperty(raw, "prepare", {
-    configurable: true,
-    writable: true,
-    value: (source: string) => {
-      const statement = originalPrepare(source);
-
-      if (
-        !restores.has(statement) &&
-        source.includes('from "events"') &&
-        source.includes('"created_at"')
-      ) {
-        const unwrapped = statement.all;
-        const originalAll = unwrapped.bind(statement);
-
-        restores.set(statement, () => {
-          statement.all = unwrapped;
-        });
-        statement.all = function (...params: unknown[]) {
-          const rows = originalAll(...params);
-          count += rows.length;
-
-          return rows;
-        };
-      }
-
-      return statement;
-    },
-  });
-
-  try {
-    run();
-  } finally {
-    raw.prepare = originalPrepare;
-
-    for (const restore of restores.values()) restore();
-  }
-
-  return count;
+  return recordStatementExecutions(db.$client, run)
+    .filter(
+      ({ sql }) =>
+        sql.includes('from "events"') && sql.includes('"created_at"'),
+    )
+    .reduce((total, { rows }) => total + rows, 0);
 }

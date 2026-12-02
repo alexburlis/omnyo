@@ -141,6 +141,7 @@ export {
 export type { ThreadEventWithMeta } from "./group-event-projection-turns.js";
 
 export { extractThreadContextWindowUsage } from "./thread-context-window-usage.js";
+export { buildProviderUnhandledDetail } from "./provider-unhandled-detail.js";
 
 export {
   isExternalUserBoundaryForTurn,

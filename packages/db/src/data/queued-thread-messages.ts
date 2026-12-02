@@ -7,6 +7,7 @@ import {
   eq,
   exists,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -17,6 +18,7 @@ import {
   ne,
   notInArray,
   or,
+  placeholder,
   sql,
 } from "drizzle-orm";
 import { alias, type SQLiteColumn } from "drizzle-orm/sqlite-core";
@@ -33,14 +35,17 @@ import type {
   QueuedMessageSystemNotice,
   StartedOnBehalfOf,
   ThreadCreateOrigin,
+  ThreadEventType,
   QueuedMessageWaitHolder,
   QueuedMessageWaitingOn,
   QueuedMessageWaitingOnKind,
 } from "@omnyo/domain";
-import type {
-  DbConnection,
-  DbQueryConnection,
-  DbTransaction,
+import {
+  prepareCachedQuery,
+  prepareCachedQueryVariant,
+  type DbConnection,
+  type DbQueryConnection,
+  type DbTransaction,
 } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
 import { audienceForThread } from "./audience.js";
@@ -416,17 +421,22 @@ export function listQueuedThreadMessages(
   threadId: string,
   { includeClaimed = false }: { includeClaimed?: boolean } = {},
 ): QueuedThreadMessageRow[] {
-  return db
-    .select()
-    .from(queuedThreadMessages)
-    .where(
-      and(
-        eq(queuedThreadMessages.threadId, threadId),
-        includeClaimed ? undefined : liveQueuedThreadMessage(),
-      ),
-    )
-    .orderBy(asc(queuedThreadMessages.sortKey), asc(queuedThreadMessages.id))
-    .all();
+  return prepareCachedQueryVariant(
+    db,
+    `queuedThreadMessages.list:${includeClaimed}`,
+    (connection) =>
+      connection
+        .select()
+        .from(queuedThreadMessages)
+        .where(
+          and(
+            eq(queuedThreadMessages.threadId, placeholder("threadId")),
+            includeClaimed ? undefined : liveQueuedThreadMessage(),
+          ),
+        )
+        .orderBy(asc(queuedThreadMessages.sortKey), asc(queuedThreadMessages.id))
+        .prepare(),
+  ).all({ threadId });
 }
 
 export function getQueuedThreadStartMessage(
@@ -1101,22 +1111,27 @@ export function wasQueuedThreadMessageDispatched(
   );
 }
 
+const prepareHasClaimedQueuedThreadMessages = (db: DbQueryConnection) =>
+  db
+    .select({ id: queuedThreadMessages.id })
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        eq(queuedThreadMessages.threadId, placeholder("threadId")),
+        isNotNull(queuedThreadMessages.claimedAt),
+      ),
+    )
+    .limit(1)
+    .prepare();
+
 export function hasClaimedQueuedThreadMessages(
   db: DbQueryConnection,
   threadId: string,
 ): boolean {
   return (
-    db
-      .select({ id: queuedThreadMessages.id })
-      .from(queuedThreadMessages)
-      .where(
-        and(
-          eq(queuedThreadMessages.threadId, threadId),
-          isNotNull(queuedThreadMessages.claimedAt),
-        ),
-      )
-      .limit(1)
-      .get() !== undefined
+    prepareCachedQuery(db, prepareHasClaimedQueuedThreadMessages).get({
+      threadId,
+    }) !== undefined
   );
 }
 
@@ -1167,6 +1182,22 @@ function hasAcceptedQueuedRetryInput(
   db: DbQueryConnection,
   retry: QueuedThreadMessageRow,
 ): boolean {
+  if (retry.retryOfTurnRequestId === null) return false;
+  const requestType = "client/turn/requested" satisfies ThreadEventType;
+  const origin = db
+    .select({ sequence: sql<number>`${events.sequence}` })
+    .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, retry.threadId),
+        eq(events.type, requestType),
+        sql`json_extract(${events.data}, '$.requestId') = ${retry.retryOfTurnRequestId}`,
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .get();
+  const chainStart = origin?.sequence ?? 0;
   const accepted = alias(events, "retry_chain_accepted");
   const chainRequest = alias(events, "retry_chain_request");
 
@@ -1178,6 +1209,7 @@ function hasAcceptedQueuedRetryInput(
         and(
           eq(accepted.threadId, retry.threadId),
           eq(accepted.type, "turn/input/accepted"),
+          gte(accepted.sequence, chainStart),
           inArray(
             sql`json_extract(${accepted.data}, '$.clientRequestId')`,
             db
@@ -1188,7 +1220,8 @@ function hasAcceptedQueuedRetryInput(
               .where(
                 and(
                   eq(chainRequest.threadId, retry.threadId),
-                  eq(chainRequest.type, "client/turn/requested"),
+                  eq(chainRequest.type, requestType),
+                  gte(chainRequest.sequence, chainStart),
                   or(
                     sql`json_extract(${chainRequest.data}, '$.requestId') = ${retry.retryOfTurnRequestId}`,
                     sql`json_extract(${chainRequest.data}, '$.retryOfRequestId') = ${retry.retryOfTurnRequestId}`,
@@ -1264,7 +1297,10 @@ function notSupersededQueuedThreadMessage() {
 
 function manuallyStoppedQueuePauseQuery(
   db: DbQueryConnection,
-  threadId: string | typeof queuedThreadMessages.threadId,
+  threadId:
+    | string
+    | typeof queuedThreadMessages.threadId
+    | ReturnType<typeof placeholder>,
 ) {
   const interruption = alias(events, "queue_pause_interruption");
   const laterInterruption = alias(events, "queue_pause_later_interruption");
@@ -1322,11 +1358,18 @@ function manuallyStoppedQueuePauseQuery(
     .limit(1);
 }
 
+const prepareIsThreadQueueAutoSendPaused = (db: DbQueryConnection) =>
+  manuallyStoppedQueuePauseQuery(db, placeholder("threadId")).prepare();
+
 export function isThreadQueueAutoSendPaused(
   db: DbQueryConnection,
   threadId: string,
 ): boolean {
-  return manuallyStoppedQueuePauseQuery(db, threadId).get() !== undefined;
+  return (
+    prepareCachedQuery(db, prepareIsThreadQueueAutoSendPaused).get({
+      threadId,
+    }) !== undefined
+  );
 }
 
 function notOrdinaryTurnEndQueuedThreadMessage() {
@@ -2437,22 +2480,28 @@ export function listQueuedThreadMessagePluginWaitRefs(
     );
 }
 
-export function listQueuedThreadMessagesWaitingOnKind(
-  db: DbQueryConnection,
-  args: ListQueuedThreadMessagesWaitingOnKindArgs,
-): QueuedThreadMessageRow[] {
-  return db
+const prepareListQueuedThreadMessagesWaitingOnKind = (db: DbQueryConnection) =>
+  db
     .select()
     .from(queuedThreadMessages)
     .where(
       and(
-        eq(queuedThreadMessages.threadId, args.threadId),
-        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = ${args.kind}`,
+        eq(queuedThreadMessages.threadId, placeholder("threadId")),
+        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = ${placeholder("kind")}`,
         automaticallyDrainableQueuedThreadMessage(),
       ),
     )
     .orderBy(asc(queuedThreadMessages.sortKey), asc(queuedThreadMessages.id))
-    .all();
+    .prepare();
+
+export function listQueuedThreadMessagesWaitingOnKind(
+  db: DbQueryConnection,
+  args: ListQueuedThreadMessagesWaitingOnKindArgs,
+): QueuedThreadMessageRow[] {
+  return prepareCachedQuery(
+    db,
+    prepareListQueuedThreadMessagesWaitingOnKind,
+  ).all({ threadId: args.threadId, kind: args.kind });
 }
 
 export function hasQueuedRetryOfTurnRequest(

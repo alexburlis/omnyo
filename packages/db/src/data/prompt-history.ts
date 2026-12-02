@@ -1,12 +1,12 @@
 import { acquireProjectAttachmentOwnership } from "./project-attachments.js";
 import { projectAttachmentPaths } from "@omnyo/domain";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, placeholder, sql } from "drizzle-orm";
 import {
   PROMPT_HISTORY_ENTRY_LIMIT,
   type PromptHistoryScope,
   type PromptInput,
 } from "@omnyo/domain";
-import type { DbQueryConnection } from "../connection.js";
+import { prepareCachedQuery, type DbQueryConnection } from "../connection.js";
 import { promptHistoryEntries, threads } from "../schema.js";
 import { createPromptHistoryEntryId } from "../ids.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
@@ -137,16 +137,13 @@ export function listStoredProjectPromptHistoryRows(
     .all();
 }
 
-export function listStoredThreadPromptHistoryRows(
-  db: DbQueryConnection,
-  args: ListStoredThreadPromptHistoryArgs,
-): StoredPromptHistoryEntryRow[] {
-  return db
+const prepareStoredThreadPromptHistoryRows = (db: DbQueryConnection) =>
+  db
     .select(storedPromptHistoryEntryColumns)
     .from(promptHistoryEntries)
     .where(
       and(
-        eq(promptHistoryEntries.threadId, args.threadId),
+        eq(promptHistoryEntries.threadId, placeholder("threadId")),
         eq(promptHistoryEntries.scope, "thread"),
         promptHistoryEntryWithinSizeLimit,
       ),
@@ -156,8 +153,17 @@ export function listStoredThreadPromptHistoryRows(
       desc(promptHistoryEntries.requestSequence),
       desc(promptHistoryEntries.id),
     )
-    .limit(rawPromptHistoryRowLimit(args.limit))
-    .all();
+    .limit(placeholder("limit"))
+    .prepare();
+
+export function listStoredThreadPromptHistoryRows(
+  db: DbQueryConnection,
+  args: ListStoredThreadPromptHistoryArgs,
+): StoredPromptHistoryEntryRow[] {
+  return prepareCachedQuery(db, prepareStoredThreadPromptHistoryRows).all({
+    limit: rawPromptHistoryRowLimit(args.limit),
+    threadId: args.threadId,
+  });
 }
 
 export function listPromptHistoryPage(

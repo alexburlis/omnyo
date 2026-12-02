@@ -30,6 +30,7 @@ import {
   type TimelineContentCursor,
 } from "./timeline-snapshot.js";
 import {
+  buildProviderUnhandledDetail,
   buildThreadTimelineFromEvents,
   createThreadTimelineProjectionCheckpoint,
   appendThreadTimelineProjectionCheckpoint,
@@ -85,6 +86,7 @@ import {
   getStoredConversationOutlineProjectionState,
   listStoredClientTurnRequestIdsInRange,
   listStoredEventRows,
+  listStoredEventRowsInSequenceRange,
   listTimelineInterruptionRows,
   listStoredClientTurnRequestRowsByKeys,
   listStoredEventRowsByParentToolCallIds,
@@ -417,6 +419,7 @@ interface TimelineWindowRowsArgs {
 }
 
 interface TimelineWindowParentedRowsArgs extends TimelineWindowRowsArgs {
+  deferDiagnosticPayloads?: boolean;
   excludeDiagnosticEvents: boolean;
   maxInlineOutputChars: InlineOutputCharLimit;
   sequenceBounds: {
@@ -761,6 +764,7 @@ function ensureTimelineWindowParentedRows(
     const childSequenceBounds = args.sequenceBounds;
 
     const childRows = listStoredEventRowsByParentToolCallIds(db, {
+      deferDiagnosticPayloads: args.deferDiagnosticPayloads,
       excludedSequences: rows.map((row) => row.sequence),
       beforeSequence: childSequenceBounds?.beforeSequence,
       excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
@@ -1445,8 +1449,10 @@ function selectStandardTimelineEventRows(
       ? Math.max(hintedSequenceStart, budgetFloor ?? epochSequenceStart)
       : hintedSequenceStart;
 
+  const deferDiagnosticPayloads = !excludeDiagnosticEvents;
   const windowArgs = {
     threadId: thread.id,
+    deferDiagnosticPayloads,
     sequenceStart,
     beforeSequence,
     excludeDiagnosticEvents,
@@ -1603,6 +1609,7 @@ function selectStandardTimelineEventRows(
           rows: selectedRows,
         });
       selectedRows = ensureTimelineWindowParentedRows(db, {
+        deferDiagnosticPayloads,
         threadId: thread.id,
         rows: selectedRows,
         maxInlineOutputChars,
@@ -1905,7 +1912,8 @@ function buildThreadTimelineInternal(
   const rootCache: TimelineRootCacheContext | null =
     options.cacheCompletedRoots === true &&
     options.summaryOnly !== true &&
-    options.maxInlineOutputChars !== null
+    options.maxInlineOutputChars !== null &&
+    !options.includeDiagnosticOperations
       ? {
           identity: JSON.stringify([
             thread.id,
@@ -1961,6 +1969,7 @@ function buildThreadTimelineInternal(
     options.page.kind === "latest" &&
     contentCursor === undefined &&
     maxInlineOutputChars !== null &&
+    !includeDiagnosticOperations &&
     thread.status === "active"
       ? {
           rootCacheIdentity: rootCache?.identity,
@@ -2247,10 +2256,79 @@ function buildThreadTimelineInternal(
     startedAt,
   );
 
-  const pageableTimelineRows =
+  const deferredDiagnostics = new Set(
+    rawEventRows
+      .filter((row) => row.diagnosticPayloadDeferred === 1)
+      .map((row) => row.sequence),
+  );
+  const readDiagnosticDetail = (sequence: number): string | null => {
+    const stored = listStoredEventRowsInSequenceRange(db, {
+      threadId: thread.id,
+      afterSequence: sequence - 1,
+      throughSequence: sequence,
+      limit: 1,
+      maxInlineOutputChars: null,
+    })[0];
+    if (stored === undefined) return null;
+    profile.eventDataBytes += Buffer.byteLength(stored.data);
+    const event = parseStoredEvent(stored);
+    return event.type === "provider/unhandled"
+      ? buildProviderUnhandledDetail(event)
+      : null;
+  };
+  const isDeferredDiagnostic = (row: TimelineRow): boolean =>
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "provider-unhandled" &&
+    deferredDiagnostics.has(row.sourceSeqStart);
+
+  const mapTimelineRowTree = (
+    rows: readonly TimelineRow[],
+    mapRow: (row: TimelineRow) => TimelineRow,
+  ): TimelineRow[] => {
+    let changed = false;
+    const mapped = rows.map((row) => {
+      let updated: TimelineRow;
+      if (row.kind === "turn" && row.children !== null) {
+        const children = mapTimelineRowTree(row.children, mapRow);
+        updated = children === row.children ? row : { ...row, children };
+      } else if (
+        row.kind === "work" &&
+        row.workKind === "delegation" &&
+        row.childRows !== null
+      ) {
+        const childRows = mapTimelineRowTree(row.childRows, mapRow);
+        updated = childRows === row.childRows ? row : { ...row, childRows };
+      } else {
+        updated = mapRow(row);
+      }
+      if (updated !== row) changed = true;
+      return updated;
+    });
+    return changed ? mapped : (rows as TimelineRow[]);
+  };
+
+  const settledTimelineRows =
     (options.deferContent ?? false)
       ? deferSettledTimelineContent(projectedTimelineRows)
       : projectedTimelineRows;
+
+  const pageableTimelineRows =
+    deferredDiagnostics.size === 0
+      ? settledTimelineRows
+      : mapTimelineRowTree(settledTimelineRows, (row) => {
+          if (row.kind !== "system" || !isDeferredDiagnostic(row)) return row;
+          let detail: string | null | undefined;
+          return {
+            ...row,
+            get detail() {
+              if (detail === undefined) {
+                detail = readDiagnosticDetail(row.sourceSeqStart);
+              }
+              return detail;
+            },
+          };
+        });
 
   const completedRootProjections =
     rootCache === null
@@ -2274,6 +2352,7 @@ function buildThreadTimelineInternal(
       paginateTimelineRows({
         boundRowsToSequenceWindow: eventSelection.boundRowsToSequenceWindow,
         contentCursor,
+        deferLeafByteMeasurement: deferredDiagnostics.size > 0,
         maxLeaves: Math.max(1, options.eventBudget),
         maxBytes:
           options.responseByteBudget ?? THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT,
@@ -2288,9 +2367,18 @@ function buildThreadTimelineInternal(
   profile.responseRowCount = paginatedTimeline.rows.length;
   profile.returnedSegmentCount = paginatedTimeline.returnedSegmentCount;
 
+  const materializeDiagnostics = (rows: TimelineRow[]) =>
+    deferredDiagnostics.size === 0
+      ? rows
+      : mapTimelineRowTree(rows, (row) =>
+          isDeferredDiagnostic(row) ? { ...row } : row,
+        );
+
   const response: ThreadTimelineResponse = {
     maxSeq: snapshot.maxSeq,
-    rows: options.summaryOnly ? [] : paginatedTimeline.rows,
+    rows: options.summaryOnly
+      ? []
+      : materializeDiagnostics(paginatedTimeline.rows),
     contextBoundarySeq,
     completedTurnDisplay: options.completedTurnDisplay,
     activePromptMode:
@@ -2329,9 +2417,10 @@ function buildThreadTimelineInternal(
       ),
       historySnapshot: timelineSnapshotKey(snapshot),
       olderRowsSourceSeqEnd: paginatedTimeline.olderRowsSourceSeqEnd,
-      olderRowUpdates: options.summaryOnly
-        ? undefined
-        : paginatedTimeline.olderRowUpdates,
+      olderRowUpdates:
+        options.summaryOnly || paginatedTimeline.olderRowUpdates === undefined
+          ? undefined
+          : materializeDiagnostics(paginatedTimeline.olderRowUpdates),
       contentPage: paginatedTimeline.contentPage,
     },
   };

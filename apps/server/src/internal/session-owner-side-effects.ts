@@ -5,7 +5,8 @@ import {
   getSessionById,
   hostDaemonSessions,
   listActiveHostThreads,
-  listHostThreadIds,
+  listHostThreadIdsWithInterruptiblePendingInteractions,
+  listRuntimeHostThreadIds,
   type HostDaemonSessionRow,
 } from "@omnyo/db";
 import type {
@@ -315,7 +316,9 @@ export function settleRemovedHostWork(
 
   const hostAudience = audienceForHost(deps.db, args.hostId);
 
-  for (const threadId of listHostThreadIds(deps.db, { hostId: args.hostId })) {
+  for (const threadId of listRuntimeHostThreadIds(deps.db, {
+    hostId: args.hostId,
+  })) {
     deps.hub.notifyThread(threadId, ["environment-changed"], hostAudience);
   }
 }
@@ -397,7 +400,9 @@ function interruptPendingInteractionsForHostThreads(
   args: { hostId: string; reason: string },
 ): void {
   deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
-    threadIds: listHostThreadIds(deps.db, { hostId: args.hostId }),
+    threadIds: listHostThreadIdsWithInterruptiblePendingInteractions(deps.db, {
+      hostId: args.hostId,
+    }),
     reason: args.reason,
   });
 }

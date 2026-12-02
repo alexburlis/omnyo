@@ -102,6 +102,26 @@ export function prepareCachedQuery<TQuery>(
   return query;
 }
 
+const queryVariantBuilders = new Map<
+  string,
+  (db: DbQueryConnection) => unknown
+>();
+
+export function prepareCachedQueryVariant<TQuery>(
+  db: DbQueryConnection,
+  key: string,
+  build: (db: DbQueryConnection) => TQuery,
+): TQuery {
+  let builder = queryVariantBuilders.get(key);
+
+  if (builder === undefined) {
+    builder = build;
+    queryVariantBuilders.set(key, builder);
+  }
+
+  return prepareCachedQuery(db, builder) as TQuery;
+}
+
 interface SlowDbQueryConfig {
   logger: SlowDbQueryLogger;
   thresholdMs: number | (() => number);
@@ -212,14 +232,43 @@ function runTimedStatementOperation<TValue>(
   }
 }
 
+function invokeStatementPrototypeMethod<
+  TMethod extends "all" | "get" | "run",
+>(
+  statement: Database.Statement,
+  method: TMethod,
+  params: unknown[],
+): ReturnType<Database.Statement[TMethod]> {
+  const prototype = Object.getPrototypeOf(statement) as Database.Statement;
+
+  return (
+    prototype[method] as (
+      this: Database.Statement,
+      ...args: unknown[]
+    ) => ReturnType<Database.Statement[TMethod]>
+  ).apply(statement, params);
+}
+
 function instrumentStatement(
   statement: Database.Statement,
   source: string,
   config: SlowDbQueryConfig,
 ): Database.Statement {
-  const originalAll = statement.all.bind(statement);
-  const originalGet = statement.get.bind(statement);
-  const originalRun = statement.run.bind(statement);
+  const nextMethod = <TMethod extends "all" | "get" | "run">(
+    method: TMethod,
+  ): ((...params: unknown[]) => ReturnType<Database.Statement[TMethod]>) =>
+    Object.hasOwn(statement, method)
+      ? (
+          statement[method] as (
+            ...params: unknown[]
+          ) => ReturnType<Database.Statement[TMethod]>
+        ).bind(statement)
+      : (...params: unknown[]) =>
+          invokeStatementPrototypeMethod(statement, method, params);
+
+  const originalAll = nextMethod("all");
+  const originalGet = nextMethod("get");
+  const originalRun = nextMethod("run");
 
   statement.all = (...params) =>
     runTimedStatementOperation({
@@ -259,12 +308,9 @@ function resetRawModeAfterReads(
 ): Database.Statement {
   if (!statement.reader) return statement;
 
-  const originalAll = statement.all.bind(statement);
-  const originalGet = statement.get.bind(statement);
-
   statement.all = (...params) => {
     try {
-      return originalAll(...params);
+      return invokeStatementPrototypeMethod(statement, "all", params);
     } finally {
       statement.raw(false);
     }
@@ -272,7 +318,7 @@ function resetRawModeAfterReads(
 
   statement.get = (...params) => {
     try {
-      return originalGet(...params);
+      return invokeStatementPrototypeMethod(statement, "get", params);
     } finally {
       statement.raw(false);
     }

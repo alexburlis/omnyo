@@ -1,10 +1,13 @@
 import {
+  closeSync,
+  existsSync,
   mkdtempSync,
+  openSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
-  existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +73,50 @@ function fixture() {
 
   return { dir, path };
 }
+
+function readWalBackfillFrames(path: string): number {
+  const header = Buffer.alloc(100);
+  const fd = openSync(`${path}-shm`, "r");
+
+  try {
+    readSync(fd, header, 0, header.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+
+  return header.readUInt32LE(96);
+}
+
+it("leaves a WAL alone until it holds a thousand frames the database lacks", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+
+  const db = createConnection(path, {
+    backgroundCheckpoint: { onError: (error) => errors.push(error) },
+  }).$client;
+
+  try {
+    await until(() => db.pragma("wal_autocheckpoint", { simple: true }) === 0);
+    db.exec("CREATE TABLE checkpoint_small (value BLOB)");
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    const insert = db.prepare("INSERT INTO checkpoint_small VALUES (?)");
+    insert.run(Buffer.alloc(128, 1));
+
+    const backfillBefore = readWalBackfillFrames(path);
+    await setTimeout(1300);
+    expect(readWalBackfillFrames(path)).toBe(backfillBefore);
+
+    db.transaction(() => {
+      insert.run(Buffer.alloc(5 * 1024 * 1024, 2));
+    }).immediate();
+
+    await until(() => readWalBackfillFrames(path) > backfillBefore);
+    expect(errors).toEqual([]);
+  } finally {
+    if (db.open) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
 
 it("checkpoints off the event loop and catches up after a reader releases its snapshot", async () => {
   const { dir, path } = fixture();

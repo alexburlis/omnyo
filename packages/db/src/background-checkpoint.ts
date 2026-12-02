@@ -11,9 +11,40 @@ const CLOSED = 2;
 
 const CLOSE_TIMEOUT_MS = 30_000;
 
+const WAL_CHECKPOINT_PENDING_FRAMES = 1_000;
+
+const WAL_INDEX_VERSION = 3007000;
+
+const WAL_INDEX_BYTES_THROUGH_BACKFILL = 100;
+
 const workerSource = `
+const { closeSync, openSync, readSync } = require("node:fs");
 const { parentPort, workerData } = require("node:worker_threads");
 const lifecycle = new Int32Array(workerData.lifecycle);
+const walIndexPath = workerData.databasePath + "-shm";
+function pendingFrames() {
+  let fd;
+  try {
+    fd = openSync(walIndexPath, "r");
+    const header = new Uint32Array(${WAL_INDEX_BYTES_THROUGH_BACKFILL / 4});
+    if (
+      readSync(fd, header, 0, ${WAL_INDEX_BYTES_THROUGH_BACKFILL}, 0) <
+      ${WAL_INDEX_BYTES_THROUGH_BACKFILL}
+    ) {
+      return null;
+    }
+    if (header[0] !== ${WAL_INDEX_VERSION}) return null;
+    return header[4] - header[24];
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
 if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}) {
   let db;
   let timer;
@@ -31,6 +62,10 @@ if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}
     db.pragma("wal_autocheckpoint = 0");
     timer = setInterval(() => {
       try {
+        const pending = pendingFrames();
+        if (pending !== null && pending < ${WAL_CHECKPOINT_PENDING_FRAMES}) {
+          return;
+        }
         db.pragma("wal_checkpoint(PASSIVE)");
       } catch (error) {
         close();

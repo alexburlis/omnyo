@@ -1,4 +1,8 @@
-import { paginateTimelineContents } from "./timeline-content-pagination.js";
+import {
+  measureTimelineContentLeafBytes,
+  paginateTimelineContents,
+  timelineRowsJsonBytes,
+} from "./timeline-content-pagination.js";
 import type { TimelineContentCursor } from "./timeline-snapshot.js";
 import type {
   TimelinePaginationCursor,
@@ -46,6 +50,7 @@ interface PaginatedTimelineRowsResult {
 export interface PaginateTimelineRowsArgs {
   boundRowsToSequenceWindow?: boolean;
   contentCursor?: TimelineContentCursor;
+  deferLeafByteMeasurement?: boolean;
   maxLeaves: number;
   maxBytes: number;
   ownedSequenceStart: number;
@@ -258,7 +263,10 @@ export function paginateTimelineRows(
 
     const reportUpdates =
       updates.length > 0 &&
-      Buffer.byteLength(JSON.stringify(updates)) <= remainingBytes;
+      timelineRowsJsonBytes(
+        updates,
+        args.deferLeafByteMeasurement ? remainingBytes : Infinity,
+      ) <= remainingBytes;
 
     return {
       olderRowsSourceSeqEnd: omitted.reduce<number | null>(
@@ -297,12 +305,15 @@ export function paginateTimelineRows(
       args.contentCursor?.beforeLeaf,
       remainingLeaves,
       remainingBytes,
+      args.deferLeafByteMeasurement
+        ? undefined
+        : measureTimelineContentLeafBytes(segment.rows),
     );
 
     for (const row of contents.rows) returnedRows.set(row.id, row);
     returnedSegmentCount += 1;
     remainingLeaves -= contents.end - contents.start;
-    remainingBytes -= Buffer.byteLength(JSON.stringify(contents.rows));
+    remainingBytes -= timelineRowsJsonBytes(contents.rows);
 
     if (contents.start > 0 || remainingLeaves <= 0 || remainingBytes <= 0) {
       const hasOlderRows =

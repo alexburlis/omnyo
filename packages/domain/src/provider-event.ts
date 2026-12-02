@@ -495,7 +495,7 @@ function systemEventSchemaEntry<
     .merge(dataSchema);
 }
 
-const unscopedProviderEventSchema = z.discriminatedUnion("type", [
+const providerEventOptions = [
   z.object({
     type: z.literal("thread/started"),
     threadId: z.string(),
@@ -695,28 +695,13 @@ const unscopedProviderEventSchema = z.discriminatedUnion("type", [
     message: z.string(),
   }),
   providerUnhandledEventSchema,
-]);
+] as const;
 
-const scopedEventDataSchema = z.object({
-  scope: threadEventScopeSchema,
-});
-
-const providerEventSchema = unscopedProviderEventSchema.and(
-  scopedEventDataSchema,
-);
-
-type ProviderEvent = z.infer<typeof providerEventSchema>;
-
-export type ProviderUnhandledEvent = Extract<
-  ProviderEvent,
-  { type: "provider/unhandled" }
->;
-
-const providerEventTypeValues = unscopedProviderEventSchema.options.map(
+const providerEventTypeValues = providerEventOptions.map(
   (option) => option.shape.type.value,
 );
 
-const unscopedSystemEventSchema = z.discriminatedUnion("type", [
+const systemEventOptions = [
   systemEventSchemaEntry(
     "client/thread/start",
     clientTurnLifecycleEventDataSchema,
@@ -764,12 +749,20 @@ const unscopedSystemEventSchema = z.discriminatedUnion("type", [
     "system/provider-turn-watchdog",
     systemProviderTurnWatchdogEventDataSchema,
   ),
-]);
+] as const;
 
-const systemEventSchema = unscopedSystemEventSchema.and(scopedEventDataSchema);
+const [firstEventSchema, ...otherEventSchemas] = [
+  ...providerEventOptions,
+  ...systemEventOptions,
+] as const;
+
+const eventScopeShape = { scope: threadEventScopeSchema };
 
 export const threadEventSchema = z
-  .union([providerEventSchema, systemEventSchema])
+  .discriminatedUnion("type", [
+    firstEventSchema.safeExtend(eventScopeShape),
+    ...otherEventSchemas.map((schema) => schema.safeExtend(eventScopeShape)),
+  ])
   .superRefine((event, ctx) => {
     const result = validateThreadEventScope({
       type: event.type,
@@ -788,6 +781,11 @@ export const threadEventSchema = z
   });
 
 export type ThreadEvent = z.infer<typeof threadEventSchema>;
+
+export type ProviderUnhandledEvent = Extract<
+  ThreadEvent,
+  { type: "provider/unhandled" }
+>;
 
 export type ThreadEventType = ThreadEvent["type"];
 

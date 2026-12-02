@@ -67,6 +67,7 @@ import {
   type ThreadPruningPolicy,
 } from "../../src/data/thread-pruning.js";
 import {
+  archiveThread,
   createThread,
   searchThreadsWithPendingInteractionState,
 } from "../../src/data/threads.js";
@@ -3501,6 +3502,11 @@ describe("events", () => {
     const otherHost = upsertHost(db, noopNotifier, { name: "other-host" });
     expect(
       listOpenBackgroundTaskItemRowsForHost(db, { hostId: otherHost.id }),
+    ).toEqual([]);
+
+    archiveThread(db, noopNotifier, thread.id);
+    expect(
+      listOpenBackgroundTaskItemRowsForHost(db, { hostId: host.id }),
     ).toEqual([]);
   });
 

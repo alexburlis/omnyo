@@ -11,6 +11,7 @@ import {
   type SlowDbQueryLogger,
 } from "../src/connection.js";
 import {
+  createEnvironment,
   findEnvironmentPathClaim,
   listEnvironments,
   listProviderLifecycleEnvironments,
@@ -81,6 +82,7 @@ import {
   createThread,
   listArchivedThreadsPendingTeardown,
   listRunningThreads,
+  listRuntimeHostThreadIds,
   listThreadsWithPendingInteractionState,
 } from "../src/data/threads.js";
 import { noopNotifier } from "../src/notifier.js";
@@ -1068,8 +1070,46 @@ describe("slow query index plans", () => {
     });
   });
 
+  it("seeks a host's live and running threads by status instead of walking its environments", () => {
+    withQueryPlanDb(({ db, host }) => {
+      const captured = captureStatements(db, () => {
+        listRuntimeHostThreadIds(db, { hostId: host.id });
+      });
+
+      expect(captured).toHaveLength(2);
+      const details = captured.map((query) =>
+        queryPlanDetails(db, query.sql, query.params),
+      );
+      expect(details[0]).toMatch(
+        /SEARCH threads USING INDEX threads_archived_status_idx \(archived_at=\?/u,
+      );
+      expect(details[1]).toMatch(
+        /SEARCH threads USING INDEX threads_active_maintenance_idx \(status=\?\)/u,
+      );
+
+      for (const plan of details) {
+        expect(plan).not.toMatch(
+          /SEARCH environments USING INDEX environments_/u,
+        );
+      }
+    });
+  });
+
   it("probes settled background tasks by item when listing open tasks", () => {
-    withQueryPlanDb(({ db, host, thread }) => {
+    withQueryPlanDb(({ db, host, project }) => {
+      const environment = createEnvironment(db, noopNotifier, {
+        providerOwnsPath: false,
+        projectId: project.id,
+        hostId: host.id,
+        path: "/tmp/query-plan-background-tasks",
+        status: "ready",
+      });
+      const thread = createThread(db, noopNotifier, {
+        status: "idle",
+        projectId: project.id,
+        environmentId: environment.id,
+        providerId: "codex",
+      });
       const lifecycle = [
         ["bg-open", "item/started"],
         ["bg-done", "item/started"],
@@ -1094,12 +1134,19 @@ describe("slow query index plans", () => {
             threadId: thread.id,
           }).map((row) => row.itemId),
         ).toEqual(["bg-open"]);
-        listOpenBackgroundTaskItemRowsForHost(db, { hostId: host.id });
+        expect(
+          listOpenBackgroundTaskItemRowsForHost(db, { hostId: host.id }).map(
+            (row) => row.itemId,
+          ),
+        ).toEqual(["bg-open"]);
       });
 
-      expect(captured).toHaveLength(2);
+      const eventQueries = captured.filter((query) =>
+        /from "?events"?/iu.test(query.sql),
+      );
+      expect(eventQueries).toHaveLength(2);
 
-      for (const query of captured) {
+      for (const query of eventQueries) {
         const details = queryPlanDetails(db, query.sql, query.params);
         expect(details).toMatch(
           /SEARCH \w+_settlement USING COVERING INDEX events_background_task_thread_type_item_sequence_idx \(thread_id=\? AND type=\? AND item_id=\?\)/u,

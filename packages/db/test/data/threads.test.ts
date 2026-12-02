@@ -16,7 +16,7 @@ import {
   hasThreadUpdateBackgroundWork,
   listThreadsWithUpdateActivity,
   setThreadExecutionOverride,
-  listHostThreadIds,
+  listRuntimeHostThreadIds,
   listActiveVisiblePinnedThreadRoots,
   listThreadMentionRowsByIds,
   listThreadEnvironmentAssignmentsOnHost,
@@ -1582,14 +1582,14 @@ describe("threads", () => {
     );
     expect(getThread(db, stoppingThread.id)?.status).toBe("stopping");
 
-    expect(listHostThreadIds(db, { hostId: host.id })).toEqual([
-      activeThread.id,
-      stoppingThread.id,
-    ]);
+    expect(listRuntimeHostThreadIds(db, { hostId: host.id })).toEqual(
+      [activeThread.id, stoppingThread.id].sort(),
+    );
   });
 
-  it("lists every host thread id including archived, deleted, and destroyed-environment threads", () => {
+  it("lists a host's live and active or stopping threads, excluding archived idle, deleted, and other-host threads", () => {
     const { db, project, host } = setup();
+    const otherHost = upsertHost(db, noopNotifier, { name: "other-host" });
 
     const environment = createEnvironment(db, noopNotifier, {
       providerOwnsPath: false,
@@ -1607,31 +1607,57 @@ describe("threads", () => {
       status: "destroyed",
     });
 
-    const activeThread = newThread(db, project.id, {
-      environmentId: environment.id,
+    const otherEnvironment = createEnvironment(db, noopNotifier, {
+      providerOwnsPath: false,
+      projectId: project.id,
+      hostId: otherHost.id,
+      path: "/tmp/other-thread-storage-targets",
+      status: "ready",
     });
 
-    const destroyedEnvironmentThread = newThread(db, project.id, {
-      environmentId: destroyedEnvironment.id,
-    });
+    const createHostThread = (
+      environmentId: string,
+      status: "idle" | "active" | "stopping" | "error",
+      state: "live" | "archived" | "deleted",
+    ) => {
+      const thread = newThread(db, project.id, { environmentId });
+      db.update(threads).set({ status }).where(eq(threads.id, thread.id)).run();
+      if (state === "archived") archiveThread(db, noopNotifier, thread.id);
+      if (state === "deleted") {
+        markThreadDeleted(db, noopNotifier, { threadId: thread.id });
+      }
+      return thread.id;
+    };
 
-    const archivedThread = newThread(db, project.id, {
-      environmentId: environment.id,
-    });
+    const liveIdle = createHostThread(environment.id, "idle", "live");
+    const liveActive = createHostThread(environment.id, "active", "live");
+    const liveOnDestroyedEnvironment = createHostThread(
+      destroyedEnvironment.id,
+      "idle",
+      "live",
+    );
+    const archivedActive = createHostThread(
+      environment.id,
+      "active",
+      "archived",
+    );
+    const archivedStopping = createHostThread(
+      environment.id,
+      "stopping",
+      "archived",
+    );
+    createHostThread(environment.id, "idle", "archived");
+    createHostThread(environment.id, "error", "archived");
+    createHostThread(environment.id, "active", "deleted");
+    createHostThread(otherEnvironment.id, "active", "live");
 
-    const deletedThread = newThread(db, project.id, {
-      environmentId: environment.id,
-    });
-
-    archiveThread(db, noopNotifier, archivedThread.id);
-    markThreadDeleted(db, noopNotifier, { threadId: deletedThread.id });
-
-    expect([...listHostThreadIds(db, { hostId: host.id })].sort()).toEqual(
+    expect(listRuntimeHostThreadIds(db, { hostId: host.id })).toEqual(
       [
-        activeThread.id,
-        archivedThread.id,
-        deletedThread.id,
-        destroyedEnvironmentThread.id,
+        liveIdle,
+        liveActive,
+        liveOnDestroyedEnvironment,
+        archivedActive,
+        archivedStopping,
       ].sort(),
     );
   });
