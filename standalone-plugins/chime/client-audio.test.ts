@@ -1,31 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  claimAudioLeadership,
+  claimNotification,
+  createAudioClient,
   rememberSoundVersions,
   soundUrl,
-  startAudioClient,
 } from "./client-audio";
 
-describe("audio client leadership", () => {
+describe("audio client claims", () => {
   beforeEach(() => localStorage.clear());
 
-  it("allows one leader per origin until its lease expires", () => {
-    expect(claimAudioLeadership("client-a", 1_000)).toBe(true);
-    expect(claimAudioLeadership("client-b", 1_500)).toBe(false);
-    expect(claimAudioLeadership("client-b", 3_001)).toBe(true);
+  it("lets one window or tab claim each notification", () => {
+    expect(claimNotification("notification-1")).toBe(true);
+    expect(claimNotification("notification-1")).toBe(false);
+    expect(claimNotification("notification-2")).toBe(true);
   });
 
-  it("lets the current leader renew its lease", () => {
-    expect(claimAudioLeadership("client-a", 1_000)).toBe(true);
-    expect(claimAudioLeadership("client-a", 2_500)).toBe(true);
-    expect(claimAudioLeadership("client-b", 3_000)).toBe(false);
-  });
-
-  it("lets a visible client preempt a hidden leader", () => {
-    expect(claimAudioLeadership("hidden-client", 1_000, 0)).toBe(true);
-    expect(claimAudioLeadership("visible-client", 1_100, 1)).toBe(true);
-    expect(claimAudioLeadership("hidden-client", 1_200, 0)).toBe(false);
+  it("recovers from a corrupt claim list", () => {
+    localStorage.setItem("omnyo-plugin-chime-local:played", "{");
+    expect(claimNotification("notification-1")).toBe(true);
+    expect(claimNotification("notification-1")).toBe(false);
   });
 });
 
@@ -85,54 +79,47 @@ describe("completion audio", () => {
       },
     );
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    let delivered = false;
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("/presence")) return new Response(null, { status: 204 });
       if (url.includes("/completion")) {
         if (scenario.settled === null) return new Response(null, { status: 503 });
         return Response.json({ play: scenario.settled });
       }
-      const events = delivered
-        ? []
-        : [
-            {
-              seq: 1,
-              notification: {
-                kind: "completed",
-                threadId: "thread-1",
-                projectId: "project-1",
-                turnSeq: 99,
-                timestamp: Date.now(),
-              },
-            },
-            {
-              seq: 2,
-              notification: {
-                kind: "started",
-                threadId: "thread-2",
-                projectId: "project-1",
-                timestamp: Date.now(),
-              },
-            },
-          ];
-      delivered = true;
-      return Response.json({
-        cursor: 2,
-        events,
-        config: {
-          enabled: true,
-          volume: scenario.volume ?? 0.5,
-          deliveryMode: "client",
-          muteVisibleThread: false,
-          mutedProjectIds: [],
-          eventEnabled: { completed: true, started: true },
-          eventSounds: { completed: "warm-resolve" },
-        },
-      });
+      throw new Error(`Unexpected fetch: ${url}`);
     });
-    const controller = new AbortController();
-    const stop = startAudioClient("chime", controller.signal);
+
+    const client = createAudioClient("chime-local");
+    const config = {
+      enabled: true,
+      volume: scenario.volume ?? 0.5,
+      deliveryMode: "client" as const,
+      muteVisibleThread: false,
+      mutedProjectIds: [],
+      eventEnabled: { completed: true, started: true },
+      eventSounds: { completed: "warm-resolve" },
+    };
     try {
+      await client.receive({
+        notification: {
+          id: "notif-1",
+          kind: "completed",
+          threadId: "thread-1",
+          projectId: "project-1",
+          turnSeq: 99,
+          timestamp: Date.now(),
+        },
+        config,
+      });
+      await client.receive({
+        notification: {
+          id: "notif-2",
+          kind: "started",
+          threadId: "thread-2",
+          projectId: "project-1",
+          timestamp: Date.now(),
+        },
+        config,
+      });
       await vi.advanceTimersByTimeAsync(1_500);
       expect(played.filter((url) => url.endsWith("sound-warm-resolve"))).toHaveLength(
         scenario.sounds,
@@ -141,10 +128,54 @@ describe("completion audio", () => {
       expect(animateOther).not.toHaveBeenCalled();
       expect(animateLink).not.toHaveBeenCalled();
     } finally {
-      controller.abort();
-      stop();
+      client.dispose();
     }
     expect(cancel).toHaveBeenCalledTimes(scenario.flashes);
+  });
+
+  it("mutes notifications for the active visible thread", async () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        volume = 0;
+        constructor(private readonly url: string) {}
+        async play() {
+          played.push(this.url);
+        }
+      },
+    );
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    const client = createAudioClient("chime-local");
+    client.setThreadId("thread-1");
+    try {
+      await client.receive({
+        notification: {
+          id: "notif-muted",
+          kind: "started",
+          threadId: "thread-1",
+          projectId: "project-1",
+          timestamp: Date.now(),
+        },
+        config: {
+          enabled: true,
+          volume: 0.5,
+          deliveryMode: "client",
+          muteVisibleThread: true,
+          mutedProjectIds: [],
+          eventEnabled: { started: true },
+          eventSounds: { started: "soft-rise" },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(played).toEqual([]);
+    } finally {
+      client.dispose();
+    }
   });
 });
 
@@ -168,27 +199,13 @@ describe("audio client lifecycle state machine", () => {
     vi.restoreAllMocks();
   });
 
-  it("is a complete no-op when started with an already-aborted signal", () => {
-    vi.useFakeTimers();
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
-    const controller = new AbortController();
-    controller.abort();
-
-    const stop = startAudioClient("chime", controller.signal);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
-    expect(vi.getTimerCount()).toBe(0);
-    stop();
-  });
-
-  it("cancels in-flight response.json(), timers, listeners, and lease on cleanup()", async () => {
+  it("cancels in-flight completion verification, timers, and listeners on dispose()", async () => {
     vi.useFakeTimers();
     let resolveJson!: (value: unknown) => void;
     const jsonPromise = new Promise((resolve) => {
       resolveJson = resolve;
     });
-    const fetchSignals: Array<AbortSignal | undefined> = [];
+    const fetchCalls: Array<{ url: string; signal?: AbortSignal; keepalive?: boolean }> = [];
     const played: string[] = [];
     vi.stubGlobal(
       "Audio",
@@ -201,38 +218,26 @@ describe("audio client lifecycle state machine", () => {
       },
     );
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      fetchSignals.push(init?.signal ?? undefined);
+      fetchCalls.push({ url, signal: init?.signal ?? undefined, keepalive: init?.keepalive });
       if (url.includes("/presence")) return new Response(null, { status: 204 });
       return {
         ok: true,
         json: () => jsonPromise,
       } as unknown as Response;
     });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 
-    const controller = new AbortController();
-    const stop = startAudioClient("chime", controller.signal);
-
-    await vi.waitFor(() => expect(fetchSignals).toHaveLength(2));
-    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).not.toBeNull();
-
-    stop();
-    expect(fetchSignals[1]?.aborted).toBe(true);
-    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
-
-    resolveJson({
-      cursor: 1,
-      events: [
-        {
-          seq: 1,
-          notification: {
-            kind: "completed",
-            threadId: "thread-1",
-            projectId: "project-1",
-            turnSeq: 99,
-            timestamp: Date.now(),
-          },
-        },
-      ],
+    const client = createAudioClient("chime-local");
+    client.setThreadId("thread-other");
+    await client.receive({
+      notification: {
+        id: "notif-dispose",
+        kind: "completed",
+        threadId: "thread-1",
+        projectId: "project-1",
+        turnSeq: 99,
+        timestamp: Date.now(),
+      },
       config: {
         enabled: true,
         volume: 0.5,
@@ -243,72 +248,19 @@ describe("audio client lifecycle state machine", () => {
         eventSounds: { completed: "warm-resolve" },
       },
     });
-    await vi.advanceTimersByTimeAsync(2_000);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    const completionCall = fetchCalls.find((call) => call.url.includes("/completion"));
+    expect(completionCall).toBeDefined();
+
+    client.dispose();
+    expect(completionCall?.signal?.aborted).toBe(true);
+    expect(fetchCalls.at(-1)?.url).toContain("visibleThread=");
+    expect(fetchCalls.at(-1)?.keepalive).toBe(true);
+
+    resolveJson({ play: true });
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(played).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
-    expect(fetchSignals).toHaveLength(2);
-  });
-
-  it("cancels pending response.json() and timers on signal abort", async () => {
-    vi.useFakeTimers();
-    let resolveJson!: (value: unknown) => void;
-    const jsonPromise = new Promise((resolve) => {
-      resolveJson = resolve;
-    });
-    let eventsRequests = 0;
-    const played: string[] = [];
-    vi.stubGlobal(
-      "Audio",
-      class {
-        volume = 0;
-        constructor(private readonly url: string) {}
-        async play() {
-          played.push(this.url);
-        }
-      },
-    );
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.includes("/presence")) return new Response(null, { status: 204 });
-      eventsRequests += 1;
-      return {
-        ok: true,
-        json: () => jsonPromise,
-      } as unknown as Response;
-    });
-
-    const controller = new AbortController();
-    startAudioClient("chime", controller.signal);
-
-    await vi.waitFor(() => expect(eventsRequests).toBe(1));
-    controller.abort();
-    expect(localStorage.getItem("omnyo-plugin-chime-local:leader")).toBeNull();
-
-    resolveJson({
-      cursor: 1,
-      events: [
-        {
-          seq: 1,
-          notification: {
-            kind: "started",
-            threadId: "thread-1",
-            projectId: "project-1",
-            timestamp: Date.now(),
-          },
-        },
-      ],
-      config: {
-        enabled: true,
-        volume: 0.5,
-        deliveryMode: "client",
-        muteVisibleThread: false,
-        mutedProjectIds: [],
-        eventEnabled: { started: true },
-        eventSounds: { started: "soft-rise" },
-      },
-    });
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(played).toEqual([]);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(eventsRequests).toBe(1);
   });
 });

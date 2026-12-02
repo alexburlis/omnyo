@@ -12,7 +12,7 @@ This private fork retains the MIT-licensed implementation and sounds from [gtram
 
 - Six independently configurable events: started, completed, question, approval, failed, and best-effort cancellation.
 - Client-local audio in Omnyo desktop windows and browser clients. When a sound plays in the visible app, its chat row briefly lights up in the sidebar.
-- Best-effort leader election prevents duplicate sounds across tabs on the same origin.
+- Events arrive over Omnyo's realtime connection with no polling, and Web Locks + local claim tracking prevent duplicate sounds across tabs on the same origin.
 - Optional macOS server playback through `/usr/bin/afplay`.
 - Omnyo (the default, with alternative completed, approval and failed sounds), Velvet, Calm, Glass, Wood, and Minimal sound themes with per-event customization.
 - Master volume, visible-thread muting, and a project mute denylist.
@@ -37,7 +37,7 @@ Open **Settings → Plugins → Chime**, choose **Enable and test sounds**, then
 
 Browsers require a user gesture before allowing audio. Chime attempts to unlock audio on the first pointer or keyboard interaction, and the settings page reports whether playback is active or blocked.
 
-Leader election is scoped to one browser origin. A local Omnyo window and a remote Omnyo client use different origins, so both may sound. This is intentional: sound follows the device where each client is open.
+Duplicate suppression is scoped to one browser origin. A local Omnyo window and a remote Omnyo client use different origins, so both may sound. This is intentional: sound follows the device where each client is open.
 
 ## Server playback
 

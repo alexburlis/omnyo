@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   EVENT_KINDS,
+  NOTIFICATION_CHANNEL,
   SOUND_IDS,
   chooseStormNotification,
   normalizeConfig,
@@ -10,7 +11,7 @@ import {
   type ChimeNotification,
   type EventKind,
 } from "./domain";
-import { EventBroker, classifyIdleEvent, classifyPendingInteraction } from "./event-broker";
+import { classifyIdleEvent, classifyPendingInteraction } from "./classify";
 import { ClientPresence } from "./client-presence";
 import { isServerPlaybackAvailable, playServerSound, readSoundAsset } from "./server-audio";
 import { StormBuffer } from "./storm-buffer";
@@ -85,11 +86,16 @@ async function loadConfig(api: PluginApi): Promise<ChimeConfig> {
 }
 
 export default async function plugin(api: PluginApi) {
-  const broker = new EventBroker();
   let lifecycle: PluginLifecycleState = { kind: "running" };
   const threadStates = new Map<string, ThreadState>();
   const clientPresence = new ClientPresence();
   const serverPlaybackAvailable = isServerPlaybackAvailable();
+  const soundVersions = Object.fromEntries(
+    SOUND_IDS.map((soundId) => [
+      soundId,
+      createHash("sha256").update(readSoundAsset(soundId)).digest("hex").slice(0, 16),
+    ]),
+  );
 
   function getThreadState(threadId: string): ThreadState {
     const existing = threadStates.get(threadId);
@@ -194,18 +200,22 @@ export default async function plugin(api: PluginApi) {
       threadState.lastPublishedTurnSeq = turnSeq;
     }
 
-    const queued = broker.publish({
+    const notification: ChimeNotification = {
+      id: randomUUID(),
       kind,
       threadId: thread.id,
       projectId: thread.projectId,
-      interactionId,
-      turnSeq,
-    });
+      ...(interactionId === undefined ? {} : { interactionId }),
+      ...(turnSeq === undefined ? {} : { turnSeq }),
+      timestamp: Date.now(),
+    };
 
-    if (config.deliveryMode === "server" && serverPlaybackAvailable) {
+    if (config.deliveryMode === "client") {
+      api.realtime.publish(NOTIFICATION_CHANNEL, { notification, config, soundVersions });
+    } else if (serverPlaybackAvailable) {
       if (config.muteVisibleThread && clientPresence.isVisible(thread.id)) return;
 
-      serverStorm.push({ notification: queued.notification, config });
+      serverStorm.push({ notification, config });
     }
   }
 
@@ -329,7 +339,7 @@ export default async function plugin(api: PluginApi) {
 
         if (!isThreadGenerationCurrent(threadId, generation)) return;
 
-        const previouslySeen = threadState.seenInteractions;
+        const previouslySeen = new Set(threadState.seenInteractions);
         const pendingIds = new Set<string>();
 
         for (const interaction of interactions) {
@@ -339,7 +349,8 @@ export default async function plugin(api: PluginApi) {
 
           pendingIds.add(interaction.id);
 
-          if (!previouslySeen.has(interaction.id)) {
+          if (!previouslySeen.has(interaction.id) && !threadState.seenInteractions.has(interaction.id)) {
+            threadState.seenInteractions.add(interaction.id);
             await publishChimeNotification(kind, thread, interaction.id, undefined, generation);
 
             if (!isThreadGenerationCurrent(threadId, generation)) return;
@@ -353,7 +364,12 @@ export default async function plugin(api: PluginApi) {
 
           pendingIds.add(id);
 
-          if (!previouslySeen.has(id) && Date.now() - question.createdAt <= QUESTION_FRESH_MS) {
+          if (
+            !previouslySeen.has(id) &&
+            !threadState.seenInteractions.has(id) &&
+            Date.now() - question.createdAt <= QUESTION_FRESH_MS
+          ) {
+            threadState.seenInteractions.add(id);
             await publishChimeNotification("question", thread, id, undefined, generation);
 
             if (!isThreadGenerationCurrent(threadId, generation)) return;
@@ -362,6 +378,9 @@ export default async function plugin(api: PluginApi) {
 
         if (!isThreadGenerationCurrent(threadId, generation)) return;
 
+        for (const id of threadState.seenInteractions) {
+          if (!previouslySeen.has(id)) pendingIds.add(id);
+        }
         threadState.seenInteractions = pendingIds;
 
         if (!hasQueuedInteractionRescan(threadId)) return;
@@ -634,6 +653,28 @@ export default async function plugin(api: PluginApi) {
     return publishChimeNotification("failed", thread, undefined, undefined, generation);
   });
 
+  api.events.on("interaction.pending", ({ thread, interaction }) => {
+    if (lifecycle.kind === "disposed") return;
+
+    const kind = classifyPendingInteraction(interaction);
+
+    if (!kind) return;
+
+    const threadState = getThreadState(thread.id);
+
+    if (threadState.seenInteractions.has(interaction.id)) return;
+
+    threadState.seenInteractions.add(interaction.id);
+
+    return publishChimeNotification(
+      kind,
+      thread,
+      interaction.id,
+      undefined,
+      threadState.generation,
+    );
+  });
+
   api.events.on("thread.archived", ({ thread }) => {
     resetThreadOnInvalidation(thread.id, true);
   });
@@ -702,21 +743,6 @@ export default async function plugin(api: PluginApi) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     },
-  });
-
-  const soundVersions = Object.fromEntries(
-    SOUND_IDS.map((soundId) => [
-      soundId,
-      createHash("sha256").update(readSoundAsset(soundId)).digest("hex").slice(0, 16),
-    ]),
-  );
-
-  api.http.route("GET", "/events", async (context) => {
-    const afterText = context.req.query("after") ?? "0";
-    const after = /^\d+$/.test(afterText) ? Number(afterText) : 0;
-    const result = broker.after(after);
-
-    return context.json({ ...result, config: await loadConfig(api), soundVersions });
   });
 
   api.http.route("GET", "/completion", async (context) => {

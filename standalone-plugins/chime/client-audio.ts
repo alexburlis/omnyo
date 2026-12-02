@@ -2,24 +2,23 @@ import {
   chooseStormNotification,
   normalizeConfig,
   shouldPlayNotification,
-  visibleThreadId,
   type ChimeConfig,
   type ChimeNotification,
-  type QueuedChimeNotification,
   type SoundId,
 } from "./domain";
 import { StormBuffer } from "./storm-buffer";
 
-const POLL_MS = 500;
 const STORM_WINDOW_MS = 1_000;
 const CHAT_HIGHLIGHT_MS = 1_200;
-const LEASE_MS = 2_000;
-const LEASE_KEY = "omnyo-plugin-chime-local:leader";
+const HIDDEN_CLAIM_DELAY_MS = 300;
+const PRESENCE_REFRESH_MS = 30_000;
+const PLAYED_KEY = "omnyo-plugin-chime-local:played";
+const PLAYBACK_LOCK = "omnyo-plugin-chime-local:playback";
+const VISIBLE_LOCK_PREFIX = "omnyo-plugin-chime-local:visible:";
 const AUDIO_STATUS_KEY = "omnyo-plugin-chime-local:audio-status";
 
-interface PollResponse {
-  cursor: number;
-  events: QueuedChimeNotification[];
+interface Delivery {
+  notification: ChimeNotification;
   config: ChimeConfig;
   soundVersions?: unknown;
 }
@@ -31,39 +30,6 @@ export function rememberSoundVersions(value: unknown): void {
   for (const [soundId, version] of Object.entries(value))
     if (typeof version === "string" && /^[a-f0-9]{8,64}$/u.test(version))
       soundVersions.set(soundId, version);
-}
-
-interface Lease {
-  owner: string;
-  expiresAt: number;
-  priority: number;
-}
-
-function readLease(): Lease | null {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(LEASE_KEY) ?? "null");
-    if (!raw || typeof raw !== "object") return null;
-    const owner = "owner" in raw && typeof raw.owner === "string" ? raw.owner : null;
-    const expiresAt =
-      "expiresAt" in raw && typeof raw.expiresAt === "number" ? raw.expiresAt : null;
-    if (owner === null || expiresAt === null) return null;
-    const priority = "priority" in raw && typeof raw.priority === "number" ? raw.priority : 0;
-
-    return { owner, expiresAt, priority };
-  } catch {
-    return null;
-  }
-}
-
-export function claimAudioLeadership(clientId: string, now = Date.now(), priority = 0): boolean {
-  const lease = readLease();
-  if (lease && lease.owner !== clientId && lease.expiresAt > now && lease.priority >= priority)
-    return false;
-  localStorage.setItem(
-    LEASE_KEY,
-    JSON.stringify({ owner: clientId, expiresAt: now + LEASE_MS, priority }),
-  );
-  return readLease()?.owner === clientId;
 }
 
 export function soundUrl(pluginId: string, soundId: SoundId): string {
@@ -92,31 +58,52 @@ export function audioActivationStatus(): "active" | "blocked" | "unknown" {
   return status === "active" || status === "blocked" ? status : "unknown";
 }
 
-type AudioClientState =
-  | { kind: "polling"; controller: AbortController }
-  | { kind: "waiting"; controller: AbortController; timer: ReturnType<typeof setTimeout> }
-  | { kind: "stopped" };
+function parseDelivery(payload: unknown): Delivery | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { notification, config, soundVersions: versions } = payload as Partial<Delivery>;
+  if (typeof notification?.id !== "string" || typeof notification.threadId !== "string") {
+    return null;
+  }
+  return { notification, config: normalizeConfig(config), soundVersions: versions };
+}
 
-export function startAudioClient(pluginId: string, signal: AbortSignal): () => void {
-  if (signal.aborted) return () => {};
+export function claimNotification(id: string): boolean {
+  let played: string[] = [];
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(PLAYED_KEY) ?? "[]");
+    played = Array.isArray(stored)
+      ? stored.filter((value): value is string => typeof value === "string")
+      : [];
+  } catch {
+    played = [];
+  }
+  if (played.includes(id)) return false;
+  localStorage.setItem(PLAYED_KEY, JSON.stringify([...played.slice(-49), id]));
+  return true;
+}
 
-  const controller = new AbortController();
-  const clientSignal = controller.signal;
+type AudioClientState = { kind: "active" } | { kind: "disposed" };
+
+export function createAudioClient(pluginId: string) {
   const clientId = crypto.randomUUID();
-  let state: AudioClientState = { kind: "polling", controller };
-  let cursor = 0;
-  let latestConfig = normalizeConfig(null);
+  const abort = new AbortController();
+  const clientSignal = abort.signal;
+  let state: AudioClientState = { kind: "active" };
+  let threadId: string | null = null;
+  let visibleLock: { threadId: string; release: () => void } | null = null;
+  let reportedThreadId: string | null | undefined = undefined;
+  let presenceTimer: ReturnType<typeof setTimeout> | undefined;
   const highlights = new Map<HTMLElement, Animation>();
 
-  function isStopped(): boolean {
-    return state.kind === "stopped" || clientSignal.aborted;
+  function isDisposed(): boolean {
+    return state.kind === "disposed" || clientSignal.aborted;
   }
 
-  function highlightChat(threadId: string): void {
-    if (isStopped() || document.visibilityState !== "visible") return;
+  function highlightChat(targetThreadId: string): void {
+    if (isDisposed() || document.visibilityState !== "visible") return;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     for (const link of document.querySelectorAll<HTMLElement>("a[data-sidebar-thread-id]")) {
-      if (link.dataset.sidebarThreadId !== threadId) continue;
+      if (link.dataset.sidebarThreadId !== targetThreadId) continue;
       const row = link.closest<HTMLElement>("[data-sidebar-rename-row], [data-feed-row]") ?? link;
       highlights.get(row)?.cancel();
       const ownShadow = getComputedStyle(row).boxShadow;
@@ -137,82 +124,133 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
     }
   }
 
-  const storm = new StormBuffer<ChimeNotification>(
-    STORM_WINDOW_MS,
-    (notifications) =>
-      chooseStormNotification(
-        notifications.filter((notification) =>
-          shouldPlayNotification(notification, latestConfig, Date.now(), window.location.pathname),
-        ),
-      ),
-    (notification) =>
-      void (async () => {
-        if (isStopped()) return;
-        if (notification.kind === "completed") {
-          if (notification.turnSeq === undefined) return;
-          const response = await fetch(
-            `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/completion?threadId=${encodeURIComponent(notification.threadId)}&turnSeq=${notification.turnSeq}`,
-            { cache: "no-store", signal: clientSignal },
-          );
-          if (isStopped()) return;
-          if (!response.ok) throw new Error(`completion verification returned ${response.status}`);
-          const verification = await response.json();
-          if (isStopped()) return;
-          if (verification.play !== true) return;
+  function visibleThreadHere(): string | null {
+    return document.visibilityState === "visible" ? threadId : null;
+  }
+
+  function reportPresence(visibleThread: string | null, keepalive = false): void {
+    reportedThreadId = visibleThread;
+    void fetch(
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/presence?client=${encodeURIComponent(clientId)}&visibleThread=${encodeURIComponent(visibleThread ?? "")}`,
+      { cache: "no-store", keepalive },
+    ).catch(() => undefined);
+  }
+
+  function syncPresence(): void {
+    const visibleThread = isDisposed() ? null : visibleThreadHere();
+    if (visibleThread !== reportedThreadId) {
+      if (presenceTimer) clearTimeout(presenceTimer);
+      presenceTimer = undefined;
+      reportPresence(visibleThread, isDisposed());
+    }
+    if (visibleThread !== null && !presenceTimer && !isDisposed()) {
+      presenceTimer = setTimeout(() => {
+        presenceTimer = undefined;
+        reportedThreadId = undefined;
+        syncPresence();
+      }, PRESENCE_REFRESH_MS);
+    }
+
+    if (visibleLock?.threadId === visibleThread) return;
+    visibleLock?.release();
+    visibleLock = null;
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (visibleThread === null || !locks) return;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    visibleLock = { threadId: visibleThread, release };
+    void locks
+      .request(`${VISIBLE_LOCK_PREFIX}${visibleThread}`, { mode: "shared" }, () => held)
+      .catch(() => undefined);
+  }
+
+  async function visibleThreadIds(): Promise<Set<string>> {
+    const here = visibleThreadHere();
+    const ids = new Set<string>(here ? [here] : []);
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (!locks) return ids;
+    const { held = [] } = await locks.query();
+    for (const lock of held) {
+      if (lock.name?.startsWith(VISIBLE_LOCK_PREFIX)) {
+        ids.add(lock.name.slice(VISIBLE_LOCK_PREFIX.length));
+      }
+    }
+    return ids;
+  }
+
+  async function play({ notification, config }: Delivery): Promise<void> {
+    if (isDisposed()) return;
+    if (notification.kind === "completed") {
+      if (notification.turnSeq === undefined) return;
+      const response = await fetch(
+        `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/completion?threadId=${encodeURIComponent(notification.threadId)}&turnSeq=${notification.turnSeq}`,
+        { cache: "no-store", signal: clientSignal },
+      );
+      if (isDisposed()) return;
+      if (!response.ok) throw new Error(`completion verification returned ${response.status}`);
+      const verification: unknown = await response.json();
+      if (isDisposed()) return;
+      if (
+        typeof verification !== "object" ||
+        verification === null ||
+        !("play" in verification) ||
+        verification.play !== true
+      ) {
+        return;
+      }
+    }
+    if (document.visibilityState !== "visible") {
+      await new Promise<void>((resolve) => {
+        if (isDisposed()) {
+          resolve();
+          return;
         }
-        if (isStopped()) return;
-        const { eventSounds, volume } = latestConfig;
-        await playClientSound(pluginId, eventSounds[notification.kind], volume);
-        if (volume > 0 && !isStopped()) highlightChat(notification.threadId);
-      })().catch((error: unknown) => {
-        if (!isStopped()) console.warn("[plugin:chime-local] playback failed", error);
+        const onAbort = () => {
+          clearTimeout(delayTimer);
+          resolve();
+        };
+        const delayTimer = setTimeout(() => {
+          clientSignal.removeEventListener("abort", onAbort);
+          resolve();
+        }, HIDDEN_CLAIM_DELAY_MS);
+        clientSignal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+    if (isDisposed()) return;
+    const claim = async () => {
+      if (isDisposed() || !claimNotification(notification.id)) return;
+      await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      if (config.volume > 0 && !isDisposed()) highlightChat(notification.threadId);
+    };
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks) await locks.request(PLAYBACK_LOCK, claim);
+    else await claim();
+  }
+
+  const storm = new StormBuffer<Delivery>(
+    STORM_WINDOW_MS,
+    (deliveries) => {
+      const chosen = chooseStormNotification(deliveries.map(({ notification }) => notification));
+      return chosen ? (deliveries.find(({ notification }) => notification === chosen) ?? null) : null;
+    },
+    (delivery) =>
+      void play(delivery).catch((error: unknown) => {
+        if (!isDisposed()) console.warn("[plugin:chime-local] playback failed", error);
       }),
   );
 
-  const poll = async (): Promise<void> => {
-    if (isStopped()) return;
-    if (state.kind === "waiting") {
-      clearTimeout(state.timer);
-      state = { kind: "polling", controller: state.controller };
+  async function receive(payload: unknown): Promise<void> {
+    const delivery = parseDelivery(payload);
+    if (!delivery || isDisposed()) return;
+    rememberSoundVersions(delivery.soundVersions);
+    const visible = await visibleThreadIds();
+    if (isDisposed()) return;
+    if (shouldPlayNotification(delivery.notification, delivery.config, Date.now(), visible)) {
+      storm.push(delivery);
     }
-    try {
-      const visibleThread =
-        document.visibilityState === "visible"
-          ? (visibleThreadId(window.location.pathname) ?? "")
-          : "";
-      await fetch(
-        `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/presence?client=${encodeURIComponent(clientId)}&visibleThread=${encodeURIComponent(visibleThread)}`,
-        { cache: "no-store", signal: clientSignal },
-      );
-      if (isStopped()) return;
-      if (
-        claimAudioLeadership(clientId, Date.now(), document.visibilityState === "visible" ? 1 : 0)
-      ) {
-        const response = await fetch(
-          `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/events?after=${cursor}`,
-          { cache: "no-store", signal: clientSignal },
-        );
-        if (isStopped()) return;
-        if (response.ok) {
-          const payload: PollResponse = await response.json();
-          if (isStopped()) return;
-          cursor = payload.cursor;
-          latestConfig = normalizeConfig(payload.config);
-          rememberSoundVersions(payload.soundVersions);
-          for (const event of payload.events) storm.push(event.notification);
-        }
-      }
-    } catch (error) {
-      if (!isStopped()) console.warn("[plugin:chime-local] event poll failed", error);
-    } finally {
-      if (state.kind === "polling" && !clientSignal.aborted) {
-        const timer = setTimeout(() => {
-          void poll();
-        }, POLL_MS);
-        state = { kind: "waiting", controller: state.controller, timer };
-      }
-    }
-  };
+  }
 
   const attemptAudioActivation = () => {
     if (audioActivationStatus() === "active") return;
@@ -224,21 +262,6 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
       .catch(() => localStorage.setItem(AUDIO_STATUS_KEY, "blocked"));
   };
 
-  const stop = () => {
-    if (state.kind === "stopped") return;
-    const prev = state;
-    state = { kind: "stopped" };
-    if (prev.kind === "waiting") clearTimeout(prev.timer);
-    prev.controller.abort();
-    signal.removeEventListener("abort", stop);
-    storm.dispose();
-    for (const highlight of highlights.values()) highlight.cancel();
-    highlights.clear();
-    const lease = readLease();
-    if (lease?.owner === clientId) localStorage.removeItem(LEASE_KEY);
-  };
-
-  signal.addEventListener("abort", stop, { once: true });
   document.addEventListener("pointerdown", attemptAudioActivation, {
     once: true,
     signal: clientSignal,
@@ -247,7 +270,36 @@ export function startAudioClient(pluginId: string, signal: AbortSignal): () => v
     once: true,
     signal: clientSignal,
   });
-  void poll();
+  document.addEventListener("visibilitychange", syncPresence, { signal: clientSignal });
+  window.addEventListener("pagehide", () => reportPresence(null, true), { signal: clientSignal });
+  window.addEventListener(
+    "pageshow",
+    () => {
+      reportedThreadId = undefined;
+      syncPresence();
+    },
+    { signal: clientSignal },
+  );
 
-  return stop;
+  return {
+    receive,
+    setThreadId(next: string | null): void {
+      if (isDisposed()) return;
+      threadId = next;
+      syncPresence();
+    },
+    dispose(): void {
+      if (state.kind === "disposed") return;
+      state = { kind: "disposed" };
+      abort.abort();
+      if (presenceTimer) {
+        clearTimeout(presenceTimer);
+        presenceTimer = undefined;
+      }
+      storm.dispose();
+      syncPresence();
+      for (const highlight of highlights.values()) highlight.cancel();
+      highlights.clear();
+    },
+  };
 }

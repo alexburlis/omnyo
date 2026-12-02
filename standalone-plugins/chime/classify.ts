@@ -1,37 +1,5 @@
 import { z } from "zod";
-import type { ChimeNotification, EventKind, QueuedChimeNotification } from "./domain";
-
-const MAX_EVENTS = 200;
-const RETENTION_MS = 30_000;
-
-export class EventBroker {
-  private events: QueuedChimeNotification[] = [];
-  private nextSeq = 1;
-
-  publish(
-    input: Omit<ChimeNotification, "timestamp">,
-    timestamp = Date.now(),
-  ): QueuedChimeNotification {
-    const event = { seq: this.nextSeq++, notification: { ...input, timestamp } };
-    this.events.push(event);
-    this.prune(timestamp);
-    return event;
-  }
-
-  after(seq: number, now = Date.now()): { cursor: number; events: QueuedChimeNotification[] } {
-    this.prune(now);
-    return {
-      cursor: this.nextSeq - 1,
-      events: this.events.filter((event) => event.seq > seq),
-    };
-  }
-
-  private prune(now: number): void {
-    this.events = this.events
-      .filter((event) => now - event.notification.timestamp <= RETENTION_MS)
-      .slice(-MAX_EVENTS);
-  }
-}
+import type { EventKind } from "./domain";
 
 export function classifyIdleEvent(
   events: Array<{ type: string; data: unknown; seq: number }>,
@@ -50,11 +18,13 @@ export function classifyIdleEvent(
       ? "completed"
       : null;
   }
+
   if (latestTerminal?.type === "system/thread/interrupted") {
     return z.object({ reason: z.literal("manual-stop") }).safeParse(latestTerminal.data).success
       ? "cancelled"
       : null;
   }
+
   return null;
 }
 

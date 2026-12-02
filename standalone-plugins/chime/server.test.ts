@@ -1,7 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server";
-import { SOUND_IDS } from "./domain";
+import { NOTIFICATION_CHANNEL, SOUND_IDS } from "./domain";
+
+function publishedNotifications(harness: {
+  inspection: { realtimeSignals: ReadonlyArray<{ channel: string; payload: unknown }> };
+}) {
+  return harness.inspection.realtimeSignals
+    .filter((signal) => signal.channel === NOTIFICATION_CHANNEL)
+    .map(
+      (signal) =>
+        (
+          signal.payload as {
+            notification: {
+              id: string;
+              kind: string;
+              threadId: string;
+              projectId: string;
+              interactionId?: string;
+              turnSeq?: number;
+            };
+          }
+        ).notification,
+    );
+}
 
 describe("Chime backend", () => {
   it("serves every themed sound as a WAV asset", async () => {
@@ -42,20 +64,17 @@ describe("Chime backend", () => {
     await harness.behavior.emitThreadEvent("thread.active", {
       thread: makeThreadResponse({ id: "thread-1", projectId: "project-1" }),
     });
-    const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-    const payload = (await response.json()) as { events: Array<Record<string, unknown>> };
+    const notifications = publishedNotifications(harness);
 
-    expect(payload.events).toEqual([
+    expect(notifications).toEqual([
       expect.objectContaining({
-        seq: expect.any(Number),
-        notification: expect.objectContaining({
-          kind: "started",
-          threadId: "thread-1",
-          projectId: "project-1",
-        }),
+        id: expect.any(String),
+        kind: "started",
+        threadId: "thread-1",
+        projectId: "project-1",
       }),
     ]);
-    expect(JSON.stringify(payload)).not.toContain("message");
+    expect(JSON.stringify(harness.inspection.realtimeSignals)).not.toContain("message");
     await harness.lifecycle.dispose();
   });
 
@@ -91,9 +110,7 @@ describe("Chime backend", () => {
     await harness.behavior.emitThreadEvent("thread.active", {
       thread: makeThreadResponse({ id: "thread-1", projectId: "project-1" }),
     });
-    const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-    const payload = (await response.json()) as { events: unknown[] };
-    expect(payload.events).toEqual([]);
+    expect(publishedNotifications(harness)).toEqual([]);
     await harness.lifecycle.dispose();
   });
 
@@ -126,13 +143,69 @@ describe("Chime backend", () => {
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
 
-    await vi.waitFor(async () => {
-      const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-      const payload = (await response.json()) as {
-        events: Array<{ notification: { kind: string; interactionId?: string } }>;
-      };
-      expect(payload.events.map(({ notification }) => notification)).toEqual([
+    await vi.waitFor(() => {
+      expect(publishedNotifications(harness)).toEqual([
         expect.objectContaining({ kind: "question", interactionId: "interaction-1" }),
+      ]);
+    });
+    await harness.lifecycle.dispose();
+  });
+
+  it("publishes pending questions and approvals immediately on interaction.pending without duplicate scan chimes", async () => {
+    const interactions = [
+      {
+        id: "interaction-1",
+        threadId: "thread-1",
+        status: "pending",
+        payload: { kind: "user_question" },
+      },
+    ];
+    const thread = makeThreadResponse({ id: "thread-1", projectId: "project-1" });
+    let changed: ((event: { id?: string; changes: readonly string[] }) => void) | undefined;
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        subscribe: ((args: { callback: typeof changed }) => {
+          changed = args.callback;
+          return () => {};
+        }) as never,
+        threads: {
+          interactions: { list: async () => interactions as never },
+          get: async () => thread,
+        },
+        experimental_attention: { history: async () => ({ questions: [], callbacks: [] }) },
+      },
+    });
+    await plugin(api);
+
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: interactions[0] as never,
+    });
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: {
+        id: "interaction-2",
+        threadId: "thread-1",
+        status: "pending",
+        payload: { kind: "approval" },
+      } as never,
+    });
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: {
+        id: "interaction-3",
+        threadId: "thread-1",
+        status: "pending",
+        payload: { kind: "plugin" },
+      } as never,
+    });
+    changed?.({ id: "thread-1", changes: ["interactions-changed"] });
+
+    await vi.waitFor(() => {
+      expect(publishedNotifications(harness)).toEqual([
+        expect.objectContaining({ kind: "question", interactionId: "interaction-1" }),
+        expect.objectContaining({ kind: "approval", interactionId: "interaction-2" }),
       ]);
     });
     await harness.lifecycle.dispose();
@@ -185,13 +258,7 @@ describe("Chime backend", () => {
     });
     await plugin(api);
 
-    const published = async () => {
-      const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-      const payload = (await response.json()) as {
-        events: Array<{ notification: { kind: string; interactionId?: string } }>;
-      };
-      return payload.events.map(({ notification }) => notification);
-    };
+    const published = async () => publishedNotifications(harness);
 
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
     await vi.waitFor(async () =>
@@ -321,8 +388,7 @@ describe("completion delivery", () => {
         lastAssistantText: "done",
       });
       await vi.advanceTimersByTimeAsync(2_000);
-      const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-      expect((await response.json()).events).toEqual([]);
+      expect(publishedNotifications(harness)).toEqual([]);
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -422,8 +488,7 @@ describe("completion delivery", () => {
     try {
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
       await vi.advanceTimersByTimeAsync(2_000);
-      const response = await harness.behavior.fetchHttp("GET", "/events?after=0");
-      expect((await response.json()).events).toEqual([]);
+      expect(publishedNotifications(harness)).toEqual([]);
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -449,9 +514,9 @@ describe("completion delivery", () => {
     try {
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
-      const queued = await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json();
-      expect(queued.events).toHaveLength(1);
-      expect(queued.events[0].notification).toMatchObject({ kind: "completed", turnSeq: 99 });
+      const notifications = publishedNotifications(harness);
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0]).toMatchObject({ kind: "completed", turnSeq: 99 });
       expect(
         await (
           await harness.behavior.fetchHttp("GET", "/completion?threadId=thread-1&turnSeq=99")
@@ -595,11 +660,11 @@ describe("sidebar completion agreement", () => {
     await plugin(api);
     try {
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
-      const payload = await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json();
+      const notifications = publishedNotifications(harness);
       const expectsPlay =
         scenario === "settled unread success" ||
         scenario === "legacy needs-you enabled with zero RPCs";
-      expect(payload.events).toHaveLength(expectsPlay ? 1 : 0);
+      expect(notifications).toHaveLength(expectsPlay ? 1 : 0);
       if (scenario === "legacy needs-you enabled with zero RPCs") {
         const completion = await harness.behavior.fetchHttp(
           "GET",
@@ -656,20 +721,14 @@ describe("completion after remaining work", () => {
     await plugin(api);
     try {
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
-      expect(
-        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-      ).toHaveLength(0);
+      expect(publishedNotifications(harness)).toHaveLength(0);
       activeCommands = 0;
       changed?.({
         id: thread.id,
         changes: ["status-changed"],
         metadata: { backgroundActivityChanged: true },
       });
-      await vi.waitFor(async () =>
-        expect(
-          (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-        ).toHaveLength(1),
-      );
+      await vi.waitFor(() => expect(publishedNotifications(harness)).toHaveLength(1));
       activeCommands = 1;
       expect(
         await (
@@ -683,9 +742,7 @@ describe("completion after remaining work", () => {
         metadata: { backgroundActivityChanged: true },
       });
       await new Promise((resolve) => setTimeout(resolve, 25));
-      expect(
-        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-      ).toHaveLength(1);
+      expect(publishedNotifications(harness)).toHaveLength(1);
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -763,11 +820,7 @@ describe("explicit state machine concurrency invariants", () => {
 
       firstGate.resolve();
       await idlePromise;
-      await vi.waitFor(async () =>
-        expect(
-          (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-        ).toHaveLength(1),
-      );
+      await vi.waitFor(() => expect(publishedNotifications(harness)).toHaveLength(1));
       expect(sidebarCalls).toBe(2);
     } finally {
       await harness.lifecycle.dispose();
@@ -822,8 +875,7 @@ describe("explicit state machine concurrency invariants", () => {
       changed?.({ id: thread.id, changes: ["status-changed"] });
       await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const payload = await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json();
-      expect(payload.events).toEqual([]);
+      expect(publishedNotifications(harness)).toEqual([]);
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -867,9 +919,7 @@ describe("explicit state machine concurrency invariants", () => {
         { id: "interaction-1", status: "pending", payload: { kind: "user_question" } },
       ]);
       await new Promise((resolve) => setTimeout(resolve, 25));
-      expect(
-        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-      ).toEqual([]);
+      expect(publishedNotifications(harness)).toEqual([]);
 
       gatedGet = true;
       const idlePromise = harness.behavior.emitThreadEvent("thread.idle", {
@@ -879,9 +929,7 @@ describe("explicit state machine concurrency invariants", () => {
       await harness.behavior.emitThreadEvent("thread.deleted", { thread });
       completionGetGate.resolve(thread);
       await idlePromise;
-      expect(
-        (await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json()).events,
-      ).toEqual([]);
+      expect(publishedNotifications(harness)).toEqual([]);
     } finally {
       await harness.lifecycle.dispose();
     }

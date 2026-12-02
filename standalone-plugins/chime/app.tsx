@@ -1,9 +1,16 @@
 import { useEffect, useReducer, useRef, type ReactNode } from "react";
-import { definePluginApp, experimental_usePluginId, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  definePluginApp,
+  experimental_useAppContext,
+  experimental_usePluginId,
+  useRealtime,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import {
   EVENT_KINDS,
   EVENT_LABELS,
+  NOTIFICATION_CHANNEL,
   SOUND_IDS,
   SOUND_LABELS,
   THEME_DESCRIPTIONS,
@@ -18,7 +25,7 @@ import {
   type SoundId,
   type ThemeId,
 } from "./domain";
-import { audioActivationStatus, playClientSound, startAudioClient } from "./client-audio";
+import { audioActivationStatus, createAudioClient, playClientSound } from "./client-audio";
 import { Button } from "@omnyo/shared-ui/button";
 import "./app.css";
 
@@ -170,6 +177,31 @@ function SelectShell({ children, className }: { children: ReactNode; className?:
       <SelectChevron />
     </span>
   );
+}
+
+function AudioClient() {
+  const pluginId = experimental_usePluginId();
+  const { threadId } = experimental_useAppContext();
+  const client = useRef<ReturnType<typeof createAudioClient> | null>(null);
+
+  useEffect(() => {
+    const next = createAudioClient(pluginId);
+    client.current = next;
+    return () => {
+      client.current = null;
+      next.dispose();
+    };
+  }, [pluginId]);
+
+  useEffect(() => {
+    client.current?.setThreadId(threadId);
+  }, [threadId]);
+
+  useRealtime(NOTIFICATION_CHANNEL, (payload) => {
+    void client.current?.receive(payload);
+  });
+
+  return null;
 }
 
 function Settings() {
@@ -484,11 +516,9 @@ function Settings() {
 }
 
 export default definePluginApp((app) => {
-  app.contentScripts.register({
+  app.slots.experimental_appOverlay({
     id: "audio-client",
-    mount({ pluginId, signal }) {
-      return startAudioClient(pluginId, signal);
-    },
+    component: AudioClient,
   });
   app.slots.settingsSection({
     id: "chime-settings",
