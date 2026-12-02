@@ -365,6 +365,14 @@ export const experimental_ThreadAttention = runtimeComponent(
 
 export const experimental_threadIndicators = threadIndicators;
 
+export const experimental_parseMcpElicitation = runtimeFunction(
+  "experimental_parseMcpElicitation",
+);
+
+export const experimental_validateMcpFormContent = runtimeFunction(
+  "experimental_validateMcpFormContent",
+);
+
 export const experimental_useProjectSidebarItems = runtimeFunction(
   "experimental_useProjectSidebarItems",
 );

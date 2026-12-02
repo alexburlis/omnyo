@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -76,6 +77,7 @@ describe("bridge", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     env.cleanup();
 
     for (const tempDir of tempDirs.splice(0)) {
@@ -1611,6 +1613,463 @@ describe("bridge", () => {
         modelContextWindow: 1_000_000,
       });
       void getProviderThreadId;
+    });
+
+    it("resumes a forked Claude session with its fork time so it does not restore the source session's scheduled tasks", async () => {
+      const root = mkdtempSync(join(tmpdir(), "omnyo-claude-fork-"));
+      tempDirs.push(root);
+      const configDir = join(root, "config");
+      const transcriptDir = join(configDir, "projects", "-tmp-worktree");
+      mkdirSync(transcriptDir, { recursive: true });
+      const sourceSessionId = randomUUID();
+      const messageIds = [randomUUID(), randomUUID()];
+      writeFileSync(
+        join(transcriptDir, `${sourceSessionId}.jsonl`),
+        [
+          { role: "user", text: "schedule a job every minute" },
+          { role: "assistant", text: "scheduled" },
+        ]
+          .map((message, index) =>
+            JSON.stringify({
+              type: message.role,
+              uuid: messageIds[index],
+              parentUuid: index === 0 ? null : messageIds[index - 1],
+              sessionId: sourceSessionId,
+              cwd: "/tmp/worktree",
+              isSidechain: false,
+              timestamp: `2026-10-26T00:00:0${index}.000Z`,
+              message: { role: message.role, content: message.text },
+            }),
+          )
+          .join("\n") + "\n",
+      );
+
+      const actualSdk = await vi.importActual<
+        typeof import("@anthropic-ai/claude-agent-sdk")
+      >("@anthropic-ai/claude-agent-sdk");
+
+      vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+      forkSessionMock.mockImplementationOnce(actualSdk.forkSession);
+
+      const options = claudeOptions("full", {
+        envVars: { CLAUDE_CONFIG_DIR: configDir },
+      });
+
+      const resumedEnv = () =>
+        env.latestOptions().env?.CLAUDE_CODE_RESUME_SOURCE_ALIVE;
+
+      const beforeFork = new Date().toISOString();
+
+      const forkResponse = await env.session.request("thread/fork", {
+        threadId: "side-chat",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        sourceProviderThreadId: sourceSessionId,
+        options: options as unknown as Parameters<
+          typeof env.session.request
+        >[1] extends Record<string, unknown>
+          ? Parameters<typeof env.session.request>[1][string]
+          : never,
+      });
+
+      const { providerThreadId } = forkResponse.result as {
+        providerThreadId: string;
+      };
+
+      const afterFork = new Date().toISOString();
+      const forkTime = resumedEnv();
+      expect(env.latestOptions().resume).toBe(providerThreadId);
+      expect(forkTime).toBeDefined();
+      expect(forkTime! >= beforeFork && forkTime! <= afterFork).toBe(true);
+
+      const turnPromise = env.session.startTurn({
+        threadId: "side-chat",
+        providerThreadId,
+        clientRequestId: "creq_23456789ab",
+        text: "continue",
+        options: claudeOptions("full", {
+          envVars: { ...options.envVars, PLUGIN_ACCESS_TOKEN: "rotated" },
+        }),
+      });
+
+      await env.flushWork();
+      expect(env.queries).toHaveLength(2);
+      expect(env.latestOptions()).toMatchObject({
+        env: { PLUGIN_ACCESS_TOKEN: "rotated" },
+        resume: providerThreadId,
+      });
+      expect(resumedEnv()).toBe(forkTime);
+      await expect(readNextPromptText(env.latestCall())).resolves.toBe(
+        "continue",
+      );
+      await turnPromise;
+
+      await env.session.request("thread/resume", {
+        threadId: "side-chat-after-restart",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        providerThreadId,
+        options: options as unknown as never,
+      });
+      expect(env.latestOptions().resume).toBe(providerThreadId);
+      expect(resumedEnv()).toBe(forkTime);
+
+      await env.session.request("thread/resume", {
+        threadId: "source-thread",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        providerThreadId: sourceSessionId,
+        options: options as unknown as never,
+      });
+      expect(env.latestOptions().resume).toBe(sourceSessionId);
+      expect(resumedEnv()).toBeUndefined();
+    });
+
+    it("keeps context usage when a stale context read finishes after the next prompt is sent", async () => {
+      const report = (rawMaxTokens: number) => ({
+        categories: [{ name: "Provider category", tokens: 450 }],
+        totalTokens: 450,
+        rawMaxTokens,
+        model: "claude-test",
+        isAutoCompactEnabled: false,
+      });
+
+      const contextReads = vi.fn().mockResolvedValue(report(200_000));
+      contextQueryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        query.getContextUsage = contextReads;
+
+        return query;
+      });
+      let resolveReport!: (report: unknown) => void;
+      contextReads
+        .mockReturnValueOnce(report(200_000))
+        .mockReturnValueOnce(
+          new Promise<unknown>((resolve) => {
+            resolveReport = resolve;
+          }),
+        );
+      const threadId = "thread-stale-context-read";
+
+      const usageEvents = () =>
+        env.session
+          .assembledEvents()
+          .flatMap((event) =>
+            event.type === "thread/contextWindowUsage/updated"
+              ? [event.contextWindowUsage]
+              : [],
+          );
+
+      const startTurn = async (text: string) => {
+        const turnPromise = env.session.startTurn({
+          threadId,
+          providerThreadId: threadId,
+          text,
+        });
+
+        await readNextPrompt(env.latestCall());
+        await turnPromise;
+      };
+
+      await env.session.startThread({
+        threadId,
+        extra: { instructionMode: "append" },
+      });
+      await startTurn("first");
+      env.queries[0]!.emit(createSystemInitMessage(threadId));
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)?.snapshot?.usedTokens).toBe(450),
+      );
+      env.queries[0]!.emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "first-turn",
+        }),
+      );
+      env.queries[0]!.emit(createSuccessfulResultMessage(threadId));
+      await vi.waitFor(() => expect(contextReads).toHaveBeenCalledTimes(2));
+
+      await startTurn("second");
+      env.queries[0]!.emit({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Working" },
+        },
+        parent_tool_use_id: null,
+        uuid: "00000000-0000-4000-8000-000000000005",
+        session_id: threadId,
+      });
+      resolveReport(report(1_000_000));
+      await env.flushWork();
+      env.queries[0]!.emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "after-stale-read",
+        }),
+      );
+
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)).toMatchObject({
+          usedTokens: 0,
+          modelContextWindow: 1_000_000,
+        }),
+      );
+      expect(
+        usageEvents()
+          .slice(1)
+          .map((usage) => usage.usedTokens),
+      ).not.toContain(null);
+      await env.stop(threadId);
+    });
+
+    it("does not report the pre-compaction request size when a stale read finishes after compaction", async () => {
+      const report = {
+        categories: [{ name: "Provider category", tokens: 450 }],
+        totalTokens: 450,
+        rawMaxTokens: 200_000,
+        model: "claude-test",
+        isAutoCompactEnabled: false,
+      };
+
+      let resolveReport!: (report: unknown) => void;
+
+      const contextReads = vi
+        .fn()
+        .mockResolvedValueOnce(report)
+        .mockReturnValueOnce(
+          new Promise<unknown>((resolve) => {
+            resolveReport = resolve;
+          }),
+        );
+
+      contextQueryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        query.getContextUsage = contextReads;
+
+        return query;
+      });
+      const threadId = "thread-stale-read-after-compaction";
+
+      const usageEvents = () =>
+        env.session
+          .assembledEvents()
+          .flatMap((event) =>
+            event.type === "thread/contextWindowUsage/updated"
+              ? [event.contextWindowUsage]
+              : [],
+          );
+
+      await env.session.startThread({
+        threadId,
+        extra: { instructionMode: "append" },
+      });
+
+      const turnPromise = env.session.startTurn({
+        threadId,
+        providerThreadId: threadId,
+        text: "fill the context",
+      });
+
+      await readNextPrompt(env.latestCall());
+      await turnPromise;
+      env.queries[0]!.emit(createSystemInitMessage(threadId));
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)?.snapshot?.usedTokens).toBe(450),
+      );
+      env.queries[0]!.emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "before-compaction",
+        }),
+      );
+      await vi.waitFor(() => expect(usageEvents().at(-1)?.usedTokens).toBe(0));
+
+      env.queries[0]!.emit({
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "00000000-0000-4000-8000-000000000002",
+        session_id: threadId,
+        compact_metadata: {
+          trigger: "auto",
+          pre_tokens: 450,
+          post_tokens: 100,
+        },
+      });
+      await vi.waitFor(() => expect(contextReads).toHaveBeenCalledTimes(2));
+      env.queries[0]!.emit({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Continuing" },
+        },
+        parent_tool_use_id: null,
+        uuid: "00000000-0000-4000-8000-000000000003",
+        session_id: threadId,
+      });
+      resolveReport(report);
+      await env.flushWork();
+
+      expect(usageEvents().at(-1)).toEqual({
+        usedTokens: null,
+        modelContextWindow: null,
+        estimated: true,
+      });
+      await env.stop(threadId);
+    });
+
+    it.each([
+      { request: "thread/start", reportsUnknownUsage: true },
+      { request: "thread/resume", reportsUnknownUsage: false },
+    ] as const)(
+      "$request reports context usage as unknown only for a new conversation",
+      async ({ request, reportsUnknownUsage }) => {
+        const threadId = `thread-usage-after-${request}`;
+        await env.session.request(request, {
+          cwd: "/tmp/worktree",
+          instructionMode: "append",
+          options: claudeOptions("full"),
+          threadId,
+          ...(request === "thread/resume"
+            ? { providerThreadId: "provider-thread-usage" }
+            : {}),
+        } as unknown as Parameters<typeof env.session.request>[1]);
+
+        const unknownUsage = env.session
+          .assembledEvents()
+          .filter(
+            (event) =>
+              event.type === "thread/contextWindowUsage/updated" &&
+              event.contextWindowUsage.usedTokens === null,
+          );
+
+        expect(unknownUsage).toHaveLength(reportsUnknownUsage ? 1 : 0);
+        await env.stop(threadId);
+      },
+    );
+
+    describe("Code Mode", () => {
+      const CODE_MODE_ENV = { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" };
+
+      function writeTranscript(args: {
+        configDir: string;
+        sessionId: string;
+        entries: Record<string, JsonValue>[];
+      }): void {
+        const projectDir = join(args.configDir, "projects", "-tmp-worktree");
+        mkdirSync(projectDir, { recursive: true });
+        writeFileSync(
+          join(projectDir, `${args.sessionId}.jsonl`),
+          args.entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+        );
+      }
+
+      function userEntry(sessionId: string): Record<string, JsonValue> {
+        return {
+          type: "user",
+          uuid: randomUUID(),
+          parentUuid: null,
+          sessionId,
+          message: { role: "user", content: "hello" },
+        };
+      }
+
+      function lastQuerySettings(): unknown {
+        return env.latestOptions().settings;
+      }
+
+      it.each([
+        { codeModeEnabled: true, expected: CODE_MODE_ENV },
+        { codeModeEnabled: false, expected: undefined },
+      ])(
+        "starts a new thread with settings.env $expected when codeModeEnabled=$codeModeEnabled",
+        async ({ codeModeEnabled, expected }) => {
+          await env.session.startThread({
+            cwd: "/tmp/worktree",
+            extra: { instructionMode: "append" },
+            options: claudeOptions("full", {
+              providerOptions: { codeModeEnabled },
+            }),
+            threadId: "code-mode-start",
+          });
+
+          expect(lastQuerySettings()).toEqual(
+            expected === undefined
+              ? expect.objectContaining({
+                  env: expect.not.objectContaining(CODE_MODE_ENV),
+                })
+              : expect.objectContaining({
+                  env: expect.objectContaining(expected),
+                }),
+          );
+          await env.stop("code-mode-start");
+        },
+      );
+
+      it.each([
+        {
+          name: "keeps Code Mode for a session started in it after the setting is turned off",
+          marker: true,
+          codeModeEnabled: false,
+          expected: CODE_MODE_ENV,
+        },
+        {
+          name: "resumes a session started without Code Mode without it while the setting is on",
+          marker: false,
+          codeModeEnabled: true,
+          expected: undefined,
+        },
+      ])("$name", async ({ marker, codeModeEnabled, expected }) => {
+        const configDir = mkdtempSync(join(tmpdir(), "omnyo-claude-code-mode-"));
+        tempDirs.push(configDir);
+        const sessionId = randomUUID();
+        writeTranscript({
+          configDir,
+          sessionId,
+          entries: [
+            ...(marker
+              ? [{ type: "repl-mode", replMode: true, sessionId }]
+              : []),
+            { type: "session-owner", sessionId },
+            userEntry(sessionId),
+          ],
+        });
+
+        await env.session.request("thread/resume", {
+          cwd: "/tmp/worktree",
+          instructionMode: "append",
+          options: claudeOptions("full", {
+            envVars: { CLAUDE_CONFIG_DIR: configDir },
+            providerOptions: { codeModeEnabled },
+          }),
+          providerThreadId: sessionId,
+          threadId: "code-mode-resume",
+        } as unknown as Parameters<typeof env.session.request>[1]);
+
+        expect(queryMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            options: expect.objectContaining({ resume: sessionId }),
+          }),
+        );
+        expect(lastQuerySettings()).toEqual(
+          expected === undefined
+            ? expect.objectContaining({
+                env: expect.not.objectContaining(CODE_MODE_ENV),
+              })
+            : expect.objectContaining({
+                env: expect.objectContaining(expected),
+              }),
+        );
+        await env.stop("code-mode-resume", sessionId);
+      });
     });
   });
 });

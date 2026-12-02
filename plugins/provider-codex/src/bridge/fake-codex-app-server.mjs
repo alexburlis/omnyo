@@ -565,6 +565,10 @@ async function runScriptFileTurn(threadId) {
   const turn = scriptedTurns[takeScriptedTurnIndex()] ?? [];
 
   for (const entry of turn) {
+    if (typeof entry.delayMs === "number" && entry.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, entry.delayMs));
+    }
+
     const params = withThreadId(entry.params ?? {}, threadId);
 
     if (entry.kind === "request") {

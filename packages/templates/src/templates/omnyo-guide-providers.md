@@ -257,6 +257,12 @@ Approve for me modes. Disable it with
 Code's own command approvals and sandbox settings. A change restarts the
 thread's Claude process before its next turn and keeps the conversation.
 
+Claude Code's experimental Code Mode (`codeModeEnabled`) defaults to `false`.
+Enable it with `omnyo plugin config provider-claude-code set codeModeEnabled true`
+to start new threads in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
+SDK `settings.env`). It applies to new threads only; resumed threads keep the mode
+they started in. Omnyo's sandbox covers only shell commands run from that code.
+
 Full Access approves every request Claude Code sends by default. Show Claude
 Code's own prompts there (`permissions.ask` rules, PreToolUse hooks that answer
 `ask`, and its built-in safety checks) with

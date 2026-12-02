@@ -848,23 +848,20 @@ function mapWebFetchTitle(row: TimelineWebFetchWorkRow): TimelineTitle {
   });
 }
 
-function mapImageViewTitle(row: TimelineImageViewWorkRow): TimelineTitle {
-  const compactPath = fileNameFromPath(row.path);
+const IMAGE_VIEW_PRESENTATION: TimelineRowPresentation = {
+  label: { pending: "Viewing image", completed: "Viewed image" },
+  icon: { glyph: "Eye" },
+};
 
-  return mapPresentedStatusTitle({
-    presentation: row.presentation,
+function mapImageViewTitle(row: TimelineImageViewWorkRow): TimelineTitle {
+  return presentedTitle({
+    presentation: row.presentation ?? IMAGE_VIEW_PRESENTATION,
     status: row.status,
     startedAt: row.startedAt,
     completedAt: row.completedAt,
-    presentedContent: compactPath,
-    presentedPlainContent: row.path,
-    presentedEm: true,
-    verbs: STATUS_VERBS.imageView,
-    subject: segment(compactPath, {
-      em: false,
-      plainText: row.path,
-      truncate: true,
-    }),
+    content: fileNameFromPath(row.path),
+    plainContent: row.path,
+    em: true,
   });
 }
 

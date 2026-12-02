@@ -30,6 +30,7 @@ export interface BuildSessionOptionsArgs {
   disable1MContext: boolean;
   allowModelFallback: boolean;
   sandboxEnabled: boolean;
+  codeMode: boolean;
   memoryEnabled?: boolean;
 }
 
@@ -63,6 +64,8 @@ const SUMMARIZED_ADAPTIVE_THINKING = {
 
 const CLAUDE_CODE_EXECUTABLE_ENV = "OMNYO_CLAUDE_CODE_EXECUTABLE";
 
+const CLAUDE_CODE_MODE_ENV = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
+
 export function toSdkEffort(
   reasoningLevel: ReasoningLevel,
 ): ClaudeSdkReasoningEffort | undefined {
@@ -85,12 +88,20 @@ export function toSdkEffort(
 }
 
 function buildFlagSettings(params: BuildSessionOptionsArgs): Settings {
+  const modelFallbackSettings = buildModelFallbackSettings(
+    params.allowModelFallback,
+  );
+
   return {
     autoMemoryEnabled: params.memoryEnabled ?? true,
     enableWorkflows: params.workflowsEnabled,
     ultracode: params.reasoningLevel === "ultracode",
     fastMode: params.serviceTier === "fast",
-    ...buildModelFallbackSettings(params.allowModelFallback),
+    ...modelFallbackSettings,
+    env: {
+      ...modelFallbackSettings.env,
+      ...(params.codeMode ? { [CLAUDE_CODE_MODE_ENV]: "1" } : {}),
+    },
   };
 }
 

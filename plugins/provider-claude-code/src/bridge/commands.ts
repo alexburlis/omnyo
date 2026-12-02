@@ -53,6 +53,7 @@ export const claudeThreadStartParamsSchema = z.object({
   disable1MContext: z.boolean(),
   allowModelFallback: z.boolean().default(false),
   sandboxEnabled: z.boolean(),
+  codeModeEnabled: z.boolean().default(false),
   fullAccessApprovalsEnabled: z.boolean(),
   memoryEnabled: z.boolean().optional(),
   providerSubagentsEnabled: z.boolean().optional(),

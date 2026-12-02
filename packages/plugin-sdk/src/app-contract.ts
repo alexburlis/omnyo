@@ -46,6 +46,20 @@ import type {
 } from "@omnyo/sdk";
 import type { JsonValue } from "./json-value.js";
 import type {
+  McpElicitation,
+  McpFormField,
+  McpFormValidation,
+} from "./internal/mcp-elicitation.js";
+
+export type {
+  McpElicitation,
+  McpElicitationResponse,
+  McpFormContent,
+  McpFormField,
+  McpFormValidation,
+} from "./internal/mcp-elicitation.js";
+
+import type {
   PluginRpcCallArgs,
   PluginRpcContract,
   PluginRpcResult,
@@ -4703,6 +4717,24 @@ export interface PluginSdkApp {
   /** The native questions and callback panel used by core's composer. */
   experimental_ThreadAttention: ComponentType<{ threadId: string }>;
   experimental_threadIndicators: typeof import("@omnyo/domain").threadIndicators;
+  /**
+   * Reads a pending interaction payload that a provider bridge built with
+   * `experimental_normalizeMcpElicitation` (`@omnyo/plugin-sdk/provider-bridge`):
+   * an MCP form, a URL to open, or a request Omnyo cannot show, which the user
+   * can only decline. Returns null for any other value. A pure function, not
+   * a hook. Experimental: see docs/api_to_audit.md.
+   */
+  experimental_parseMcpElicitation(value: unknown): McpElicitation | null;
+  /**
+   * Checks MCP form values with the rules the provider bridge applies before
+   * it answers the server: required fields, value types, lengths, ranges,
+   * formats, and offered options. Errors are keyed by field name. A pure
+   * function, not a hook. Experimental: see docs/api_to_audit.md.
+   */
+  experimental_validateMcpFormContent(
+    fields: readonly McpFormField[],
+    content: unknown,
+  ): McpFormValidation;
   /**
    * Omnyo's environment provider catalog (see
    * {@link PluginEnvironmentProvidersState}), the directory a thread's

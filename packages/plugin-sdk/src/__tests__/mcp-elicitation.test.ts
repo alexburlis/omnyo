@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  normalizeCodexMcpForm,
-  validateCodexMcpFormContent,
-} from "./mcp-elicitation-form.js";
-import {
-  buildCodexMcpElicitationResponse,
-  normalizeCodexMcpElicitation,
-} from "./mcp-elicitation.js";
+  buildMcpElicitationResult,
+  normalizeMcpElicitation,
+  normalizeMcpForm,
+  parseMcpElicitation,
+  validateMcpFormContent,
+  type McpElicitationRequest,
+} from "../internal/mcp-elicitation.js";
 
 const schema = {
   type: "object",
@@ -48,7 +48,7 @@ const schema = {
   required: ["name", "count", "subscribed", "color", "tags"],
 };
 
-const fields = normalizeCodexMcpForm(schema);
+const fields = normalizeMcpForm(schema);
 
 const valid = {
   name: "Reader",
@@ -58,14 +58,11 @@ const valid = {
   tags: ["a"],
 };
 
-const envelope = {
-  threadId: "thread-1",
-  turnId: null,
+const request: McpElicitationRequest = {
   serverName: "survey",
   message: "Tell us your preferences",
   mode: "form",
   requestedSchema: schema,
-  _meta: null,
 };
 
 describe("MCP form normalization and validation", () => {
@@ -105,14 +102,14 @@ describe("MCP form normalization and validation", () => {
       minItems: null,
       maxItems: null,
     });
-    expect(validateCodexMcpFormContent(fields, valid)).toEqual({
+    expect(validateMcpFormContent(fields, valid)).toEqual({
       success: true,
       data: valid,
     });
   });
 
   it("validates required presence without filling absent defaults or coercing values", () => {
-    expect(validateCodexMcpFormContent(fields, {})).toMatchObject({
+    expect(validateMcpFormContent(fields, {})).toMatchObject({
       success: false,
       errors: {
         count: "This field is required.",
@@ -121,13 +118,13 @@ describe("MCP form normalization and validation", () => {
       formError: null,
     });
     expect(
-      validateCodexMcpFormContent(fields, { ...valid, count: "0" }),
+      validateMcpFormContent(fields, { ...valid, count: "0" }),
     ).toMatchObject({
       success: false,
       errors: { count: "Enter a finite number." },
     });
     expect(
-      validateCodexMcpFormContent(fields, { ...valid, subscribed: "false" }),
+      validateMcpFormContent(fields, { ...valid, subscribed: "false" }),
     ).toMatchObject({
       success: false,
       errors: { subscribed: "Choose Yes or No." },
@@ -146,7 +143,7 @@ describe("MCP form normalization and validation", () => {
     ["tags", ["a", "b", "a"], "only once"],
     ["tags", ["unknown"], "offered options"],
   ])("checks %s value %j", (name, value, error) => {
-    const parsed = validateCodexMcpFormContent(fields, {
+    const parsed = validateMcpFormContent(fields, {
       ...valid,
       [String(name)]: value,
     });
@@ -157,7 +154,7 @@ describe("MCP form normalization and validation", () => {
   });
 
   it("does not count duplicate selections toward the minimum", () => {
-    const selected = normalizeCodexMcpForm({
+    const selected = normalizeMcpForm({
       type: "object",
       properties: {
         tags: {
@@ -169,7 +166,7 @@ describe("MCP form normalization and validation", () => {
     });
 
     expect(
-      validateCodexMcpFormContent(selected, { tags: ["a", "a"] }),
+      validateMcpFormContent(selected, { tags: ["a", "a"] }),
     ).toMatchObject({
       success: false,
       errors: { tags: "Choose each option only once." },
@@ -182,32 +179,30 @@ describe("MCP form normalization and validation", () => {
     ["date", "2024-02-29", "2025-02-29"],
     ["date-time", "2026-09-04T12:30:00+01:00", "2026-09-04T12:30:00"],
   ])("validates %s format", (format, accepted, rejected) => {
-    const formatted = normalizeCodexMcpForm({
+    const formatted = normalizeMcpForm({
       type: "object",
       properties: { value: { type: "string", format } },
     });
 
     expect(
-      validateCodexMcpFormContent(formatted, { value: accepted }).success,
+      validateMcpFormContent(formatted, { value: accepted }).success,
     ).toBe(true);
     expect(
-      validateCodexMcpFormContent(formatted, { value: rejected }).success,
+      validateMcpFormContent(formatted, { value: rejected }).success,
     ).toBe(false);
   });
 
   it("counts Unicode characters rather than UTF-16 units", () => {
-    const text = normalizeCodexMcpForm({
+    const text = normalizeMcpForm({
       type: "object",
       properties: { value: { type: "string", maxLength: 1 } },
     });
 
-    expect(validateCodexMcpFormContent(text, { value: "😀" }).success).toBe(
-      true,
-    );
+    expect(validateMcpFormContent(text, { value: "😀" }).success).toBe(true);
   });
 
   it("keeps empty and inherited property names distinct from form-wide errors", () => {
-    const named = normalizeCodexMcpForm({
+    const named = normalizeMcpForm({
       type: "object",
       properties: Object.fromEntries([
         ["", { type: "boolean" }],
@@ -216,7 +211,7 @@ describe("MCP form normalization and validation", () => {
       required: ["", "constructor"],
     });
 
-    expect(validateCodexMcpFormContent(named, {})).toEqual({
+    expect(validateMcpFormContent(named, {})).toEqual({
       success: false,
       errors: Object.fromEntries([
         ["", "This field is required."],
@@ -230,12 +225,12 @@ describe("MCP form normalization and validation", () => {
       ["constructor", "own value"],
     ]);
 
-    expect(validateCodexMcpFormContent(named, content)).toEqual({
+    expect(validateMcpFormContent(named, content)).toEqual({
       success: true,
       data: content,
     });
     expect(
-      validateCodexMcpFormContent(named, { ...content, extra: true }),
+      validateMcpFormContent(named, { ...content, extra: true }),
     ).toMatchObject({
       success: false,
       errors: {},
@@ -245,13 +240,13 @@ describe("MCP form normalization and validation", () => {
 
   it("rejects prototype keys instead of silently dropping them", () => {
     expect(() =>
-      normalizeCodexMcpForm({
+      normalizeMcpForm({
         type: "object",
         properties: Object.fromEntries([["__proto__", { type: "string" }]]),
       }),
     ).toThrow(/__proto__/);
     expect(
-      validateCodexMcpFormContent(
+      validateMcpFormContent(
         [],
         Object.fromEntries([["__proto__", "value"]]),
       ).success,
@@ -297,14 +292,14 @@ describe("MCP form normalization and validation", () => {
       },
     },
   ])("rejects unrepresentable schema %j", (requestedSchema) => {
-    const result = normalizeCodexMcpElicitation({
-      ...envelope,
+    const result = normalizeMcpElicitation({
+      ...request,
       requestedSchema,
-    }).elicitation;
+    });
 
     expect(result.kind).toBe("unsupported");
     expect(() =>
-      buildCodexMcpElicitationResponse(result, {
+      buildMcpElicitationResult(result, {
         action: "accept",
         content: {},
       }),
@@ -313,56 +308,56 @@ describe("MCP form normalization and validation", () => {
 });
 
 describe("general elicitation modes", () => {
-  it.each(["form", "openai/form", "openaiForm"])(
-    "answers the standard subset in %s mode",
-    (mode) => {
-      const result = normalizeCodexMcpElicitation({ ...envelope, mode });
-      expect(result.elicitation).toMatchObject({
-        kind: "form",
-        serverName: "survey",
-        message: envelope.message,
-      });
-      expect(
-        buildCodexMcpElicitationResponse(result.elicitation, {
-          action: "accept",
-          content: valid,
-        }),
-      ).toEqual({ action: "accept", content: valid, _meta: null });
-      expect(() =>
-        buildCodexMcpElicitationResponse(result.elicitation, {
-          action: "accept",
-          content: { ...valid, count: 11 },
-        }),
-      ).toThrow(/count/);
-      expect(() =>
-        buildCodexMcpElicitationResponse(result.elicitation, {
-          action: "accept",
-          persist: "always",
-        }),
-      ).toThrow(/form values/);
-    },
-  );
+  it("answers a form request and rejects invalid values", () => {
+    const result = normalizeMcpElicitation(request);
+
+    expect(result).toMatchObject({
+      kind: "form",
+      serverName: "survey",
+      message: request.message,
+    });
+    expect(parseMcpElicitation(result)).toEqual(result);
+    expect(parseMcpElicitation({ kind: "unknown" })).toBeNull();
+    expect(
+      buildMcpElicitationResult(result, {
+        action: "accept",
+        content: valid,
+      }),
+    ).toEqual({ action: "accept", content: valid });
+    expect(() =>
+      buildMcpElicitationResult(result, {
+        action: "accept",
+        content: { ...valid, count: 11 },
+      }),
+    ).toThrow(/count/);
+    expect(() =>
+      buildMcpElicitationResult(result, {
+        action: "accept",
+      }),
+    ).toThrow(/form values/);
+  });
 
   it("preserves URL identity and produces acceptance without local form data", () => {
-    const result = normalizeCodexMcpElicitation({
-      ...envelope,
+    const result = normalizeMcpElicitation({
+      ...request,
       mode: "url",
       url: "https://example.com/consent",
       elicitationId: "consent-1",
-    }).elicitation;
+    });
 
     expect(result).toEqual({
       kind: "url",
       serverName: "survey",
-      message: envelope.message,
+      message: request.message,
       url: "https://example.com/consent",
       elicitationId: "consent-1",
     });
-    expect(
-      buildCodexMcpElicitationResponse(result, { action: "accept" }),
-    ).toEqual({ action: "accept", content: null, _meta: null });
+    expect(buildMcpElicitationResult(result, { action: "accept" })).toEqual({
+      action: "accept",
+      content: null,
+    });
     expect(() =>
-      buildCodexMcpElicitationResponse(result, {
+      buildMcpElicitationResult(result, {
         action: "accept",
         content: {},
       }),
@@ -376,12 +371,12 @@ describe("general elicitation modes", () => {
     "not a URL",
   ])("does not expose unsafe URL %s", (url) => {
     expect(
-      normalizeCodexMcpElicitation({
-        ...envelope,
+      normalizeMcpElicitation({
+        ...request,
         mode: "url",
         url,
         elicitationId: "consent-1",
-      }).elicitation,
+      }),
     ).toMatchObject({
       kind: "unsupported",
       reason: expect.not.stringContaining("invalid_format"),
@@ -389,20 +384,20 @@ describe("general elicitation modes", () => {
   });
 
   it("keeps future modes visible with decline and cancel", () => {
-    const result = normalizeCodexMcpElicitation({
-      ...envelope,
+    const result = normalizeMcpElicitation({
+      ...request,
       mode: "future-mode",
-    }).elicitation;
+    });
 
     expect(result).toMatchObject({
       kind: "unsupported",
       nativeMode: "future-mode",
     });
-    expect(
-      buildCodexMcpElicitationResponse(result, { action: "decline" }),
-    ).toEqual({ action: "decline", content: null, _meta: null });
-    expect(
-      buildCodexMcpElicitationResponse(result, { action: "cancel" }),
-    ).toEqual({ action: "cancel", content: null, _meta: null });
+    expect(buildMcpElicitationResult(result, { action: "decline" })).toEqual({
+      action: "decline",
+    });
+    expect(buildMcpElicitationResult(result, { action: "cancel" })).toEqual({
+      action: "cancel",
+    });
   });
 });

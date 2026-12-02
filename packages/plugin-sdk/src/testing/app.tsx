@@ -1,6 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { usePluginResourceQuery } from "../internal/plugin-resource.js";
 import type { PluginResourceOptions } from "../app-contract.js";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "../internal/mcp-elicitation.js";
 import { threadIndicators } from "@omnyo/domain";
 import * as React from "react";
 import {
@@ -1824,6 +1828,8 @@ const testPluginSdkApp = {
   experimental_ThreadAttention: ({ threadId }) => (
     <div data-native-thread-attention={threadId} />
   ),
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
   useEnvironmentProviders: slotPropHook(
     "useEnvironmentProviders",
     "environmentProviders",

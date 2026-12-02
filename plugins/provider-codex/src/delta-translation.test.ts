@@ -29,12 +29,6 @@ const ITEM_ID_PATTERN = /^.+$/u;
 
 const noCredits = { hasCredits: false, unlimited: false, balance: "0" };
 
-const IMAGE_PRESENTATION = {
-  label: { pending: "Viewing image", completed: "Viewed image" },
-  icon: { glyph: "Eye" },
-  title: "image.png",
-};
-
 const IMAGE_GENERATION_PRESENTATION = {
   label: { pending: "Generating image", completed: "Generated image" },
   icon: { glyph: "Palette" },
@@ -454,7 +448,6 @@ describe("codex item translation", () => {
           type: "imageView",
           id: h.itemId("image-1"),
           path: "/tmp/image.png",
-          presentation: IMAGE_PRESENTATION,
         },
       }),
     );
@@ -466,7 +459,6 @@ describe("codex item translation", () => {
           type: "imageView",
           id: h.itemId("image-1"),
           path: "/tmp/image.png",
-          presentation: IMAGE_PRESENTATION,
         },
       }),
     );

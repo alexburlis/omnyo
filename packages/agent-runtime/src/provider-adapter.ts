@@ -48,7 +48,7 @@ type ThreadReferenceFields = Pick<
 
 export type AdapterCommand =
   | {
-      type: "skills/configure";
+      type: "skills/configure" | "skills/reconfigure";
       skillRoots: readonly AgentRuntimeSkillRoot[];
     }
   | ({ type: "model/list" } & Pick<

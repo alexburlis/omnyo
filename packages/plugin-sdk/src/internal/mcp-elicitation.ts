@@ -13,7 +13,7 @@ const fieldBase = {
   required: z.boolean(),
 };
 
-export const codexMcpFormFieldSchema = z.discriminatedUnion("kind", [
+export const mcpFormFieldSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...fieldBase,
     kind: z.literal("string"),
@@ -50,7 +50,7 @@ export const codexMcpFormFieldSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export type CodexMcpFormField = z.infer<typeof codexMcpFormFieldSchema>;
+export type McpFormField = z.infer<typeof mcpFormFieldSchema>;
 
 const safeDictionarySchema = z
   .unknown()
@@ -62,14 +62,14 @@ const safeDictionarySchema = z
     { message: 'The field name "__proto__" is not supported.' },
   );
 
-export const codexMcpFormContentSchema = safeDictionarySchema.pipe(
+export const mcpFormContentSchema = safeDictionarySchema.pipe(
   z.record(
     z.string(),
     z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]),
   ),
 );
 
-export type CodexMcpFormContent = z.infer<typeof codexMcpFormContentSchema>;
+export type McpFormContent = z.infer<typeof mcpFormContentSchema>;
 
 const nativeBase = {
   title: z.string().optional(),
@@ -142,8 +142,8 @@ const nativeFormSchema = z.strictObject({
 });
 
 function validateFieldValue(
-  field: CodexMcpFormField,
-  value: CodexMcpFormContent[string],
+  field: McpFormField,
+  value: McpFormContent[string],
 ): string | null {
   switch (field.kind) {
     case "string": {
@@ -180,14 +180,17 @@ function validateFieldValue(
         return "Enter a finite number.";
       }
 
-      if (field.kind === "integer" && !Number.isInteger(value))
+      if (field.kind === "integer" && !Number.isInteger(value)) {
         return "Enter a whole number.";
+      }
 
-      if (field.minimum !== null && value < field.minimum)
+      if (field.minimum !== null && value < field.minimum) {
         return `Enter a value of at least ${field.minimum}.`;
+      }
 
-      if (field.maximum !== null && value > field.maximum)
+      if (field.maximum !== null && value > field.maximum) {
         return `Enter a value of at most ${field.maximum}.`;
+      }
 
       return null;
     case "boolean":
@@ -207,30 +210,35 @@ function validateFieldValue(
         return "Choose from the offered options.";
       }
 
-      if (new Set(value).size !== value.length)
+      if (new Set(value).size !== value.length) {
         return "Choose each option only once.";
+      }
 
-      if (field.minItems !== null && value.length < field.minItems)
+      if (field.minItems !== null && value.length < field.minItems) {
         return `Choose at least ${field.minItems} options.`;
+      }
 
-      if (field.maxItems !== null && value.length > field.maxItems)
+      if (field.maxItems !== null && value.length > field.maxItems) {
         return `Choose at most ${field.maxItems} options.`;
+      }
 
       return null;
   }
 }
 
-export function validateCodexMcpFormContent(
-  fields: CodexMcpFormField[],
-  content: unknown,
-):
-  | { success: true; data: CodexMcpFormContent }
+export type McpFormValidation =
+  | { success: true; data: McpFormContent }
   | {
       success: false;
       errors: Record<string, string>;
       formError: string | null;
-    } {
-  const parsed = codexMcpFormContentSchema.safeParse(content);
+    };
+
+export function validateMcpFormContent(
+  fields: readonly McpFormField[],
+  content: unknown,
+): McpFormValidation {
+  const parsed = mcpFormContentSchema.safeParse(content);
 
   if (!parsed.success) {
     const issues = parsed.error.issues;
@@ -275,17 +283,18 @@ export function validateCodexMcpFormContent(
     : { success: false, errors: Object.fromEntries(errors), formError };
 }
 
-export function normalizeCodexMcpForm(schema: unknown): CodexMcpFormField[] {
+export function normalizeMcpForm(schema: unknown): McpFormField[] {
   const parsed = nativeFormSchema.parse(schema);
   const required = new Set(parsed.required ?? []);
 
   for (const name of required) {
-    if (!Object.hasOwn(parsed.properties, name))
+    if (!Object.hasOwn(parsed.properties, name)) {
       throw new Error(`Required field "${name}" is not declared.`);
+    }
   }
 
   const fields = Object.entries(parsed.properties).map(
-    ([name, field]): CodexMcpFormField => {
+    ([name, field]): McpFormField => {
       const base = {
         name,
         title: field.title ?? (name || "Value"),
@@ -298,10 +307,11 @@ export function normalizeCodexMcpForm(schema: unknown): CodexMcpFormField[] {
           if (
             field.enumNames !== undefined &&
             field.enumNames.length !== field.enum.length
-          )
+          ) {
             throw new Error(
               `Option labels for "${name}" do not match its values.`,
             );
+          }
 
           return {
             ...base,
@@ -353,12 +363,13 @@ export function normalizeCodexMcpForm(schema: unknown): CodexMcpFormField[] {
         };
       }
 
-      if (field.type === "boolean")
+      if (field.type === "boolean") {
         return {
           ...base,
           kind: "boolean",
           defaultValue: field.default ?? null,
         };
+      }
 
       return {
         ...base,
@@ -385,32 +396,191 @@ export function normalizeCodexMcpForm(schema: unknown): CodexMcpFormField[] {
       bounds[0] !== null &&
       bounds[1] !== null &&
       bounds[0] > bounds[1]
-    )
+    ) {
       throw new Error(`Bounds for "${field.name}" are reversed.`);
+    }
 
     if (
       (field.kind === "enum" || field.kind === "multi_enum") &&
       new Set(field.options.map((option) => option.value)).size !==
         field.options.length
-    )
+    ) {
       throw new Error(`Options for "${field.name}" contain duplicate values.`);
+    }
 
     if (
       field.kind === "multi_enum" &&
       field.minItems !== null &&
       field.minItems > field.options.length
-    )
+    ) {
       throw new Error(
         `Minimum selections for "${field.name}" exceed its options.`,
       );
+    }
 
     if (field.defaultValue !== null) {
       const error = validateFieldValue(field, field.defaultValue);
 
-      if (error !== null)
+      if (error !== null) {
         throw new Error(`Invalid default for "${field.name}": ${error}`);
+      }
     }
   }
 
   return fields;
+}
+
+const httpUrlSchema = z.url({ protocol: /^https?$/ });
+
+const elicitationBase = {
+  serverName: z.string().min(1),
+  message: z.string().trim().min(1),
+};
+
+export const mcpElicitationSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...elicitationBase,
+    kind: z.literal("form"),
+    fields: z.array(mcpFormFieldSchema),
+  }),
+  z.strictObject({
+    ...elicitationBase,
+    kind: z.literal("url"),
+    url: httpUrlSchema,
+    elicitationId: z.string().min(1),
+  }),
+  z.strictObject({
+    ...elicitationBase,
+    kind: z.literal("unsupported"),
+    nativeMode: z.string(),
+    reason: z.string(),
+  }),
+]);
+
+export type McpElicitation = z.infer<typeof mcpElicitationSchema>;
+
+export const mcpElicitationResponseSchema = z.union([
+  z.strictObject({
+    action: z.literal("accept"),
+    content: mcpFormContentSchema,
+  }),
+  z.strictObject({ action: z.literal("accept") }),
+  z.strictObject({ action: z.literal("decline") }),
+  z.strictObject({ action: z.literal("cancel") }),
+]);
+
+export type McpElicitationResponse = z.infer<
+  typeof mcpElicitationResponseSchema
+>;
+
+export interface McpElicitationRequest {
+  serverName: string;
+  message: string;
+  mode: string;
+  requestedSchema?: unknown;
+  url?: unknown;
+  elicitationId?: unknown;
+}
+
+export type McpElicitationResult =
+  | { action: "accept"; content: McpFormContent | null }
+  | { action: "decline" | "cancel" };
+
+export function normalizeMcpElicitation(
+  request: McpElicitationRequest,
+): McpElicitation {
+  const base = {
+    serverName: request.serverName,
+    message:
+      request.message.trim() === ""
+        ? `${request.serverName} is asking for a response.`
+        : request.message,
+  };
+
+  try {
+    if (request.mode === "form") {
+      return {
+        ...base,
+        kind: "form",
+        fields: normalizeMcpForm(request.requestedSchema),
+      };
+    }
+
+    if (request.mode === "url") {
+      return {
+        ...base,
+        kind: "url",
+        url: httpUrlSchema.parse(request.url),
+        elicitationId: z.string().min(1).parse(request.elicitationId),
+      };
+    }
+
+    throw new Error(`Elicitation mode "${request.mode}" is not supported.`);
+  } catch (error) {
+    return {
+      ...base,
+      kind: "unsupported",
+      nativeMode: request.mode,
+      reason:
+        error instanceof z.ZodError
+          ? request.mode === "url"
+            ? "This link is not a valid HTTP or HTTPS URL, or its request identifier is missing."
+            : "This form uses fields or constraints Omnyo cannot display."
+          : error instanceof Error
+            ? error.message
+            : "The requested elicitation cannot be represented.",
+    };
+  }
+}
+
+export function buildMcpElicitationResult(
+  elicitation: McpElicitation,
+  response: McpElicitationResponse,
+): McpElicitationResult {
+  if (response.action !== "accept") return { action: response.action };
+
+  switch (elicitation.kind) {
+    case "form": {
+      if (!("content" in response)) {
+        throw new Error("Form acceptance requires the requested form values.");
+      }
+
+      const parsed = validateMcpFormContent(
+        elicitation.fields,
+        response.content,
+      );
+
+      if (!parsed.success) {
+        throw new Error(
+          [
+            parsed.formError,
+            ...Object.entries(parsed.errors).map(
+              ([name, message]) => `${name}: ${message}`,
+            ),
+          ]
+            .filter((message) => message !== null)
+            .join(" "),
+        );
+      }
+
+      return { action: "accept", content: parsed.data };
+    }
+
+    case "url":
+      if ("content" in response) {
+        throw new Error("URL acceptance does not include form values.");
+      }
+
+      return { action: "accept", content: null };
+    case "unsupported":
+      throw new Error(
+        "Unsupported elicitations can only be declined or cancelled.",
+      );
+  }
+}
+
+export function parseMcpElicitation(value: unknown): McpElicitation | null {
+  const parsed = mcpElicitationSchema.safeParse(value);
+
+  return parsed.success ? parsed.data : null;
 }

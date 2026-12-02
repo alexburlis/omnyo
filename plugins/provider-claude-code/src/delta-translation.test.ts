@@ -1182,6 +1182,8 @@ describe("claude unhandled and ignored events", () => {
         "hook_progress",
         "hook_response",
         "commands_changed",
+        "session_title_changed",
+        "dev_intent",
       ].map((subtype) =>
         sdkMsg("claude-thread-1", {
           type: "system",

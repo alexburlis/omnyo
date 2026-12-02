@@ -80,6 +80,7 @@ export type ClaudeSessionExecutionOptions = RuntimePermissionPolicy & {
   disable1MContext: boolean;
   allowModelFallback: boolean;
   sandboxEnabled: boolean;
+  codeModeEnabled: boolean;
   fullAccessApprovalsEnabled: boolean;
   memoryEnabled?: boolean | undefined;
   providerSubagentsEnabled?: boolean | undefined;
@@ -148,6 +149,7 @@ function buildInternalSessionParams(
     disable1MContext: args.options.disable1MContext,
     allowModelFallback: args.options.allowModelFallback,
     sandboxEnabled: args.options.sandboxEnabled,
+    codeModeEnabled: args.options.codeModeEnabled,
     fullAccessApprovalsEnabled: args.options.fullAccessApprovalsEnabled,
     memoryEnabled: args.options.memoryEnabled,
     providerSubagentsEnabled: args.options.providerSubagentsEnabled,
@@ -163,6 +165,7 @@ const claudeProviderOptionsSchema = z
     disable1MContext: z.boolean().optional(),
     allowModelFallback: z.boolean().default(false),
     sandboxEnabled: z.boolean().optional(),
+    codeModeEnabled: z.boolean().optional(),
     fullAccessApprovalsEnabled: z.boolean().optional(),
     memoryEnabled: z.boolean().optional(),
     providerSubagentsEnabled: z.boolean().optional(),
@@ -211,6 +214,7 @@ export function buildClaudeSessionParams(
       disable1MContext: providerOptions.disable1MContext ?? false,
       allowModelFallback: providerOptions.allowModelFallback,
       sandboxEnabled: providerOptions.sandboxEnabled ?? true,
+      codeModeEnabled: providerOptions.codeModeEnabled ?? false,
       fullAccessApprovalsEnabled:
         providerOptions.fullAccessApprovalsEnabled ?? false,
       memoryEnabled: providerOptions.memoryEnabled,

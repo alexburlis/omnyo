@@ -38,6 +38,30 @@ with `omnyo plugin config provider-claude-code set <key> <value>`.
   Omnyo runs Claude Code's Bash commands in its sandbox. Set it to `false` to use
   Claude Code's own command approvals and sandbox settings instead. A change
   restarts the thread's Claude process before its next turn, preserving context.
+- `codeModeEnabled` defaults to `false`. Enable with
+  `omnyo plugin config provider-claude-code set codeModeEnabled true` to start new
+  threads in Claude Code's experimental Code Mode, where Claude writes
+  JavaScript that makes several tool calls in one step. Agent SDK sessions read
+  `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` only from the `env` block of the SDK
+  `settings`, so setting it in the shell or `~/.claude/settings.json` is not
+  enough; Omnyo puts it there. A `0` in the shell or `~/.claude/settings.json`
+  still turns it off. It needs Claude Code 2.1.323 or later, an Opus 5.5,
+  Sonnet 5.5, Haiku 5.5 or Fable 5.2 model, and the Anthropic API (not Bedrock,
+  Vertex, Foundry, a gateway or `ANTHROPIC_AUTH_TOKEN`); otherwise Claude Code
+  starts with the ordinary tools and posts a notice saying why.
+  - The setting applies to new threads. A resumed thread keeps the mode it
+    started in: Omnyo reads the `repl-mode` entry at the top of the session
+    transcript and passes the flag again, because Claude Code refuses to resume
+    a Code Mode session without it. Turning the setting off therefore leaves
+    existing Code Mode threads resumable.
+  - Forks continue without Code Mode, because Claude Code's fork drops the
+    transcript entry.
+  - Keep Code Mode threads on a supported model: Claude Code refuses to resume
+    one on an older model.
+  - Calls made from code appear in the timeline as ordinary tool calls, and
+    Omnyo's approvals and hooks apply to each of them. The code itself is not
+    shown. Omnyo's sandbox covers only shell commands run from the code.
+  - Claude in Chrome is unavailable in Code Mode sessions.
 - `fullAccessApprovalsEnabled` defaults to `false`, so Full Access approves
   every request Claude Code sends, and unattended threads never wait. Set it to
   `true` to show Claude Code's own prompts in Full Access: `permissions.ask`
@@ -57,6 +81,14 @@ with `omnyo plugin config provider-claude-code set <key> <value>`.
   so host metrics and traces settings still apply. Thread environment
   overrides of these variables take precedence and turn the measurement off
   without any wait.
+- MCP servers' elicitation requests show as a `provider-claude-code/mcp-elicitation`
+  card naming the server: a form, a URL to open, or (for schemas Omnyo cannot
+  show) Decline only. Answers are checked against the form before reaching
+  the server. From the CLI, find it with `omnyo thread interactions list <thread>`
+  and answer with `omnyo thread interactions respond <interactionId> <thread>
+  --value '<json>'`: `{"action":"accept","content":{...}}` for a form,
+  `{"action":"accept"}` for a URL after opening it, or `{"action":"decline"}`.
+  Stopping the turn answers `cancel`.
 - Structured plan, message editing, and compaction are supported through the
   corresponding `omnyo thread` commands. Unlisted model IDs are accepted by the
   provider; verify actual availability on the target host.

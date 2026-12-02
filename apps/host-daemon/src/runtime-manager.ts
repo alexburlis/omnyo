@@ -370,6 +370,7 @@ export class RuntimeManager {
   private pendingProviderMaintenanceRuntime: PendingProviderMaintenanceRuntime | null =
     null;
   private providerMaintenanceRuntimeGeneration = 0;
+  private readonly pendingMaintenanceShutdowns = new Set<Promise<void>>();
   private providerMaintenanceActiveRequests = 0;
   private providerMaintenanceIdleTimer: ReturnType<typeof setTimeout> | null =
     null;
@@ -941,7 +942,10 @@ export class RuntimeManager {
     this.baseShellEnv = { ...shellEnv };
     this.shellEnvGeneration += 1;
     this.providerInstallationGate.clear();
-    await this.shutdownProviderMaintenanceRuntime();
+    await Promise.all([
+      ...this.pendingMaintenanceShutdowns,
+      this.shutdownProviderMaintenanceRuntime(),
+    ]);
     await this.evictIdleRuntimeEntries();
   }
 
@@ -1077,6 +1081,33 @@ export class RuntimeManager {
     ]);
   }
 
+  private async applySkillCatalogInPlace(
+    entry: RuntimeEntry,
+    skillConfig: RuntimeSkillConfig,
+  ): Promise<boolean> {
+    const result = await entry.runtime.reconfigureSkillRoots({
+      skillRoots: skillConfig.skillRoots,
+    });
+
+    if (!result.appliedToEveryProvider) {
+      return false;
+    }
+
+    const previousCatalogHash = entry.skillCatalogHash;
+    entry.retainedSkillCatalogHashes.clear();
+
+    if (previousCatalogHash !== null) {
+      entry.retainedSkillCatalogHashes.add(previousCatalogHash);
+    }
+
+    entry.retainedSkillCatalogHashes.add(skillConfig.catalogHash);
+    entry.skillCatalogHash = skillConfig.catalogHash;
+    entry.skillRoots = skillConfig.skillRoots;
+    await this.cleanupUnusedInjectedSkillStagingDirs([skillConfig.catalogHash]);
+
+    return true;
+  }
+
   private async ensureCompatibleEntry(
     args: EnsureCompatibleEntryArgs,
   ): Promise<RuntimeEntry | null> {
@@ -1100,6 +1131,10 @@ export class RuntimeManager {
       (args.entry.skillCatalogHash === null &&
         args.skillConfig.skillRoots.length === 0)
     ) {
+      return args.entry;
+    }
+
+    if (await this.applySkillCatalogInPlace(args.entry, args.skillConfig)) {
       return args.entry;
     }
 
@@ -1132,7 +1167,10 @@ export class RuntimeManager {
     this.providerInstallationGate.clear();
 
     try {
-      await this.shutdownProviderMaintenanceRuntime();
+      await Promise.all([
+      ...this.pendingMaintenanceShutdowns,
+      this.shutdownProviderMaintenanceRuntime(),
+    ]);
     } catch (error) {
       this.options.logger?.warn(
         { err: error },
@@ -1152,21 +1190,31 @@ export class RuntimeManager {
       this.pendingProviderMaintenanceRuntime = null;
     }
 
-    const resolvedPendingRuntime = pendingRuntime
-      ? await pendingRuntime.promise.catch(() => null)
-      : null;
+    const stopped = (async () => {
+      const resolvedPendingRuntime = pendingRuntime
+        ? await pendingRuntime.promise.catch(() => null)
+        : null;
 
-    if (
-      resolvedPendingRuntime &&
-      this.providerMaintenanceRuntime === resolvedPendingRuntime
-    ) {
-      this.providerMaintenanceRuntime = null;
+      if (
+        resolvedPendingRuntime &&
+        this.providerMaintenanceRuntime === resolvedPendingRuntime
+      ) {
+        this.providerMaintenanceRuntime = null;
+      }
+
+      const runtimes = [...new Set([existingRuntime, resolvedPendingRuntime])];
+      await Promise.all(
+        runtimes.map((runtime) => runtime?.shutdown() ?? Promise.resolve()),
+      );
+    })();
+
+    this.pendingMaintenanceShutdowns.add(stopped);
+
+    try {
+      await stopped;
+    } finally {
+      this.pendingMaintenanceShutdowns.delete(stopped);
     }
-
-    const runtimes = [...new Set([existingRuntime, resolvedPendingRuntime])];
-    await Promise.all(
-      runtimes.map((runtime) => runtime?.shutdown() ?? Promise.resolve()),
-    );
   }
 
   private clearProviderMaintenanceIdleTimer(): void {
@@ -1525,7 +1573,10 @@ export class RuntimeManager {
       await entry.runtime.shutdown();
     }
 
-    await this.shutdownProviderMaintenanceRuntime();
+    await Promise.all([
+      ...this.pendingMaintenanceShutdowns,
+      this.shutdownProviderMaintenanceRuntime(),
+    ]);
     await this.stopWatchingDataDirSkillsRoot();
     this.stopWatchingDataDirSkillsRoot = STOP_WATCHING;
     await this.cleanupUnusedInjectedSkillStagingDirs([]);

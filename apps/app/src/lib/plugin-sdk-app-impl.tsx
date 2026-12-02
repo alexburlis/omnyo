@@ -1,4 +1,8 @@
 import { usePluginResource } from "./plugin-resource";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "@omnyo/plugin-sdk/internal/mcp-elicitation";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { useThreadGroupActions } from "@/hooks/useThreadGroupActions";
 import { setChatSelection, useChatSelection } from "./chat-selection";
@@ -151,6 +155,8 @@ export const pluginSdkAppImplementation = {
   experimental_ThreadStatusGlyph: ThreadStatusGlyph,
   experimental_ThreadAttention: NativeThreadAttention,
   experimental_threadIndicators: threadIndicators,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
   useEnvironmentProviders,
   useSdk,
   experimental_useProviders: useProviders,

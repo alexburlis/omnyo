@@ -8,14 +8,13 @@
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "@omnyo/plugin-sdk": [
-        "../../packages/plugin-sdk/bundled-types/omnyo-plugin-sdk.d.ts"
+      "@/components/ui/icon": [
+        "../../packages/plugin-registry/flavors/components/ui/icon.tsx"
       ],
-      "@omnyo/plugin-sdk/app": [
-        "../../packages/plugin-sdk/bundled-types/omnyo-plugin-sdk-app.d.ts"
-      ]
+      "@/*": ["../../packages/shared-ui/src/*"]
     },
-    "types": ["node"]
+    "types": ["node"],
+    "jsx": "react-jsx"
   },
-  "include": ["server.ts", "src", "vitest.config.ts"]
+  "include": ["server.ts", "app.tsx", "src", "vitest.config.ts"]
 }

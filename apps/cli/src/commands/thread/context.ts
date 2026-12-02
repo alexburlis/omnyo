@@ -52,7 +52,9 @@ export function registerContextCommand(
           console.log(autoCompaction);
 
           if (!usage.snapshot) return;
-          console.log(`Captured: ${usage.snapshot.capturedAt}`);
+          console.log(
+            `Captured: ${usage.snapshot.capturedAt} at ${count(usage.snapshot.usedTokens)} tokens`,
+          );
 
           for (const category of usage.snapshot.categories) {
             const kind = category.kind === "used" ? "" : ` (${category.kind})`;

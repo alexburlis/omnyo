@@ -447,10 +447,25 @@ export function createThreadRewindManager(deps: ThreadRewindManagerDeps) {
     );
   }
 
+  function rekeyProcessKeys(nextProcessKeys: ReadonlyMap<string, string>): void {
+    for (const staged of stagedThreadRewinds.values()) {
+      if (staged.state !== "prepared") {
+        continue;
+      }
+
+      const nextProcessKey = nextProcessKeys.get(staged.processKey);
+
+      if (nextProcessKey !== undefined) {
+        staged.processKey = nextProcessKey;
+      }
+    }
+  }
+
   return {
     prepare,
     discard,
     markRetainedForForks,
+    rekeyProcessKeys,
     discardAll,
   };
 }

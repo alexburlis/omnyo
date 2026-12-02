@@ -48,6 +48,7 @@ describe("packed plugin SDK exports", () => {
       "./internal/composer-view",
       "./internal/file-navigation-validation",
       "./internal/host-policy",
+      "./internal/mcp-elicitation",
       "./internal/plugin-app-collector",
       "./testing",
       "./testing/app",

@@ -24,30 +24,42 @@ describe("Codex sub-agent unloading", () => {
 });
 
 describe("Codex Account Pool launch", () => {
-  it("adds an in-memory base URL and environment-backed hub header", () => {
-    vi.stubEnv("CODEX_OPENAI_BASE_URL", "https://omnyo.example/pool/v1");
-    vi.stubEnv("CODEX_POOL_AUTH_TOKEN", "secret-machine-token");
-    const launch = resolveAppServerLaunch();
-    expect(launch.command).toBe("codex");
-    expect(launch.args).toContain(
-      'openai_base_url="https://omnyo.example/pool/v1"',
-    );
-    expect(launch.args).toContain('model_provider="omnyo-account-pool"');
-    expect(launch.args).toContain(
-      'model_providers.omnyo-account-pool.env_http_headers.x-omnyo-account-pool-token="CODEX_POOL_AUTH_TOKEN"',
-    );
-    expect(launch.args).toContain(
-      "model_providers.omnyo-account-pool.supports_websockets=false",
-    );
-    expect(
-      launch.args.some(
-        (value) =>
-          value === 'model_provider="bb-account-pool"' ||
-          value.startsWith("model_providers.bb-account-pool."),
-      ),
-    ).toBe(false);
-    expect(JSON.stringify(launch.args)).not.toContain("secret-machine-token");
-  });
+  it.each([
+    "https://omnyo.example/pool/v1",
+    "https://omnyo.example/pool/v1/",
+  ])(
+    "adds an in-memory base URL, model catalog URL, env key, and environment-backed hub header for %s",
+    (poolBaseUrl) => {
+      vi.stubEnv("CODEX_OPENAI_BASE_URL", poolBaseUrl);
+      vi.stubEnv("CODEX_POOL_AUTH_TOKEN", "secret-machine-token");
+      const launch = resolveAppServerLaunch();
+      expect(launch.command).toBe("codex");
+      expect(launch.args).toContain(
+        `openai_base_url=${JSON.stringify(poolBaseUrl)}`,
+      );
+      expect(launch.args).toContain('model_provider="omnyo-account-pool"');
+      expect(launch.args).toContain(
+        'model_providers.omnyo-account-pool.model_catalog_url="https://omnyo.example/pool/v1/models"',
+      );
+      expect(launch.args).toContain(
+        'model_providers.omnyo-account-pool.env_key="CODEX_POOL_AUTH_TOKEN"',
+      );
+      expect(launch.args).toContain(
+        'model_providers.omnyo-account-pool.env_http_headers.x-omnyo-account-pool-token="CODEX_POOL_AUTH_TOKEN"',
+      );
+      expect(launch.args).toContain(
+        "model_providers.omnyo-account-pool.supports_websockets=false",
+      );
+      expect(
+        launch.args.some(
+          (value) =>
+            value === 'model_provider="bb-account-pool"' ||
+            value.startsWith("model_providers.bb-account-pool."),
+        ),
+      ).toBe(false);
+      expect(JSON.stringify(launch.args)).not.toContain("secret-machine-token");
+    },
+  );
 
   it("leaves Codex's default transport alone when the pool is not routed", () => {
     const launch = resolveAppServerLaunch({});

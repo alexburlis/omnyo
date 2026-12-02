@@ -424,6 +424,7 @@ export function defaultSessionInput(
     disable1MContext: false,
     allowModelFallback: false,
     sandboxEnabled: true,
+    codeMode: false,
     serviceTier: "default",
     workflowsEnabled: false,
     baseInstructions: "You are a coder.",

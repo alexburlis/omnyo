@@ -932,6 +932,7 @@ describe("thread runtime config", () => {
       expect(claudeCode.options.providerOptions).toEqual({
         allowModelFallback: false,
         chromeEnabled: false,
+        codeModeEnabled: false,
         disable1MContext: false,
         fullAccessApprovalsEnabled: false,
         memoryEnabled: true,
