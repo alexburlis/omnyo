@@ -4,6 +4,9 @@ export const OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL = "omnyo-desktop:open-new-tab";
 
 export const OMNYO_DESKTOP_APP_COMMAND_CHANNEL = "omnyo-desktop:app-command";
 
+export const OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL =
+  "omnyo-desktop:shortcut-hint-interrupted";
+
 export const OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL =
   "omnyo-desktop:open-server-daemon-logs";
 

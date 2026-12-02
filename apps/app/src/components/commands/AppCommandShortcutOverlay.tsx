@@ -266,7 +266,6 @@ export function AppCommandShortcutOverlay() {
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [targets, setTargets] = useState<readonly ShortcutTarget[]>([]);
   const [sheetCollapsed, setSheetCollapsed] = useState(readSheetCollapsed);
-  const [sheetDismissed, setSheetDismissed] = useState(false);
 
   const [hoveredCommand, setHoveredCommand] =
     useState<KeyboardCommandId | null>(null);
@@ -300,14 +299,10 @@ export function AppCommandShortcutOverlay() {
     [defaults, isDesktop, metadata, platform],
   );
 
-  const latestRef = useRef({ held, editing, isEditable, shortcutFor });
+  const latestRef = useRef({ editing, isEditable, shortcutFor });
   useLayoutEffect(() => {
-    latestRef.current = { held, editing, isEditable, shortcutFor };
-  }, [editing, held, isEditable, shortcutFor]);
-
-  useEffect(() => {
-    if (!held) setSheetDismissed(false);
-  }, [held]);
+    latestRef.current = { editing, isEditable, shortcutFor };
+  }, [editing, isEditable, shortcutFor]);
 
   useEffect(() => {
     if (!active) {
@@ -442,18 +437,6 @@ export function AppCommandShortcutOverlay() {
   }, [active, closeEditor, openEditor]);
 
   useEffect(() => {
-    if (!held || editing !== null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!MODIFIER_KEYS.has(event.key)) setSheetDismissed(true);
-    };
-
-    window.addEventListener("keydown", handleKeyDown, true);
-
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [editing, held]);
-
-  useEffect(() => {
     if (!active) {
       setHoveredCommand(null);
 
@@ -479,10 +462,7 @@ export function AppCommandShortcutOverlay() {
 
   if (!active && targets.length === 0) return null;
 
-  const showSheet =
-    active &&
-    !sheetDismissed &&
-    (editing === null || editing.source === "sheet");
+  const showSheet = active && (editing === null || editing.source === "sheet");
 
   return createPortal(
     <div {...{ [OVERLAY_ATTRIBUTE]: "" }}>

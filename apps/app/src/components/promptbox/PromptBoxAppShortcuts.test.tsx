@@ -239,7 +239,7 @@ describe("prompt editor app shortcuts", () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
-  it("keeps the keyboard hint until modifier release when the composer runs a shortcut", () => {
+  it("dismisses the keyboard hint when the composer runs a shortcut", () => {
     vi.useFakeTimers();
 
     try {
@@ -247,7 +247,7 @@ describe("prompt editor app shortcuts", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }),
       );
-      act(() => vi.advanceTimersByTime(700));
+      act(() => vi.advanceTimersByTime(4001));
       expect(screen.getByText("hint-held")).toBeDefined();
 
       act(() => {
@@ -255,10 +255,6 @@ describe("prompt editor app shortcuts", () => {
       });
 
       expect(testState.calls).toEqual(["sidebar.toggle"]);
-      expect(screen.getByText("hint-held")).toBeDefined();
-      act(() => {
-        window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
-      });
       expect(screen.getByText("hint-released")).toBeDefined();
     } finally {
       vi.useRealTimers();

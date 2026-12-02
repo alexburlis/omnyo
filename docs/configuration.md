@@ -1001,10 +1001,10 @@ plugin defaults and availability are resolved in each app window, where the
 plugin frontend runs. CLI/SDK callers should clear conflicting explicit
 bindings in the same update; plugin defaults yield to explicit bindings.
 
-The "Show keyboard hints when holding CMD / Control" preference defaults
-to on. Set it with
-`omnyo settings keyboard hints <true|false>`. Turning it off hides the
-delayed shortcut badges without disabling any shortcuts.
+The "Show keyboard hints when holding CMD / Control" preference defaults to on.
+Hold Command on macOS or Control on Windows and Linux by itself for more than
+four seconds to show hints. Set the preference with
+`omnyo settings keyboard hints <true|false>`.
 
 | Area      | Command                                   | Default                           | Availability             |
 | --------- | ----------------------------------------- | --------------------------------- | ------------------------ |

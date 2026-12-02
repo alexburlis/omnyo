@@ -619,7 +619,7 @@ export function KeyboardSettingsSection() {
     >
       <div className="space-y-5">
         <SettingsWithControl
-          description="Show shortcut badges after holding Command or Control."
+          description="Hold Command on macOS or Control on Windows and Linux by itself for more than four seconds."
           label="Show keyboard hints when holding CMD / Control"
         >
           <Switch

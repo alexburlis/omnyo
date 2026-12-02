@@ -166,6 +166,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   onAppCommand?(
     listener: OmnyoDesktopAppCommandHandler,
   ): OmnyoDesktopInfoUnsubscribe;
+  onShortcutHintInterrupted?(listener: () => void): OmnyoDesktopInfoUnsubscribe;
   onCloseWindowRequest?(
     listener: OmnyoDesktopCloseWindowRequestHandler,
   ): OmnyoDesktopInfoUnsubscribe;

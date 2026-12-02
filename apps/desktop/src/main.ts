@@ -253,6 +253,7 @@ import {
 import {
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+  OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
@@ -803,6 +804,7 @@ function registerApplicationRendererReloadShortcut(
     }
 
     event.preventDefault();
+    webContents.send(OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL);
     const browserWindow = resolveApplicationWindow(webContents);
 
     if (
