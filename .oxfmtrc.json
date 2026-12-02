@@ -33,6 +33,7 @@
     "apps/mobile/build-output/",
     "packages/templates/src/templates/",
     "apps/web/src/components/consent/",
+    "apps/web/public/skills/",
     ".agent/**",
     ".agents/**",
     ".claude/**",
