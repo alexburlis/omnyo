@@ -6,6 +6,7 @@ import {
   type MarkdownProps,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { inlineLocalAssets, type ReadLocalAsset } from "./assets.js";
 
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 
@@ -128,7 +129,23 @@ const previewTargetSchema = z.discriminatedUnion("kind", [
     .strict(),
 ]);
 
+type PreviewTarget = z.infer<typeof previewTargetSchema>;
+
+interface PreviewRoot {
+  rootPath: string;
+  hostId: string;
+}
+
 export const inlineVisRpcContract = defineRpcContract({
+  inlineAssets: {
+    input: z
+      .object({
+        target: previewTargetSchema,
+        content: z.string().max(MAX_PREVIEW_BYTES),
+      })
+      .strict(),
+    output: z.object({ content: z.string() }).strict(),
+  },
   preparePreview: {
     input: z
       .object({
@@ -141,6 +158,7 @@ export const inlineVisRpcContract = defineRpcContract({
           .trim()
           .pipe(z.enum(["workspace", "thread-storage"]))
           .default("workspace"),
+        embedAssets: z.boolean().optional(),
       })
       .strict(),
     output: z.discriminatedUnion("kind", [
@@ -171,16 +189,85 @@ export const inlineVisRpcContract = defineRpcContract({
 });
 
 export default async function plugin(api: PluginApi) {
+  const settings = api.settings.define({
+    embedAssets: {
+      type: "boolean",
+      label: "Embed sibling assets in previews",
+      description:
+        "Inline relative images, stylesheets, media, and scripts into HTML previews so they render remotely.",
+      default: true,
+    },
+  });
+
+  let currentSettings = await settings.get();
+  settings.onChange((next) => {
+    currentSettings = next;
+  });
+
+  function assetReader(root: PreviewRoot): ReadLocalAsset {
+    return async (file) => {
+      const result = await api.sdk.files.read({
+        path: resolveContainedPreviewPath(root.rootPath, file),
+        rootPath: root.rootPath,
+        hostId: root.hostId,
+      });
+
+      return {
+        bytes: Buffer.from(result.content, result.contentEncoding),
+        mimeType: result.mimeType ?? null,
+      };
+    };
+  }
+
+  async function threadStorageRoot(threadId: string): Promise<PreviewRoot> {
+    const storage = await api.sdk.threads.storageLocation({ threadId });
+
+    return { rootPath: storage.storageRootPath, hostId: storage.hostId };
+  }
+
+  async function targetRoot(target: PreviewTarget): Promise<PreviewRoot> {
+    if (target.kind === "thread-storage") {
+      return threadStorageRoot(target.threadId);
+    }
+
+    const environment = await api.sdk.environments.get({
+      environmentId: target.environmentId,
+    });
+
+    const workspacePath =
+      typeof environment?.path === "string" ? environment.path : null;
+
+    const workspaceHostId =
+      typeof environment?.hostId === "string" ? environment.hostId : null;
+
+    if (!workspacePath || !workspaceHostId) {
+      throw new Error(
+        "This environment has no workspace path — inline-vis needs a live environment.",
+      );
+    }
+
+    return { rootPath: workspacePath, hostId: workspaceHostId };
+  }
+
   api.rpc.register(inlineVisRpcContract, {
-    async preparePreview({ threadId, file, source }) {
+    async inlineAssets({ target, content }) {
+      const file = requireRelativePreviewFile(target.path);
+      const root = await targetRoot(target);
+
+      return {
+        content: await inlineLocalAssets(content, {
+          file,
+          read: assetReader(root),
+        }),
+      };
+    },
+    async preparePreview({ threadId, file, source, embedAssets }) {
       let rootPath: string;
       let hostId: string;
       let target: NonNullable<MarkdownProps["experimental_document"]>["target"];
 
       if (source === "thread-storage") {
-        const storage = await api.sdk.threads.storageLocation({ threadId });
-        rootPath = storage.storageRootPath;
-        hostId = storage.hostId;
+        ({ rootPath, hostId } = await threadStorageRoot(threadId));
         target = { kind: source, threadId, path: file };
       } else {
         const thread = await api.sdk.threads.get({
@@ -271,9 +358,16 @@ export default async function plugin(api: PluginApi) {
           ? `/api/v1/threads/${encodeURIComponent(threadId)}/thread-storage/files/${encodedFile}`
           : `/api/v1/environments/${encodeURIComponent(target.environmentId)}/files/${encodedFile}`;
 
-      const sha256 = createHash("sha256")
-        .update(result.content, "utf8")
-        .digest("hex");
+      const shouldEmbed = embedAssets ?? currentSettings.embedAssets;
+
+      const content = shouldEmbed
+        ? await inlineLocalAssets(result.content, {
+            file,
+            read: assetReader({ rootPath, hostId }),
+          })
+        : result.content;
+
+      const sha256 = createHash("sha256").update(content, "utf8").digest("hex");
 
       return {
         kind,
@@ -281,7 +375,7 @@ export default async function plugin(api: PluginApi) {
         source,
         target,
         url,
-        content: result.content,
+        content,
         sha256,
       };
     },

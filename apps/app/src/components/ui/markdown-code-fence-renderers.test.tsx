@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentType } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,8 +27,18 @@ import {
   buildCodeFenceRendererRegistry,
   CodeFenceRendererHost,
   CodeFenceRendererRegistryProvider,
+  resetRememberedCodeFenceRenderersForTest,
   type CodeFenceRendererRegistry,
+  type RememberedCodeFenceRenderer,
 } from "./markdown-code-fence-renderers";
+import { resetCodeFenceBoxMemoryForTest } from "./code-fence-box-memory";
+import {
+  markPluginFrontendBootStarted,
+  markPluginFrontendLoadingDeadlineReached,
+  markPluginFrontendsSettled,
+  resetPluginFrontendBootStateForTest,
+  setPluginFrontendLoadFailed,
+} from "@/lib/plugin-frontend-boot-state";
 import { MarkdownPreview } from "./markdown-preview";
 
 const MESSAGE = {
@@ -107,10 +118,12 @@ function hostedMarkdown(
   registry: CodeFenceRendererRegistry,
   content: string,
   streaming = false,
+  remembered?: Readonly<Record<string, RememberedCodeFenceRenderer>>,
 ) {
   return (
     <CodeFenceRendererHost
       registry={registry}
+      remembered={remembered}
       message={MESSAGE}
       openThreadPanel={null}
       streaming={streaming}
@@ -120,11 +133,79 @@ function hostedMarkdown(
   );
 }
 
+function stubResizeObserverDeliveries(): () => void {
+  const observers = new Set<{
+    callback: ResizeObserverCallback;
+    instance: ResizeObserver;
+    targets: Set<Element>;
+  }>();
+
+  class ResizeObserverStub {
+    private readonly record: {
+      callback: ResizeObserverCallback;
+      instance: ResizeObserver;
+      targets: Set<Element>;
+    };
+
+    constructor(callback: ResizeObserverCallback) {
+      this.record = {
+        callback,
+        instance: this as unknown as ResizeObserver,
+        targets: new Set(),
+      };
+      observers.add(this.record);
+    }
+
+    observe(target: Element): void {
+      this.record.targets.add(target);
+    }
+
+    unobserve(target: Element): void {
+      this.record.targets.delete(target);
+    }
+
+    disconnect(): void {
+      this.record.targets.clear();
+      observers.delete(this.record);
+    }
+  }
+
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+
+  return () => {
+    act(() => {
+      for (const { callback, instance, targets } of [...observers]) {
+        if (targets.size === 0) continue;
+
+        callback(
+          Array.from(targets, (target) => {
+            const rect = target.getBoundingClientRect();
+            const size = { blockSize: rect.height, inlineSize: rect.width };
+
+            return {
+              target,
+              contentRect: rect,
+              borderBoxSize: [size],
+              contentBoxSize: [size],
+              devicePixelContentBoxSize: [size],
+            };
+          }),
+          instance,
+        );
+      }
+    });
+  };
+}
+
 afterEach(() => {
   cleanup();
+  resetCodeFenceBoxMemoryForTest();
+  resetRememberedCodeFenceRenderersForTest();
+  resetPluginFrontendBootStateForTest();
   resetAllCrashedPluginSlotsForTest();
   resetPluginSlotStoreForTest();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
@@ -529,5 +610,220 @@ describe("buildCodeFenceRendererRegistry", () => {
     expect(warn).toHaveBeenCalledWith(
       '[plugin] code fence language "ui" claimed by multiple plugins (alpha, zeta); rendering Omnyo\'s code block',
     );
+  });
+});
+
+describe("a fence whose plugin renderer is still loading", () => {
+  const REMEMBERED = { ui: { pluginId: "demo", id: "generative-ui" } };
+
+  const CONTENT =
+    "Before the card.\n\n```ui\n{ pending }\n```\n\nAfter the card.";
+
+  function layOut(columnWidth: number) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute("data-code-fence-placeholder")) {
+          return new DOMRect(0, 100, columnWidth, 320);
+        }
+
+        if (this.textContent === "Before the card.") {
+          return new DOMRect(0, 60, columnWidth, 28);
+        }
+
+        if (this.textContent === "After the card.") {
+          return new DOMRect(0, 432, columnWidth, 28);
+        }
+
+        return new DOMRect(0, 0, columnWidth, 0);
+      },
+    );
+  }
+
+  function drawOnce(streaming: boolean, columnWidth = 600) {
+    const deliverResizes = stubResizeObserverDeliveries();
+    layOut(columnWidth);
+
+    const drawn = render(
+      hostedMarkdown(
+        buildCodeFenceRendererRegistry([slot(UiFence)]),
+        CONTENT,
+        streaming,
+      ),
+    );
+
+    deliverResizes();
+    drawn.unmount();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+
+  function reopen(columnWidth: number) {
+    layOut(columnWidth);
+
+    return render(
+      hostedMarkdown(
+        buildCodeFenceRendererRegistry([]),
+        CONTENT,
+        false,
+        REMEMBERED,
+      ),
+    );
+  }
+
+  it("fills the box the renderer last drew with a skeleton, margins included", () => {
+    drawOnce(false);
+
+    const { container } = reopen(600);
+
+    const reserved = container.querySelector<HTMLElement>(
+      "[data-code-fence-reserved]",
+    );
+
+    expect(reserved?.style.height).toBe("320px");
+    expect(reserved?.style.marginTop).toBe("12px");
+    expect(reserved?.style.marginBottom).toBe("12px");
+    expect(reserved?.textContent).toBe("");
+  });
+
+  it("keeps the box for each recent column width", () => {
+    drawOnce(false, 600);
+    drawOnce(false, 420);
+
+    for (const width of [600, 420]) {
+      const { container, unmount } = reopen(width);
+
+      expect(
+        container.querySelector<HTMLElement>("[data-code-fence-reserved]")
+          ?.style.height,
+      ).toBe("320px");
+      unmount();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([
+    ["the column is a different width", true, 420, false],
+    ["the renderer only drew it while the reply streamed", false, 600, false],
+    ["plugins settled without the renderer", true, 600, true],
+  ])(
+    "shows Omnyo's code block when %s",
+    (_label, finished, width, settled) => {
+      drawOnce(!finished);
+      markPluginFrontendBootStarted();
+
+      if (settled) markPluginFrontendsSettled();
+
+      const { container } = reopen(width);
+
+      expect(container.querySelector("[data-code-fence-reserved]")).toBeNull();
+      expect(container.textContent).toContain("{ pending }");
+    },
+  );
+
+  it.each([
+    ["is still loading", false, false, "Waiting for demo to load."],
+    ["failed to load", true, true, "demo didn't load."],
+    ["was turned off", true, false, null],
+  ])(
+    "labels Omnyo's code block while the awaited plugin %s",
+    (_label, settled, failed, status) => {
+      markPluginFrontendBootStarted();
+      markPluginFrontendLoadingDeadlineReached();
+      setPluginFrontendLoadFailed(failed);
+
+      if (settled) markPluginFrontendsSettled();
+
+      const { container } = reopen(600);
+
+      expect(container.textContent).toContain("{ pending }");
+      expect(screen.queryByRole("status")?.textContent ?? null).toBe(status);
+    },
+  );
+});
+
+describe("the loading deadline for code fence renderers", () => {
+  function DemoFence(props: ExperimentalCodeFenceRendererProps) {
+    return <div data-testid="demo-fence">{props.code}</div>;
+  }
+
+  function registerDemoFence() {
+    setPluginSlotRegistrations(
+      "demo",
+      makePluginRegistrationSet({
+        codeFenceRenderers: [
+          { id: "demo-ui", languages: ["ui"], component: DemoFence },
+        ],
+      }),
+    );
+  }
+
+  function timeline(text: string) {
+    return (
+      <MemoryRouter>
+        <RouteNavigationProvider>
+          <ThreadTimelineRows
+            threadId="thr_main"
+            projectId="proj_main"
+            workspaceRootPath={undefined}
+            timelineRows={[
+              conversationRow({
+                id: "asst_1",
+                role: "assistant",
+                text,
+                threadId: "thr_main",
+                turnId: "turn_top",
+              }),
+            ]}
+            threadRuntimeDisplayStatus="active"
+          />
+        </RouteNavigationProvider>
+      </MemoryRouter>
+    );
+  }
+
+  function rememberedWinners(): string | null {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+
+      if (key?.startsWith("omnyo.code-fence-resolved")) {
+        return localStorage.getItem(key);
+      }
+    }
+
+    return null;
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("shows the code once the deadline passes, keeps the remembered renderer, and swaps the card in when it arrives", () => {
+    registerDemoFence();
+    markPluginFrontendBootStarted();
+    markPluginFrontendsSettled();
+    render(timeline("```ui\n{ first }\n```"));
+    const remembered = rememberedWinners();
+
+    expect(remembered).toContain("demo-ui");
+    cleanup();
+    resetPluginSlotStoreForTest();
+    resetPluginFrontendBootStateForTest();
+
+    markPluginFrontendBootStarted();
+
+    const { container } = render(timeline("```ui\n{ reopened }\n```"));
+
+    expect(screen.queryByRole("status")).toBeNull();
+
+    act(() => markPluginFrontendLoadingDeadlineReached());
+    expect(container.textContent).toContain("{ reopened }");
+    expect(screen.getByRole("status").textContent).toBe(
+      "Waiting for demo to load.",
+    );
+    expect(rememberedWinners()).toBe(remembered);
+
+    act(() => registerDemoFence());
+    expect(screen.getByTestId("demo-fence").textContent).toBe("{ reopened }");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

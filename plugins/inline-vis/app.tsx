@@ -15,6 +15,7 @@ import {
   Markdown,
   experimental_useAppNavigate,
   useRpc,
+  useSettings,
   type ExperimentalCodeFenceRendererProps,
   type PluginMessageDirectiveProps,
   type MarkdownProps,
@@ -70,6 +71,10 @@ type ReadyPreview = Extract<LoadState, { status: "ready" }>;
 type PreviewCache = Map<string, ReadyPreview>;
 
 const MAX_CACHED_PREVIEWS = 8;
+
+const INLINE_VIS_REVALIDATE_MS = 5 * 60_000;
+
+const previewFetchedAt = new WeakMap<object, number>();
 
 const MAX_REMEMBERED_FRAME_HEIGHTS = 200;
 
@@ -397,7 +402,63 @@ function OpenPreviewAction({
   );
 }
 
-const rememberedFrameHeights = new Map<string, number>();
+const FRAME_HEIGHTS_STORAGE_KEY = "omnyo.inline-vis.frame-heights.v1";
+
+function isStoredFrameHeight(entry: unknown): entry is [string, number] {
+  return (
+    Array.isArray(entry) &&
+    entry.length === 2 &&
+    typeof entry[0] === "string" &&
+    typeof entry[1] === "number"
+  );
+}
+
+function readStoredFrameHeights(): Map<string, number> {
+  try {
+    const stored = window.localStorage.getItem(FRAME_HEIGHTS_STORAGE_KEY);
+    const parsed: unknown = stored === null ? [] : JSON.parse(stored);
+
+    return new Map(
+      Array.isArray(parsed)
+        ? parsed
+            .filter(isStoredFrameHeight)
+            .slice(-MAX_REMEMBERED_FRAME_HEIGHTS)
+        : [],
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+const rememberedFrameHeights = readStoredFrameHeights();
+
+let newestFrameHeightKey: string | undefined = [
+  ...rememberedFrameHeights.keys(),
+].at(-1);
+
+function rememberFrameHeight(key: string, height: number): void {
+  if (
+    newestFrameHeightKey === key &&
+    rememberedFrameHeights.get(key) === height
+  ) {
+    return;
+  }
+
+  rememberBounded(
+    rememberedFrameHeights,
+    key,
+    height,
+    MAX_REMEMBERED_FRAME_HEIGHTS,
+  );
+  newestFrameHeightKey = key;
+
+  try {
+    window.localStorage.setItem(
+      FRAME_HEIGHTS_STORAGE_KEY,
+      JSON.stringify([...rememberedFrameHeights]),
+    );
+  } catch {}
+}
 
 function HtmlFrame({
   title,
@@ -457,12 +518,7 @@ function HtmlFrame({
       const reported = readFrameContentHeight(event.data);
 
       if (reported !== undefined) {
-        rememberBounded(
-          rememberedFrameHeights,
-          heightKey,
-          reported,
-          MAX_REMEMBERED_FRAME_HEIGHTS,
-        );
+        rememberFrameHeight(heightKey, reported);
         setContentHeight(reported);
 
         return;
@@ -537,6 +593,8 @@ function InlineVisDirective({
 }: PluginMessageDirectiveProps & { previewCache: PreviewCache }) {
   const rpc = useRpc<typeof inlineVisRpcContract>();
   const navigate = experimental_useAppNavigate();
+  const { values: settingsValues } = useSettings();
+  const embedAssets = settingsValues?.embedAssets !== false;
   const fileAttr = attributes.file?.trim() ?? "";
   const sourceAttr = attributes.source;
   const heightAttr = attributes.height;
@@ -555,11 +613,16 @@ function InlineVisDirective({
     fileAttr,
   ]);
 
+  const previewKey = JSON.stringify([cacheKey, embedAssets]);
+
   const [state, setState] = useState<LoadState>(() =>
     heightError
       ? { status: "invalid-height", message: heightError }
       : fileAttr
-        ? (previewCache.get(cacheKey) ?? { status: "loading", file: fileAttr })
+        ? (previewCache.get(previewKey) ?? {
+            status: "loading",
+            file: fileAttr,
+          })
         : { status: "missing-file" },
   );
 
@@ -576,12 +639,8 @@ function InlineVisDirective({
       return;
     }
 
-    const INLINE_VIS_REVALIDATE_MS = 5 * 60_000;
-
-    const previewFetchedAt = new WeakMap<object, number>();
-
     let cancelled = false;
-    const cachedPreview = previewCache.get(cacheKey);
+    const cachedPreview = previewCache.get(previewKey);
     setState(cachedPreview ?? { status: "loading", file: fileAttr });
 
     const cachedAt =
@@ -605,12 +664,13 @@ function InlineVisDirective({
           threadId: message.threadId,
           file: fileAttr,
           ...(sourceAttr === undefined ? {} : { source: sourceAttr }),
+          embedAssets,
         });
 
         if (cancelled) return;
 
         if (result.kind === "not-found") {
-          previewCache.delete(cacheKey);
+          previewCache.delete(previewKey);
           setState({
             status: "error",
             file: result.file,
@@ -622,7 +682,7 @@ function InlineVisDirective({
 
         const preview: ReadyPreview = { status: "ready", ...result };
         previewFetchedAt.set(preview, Date.now());
-        rememberBounded(previewCache, cacheKey, preview, MAX_CACHED_PREVIEWS);
+        rememberBounded(previewCache, previewKey, preview, MAX_CACHED_PREVIEWS);
         setState(preview);
       } catch (error) {
         if (cancelled || cachedPreview) return;
@@ -638,7 +698,8 @@ function InlineVisDirective({
       cancelled = true;
     };
   }, [
-    cacheKey,
+    embedAssets,
+    previewKey,
     fileAttr,
     heightError,
     message.threadId,

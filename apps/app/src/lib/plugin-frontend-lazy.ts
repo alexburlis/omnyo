@@ -1,9 +1,13 @@
 import {
   markPluginFrontendBootStarted,
+  markPluginFrontendLoadingDeadlineReached,
   markPluginFrontendsSettled,
+  setPluginFrontendLoadFailed,
 } from "./plugin-frontend-boot-state";
 
 type PluginFrontendModule = typeof import("./plugin-frontend");
+
+export const PLUGIN_FRONTEND_LOADING_DEADLINE_MS = 3_000;
 
 export function createRetryingModuleLoader<T>(
   load: () => Promise<T>,
@@ -27,13 +31,22 @@ const loadPluginFrontend = createRetryingModuleLoader<PluginFrontendModule>(
 let bootRequested = false;
 
 export async function bootPluginFrontends(): Promise<void> {
+  if (!bootRequested) {
+    setTimeout(
+      markPluginFrontendLoadingDeadlineReached,
+      PLUGIN_FRONTEND_LOADING_DEADLINE_MS,
+    );
+  }
+
   bootRequested = true;
   markPluginFrontendBootStarted();
+  setPluginFrontendLoadFailed(false);
 
   try {
     const pluginFrontend = await loadPluginFrontend();
     await pluginFrontend.bootPluginFrontends();
   } catch (error) {
+    setPluginFrontendLoadFailed(true);
     console.warn(
       `plugin runtime load failed: ${error instanceof Error ? error.message : String(error)}`,
     );

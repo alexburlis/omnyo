@@ -10,6 +10,12 @@ let serverPluginsStarting = false;
 
 let reconcilePending = false;
 
+let loadFailed = false;
+
+let settledOnce = false;
+
+let loadingDeadlineReached = false;
+
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -23,14 +29,27 @@ export function markPluginFrontendBootStarted(): void {
 }
 
 export function markPluginFrontendsSettled(): void {
-  if (phase === "complete") return;
+  if (phase === "complete" && settledOnce) return;
   phase = "complete";
+  settledOnce = true;
   notify();
 }
 
 export function markPluginFrontendSettleFloorReached(): void {
   if (settleFloorReached) return;
   settleFloorReached = true;
+  notify();
+}
+
+export function markPluginFrontendLoadingDeadlineReached(): void {
+  if (loadingDeadlineReached) return;
+  loadingDeadlineReached = true;
+  notify();
+}
+
+export function setPluginFrontendLoadFailed(failed: boolean): void {
+  if (loadFailed === failed) return;
+  loadFailed = failed;
   notify();
 }
 
@@ -82,9 +101,48 @@ export function usePluginFrontendBootComplete(): boolean {
   );
 }
 
+function getSettledOnceSnapshot(): boolean {
+  return settledOnce;
+}
+
+export function usePluginFrontendsSettledOnce(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getSettledOnceSnapshot,
+    getSettledOnceSnapshot,
+  );
+}
+
+function getLoadingDeadlineReachedSnapshot(): boolean {
+  return loadingDeadlineReached;
+}
+
+export function usePluginFrontendLoadingDeadlineReached(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getLoadingDeadlineReachedSnapshot,
+    getLoadingDeadlineReachedSnapshot,
+  );
+}
+
+function getLoadFailedSnapshot(): boolean {
+  return loadFailed;
+}
+
+export function usePluginFrontendLoadFailed(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getLoadFailedSnapshot,
+    getLoadFailedSnapshot,
+  );
+}
+
 export function resetPluginFrontendBootStateForTest(): void {
   phase = "idle";
   settleFloorReached = false;
   serverPluginsStarting = false;
   reconcilePending = false;
+  loadFailed = false;
+  settledOnce = false;
+  loadingDeadlineReached = false;
 }

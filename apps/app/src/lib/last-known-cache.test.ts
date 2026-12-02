@@ -147,4 +147,28 @@ describe("createLastKnownCache", () => {
       keys.filter((key) => window.localStorage.getItem(key) !== null),
     ).toHaveLength(3);
   });
+
+  it("lists and removes only keys belonging to the current version", () => {
+    window.localStorage.setItem(
+      "omnyo.test.0.old",
+      JSON.stringify({ models: [] }),
+    );
+    window.localStorage.setItem("omnyo.other.1.keep", "1");
+
+    const cache = createLastKnownCache({
+      prefix: "omnyo.test",
+      version: "1",
+      schema,
+    });
+
+    const a = cache.key("a");
+    const b = cache.key("b");
+    cache.write(a, { models: ["a"] });
+    cache.write(b, { models: ["b"] });
+
+    expect(cache.keys().sort()).toEqual([a, b].sort());
+    cache.remove(a);
+    expect(cache.keys()).toEqual([b]);
+    expect(window.localStorage.getItem("omnyo.other.1.keep")).toBe("1");
+  });
 });

@@ -21,7 +21,7 @@ import {
 } from "./markdown-message-directives.js";
 import {
   remarkCodeFenceRenderers,
-  type CodeFenceRendererRegistry,
+  type CodeFenceLanguageLookup,
 } from "./markdown-code-fence-renderers.js";
 import {
   BARE_FENCE_PATTERN,
@@ -41,7 +41,7 @@ import {
 type MarkdownPluginList = NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
 
 export interface MarkdownPieceRenderConfig {
-  codeFenceRendererRegistry: CodeFenceRendererRegistry | null;
+  codeFenceRendererRegistry: CodeFenceLanguageLookup | null;
   components: Components;
   leadingRehypePlugins: MarkdownPluginList;
   mediaConfig?: unknown;

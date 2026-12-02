@@ -199,19 +199,55 @@ describe("inline-vis messageDirective registration", () => {
     const iframe = await findFrame(slot);
     expect(iframe.title).toBe("inline-vis: charts/demo.html");
     expect(frameBox(iframe).style.height).toBe("320px");
-    expect(slot.rpcCalls).toEqual([
+      expect(slot.rpcCalls).toEqual([
       {
         method: "preparePreview",
-        input: { threadId: "thr_1", file: "charts/demo.html" },
+        input: {
+          threadId: "thr_1",
+          file: "charts/demo.html",
+          embedAssets: true,
+        },
       },
     ]);
   });
 });
 
 describe("InlineVisDirective", () => {
+  it("serves a cached preview without revalidating while the TTL is fresh", async () => {
+    let now = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const props = directiveProps({ file: "cached.md" });
+
+    const first = renderSlot(app.messageDirectives[0]!, props, {
+      rpc: {
+        preparePreview: () => markdownPreview("cached.md", "Cached notes"),
+      },
+    });
+
+    await first.findByText("Cached notes");
+    expect(first.rpcCalls).toHaveLength(1);
+    first.unmount();
+
+    now += 60_000;
+
+    const second = renderSlot(app.messageDirectives[0]!, props, {
+      rpc: {
+        preparePreview: () => {
+          throw new Error("should not revalidate before TTL");
+        },
+      },
+    });
+
+    expect(await second.findByText("Cached notes")).toBeTruthy();
+    expect(second.rpcCalls).toHaveLength(0);
+  });
+
   it.each(["not-found", "disconnected"] as const)(
     "revalidates a cached Markdown preview after %s and does not resurrect missing content",
     async (failure) => {
+      let now = 1_000;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+
       const props = {
         attributes: { file: "notes.md" },
         source: '::inline-vis{file="notes.md"}',
@@ -238,6 +274,8 @@ describe("InlineVisDirective", () => {
 
       await first.findByText("Previously loaded notes");
       first.unmount();
+
+      now += 5 * 60_000 + 1;
 
       const options = {
         rpc: {
@@ -301,6 +339,7 @@ describe("InlineVisDirective", () => {
               threadId: "thr_1",
               file: "demo.html",
               source: "project",
+              embedAssets: true,
             });
             throw new Error(
               'Invalid option: expected "workspace"|"thread-storage"',
@@ -322,6 +361,7 @@ describe("InlineVisDirective", () => {
           threadId: "thr_1",
           file: "demo.html",
           source: "project",
+          embedAssets: true,
         },
       },
     ]);
@@ -337,6 +377,7 @@ describe("InlineVisDirective", () => {
             expect(input).toEqual({
               threadId: "thr_1",
               file: "charts/demo file.html",
+              embedAssets: true,
             });
 
             return htmlPreview("charts/demo file.html", {
@@ -402,9 +443,53 @@ describe("InlineVisDirective", () => {
         input: {
           threadId: "thr_1",
           file: "charts/demo file.html",
+          embedAssets: true,
         },
       },
     ]);
+  });
+
+  it("passes embedAssets: false when disabled in plugin settings and refetches when toggled", async () => {
+    const props = directiveProps({ file: "charts/toggle.html" });
+
+    const first = renderSlot(app.messageDirectives[0]!, props, {
+      settings: { embedAssets: false },
+      rpc: {
+        preparePreview: (input) => {
+          expect(input).toEqual({
+            threadId: "thr_1",
+            file: "charts/toggle.html",
+            embedAssets: false,
+          });
+
+          return htmlPreview("charts/toggle.html", { content: "<p>plain</p>" });
+        },
+      },
+    });
+
+    await findFrame(first);
+    first.unmount();
+
+    const second = renderSlot(app.messageDirectives[0]!, props, {
+      settings: { embedAssets: true },
+      rpc: {
+        preparePreview: (input) => {
+          expect(input).toEqual({
+            threadId: "thr_1",
+            file: "charts/toggle.html",
+            embedAssets: true,
+          });
+
+          return htmlPreview("charts/toggle.html", {
+            content: "<p>inlined</p>",
+          });
+        },
+      },
+    });
+
+    const iframe = await findFrame(second);
+    expect(iframe.getAttribute("srcdoc")).toContain("<p>inlined</p>");
+    expect(second.rpcCalls).toHaveLength(1);
   });
 
   it("opens a thread-storage preview through its thread-storage target", async () => {
@@ -421,6 +506,7 @@ describe("InlineVisDirective", () => {
               threadId: "thr_1",
               file: "reports/result file.html",
               source: "thread-storage",
+              embedAssets: true,
             });
 
             return {
@@ -800,6 +886,7 @@ describe("InlineVisDirective", () => {
             expect(input).toEqual({
               threadId: "thr_1",
               file: "reports/notes.md",
+              embedAssets: true,
             });
 
             return {
@@ -1061,6 +1148,22 @@ describe("InlineVisFence", () => {
     );
 
     expect(frameBox(await findFrame(sibling)).style.height).toBe("224px");
+  });
+
+  it("starts a reopened page's frame at the height it last reported", async () => {
+    const props = fenceProps({ messageId: "msg_fence_reload", index: 0 });
+    const first = renderSlot(app.codeFenceRenderers[0]!, props);
+    postMessageFrom((await findFrame(first)).contentWindow, sizeChanged(456));
+    first.unmount();
+
+    expect(
+      window.localStorage.getItem("omnyo.inline-vis.frame-heights.v1"),
+    ).toContain("456");
+
+    vi.resetModules();
+    const reloaded = await loadPluginApp(() => import("./app"));
+    const reopened = renderSlot(reloaded.codeFenceRenderers[0]!, props);
+    expect(frameBox(await findFrame(reopened)).style.height).toBe("456px");
   });
 });
 
