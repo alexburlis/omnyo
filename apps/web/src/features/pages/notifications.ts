@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Hear when an agent finishes or needs you",
-  lede: "Omnyo tells you when a chat finishes, needs input or fails. With the iPhone app, coming soon, it holds phone pushes while you are sitting at your computer.",
+  lede: "Omnyo notifies you when a Claude Code or Codex chat needs your input, finishes or fails, today with Mac desktop notifications and alerts in an open browser tab. Phone push needs the iPhone app, which is coming soon, and Omnyo has no web push.",
   sections: [
     {
       heading: "Your phone stays quiet at your desk",
@@ -53,6 +53,17 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "How do I get a notification on my phone when Claude Code needs my input?",
+      answer:
+        "Omnyo cannot push to a phone yet. Run Claude Code as an Omnyo chat and you get an alert when it needs your input, as a desktop notification from the Mac app or as an alert in a browser tab that stays open on an HTTPS address with notifications allowed. Phone push arrives with the iPhone app, which is coming soon.",
+    },
+    {
+      question: "When are Claude Code's own phone notifications enough?",
+      answer:
+        "If you use Claude Code with a Pro, Max, Ultra, Team or Enterprise sign-in, its own phone push is enough: start Remote Control, install the Claude app and turn on Push when actions required in `/config`. A `Notification` hook can also run a command you choose, such as a call to a push service you already use. For Codex, the `notify` setting runs a program when a turn completes, and `tui.notifications` can alert you in the terminal when approval is requested. Omnyo helps when you run both on your own machines and want per-chat alert levels, but its phone push waits for the iPhone app.",
+    },
     {
       question: "How do I get notified when Claude Code finishes a task?",
       answer:

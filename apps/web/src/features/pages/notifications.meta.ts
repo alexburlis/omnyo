@@ -13,4 +13,5 @@ export const meta: FeatureMeta = {
     "Omnyo tells you when a Claude Code or Codex chat finishes, needs input or fails, with desktop notifications in the Mac app and alerts in any browser tab.",
   keyword: "claude code notifications",
   tile: "regular",
+  updatedOn: "2026-12-02",
 };

@@ -12,4 +12,5 @@ export const meta: FeatureMeta = {
     "Run Claude Code or Codex prompts on a cron schedule with a timezone. Each run gets a chat or worktree; failed runs retry, then pause and notify you.",
   keyword: "claude code scheduled tasks",
   tile: null,
+  updatedOn: "2026-12-02",
 };

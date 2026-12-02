@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Put recurring agent work on a timer",
-  lede: "Run a Claude Code or Codex prompt, or a script, on a schedule, and Omnyo tells you when a run fails.",
+  lede: "Omnyo can run a Claude Code prompt, such as triaging new GitHub issues, every morning on a cron schedule, and the result is waiting in a chat when you sit down. Each run starts a new chat, re-prompts an existing one or works in a fresh worktree on your own computer, and Omnyo tells you when a run fails.",
   sections: [
     {
       heading: "Schedule a prompt, pick where it runs",
@@ -59,6 +59,17 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "How can I have Claude Code triage GitHub issues every morning and see the result when I sit down?",
+      answer:
+        'Create an agent automation with a Claude Code prompt such as "Triage the issues opened since yesterday and summarise them", a cron schedule such as `0 7 * * *` and your timezone. Each run starts a chat named after the automation, so the result is in your sidebar when you open Omnyo, along with everything Claude Code did. The run uses the Claude Code sign-in and tools on the machine you pick for it, by default the machine your project uses. Your Omnyo server and that machine must both be on.',
+    },
+    {
+      question: "When are Claude Code's own scheduled tasks enough?",
+      answer:
+        "Claude Code has cloud scheduled tasks, a research preview on Pro, Max, Ultra, Team and Enterprise plans, that run on Anthropic's servers while your computer is off, and Desktop scheduled tasks that run on your machine. For a morning GitHub triage on one repository, a cloud task is enough on its own, and you open each run's session to see the result. Omnyo helps when you want the same schedule for Claude Code and Codex, a script that checks first and stays quiet, or runs on your own machine with your local files in a fresh worktree. The trade-off is that your Omnyo computer must be on, while a cloud task runs without it.",
+    },
     {
       question: "Can I run Claude Code on a cron schedule?",
       answer:

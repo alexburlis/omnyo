@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { sitemapPaths, sitemapXml } from "./sitemap.js";
+import { comparisonMetas } from "../compare/comparisons.js";
+import { featureMetas } from "../features/features.js";
+import { sitemapLastModified, sitemapPaths, sitemapXml } from "./sitemap.js";
 
 const PAGE_FILES = Object.keys(
   import.meta.glob([
@@ -54,5 +56,37 @@ describe("sitemapXml", () => {
 
       expect(xml.split(loc), file).toHaveLength(2);
     }
+  });
+
+  it("dates comparisons by their check and features only when dated", () => {
+    const lastModified = sitemapLastModified();
+
+    const xml = sitemapXml(
+      "https://example.test",
+      sitemapPaths(),
+      lastModified,
+    );
+
+    for (const meta of comparisonMetas()) {
+      expect(xml).toContain(
+        `<loc>https://example.test/compare/${meta.slug}</loc><lastmod>${meta.checkedOn}</lastmod>`,
+      );
+    }
+
+    for (const meta of featureMetas()) {
+      const loc = `<loc>https://example.test/features/${meta.slug}</loc>`;
+
+      expect(xml).toContain(
+        meta.updatedOn
+          ? `${loc}<lastmod>${meta.updatedOn}</lastmod>`
+          : `${loc}</url>`,
+      );
+    }
+
+    for (const date of lastModified.values()) {
+      expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    }
+
+    expect(xml).toContain("<loc>https://example.test/</loc></url>");
   });
 });

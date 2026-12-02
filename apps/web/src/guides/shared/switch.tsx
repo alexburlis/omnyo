@@ -120,6 +120,10 @@ export const SWITCH_TOOLS = {
       </>
     ),
     chatImport: null,
+    compare: {
+      href: "/compare/paradev-alternatives",
+      label: "Paradev (formerly Superset) alternatives, and how Omnyo compares",
+    },
   },
   "t3-code": {
     id: "t3-code",
@@ -137,6 +141,10 @@ export const SWITCH_TOOLS = {
       </>
     ),
     chatImport: null,
+    compare: {
+      href: "/compare/t3-code-alternatives",
+      label: "T3 Code alternatives, and how Omnyo compares",
+    },
   },
   "vibe-kanban": {
     id: "vibe-kanban",
@@ -154,6 +162,10 @@ export const SWITCH_TOOLS = {
       </>
     ),
     chatImport: null,
+    compare: {
+      href: "/compare/vibe-kanban-alternatives",
+      label: "Vibe Kanban alternatives, and how Omnyo compares",
+    },
   },
 } satisfies Record<string, SwitchTool>;
 

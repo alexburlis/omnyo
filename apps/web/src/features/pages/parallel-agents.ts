@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Several agents, one repo, no collisions",
-  lede: "Start a chat in a new Git worktree and its agent gets its own folder and branch, while your main checkout stays exactly as you left it.",
+  lede: "To run several Claude Code or Codex agents on the same repo without them stepping on each other, start each one as an Omnyo chat in a new Git worktree: every agent gets its own folder and branch, and your main checkout stays exactly as you left it. Omnyo also copies the files you list in `.worktreeinclude`, runs your setup script and removes finished worktrees.",
   sections: [
     {
       heading: "Your setup runs before the agent does",
@@ -54,6 +54,17 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "How do I run several Claude Code agents on the same repo at the same time without them stepping on each other?",
+      answer:
+        "Start each agent as its own Omnyo chat and choose a new worktree in the Start in picker. Each chat gets its own folder and branch from the same repository, so agents edit separate copies of the code and don't collide. A worktree separates files only: it does not give each agent its own ports or database, and the branches still need merging, so give each agent a different part of the code. A committed `.omnyo-env-setup.sh` can write free ports per worktree.",
+    },
+    {
+      question: "When is Claude Code's own worktree flag enough?",
+      answer:
+        "For a few agents in terminal tabs, `claude --worktree <name>` is enough. It creates a worktree under `.claude/worktrees/<name>/` on a branch called `worktree-<name>`, a `.worktreeinclude` file copies gitignored files such as `.env` into it, and `claude agents` (a research preview) shows background sessions on one screen. Omnyo helps when you also use Codex, want a setup and teardown script per worktree, or want every chat, diff and waiting question in one app, and, with overflow on, extra chats starting on another of your machines when this one is full.",
+    },
     {
       question: "What happens to my branch when the chat ends?",
       answer:

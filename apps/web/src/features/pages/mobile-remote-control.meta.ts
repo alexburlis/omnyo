@@ -12,4 +12,5 @@ export const meta: FeatureMeta = {
     "Reach the Claude Code and Codex chats on your own Omnyo server from any phone browser, through Omnyo connect or your own Tailscale network.",
   keyword: "claude code remote control",
   tile: null,
+  updatedOn: "2026-12-02",
 };

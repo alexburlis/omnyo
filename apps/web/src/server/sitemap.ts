@@ -1,5 +1,9 @@
-import { comparisonPaths } from "../compare/comparisons.js";
-import { featurePaths } from "../features/features.js";
+import {
+  comparisonMetas,
+  comparisonPath,
+  comparisonPaths,
+} from "../compare/comparisons.js";
+import { featureMetas, featurePaths } from "../features/features.js";
 import { exploreCatalog } from "../explore/entries.server.js";
 import { marketplaceConnectors } from "../explore/marketplace.server.js";
 import { publicSkills } from "../explore/public-skill-catalog.server.js";
@@ -19,6 +23,23 @@ export const sitemapPaths = () => [
     .filter((skill) => skill.source === "omnyo")
     .map((skill) => skill.detailPath),
 ];
+
+/**
+ * Real last-changed dates by path. Only pages that record a date get one:
+ * comparisons carry the date their facts were checked, and feature pages
+ * carry an optional updatedOn date.
+ */
+export const sitemapLastModified = (): ReadonlyMap<string, string> =>
+  new Map([
+    ...comparisonMetas().map(
+      (meta) => [comparisonPath(meta.slug), meta.checkedOn] as const,
+    ),
+    ...featureMetas().flatMap((meta) =>
+      meta.updatedOn
+        ? [[`/features/${meta.slug}`, meta.updatedOn] as const]
+        : [],
+    ),
+  ]);
 
 function escapeXml(value: string): string {
   return value.replace(/[&<>"']/gu, (character) => {
@@ -40,6 +61,7 @@ function escapeXml(value: string): string {
 export function sitemapXml(
   origin: string,
   contentPaths: readonly string[],
+  lastModified: ReadonlyMap<string, string> = new Map(),
 ): string {
   const paths = [
     "/",
@@ -53,7 +75,11 @@ export function sitemapXml(
   ];
 
   const urls = paths
-    .map((path) => `  <url><loc>${escapeXml(`${origin}${path}`)}</loc></url>`)
+    .map((path) => {
+      const lastmod = lastModified.get(path);
+
+      return `  <url><loc>${escapeXml(`${origin}${path}`)}</loc>${lastmod ? `<lastmod>${escapeXml(lastmod)}</lastmod>` : ""}</url>`;
+    })
     .join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;

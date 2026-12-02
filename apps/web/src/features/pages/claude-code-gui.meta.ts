@@ -13,4 +13,5 @@ export const meta: FeatureMeta = {
     "Omnyo is a free app that drives the Claude Code CLI with your own sign-in. Run chats side by side, review diffs and see which chats need you.",
   keyword: "claude code gui",
   tile: null,
+  updatedOn: "2026-12-02",
 };

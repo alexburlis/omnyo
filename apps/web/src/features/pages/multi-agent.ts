@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "One chat builds, another reviews",
-  lede: "Any chat can start other chats on Claude Code or Codex, message them and hear back when they finish. Child chats ask their parent, not you.",
+  lede: "Omnyo runs Claude Code and Codex as chats in one app, on your own Claude and ChatGPT sign-ins, and a Claude Code chat can start a Codex chat to review its work. Codex's findings come back to Claude Code when the review ends, and a child chat asks its parent, not you.",
   sections: [
     {
       heading: "Start a reviewer on another agent",
@@ -48,7 +48,7 @@ export const page: FeaturePageBody = {
     {
       label: "Default agent",
       value:
-        "`omnyo thread spawn` without a model or remembered choice starts a Codex chat.",
+        "`omnyo thread spawn` without `--provider`, a remembered project choice or a default agent set in Settings starts a Codex chat.",
     },
     {
       label: "Archive",
@@ -57,6 +57,23 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "How do I use Claude Code and Codex together without juggling terminals?",
+      answer:
+        "Open a chat for each agent in Omnyo, in the Mac app or in a browser on your own server. Claude Code runs on your Claude plan and Codex on your ChatGPT plan, both sit in one sidebar, and any two chats can open side by side in a split view. Or let one chat start the other with `omnyo thread spawn`, so you only talk to one. Each agent has to be signed in once on the computer that runs it.",
+    },
+    {
+      question:
+        "How do I get Codex to review the code Claude Code wrote before I merge it?",
+      answer:
+        "Ask your Claude Code chat to commit its work and start a Codex reviewer in the same worktree. It runs `omnyo thread spawn --provider codex` with a prompt to review the diff without editing files, then reads the findings when Codex finishes and can fix the serious ones. Codex runs as its own chat nested under the Claude Code chat, so you can open both and step in. The prompt to paste is in [Claude Code and Codex together](/guides/claude-code-and-codex-together).",
+    },
+    {
+      question: "When are Claude Code and Codex on their own enough?",
+      answer:
+        "If you work in one terminal and only want an occasional second opinion, they are. OpenAI's [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc) adds `/codex:review`, a read-only review that uses your local Codex sign-in, and `codex review --base main` does the same from Codex's own command line. Omnyo helps when you want both agents as chats you can watch side by side, either one starting the other, and children on another of your machines or in their own worktree.",
+    },
     {
       question: "Can a Claude Code chat start a Codex chat?",
       answer:

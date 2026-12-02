@@ -13,4 +13,5 @@ export const meta: FeatureMeta = {
     "Start each Claude Code or Codex chat in its own Git worktree on a fresh branch. Omnyo can copy your .env, run your setup script and clean up afterwards.",
   keyword: "claude code worktrees",
   tile: "regular",
+  updatedOn: "2026-12-02",
 };

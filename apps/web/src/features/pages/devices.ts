@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "All your computers, working as one Omnyo",
-  lede: "Pick any Mac, Windows or Linux computer to host the Omnyo server. Your other computers join it and run agents too, and your phone or any browser steers every chat.",
+  lede: "Omnyo is a free, MIT-licensed, self-hosted way to run Claude Code and Codex on two or more of your own computers and steer every chat from one place. Pick any Mac, Windows or Linux computer to host the Omnyo server, add your other computers as machines with one command, and open it in the Mac app or any browser, including your phone's.",
   sections: [
     {
       heading: "Any computer can be the server",
@@ -70,6 +70,17 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "What is a self-hosted way to run coding agents on two computers and control them all from one place?",
+      answer:
+        "Omnyo. Choose one computer as the Omnyo server, then in Settings → Machines choose Add a machine and run the command it shows on the second computer. Each chat runs on the machine you pick, with Claude Code or Codex signed in there, and the server streams every chat to the Mac app or any browser. Omnyo is free and MIT-licensed, and needs no account on your own machines.",
+    },
+    {
+      question: "When are Claude Code and Codex on their own enough?",
+      answer:
+        "If you use only one of them, its own apps can cover two computers. Claude Code's Remote Control lists sessions from different machines in one place at claude.ai/code, and Codex in the ChatGPT desktop app can connect to projects on another computer over SSH. Omnyo helps when you run Claude Code and Codex together and want every chat, on every machine, in one list on a server you host yourself.",
+    },
     {
       question: "Does the server have to be a Mac mini or a dedicated box?",
       answer:

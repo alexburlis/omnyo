@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "See what's left on every account",
-  lede: "Usage rings show each Claude and Codex account's allowance, and Account Pooler moves new chats to the next account when one runs low.",
+  lede: "Omnyo shows how much of each Claude Code and Codex account's usage allowance is left, and when it resets, in one list in the sidebar, so you do not sign in to each account to check. Account Pooler also moves new chats to the next account when one runs low.",
   sections: [
     {
       heading: "Put your accounts in order",
@@ -49,6 +49,17 @@ export const page: FeaturePageBody = {
     },
   ],
   faq: [
+    {
+      question:
+        "How can I see how much of my Claude and Codex usage limits I have left across several accounts?",
+      answer:
+        "Add each Claude and Codex account to Account Pooler, then hover or click the usage rings in the sidebar. The list shows every account with its plan, a weekly bar, the percentage left and the next reset. It covers your Claude and ChatGPT accounts together, and each account stays signed in on your Omnyo server.",
+    },
+    {
+      question: "Are /usage and /status enough on their own?",
+      answer:
+        "For one account, yes. `/usage` in Claude Code shows plan usage bars on a subscription plan, `/status` in the Codex CLI shows your remaining limits, and both providers have a usage page at [claude.ai/settings/usage](https://claude.ai/settings/usage) and [chatgpt.com/codex/settings/usage](https://chatgpt.com/codex/settings/usage). Each one reports the account you are signed in to, so with a couple of accounts you switch sign-ins to compare them. Omnyo helps then: it lists every account you add in one place and can move new chats to the next account. It shows the allowance left, not what a request costs.",
+    },
     {
       question: "How do I check my Claude Code usage in Omnyo?",
       answer:

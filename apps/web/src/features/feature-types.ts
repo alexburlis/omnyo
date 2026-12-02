@@ -29,6 +29,11 @@ export interface FeatureMeta {
   seoDescription: string;
   keyword: string | null;
   tile: "wide" | "regular" | null;
+  /**
+   * ISO date (YYYY-MM-DD) of the page's last substantive content change. It
+   * becomes the page's sitemap lastmod. Leave it unset rather than guess.
+   */
+  updatedOn?: string;
 }
 
 export interface FeaturePoint {

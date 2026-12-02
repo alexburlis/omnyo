@@ -13,4 +13,5 @@ export const meta: FeatureMeta = {
     "See how much of each Claude and Codex account's allowance is left, with plan, weekly bar and next reset, and set the order your chats use those accounts.",
   keyword: "claude code usage",
   tile: "wide",
+  updatedOn: "2026-12-02",
 };

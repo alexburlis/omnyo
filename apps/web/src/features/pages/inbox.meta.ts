@@ -12,4 +12,5 @@ export const meta: FeatureMeta = {
     "Omnyo's Inbox sorts Claude Code and Codex chats from every project into Needs you, Failed, Finished and Running, with keyboard triage and Undo.",
   keyword: "agent inbox",
   tile: null,
+  updatedOn: "2026-12-02",
 };

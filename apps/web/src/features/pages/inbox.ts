@@ -2,7 +2,7 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Every chat that needs you, in one list",
-  lede: "The Inbox sorts chats from every project by what they need from you: an answer, a look at a failure, an archive or nothing yet.",
+  lede: "If you run Claude Code and Codex sessions as Omnyo chats, the Inbox lists every chat that is waiting for your answer or approval under Needs you, across all your projects, so you stop checking terminal tabs. Omnyo also sends a Mac desktop notification or a browser-tab alert when a chat needs you.",
   sections: [
     {
       heading: "Agents ask, you pick an answer",
@@ -34,7 +34,7 @@ export const page: FeaturePageBody = {
     {
       label: "Sections",
       value:
-        "Needs you, Failed, Finished, Ready to archive, Running, Waiting and Shelf. Reorder or hide them in Settings.",
+        "Needs you, Failed, Finished, Ready to archive, Running, Waiting and Shelf. Reorder them or hide any except Needs you in Settings.",
     },
     {
       label: "Undo",
@@ -58,9 +58,20 @@ export const page: FeaturePageBody = {
   ],
   faq: [
     {
+      question:
+        "I have several Claude Code sessions in terminal tabs and keep missing the one waiting for me. What should I use?",
+      answer:
+        "Run each session as a chat in Omnyo, which drives the real Claude Code CLI on your machine. Any chat that asks a question or waits for a permission decision appears under Needs you in the Inbox, and Omnyo sends a Mac desktop notification or a browser-tab alert. Sessions already open in a terminal tab are not tracked, so use [chat import](/features/chat-import) to bring recent ones across and continue them in Omnyo.",
+    },
+    {
+      question: "When is Claude Code on its own enough?",
+      answer:
+        "With a few sessions in one terminal, Claude Code's own tools are enough. A `Notification` hook in its settings can run a desktop-notification command when Claude is waiting for input or permission, and `claude agents` opens agent view, which lists your background sessions and groups the ones that need input, though Anthropic calls it a research preview. Omnyo helps when you run many chats across projects or machines, mix in Codex, or want to answer, archive and shelve from one list. Phone push notifications need the iPhone app, coming soon.",
+    },
+    {
       question: "How does a chat end up in Needs you?",
       answer:
-        "Its agent asks a required question, fails or opens a decision. After a finished turn, Omnyo can also name something the chat still needs from you.",
+        "Its agent asks a required question or waits for a permission decision, or it fails or opens a decision. After a finished turn, Omnyo can also name something the chat still needs from you.",
     },
     {
       question: "Can I undo an archive?",
