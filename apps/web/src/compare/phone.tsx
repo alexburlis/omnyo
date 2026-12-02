@@ -364,7 +364,7 @@ export function AnywhereVisual() {
     <div
       className="ph-scene"
       role="img"
-      aria-label="Omnyo on an iPhone, showing the thread list: one thread and its review are working, one needs an answer, and the rest are finished. Beside the phone are the push notification with that question and the Machines list, with two machines online."
+      aria-label="Omnyo on an iPhone, showing the thread list: one thread and its review are working, one needs an answer, and the rest are finished. Beside the phone are a push notification with that question, as the iPhone app will show it once it is out, and the Machines list, with two machines online."
     >
       <PushNote />
       <PhoneFrame>

@@ -43,7 +43,8 @@ export const page: FeaturePageBody = {
     },
     {
       label: "Push",
-      value: "Phone notifications pass through Expo and Apple's push service.",
+      value:
+        "Once the iPhone app is out, its notifications pass through Expo and Apple's push service.",
     },
     {
       label: "Stats",

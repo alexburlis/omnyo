@@ -2,11 +2,11 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Hear when an agent finishes or needs you",
-  lede: "Omnyo tells you when a chat finishes, needs input or fails, and holds phone pushes while you are sitting at your computer.",
+  lede: "Omnyo tells you when a chat finishes, needs input or fails. With the iPhone app, coming soon, it holds phone pushes while you are sitting at your computer.",
   sections: [
     {
       heading: "Your phone stays quiet at your desk",
-      body: "While the desktop app sees you active, phone pushes wait. Lock the screen or step away and they go out, minus the chats you already read.",
+      body: "With the iPhone app, coming soon, phone pushes wait while the desktop app sees you active. Lock the screen or step away and they go out, minus the chats you already read.",
       bullets: [
         "Active: under 2 minutes idle and the screen unlocked",
         "Unanswered questions still reach your phone",
@@ -35,7 +35,7 @@ export const page: FeaturePageBody = {
     {
       label: "Needs",
       value:
-        "The desktop app, to hold phone pushes. A browser tab alone sends every push.",
+        "The desktop app, to hold phone pushes once the iPhone app is out. Without it, every push goes out.",
     },
     {
       label: "Finished",
@@ -61,7 +61,7 @@ export const page: FeaturePageBody = {
     {
       question: "Do I need the Omnyo app open on my iPhone?",
       answer:
-        "No. Pushes arrive with the app closed. They wait while the desktop app sees you active at your computer.",
+        "The iPhone app is coming soon. Once it is out, pushes arrive with the app closed, and they wait while the desktop app sees you active at your computer.",
     },
     {
       question: "Does an AI decide what reaches me?",

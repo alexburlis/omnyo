@@ -25,9 +25,9 @@ const PAGE_TITLE = "Privacy policy — Omnyo";
 const PAGE_DESCRIPTION =
   "What Omnyo collects, what stays on your own machines, what Omnyo connect can see, and how this website asks before it measures anything.";
 
-const LAST_UPDATED = "November 24, 2026";
+const LAST_UPDATED = "December 2, 2026";
 
-const LAST_UPDATED_ISO = "2026-11-24";
+const LAST_UPDATED_ISO = "2026-12-02";
 
 const GITHUB_PRIVACY_URL =
   "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement";
@@ -137,12 +137,12 @@ function PrivacyRoute() {
       </p>
 
       <p>
-        The Omnyo apps are the desktop app, the CLI, and the iOS app (and the
-        Android app once it ships). They talk to an Omnyo server that you run.
-        We do not operate that server. The usage reports described here do not
-        include your prompts, agent conversations, source code, files, terminal
-        output or provider API keys. The optional relay carries your traffic
-        separately, as described below.
+        The Omnyo apps are the desktop app, the CLI, and the iOS app, which is
+        coming soon (and the Android app once it ships). They talk to an Omnyo
+        server that you run. We do not operate that server. The usage reports
+        described here do not include your prompts, agent conversations, source
+        code, files, terminal output or provider API keys. The optional relay
+        carries your traffic separately, as described below.
       </p>
 
       <h3>Reply suggestions</h3>
@@ -257,7 +257,7 @@ function PrivacyRoute() {
         a bug only works while crash reports are on.
       </p>
 
-      <h3>The iOS app</h3>
+      <h3>The iOS app (coming soon)</h3>
 
       <p>
         The iOS app (and the Android app once it ships) stores the following on

@@ -1,5 +1,5 @@
 export const label =
-  "Dictating from the iPhone app: you tap the microphone in a chat's composer and speak while a waveform moves. The recording goes to studio-mac, where Dictation by Paraspeech transcribes it on the Mac, and the words appear in the phone's draft.";
+  "Dictating from a phone: you tap the microphone in a chat's composer and speak while a waveform moves. The recording goes to studio-mac, where Dictation by Paraspeech transcribes it on the Mac, and the words appear in the phone's draft.";
 
 const BARS = Array.from({ length: 22 }, (_, index) => {
   const wave = Math.sin(index * 1.3) * 0.5 + Math.sin(index * 0.55) * 0.4;

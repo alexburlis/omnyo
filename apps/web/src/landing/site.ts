@@ -44,7 +44,7 @@ export function unfurlMeta(
     path: "/og.png",
     width: 2400,
     height: 1260,
-    alt: "The Omnyo logo beside the words: The unified interface for coding agents. Free, open source, and local-first.",
+    alt: "The Omnyo logo beside the words: Run Claude Code and Codex side by side. Free, MIT-licensed, on your own machines.",
   },
 ) {
   return [

@@ -83,7 +83,7 @@ export const page: FeaturePageBody = {
     {
       question: "Can my phone run agents?",
       answer:
-        "No. The phone app is a screen for your Omnyo server and runs nothing itself. Agents run on the computers you have connected.",
+        "No. A phone, in its browser or in the iPhone app once it is out, is a screen for your Omnyo server and runs nothing itself. Agents run on the computers you have connected.",
     },
     {
       question: "What happens if my server computer goes to sleep?",

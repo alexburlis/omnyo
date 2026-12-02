@@ -28,7 +28,7 @@ export const page: FeaturePageBody = {
     {
       label: "Needs",
       value:
-        "The desktop app. Phones and the web app show a placeholder instead.",
+        "The desktop app. The web app, including on a phone, shows a placeholder instead.",
     },
     {
       label: "Headless",

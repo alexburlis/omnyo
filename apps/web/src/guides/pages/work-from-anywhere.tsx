@@ -138,21 +138,24 @@ export const guide: Guide = {
               On iPhone, the Omnyo app can do this instead once it is out.
             </li>
             <li>
-              To pair the app, open <Ui icon="settings">Settings → Mobile</Ui>{" "}
-              on your computer and choose <strong>Add mobile device</strong>. It
-              shows once Omnyo connect is connected.
+              Once it is out, pair the app from{" "}
+              <Ui icon="settings">Settings → Mobile</Ui> on your computer:
+              choose <strong>Add mobile device</strong>, which shows once Omnyo
+              connect is connected.
             </li>
             <li>
-              In the app, choose <strong>Connect with Omnyo connect</strong>. If
-              you've already added a server, open <strong>Servers</strong> and
-              choose <strong>Add server</strong> first. Scan the QR code, or
-              type the pairing code and choose <strong>Pair</strong>.
+              Then, in the app, choose{" "}
+              <strong>Connect with Omnyo connect</strong>. If you've already
+              added a server, open <strong>Servers</strong> and choose{" "}
+              <strong>Add server</strong> first. Scan the QR code, or type the
+              pairing code and choose <strong>Pair</strong>.
             </li>
           </Substeps>
           <p>
             Rather use your own network or Tailscale? Open that address in the
-            phone's browser, or enter it in the app under{" "}
-            <strong>Server URL</strong> and choose <strong>Connect</strong>.
+            phone's browser. Once the iPhone app is out, you can also enter it
+            in the app under <strong>Server URL</strong> and choose{" "}
+            <strong>Connect</strong>.
           </p>
         </>
       ),
@@ -167,24 +170,26 @@ export const guide: Guide = {
     {
       id: "step-4",
       title: "Get notified",
-      lead: "Know when an agent finishes or needs you, even with the app closed.",
+      lead: "Know when an agent finishes or needs you.",
       body: (
         <Substeps>
-          <li>
-            In the app, open{" "}
-            <strong>
-              Settings → Servers and phone settings → Notifications
-            </strong>
-            , turn on <strong>Push notifications</strong> for your server, and
-            allow them when your phone asks.
-          </li>
           <li>
             On your computer, choose what reaches you in{" "}
             <Ui icon="settings">Settings → Push notifications</Ui>:{" "}
             <strong>Default notifications</strong>,{" "}
             <strong>Child thread notifications</strong>, and{" "}
-            <strong>Phone only when away</strong>, which holds phone alerts
-            while you're at a computer running the desktop app.
+            <strong>Phone only when away</strong>, which, once the iPhone app is
+            out, holds phone alerts while you're at a computer running the
+            desktop app.
+          </li>
+          <li>
+            Phone push notifications come with the iPhone app, which is coming
+            soon. Once it is out, open{" "}
+            <strong>
+              Settings → Servers and phone settings → Notifications
+            </strong>{" "}
+            in the app, turn on <strong>Push notifications</strong> for your
+            server, and allow them when your phone asks.
           </li>
         </Substeps>
       ),
@@ -216,9 +221,10 @@ export const guide: Guide = {
             <strong>Turn on</strong>.
           </li>
           <li>
-            In the app, if a banner or button says{" "}
-            <strong>Sign in again</strong> or <strong>Pair again</strong>,
-            choose it and follow the steps.
+            In a phone browser, open your omnyo.link address again and sign in
+            with GitHub if it asks. In the iPhone app, once it is out, choose{" "}
+            <strong>Sign in again</strong> or <strong>Pair again</strong> if a
+            banner or button shows it.
           </li>
         </ol>
       ),
@@ -311,9 +317,10 @@ export const guide: Guide = {
             too.
           </li>
           <li>
-            <strong>Apps</strong>, like the desktop app, the mobile app, and any
-            browser at your omnyo.link address, all open the same server. Your
-            agents run on machines, not in the app you're looking at.
+            <strong>Apps</strong>, like the desktop app and any browser at your
+            omnyo.link address, all open the same server, and so will the iPhone
+            app once it is out. Your agents run on machines, not in the app
+            you're looking at.
           </li>
         </ul>
       ),

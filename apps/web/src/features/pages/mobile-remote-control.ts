@@ -5,11 +5,11 @@ export const page: FeaturePageBody = {
   lede: "Your chats keep running on your own computer, and your phone's browser lets you follow them and reply. The iPhone app, with push notifications, is coming soon.",
   sections: [
     {
-      heading: "Pair your phone with one code",
+      heading: "Open your chats on your phone",
       body: "Sign your Omnyo server in to a free Omnyo account and it gets an address like `you.omnyo.link`. Open that address in your phone's browser. When the iPhone app arrives, you pair it by scanning a code from Settings → Mobile.",
       bullets: [
-        "Codes last 10 minutes and work once",
-        "Revoke a lost phone from the omnyo.link dashboard",
+        "iPhone app pairing codes last 10 minutes and work once",
+        "Revoke a lost paired phone from the omnyo.link dashboard",
         "Prefer your own network? Use Tailscale Serve instead",
       ],
       visual: "remote-pair",

@@ -12,7 +12,7 @@
 
 - Omnara (omnara.com): a platform for deploying and running agents. Not related to Omnyo.
 - Omny Studio (omny.fm): an enterprise podcast platform. Not related to Omnyo.
-- Omnyo, the workforce-scheduling company in Athens, Greece: a different company with the same name. Not related to this Omnyo.
+- A workforce-scheduling company in Athens, Greece, that some sources call Omnyo. Not related to this Omnyo.
 
 ## Key pages
 
