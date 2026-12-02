@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings --format=agent",
     "format:check": "oxfmt --check .",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -26,6 +27,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

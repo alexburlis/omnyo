@@ -52,6 +52,24 @@
     "omnyo-plugin-omnyo--account-usage": "workspace:*",
     "omnyo-plugin-omnyo--git": "workspace:*",
     "omnyo-plugin-omnyo--wait-sources": "workspace:*",
-    "omnyo-plugin-omnyo--chat-importer": "workspace:*"
+    "omnyo-plugin-omnyo--chat-importer": "workspace:*",
+    "omnyo-plugin-branch-tree": "workspace:*",
+    "omnyo-plugin-canvas": "workspace:*",
+    "omnyo-plugin-chat-groups": "workspace:*",
+    "omnyo-plugin-chat-topics": "workspace:*",
+    "omnyo-plugin-decisions": "workspace:*",
+    "omnyo-plugin-glance": "workspace:*",
+    "omnyo-plugin-inline-ui": "workspace:*",
+    "omnyo-plugin-project-actions": "workspace:*",
+    "omnyo-plugin-pursue": "workspace:*",
+    "omnyo-plugin-self-improvement": "workspace:*",
+    "omnyo-plugin-sentry": "workspace:*",
+    "omnyo-plugin-skill-discovery": "workspace:*",
+    "omnyo-plugin-smart-queues": "workspace:*",
+    "omnyo-plugin-state-machines": "workspace:*",
+    "omnyo-plugin-stats": "workspace:*",
+    "omnyo-plugin-tidy": "workspace:*",
+    "omnyo-plugin-workdesk": "workspace:*",
+    "omnyo-plugin-workspace-github": "workspace:*"
   }
 }

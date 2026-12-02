@@ -11,6 +11,10 @@ import { OFFICIAL_PLUGINS } from "../apps/server/src/services/plugins/builtin-re
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 
+const officialByName = new Map(
+  OFFICIAL_PLUGINS.map((plugin) => [plugin.name, plugin]),
+);
+
 const officialNames = OFFICIAL_PLUGINS.map((plugin) => plugin.name);
 
 const requested = process.argv.slice(2);
@@ -44,7 +48,14 @@ if (typeof runtimePackage.version !== "string") {
 }
 
 for (const plugin of selected) {
-  const rootDirectory = resolve(repositoryRoot, "plugins", plugin);
+  const definition = officialByName.get(plugin);
+
+  const rootDirectory = resolve(
+    repositoryRoot,
+    definition?.repoDir ?? "plugins",
+    plugin,
+  );
+
   await rm(resolve(rootDirectory, "dist"), { recursive: true, force: true });
 
   const manifest = pluginPackageJsonSchema.parse(

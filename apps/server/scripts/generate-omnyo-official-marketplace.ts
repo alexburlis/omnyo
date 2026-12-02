@@ -22,6 +22,7 @@ import {
   BUNDLED_PLUGINS,
   isBundledPluginEnabledByDefault,
   type BundledPluginDefinition,
+  type BundledPluginRepoDir,
 } from "../src/services/plugins/builtin-registry.js";
 import type { MarketplaceEntry } from "../src/services/plugin-catalog/marketplace-manifest.js";
 
@@ -68,6 +69,7 @@ const catalogFieldsSchema = z.record(z.string(), catalogBlockSchema);
 export interface BundledPluginIdentity {
   name: string;
   pluginId: string;
+  repoDir?: BundledPluginRepoDir;
 }
 
 export interface PluginGitDates {
@@ -139,6 +141,11 @@ export async function readPluginGitDates(args: {
     return new Map();
   }
 
+  const pluginPrefix = (plugin: BundledPluginIdentity) =>
+    plugin.repoDir
+      ? `${plugin.repoDir}/${plugin.name}/`
+      : `${args.pathPrefix}${plugin.name}/`;
+
   let historyText: string;
 
   try {
@@ -150,7 +157,7 @@ export async function readPluginGitDates(args: {
         "--format=%x1e%cI",
         "--name-only",
         "--",
-        ...args.plugins.map((plugin) => `${args.pathPrefix}${plugin.name}/`),
+        ...args.plugins.map((plugin) => pluginPrefix(plugin)),
       ],
       { cwd: args.repositoryRoot, maxBuffer: 16 * 1024 * 1024 },
     );
@@ -175,11 +182,9 @@ export async function readPluginGitDates(args: {
     if (date === undefined) continue;
 
     for (const plugin of args.plugins) {
-      if (
-        !files.some((file) =>
-          file.startsWith(`${args.pathPrefix}${plugin.name}/`),
-        )
-      ) {
+      const prefix = pluginPrefix(plugin);
+
+      if (!files.some((file) => file.startsWith(prefix))) {
         continue;
       }
 
@@ -313,7 +318,11 @@ export async function generateOmnyoOfficialMarketplace(args: {
 
   const entries = await Promise.all(
     args.plugins.map(async (plugin) => {
-      const directory = path.join(args.repositoryRoot, "plugins", plugin.name);
+      const directory = path.join(
+        args.repositoryRoot,
+        plugin.repoDir ?? "plugins",
+        plugin.name,
+      );
 
       const [packageText, overview] = await Promise.all([
         readFile(path.join(directory, "package.json"), "utf8"),

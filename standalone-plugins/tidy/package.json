@@ -20,7 +20,8 @@
     "typecheck": "tsc --noEmit",
     "package:runtime": "node ../package-runtime.mjs --plugin tidy --create-evidence-directory",
     "install:runtime": "node ../install-runtime.mjs --plugin tidy",
-    "format:check": "oxfmt --check server.ts server.test.mjs readiness-store.ts readiness-store.test.mjs archive-store.ts archive-store.test.mjs archive-approval.ts archive-approval.test.mjs archive-proposals.ts app.tsx ArchiveApproval.tsx components lib skills README.md PLUGIN_OVERVIEW.md package.json"
+    "format:check": "oxfmt --check server.ts server.test.mjs readiness-store.ts readiness-store.test.mjs archive-store.ts archive-store.test.mjs archive-approval.ts archive-approval.test.mjs archive-proposals.ts app.tsx ArchiveApproval.tsx components lib skills README.md PLUGIN_OVERVIEW.md package.json",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -29,6 +30,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

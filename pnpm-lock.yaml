@@ -1495,9 +1495,21 @@ importers:
       omnyo-plugin-automations:
         specifier: workspace:*
         version: link:../../plugins/automations
+      omnyo-plugin-branch-tree:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/branch-tree
       omnyo-plugin-browser-automation:
         specifier: workspace:*
         version: link:../../plugins/browser-automation
+      omnyo-plugin-canvas:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/canvas
+      omnyo-plugin-chat-groups:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/chat-groups
+      omnyo-plugin-chat-topics:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/chat-topics
       omnyo-plugin-concurrency-limit:
         specifier: workspace:*
         version: link:../../plugins/concurrency-limit
@@ -1507,6 +1519,9 @@ importers:
       omnyo-plugin-custom-instructions:
         specifier: workspace:*
         version: link:../../plugins/custom-instructions
+      omnyo-plugin-decisions:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/decisions
       omnyo-plugin-drafts:
         specifier: workspace:*
         version: link:../../plugins/drafts
@@ -1525,6 +1540,12 @@ importers:
       omnyo-plugin-environment-temporary-copy:
         specifier: workspace:*
         version: link:../../plugins/environment-temporary-copy
+      omnyo-plugin-glance:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/glance
+      omnyo-plugin-inline-ui:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/inline-ui
       omnyo-plugin-inline-vis:
         specifier: workspace:*
         version: link:../../plugins/inline-vis
@@ -1579,6 +1600,9 @@ importers:
       omnyo-plugin-plugin-api-tester:
         specifier: workspace:*
         version: link:../../plugins/plugin-api-tester
+      omnyo-plugin-project-actions:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/project-actions
       omnyo-plugin-provider-claude-code:
         specifier: workspace:*
         version: link:../../plugins/provider-claude-code
@@ -1591,6 +1615,9 @@ importers:
       omnyo-plugin-provider-retry:
         specifier: workspace:*
         version: link:../../plugins/provider-retry
+      omnyo-plugin-pursue:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/pursue
       omnyo-plugin-push-notifications:
         specifier: workspace:*
         version: link:../../plugins/push-notifications
@@ -1600,12 +1627,30 @@ importers:
       omnyo-plugin-secrets:
         specifier: workspace:*
         version: link:../../plugins/secrets
+      omnyo-plugin-self-improvement:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/self-improvement
+      omnyo-plugin-sentry:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/sentry
       omnyo-plugin-side-chat:
         specifier: workspace:*
         version: link:../../plugins/side-chat
       omnyo-plugin-simple-notes:
         specifier: workspace:*
         version: link:../../plugins/docs
+      omnyo-plugin-skill-discovery:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/skill-discovery
+      omnyo-plugin-smart-queues:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/smart-queues
+      omnyo-plugin-state-machines:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/state-machines
+      omnyo-plugin-stats:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/stats
       omnyo-plugin-tasks:
         specifier: workspace:*
         version: link:../../plugins/tasks
@@ -1618,9 +1663,18 @@ importers:
       omnyo-plugin-thread-list:
         specifier: workspace:*
         version: link:../../plugins/thread-list
+      omnyo-plugin-tidy:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/tidy
+      omnyo-plugin-workdesk:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/workdesk
       omnyo-plugin-workflows:
         specifier: workspace:*
         version: link:../../plugins/workflows
+      omnyo-plugin-workspace-github:
+        specifier: workspace:*
+        version: link:../../standalone-plugins/workspace-github
 
   packages/client-core:
     dependencies:
@@ -5510,6 +5564,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5577,6 +5634,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5644,6 +5704,9 @@ importers:
         specifier: 3.14.13
         version: 3.14.13(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5699,6 +5762,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5830,6 +5896,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5882,6 +5951,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -5952,6 +6024,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6129,6 +6204,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6193,6 +6271,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6248,6 +6329,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6306,6 +6390,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6391,6 +6478,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6500,6 +6590,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6549,6 +6642,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6628,6 +6724,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6692,6 +6791,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6753,6 +6855,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -6826,6 +6931,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@omnyo/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk

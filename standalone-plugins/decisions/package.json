@@ -17,7 +17,8 @@
     "lint:anti-slop": "oxlint --deny-warnings --format=agent",
     "lint": "npm run lint:anti-slop",
     "typecheck": "tsc --noEmit",
-    "format:check": "oxfmt --check app.tsx overview-state.ts overview-state.test.mjs server.ts server.test.mjs README.md PLUGIN_OVERVIEW.md skills/decisions/SKILL.md package.json"
+    "format:check": "oxfmt --check app.tsx overview-state.ts overview-state.test.mjs server.ts server.test.mjs README.md PLUGIN_OVERVIEW.md skills/decisions/SKILL.md package.json",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -26,6 +27,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

@@ -17,13 +17,15 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "lint": "oxlint --deny-warnings --format=agent",
-    "format:check": "oxfmt --check ."
+    "format:check": "oxfmt --check .",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "sonner": "^1.7.4",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

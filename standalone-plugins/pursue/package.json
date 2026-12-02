@@ -16,7 +16,8 @@
     "lint:anti-slop": "oxlint --deny-warnings --format=agent",
     "lint": "npm run lint:anti-slop",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test server.test.ts plans.test.ts goal-menu.test.ts goal-state.test.ts plan-settings-state.test.ts"
+    "test": "node --experimental-strip-types --test server.test.ts plans.test.ts goal-menu.test.ts goal-state.test.ts plan-settings-state.test.ts",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -25,6 +26,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

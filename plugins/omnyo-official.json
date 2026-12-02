@@ -182,5 +182,77 @@
   "team-chat": {
     "category": "cloud-and-remote",
     "screenshots": []
+  },
+  "canvas": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "chat-topics": {
+    "category": "thread-management",
+    "screenshots": []
+  },
+  "glance": {
+    "category": "thread-management",
+    "screenshots": []
+  },
+  "inline-ui": {
+    "category": "thread-content",
+    "screenshots": []
+  },
+  "project-actions": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "pursue": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "self-improvement": {
+    "category": "utilities",
+    "screenshots": []
+  },
+  "sentry": {
+    "category": "code-and-reviews",
+    "screenshots": []
+  },
+  "skill-discovery": {
+    "category": "memory-and-context",
+    "screenshots": []
+  },
+  "state-machines": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "stats": {
+    "category": "token-usage-and-limits",
+    "screenshots": []
+  },
+  "tidy": {
+    "category": "thread-management",
+    "screenshots": []
+  },
+  "workspace-github": {
+    "category": "code-and-reviews",
+    "screenshots": []
+  },
+  "branch-tree": {
+    "category": "thread-management",
+    "screenshots": []
+  },
+  "chat-groups": {
+    "category": "thread-management",
+    "screenshots": []
+  },
+  "decisions": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "smart-queues": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
+  "workdesk": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
   }
 }

@@ -380,6 +380,11 @@ describe("builtin plugin reconciliation", () => {
       "memory",
       "tasks",
       "theme-preview",
+      "branch-tree",
+      "chat-groups",
+      "decisions",
+      "smart-queues",
+      "workdesk",
     ]);
 
     for (const name of optionalNames) {
@@ -847,7 +852,7 @@ describe("builtin plugin reconciliation", () => {
     ]);
   });
 
-  it("includes Chat Topics disabled when its companion bundle is present", async () => {
+  it("includes Chat Topics enabled by default when its companion bundle is present", async () => {
     const names = ["chat-topics"];
 
     const { sourceModuleDir } = await writePackagedBuiltinSource(
@@ -870,18 +875,18 @@ describe("builtin plugin reconciliation", () => {
 
     for (const id of names) {
       expect(service.list().find((plugin) => plugin.id === id)).toMatchObject({
-        enabled: false,
-        status: "disabled",
+        enabled: true,
+        status: "running",
       });
     }
 
-    await service.setEnabled("chat-topics", true);
+    await service.setEnabled("chat-topics", false);
     await service.stop();
     service = await createService({ db, dataDir, bundledPlugins });
     await service.start();
 
     expect(getInstalledPluginRegistration(db, "chat-topics")).toMatchObject({
-      enabled: true,
+      enabled: false,
       enabledFollowsDefault: false,
     });
   });

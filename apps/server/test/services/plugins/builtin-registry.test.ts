@@ -7,6 +7,7 @@ import { withTestHarness } from "../../helpers/test-app.js";
 import {
   BUILTIN_PLUGIN_ID_PREFIX,
   BUNDLED_PLUGINS,
+  isBundledPluginEnabledByDefault,
   resolveBuiltinPluginRootPathForModuleDir,
 } from "../../../src/services/plugins/builtin-registry.js";
 import { resolveBundledMarketplaceDirectory } from "../../../src/services/plugin-catalog/bundled-marketplace.js";
@@ -16,16 +17,23 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "agent-annotations",
   "ask-user-question",
   "automations",
+  "branch-tree",
   "browser-automation",
+  "canvas",
+  "chat-groups",
+  "chat-topics",
   "concurrency-limit",
   "connect",
   "custom-instructions",
+  "decisions",
   "drafts",
   "environment-git-worktree",
   "environment-modal-sandbox",
   "environment-personal-workspace",
   "environment-project-checkout",
   "environment-temporary-copy",
+  "glance",
+  "inline-ui",
   "inline-vis",
   "keep-awake",
   "memory",
@@ -35,19 +43,31 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "pdf-preview",
   "plugin-api-docs",
   "plugin-api-tester",
+  "project-actions",
   "provider-claude-code",
   "provider-codex",
   "provider-pi",
   "provider-retry",
+  "pursue",
   "push-notifications",
   "scheduled-send",
   "secrets",
+  "self-improvement",
+  "sentry",
   "side-chat",
   "simple-notes",
+  "skill-discovery",
+  "smart-queues",
+  "state-machines",
+  "stats",
   "tasks",
+  "team-chat",
   "theme-preview",
   "thread-list",
+  "tidy",
+  "workdesk",
   "workflows",
+  "workspace-github",
 ];
 
 describe("bundled plugin ids", () => {
@@ -57,6 +77,32 @@ describe("bundled plugin ids", () => {
       .sort();
 
     expect(unprefixed).toEqual(UNPREFIXED_BUNDLED_PLUGIN_IDS);
+  });
+
+  it("enables all 13 bundled active standalone plugins by default including chat-topics", () => {
+    for (const id of [
+      "canvas",
+      "chat-topics",
+      "glance",
+      "inline-ui",
+      "project-actions",
+      "pursue",
+      "self-improvement",
+      "sentry",
+      "skill-discovery",
+      "state-machines",
+      "stats",
+      "tidy",
+      "workspace-github",
+    ]) {
+      const plugin = BUNDLED_PLUGINS.find((entry) => entry.pluginId === id);
+      expect(plugin, id).toMatchObject({
+        autoInstall: true,
+        defaultEnabled: true,
+        repoDir: "standalone-plugins",
+      });
+      expect(isBundledPluginEnabledByDefault(plugin!)).toBe(true);
+    }
   });
 });
 
@@ -117,6 +163,16 @@ describe("bundled plugin artifact resolution", () => {
       resolveBuiltinPluginRootPathForModuleDir({ moduleDir, name: "connect" }),
     ).toBe(plugin);
     expect(resolveBundledMarketplaceDirectory(moduleDir)).toBe(catalog);
+
+    const standalone = join(root, "standalone-plugins/sentry");
+    await mkdir(standalone, { recursive: true });
+    expect(
+      resolveBuiltinPluginRootPathForModuleDir({
+        moduleDir,
+        name: "sentry",
+        repoDir: "standalone-plugins",
+      }),
+    ).toBe(standalone);
   });
 });
 

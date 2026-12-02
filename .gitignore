@@ -104,6 +104,8 @@ provider-recordings/raw/
 
 /plugins/.bundled-stage-*/
 /plugins/*/.bundled-runtime/
+/standalone-plugins/.bundled-stage-*/
+/standalone-plugins/*/.bundled-runtime/
 
 .ci-health/
 

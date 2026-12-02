@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "author": {
-    "name": "alexburlis",
+    "name": "Omnyo",
     "url": "https://github.com/alexburlis"
   },
   "repository": {
@@ -18,7 +18,8 @@
     "lint": "oxlint --deny-warnings --format=agent",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "build": "omnyo plugin build ."
+    "build": "omnyo plugin build .",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -26,6 +27,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",

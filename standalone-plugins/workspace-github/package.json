@@ -21,7 +21,8 @@
     "test": "vitest run",
     "package:runtime": "node ../package-runtime.mjs --plugin workspace-github --create-evidence-directory",
     "install:runtime": "node ../install-runtime.mjs --plugin workspace-github",
-    "verify": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -31,6 +32,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@testing-library/dom": "^10.4.1",

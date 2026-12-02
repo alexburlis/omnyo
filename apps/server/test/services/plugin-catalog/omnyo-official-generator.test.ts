@@ -35,6 +35,32 @@ const OMNYO_MADE_CORE_PLUGINS = new Set([
   "wait-sources",
 ]);
 
+const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
+  "branch-tree",
+  "canvas",
+  "chat-groups",
+  "chat-topics",
+  "decisions",
+  "glance",
+  "inline-ui",
+  "project-actions",
+  "pursue",
+  "self-improvement",
+  "sentry",
+  "skill-discovery",
+  "smart-queues",
+  "state-machines",
+  "stats",
+  "tidy",
+  "workdesk",
+]);
+
+const OMNYO_HOME_AUTHOR_PLUGINS = new Set([
+  "provider-acp-next",
+  "team-chat",
+  "workspace-github",
+]);
+
 const OMNYO_FORKS = new Set([
   "account-pool",
   "agent-annotations",
@@ -66,7 +92,18 @@ function expectedAuthor(plugin: (typeof BUNDLED_PLUGINS)[number]) {
     };
   }
 
-  if (OMNYO_FORKS.has(plugin.name)) {
+  if (OMNYO_GITHUB_AUTHOR_PLUGINS.has(plugin.name)) {
+    return {
+      name: "Omnyo",
+      github: "alexburlis",
+      url: "https://github.com/alexburlis",
+    };
+  }
+
+  if (
+    OMNYO_HOME_AUTHOR_PLUGINS.has(plugin.name) ||
+    OMNYO_FORKS.has(plugin.name)
+  ) {
     return { name: "Omnyo", url: "https://omnyohq.com" };
   }
 
@@ -306,6 +343,41 @@ describe("Omnyo Official marketplace generator", () => {
     expect(dates.get("sample")).toEqual({
       publishedAt: "2026-01-02T03:04:05Z",
       updatedAt: "2026-02-03T04:05:06Z",
+    });
+
+    const standaloneDirectory = path.join(root, "standalone-plugins", "extra");
+    await mkdir(standaloneDirectory, { recursive: true });
+    await writeFile(path.join(standaloneDirectory, "file.txt"), "one");
+    await run("git", ["add", "."], { cwd: root });
+    await run("git", ["commit", "-qm", "extra"], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: "2026-03-04T05:06:07Z",
+        GIT_COMMITTER_DATE: "2026-03-04T05:06:07Z",
+      },
+    });
+
+    const mixedDates = await readPluginGitDates({
+      repositoryRoot: root,
+      revision: "HEAD",
+      pathPrefix: "plugins/",
+      plugins: [
+        { name: "sample", pluginId: "sample" },
+        {
+          name: "extra",
+          pluginId: "extra",
+          repoDir: "standalone-plugins",
+        },
+      ],
+      warn: (message) => {
+        throw new Error(message);
+      },
+    });
+
+    expect(mixedDates.get("extra")).toEqual({
+      publishedAt: "2026-03-04T05:06:07Z",
+      updatedAt: "2026-03-04T05:06:07Z",
     });
   });
 

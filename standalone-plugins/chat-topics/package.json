@@ -22,13 +22,15 @@
     "test:e2e": "node tests/list.e2e.mjs",
     "package:runtime": "node ../package-runtime.mjs --plugin chat-topics --create-evidence-directory",
     "install:runtime": "node ../install-runtime.mjs --plugin chat-topics",
-    "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build"
+    "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@tanstack/react-virtual": "3.14.13",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@radix-ui/react-context-menu": "2.3.3",

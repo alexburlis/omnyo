@@ -18,13 +18,15 @@
     "lint": "oxlint --deny-warnings --format=agent",
     "format:check": "oxfmt --check",
     "test:e2e": "node tests/groups.e2e.mjs",
-    "test:e2e:workflows": "node tests/workflows.e2e.mjs"
+    "test:e2e:workflows": "node tests/workflows.e2e.mjs",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
     "@tanstack/react-virtual": "3.14.13"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "7.6.12",

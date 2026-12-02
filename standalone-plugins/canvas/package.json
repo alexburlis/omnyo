@@ -21,7 +21,8 @@
     "build": "omnyo plugin build && node scripts/stage-assets.mjs",
     "package:runtime": "node ../package-runtime.mjs --plugin canvas",
     "install:runtime": "node ../install-runtime.mjs --plugin canvas",
-    "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build"
+    "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@omnyo/shared-ui": "workspace:*",
@@ -31,6 +32,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@testing-library/react": "16.3.2",

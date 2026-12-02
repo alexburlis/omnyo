@@ -14,9 +14,12 @@ const turbo = parseTurboJson(root);
 
 describe("bundled plugin task graph", () => {
   it("prepares every registered plugin before assembly with separate output ownership", () => {
-    const expected = BUNDLED_PLUGINS.map(({ name }) => {
+    const expected = BUNDLED_PLUGINS.map(({ name, repoDir }) => {
       const manifest = JSON.parse(
-        readFileSync(resolve(root, "plugins", name, "package.json"), "utf8"),
+        readFileSync(
+          resolve(root, repoDir ?? "plugins", name, "package.json"),
+          "utf8",
+        ),
       );
 
       expect(manifest.scripts["prepare:bundled"]).toBe(

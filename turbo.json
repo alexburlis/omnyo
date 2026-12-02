@@ -480,6 +480,8 @@
         "$TURBO_ROOT$/packages/domain/src/plugin-manifest.ts",
         "$TURBO_ROOT$/plugins/*/package.json",
         "$TURBO_ROOT$/plugins/*/PLUGIN_OVERVIEW.md",
+        "$TURBO_ROOT$/standalone-plugins/*/package.json",
+        "$TURBO_ROOT$/standalone-plugins/*/PLUGIN_OVERVIEW.md",
         "$TURBO_ROOT$/plugins/omnyo-official.json"
       ],
       "outputs": ["src/generated/omnyo-official-marketplace/marketplace.json"]

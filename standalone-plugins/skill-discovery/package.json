@@ -25,7 +25,8 @@
     "test:pack": "node --experimental-strip-types --test pack.test.mjs",
     "test:curated": "node --experimental-strip-types --test curated*.test.mjs",
     "test:marketplace": "node --experimental-strip-types --test marketplace.test.mjs",
-    "curated:refresh": "node --experimental-strip-types tools/refresh-curated.mjs"
+    "curated:refresh": "node --experimental-strip-types tools/refresh-curated.mjs",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.7",
@@ -35,6 +36,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
     "@pierre/diffs": "^1.2.9",
