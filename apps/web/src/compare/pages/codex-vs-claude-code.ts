@@ -353,7 +353,7 @@ export const page: ComparisonBody = {
   ],
   together: {
     heading: "Run Codex and Claude\u00a0Code side by side in Omnyo",
-    lede: "Omnyo is a free app that runs the real Codex CLI and the real Claude Code CLI on your own machines, signed in with your own subscriptions. It sells no AI service. Use it on Mac, Windows, iPhone and the web; Android is coming soon.",
+    lede: "Omnyo is a free app that runs the real Codex CLI and the real Claude Code CLI on your own machines, signed in with your own subscriptions. It sells no AI service. Use the Mac app or any browser today; Windows and iPhone apps are coming soon.",
     visual: "app-split",
     sections: [
       {

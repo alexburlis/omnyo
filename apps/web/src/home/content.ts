@@ -274,7 +274,7 @@ export const QUESTIONS = [
   {
     question: "Which platforms does it run on?",
     answer:
-      "Mac, Windows, iOS and the web. An Android app is coming. Phones and browsers are screens for the Omnyo server that runs on one of your computers.",
+      "The desktop app is for Mac today, and any browser, including your phone's, opens the Omnyo server that runs on one of your computers. Windows and iPhone apps are coming soon, then Android.",
   },
   {
     question: "Can I bring my existing chats?",

@@ -45,12 +45,12 @@ export const page: FeaturePageBody = {
     {
       label: "Platforms",
       value:
-        "Mac with Apple silicon (macOS 13 or later), Windows, iPhone and the web.",
+        "Mac with Apple silicon (macOS 13 or later) and the web. Windows and iPhone apps are coming soon.",
     },
     {
       label: "Phone",
       value:
-        "The iPhone app steers chats. Codex itself runs on your Mac, Windows or Linux computer.",
+        "Your phone's browser steers chats, and an iPhone app is coming soon. Codex itself runs on your Mac, Windows or Linux computer.",
     },
     {
       label: "Cost",

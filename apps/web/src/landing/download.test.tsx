@@ -26,9 +26,10 @@ describe("download controls", () => {
         ).toBe(true);
       }
 
-      expect(html).toContain("Download for Windows");
-      expect(html).toContain("Get Omnyo for iPhone");
-      expect(html).toContain("Get Omnyo for iPad");
+      expect(html).toContain("Windows app coming soon");
+      expect(html).toContain("iPhone app coming soon");
+      expect(html).toContain("iPad app coming soon");
+      expect(html).not.toContain("Download for Windows");
     }
   });
 
@@ -37,8 +38,8 @@ describe("download controls", () => {
 
     expect(anchors(html)).toHaveLength(1);
     expect(anchors(html)[0]).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
-    expect(html.match(/get-rail-cell is-soon/gu)).toHaveLength(1);
-    expect(html).toContain("App Store");
+    expect(html.match(/get-rail-cell is-soon/gu)).toHaveLength(3);
+    expect(html).not.toContain("App Store");
     expect(html).not.toMatch(/<a (?![^>]*href=)/u);
   });
 
@@ -46,7 +47,7 @@ describe("download controls", () => {
     const html = renderToStaticMarkup(<DownloadPanel />);
 
     expect(html).not.toMatch(/<a (?![^>]*href=)/u);
-    expect(PLATFORM_LINE).toBe("Mac · Windows · iOS · Web · Android soon");
+    expect(PLATFORM_LINE).toBe("Mac · Web · Windows, iOS and Android soon");
     expect(PLATFORMS.filter((platform) => platform.href)).toHaveLength(1);
   });
 

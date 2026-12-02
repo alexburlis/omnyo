@@ -134,7 +134,9 @@ export const guide: Guide = {
               In any phone browser, open your omnyo.link address and sign in
               with the same GitHub account. This works on Android too.
             </li>
-            <li>On iPhone, you can use the Omnyo app instead.</li>
+            <li>
+              On iPhone, the Omnyo app can do this instead once it is out.
+            </li>
             <li>
               To pair the app, open <Ui icon="settings">Settings → Mobile</Ui>{" "}
               on your computer and choose <strong>Add mobile device</strong>. It
@@ -289,8 +291,8 @@ export const guide: Guide = {
       answer: (
         <p>
           No. You can open your omnyo.link address in any phone browser. On
-          iPhone, the Omnyo app adds push notifications. An Android app is
-          coming soon.
+          iPhone, the Omnyo app adds push notifications once it is out. An
+          Android app follows.
         </p>
       ),
     },

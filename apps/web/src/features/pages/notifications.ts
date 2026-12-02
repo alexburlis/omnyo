@@ -30,7 +30,7 @@ export const page: FeaturePageBody = {
     {
       label: "Platforms",
       value:
-        "iPhone push, Mac and Windows desktop notifications, and browser tabs.",
+        "Mac desktop notifications and browser tabs today; iPhone push with the iPhone app, coming soon.",
     },
     {
       label: "Needs",
@@ -56,7 +56,7 @@ export const page: FeaturePageBody = {
     {
       question: "How do I get notified when Claude Code finishes a task?",
       answer:
-        "Run the task in an Omnyo chat. Omnyo notifies you when it finishes, needs input or fails, on your iPhone, in the desktop app or in a browser tab.",
+        "Run the task in an Omnyo chat. Omnyo notifies you when it finishes, needs input or fails, in the desktop app or a browser tab, and on your iPhone once the iPhone app is out.",
     },
     {
       question: "Do I need the Omnyo app open on my iPhone?",
