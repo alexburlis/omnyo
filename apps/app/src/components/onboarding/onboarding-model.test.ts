@@ -29,12 +29,38 @@ describe("onboardingSteps", () => {
         chatImporterEnabled: false,
         automationsEnabled: false,
       }).map((step) => step.id),
-    ).toEqual(["agent", "projects", "browser", "plugins", "skills", "devices"]);
+    ).toEqual([
+      "agent",
+      "projects",
+      "browser",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+    ]);
     expect(
       onboardingSteps({
         browserLogins: false,
         chatImporterEnabled: false,
         automationsEnabled: false,
+      }).map((step) => step.id),
+    ).toEqual([
+      "agent",
+      "projects",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+    ]);
+  });
+
+  it("drops team-chat when the team-chat plugin is unavailable", () => {
+    expect(
+      onboardingSteps({
+        browserLogins: false,
+        chatImporterEnabled: false,
+        automationsEnabled: false,
+        teamChatAvailable: false,
       }).map((step) => step.id),
     ).toEqual(["agent", "projects", "plugins", "skills", "devices"]);
   });
@@ -547,7 +573,15 @@ describe("onboardingSteps with the chat importer", () => {
         chatImporterEnabled: true,
         automationsEnabled: false,
       }).map((entry) => entry.id),
-    ).toEqual(["agent", "projects", "chats", "plugins", "skills", "devices"]);
+    ).toEqual([
+      "agent",
+      "projects",
+      "chats",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+    ]);
   });
 
   it("keeps chats right after projects when browser logins are also offered", () => {
@@ -565,6 +599,7 @@ describe("onboardingSteps with the chat importer", () => {
       "plugins",
       "skills",
       "devices",
+      "team-chat",
     ]);
   });
 
@@ -575,7 +610,14 @@ describe("onboardingSteps with the chat importer", () => {
         chatImporterEnabled: false,
         automationsEnabled: false,
       }).map((entry) => entry.id),
-    ).toEqual(["agent", "projects", "plugins", "skills", "devices"]);
+    ).toEqual([
+      "agent",
+      "projects",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+    ]);
   });
 });
 
@@ -658,10 +700,18 @@ describe("adjacentOnboardingStep", () => {
     expect(
       adjacentOnboardingStep({
         steps: withChats,
-        step: "devices",
+        step: "team-chat",
         direction: 1,
       }),
     ).toBeNull();
+
+    expect(
+      adjacentOnboardingStep({
+        steps: withChats,
+        step: "devices",
+        direction: 1,
+      }),
+    ).toBe("team-chat");
   });
 });
 
@@ -672,6 +722,35 @@ describe("onboardingPluginGroups", () => {
     description: null,
     icon: null,
     enabled,
+  });
+
+  it("includes all 13 bundled active standalone plugins enabled by default", () => {
+    const activeIds = [
+      "canvas",
+      "chat-topics",
+      "glance",
+      "inline-ui",
+      "project-actions",
+      "pursue",
+      "self-improvement",
+      "sentry",
+      "skill-discovery",
+      "state-machines",
+      "stats",
+      "tidy",
+      "workspace-github",
+    ];
+
+    const grouped = onboardingPluginGroups(activeIds.map((id) => plugin(id)));
+
+    const flatIds = grouped.flatMap((group) =>
+      group.plugins.map((entry) => entry.id),
+    );
+
+    expect(flatIds.sort()).toEqual([...activeIds].sort());
+    expect(
+      grouped.every((group) => group.plugins.every((entry) => entry.enabled)),
+    ).toBe(true);
   });
 
   it("shows installed recommended plugins in their groups and leaves infrastructure out", () => {
@@ -715,6 +794,7 @@ describe("automations step", () => {
       "skills",
       "automations",
       "devices",
+      "team-chat",
     ]);
     expect(ids(false)).not.toContain("automations");
   });

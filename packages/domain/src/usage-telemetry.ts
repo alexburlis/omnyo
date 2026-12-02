@@ -51,6 +51,7 @@ export const usageOnboardingStepSchema = z.enum([
   "skills",
   "automations",
   "devices",
+  "team-chat",
 ]);
 
 export const publicUsageListingSchema = z.enum(["workspace-github", "sentry"]);

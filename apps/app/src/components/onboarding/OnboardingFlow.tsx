@@ -58,6 +58,7 @@ import { decodeBase64Bytes } from "@/lib/base64-bytes";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
 import {
+  TEAM_CHAT_PANEL_PATH,
   TEAM_CHAT_PLUGIN_ID,
   useCreateTeamInvite,
   useTeamMe,
@@ -73,6 +74,7 @@ import {
   OnboardingLayout,
   OnboardingPluginSections,
   ProjectsStep,
+  TeamChatStep,
   type OnboardingAgent,
   type OnboardingRepo,
   type OnboardingStepChrome as StepChrome,
@@ -1360,25 +1362,83 @@ function ChatsStepContainer({
 function DevicesStepContainer({
   chrome,
   hostId,
+  isLastStep,
   onBack,
+  onContinue,
   onFinish,
   onLeave,
 }: {
   chrome: StepChrome;
   hostId: string | null;
+  isLastStep: boolean;
   onBack: () => void;
+  onContinue: () => void;
   onFinish: () => void;
   onLeave: () => void;
 }) {
   const configQuery = useSystemConfig();
   const hostsQuery = useHosts();
+  const [connectSetupOpen, setConnectSetupOpen] = useState(false);
+  const [addMachineOpen, setAddMachineOpen] = useState(false);
+  useLeaveOnNavigation(onLeave);
+
+  const otherMachineCount = (hostsQuery.data ?? []).filter(
+    (host) => host.id !== hostId,
+  ).length;
+
+  return (
+    <OnboardingLayout
+      {...chrome}
+      step="devices"
+      title="Use Omnyo from anywhere"
+      description="All optional. Everything here also lives in Settings → Machines."
+      primaryLabel={isLastStep ? "Start using Omnyo" : "Continue"}
+      onPrimary={isLastStep ? onFinish : onContinue}
+      onBack={onBack}
+    >
+      <DevicesStep
+        connect={connectAccessUrl(configQuery.data?.serverAccess)}
+        connectSetup={<PluginSettingsSections pluginId={CONNECT_PLUGIN_ID} />}
+        connectSetupOpen={connectSetupOpen}
+        otherMachineCount={otherMachineCount}
+        onToggleConnectSetup={() => setConnectSetupOpen((open) => !open)}
+        onCopyConnectUrl={(url) => void copyToClipboardWithToast(url)}
+        onAddMachine={() => setAddMachineOpen(true)}
+      />
+      <AddMachineDialog
+        open={addMachineOpen}
+        onOpenChange={setAddMachineOpen}
+      />
+    </OnboardingLayout>
+  );
+}
+
+export function TeamChatStepContainer({
+  chrome,
+  slackImportQueued,
+  provisionallyEnabledRef,
+  onSlackImportQueuedChange,
+  onBack,
+  onFinish,
+  onSkip,
+  onLeave,
+}: {
+  chrome: StepChrome;
+  slackImportQueued: boolean;
+  provisionallyEnabledRef: { current: boolean };
+  onSlackImportQueuedChange: (queued: boolean) => void;
+  onBack: () => void;
+  onFinish: (options?: { openSlackImport?: boolean }) => void;
+  onSkip: () => void;
+  onLeave: () => void;
+}) {
+  const configQuery = useSystemConfig();
   const pluginsQuery = usePluginList({ enabled: true });
   const teamMeQuery = useTeamMe();
   const setPluginEnabled = useSetPluginEnabled();
   const updateWorkspace = useUpdateWorkspaceName();
   const createInvite = useCreateTeamInvite();
   const [connectSetupOpen, setConnectSetupOpen] = useState(false);
-  const [addMachineOpen, setAddMachineOpen] = useState(false);
 
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState<string | null>(
     null,
@@ -1389,10 +1449,6 @@ function DevicesStepContainer({
   const [teamError, setTeamError] = useState<string | null>(null);
   useLeaveOnNavigation(onLeave);
 
-  const otherMachineCount = (hostsQuery.data ?? []).filter(
-    (host) => host.id !== hostId,
-  ).length;
-
   const teamChatPlugin = (pluginsQuery.data?.plugins ?? []).find(
     (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID,
   );
@@ -1402,15 +1458,43 @@ function DevicesStepContainer({
   const effectiveWorkspaceName =
     workspaceNameDraft ?? teamMeQuery.data?.workspaceName ?? "Team";
 
+  const ensureTeamChatEnabled = async (): Promise<void> => {
+    if (teamChatPlugin !== undefined && !teamChatPlugin.enabled) {
+      provisionallyEnabledRef.current = true;
+      await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, true);
+      await pluginsQuery.refetch();
+    }
+  };
+
+  const handleToggleTeamChat = async (enabled: boolean) => {
+    setTeamBusy(true);
+    setTeamError(null);
+
+    try {
+      if (enabled && !teamChatEnabled) {
+        provisionallyEnabledRef.current = true;
+      } else if (!enabled) {
+        provisionallyEnabledRef.current = false;
+        onSlackImportQueuedChange(false);
+      }
+
+      await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, enabled);
+      await pluginsQuery.refetch();
+    } catch (error) {
+      setTeamError(
+        error instanceof Error ? error.message : "Couldn't update Team Chat.",
+      );
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
   const handleEnableTeamChatAndInvite = async () => {
     setTeamBusy(true);
     setTeamError(null);
 
     try {
-      if (teamChatPlugin !== undefined && !teamChatPlugin.enabled) {
-        await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, true);
-        await pluginsQuery.refetch();
-      }
+      await ensureTeamChatEnabled();
 
       const trimmedName = effectiveWorkspaceName.trim();
 
@@ -1431,41 +1515,92 @@ function DevicesStepContainer({
     }
   };
 
+  const handleToggleSlackImport = async (queued: boolean) => {
+    setTeamError(null);
+    onSlackImportQueuedChange(queued);
+
+    if (!queued || teamChatEnabled) return;
+
+    setTeamBusy(true);
+
+    try {
+      await ensureTeamChatEnabled();
+    } catch (error) {
+      onSlackImportQueuedChange(false);
+      setTeamError(
+        error instanceof Error ? error.message : "Couldn't enable Team Chat.",
+      );
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
+  const handleOpenSlackImportNow = async () => {
+    setTeamBusy(true);
+    setTeamError(null);
+
+    try {
+      await ensureTeamChatEnabled();
+      onSlackImportQueuedChange(true);
+      onFinish({ openSlackImport: true });
+    } catch (error) {
+      setTeamError(
+        error instanceof Error
+          ? error.message
+          : "Couldn't open the Slack Importer.",
+      );
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
+  const handleSkip = () => {
+    setTeamError(null);
+    onSlackImportQueuedChange(false);
+    onSkip();
+  };
+
   return (
     <OnboardingLayout
       {...chrome}
-      step="devices"
-      title="Use Omnyo from anywhere"
-      description="All optional. Everything here also lives in Settings → Machines."
-      primaryLabel="Start using Omnyo"
-      onPrimary={onFinish}
+      step="team-chat"
+      title="Set up Team Chat"
+      description="Optional. Enable Team Chat to invite teammates over GitHub or import from Slack, or skip to keep Omnyo solo."
+      primaryLabel={
+        slackImportQueued ? "Start and import from Slack" : "Start using Omnyo"
+      }
+      primaryBusy={teamBusy}
+      secondaryLabel="Skip"
+      onPrimary={() => onFinish()}
+      onSecondary={handleSkip}
       onBack={onBack}
     >
-      <DevicesStep
+      <TeamChatStep
         connect={connectAccessUrl(configQuery.data?.serverAccess)}
         connectSetup={<PluginSettingsSections pluginId={CONNECT_PLUGIN_ID} />}
         connectSetupOpen={connectSetupOpen}
-        otherMachineCount={otherMachineCount}
-        team={{
-          workspaceName: effectiveWorkspaceName,
-          hasTeam: teamMeQuery.data?.hasTeam === true,
-          teamChatEnabled,
-          inviteUrl,
-          busy: teamBusy,
-          error: teamError,
-          onWorkspaceNameChange: setWorkspaceNameDraft,
-          onEnableTeamChatAndInvite: () => {
-            void handleEnableTeamChatAndInvite();
-          },
-          onCopyInviteUrl: (url) => void copyToClipboardWithToast(url),
-        }}
+        workspaceName={effectiveWorkspaceName}
+        hasTeam={teamMeQuery.data?.hasTeam === true}
+        teamChatEnabled={teamChatEnabled}
+        inviteUrl={inviteUrl}
+        slackImportQueued={slackImportQueued}
+        busy={teamBusy}
+        error={teamError}
         onToggleConnectSetup={() => setConnectSetupOpen((open) => !open)}
-        onCopyConnectUrl={(url) => void copyToClipboardWithToast(url)}
-        onAddMachine={() => setAddMachineOpen(true)}
-      />
-      <AddMachineDialog
-        open={addMachineOpen}
-        onOpenChange={setAddMachineOpen}
+        onToggleTeamChat={(enabled) => {
+          void handleToggleTeamChat(enabled);
+        }}
+        onWorkspaceNameChange={setWorkspaceNameDraft}
+        onEnableTeamChatAndInvite={() => {
+          void handleEnableTeamChatAndInvite();
+        }}
+        onCopyInviteUrl={(url) => void copyToClipboardWithToast(url)}
+        onToggleSlackImport={(queued) => {
+          void handleToggleSlackImport(queued);
+        }}
+        onOpenSlackImportNow={() => {
+          void handleOpenSlackImportNow();
+        }}
       />
     </OnboardingLayout>
   );
@@ -1523,6 +1658,9 @@ export function OnboardingFlow({
   );
 
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
+  const [slackImportQueued, setSlackImportQueued] = useState(false);
+  const teamChatProvisionallyEnabledRef = useRef(false);
+  const setPluginEnabled = useSetPluginEnabled();
   const navigate = useNavigate();
 
   const showStep = (next: OnboardingStepId) => {
@@ -1608,16 +1746,27 @@ export function OnboardingFlow({
   }, [entry, step]);
   const finishedRef = useRef(false);
 
-  const close = (outcome: "completed" | "skipped") => {
+  const close = (
+    outcome: "completed" | "skipped",
+    options?: { openSlackImport?: boolean },
+  ) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
 
     if (outcome === "skipped") {
+      setSlackImportQueued(false);
+
+      if (teamChatProvisionallyEnabledRef.current) {
+        teamChatProvisionallyEnabledRef.current = false;
+        void setPluginEnabled(TEAM_CHAT_PLUGIN_ID, false);
+      }
+
       recordTelemetryEvent({
         name: "onboarding_step_skipped",
         properties: { step, entry },
       });
     } else {
+      teamChatProvisionallyEnabledRef.current = false;
       recordTelemetryEvent({
         name: "onboarding_step_completed",
         properties: { step, entry },
@@ -1629,7 +1778,19 @@ export function OnboardingFlow({
       properties: { outcome, entry, last_step: step },
     });
 
-    if (contentFeedQueued) {
+    if (
+      outcome === "completed" &&
+      (options?.openSlackImport === true ||
+        (slackImportQueued && pluginEnabled(TEAM_CHAT_PLUGIN_ID)))
+    ) {
+      void navigate(
+        getPluginPanelRoutePath({
+          pluginId: TEAM_CHAT_PLUGIN_ID,
+          path: TEAM_CHAT_PANEL_PATH,
+          subPath: "import",
+        }),
+      );
+    } else if (contentFeedQueued) {
       void navigate(
         getPluginPanelRoutePath({
           pluginId: AUTOMATIONS_PLUGIN_ID,
@@ -1662,10 +1823,16 @@ export function OnboardingFlow({
     pluginList?.some((plugin) => plugin.id === pluginId && plugin.enabled) ??
     false;
 
+  const teamChatAvailable =
+    pluginList === undefined
+      ? !pluginListQuery.isError
+      : pluginList.some((plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID);
+
   const steps = onboardingSteps({
     browserLogins: browserLogins !== null,
     chatImporterEnabled,
     automationsEnabled: pluginEnabled(AUTOMATIONS_PLUGIN_ID),
+    teamChatAvailable,
   });
 
   const chrome: StepChrome = {
@@ -1791,8 +1958,29 @@ export function OnboardingFlow({
           <DevicesStepContainer
             chrome={chrome}
             hostId={hostId}
+            isLastStep={
+              adjacentOnboardingStep({
+                steps,
+                step: "devices",
+                direction: 1,
+              }) === null
+            }
             onBack={goTo(-1)}
+            onContinue={advance("completed")}
             onFinish={() => close("completed")}
+            onLeave={() => close("skipped")}
+          />
+        );
+      case "team-chat":
+        return (
+          <TeamChatStepContainer
+            chrome={chrome}
+            slackImportQueued={slackImportQueued}
+            provisionallyEnabledRef={teamChatProvisionallyEnabledRef}
+            onSlackImportQueuedChange={setSlackImportQueued}
+            onBack={goTo(-1)}
+            onFinish={(options) => close("completed", options)}
+            onSkip={() => close("skipped")}
             onLeave={() => close("skipped")}
           />
         );

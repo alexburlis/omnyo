@@ -9,6 +9,7 @@ import {
   OnboardingLayout,
   OnboardingPluginSections,
   ProjectsStep,
+  TeamChatStep,
   type OnboardingAgent,
   type OnboardingConnectState,
   type OnboardingRepo,
@@ -875,7 +876,7 @@ function DevicesFrame({
       compact={chrome.compact}
       title="Use Omnyo from anywhere"
       description="All optional. Everything here also lives in Settings → Machines."
-      primaryLabel="Start using Omnyo"
+      primaryLabel="Continue"
       onPrimary={chrome.onPrimary ?? noop}
       onBack={chrome.onBack ?? noop}
       steps={ONBOARDING_STEPS}
@@ -896,6 +897,79 @@ function DevicesFrame({
         onToggleConnectSetup={onToggleConnectSetup}
         onCopyConnectUrl={noop}
         onAddMachine={noop}
+      />
+    </OnboardingLayout>
+  );
+}
+
+function TeamChatFrame({
+  connect = { status: "on", url: CONNECT_URL },
+  connectSetupOpen = false,
+  teamChatEnabled = false,
+  slackImportQueued = false,
+  workspaceName = "Acme",
+  inviteUrl = null,
+  onToggleConnectSetup = noop,
+  onToggleTeamChat = noop,
+  onWorkspaceNameChange = noop,
+  onEnableTeamChatAndInvite = noop,
+  onToggleSlackImport = noop,
+  onSecondary,
+  ...chrome
+}: StepChromeProps & {
+  connect?: OnboardingConnectState;
+  connectSetupOpen?: boolean;
+  teamChatEnabled?: boolean;
+  slackImportQueued?: boolean;
+  workspaceName?: string;
+  inviteUrl?: string | null;
+  onToggleConnectSetup?: () => void;
+  onToggleTeamChat?: (enabled: boolean) => void;
+  onWorkspaceNameChange?: (name: string) => void;
+  onEnableTeamChatAndInvite?: () => void;
+  onToggleSlackImport?: (queued: boolean) => void;
+}) {
+  return (
+    <OnboardingLayout
+      step="team-chat"
+      compact={chrome.compact}
+      title="Set up Team Chat"
+      description="Optional. Enable Team Chat to invite teammates over GitHub or import from Slack, or skip to keep Omnyo solo."
+      primaryLabel={
+        slackImportQueued ? "Start and import from Slack" : "Start using Omnyo"
+      }
+      secondaryLabel="Skip"
+      onPrimary={chrome.onPrimary ?? noop}
+      onSecondary={onSecondary ?? noop}
+      onBack={chrome.onBack ?? noop}
+      steps={ONBOARDING_STEPS}
+      onSelectStep={chrome.onSelectStep ?? noop}
+      onSkipAll={chrome.onSkipAll ?? noop}
+      previousStep={chrome.previousStep ?? null}
+    >
+      <TeamChatStep
+        connect={connect}
+        connectSetup={
+          <p className="text-xs text-muted-foreground">
+            The Omnyo connect plugin's own settings render here: sign in to your
+            Omnyo account, then turn on remote access.
+          </p>
+        }
+        connectSetupOpen={connectSetupOpen}
+        workspaceName={workspaceName}
+        hasTeam={false}
+        teamChatEnabled={teamChatEnabled}
+        inviteUrl={inviteUrl}
+        slackImportQueued={slackImportQueued}
+        busy={false}
+        error={null}
+        onToggleConnectSetup={onToggleConnectSetup}
+        onToggleTeamChat={onToggleTeamChat}
+        onWorkspaceNameChange={onWorkspaceNameChange}
+        onEnableTeamChatAndInvite={onEnableTeamChatAndInvite}
+        onCopyInviteUrl={noop}
+        onToggleSlackImport={onToggleSlackImport}
+        onOpenSlackImportNow={chrome.onPrimary ?? noop}
       />
     </OnboardingLayout>
   );
@@ -974,6 +1048,10 @@ function InteractiveFlowRun({
 
   const [sentryOpen, setSentryOpen] = useState(false);
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
+  const [teamChatEnabled, setTeamChatEnabled] = useState(false);
+  const [slackImportQueued, setSlackImportQueued] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("Team");
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const timers = useRef<number[]>([]);
 
   const later = (delayMs: number, run: () => void) => {
@@ -1051,7 +1129,10 @@ function InteractiveFlowRun({
         id: repo.id,
         name: repo.name,
         chats:
-          view === "chats" || view === "plugins" || view === "devices"
+          view === "chats" ||
+          view === "plugins" ||
+          view === "devices" ||
+          view === "team-chat"
             ? STAGE_CHATS.filter((chat) => chat.repoId === repo.id)
             : [],
       }))}
@@ -1188,8 +1269,41 @@ function InteractiveFlowRun({
               {...chrome}
               connectSetupOpen={connectSetupOpen}
               onToggleConnectSetup={() => setConnectSetupOpen((open) => !open)}
-              onPrimary={() => setView("home")}
+              onPrimary={() => setView("team-chat")}
               onBack={() => setView("automations")}
+            />
+          ) : null}
+          {view === "team-chat" ? (
+            <TeamChatFrame
+              {...chrome}
+              connectSetupOpen={connectSetupOpen}
+              teamChatEnabled={teamChatEnabled}
+              slackImportQueued={slackImportQueued}
+              workspaceName={workspaceName}
+              inviteUrl={inviteUrl}
+              onToggleConnectSetup={() => setConnectSetupOpen((open) => !open)}
+              onToggleTeamChat={(enabled) => {
+                setTeamChatEnabled(enabled);
+
+                if (!enabled) setSlackImportQueued(false);
+              }}
+              onWorkspaceNameChange={setWorkspaceName}
+              onEnableTeamChatAndInvite={() => {
+                setTeamChatEnabled(true);
+                setInviteUrl("https://omnyo.link/join/example");
+              }}
+              onToggleSlackImport={(queued) => {
+                setSlackImportQueued(queued);
+
+                if (queued) setTeamChatEnabled(true);
+              }}
+              onPrimary={() => setView("home")}
+              onSecondary={() => {
+                setTeamChatEnabled(false);
+                setSlackImportQueued(false);
+                setView("home");
+              }}
+              onBack={() => setView("devices")}
             />
           ) : null}
         </div>

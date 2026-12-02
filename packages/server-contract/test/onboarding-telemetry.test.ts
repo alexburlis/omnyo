@@ -24,6 +24,15 @@ describe("onboarding telemetry events", () => {
     expect(recordTelemetryEventRequestSchema.parse(event)).toEqual(event);
   });
 
+  it("accepts the team-chat step", () => {
+    const event = {
+      name: "onboarding_step_reached",
+      properties: { step: "team-chat", entry: "first_run" },
+    };
+
+    expect(recordTelemetryEventRequestSchema.parse(event)).toEqual(event);
+  });
+
   it("rejects a step that is not part of the setup guide", () => {
     const result = recordTelemetryEventRequestSchema.safeParse({
       name: "onboarding_step_reached",

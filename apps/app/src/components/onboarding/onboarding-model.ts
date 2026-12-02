@@ -13,7 +13,8 @@ export type OnboardingStepId =
   | "plugins"
   | "skills"
   | "automations"
-  | "devices";
+  | "devices"
+  | "team-chat";
 
 export interface OnboardingStep {
   id: OnboardingStepId;
@@ -29,22 +30,26 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   { id: "skills", label: "Skills" },
   { id: "automations", label: "Automations" },
   { id: "devices", label: "Devices" },
+  { id: "team-chat", label: "Team Chat" },
 ];
 
 export function onboardingSteps({
   browserLogins,
   chatImporterEnabled,
   automationsEnabled,
+  teamChatAvailable = true,
 }: {
   browserLogins: boolean;
   chatImporterEnabled: boolean;
   automationsEnabled: boolean;
+  teamChatAvailable?: boolean;
 }): readonly OnboardingStep[] {
   return ONBOARDING_STEPS.filter(
     (step) =>
       (step.id !== "browser" || browserLogins) &&
       (step.id !== "chats" || chatImporterEnabled) &&
-      (step.id !== "automations" || automationsEnabled),
+      (step.id !== "automations" || automationsEnabled) &&
+      (step.id !== "team-chat" || teamChatAvailable),
   );
 }
 

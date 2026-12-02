@@ -11,6 +11,7 @@ import {
   AgentStep,
   DevicesStep,
   OnboardingLayout,
+  TeamChatStep,
   type OnboardingAgent,
   type OnboardingConnectState,
 } from "./OnboardingViews";
@@ -160,47 +161,104 @@ describe("DevicesStep", () => {
     expect(screen.getByRole("button", { name: "Set up" })).toBeTruthy();
   });
 
-  it("shows inline optional team invite setup when Connect is enabled and updates copy once shared", () => {
+  it("keeps DevicesStep focused on remote access and additional machines", () => {
+    renderDevices({ status: "on", url: "https://team.omnyo.link" });
+
+    expect(
+      screen.getByText(
+        "Omnyo connect gives this Omnyo a private address that only you can open.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Invite your team (optional)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add machine" })).toBeTruthy();
+  });
+});
+
+describe("TeamChatStep", () => {
+  it("toggles Team Chat, creates and copies GitHub invite links, and triggers Slack import", () => {
+    const onToggleTeamChat = vi.fn();
     const onEnableTeamChatAndInvite = vi.fn();
     const onCopyInviteUrl = vi.fn();
+    const onToggleSlackImport = vi.fn();
+    const onOpenSlackImportNow = vi.fn();
 
     render(
-      <DevicesStep
+      <TeamChatStep
         connect={{ status: "on", url: "https://team.omnyo.link" }}
         connectSetup={null}
         connectSetupOpen={false}
-        otherMachineCount={0}
-        team={{
-          workspaceName: "Acme",
-          hasTeam: true,
-          teamChatEnabled: false,
-          inviteUrl: "https://omnyo.link/join/abc123",
-          busy: false,
-          error: null,
-          onWorkspaceNameChange: vi.fn(),
-          onEnableTeamChatAndInvite,
-          onCopyInviteUrl,
-        }}
+        workspaceName="Acme"
+        hasTeam={false}
+        teamChatEnabled={true}
+        inviteUrl="https://omnyo.link/join/abc123"
+        slackImportQueued={false}
+        busy={false}
+        error={null}
         onToggleConnectSetup={vi.fn()}
-        onCopyConnectUrl={vi.fn()}
-        onAddMachine={vi.fn()}
+        onToggleTeamChat={onToggleTeamChat}
+        onWorkspaceNameChange={vi.fn()}
+        onEnableTeamChatAndInvite={onEnableTeamChatAndInvite}
+        onCopyInviteUrl={onCopyInviteUrl}
+        onToggleSlackImport={onToggleSlackImport}
+        onOpenSlackImportNow={onOpenSlackImportNow}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "Enable Team Chat" }));
+    expect(onToggleTeamChat).toHaveBeenCalledWith(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
+    expect(onEnableTeamChatAndInvite).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy invite link" }));
+    expect(onCopyInviteUrl).toHaveBeenCalledWith(
+      "https://omnyo.link/join/abc123",
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "Import from Slack" }));
+    expect(onToggleSlackImport).toHaveBeenCalledWith(true);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Slack Importer" }),
+    );
+    expect(onOpenSlackImportNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts to set up Omnyo connect when Connect is off and hides direct Slack launch until Team Chat is enabled", () => {
+    const onToggleConnectSetup = vi.fn();
+
+    render(
+      <TeamChatStep
+        connect={{ status: "off" }}
+        connectSetup={<p>Connect instructions</p>}
+        connectSetupOpen={false}
+        workspaceName="Team"
+        hasTeam={false}
+        teamChatEnabled={false}
+        inviteUrl={null}
+        slackImportQueued={false}
+        busy={false}
+        error={null}
+        onToggleConnectSetup={onToggleConnectSetup}
+        onToggleTeamChat={vi.fn()}
+        onWorkspaceNameChange={vi.fn()}
+        onEnableTeamChatAndInvite={vi.fn()}
+        onCopyInviteUrl={vi.fn()}
+        onToggleSlackImport={vi.fn()}
+        onOpenSlackImportNow={vi.fn()}
       />,
     );
 
     expect(
       screen.getByText(
-        "Omnyo connect gives your team a shared address for this server.",
+        "Turn on Omnyo connect so teammates can sign in with GitHub.",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("Invite your team (optional)")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Enable Team Chat & create invite" }),
-    );
-    expect(onEnableTeamChatAndInvite).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Copy invite link" }));
-    expect(onCopyInviteUrl).toHaveBeenCalledWith(
-      "https://omnyo.link/join/abc123",
-    );
+    expect(
+      screen.queryByRole("button", { name: "Open Slack Importer" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set up Connect" }));
+    expect(onToggleConnectSetup).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -253,6 +311,7 @@ describe("OnboardingLayout stepper", () => {
       "Plugins",
       "Skills",
       "Devices",
+      "Team Chat",
     ]);
 
     expect(
@@ -269,6 +328,7 @@ describe("OnboardingLayout stepper", () => {
       "Plugins",
       "Skills",
       "Devices",
+      "Team Chat",
     ]);
   });
 

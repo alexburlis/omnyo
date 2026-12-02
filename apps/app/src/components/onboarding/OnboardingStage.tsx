@@ -74,6 +74,7 @@ const STEP_REGION: Record<OnboardingStepId, StageRegion> = {
   skills: "composer",
   automations: "automations",
   devices: "devices",
+  "team-chat": "devices",
 };
 
 const ARRIVAL_CLASS =
