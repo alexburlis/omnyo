@@ -1,7 +1,5 @@
 import { ACP_BRIDGE_MCP_SERVER_NAME } from "../acp/tool-proxy-mcp.js";
 
-const TITLE_TOKEN_SEPARATOR = /[\s()[\]{}<>`'",:;]+/u;
-
 function qualifiedToolIdentifiers(toolName: string): string[] {
   return [
     `mcp_${ACP_BRIDGE_MCP_SERVER_NAME}_${toolName}`,
@@ -10,14 +8,16 @@ function qualifiedToolIdentifiers(toolName: string): string[] {
 }
 
 export function isOmnyoBridgeToolPermission(args: {
-  toolCall:
-    | { name?: unknown; title?: string | undefined; kind?: string | undefined }
-    | undefined;
+  toolCall: { name?: unknown; kind?: string | undefined } | undefined;
   toolNames: readonly string[];
 }): boolean {
   const { toolCall, toolNames } = args;
 
-  if (toolCall === undefined || toolNames.length === 0) {
+  if (
+    toolCall === undefined ||
+    toolNames.length === 0 ||
+    typeof toolCall.name !== "string"
+  ) {
     return false;
   }
 
@@ -27,14 +27,5 @@ export function isOmnyoBridgeToolPermission(args: {
 
   const identifiers = new Set(toolNames.flatMap(qualifiedToolIdentifiers));
 
-  if (typeof toolCall.name === "string") {
-    return identifiers.has(toolCall.name);
-  }
-
-  const tokens =
-    toolCall.title?.trim().split(TITLE_TOKEN_SEPARATOR).filter(Boolean) ?? [];
-
-  const last = tokens.at(-1);
-
-  return tokens.length <= 2 && last !== undefined && identifiers.has(last);
+  return identifiers.has(toolCall.name);
 }

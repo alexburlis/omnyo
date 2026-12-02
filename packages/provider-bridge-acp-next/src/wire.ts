@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isJsonObject } from "./session/decode.js";
 import {
   acpContentBlockSchema,
   acpOptionalString,
@@ -18,6 +19,13 @@ export {
   type AcpToolCallUpdateEvent,
   type AcpToolKind,
 } from "./acp/tool-call-wire.js";
+
+export const acpUserMessageChunkUpdateSchema = z
+  .object({
+    sessionUpdate: z.literal("user_message_chunk"),
+    content: acpContentBlockSchema,
+  })
+  .passthrough();
 
 export const acpAgentMessageChunkUpdateSchema = z
   .object({
@@ -63,6 +71,128 @@ export const acpUsageUpdateSchema = z
 
 export type AcpUsageUpdate = z.infer<typeof acpUsageUpdateSchema>;
 
+export const acpCompactionUpdateSchema = z
+  .object({
+    sessionUpdate: z.literal("compaction_update"),
+    compactionId: z.string().min(1),
+    status: z.string(),
+    error: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+export type AcpCompactionUpdate = z.infer<typeof acpCompactionUpdateSchema>;
+
+const EXTENSION_COMPACTION_SUFFIX = "/compaction";
+
+const acpExtensionCompactionSchema = z.object({
+  status: z.enum([
+    "started",
+    "in_progress",
+    "completed",
+    "failed",
+    "cancelled",
+  ]),
+  compactionId: z.string().min(1).optional(),
+  messageId: z.string().min(1).optional(),
+  error: z.union([z.string(), z.object({ message: z.string() })]).nullish(),
+});
+
+export interface AcpExtensionCompaction {
+  extension: string;
+  compactionId: string | undefined;
+  status: "in_progress" | "completed" | "failed" | "cancelled";
+  error: string | undefined;
+}
+
+function readExtensionCompaction(
+  extension: string,
+  value: unknown,
+): AcpExtensionCompaction | undefined {
+  const parsed = acpExtensionCompactionSchema.safeParse(value);
+
+  if (!parsed.success) return undefined;
+
+  const { status, compactionId, messageId, error } = parsed.data;
+
+  return {
+    extension,
+    compactionId: compactionId ?? messageId,
+    status: status === "started" ? "in_progress" : status,
+    error: typeof error === "string" ? error || undefined : error?.message,
+  };
+}
+
+export function readAcpParentToolUseId(update: unknown): string | undefined {
+  if (!isJsonObject(update)) {
+    return undefined;
+  }
+
+  const meta = update["_meta"];
+
+  if (!isJsonObject(meta)) {
+    return undefined;
+  }
+
+  const claudeCode = meta["claudeCode"];
+
+  if (!isJsonObject(claudeCode)) {
+    return undefined;
+  }
+
+  const parentToolUseId = claudeCode["parentToolUseId"];
+
+  return typeof parentToolUseId === "string" &&
+    parentToolUseId.length > 0 &&
+    !parentToolUseId.includes("\u001f")
+    ? parentToolUseId
+    : undefined;
+}
+
+export function readAcpMetaCompaction(
+  update: AcpSessionUpdate,
+): AcpExtensionCompaction | undefined {
+  if (update.sessionUpdate !== "session_info_update") return undefined;
+
+  const meta = update["_meta"];
+
+  if (!isJsonObject(meta)) return undefined;
+
+  for (const [key, value] of Object.entries(meta)) {
+    if (!key.endsWith(EXTENSION_COMPACTION_SUFFIX)) continue;
+    const compaction = readExtensionCompaction(key, value);
+
+    if (compaction !== undefined) return compaction;
+  }
+
+  return undefined;
+}
+
+const acpExtensionNotificationParamsSchema = z
+  .object({ sessionId: z.string().min(1) })
+  .passthrough();
+
+export function readAcpExtensionCompactionNotification(
+  method: string,
+  params: unknown,
+): { sessionId: string; compaction: AcpExtensionCompaction } | undefined {
+  if (
+    !method.startsWith("_") ||
+    !method.endsWith(EXTENSION_COMPACTION_SUFFIX)
+  ) {
+    return undefined;
+  }
+
+  const parsed = acpExtensionNotificationParamsSchema.safeParse(params);
+
+  if (!parsed.success) return undefined;
+
+  const compaction = readExtensionCompaction(method.slice(1), parsed.data);
+
+  return compaction === undefined
+    ? undefined
+    : { sessionId: parsed.data.sessionId, compaction };
+}
+
 const acpOtherSessionUpdateSchema = z
   .object({
     sessionUpdate: z.string(),
@@ -70,11 +200,13 @@ const acpOtherSessionUpdateSchema = z
   .passthrough();
 
 export const acpSessionUpdateSchema = z.union([
+  acpUserMessageChunkUpdateSchema,
   acpAgentMessageChunkUpdateSchema,
   acpAgentThoughtChunkUpdateSchema,
   acpToolCallUpdateEventSchema,
   acpPlanUpdateSchema,
   acpUsageUpdateSchema,
+  acpCompactionUpdateSchema,
   acpOtherSessionUpdateSchema,
 ]);
 

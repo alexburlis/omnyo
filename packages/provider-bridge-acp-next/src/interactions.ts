@@ -8,6 +8,7 @@ import type {
   PendingInteractionPayload,
   PendingInteractionResolution,
 } from "@omnyo/domain";
+import { fileReadPresentation } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { toolKindPresentation } from "./acp/presentation.js";
 import {
   type AcpToolCallOperation,
@@ -119,7 +120,10 @@ function buildToolUseSubject(
         : (toolCall.kind ??
           toolCall.startedToolCall?.kind ??
           described.item.type),
-    presentation: described.presentation,
+    presentation:
+      described.item.type === "imageView"
+        ? fileReadPresentation(described.item.path)
+        : described.presentation,
   };
 }
 

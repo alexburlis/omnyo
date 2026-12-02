@@ -19,7 +19,10 @@ and discovers `agy` on `PATH` or at `~/.local/bin/agy`. Sign in with
 
 Listing models reads the agent's current configuration. When you select a
 model whose reasoning levels are unknown, Omnyo queries that model and then
-restores the agent's starting model and settings.
+restores the agent's starting model and settings. Failed probes, including an
+agent that errors or times out while switching models, trigger a 30-second
+server retry cooldown; a probe the agent answers without levels is not repeated
+until the catalog is refreshed.
 
 Agents in the official ACP registry can be added without writing JSON.
 `omnyo acp registry [--refresh] [--json]` lists them with a status: `available`,
@@ -60,9 +63,39 @@ and paths outside the workspace; Omnyo shows those requests as approvals. In
 `full` all four are allowed. Changing a thread's permission mode restarts the
 OpenCode session with the new policy; the conversation is restored.
 
+Omnyo's own tools (the `omnyo-bridge` MCP server, for example `check_ui`) run
+without asking in every permission mode when the agent's permission request
+names one of them in its tool `name` field (`mcp_omnyo-bridge_<tool>` or
+`mcp__omnyo-bridge__<tool>`) with no tool kind or kind `other`. A request that
+names the tool only in its title still asks, because titles can carry text
+the model chose.
+
+Every ACP thread also gets the MCP servers in the workspace's `.mcp.json`, the
+file Claude Code reads. Omnyo reads it from the thread's directory when the
+session starts, resumes, or forks and passes its servers to the agent in
+`session/new`, `session/load`, `session/resume`, or `session/fork` next to
+`omnyo-bridge`. `${VAR}` and `${VAR:-default}` in a server's command, args,
+env, URL, and headers expand from the agent's environment; a server that
+references an unset variable without a default is skipped. A relative command
+is resolved against the workspace and `PATH`. Stdio servers are always passed;
+`http` and `sse` servers only when the agent advertises that MCP transport. A
+server named `omnyo-bridge` is skipped. Each skipped server, and a file Omnyo
+cannot read or parse, shows as a provider warning in the thread. Edits apply
+when the next ACP session starts.
+
 OpenCode and Grok ACP support the core `omnyo thread compact` command; Cursor ACP
 does not expose compatible compaction. Check the actual agent's capabilities
 before attempting provider-specific recovery.
+
+Some agents report compaction through a vendor extension instead: a
+`<namespace>/compaction` key in session update `_meta` (OpenCode 2.x's
+`opencode/compaction`) or a top-level `_<namespace>/compaction` notification
+(Devin's `_cognition.ai/compaction`). Omnyo shows any such extension with a
+`status` of `started`, `in_progress`, `completed`, `failed`, or `cancelled` as
+the same compaction row. When the extension carries no compaction ID, Omnyo
+treats each run from start to a final status as one compaction. A report that
+arrives after Omnyo's own `/compact` has finished counts as part of that
+compaction, not as a second one.
 
 OpenCode Go subscription usage is available in Provider usage when the selected
 machine has OpenCode installed and a Go subscription. Sign in to Go in OpenCode

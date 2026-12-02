@@ -19,7 +19,7 @@ import {
   type AcpBridgeReasoningCli,
 } from "../bridge-protocol.js";
 import type { AcpAgentCapabilities } from "../client/capabilities.js";
-import { resolveAcpDialect } from "../dialect.js";
+import { resolveAcpDialect, type AcpModelCatalogSettle } from "../dialect.js";
 import type {
   AcpAgentCommandParam,
   AcpSessionParams,
@@ -30,6 +30,7 @@ import { toThreadSessionOptionsState } from "../session/thread-state.js";
 import {
   acpConfigStateResultSchema,
   acpSessionNewResultSchema,
+  acpSessionNotificationParamsSchema,
   type AcpConfigOption,
   type AcpConfigStateResult,
 } from "../wire.js";
@@ -482,16 +483,82 @@ export async function loadSessionDiscoveredModels(
   return await discovery;
 }
 
+interface DiscoveryConfigUpdates {
+  record(method: string, params: unknown): void;
+  latest(sessionId: string): readonly AcpConfigOption[] | undefined;
+  settle(sessionId: string, settle: AcpModelCatalogSettle): Promise<void>;
+}
+
+function watchDiscoveryConfigUpdates(): DiscoveryConfigUpdates {
+  const latestBySession = new Map<
+    string,
+    { configOptions: readonly AcpConfigOption[]; receivedAt: number }
+  >();
+
+  return {
+    record(method, params) {
+      if (method !== "session/update") {
+        return;
+      }
+
+      const notification = acpSessionNotificationParamsSchema.safeParse(params);
+
+      if (
+        !notification.success ||
+        notification.data.update.sessionUpdate !== "config_option_update"
+      ) {
+        return;
+      }
+
+      const state = acpConfigStateResultSchema.safeParse(
+        notification.data.update,
+      );
+
+      if (state.success && state.data.configOptions) {
+        latestBySession.set(notification.data.sessionId, {
+          configOptions: state.data.configOptions,
+          receivedAt: Date.now(),
+        });
+      }
+    },
+    latest(sessionId) {
+      return latestBySession.get(sessionId)?.configOptions;
+    },
+    async settle(sessionId, { quietMs, maxMs }) {
+      const startedAt = Date.now();
+      const deadline = startedAt + maxMs;
+
+      for (;;) {
+        const lastUpdateAt = Math.max(
+          startedAt,
+          latestBySession.get(sessionId)?.receivedAt ?? startedAt,
+        );
+
+        const wakeAt = Math.min(deadline, lastUpdateAt + quietMs);
+        const remainingMs = wakeAt - Date.now();
+
+        if (remainingMs <= 0) {
+          return;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, remainingMs));
+      }
+    },
+  };
+}
+
 async function loadSessionDiscoveredModelsSerial(
   agent: AcpAgentCommandParam,
   parameterizedModelPicker: boolean,
   selectedModel: string | undefined,
   dialectId: string | undefined,
 ): Promise<SessionDiscoveredModelCatalog | null> {
-  const effectiveDialectId = resolveAcpDialect({
+  const dialect = resolveAcpDialect({
     dialectId,
     command: agent.command,
-  }).id;
+  });
+
+  const effectiveDialectId = dialect.id;
 
   const key = JSON.stringify({
     agent,
@@ -508,6 +575,7 @@ async function loadSessionDiscoveredModelsSerial(
     return cachedSessionDiscoveredModels.catalog;
   }
 
+  const configUpdates = watchDiscoveryConfigUpdates();
   const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
 
   const connection = createAcpAgentConnection({
@@ -529,7 +597,7 @@ async function loadSessionDiscoveredModelsSerial(
         );
       }
     },
-    onNotification: () => {},
+    onNotification: (method, params) => configUpdates.record(method, params),
     onRequest: (_method, _params, responder) => {
       responder.error(-32601, "ACP model discovery does not support requests");
     },
@@ -581,11 +649,21 @@ async function loadSessionDiscoveredModelsSerial(
       timeout = undefined;
     }
 
-    const modelOption = findAcpModelConfigOption(newSession.configOptions);
+    if (dialect.modelCatalogSettle !== undefined) {
+      await configUpdates.settle(
+        newSession.sessionId,
+        dialect.modelCatalogSettle,
+      );
+    }
+
+    const configOptions =
+      configUpdates.latest(newSession.sessionId) ?? newSession.configOptions;
+
+    const modelOption = findAcpModelConfigOption(configOptions);
 
     if (effectiveDialectId === "antigravity") {
       const builtAntigravity = buildAntigravityModelCatalog({
-        configOptions: newSession.configOptions,
+        configOptions,
         sessionModels: newSession.models,
       });
 
@@ -633,7 +711,7 @@ async function loadSessionDiscoveredModelsSerial(
       connection,
       sessionId: newSession.sessionId,
       modelOption,
-      configOptions: newSession.configOptions,
+      configOptions,
       selectedModel,
     });
 
@@ -736,6 +814,7 @@ async function discoverAcpNativeModelSupport(args: {
   }
 
   const deadline = Date.now() + ACP_NATIVE_REASONING_DISCOVERY_TIMEOUT_MS;
+  let probeError: unknown = null;
 
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -762,11 +841,7 @@ async function discoverAcpNativeModelSupport(args: {
       }
     }
   } catch (error) {
-    process.stderr.write(
-      `acp bridge: ACP-native reasoning discovery for model "${selectedModel}" failed: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`,
-    );
+    probeError = error;
   }
 
   await restoreAcpDiscoverySessionConfig({
@@ -775,6 +850,15 @@ async function discoverAcpNativeModelSupport(args: {
     modelOption,
     configOptions: args.configOptions,
   });
+
+  if (probeError !== null) {
+    throw new Error(
+      `ACP-native reasoning discovery for model "${selectedModel}" failed: ${
+        probeError instanceof Error ? probeError.message : String(probeError)
+      }`,
+      { cause: probeError },
+    );
+  }
 
   return supportByModel;
 }

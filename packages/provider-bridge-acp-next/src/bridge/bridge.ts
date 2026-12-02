@@ -39,6 +39,7 @@ import {
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type { AcpMaintenanceDialect } from "../acp/provider-maintenance.js";
 import { promises as fs } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -87,6 +88,7 @@ import {
   getAcpProviderUsage,
 } from "../acp/provider-maintenance.js";
 import {
+  acpCompactionUpdateSchema,
   acpConfigStateResultSchema,
   acpPromptResultSchema,
   acpRequestPermissionParamsSchema,
@@ -96,8 +98,14 @@ import {
   acpAgentMessageChunkUpdateSchema,
   extractAcpContentText,
   acpUsageUpdateSchema,
+  readAcpExtensionCompactionNotification,
+  readAcpMetaCompaction,
+  readAcpParentToolUseId,
+  type AcpCompactionUpdate,
   type AcpConfigOption,
+  type AcpExtensionCompaction,
   type AcpSessionModels,
+  type AcpSessionUpdate,
   type AcpUsageUpdate,
   acpStopReasonSchema,
   type AcpContentBlock,
@@ -133,9 +141,14 @@ import {
 } from "../acp/cursor-mcp-approval.js";
 import { splitPrimaryModels } from "./model-catalog.js";
 import {
+  ACP_BRIDGE_MCP_SERVER_NAME,
   runAcpDynamicToolMcpServer,
   type AcpMcpServerConfig,
 } from "../acp/tool-proxy-mcp.js";
+import {
+  readWorkspaceMcpServers,
+  type AcpSessionMcpServer,
+} from "./workspace-mcp-servers.js";
 import {
   authenticateAcpAgent,
   isAcpAuthRequiredResponse,
@@ -186,6 +199,7 @@ interface AcpPendingTurnInput {
   input: PromptInput[];
   requestId: AcpBridgeRequestId | null;
   options: BridgeExecutionOptions;
+  preserveActiveEnv?: boolean;
 }
 
 type AcpSessionRebuildCause = "cancel-error" | "lost-session";
@@ -211,6 +225,11 @@ interface AcpThreadSession {
   pendingInstructions: string | undefined;
   activePromptKind: "starting" | "turn" | "compaction" | "agent" | null;
   compactionAgentMessage: string;
+  compactionUpdateOutcome: AcpCompactionUpdateOutcome | undefined;
+  openAgentCompactionIds: Set<string>;
+  finishedAgentCompactionIds: Set<string>;
+  openExtensionCompactionIds: Map<string, string>;
+  awaitingLateCompactionReport: boolean;
   queuedInputs: AcpPendingTurnInput[];
   promptRequestPending: boolean;
   cancelRequested: boolean;
@@ -456,6 +475,42 @@ const dynamicToolBridge = createDynamicToolBridgeManager({
   resolveBridgeProcessEnvForMcpServer,
 });
 
+async function buildSessionMcpServers(args: {
+  params: AcpSessionParams;
+  env: NodeJS.ProcessEnv;
+  capabilities: AcpAgentCapabilities;
+  warn: (summary: string) => void;
+}): Promise<{
+  mcpServers: AcpSessionMcpServer[];
+  bridgeServer: AcpMcpServerConfig | undefined;
+}> {
+  const workspaceServers = await readWorkspaceMcpServers({
+    cwd: args.params.cwd,
+    env: args.env,
+    capabilities: args.capabilities.mcp,
+    reservedNames: new Set([ACP_BRIDGE_MCP_SERVER_NAME]),
+    warn: args.warn,
+  });
+
+  if (workspaceServers.length > 0) {
+    process.stderr.write(
+      `acp bridge: passing ${workspaceServers.length} workspace MCP servers for thread "${args.params.threadId}" (${workspaceServers.map((server) => server.name).join(", ")})\n`,
+    );
+  }
+
+  const [bridgeServer] = await dynamicToolBridge.buildSessionMcpServers(
+    args.params,
+  );
+
+  return {
+    mcpServers:
+      bridgeServer === undefined
+        ? workspaceServers
+        : [bridgeServer, ...workspaceServers],
+    bridgeServer,
+  };
+}
+
 function textWithoutUnknownLeadingSkillCommand(
   session: AcpThreadSession,
   item: Extract<PromptInput, { type: "text" }>,
@@ -637,7 +692,10 @@ function handleElicitationRequest(
     return;
   }
 
-  const plan = planAcpElicitation(params);
+  const plan = planAcpElicitation(params, {
+    descriptionIsHeading:
+      session.dialect.elicitationDescriptionIsHeading === true,
+  });
 
   if (plan.kind === "unsupported") {
     emitForSession(session, ACP_WARNING_METHOD, {
@@ -1132,6 +1190,11 @@ async function startAgentSessionWhilePending(
     pendingInstructions: params.instructions,
     activePromptKind: null,
     compactionAgentMessage: "",
+    compactionUpdateOutcome: undefined,
+    openAgentCompactionIds: new Set(),
+    finishedAgentCompactionIds: new Set(),
+    openExtensionCompactionIds: new Map(),
+    awaitingLateCompactionReport: false,
     queuedInputs: [],
     promptRequestPending: false,
     cancelRequested: false,
@@ -1189,14 +1252,21 @@ async function startAgentSessionWhilePending(
     session.supportsLoadSession =
       supportsLoadSession || capabilities.session.resume;
 
-    const mcpServers = await dynamicToolBridge.buildSessionMcpServers(params);
+    const { mcpServers, bridgeServer } = await buildSessionMcpServers({
+      params,
+      env: childEnv,
+      capabilities,
+      warn: (summary) =>
+        emitStartNotification(ACP_WARNING_METHOD, {
+          threadId: appThreadId,
+          summary,
+        }),
+    });
 
-    const mcpServer = mcpServers[0];
-
-    if (mcpServer) {
+    if (bridgeServer) {
       session.cursorMcpApproval = await approveCursorSessionMcpServer({
         agentCommand: params.agent.command,
-        config: mcpServer,
+        config: bridgeServer,
         cwd: params.cwd,
         env: childEnv,
       });
@@ -1543,6 +1613,7 @@ function agentTurnHasOpenWork(session: AcpThreadSession): boolean {
   return (
     session.pendingPermissions.size > 0 ||
     session.pendingElicitations.size > 0 ||
+    session.openAgentCompactionIds.size > 0 ||
     session.model.hasUnfinishedToolCalls()
   );
 }
@@ -1575,6 +1646,7 @@ function armAgentTurnQuietTimer(session: AcpThreadSession): void {
 }
 
 function openAgentTurn(session: AcpThreadSession): void {
+  session.awaitingFirstPrompt = false;
   setActivePromptKind(session, "agent");
   emitForSession(session, ACP_TURN_STARTED_METHOD, {
     threadId: session.appThreadId,
@@ -1802,6 +1874,7 @@ function emitSessionUpdate(
   update: unknown,
   rawUpdate: unknown,
 ): void {
+  const updateKind = isJsonObject(update) ? update["sessionUpdate"] : undefined;
   const turnOutput = isTurnOutputUpdate(update);
 
   if (
@@ -1815,6 +1888,14 @@ function emitSessionUpdate(
   const events = session.model.applySessionUpdate(rawUpdate);
   publishSessionStateEvents(session, events);
   session.agentUpdateCount += 1;
+
+  if (
+    updateKind === "user_message_chunk" &&
+    (session.activePromptKind === "turn" ||
+      session.activePromptKind === "compaction")
+  ) {
+    return;
+  }
 
   if (turnOutput) {
     session.turnOutputCount += 1;
@@ -1983,6 +2064,7 @@ const TURN_OUTPUT_UPDATE_KINDS = new Set([
   "tool_call",
   "tool_call_update",
   "plan",
+  "compaction_update",
 ]);
 
 function isTurnOutputUpdate(update: unknown): boolean {
@@ -1997,6 +2079,7 @@ function runTurn(
   turnAlreadyOpen = false,
 ): void {
   setActivePromptKind(session, "turn");
+  session.awaitingLateCompactionReport = false;
 
   if (!turnAlreadyOpen) {
     emitForSession(session, ACP_TURN_STARTED_METHOD, {
@@ -2023,7 +2106,13 @@ function runTurn(
 
       try {
         const previousSession = session;
-        const reconciled = reconcileExecutionSettings(session, pending.options);
+
+        const reconciled = reconcileExecutionSettings(
+          session,
+          pending.options,
+          pending.preserveActiveEnv,
+        );
+
         session = reconciled instanceof Promise ? await reconciled : reconciled;
 
         if (session.stopping) {
@@ -2179,6 +2268,7 @@ function runTurn(
 function reconcileExecutionSettings(
   session: AcpThreadSession,
   options: BridgeExecutionOptions,
+  preserveActiveEnv = false,
 ): AcpThreadSession | Promise<AcpThreadSession> {
   if (
     options.permissionMode === "auto" &&
@@ -2190,7 +2280,7 @@ function reconcileExecutionSettings(
   const launchSpec = decodeLaunchSpec(options.providerOptions);
 
   const envVars =
-    Object.keys(options.envVars ?? {}).length > 0
+    !preserveActiveEnv && Object.keys(options.envVars ?? {}).length > 0
       ? {
           ...(launchSpec?.env ?? {}),
           ...options.envVars,
@@ -2396,6 +2486,8 @@ function startCompaction(
   setActivePromptKind(session, "compaction");
   session.awaitingFirstPrompt = false;
   session.compactionAgentMessage = "";
+  session.compactionUpdateOutcome = undefined;
+  session.awaitingLateCompactionReport = true;
   emitForSession(session, ACP_COMPACTION_STARTED_METHOD, {
     threadId: session.appThreadId,
   });
@@ -2425,10 +2517,11 @@ function startCompaction(
 
       finish(
         result.stopReason === "end_turn"
-          ? compactionOutcomeForEndTurn(
-              session.dialect,
-              session.compactionAgentMessage,
-            )
+          ? (session.compactionUpdateOutcome ??
+              compactionOutcomeForEndTurn(
+                session.dialect,
+                session.compactionAgentMessage,
+              ))
           : result.stopReason === "cancelled"
             ? { status: "interrupted" }
             : {
@@ -2531,14 +2624,35 @@ function handleAgentNotification(
   method: string,
   params: unknown,
 ): void {
-  if (method !== "session/update") {
-    return;
-  }
-
   if (session.stopping) {
     return;
   }
 
+  if (method === "session/update") {
+    handleSessionUpdateNotification(session, params);
+
+    return;
+  }
+
+  const extension = readAcpExtensionCompactionNotification(method, params);
+
+  if (
+    extension === undefined ||
+    session.loading ||
+    session.providerThreadId === "" ||
+    extension.sessionId !== session.providerThreadId
+  ) {
+    return;
+  }
+
+  const update = compactionUpdateFromExtension(session, extension.compaction);
+  applyLiveSessionUpdate(session, update, update);
+}
+
+function handleSessionUpdateNotification(
+  session: AcpThreadSession,
+  params: unknown,
+): void {
   const parsed = acpSessionNotificationParamsSchema.safeParse(params);
 
   if (!parsed.success) {
@@ -2554,7 +2668,10 @@ function handleAgentNotification(
       if (parsed.data.update.sessionUpdate === "usage_update") {
         const usageUpdate = acpUsageUpdateSchema.safeParse(parsed.data.update);
 
-        if (usageUpdate.success) {
+        if (
+          usageUpdate.success &&
+          readAcpParentToolUseId(parsed.data.update) === undefined
+        ) {
           session.pendingLoadUsageUpdate = usageUpdate.data;
         }
       }
@@ -2591,18 +2708,121 @@ function handleAgentNotification(
     }
   }
 
+  const metaCompaction = readAcpMetaCompaction(parsed.data.update);
+  applyLiveSessionUpdate(
+    session,
+    metaCompaction === undefined
+      ? parsed.data.update
+      : compactionUpdateFromExtension(session, metaCompaction),
+    rawUpdate,
+  );
+}
+
+function compactionUpdateFromExtension(
+  session: AcpThreadSession,
+  compaction: AcpExtensionCompaction,
+): AcpCompactionUpdate {
+  const compactionId =
+    compaction.compactionId ??
+    session.openExtensionCompactionIds.get(compaction.extension) ??
+    `${compaction.extension}:${randomUUID()}`;
+
+  if (TERMINAL_COMPACTION_STATUSES.has(compaction.status)) {
+    session.openExtensionCompactionIds.delete(compaction.extension);
+  } else if (compaction.compactionId === undefined) {
+    session.openExtensionCompactionIds.set(compaction.extension, compactionId);
+  }
+
+  return {
+    sessionUpdate: "compaction_update",
+    compactionId,
+    status: compaction.status,
+    ...(compaction.error === undefined ? {} : { error: compaction.error }),
+  };
+}
+
+function applyLiveSessionUpdate(
+  session: AcpThreadSession,
+  update: AcpSessionUpdate | AcpCompactionUpdate,
+  rawUpdate: unknown,
+): void {
+  const parsedCompaction = acpCompactionUpdateSchema.safeParse(update);
+
   if (session.activePromptKind === "compaction") {
-    const chunk = acpAgentMessageChunkUpdateSchema.safeParse(
-      parsed.data.update,
-    );
+    if (parsedCompaction.success) {
+      session.awaitingLateCompactionReport = false;
+      recordCompactionUpdateOutcome(session, parsedCompaction.data);
+
+      return;
+    }
+
+    const chunk = acpAgentMessageChunkUpdateSchema.safeParse(update);
 
     if (chunk.success) {
       session.compactionAgentMessage +=
         extractAcpContentText(chunk.data.content) ?? "";
     }
+  } else if (parsedCompaction.success) {
+    if (session.awaitingLateCompactionReport) {
+      if (TERMINAL_COMPACTION_STATUSES.has(parsedCompaction.data.status)) {
+        session.awaitingLateCompactionReport = false;
+      }
+
+      return;
+    }
+
+    trackAgentCompaction(session, parsedCompaction.data);
   }
 
-  emitSessionUpdate(session, parsed.data.update, rawUpdate);
+  emitSessionUpdate(session, update, rawUpdate);
+}
+
+type AcpCompactionUpdateOutcome =
+  | { status: "failed"; error: string }
+  | { status: "interrupted" };
+
+const TERMINAL_COMPACTION_STATUSES = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+function recordCompactionUpdateOutcome(
+  session: AcpThreadSession,
+  update: AcpCompactionUpdate,
+): void {
+  if (update.status === "failed") {
+    session.compactionUpdateOutcome = {
+      status: "failed",
+      error: update.error || "The agent reported that compaction failed",
+    };
+  } else if (update.status === "cancelled") {
+    session.compactionUpdateOutcome = { status: "interrupted" };
+  }
+}
+
+function trackAgentCompaction(
+  session: AcpThreadSession,
+  update: AcpCompactionUpdate,
+): void {
+  if (session.awaitingFirstPrompt && session.activePromptKind === null) {
+    return;
+  }
+
+  if (session.finishedAgentCompactionIds.has(update.compactionId)) {
+    return;
+  }
+
+  if (TERMINAL_COMPACTION_STATUSES.has(update.status)) {
+    session.finishedAgentCompactionIds.add(update.compactionId);
+    session.openAgentCompactionIds.delete(update.compactionId);
+  } else {
+    session.openAgentCompactionIds.add(update.compactionId);
+  }
+
+  if (session.activePromptKind === null) {
+    openAgentTurn(session);
+  }
 }
 
 async function handleModelList(
@@ -3072,6 +3292,7 @@ async function handleRequest(
             input: params.input,
             requestId: null,
             options: params.options,
+            preserveActiveEnv: true,
           },
           true,
         );
@@ -3093,6 +3314,7 @@ async function handleRequest(
         input: params.input,
         requestId: null,
         options: params.options,
+        preserveActiveEnv: true,
       });
       requestSteerCancel(session);
       sendResult(request.id, { threadId: params.threadId });

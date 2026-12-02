@@ -3,10 +3,8 @@ import {
   isClosedProcessStdinError,
 } from "@omnyo/process-utils";
 import { RequestError } from "@agentclientprotocol/sdk";
-import {
-  createStderrTailCollector,
-  experimental_recordProviderChildIo,
-} from "@omnyo/provider-bridge-protocol/bridge-kit";
+import { StringDecoder } from "node:string_decoder";
+import { experimental_recordProviderChildIo } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { connectAcpClient, type AcpClient } from "../client/acp-client.js";
 import {
   ACP_CLIENT_PROTOCOL_VERSION,
@@ -14,6 +12,10 @@ import {
   type AcpAgentCapabilities,
 } from "../client/capabilities.js";
 import { z } from "zod";
+
+const STDERR_TAIL_MAX_CHUNKS = 40;
+
+const STDERR_PARTIAL_LINE_MAX_CHARS = 4_096;
 
 export interface AcpAgentRequestResponder {
   result(value: unknown): void;
@@ -143,9 +145,32 @@ export function createAcpAgentConnection(
     | { kind: "stopping"; stopPromise: Promise<void> }
     | { kind: "exited"; stopPromise?: Promise<void> };
 
-  const stderr = createStderrTailCollector(child.stderr);
+  const stderrChunks: string[] = [];
+  let stderrPartialLine = "";
   let client: AcpClient | undefined;
   let phase: ConnectionPhase = { kind: "running" };
+  let stopNotes: string[] = [];
+
+  function stderrTail(): string[] {
+    const partial = stderrPartialLine.replace(/\r$/u, "");
+
+    return partial === "" ? [...stderrChunks] : [...stderrChunks, partial];
+  }
+
+  if (child.stderr) {
+    const decoder = new StringDecoder("utf8");
+    child.stderr.on("data", (chunk: Buffer) => {
+      const lines = (stderrPartialLine + decoder.write(chunk)).split(
+        /\r\n|\r(?!$)|\n/u,
+      );
+
+      stderrPartialLine = (lines.pop() ?? "").slice(
+        -STDERR_PARTIAL_LINE_MAX_CHARS,
+      );
+      stderrChunks.push(...lines.slice(-STDERR_TAIL_MAX_CHUNKS));
+      stderrChunks.splice(0, stderrChunks.length - STDERR_TAIL_MAX_CHUNKS);
+    });
+  }
 
   function stopAgent(gracePeriodMs = 1_000): Promise<void> {
     const existingPromise =
@@ -159,9 +184,9 @@ export function createAcpAgentConnection(
 
     const stopPromise = managed.stop({ gracePeriodMs }).then((result) => {
       if (result.treeTermination === "unverified") {
-        stderr.append(
+        stopNotes = [
           "ACP agent exited, but descendant cleanup could not be confirmed",
-        );
+        ];
       }
     });
 
@@ -207,11 +232,15 @@ export function createAcpAgentConnection(
         : "";
 
     const detail = `stdin closed${code}: ${error.message}`;
-    rejectAllPending(
-      new AcpAgentExitedError(`ACP agent "${options.command}" ${detail}`),
-    );
 
     const reportExit = (cleanupError: unknown): void => {
+      const tail = stderrTail().join("\n");
+      rejectAllPending(
+        new AcpAgentExitedError(
+          `ACP agent "${options.command}" ${detail}${tail ? `: ${tail}` : ""}`,
+        ),
+      );
+
       const cleanupDetail =
         cleanupError === null
           ? []
@@ -220,7 +249,12 @@ export function createAcpAgentConnection(
       options.onExit({
         code: null,
         signal: null,
-        stderrTail: [...stderr.chunks(), detail, ...cleanupDetail].join("\n"),
+        stderrTail: [
+          ...stderrTail(),
+          ...stopNotes,
+          detail,
+          ...cleanupDetail,
+        ].join("\n"),
       });
     };
 
@@ -308,11 +342,11 @@ export function createAcpAgentConnection(
       phase.kind === "stopping"
         ? { kind: "exited", stopPromise: phase.stopPromise }
         : { kind: "exited" };
-    const stderrTail = stderr.formatTail();
+    const tail = stderrTail().join("\n");
     rejectAllPending(
       new AcpAgentExitedError(
         `ACP agent "${options.command}" exited (code ${code ?? "null"}, signal ${signal ?? "null"})${
-          stderrTail ? `: ${stderrTail}` : ""
+          tail ? `: ${tail}` : ""
         }`,
       ),
     );
@@ -326,7 +360,9 @@ export function createAcpAgentConnection(
       options.onExit({
         code,
         signal,
-        stderrTail: [...stderr.chunks(), ...cleanupDetail].join("\n"),
+        stderrTail: [...stderrTail(), ...stopNotes, ...cleanupDetail].join(
+          "\n",
+        ),
       });
     };
 

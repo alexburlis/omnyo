@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { threadUsageCostSchema } from "@omnyo/domain";
 import type { ThreadUsageCost } from "@omnyo/domain";
 import {
@@ -18,6 +19,7 @@ import type {
   ThreadEventTurnStatus,
 } from "@omnyo/domain";
 import type {
+  DeltaItemKey,
   DeltaItemShape,
   DeltaNoTurnFallback,
   ThreadDelta,
@@ -62,10 +64,13 @@ import { acpVisibilityMetadata } from "./visibility.js";
 import {
   acpAgentMessageChunkUpdateSchema,
   acpAgentThoughtChunkUpdateSchema,
+  acpCompactionUpdateSchema,
   acpPlanUpdateSchema,
   acpToolCallUpdateEventSchema,
   acpUsageUpdateSchema,
+  acpUserMessageChunkUpdateSchema,
   extractAcpContentText,
+  readAcpParentToolUseId,
   type AcpSessionUpdate,
   type AcpStopReason,
   type AcpToolCallContent,
@@ -79,6 +84,7 @@ interface AcpDeltaTranslationContext {
 export interface AcpDeltaTranslatorOptions {
   cwd?: string | undefined;
   dialect?: AcpDialect | undefined;
+  now?: (() => number) | undefined;
 }
 
 export interface AcpPermissionToolCallInput {
@@ -108,6 +114,29 @@ const ACP_PLAN_STEP_STATUS_BY_ENTRY_STATUS = {
 } as const;
 
 const PLAN_STEPS_CHANNEL = "planSteps";
+
+function toolItemRefreshNeeded(
+  previous: AcpClassifiedToolCall,
+  next: AcpClassifiedToolCall,
+): boolean {
+  if (previous.item.type !== next.item.type) {
+    return true;
+  }
+
+  if (next.item.type === "tool") {
+    return false;
+  }
+
+  if (!isDeepStrictEqual(previous.presentation, next.presentation)) {
+    return true;
+  }
+
+  if (previous.item.type === "command" && next.item.type === "command") {
+    return previous.item.command !== next.item.command;
+  }
+
+  return false;
+}
 
 function isTerminalAcpStatus(
   status: AcpToolCallUpdateEvent["status"],
@@ -171,17 +200,93 @@ interface AcpOpenToolCall {
   openedType: DeltaItemShape["type"];
   permissionTitle?: string;
   delegation?: AcpDelegationReport;
+  parentRef?: string;
+}
+
+const STANDALONE_REPLY_BUFFER_MAX_CHARS = 512;
+
+interface AcpTurnOutputState {
+  assistantText: string;
+  hasNonAssistantOutput: boolean;
+  capped: boolean;
 }
 
 export function createAcpDeltaTranslator(
   options: AcpDeltaTranslatorOptions = {},
 ) {
   const dialect = options.dialect ?? GENERIC_ACP_DIALECT;
+  const now = options.now ?? Date.now;
   const pathOptions = { cwd: options.cwd };
   const mergedToolCalls = new Map<string, AcpOpenToolCall>();
+  const turnOutputByThread = new Map<string, AcpTurnOutputState>();
+
+  function threadOutputState(
+    context: AcpDeltaTranslationContext | undefined,
+  ): AcpTurnOutputState {
+    const key = context?.threadId ?? "";
+    let state = turnOutputByThread.get(key);
+
+    if (state === undefined) {
+      state = {
+        assistantText: "",
+        hasNonAssistantOutput: false,
+        capped: false,
+      };
+      turnOutputByThread.set(key, state);
+    }
+
+    return state;
+  }
+
+  function noteAssistantChunk(
+    context: AcpDeltaTranslationContext | undefined,
+    text: string,
+  ): void {
+    const state = threadOutputState(context);
+
+    if (state.capped || state.hasNonAssistantOutput) {
+      return;
+    }
+
+    if (
+      state.assistantText.length + text.length >
+      STANDALONE_REPLY_BUFFER_MAX_CHARS
+    ) {
+      state.capped = true;
+      state.assistantText = "";
+
+      return;
+    }
+
+    state.assistantText += text;
+  }
+
+  function noteNonAssistantOutput(
+    context: AcpDeltaTranslationContext | undefined,
+  ): void {
+    const state = threadOutputState(context);
+    state.hasNonAssistantOutput = true;
+    state.assistantText = "";
+  }
+
+  function takeTurnOutput(
+    context: AcpDeltaTranslationContext | undefined,
+  ): AcpTurnOutputState | undefined {
+    const key = context?.threadId ?? "";
+    const state = turnOutputByThread.get(key);
+    turnOutputByThread.delete(key);
+
+    return state;
+  }
 
   let lastUsageCost: ThreadUsageCost | undefined;
   let lastAgentTitle: string | undefined;
+  let pendingUserMessage = "";
+  let pendingUserMessageId: string | undefined;
+
+  const openAgentCompactions = new Set<string>();
+  const finishedAgentCompactions = new Set<string>();
+  const openSubagentStreamsByThread = new Map<string, Set<string>>();
 
   let injectedToolsByName = new Map<string, AcpInjectedTool>();
   const injectedToolBindings = new Map<string, AcpInjectedTool>();
@@ -450,7 +555,10 @@ export function createAcpDeltaTranslator(
     };
   }
 
-  function suppressedUnhandled(rawEvent: JsonRpcMessage): ThreadDelta[] {
+  function suppressedUnhandled(
+    rawEvent: JsonRpcMessage,
+    parentRef?: string,
+  ): ThreadDelta[] {
     const fallback = noTurnFallbackFor(rawEvent);
 
     return [
@@ -460,11 +568,15 @@ export function createAcpDeltaTranslator(
         rawType: fallback.rawType,
         vouchedTurn: false,
         onlyIfNoTurn: true,
+        ...(parentRef === undefined ? {} : { parentRef }),
       },
     ];
   }
 
-  function unhandledDeltas(rawEvent: JsonRpcMessage): ThreadDelta[] {
+  function unhandledDeltas(
+    rawEvent: JsonRpcMessage,
+    parentRef?: string,
+  ): ThreadDelta[] {
     const description = acpVisibilityMetadata.describeRawEvent(rawEvent);
 
     if (description.coverage !== "unknown") {
@@ -477,22 +589,91 @@ export function createAcpDeltaTranslator(
         raw: toRawEvent(rawEvent),
         rawType: description.kind,
         vouchedTurn: true,
+        ...(parentRef === undefined ? {} : { parentRef }),
       },
     ];
   }
 
-  function closeThoughtStream(): ThreadDelta {
+  function flushUserMessage(): ThreadDelta[] {
+    if (pendingUserMessage.length === 0) {
+      return [];
+    }
+
+    const text = pendingUserMessage;
+    pendingUserMessage = "";
+    pendingUserMessageId = undefined;
+
+    return [{ kind: "input.provider", text }];
+  }
+
+  function parentRefField(
+    parentRef: string | undefined,
+  ): { parentRef: string } | Record<never, never> {
+    return parentRef === undefined ? {} : { parentRef };
+  }
+
+  function noteSubagentStream(
+    context: AcpDeltaTranslationContext | undefined,
+    parentRef: string | undefined,
+  ): void {
+    if (parentRef === undefined) {
+      return;
+    }
+
+    const threadKey = context?.threadId ?? "";
+    const active = openSubagentStreamsByThread.get(threadKey) ?? new Set();
+    active.add(parentRef);
+    openSubagentStreamsByThread.set(threadKey, active);
+  }
+
+  function flushSubagentStreams(
+    context: AcpDeltaTranslationContext | undefined,
+    parentRef: string,
+  ): ThreadDelta[] {
+    const active = openSubagentStreamsByThread.get(context?.threadId ?? "");
+
+    if (active === undefined || !active.delete(parentRef)) {
+      return [];
+    }
+
+    return [closeThoughtStream(parentRef), closeAssistantStream(parentRef)];
+  }
+
+  function flushAllSubagentStreams(
+    context: AcpDeltaTranslationContext | undefined,
+  ): ThreadDelta[] {
+    const threadKey = context?.threadId ?? "";
+    const active = openSubagentStreamsByThread.get(threadKey);
+
+    if (active === undefined) {
+      return [];
+    }
+
+    openSubagentStreamsByThread.delete(threadKey);
+    const deltas: ThreadDelta[] = [];
+
+    for (const parentRef of active) {
+      deltas.push(
+        closeThoughtStream(parentRef),
+        closeAssistantStream(parentRef),
+      );
+    }
+
+    return deltas;
+  }
+
+  function closeThoughtStream(parentRef?: string): ThreadDelta {
     return {
       kind: "item.textClose",
-      key: { channel: THOUGHT_STREAM_KEY },
+      key: { channel: THOUGHT_STREAM_KEY, ...parentRefField(parentRef) },
       channel: "reasoningText",
     };
   }
 
-  function closeAssistantStream(): ThreadDelta {
+  function closeAssistantStream(parentRef?: string): ThreadDelta {
     return {
       kind: "item.textClose",
-      key: { channel: ASSISTANT_STREAM_KEY },
+      key: { channel: ASSISTANT_STREAM_KEY, ...parentRefField(parentRef) },
       channel: "agentMessage",
     };
   }
@@ -503,6 +684,7 @@ export function createAcpDeltaTranslator(
     status: ThreadEventItemStatus;
     permissionTitle?: string | undefined;
     delegation?: AcpDelegationReport | undefined;
+    parentRef?: string | undefined;
     noTurnFallback?: DeltaNoTurnFallback;
   }
 
@@ -564,6 +746,7 @@ export function createAcpDeltaTranslator(
       kind: "item.close",
       key: {
         providerItemId: args.event.toolCallId,
+        ...parentRefField(args.parentRef),
       },
       status: args.status,
       ...closeFields,
@@ -619,6 +802,7 @@ export function createAcpDeltaTranslator(
           status,
           permissionTitle: open.permissionTitle,
           delegation: open.delegation,
+          parentRef: open.parentRef,
         }),
       );
     }
@@ -631,9 +815,106 @@ export function createAcpDeltaTranslator(
     status: ThreadEventItemStatus,
   ): ThreadDelta[] {
     return [
+      ...flushUserMessage(),
       closeThoughtStream(),
       closeAssistantStream(),
+      ...flushAllSubagentStreams(context),
       ...drainOpenToolCalls(context, status),
+    ];
+  }
+
+  function agentCompactionKey(compactionId: string): DeltaItemKey {
+    return {
+      channel: "compaction",
+      providerItemId: `compaction:${compactionId}`,
+    };
+  }
+
+  function agentCompactionFailure(
+    status: string,
+    error: string | undefined,
+  ): ThreadDelta | undefined {
+    switch (status) {
+      case "failed":
+        return {
+          kind: "provider.error",
+          message: "Context compaction failed",
+          detail: error ?? "The agent reported that context compaction failed",
+        };
+      case "cancelled":
+        return {
+          kind: "provider.error",
+          message: "Context compaction interrupted",
+          detail: error ?? "The agent cancelled context compaction",
+        };
+      default:
+        return undefined;
+    }
+  }
+
+  function translateCompactionUpdate(
+    update: AcpSessionUpdate,
+    context: AcpDeltaTranslationContext | undefined,
+    rawEvent: JsonRpcMessage,
+  ): ThreadDelta[] {
+    const parsed = acpCompactionUpdateSchema.safeParse(update);
+
+    if (!parsed.success) {
+      return suppressedUnhandled(rawEvent);
+    }
+
+    const { compactionId, status, error } = parsed.data;
+    const compactionKey = callKey(context, compactionId);
+
+    if (finishedAgentCompactions.has(compactionKey)) {
+      return [];
+    }
+
+    const deltas: ThreadDelta[] = [];
+
+    if (!openAgentCompactions.has(compactionKey)) {
+      noteNonAssistantOutput(context);
+      openAgentCompactions.add(compactionKey);
+      deltas.push(
+        ...flushUserMessage(),
+        closeThoughtStream(),
+        closeAssistantStream(),
+        {
+          kind: "item.open",
+          key: agentCompactionKey(compactionId),
+          item: { type: "compaction" },
+          presentation: COMPACTION_PRESENTATION,
+          noTurnFallback: noTurnFallbackFor(rawEvent),
+        },
+      );
+    }
+
+    const failure = agentCompactionFailure(status, error || undefined);
+
+    if (status !== "completed" && failure === undefined) {
+      return deltas;
+    }
+
+    openAgentCompactions.delete(compactionKey);
+    finishedAgentCompactions.add(compactionKey);
+
+    if (failure !== undefined) {
+      return [...deltas, failure];
+    }
+
+    return [
+      ...deltas,
+      {
+        kind: "item.close",
+        key: agentCompactionKey(compactionId),
+        status: "completed",
+        item: { type: "compaction" },
+        presentation: COMPACTION_PRESENTATION,
+      },
+      {
+        kind: "context.compacted",
+        noTurnFallback: noTurnFallbackFor(rawEvent),
+      },
     ];
   }
 
@@ -642,8 +923,46 @@ export function createAcpDeltaTranslator(
     context: AcpDeltaTranslationContext | undefined,
   ): ThreadDelta[] {
     const rawEvent = updateEnvelope(context, update);
+    const parentRef = readAcpParentToolUseId(update);
 
     switch (update.sessionUpdate) {
+      case "user_message_chunk": {
+        const parsed = acpUserMessageChunkUpdateSchema.safeParse(update);
+
+        const text = parsed.success
+          ? extractAcpContentText(parsed.data.content)
+          : undefined;
+
+        if (text === undefined) {
+          return suppressedUnhandled(rawEvent, parentRef);
+        }
+
+        const messageId =
+          isJsonObject(update) && typeof update["messageId"] === "string"
+            ? update["messageId"]
+            : undefined;
+
+        const deltas: ThreadDelta[] = [];
+
+        if (
+          pendingUserMessage.length > 0 &&
+          messageId !== undefined &&
+          pendingUserMessageId !== undefined &&
+          messageId !== pendingUserMessageId
+        ) {
+          deltas.push(...flushUserMessage());
+        }
+
+        if (pendingUserMessage.length === 0 && text.length > 0) {
+          deltas.push(closeThoughtStream(), closeAssistantStream());
+          pendingUserMessageId = messageId;
+        }
+
+        pendingUserMessage += text;
+
+        return deltas;
+      }
+
       case "agent_message_chunk": {
         const parsed = acpAgentMessageChunkUpdateSchema.safeParse(update);
 
@@ -652,14 +971,24 @@ export function createAcpDeltaTranslator(
           : undefined;
 
         if (text === undefined) {
-          return suppressedUnhandled(rawEvent);
+          return suppressedUnhandled(rawEvent, parentRef);
         }
 
+        if (parentRef === undefined) {
+          noteAssistantChunk(context, text);
+        }
+
+        noteSubagentStream(context, parentRef);
+
         return [
-          closeThoughtStream(),
+          ...(parentRef === undefined ? flushUserMessage() : []),
+          closeThoughtStream(parentRef),
           {
             kind: "item.textDelta",
-            key: { channel: ASSISTANT_STREAM_KEY },
+            key: {
+              channel: ASSISTANT_STREAM_KEY,
+              ...parentRefField(parentRef),
+            },
             channel: "agentMessage",
             text,
             noTurnFallback: noTurnFallbackFor(rawEvent),
@@ -675,13 +1004,20 @@ export function createAcpDeltaTranslator(
           : undefined;
 
         if (text === undefined) {
-          return suppressedUnhandled(rawEvent);
+          return suppressedUnhandled(rawEvent, parentRef);
         }
 
+        noteNonAssistantOutput(context);
+        noteSubagentStream(context, parentRef);
+
         return [
+          ...(parentRef === undefined ? flushUserMessage() : []),
           {
             kind: "item.textDelta",
-            key: { channel: THOUGHT_STREAM_KEY },
+            key: {
+              channel: THOUGHT_STREAM_KEY,
+              ...parentRefField(parentRef),
+            },
             channel: "reasoningText",
             text,
             noTurnFallback: noTurnFallbackFor(rawEvent),
@@ -693,11 +1029,18 @@ export function createAcpDeltaTranslator(
         const parsed = acpToolCallUpdateEventSchema.safeParse(update);
 
         if (!parsed.success) {
-          return suppressedUnhandled(rawEvent);
+          return suppressedUnhandled(rawEvent, parentRef);
         }
 
+        noteNonAssistantOutput(context);
         const event = withDialectIdentity(parsed.data);
-        const flush = [closeThoughtStream(), closeAssistantStream()];
+
+        const flush = [
+          ...(parentRef === undefined ? flushUserMessage() : []),
+          closeThoughtStream(parentRef),
+          closeAssistantStream(parentRef),
+        ];
+
         const announcedKey = callKey(context, event.toolCallId);
         const bound = bindAnnouncedCall(context, event);
 
@@ -708,10 +1051,12 @@ export function createAcpDeltaTranslator(
         if (isTerminalAcpStatus(event.status)) {
           return [
             ...flush,
+            ...flushSubagentStreams(context, event.toolCallId),
             toolCallClose({
               context,
               event,
               status: mapAcpToolCallStatus(event.status),
+              parentRef,
               noTurnFallback: noTurnFallbackFor(rawEvent),
             }),
           ];
@@ -721,6 +1066,7 @@ export function createAcpDeltaTranslator(
         mergedToolCalls.set(announcedKey, {
           event,
           openedType: classified.item.type,
+          ...(parentRef === undefined ? {} : { parentRef }),
         });
 
         return [
@@ -729,6 +1075,7 @@ export function createAcpDeltaTranslator(
             kind: "item.open",
             key: {
               providerItemId: event.toolCallId,
+              ...parentRefField(parentRef),
             },
             item: classified.item,
             presentation: classified.presentation,
@@ -741,12 +1088,14 @@ export function createAcpDeltaTranslator(
         const parsed = acpToolCallUpdateEventSchema.safeParse(update);
 
         if (!parsed.success) {
-          return suppressedUnhandled(rawEvent);
+          return suppressedUnhandled(rawEvent, parentRef);
         }
 
+        noteNonAssistantOutput(context);
         const event = withDialectIdentity(parsed.data);
         const key = callKey(context, event.toolCallId);
         const open = mergedToolCalls.get(key);
+        const callParentRef = parentRef ?? open?.parentRef;
 
         const merged = withClientFileWrites(
           mergeAcpToolCallEvents(open?.event, event),
@@ -757,27 +1106,56 @@ export function createAcpDeltaTranslator(
           mergedToolCalls.delete(key);
 
           return [
+            ...flushSubagentStreams(context, event.toolCallId),
             toolCallClose({
               context,
               event: merged,
               status: mapAcpToolCallStatus(merged.status),
               permissionTitle: open?.permissionTitle,
               delegation: open?.delegation,
+              parentRef: callParentRef,
               noTurnFallback: noTurnFallbackFor(rawEvent),
             }),
           ];
         }
 
-        const mergedType = classifyCall(context, merged).item.type;
+        const classified = classifyCall(context, merged);
+        const mergedType = classified.item.type;
+
+        const previous =
+          open === undefined ? undefined : classifyCall(context, open.event);
+
+        const refreshed: ThreadDelta[] = [];
+
+        if (
+          previous !== undefined &&
+          toolItemRefreshNeeded(previous, classified)
+        ) {
+          refreshed.push({
+            kind: "item.open",
+            key: {
+              providerItemId: event.toolCallId,
+              ...parentRefField(callParentRef),
+            },
+            item: classified.item,
+            presentation: classified.presentation,
+            noTurnFallback: noTurnFallbackFor(rawEvent),
+          });
+        }
+
+        const openedType =
+          refreshed.length > 0 ? mergedType : (open?.openedType ?? mergedType);
+
         mergedToolCalls.set(key, {
           event: merged,
-          openedType: open?.openedType ?? mergedType,
+          openedType,
           ...(open?.permissionTitle === undefined
             ? {}
             : { permissionTitle: open.permissionTitle }),
           ...(open?.delegation === undefined
             ? {}
             : { delegation: open.delegation }),
+          ...(callParentRef === undefined ? {} : { parentRef: callParentRef }),
           ...(open?.clientFileWrites === undefined
             ? {}
             : { clientFileWrites: open.clientFileWrites }),
@@ -786,7 +1164,7 @@ export function createAcpDeltaTranslator(
         if (
           event.status === "in_progress" &&
           mergedType === "command" &&
-          open?.openedType === "command"
+          openedType === "command"
         ) {
           const normalizedEvent =
             dialect.normalizeCommandEvent?.(event) ?? event;
@@ -794,11 +1172,17 @@ export function createAcpDeltaTranslator(
           const streamed = extractAcpStreamedCommandOutput(normalizedEvent);
 
           return streamed === undefined
-            ? suppressedUnhandled(rawEvent)
+            ? refreshed.length > 0
+              ? refreshed
+              : suppressedUnhandled(rawEvent, callParentRef)
             : [
+                ...refreshed,
                 {
                   kind: "command.outputSnapshot",
-                  key: { providerItemId: event.toolCallId },
+                  key: {
+                    providerItemId: event.toolCallId,
+                    ...parentRefField(callParentRef),
+                  },
                   text: streamed,
                 },
               ];
@@ -807,15 +1191,19 @@ export function createAcpDeltaTranslator(
         const progressText = extractAcpToolCallOutputText(event);
 
         if (progressText === undefined) {
-          return suppressedUnhandled(rawEvent);
+          return refreshed.length > 0
+            ? refreshed
+            : suppressedUnhandled(rawEvent, callParentRef);
         }
 
         if (mergedType !== "command" && mergedType !== "fileChange") {
           return [
+            ...refreshed,
             {
               kind: "item.progress",
               key: {
                 providerItemId: event.toolCallId,
+                ...parentRefField(callParentRef),
               },
               message: progressText,
               noTurnFallback: noTurnFallbackFor(rawEvent),
@@ -823,15 +1211,19 @@ export function createAcpDeltaTranslator(
           ];
         }
 
-        return suppressedUnhandled(rawEvent);
+        return refreshed.length > 0
+          ? refreshed
+          : suppressedUnhandled(rawEvent, callParentRef);
       }
 
       case "plan": {
         const parsed = acpPlanUpdateSchema.safeParse(update);
 
         if (!parsed.success) {
-          return suppressedUnhandled(rawEvent);
+          return suppressedUnhandled(rawEvent, parentRef);
         }
+
+        noteNonAssistantOutput(context);
 
         const steps: ThreadEventPlanStep[] = parsed.data.entries.map(
           (entry) => ({
@@ -843,9 +1235,13 @@ export function createAcpDeltaTranslator(
         );
 
         return [
+          ...(parentRef === undefined ? flushUserMessage() : []),
           {
             kind: "item.close",
-            key: { channel: PLAN_STEPS_CHANNEL },
+            key: {
+              channel: PLAN_STEPS_CHANNEL,
+              ...parentRefField(parentRef),
+            },
             status: "completed",
             item: { type: "planSteps", steps },
             presentation: planStepsPresentation(steps),
@@ -855,6 +1251,10 @@ export function createAcpDeltaTranslator(
       }
 
       case "usage_update": {
+        if (parentRef !== undefined) {
+          return [];
+        }
+
         const parsed = acpUsageUpdateSchema.safeParse(update);
 
         if (!parsed.success) {
@@ -879,7 +1279,14 @@ export function createAcpDeltaTranslator(
         ];
       }
 
+      case "compaction_update":
+        return translateCompactionUpdate(update, context, rawEvent);
+
       case "session_info_update": {
+        if (parentRef !== undefined) {
+          return [];
+        }
+
         const title = isJsonObject(update) ? update["title"] : undefined;
 
         if (
@@ -896,7 +1303,7 @@ export function createAcpDeltaTranslator(
       }
 
       default:
-        return unhandledDeltas(rawEvent);
+        return unhandledDeltas(rawEvent, parentRef);
     }
   }
 
@@ -949,6 +1356,42 @@ export function createAcpDeltaTranslator(
     stopReason: AcpStopReason,
     context: AcpDeltaTranslationContext | undefined,
   ): ThreadDelta[] {
+    const turnOutput = takeTurnOutput(context);
+
+    if (
+      stopReason === "end_turn" &&
+      dialect.classifyStandaloneReply !== undefined &&
+      turnOutput !== undefined &&
+      !turnOutput.hasNonAssistantOutput &&
+      !turnOutput.capped
+    ) {
+      const failure = dialect.classifyStandaloneReply(
+        turnOutput.assistantText,
+        now(),
+      );
+
+      if (failure !== undefined) {
+        return [
+          ...flushOpenTurnWork(context, "failed"),
+          ...(failure.rateLimits === undefined
+            ? []
+            : ([
+                {
+                  kind: "provider.rateLimits",
+                  rateLimits: failure.rateLimits,
+                },
+              ] satisfies ThreadDelta[])),
+          {
+            kind: "provider.error",
+            message: failure.message,
+            detail: failure.detail,
+            errorInfo: failure.errorInfo,
+            settlesTurn: true,
+          },
+        ];
+      }
+    }
+
     const status = turnStatusForStopReason(stopReason);
     const notice = stopReasonNotice(stopReason);
 
@@ -977,6 +1420,7 @@ export function createAcpDeltaTranslator(
     const errorEnvelope = errorEnvelopeSchema.safeParse(event);
 
     if (errorEnvelope.success) {
+      takeTurnOutput(context);
       const detail = errorEnvelope.data.params?.message ?? "unknown error";
       const closed = flushOpenTurnWork(context, "failed");
       clearThreadCalls(context);
@@ -1020,6 +1464,7 @@ export function createAcpDeltaTranslator(
         }
 
         clearThreadCalls(context);
+        takeTurnOutput(context);
 
         return [{ kind: "turn.open" }];
       }
@@ -1046,6 +1491,7 @@ export function createAcpDeltaTranslator(
         }
 
         clearThreadCalls(context);
+        takeTurnOutput(context);
 
         return [
           { kind: "turn.open" },
@@ -1068,6 +1514,7 @@ export function createAcpDeltaTranslator(
         }
 
         const status = params.data.status;
+        takeTurnOutput(context);
 
         const turnStatus: ThreadEventTurnStatus =
           status === "skipped" ? "completed" : status;
@@ -1118,6 +1565,8 @@ export function createAcpDeltaTranslator(
         if (!params.success) {
           return [];
         }
+
+        noteNonAssistantOutput(context);
 
         if (mergeFsWriteIntoOpenToolCall(context, params.data)) {
           return [];

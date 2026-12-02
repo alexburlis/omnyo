@@ -1,3 +1,7 @@
+import type {
+  ProviderErrorInfo,
+  ProviderRateLimitState,
+} from "@omnyo/domain";
 import type { DeltaItemShape } from "@omnyo/provider-bridge-protocol";
 import { basename } from "node:path";
 import { z } from "zod";
@@ -48,6 +52,24 @@ export interface AcpDialect {
     params: unknown,
   ): AcpClientRequestOutcome | undefined;
   maintenance?: AcpMaintenanceDialect;
+  readonly modelCatalogSettle?: AcpModelCatalogSettle;
+  readonly elicitationDescriptionIsHeading?: boolean;
+  classifyStandaloneReply?(
+    text: string,
+    nowMs: number,
+  ): AcpTurnReplyClassification | undefined;
+}
+
+export interface AcpTurnReplyClassification {
+  readonly message: string;
+  readonly detail: string;
+  readonly errorInfo: ProviderErrorInfo;
+  readonly rateLimits?: ProviderRateLimitState;
+}
+
+export interface AcpModelCatalogSettle {
+  readonly quietMs: number;
+  readonly maxMs: number;
 }
 
 export interface AcpClientRequestOutcome {
@@ -437,6 +459,7 @@ export function compactionOutcomeForEndTurn(
 export const OMP_ACP_DIALECT: AcpDialect = {
   id: "omp",
   commandResult: ompCommandResult,
+  elicitationDescriptionIsHeading: true,
 };
 
 const openCodeCommandRawOutputSchema = z
@@ -498,6 +521,7 @@ function normalizeOpenCodeCommandEvent(
 export const OPENCODE_ACP_DIALECT: AcpDialect = {
   id: "opencode",
   normalizeCommandEvent: normalizeOpenCodeCommandEvent,
+  modelCatalogSettle: { quietMs: 2_000, maxMs: 10_000 },
 };
 
 const ANTIGRAVITY_CAPACITY_BANNER_PATTERN =
@@ -507,8 +531,130 @@ export function isAntigravityCapacityBanner(text: string): boolean {
   return ANTIGRAVITY_CAPACITY_BANNER_PATTERN.test(text.trim());
 }
 
+const ANTIGRAVITY_QUOTA_MAX_CHARS = 300;
+
+const ANTIGRAVITY_QUOTA_HEAD_PATTERN =
+  /^individual quota reached(?:\s+for\s+[^\n]+?)?(?:[.,:;!(]|\s*[-\u2013\u2014]|\s+resets?\s+in\b|$)/i;
+
+const ANTIGRAVITY_QUOTA_BARE_PATTERN =
+  /^individual quota reached(?:\s+for\s+[^\n]+?)?[.!]?$/i;
+
+const ANTIGRAVITY_RESETS_IN_PATTERN =
+  /\bresets?\s+in\s+((?:\d+(?:\.\d+)?\s*(?:d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:utes?|s)?)?|s(?:ec(?:onds?|s)?)?)(?=\d|[\s,.;:!?)]|$)[\s,]*)+)/i;
+
+const DURATION_TOKEN_PATTERN =
+  /(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:utes?|s)?)?|s(?:ec(?:onds?|s)?)?)/gi;
+
+function durationUnitMs(unit: string): number {
+  switch (unit[0]?.toLowerCase()) {
+    case "d":
+      return 86_400_000;
+    case "h":
+      return 3_600_000;
+    case "m":
+      return 60_000;
+    case "s":
+      return 1_000;
+    default:
+      return 0;
+  }
+}
+
+function parseAntigravityResetAtMs(text: string, nowMs: number): number | null {
+  const match = ANTIGRAVITY_RESETS_IN_PATTERN.exec(text);
+  const clause = match?.[1];
+
+  if (clause === undefined) {
+    return null;
+  }
+
+  let totalMs = 0;
+
+  for (const token of clause.matchAll(DURATION_TOKEN_PATTERN)) {
+    const amount = Number(token[1]);
+    const unit = token[2];
+
+    if (!Number.isFinite(amount) || unit === undefined) {
+      continue;
+    }
+
+    totalMs += amount * durationUnitMs(unit);
+  }
+
+  return Number.isFinite(totalMs) && totalMs > 0
+    ? Math.round(nowMs + totalMs)
+    : null;
+}
+
+function classifyAntigravityStandaloneReply(
+  text: string,
+  nowMs: number,
+): AcpTurnReplyClassification | undefined {
+  const trimmed = text.trim();
+
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > ANTIGRAVITY_QUOTA_MAX_CHARS ||
+    trimmed.startsWith(">") ||
+    trimmed.includes("```") ||
+    /\r?\n\s*\r?\n/.test(trimmed)
+  ) {
+    return undefined;
+  }
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  if (lines.length === 0 || lines.length > 2) {
+    return undefined;
+  }
+
+  if (lines.length === 2 && !/^resets?\s+in\b/i.test(lines[1] ?? "")) {
+    return undefined;
+  }
+
+  if (!ANTIGRAVITY_QUOTA_HEAD_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+
+  const resetsAtMs = parseAntigravityResetAtMs(trimmed, nowMs);
+
+  if (resetsAtMs === null && !ANTIGRAVITY_QUOTA_BARE_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+
+  return {
+    message: "Individual quota reached",
+    detail: trimmed,
+    errorInfo: {
+      category: "rate-limit",
+      providerCode: "individual_quota_reached",
+      httpStatusCode: null,
+    },
+    rateLimits: {
+      providerId: "antigravity",
+      status: "blocked",
+      kind: "subscription-window",
+      windows: [
+        {
+          providerKey: "individual_quota",
+          label: "Individual quota",
+          status: "blocked",
+          resetsAtMs,
+        },
+      ],
+      reachedReason: "rate_limit_reached",
+      overageStatus: null,
+      overageReason: null,
+    },
+  };
+}
+
 export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   id: "antigravity",
+  classifyStandaloneReply: classifyAntigravityStandaloneReply,
 };
 
 const BUILT_IN_DIALECTS: readonly AcpDialect[] = [

@@ -35,6 +35,12 @@ const forkReuseSourceId = flag("FAKE_ACP_FORK_REUSE_SOURCE_ID");
 
 const usageOnLoad = flag("FAKE_ACP_USAGE_ON_LOAD");
 
+const replayUserMessageOnLoad = flag("FAKE_ACP_REPLAY_ON_LOAD");
+
+const externalUserMessageAfterLoad = flag(
+  "FAKE_ACP_EXTERNAL_USER_AFTER_LOAD",
+);
+
 const usageSessionId = str("FAKE_ACP_USAGE_SESSION_ID");
 
 const modelConfig = flag("FAKE_ACP_MODEL_CONFIG");
@@ -86,6 +92,8 @@ const terminalAuthArgs = str("FAKE_ACP_TERMINAL_AUTH_ARGS");
 
 const sessionNewError = str("FAKE_ACP_SESSION_NEW_ERROR");
 
+const sessionNewErrorOnArg = str("FAKE_ACP_SESSION_NEW_ERROR_ON_ARG");
+
 const exitOnSessionNew = str("FAKE_ACP_EXIT_ON_SESSION_NEW");
 
 const sessionNewDelayMs = Number(str("FAKE_ACP_SESSION_NEW_DELAY_MS", "0"));
@@ -94,6 +102,10 @@ const updatesWithSessionResponse = flag(
   "FAKE_ACP_UPDATES_WITH_SESSION_RESPONSE",
 );
 
+const lateModel = str("FAKE_ACP_LATE_MODEL");
+
+const lateModelDelayMs = Number(str("FAKE_ACP_LATE_MODEL_DELAY_MS", "0"));
+
 const ignoreCancel = flag("FAKE_ACP_IGNORE_CANCEL");
 
 const resumeSession = flag("FAKE_ACP_RESUME_SESSION");
@@ -101,6 +113,8 @@ const resumeSession = flag("FAKE_ACP_RESUME_SESSION");
 const antigravitySystemPromptAppend = flag(
   "FAKE_ACP_ANTIGRAVITY_SYSTEM_PROMPT_APPEND",
 );
+
+const mcpHttpCapability = flag("FAKE_ACP_MCP_HTTP");
 
 let sessionBusyPromptsLeft = Number(str("FAKE_ACP_SESSION_BUSY_PROMPTS", "0"));
 
@@ -238,6 +252,13 @@ const notifyUpdate = (update, targetSessionId = activeSessionId) =>
     jsonrpc: "2.0",
     method: "session/update",
     params: { sessionId: targetSessionId, update },
+  });
+
+const notifyExtensionCompaction = (status, extra = {}) =>
+  send({
+    jsonrpc: "2.0",
+    method: "_cognition.ai/compaction",
+    params: { status, sessionId: activeSessionId, ...extra },
   });
 
 const messageChunk = (text) => ({
@@ -609,8 +630,47 @@ async function handlePrompt(message) {
     if (env.FAKE_ACP_COMPACT_AGENT_MESSAGE !== undefined) {
       notifyUpdate(messageChunk(env.FAKE_ACP_COMPACT_AGENT_MESSAGE));
     }
+
+    if (env.FAKE_ACP_COMPACT_EXTENSION === "1") {
+      setTimeout(() => {
+        notifyExtensionCompaction("started");
+        notifyExtensionCompaction("completed", { summary: "manual summary" });
+      }, UNPROMPTED_DELAY_MS);
+    }
+  } else if (text.includes("then-extension-compaction:")) {
+    const status = text.split("then-extension-compaction:")[1].trim();
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyExtensionCompaction("started");
+      setTimeout(() => {
+        notifyExtensionCompaction(status, {
+          summary: "Full conversation history saved at /tmp/history.jsonl",
+          ...(status === "failed" ? { error: "summary model rejected" } : {}),
+        });
+      }, UNPROMPTED_DELAY_MS * 4);
+    }, UNPROMPTED_DELAY_MS);
   } else if (text.includes("request-external-directory-permission")) {
     await runPermissionFixture(fixtures.permissionRequests.externalDir);
+  } else if (text.includes("request-tool-permission:")) {
+    const encoded = /request-tool-permission:(\S+)/.exec(text)?.[1] ?? "";
+    const toolCall = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8"),
+    );
+    const toolCallId = `perm-tool-custom-${Date.now()}`;
+
+    await runPermissionFixture({
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        status: "pending",
+        ...toolCall,
+      },
+      toolCall: { toolCallId, status: "pending", ...toolCall },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
   } else if (text.includes("request-permission")) {
     await runPermissionFixture(fixtures.permissionRequests.rm);
   } else if (text.includes("permission-probe")) {
@@ -740,6 +800,25 @@ async function handlePrompt(message) {
         status: "in_progress",
       });
     }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("echo-user-message")) {
+    notifyUpdate({
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "echoed user prompt" },
+    });
+    notifyUpdate(messageChunk("echo reply"));
+  } else if (text.includes("then-external-user-message")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyUpdate({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "From " },
+      });
+      notifyUpdate({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "another client" },
+      });
+      notifyUpdate(messageChunk("reply to other client"));
+    }, UNPROMPTED_DELAY_MS);
   } else if (text.includes("end-silently")) {
     notifyUpdate({ sessionUpdate: "usage_update", used: 100, size: 1000 });
   } else if (text.includes("hang")) {
@@ -753,8 +832,66 @@ async function handlePrompt(message) {
     selectedModel = "fake/strong";
     notifyUpdate({ sessionUpdate: "config_option_update", ...configState() });
     notifyUpdate(messageChunk(`selected-model:${selectedModel}`));
+  } else if (text.includes("echo-env:")) {
+    const names = text.split("echo-env:")[1].trim().split(",").filter(Boolean);
+    const values = Object.fromEntries(
+      names.map((name) => [name, env[name] ?? null]),
+    );
+    notifyUpdate(messageChunk(`env:${JSON.stringify(values)}`));
   } else if (matchedEcho) {
     notifyUpdate(messageChunk(matchedEcho[1]()));
+  } else if (text.includes("subagent-isolation")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "agent-1",
+      title: "Agent",
+      kind: "other",
+      status: "in_progress",
+    });
+    notifyUpdate(messageChunk("Main start. "));
+    notifyUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Child thought" },
+      _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+    });
+    notifyUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Child text" },
+      _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+    });
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "child-tool-1",
+      title: "Read",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: `${process.cwd()}/README.md` }],
+      _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+    });
+    notifyUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "child-tool-1",
+      status: "completed",
+      _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+    });
+    notifyUpdate(messageChunk("Main end."));
+    notifyUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "agent-1",
+      status: "completed",
+      rawOutput: "Done",
+    });
+  } else if (text.includes("tool-then-antigravity-quota")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-quota-quote",
+      title: "Read",
+      kind: "read",
+      status: "completed",
+    });
+    notifyUpdate(messageChunk("Individual quota reached. Resets in 3h."));
+  } else if (text.includes("antigravity-quota-reply")) {
+    notifyUpdate(messageChunk("Individual quota reached. Resets in 3h."));
   } else {
     notifyUpdate(messageChunk(`echo:${text}`));
   }
@@ -958,6 +1095,7 @@ async function handleMessage(message) {
         agentCapabilities: {
           loadSession,
           promptCapabilities: { image: false },
+          ...(mcpHttpCapability ? { mcpCapabilities: { http: true } } : {}),
           ...(forkSession || resumeSession
             ? {
                 sessionCapabilities: {
@@ -1022,8 +1160,13 @@ async function handleMessage(message) {
       if (exitOnSessionNew !== undefined)
         process.exit(Number(exitOnSessionNew));
 
-      if (sessionNewError !== undefined)
+      if (
+        sessionNewError !== undefined &&
+        (sessionNewErrorOnArg === undefined ||
+          process.argv.includes(sessionNewErrorOnArg))
+      ) {
         return sendError(message.id, -32603, sessionNewError);
+      }
 
       if (sessionNewDelayMs > 0) await sleep(sessionNewDelayMs);
       activeSessionId = sessionId;
@@ -1032,6 +1175,17 @@ async function handleMessage(message) {
         sessionId: activeSessionId,
         ...configState(),
       });
+
+      if (lateModel !== undefined) {
+        const lateSessionId = activeSessionId;
+        setTimeout(() => {
+          fakeModels.push({ value: lateModel, name: lateModel });
+          notifyUpdate(
+            { sessionUpdate: "config_option_update", ...configState() },
+            lateSessionId,
+          );
+        }, lateModelDelayMs);
+      }
 
       if (env.FAKE_ACP_STARTUP_BANNER !== undefined) {
         notifyUpdate(
@@ -1057,10 +1211,40 @@ async function handleMessage(message) {
         );
       }
 
+      if (replayUserMessageOnLoad) {
+        notifyUpdate(
+          {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: "replayed user" },
+          },
+          message.params?.sessionId,
+        );
+        notifyUpdate(
+          messageChunk("replayed reply"),
+          message.params?.sessionId,
+        );
+      }
+
       if (failLoad) return sendError(message.id, -32000, "session/load failed");
       activeSessionId = message.params?.sessionId;
 
-      return sendResult(message.id, configState());
+      sendResult(message.id, configState());
+
+      if (externalUserMessageAfterLoad) {
+        setTimeout(() => {
+          notifyUpdate({
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: "From " },
+          });
+          notifyUpdate({
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: "web chat" },
+          });
+          notifyUpdate(messageChunk("external reply"));
+        }, UNPROMPTED_DELAY_MS);
+      }
+
+      return;
     }
 
     case "session/resume": {

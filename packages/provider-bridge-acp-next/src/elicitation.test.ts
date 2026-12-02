@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { planAcpElicitation } from "./elicitation.js";
 
+function planGeneric(params: unknown) {
+  return planAcpElicitation(params, { descriptionIsHeading: false });
+}
+
+function planOmp(params: unknown) {
+  return planAcpElicitation(params, { descriptionIsHeading: true });
+}
+
 function form(properties: Record<string, unknown>, message = "Pick a plan") {
   return {
     sessionId: "s1",
@@ -21,7 +29,7 @@ function questions(plan: ReturnType<typeof planAcpElicitation>) {
 describe("planAcpElicitation", () => {
   it("turns each field kind into a question and decodes the answers back to typed content", () => {
     const plan = questions(
-      planAcpElicitation(
+      planGeneric(
         form({
           strategy: {
             type: "string",
@@ -111,7 +119,7 @@ describe("planAcpElicitation", () => {
 
   it("declines when an answer does not fit its field", () => {
     const plan = questions(
-      planAcpElicitation(form({ retries: { type: "integer" } })),
+      planGeneric(form({ retries: { type: "integer" } })),
     );
 
     for (const freeText of ["many", "2.5"]) {
@@ -130,7 +138,7 @@ describe("planAcpElicitation", () => {
 
   it("asks for a typed answer when a choice has more options than the card can list, and matches it by value or label", () => {
     const plan = questions(
-      planAcpElicitation(
+      planGeneric(
         form({
           branch: {
             type: "string",
@@ -162,7 +170,7 @@ describe("planAcpElicitation", () => {
   });
 
   it("shows a form without fields as accept or decline", () => {
-    const plan = questions(planAcpElicitation(form({}, "Deploy now?")));
+    const plan = questions(planGeneric(form({}, "Deploy now?")));
     expect(plan.payload.questions).toMatchObject([
       {
         prompt: "Deploy now?",
@@ -183,15 +191,93 @@ describe("planAcpElicitation", () => {
     ).toEqual({ action: "decline" });
   });
 
+  it("shows omp's lone question once when it is both the message and the field title", () => {
+    const plan = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "What goes into this change?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q0: {
+              type: "array",
+              title: "What goes into this change?",
+              description: "Search fixes",
+              items: {
+                anyOf: [
+                  { const: "Quick fixes", title: "Quick fixes" },
+                  { const: "Big indexes", title: "Big indexes" },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+
+    expect(plan.payload.questions[0]?.prompt).toBe(
+      "What goes into this change?\nSearch fixes",
+    );
+  });
+
+  it("heads omp's question with its field description and keeps each option's description (#7111)", () => {
+    const question = "Which color theme should this demo use?";
+
+    const plan = questions(
+      planOmp({
+        sessionId: "s1",
+        mode: "form",
+        message: question,
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q0: {
+              type: "string",
+              title: question,
+              description: "Theme",
+              oneOf: [
+                {
+                  const: "Light",
+                  title: "Light",
+                  description: "Use a light background and dark text.",
+                },
+                { const: "Dark", title: "Dark", description: "  " },
+              ],
+            },
+          },
+        },
+      }),
+    );
+
+    expect(plan.payload.questions).toEqual([
+      {
+        id: "q0",
+        prompt: question,
+        shortLabel: "Theme",
+        multiSelect: false,
+        options: [
+          {
+            value: "Light",
+            label: "Light",
+            description: "Use a light background and dark text.",
+          },
+          { value: "Dark", label: "Dark" },
+        ],
+        allowFreeText: false,
+      },
+    ]);
+  });
+
   it("refuses forms it cannot show, with the reason", () => {
     expect(
-      planAcpElicitation({ mode: "url", url: "https://example.com" }),
+      planGeneric({ mode: "url", url: "https://example.com" }),
     ).toEqual({
       kind: "unsupported",
       reason: 'Omnyo does not offer the "url" elicitation mode',
     });
     expect(
-      planAcpElicitation(
+      planGeneric(
         form(
           Object.fromEntries(
             ["a", "b", "c", "d", "e"].map((name) => [name, { type: "string" }]),
@@ -202,7 +288,7 @@ describe("planAcpElicitation", () => {
       kind: "unsupported",
       reason: "the form has 5 fields and Omnyo shows at most 4",
     });
-    expect(planAcpElicitation(form({ nested: { type: "object" } }))).toEqual({
+    expect(planGeneric(form({ nested: { type: "object" } }))).toEqual({
       kind: "unsupported",
       reason: 'Omnyo cannot show the field "nested"',
     });

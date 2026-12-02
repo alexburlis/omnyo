@@ -18,6 +18,7 @@ interface AcpDynamicToolBridge {
   host: string;
   port: number;
   server: Server;
+  sockets: Set<Socket>;
   token: string;
 }
 
@@ -171,14 +172,25 @@ export function createDynamicToolBridgeManager(deps: {
     const startingPromise = new Promise<AcpDynamicToolBridge>(
       (resolveBridge, rejectBridge) => {
         const host = "127.0.0.1";
+        const sockets = new Set<Socket>();
 
         const server = createServer((socket) => {
           socket.on("error", () => {});
 
           if (bridgeState.kind === "ready") {
+            sockets.add(socket);
+            socket.once("close", () => sockets.delete(socket));
             handleDynamicToolBridgeSocket(bridgeState.bridge, socket);
           } else if (bridgeState.kind === "starting") {
-            void bridgeState.promise.then((bridge) => {
+            sockets.add(socket);
+            socket.once("close", () => sockets.delete(socket));
+            void startingPromise.then((bridge) => {
+              if (bridgeState.kind === "closed") {
+                socket.destroy();
+
+                return;
+              }
+
               handleDynamicToolBridgeSocket(bridge, socket);
             });
           } else {
@@ -202,6 +214,7 @@ export function createDynamicToolBridgeManager(deps: {
             host,
             port: address.port,
             server,
+            sockets,
             token: randomBytes(32).toString("hex"),
           };
 
@@ -273,14 +286,18 @@ export function createDynamicToolBridgeManager(deps: {
           ? await previous.promise.catch(() => null)
           : null;
 
+    if (!dynamicToolBridge) {
+      return;
+    }
+
+    const { server, sockets } = dynamicToolBridge;
+
     await new Promise<void>((resolveClose) => {
-      if (!dynamicToolBridge) {
-        resolveClose();
+      server.close(() => resolveClose());
 
-        return;
+      for (const socket of sockets) {
+        socket.destroy();
       }
-
-      dynamicToolBridge.server.close(() => resolveClose());
     });
   }
 

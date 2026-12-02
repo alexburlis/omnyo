@@ -26,6 +26,7 @@ const NORMALIZED_ACP_METHODS = new Set<string>([
 ]);
 
 const NORMALIZED_ACP_UPDATE_KINDS = new Set<string>([
+  "user_message_chunk",
   "agent_message_chunk",
   "agent_thought_chunk",
   "tool_call",
@@ -33,13 +34,14 @@ const NORMALIZED_ACP_UPDATE_KINDS = new Set<string>([
   "plan",
   "usage_update",
   "session_info_update",
+  "compaction_update",
 ]);
 
 const NOISE_ACP_UPDATE_KINDS = new Set<string>([
-  "user_message_chunk",
   "available_commands_update",
   "current_mode_update",
   "config_option_update",
+  "compaction_summary_chunk",
 ]);
 
 interface AcpMethodRawEvent {

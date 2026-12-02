@@ -1,4 +1,5 @@
 import path from "node:path";
+import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { threadScope, turnScope, type ThreadEvent } from "@omnyo/domain";
 import type { ProviderRuntimeEvent } from "@omnyo/provider-bridge-protocol/bridge-kit";
@@ -23,9 +24,12 @@ const NON_EMPTY = /^.+$/u;
 
 const SESSION_CWD = "/workspace";
 
-function createHarness(options: { cwd?: string; dialectId?: string } = {}) {
+function createHarness(
+  options: { cwd?: string; dialectId?: string; now?: () => number } = {},
+) {
   const translator = createAcpDeltaTranslator({
     cwd: options.cwd ?? SESSION_CWD,
+    ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.dialectId
       ? {
           dialect: resolveAcpDialect({
@@ -185,9 +189,10 @@ describe("acp delta translation (bridge-shared invariants)", () => {
     );
   });
 
-  it("settles both items at turn end when a non-terminal update changed the item type", () => {
+  it("settles the refreshed item at turn end when a non-terminal update changed the item type", () => {
     const h = startedHarness();
-    h.translate(
+
+    const started = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-2",
@@ -196,7 +201,10 @@ describe("acp delta translation (bridge-shared invariants)", () => {
         status: "in_progress",
       }),
     );
-    h.translate(
+
+    const startedItemId = startedIdOf(started);
+
+    const refreshed = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-2",
@@ -206,11 +214,22 @@ describe("acp delta translation (bridge-shared invariants)", () => {
         ],
       }),
     );
+
+    expect(refreshed).toEqual([
+      expect.objectContaining({
+        type: "item/started",
+        item: expect.objectContaining({
+          id: startedItemId,
+          type: "fileChange",
+        }),
+      }),
+    ]);
+
     expect(
-      completedItems(h.translate(turnCompletedEvent("end_turn")))
-        .map((i) => i.type)
-        .sort(),
-    ).toEqual(["fileChange", "toolCall"]);
+      completedItems(h.translate(turnCompletedEvent("end_turn"))).map(
+        (i) => i.type,
+      ),
+    ).toEqual(["fileChange"]);
   });
 
   it("keeps unmatched fs writes standalone with distinct item ids", () => {
@@ -1165,8 +1184,8 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     expect(
       h.translate(
         updateEvent({
-          sessionUpdate: "user_message_chunk",
-          content: { type: "text", text: "replayed" },
+          sessionUpdate: "compaction_summary_chunk",
+          content: { type: "text", text: "ignored" },
         }),
       ),
     ).toEqual([]);
@@ -1174,6 +1193,88 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       h.translate(updateEvent({ sessionUpdate: "totally_new_update" })),
     ).toMatchObject([
       { type: "provider/unhandled", rawType: "acp/update:totally_new_update" },
+    ]);
+  });
+
+  it("coalesces user_message_chunk updates into a single provider userMessage before agent output or turn end", () => {
+    const h = startedHarness();
+
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "From " },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "" },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "web chat" },
+        }),
+      ),
+    ).toEqual([]);
+
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Hello!" },
+        }),
+      ),
+    ).toMatchObject([
+      {
+        type: "item/completed",
+        item: {
+          type: "userMessage",
+          content: [{ type: "text", text: "From web chat" }],
+        },
+      },
+      {
+        type: "item/started",
+        item: { type: "agentMessage", text: "" },
+      },
+      {
+        type: "item/agentMessage/delta",
+        delta: "Hello!",
+      },
+    ]);
+
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "Follow-up" },
+        }),
+      ),
+    ).toMatchObject([
+      {
+        type: "item/completed",
+        item: { type: "agentMessage", text: "Hello!" },
+      },
+    ]);
+
+    expect(h.translate(turnCompletedEvent("end_turn"))).toMatchObject([
+      {
+        type: "item/completed",
+        item: {
+          type: "userMessage",
+          content: [{ type: "text", text: "Follow-up" }],
+        },
+      },
+      {
+        type: "turn/completed",
+        status: "completed",
+      },
     ]);
   });
 });
@@ -1400,6 +1501,112 @@ describe("acp delta translation (native kinds → core kinds)", () => {
         rawInput: {},
       }),
     ).toMatchObject({ type: "fileRead", path: "/home/user/project/README.md" });
+  });
+
+  it.each([
+    [
+      { locations: [{ path: "/workspace/capture.png" }] },
+      "/workspace/capture.png",
+    ],
+    [{ locations: [{ path: "/workspace/photo.jpg" }] }, "/workspace/photo.jpg"],
+    [
+      { rawInput: { file_path: "assets/photo.JPEG" } },
+      path.resolve(SESSION_CWD, "assets/photo.JPEG"),
+    ],
+    [
+      { locations: [{ path: "~/animation.gif" }] },
+      path.join(homedir(), "animation.gif"),
+    ],
+    [
+      { title: "Read `./assets/preview.webp`" },
+      path.resolve(SESSION_CWD, "assets/preview.webp"),
+    ],
+    [{ rawInput: { path: "/workspace/bitmap.bmp" } }, "/workspace/bitmap.bmp"],
+  ])(
+    "previews a local image read through one stable lifecycle: %j",
+    (source, imagePath) => {
+      const harness = createHarness();
+      harness.translate(turnStartedEvent());
+
+      const started = harness.translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: "local-image",
+          kind: "read",
+          status: "in_progress",
+          ...source,
+        }),
+      );
+
+      const completed = harness.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local-image",
+          status: "completed",
+        }),
+      );
+
+      expect(started).toHaveLength(1);
+      expect(completed).toHaveLength(1);
+      const startedEvent = started[0];
+      const completedEvent = completed[0];
+
+      if (
+        startedEvent?.type !== "item/started" ||
+        completedEvent?.type !== "item/completed"
+      ) {
+        throw new Error("Expected one started and one completed image item");
+      }
+
+      const image = {
+        type: "imageView",
+        path: imagePath,
+        presentation: {
+          label: { pending: "Viewing image", completed: "Viewed image" },
+          icon: { glyph: "Eye" },
+          title: path.basename(imagePath),
+        },
+      };
+
+      expect(startedEvent.item).toMatchObject(image);
+      expect(completedEvent.item).toMatchObject({
+        ...image,
+        id: startedEvent.item.id,
+      });
+      expect(
+        completedItems(harness.translate(turnCompletedEvent("end_turn"))),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    "/workspace/notes.md",
+    "/workspace/picture.png.txt",
+    "https://images.invalid/capture.png",
+    "file:///workspace/capture.png",
+    "//images.invalid/capture.png",
+    "~another/capture.png",
+  ])("keeps non-local-image reads out of imageView: %s", (readPath) => {
+    expect(
+      openItem({
+        toolCallId: "ordinary-read",
+        kind: "read",
+        locations: [{ path: readPath }],
+      }),
+    ).toMatchObject({ type: "fileRead" });
+  });
+
+  it.each([
+    ["~/notes/plan.md", path.join(homedir(), "notes/plan.md")],
+    ["https://example.invalid/plan.md", "https://example.invalid/plan.md"],
+  ])("resolves an edit path %s like a read path", (editPath, expected) => {
+    expect(
+      openItem({
+        toolCallId: "edit-path",
+        kind: "edit",
+        locations: [{ path: editPath }],
+      }),
+    ).toMatchObject({ type: "fileChange", changes: [{ path: expected }] });
   });
 
   it("keeps a read with no path a generic tool that presents as a read", () => {
@@ -2170,6 +2377,208 @@ describe("acp delta translation (raw payloads and real results)", () => {
     expect(bound.event?.kind).toBe("edit");
     expect(bound.event?.title).toBe("Editing notes.md");
   });
+
+  it.each([
+    {
+      name: "Read",
+      toolCallId: "deferred-read",
+      kind: "read" as const,
+      title: "Read",
+      rawInput: { file_path: "/repo/src/index.ts" },
+      expectedItem: {
+        type: "fileRead",
+        path: "/repo/src/index.ts",
+      },
+      expectedTitle: "index.ts",
+    },
+    {
+      name: "Glob",
+      toolCallId: "deferred-glob",
+      kind: "search" as const,
+      title: "Glob",
+      rawInput: { glob: "**/*.ts" },
+      expectedItem: {
+        type: "search",
+        mode: "path",
+        query: "**/*.ts",
+      },
+      expectedTitle: "**/*.ts",
+    },
+    {
+      name: "Grep",
+      toolCallId: "deferred-grep",
+      kind: "search" as const,
+      title: "Grep",
+      rawInput: { pattern: "needle", path: "src" },
+      expectedItem: {
+        type: "search",
+        mode: "content",
+        query: "needle",
+        path: "src",
+      },
+      expectedTitle: "needle",
+    },
+    {
+      name: "Fetch",
+      toolCallId: "deferred-fetch",
+      kind: "fetch" as const,
+      title: "Fetch",
+      rawInput: { url: "https://example.com" },
+      expectedItem: {
+        type: "webFetch",
+        url: "https://example.com",
+      },
+      expectedTitle: "https://example.com",
+    },
+    {
+      name: "Edit",
+      toolCallId: "deferred-edit",
+      kind: "edit" as const,
+      title: "Edit",
+      rawInput: { file_path: "/repo/src/app.ts" },
+      initialItem: {
+        type: "fileChange",
+        presentation: {
+          label: { pending: "Editing file", completed: "Edited file" },
+        },
+      },
+      expectedItem: {
+        type: "fileChange",
+        changes: [{ path: "/repo/src/app.ts", kind: "update" }],
+      },
+      expectedTitle: "app.ts",
+    },
+  ])(
+    "refreshes $name presentation when late rawInput arrives on tool_call_update",
+    ({
+      toolCallId,
+      kind,
+      title,
+      rawInput,
+      initialItem,
+      expectedItem,
+      expectedTitle,
+    }) => {
+      const h = startedHarness();
+
+      const opened = h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title,
+          kind,
+          status: "in_progress",
+        }),
+      );
+
+      const initial = opened.find((event) => event.type === "item/started");
+
+      const initialStartedItem =
+        initial?.type === "item/started" ? initial.item : undefined;
+
+      expect(initialStartedItem).toMatchObject(
+        initialItem ?? {
+          type: "toolCall",
+          presentation: expect.objectContaining({ title }),
+        },
+      );
+
+      const lateUpdate = {
+        sessionUpdate: "tool_call_update" as const,
+        toolCallId,
+        status: "in_progress" as const,
+        rawInput,
+      };
+
+      const refreshed = h.translate(updateEvent(lateUpdate));
+      expect(refreshed).toEqual([
+        expect.objectContaining({
+          type: "item/started",
+          item: expect.objectContaining({
+            id: initialStartedItem?.id,
+            ...expectedItem,
+            presentation: expect.objectContaining({ title: expectedTitle }),
+          }),
+        }),
+      ]);
+
+      expect(h.translate(updateEvent(lateUpdate))).toEqual([]);
+
+      const completed = completedItems(
+        h.translate(
+          updateEvent({
+            sessionUpdate: "tool_call_update",
+            toolCallId,
+            status: "completed",
+          }),
+        ),
+      );
+
+      expect(completed).toEqual([
+        expect.objectContaining({
+          id: initialStartedItem?.id,
+          ...expectedItem,
+          presentation: expect.objectContaining({ title: expectedTitle }),
+        }),
+      ]);
+    },
+  );
+
+  it("preserves late rawInput args on generic tool completion without redundant item.open", () => {
+    const h = startedHarness();
+
+    const opened = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "deferred-tool",
+        title: "custom_tool",
+        kind: "other",
+        status: "in_progress",
+      }),
+    );
+
+    const initial = opened.find((event) => event.type === "item/started");
+
+    const initialStartedItem =
+      initial?.type === "item/started" ? initial.item : undefined;
+
+    expect(initialStartedItem).toMatchObject({
+      type: "toolCall",
+      tool: "other",
+      presentation: expect.objectContaining({ title: "custom_tool" }),
+    });
+
+    const lateUpdate = {
+      sessionUpdate: "tool_call_update" as const,
+      toolCallId: "deferred-tool",
+      status: "in_progress" as const,
+      rawInput: { target: "alpha" },
+    };
+
+    expect(h.translate(updateEvent(lateUpdate))).toEqual([]);
+
+    const completed = completedItems(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "deferred-tool",
+          status: "completed",
+        }),
+      ),
+    );
+
+    expect(completed).toEqual([
+      expect.objectContaining({
+        id: initialStartedItem?.id,
+        type: "toolCall",
+        arguments: { target: "alpha" },
+        status: "completed",
+        presentation: expect.objectContaining({
+          title: "custom_tool",
+        }),
+      }),
+    ]);
+  });
 });
 
 describe("acp delta translation (dialects)", () => {
@@ -2647,5 +3056,425 @@ describe("acp delta translation (Omnyo-injected tools)", () => {
       "toolCall",
     ]);
     expect(settled[1]).toMatchObject({ tool: "ask_user_question" });
+  });
+});
+
+describe("acp delta translation (claudeCode parentToolUseId subagent isolation)", () => {
+  it("keeps the main assistant message unsplit and scopes subagent text, reasoning, and tool calls to parentToolCallId", () => {
+    const h = createHarness();
+
+    const events = [
+      turnStartedEvent(),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agent-parent-1",
+        title: "Agent",
+        kind: "other",
+        status: "in_progress",
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Main part 1. " },
+      }),
+      updateEvent({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Subagent thinking." },
+        _meta: { claudeCode: { parentToolUseId: "agent-parent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Subagent part 1. " },
+        _meta: { claudeCode: { parentToolUseId: "agent-parent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "child-read-1",
+        title: "Read",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: `${SESSION_CWD}/src/a.ts` }],
+        _meta: { claudeCode: { parentToolUseId: "agent-parent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "child-read-1",
+        status: "completed",
+        _meta: { claudeCode: { parentToolUseId: "agent-parent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Subagent part 2." },
+        _meta: { claudeCode: { parentToolUseId: "agent-parent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Main part 2." },
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "agent-parent-1",
+        status: "completed",
+        rawOutput: "Agent result",
+      }),
+      turnCompletedEvent("end_turn"),
+    ].flatMap((event) => h.translate(event));
+
+    const parentId = h.assembler.getAppItemId(THREAD_ID, "agent-parent-1");
+    expect(parentId).toBeDefined();
+
+    const completed = completedItems(events);
+
+    const mainMessages = completed.filter(
+      (item) =>
+        item.type === "agentMessage" && item.parentToolCallId === undefined,
+    );
+
+    expect(mainMessages).toHaveLength(1);
+    expect(mainMessages[0]).toMatchObject({
+      type: "agentMessage",
+      text: "Main part 1. Main part 2.",
+    });
+
+    const subagentReasoning = completed.filter(
+      (item) => item.type === "reasoning" && item.parentToolCallId === parentId,
+    );
+
+    expect(subagentReasoning).toHaveLength(1);
+    expect(subagentReasoning[0]).toMatchObject({
+      type: "reasoning",
+      content: ["Subagent thinking."],
+      parentToolCallId: parentId,
+    });
+
+    const subagentMessages = completed.filter(
+      (
+        item,
+      ): item is Extract<
+        (typeof completed)[number],
+        { type: "agentMessage" }
+      > => item.type === "agentMessage" && item.parentToolCallId === parentId,
+    );
+
+    expect(subagentMessages.map((item) => item.text)).toEqual([
+      "Subagent part 1. ",
+      "Subagent part 2.",
+    ]);
+
+    const subagentRead = completed.find(
+      (item) => item.type === "fileRead" && item.parentToolCallId === parentId,
+    );
+
+    expect(subagentRead).toMatchObject({
+      type: "fileRead",
+      path: `${SESSION_CWD}/src/a.ts`,
+      status: "completed",
+      parentToolCallId: parentId,
+    });
+
+    const startedChildRead = events.find(
+      (event) =>
+        event.type === "item/started" &&
+        event.item.type === "fileRead" &&
+        event.item.parentToolCallId === parentId,
+    );
+
+    expect(startedChildRead).toBeDefined();
+  });
+
+  it("isolates concurrent subagents, closes open subagent streams on turn end, and ignores subagent usage updates", () => {
+    const h = createHarness();
+
+    const events = [
+      turnStartedEvent(),
+      updateEvent({
+        sessionUpdate: "usage_update",
+        used: 1200,
+        size: 200_000,
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agent-1",
+        title: "Agent",
+        kind: "other",
+        status: "in_progress",
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agent-2",
+        title: "Agent",
+        kind: "other",
+        status: "in_progress",
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "One" },
+        _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Two" },
+        _meta: { claudeCode: { parentToolUseId: "agent-2" } },
+      }),
+      updateEvent({
+        sessionUpdate: "usage_update",
+        used: 99_999,
+        size: 100_000,
+        _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "cmd-1",
+        title: "Bash",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "echo hi" },
+        _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "cmd-1",
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "hi\n" } }],
+        _meta: { claudeCode: { parentToolUseId: "agent-1" } },
+      }),
+      turnCompletedEvent("end_turn"),
+    ].flatMap((event) => h.translate(event));
+
+    const parent1 = h.assembler.getAppItemId(THREAD_ID, "agent-1");
+    const parent2 = h.assembler.getAppItemId(THREAD_ID, "agent-2");
+    expect(parent1).toBeDefined();
+    expect(parent2).toBeDefined();
+
+    const completed = completedItems(events);
+    expect(
+      completed.filter(
+        (item) =>
+          item.type === "agentMessage" && item.parentToolCallId === parent1,
+      ),
+    ).toMatchObject([{ text: "One", parentToolCallId: parent1 }]);
+    expect(
+      completed.filter(
+        (item) =>
+          item.type === "agentMessage" && item.parentToolCallId === parent2,
+      ),
+    ).toMatchObject([{ text: "Two", parentToolCallId: parent2 }]);
+    expect(
+      completed.find(
+        (item) =>
+          item.type === "commandExecution" && item.parentToolCallId === parent1,
+      ),
+    ).toMatchObject({
+      type: "commandExecution",
+      status: "completed",
+      parentToolCallId: parent1,
+    });
+
+    const contextUsages = events.filter(
+      (event) => event.type === "thread/contextWindowUsage/updated",
+    );
+
+    expect(contextUsages).toHaveLength(1);
+    expect(contextUsages[0]).toMatchObject({
+      contextWindowUsage: { usedTokens: 1200, modelContextWindow: 200_000 },
+    });
+  });
+});
+
+describe("antigravity quota notice translation", () => {
+  function createAntigravityHarness(nowMs = 1_700_000_000_000) {
+    return createHarness({ dialectId: "antigravity", now: () => nowMs });
+  }
+
+  it("fails the turn with rate-limit errorInfo and blocked rateLimits when Antigravity emits a standalone quota notice", () => {
+    const nowMs = 1_700_000_000_000;
+    const { translate } = createAntigravityHarness(nowMs);
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Individual quota reached" },
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: " for Claude Opus. Resets in 3h." },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/rateLimits/updated",
+        rateLimits: {
+          providerId: "antigravity",
+          status: "blocked",
+          kind: "subscription-window",
+          windows: [
+            {
+              providerKey: "individual_quota",
+              label: "Individual quota",
+              status: "blocked",
+              resetsAtMs: nowMs + 3 * 60 * 60 * 1_000,
+            },
+          ],
+          reachedReason: "rate_limit_reached",
+          overageStatus: null,
+          overageReason: null,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Individual quota reached",
+        detail: "Individual quota reached for Claude Opus. Resets in 3h.",
+        errorInfo: {
+          category: "rate-limit",
+          providerCode: "individual_quota_reached",
+          httpStatusCode: null,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("fails the turn with null resetsAtMs when Antigravity quota notice omits reset duration", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Individual quota reached." },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/rateLimits/updated",
+        rateLimits: expect.objectContaining({
+          status: "blocked",
+          kind: "subscription-window",
+          windows: [
+            expect.objectContaining({
+              status: "blocked",
+              resetsAtMs: null,
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("does not fail a tool-using Antigravity turn that quotes the quota notice", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "Read",
+        kind: "read",
+        status: "completed",
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "Individual quota reached. Resets in 3h.",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "completed",
+      }),
+    );
+    expect(endEvents.some((event) => event.type === "provider/error")).toBe(
+      false,
+    );
+  });
+
+  it("does not fail an Antigravity turn that discusses or quotes the quota notice in prose", () => {
+    const { translate } = createAntigravityHarness();
+
+    for (const reply of [
+      'The error says: "Individual quota reached. Resets in 3h."',
+      "Individual quota reached means your account hit its usage cap.",
+      "> Individual quota reached. Resets in 3h.",
+    ]) {
+      translate({
+        jsonrpc: "2.0",
+        method: ACP_TURN_STARTED_METHOD,
+        params: { threadId: THREAD_ID },
+      });
+      translate(
+        updateEvent({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: reply },
+        }),
+      );
+      const endEvents = translate(turnCompletedEvent("end_turn"));
+      expect(endEvents).toContainEqual(
+        expect.objectContaining({
+          type: "turn/completed",
+          status: "completed",
+        }),
+      );
+    }
+  });
+
+  it("does not fail a generic ACP turn with the same text", () => {
+    const { translate } = createHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "Individual quota reached. Resets in 3h.",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "completed",
+      }),
+    );
   });
 });

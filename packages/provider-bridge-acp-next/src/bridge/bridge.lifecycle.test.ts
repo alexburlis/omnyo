@@ -436,6 +436,47 @@ describe("acp bridge lifecycle and recovery", () => {
     expect(env.agentMessageTexts()).not.toContain("echo:/compact");
   });
 
+  it("shows one compaction row when the agent reports /compact afterwards through a vendor extension notification", async () => {
+    const { providerThreadId } = await env.startThread({
+      envVars: { FAKE_ACP_COMPACT_EXTENSION: "1" },
+    });
+
+    const turnRes = await env.sendTurn("turn/start", providerThreadId, {
+      input: compactCommandInput(),
+    });
+
+    expect(turnRes.error).toBeUndefined();
+    expect(await env.waitForTurnCompleted()).toMatchObject({
+      status: "completed",
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    const nextTurnRes = await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "after compaction", mentions: [] }],
+    });
+
+    expect(nextTurnRes.error).toBeUndefined();
+    await env.waitFor(
+      () =>
+        env.threadEventsOfType("turn/completed").length === 2
+          ? true
+          : undefined,
+      "turn after compaction",
+    );
+    expect(env.threadEventsOfType("thread/compacted")).toHaveLength(1);
+    expect(
+      env
+        .threadEventsOfType("item/started")
+        .filter(
+          (event) =>
+            (event.item as { type?: string } | undefined)?.type ===
+            "contextCompaction",
+        ),
+    ).toHaveLength(1);
+    expect(env.threadEventsOfType("turn/started")).toHaveLength(2);
+  });
+
   it("fails the compaction turn legibly when the agent rejects the request", async () => {
     const { providerThreadId } = await env.startThread({
       envVars: { FAKE_ACP_PROMPT_ERROR: "1" },
@@ -1550,6 +1591,221 @@ describe("acp bridge: work the agent starts on its own", () => {
     expect(env.agentMessageTexts().at(-1)).toBe("echo:what is running?");
   });
 
+  it("keeps the active turn environment during an unsolicited agent turn steer and applies env changes on the next turn/start", async () => {
+    const requestLog = join(env.workspaceDir, "steer-env-agent-turn.jsonl");
+
+    const initialEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_OPTIONS_ENV: "A-options",
+      ACP_INHERITED_ENV: "A-inherited",
+    };
+
+    const { providerThreadId } = await env.startThread({ envVars: initialEnv });
+    await env.completeTurnWith(providerThreadId, "then-unprompted-open-tool");
+    await waitForTurnStartedCount(2);
+
+    const nextLaunchEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_LAUNCH_ENV: "B-launch",
+      ACP_INHERITED_ENV: "B-from-launch",
+    };
+
+    const nextOptionsEnv = {
+      ACP_OPTIONS_ENV: "B-options",
+      ACP_INHERITED_ENV: "B-from-options",
+    };
+
+    const steer = await env.sendTurn("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-2",
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    });
+
+    expect(steer.error).toBeUndefined();
+    await env.waitFor(
+      () => (turnStatuses().length === 2 ? true : undefined),
+      "steered agent turn completion",
+    );
+    expect(env.notifications("session/replaced")).toEqual([]);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "A-options",
+        ACP_LAUNCH_ENV: null,
+        ACP_INHERITED_ENV: "A-inherited",
+      })}`,
+    );
+
+    await env.completeTurnWith(
+      providerThreadId,
+      "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+      executionOptions({
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    );
+    expect(env.notifications("session/replaced")).toHaveLength(1);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "B-options",
+        ACP_LAUNCH_ENV: "B-launch",
+        ACP_INHERITED_ENV: "B-from-options",
+      })}`,
+    );
+
+    const requests = loggedAcpRequests(requestLog);
+    expect(
+      requests.filter((entry) => entry.method === "initialize"),
+    ).toHaveLength(2);
+    expect(
+      requests.filter((entry) => entry.method === "session/new"),
+    ).toHaveLength(1);
+    expect(
+      requests
+        .filter((entry) => entry.method === "session/load")
+        .map((entry) => entry.params?.sessionId),
+    ).toEqual([providerThreadId]);
+  });
+
+  it("surfaces external user_message_chunk when no omnyo prompt is active and suppresses echoed user_message_chunk during a turn", async () => {
+    const { providerThreadId } = await env.startThread();
+
+    const providerUserMessages = () =>
+      env
+        .threadEventsOfType("item/completed")
+        .map(
+          (event) =>
+            event.item as
+              | {
+                  type?: string;
+                  content?: Array<{ type?: string; text?: string }>;
+                }
+              | undefined,
+        )
+        .filter((item) => item?.type === "userMessage")
+        .map((item) =>
+          (item?.content ?? [])
+            .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
+            .join(""),
+        );
+
+    await env.completeTurnWith(providerThreadId, "echo-user-message");
+    expect(providerUserMessages()).toEqual([]);
+    expect(env.agentMessageTexts()).toEqual(["echo reply"]);
+    expect(env.threadEventsOfType("provider/unhandled")).toEqual([]);
+
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      await env.completeTurnWith(providerThreadId, "then-external-user-message");
+      await waitForTurnStartedCount(3);
+      await env.waitFor(
+        () =>
+          env.agentMessageTexts().includes("reply to other client")
+            ? true
+            : undefined,
+        "external user message reply",
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await env.waitFor(
+        () => (turnStatuses().length === 3 ? true : undefined),
+        "external user turn completion",
+      );
+
+      expect(providerUserMessages()).toEqual(["From another client"]);
+      expect(env.agentMessageTexts()).toEqual([
+        "echo reply",
+        "prompted reply",
+        "reply to other client",
+      ]);
+      expect(env.threadEventsOfType("provider/unhandled")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops session/load replayed user_message_chunk and surfaces live external user_message_chunk after resume", async () => {
+    const first = await env.startThread({
+      envVars: {
+        FAKE_ACP_LOAD_SESSION: "1",
+      },
+    });
+
+    await env.stopThread(first.providerThreadId);
+
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      await env.rawRequest("thread/resume", {
+        threadId: first.appThreadId,
+        cwd: env.workspaceDir,
+        instructionMode: "append",
+        options: executionOptions({
+          providerOptions: {
+            acpLaunchSpec: acpLaunchSpec({
+              envVars: {
+                FAKE_ACP_LOAD_SESSION: "1",
+                FAKE_ACP_REPLAY_ON_LOAD: "1",
+                FAKE_ACP_EXTERNAL_USER_AFTER_LOAD: "1",
+              },
+            }),
+          },
+        }),
+        providerThreadId: first.providerThreadId,
+      });
+      env.registerThread(first.appThreadId, first.providerThreadId);
+      await waitForTurnStartedCount(1);
+      await env.waitFor(
+        () =>
+          env.agentMessageTexts().includes("external reply") ? true : undefined,
+        "post-load external reply",
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await env.waitFor(
+        () => (turnStatuses().length === 1 ? true : undefined),
+        "post-load external turn completion",
+      );
+
+      const providerUserMessages = env
+        .threadEventsOfType("item/completed")
+        .map(
+          (event) =>
+            event.item as
+              | {
+                  type?: string;
+                  content?: Array<{ type?: string; text?: string }>;
+                }
+              | undefined,
+        )
+        .filter((item) => item?.type === "userMessage")
+        .map((item) =>
+          (item?.content ?? [])
+            .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
+            .join(""),
+        );
+
+      expect(providerUserMessages).toEqual(["From web chat"]);
+      expect(env.agentMessageTexts()).toEqual(["external reply"]);
+      expect(env.threadEventsOfType("provider/unhandled")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a permission request the agent raises with no prompt in flight instead of cancelling it", async () => {
     const { appThreadId, providerThreadId } = await env.startThread({
       permissionMode: "accept-edits",
@@ -1600,6 +1856,50 @@ describe("acp bridge: work the agent starts on its own", () => {
       "failed agent turn",
     );
     expect(turnStatuses()).toEqual(["completed", "failed"]);
+  });
+
+  it("shows a compaction the agent reports through a vendor extension notification", async () => {
+    const { providerThreadId } = await env.startThread();
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      await env.completeTurnWith(
+        providerThreadId,
+        "then-extension-compaction:completed",
+      );
+      await waitForTurnStartedCount(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(turnStatuses()).toEqual(["completed"]);
+
+      await env.waitFor(
+        () =>
+          env.threadEventsOfType("thread/compacted").length === 1
+            ? true
+            : undefined,
+        "extension compaction end",
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await env.waitFor(
+        () => (turnStatuses().length === 2 ? true : undefined),
+        "agent turn completion",
+      );
+      expect(turnStatuses()).toEqual(["completed", "completed"]);
+
+      const compactionItems = (type: string) =>
+        env
+          .threadEventsOfType(type)
+          .filter(
+            (event) =>
+              (event.item as { type?: string } | undefined)?.type ===
+              "contextCompaction",
+          );
+
+      expect(compactionItems("item/started")).toHaveLength(1);
+      expect(compactionItems("item/completed")).toHaveLength(1);
+      expect(env.threadEventsOfType("provider/unhandled")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -2302,4 +2602,67 @@ describe("acp bridge: live session state", () => {
       "--dangerously-skip-permissions",
     );
   }, 20_000);
+
+  it("isolates subagent session updates tagged with _meta.claudeCode.parentToolUseId from the main assistant message", async () => {
+    const { providerThreadId } = await env.startThread();
+    await env.completeTurnWith(
+      providerThreadId,
+      "subagent-isolation",
+      executionOptions({}),
+    );
+
+    const completed = env
+      .threadEventsOfType("item/completed")
+      .flatMap((event) =>
+        typeof event.item === "object" && event.item !== null
+          ? [event.item as Record<string, unknown>]
+          : [],
+      );
+
+    const parentAgent = completed.find((item) => item.type === "toolCall");
+    expect(parentAgent).toBeDefined();
+    const parentId = parentAgent?.id;
+
+    const mainMessages = completed.filter(
+      (item) =>
+        item.type === "agentMessage" && item.parentToolCallId === undefined,
+    );
+
+    expect(mainMessages).toHaveLength(1);
+    expect(mainMessages[0]).toMatchObject({
+      type: "agentMessage",
+      text: "Main start. Main end.",
+    });
+
+    expect(
+      completed.find(
+        (item) =>
+          item.type === "reasoning" && item.parentToolCallId === parentId,
+      ),
+    ).toMatchObject({
+      type: "reasoning",
+      content: ["Child thought"],
+      parentToolCallId: parentId,
+    });
+    expect(
+      completed.find(
+        (item) =>
+          item.type === "agentMessage" && item.parentToolCallId === parentId,
+      ),
+    ).toMatchObject({
+      type: "agentMessage",
+      text: "Child text",
+      parentToolCallId: parentId,
+    });
+    expect(
+      completed.find(
+        (item) =>
+          item.type === "fileRead" && item.parentToolCallId === parentId,
+      ),
+    ).toMatchObject({
+      type: "fileRead",
+      status: "completed",
+      parentToolCallId: parentId,
+    });
+  });
 });

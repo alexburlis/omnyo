@@ -24,6 +24,16 @@ export function commandPresentation(command: string): DeltaPresentation {
   );
 }
 
+export function imageViewPresentation(path: string): DeltaPresentation {
+  return withTitle(
+    {
+      label: { pending: "Viewing image", completed: "Viewed image" },
+      icon: { glyph: "Eye" },
+    },
+    presentationTitle(presentationFileName(path)),
+  );
+}
+
 export type AcpFileChangeVerb = "add" | "update" | "delete";
 
 export function fileChangePresentation(args: {

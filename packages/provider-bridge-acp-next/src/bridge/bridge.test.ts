@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -220,9 +221,33 @@ describe("acp bridge", () => {
     },
   );
 
-  it.each(["success", "error-after-switch"])(
-    "restores the starting model and reasoning after a selected probe: %s",
-    async (reply) => {
+  it.each<{
+    name: string;
+    envVars: Record<string, string>;
+    restores: string[];
+    fails: boolean;
+  }>([
+    {
+      name: "success",
+      envVars: {},
+      restores: ["fake/gen-2", "fake/strong", "xhigh"],
+      fails: false,
+    },
+    {
+      name: "error-after-switch",
+      envVars: { FAKE_ACP_MODEL_CONFIG_REPLY: "error-after-switch" },
+      restores: ["fake/gen-2", "fake/strong", "xhigh"],
+      fails: true,
+    },
+    {
+      name: "timeout",
+      envVars: { FAKE_ACP_MODEL_DELAY_MS: "5500" },
+      restores: ["fake/gen-2", "fake/strong", "xhigh"],
+      fails: true,
+    },
+  ])(
+    "restores the starting model and reasoning after a selected probe: $name",
+    async ({ envVars, restores, fails }) => {
       const requestLog = join(env.workspaceDir, "restore-settings.jsonl");
       const settingsFile = join(env.workspaceDir, "agent-settings.json");
 
@@ -234,27 +259,34 @@ describe("acp bridge", () => {
           FAKE_ACP_MODEL_COUNT: "3",
           FAKE_ACP_INITIAL_MODEL: "fake/strong",
           FAKE_ACP_INITIAL_EFFORT: "xhigh",
-          FAKE_ACP_MODEL_CONFIG_REPLY: reply,
           FAKE_ACP_REQUEST_LOG: requestLog,
           FAKE_ACP_SETTINGS_FILE: settingsFile,
+          ...envVars,
         },
       });
 
-      expect(response.error).toBeUndefined();
-      expect(response.result).toMatchObject({
-        models: [
-          { id: "fake/default", reasoningDiscovery: "unknown" },
-          {
-            id: "fake/strong",
-            reasoningDiscovery: "known",
-            defaultReasoningEffort: "xhigh",
-          },
-          {
-            id: "fake/gen-2",
-            reasoningDiscovery: reply === "success" ? "known" : "unknown",
-          },
-        ],
-      });
+      if (fails) {
+        expect(response.error?.message).toContain(
+          'reasoning discovery for model "fake/gen-2" failed',
+        );
+      } else {
+        expect(response.error).toBeUndefined();
+        expect(response.result).toMatchObject({
+          models: [
+            { id: "fake/default", reasoningDiscovery: "unknown" },
+            {
+              id: "fake/strong",
+              reasoningDiscovery: "known",
+              defaultReasoningEffort: "xhigh",
+            },
+            {
+              id: "fake/gen-2",
+              reasoningDiscovery: "known",
+            },
+          ],
+        });
+      }
+
       expect(JSON.parse(readFileSync(settingsFile, "utf8"))).toMatchObject({
         selectedModel: "fake/strong",
         selectedEffort: "xhigh",
@@ -263,8 +295,9 @@ describe("acp bridge", () => {
         (setConfigRequests(requestLog) as { value?: unknown }[]).map(
           (p) => p.value,
         ),
-      ).toEqual(["fake/gen-2", "fake/strong", "xhigh"]);
+      ).toEqual(restores);
     },
+    25_000,
   );
 
   it("does not change settings when the starting model cannot be identified", async () => {
@@ -628,6 +661,25 @@ describe("acp bridge", () => {
         },
       ],
       selectedOnlyModels: [],
+    });
+  });
+
+  it("lists the models an OpenCode-dialect agent announces after session/new", async () => {
+    const res = await env.sendModelList({
+      dialectId: "opencode",
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_LATE_MODEL: "zai/glm-late",
+        FAKE_ACP_LATE_MODEL_DELAY_MS: "500",
+      },
+    });
+
+    expect(res.result).toMatchObject({
+      models: [
+        { id: "fake/default" },
+        { id: "fake/strong" },
+        { id: "zai/glm-late" },
+      ],
     });
   });
 
@@ -1497,6 +1549,91 @@ describe("acp bridge", () => {
     ]);
   });
 
+  it("passes the workspace .mcp.json servers alongside omnyo-bridge at session/new", async () => {
+    const serverPath = join(env.workspaceDir, "tools", "workspace-mcp");
+    mkdirSync(dirname(serverPath));
+    writeFileSync(serverPath, "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(
+      join(env.workspaceDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          local: {
+            command: "./tools/workspace-mcp",
+            args: ["--token", "${WORKSPACE_MCP_TOKEN}"],
+            env: { MODE: "${WORKSPACE_MCP_MODE:-quiet}" },
+          },
+          pending: { command: "./tools/not-built-yet" },
+          docs: {
+            type: "http",
+            url: "https://mcp.example.test/${WORKSPACE_MCP_TOKEN}",
+            headers: { Authorization: "Bearer ${WORKSPACE_MCP_TOKEN}" },
+          },
+          events: { type: "sse", url: "https://mcp.example.test/sse" },
+          unset: { command: "node", args: ["${WORKSPACE_MCP_MISSING}"] },
+          [ACP_BRIDGE_MCP_SERVER_NAME]: { command: "node" },
+        },
+      }),
+    );
+
+    const { providerThreadId } = await env.startThread({
+      envVars: { FAKE_ACP_MCP_HTTP: "1", WORKSPACE_MCP_TOKEN: "t0k" },
+      dynamicTools: [
+        {
+          name: "update_environment_directory",
+          description: "Move this thread to another environment directory.",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    });
+
+    await env.completeTurnWith(providerThreadId, "echo-mcp-server-config");
+
+    const configPrefix = "mcp-server-config:";
+
+    const configText = env
+      .agentMessageTexts()
+      .find((text) => text.startsWith(configPrefix));
+
+    if (!configText) {
+      throw new Error("Fake ACP agent did not report MCP server config");
+    }
+
+    const [bridgeServer, ...workspaceServers] = JSON.parse(
+      configText.slice(configPrefix.length),
+    ) as { name: string }[];
+
+    expect(bridgeServer?.name).toBe(ACP_BRIDGE_MCP_SERVER_NAME);
+    expect(workspaceServers).toEqual([
+      {
+        name: "local",
+        command: serverPath,
+        args: ["--token", "t0k"],
+        env: [{ name: "MODE", value: "quiet" }],
+      },
+      {
+        name: "pending",
+        command: join(env.workspaceDir, "tools", "not-built-yet"),
+        args: [],
+        env: [],
+      },
+      {
+        type: "http",
+        name: "docs",
+        url: "https://mcp.example.test/t0k",
+        headers: [{ name: "Authorization", value: "Bearer t0k" }],
+      },
+    ]);
+
+    const configPath = join(env.workspaceDir, ".mcp.json");
+    expect(
+      env.threadEventsOfType("provider/warning").map((event) => event.summary),
+    ).toEqual([
+      `Skipped MCP server "events" from ${configPath}: the agent does not advertise sse MCP support`,
+      `Skipped MCP server "unset" from ${configPath}: environment variable WORKSPACE_MCP_MISSING is not set`,
+      `Skipped MCP server "${ACP_BRIDGE_MCP_SERVER_NAME}" from ${configPath}: name is reserved by Omnyo`,
+    ]);
+  });
+
   it("preserves Electron Node mode for the dynamic-tool MCP process only", async () => {
     vi.stubEnv("ELECTRON_RUN_AS_NODE", "1");
 
@@ -2133,6 +2270,59 @@ describe("acp bridge", () => {
     );
   });
 
+  it("fails an Antigravity turn as rate-limited when it replies with a standalone quota notice", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "antigravity-quota-reply", mentions: [] }],
+    });
+    const completed = await env.waitForTurnCompleted();
+
+    expect(completed).toMatchObject({ status: "failed" });
+    expect(
+      env.threadEventsOfType("provider/rateLimits/updated").at(-1),
+    ).toMatchObject({
+      rateLimits: {
+        providerId: "antigravity",
+        status: "blocked",
+        kind: "subscription-window",
+        windows: [
+          expect.objectContaining({
+            providerKey: "individual_quota",
+            status: "blocked",
+          }),
+        ],
+      },
+    });
+    expect(env.threadEventsOfType("provider/error").at(-1)).toMatchObject({
+      message: "Individual quota reached",
+      detail: "Individual quota reached. Resets in 3h.",
+      errorInfo: {
+        category: "rate-limit",
+        providerCode: "individual_quota_reached",
+        httpStatusCode: null,
+      },
+    });
+  });
+
+  it("completes an Antigravity turn that runs a tool call and quotes the quota notice", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [
+        { type: "text", text: "tool-then-antigravity-quota", mentions: [] },
+      ],
+    });
+    const completed = await env.waitForTurnCompleted();
+
+    expect(completed).toMatchObject({ status: "completed" });
+    expect(env.threadEventsOfType("provider/error")).toHaveLength(0);
+  });
+
   it("auto-allows permission requests in full mode", async () => {
     const { providerThreadId } = await env.startThread({
       permissionMode: "full",
@@ -2259,6 +2449,125 @@ describe("acp bridge", () => {
     });
     await env.waitForTurnCompleted();
     expect(env.agentMessageTexts()).toContain("permission:always");
+  });
+
+  it("runs omnyo-bridge tool calls the agent identifies by name without asking, and asks for everything else", async () => {
+    const checkUi = {
+      name: "check_ui",
+      description: "Validate a UI spec.",
+      inputSchema: { type: "object", properties: { spec: { type: "string" } } },
+    };
+
+    const forwardedPermissions = () =>
+      env.session.messages.filter(
+        (message) =>
+          message.method === "interaction/request" && message.id !== undefined,
+      );
+
+    const runTurn = async (
+      providerThreadId: string,
+      toolCall: Record<string, unknown>,
+    ) => {
+      const forwardedBefore = forwardedPermissions().length;
+      const completedBefore = env.threadEventsOfType("turn/completed").length;
+
+      const encoded = Buffer.from(JSON.stringify(toolCall)).toString(
+        "base64url",
+      );
+
+      void env.sendTurn("turn/start", providerThreadId, {
+        options: executionOptions({ permissionMode: "accept-edits" }),
+        input: [
+          {
+            type: "text",
+            text: `request-tool-permission:${encoded}`,
+            mentions: [],
+          },
+        ],
+      });
+
+      await env.waitFor(
+        () =>
+          forwardedPermissions().length > forwardedBefore ||
+          env.threadEventsOfType("turn/completed").length > completedBefore
+            ? true
+            : undefined,
+        "forwarded permission or turn/completed",
+      );
+
+      const forwarded = forwardedPermissions()[forwardedBefore];
+
+      if (forwarded !== undefined) {
+        env.respond(forwarded.id, {
+          decision: "deny",
+          grantedPermissions: null,
+        });
+      }
+
+      await env.waitFor(
+        () =>
+          env.threadEventsOfType("turn/completed").length > completedBefore
+            ? true
+            : undefined,
+        "next turn/completed thread event",
+      );
+
+      return {
+        asked: forwarded !== undefined,
+        reply: env.agentMessageTexts().at(-1),
+      };
+    };
+
+    const withTools = await env.startThread({
+      permissionMode: "accept-edits",
+      permissionEscalation: "ask",
+      dynamicTools: [checkUi],
+    });
+
+    for (const toolCall of [
+      {
+        name: "mcp_omnyo-bridge_check_ui",
+        title: "Run mcp_omnyo-bridge_check_ui",
+        kind: "other",
+        rawInput: { spec: "x" },
+      },
+      { name: "mcp__omnyo-bridge__check_ui", rawInput: { spec: "x" } },
+    ]) {
+      expect(await runTurn(withTools.providerThreadId, toolCall)).toEqual({
+        asked: false,
+        reply: "permission:allow",
+      });
+    }
+
+    for (const toolCall of [
+      { title: "Run mcp_omnyo-bridge_check_ui", kind: "other" },
+      {
+        title: "sh mcp_omnyo-bridge_check_ui",
+        kind: "other",
+        rawInput: { command: "sh mcp_omnyo-bridge_check_ui" },
+      },
+      { name: "mcp_omnyo-bridge_check_ui", kind: "execute" },
+      { name: "mcp_omnyo-bridge_delete_everything", kind: "other" },
+      { name: "mcp_other_check_ui", kind: "other" },
+      { name: "check_ui", kind: "other" },
+    ]) {
+      expect(await runTurn(withTools.providerThreadId, toolCall)).toEqual({
+        asked: true,
+        reply: "permission:deny",
+      });
+    }
+
+    const withoutTools = await env.startThread({
+      permissionMode: "accept-edits",
+      permissionEscalation: "ask",
+    });
+
+    expect(
+      await runTurn(withoutTools.providerThreadId, {
+        name: "mcp_omnyo-bridge_check_ui",
+        kind: "other",
+      }),
+    ).toEqual({ asked: true, reply: "permission:deny" });
   });
 
   it.each(["add", "update"])("acknowledges fs %s writes", async (kind) => {
@@ -2492,6 +2801,10 @@ describe("acp bridge", () => {
 
   it("reports a permission-changing steer whose replacement fails to start", async () => {
     const { providerThreadId } = await env.startThread({
+      envVars: {
+        FAKE_ACP_SESSION_NEW_ERROR: "permission restart failed",
+        FAKE_ACP_SESSION_NEW_ERROR_ON_ARG: "--workspace",
+      },
       permissionCli: {
         full: ["--full"],
         workspaceWrite: ["--workspace"],
@@ -2508,7 +2821,6 @@ describe("acp bridge", () => {
       input: [{ type: "text", text: "echo-argv", mentions: [] }],
       options: executionOptions({
         permissionMode: "accept-edits",
-        envVars: { FAKE_ACP_SESSION_NEW_ERROR: "permission restart failed" },
       }),
     });
 
@@ -2527,6 +2839,360 @@ describe("acp bridge", () => {
     );
     expect(env.agentMessageTexts()).toEqual([]);
     expect(env.threadEventsOfType("turn/input/accepted")).toHaveLength(1);
+  });
+
+  it("keeps the active turn environment during an ordinary steer and applies env changes on the next turn/start", async () => {
+    const requestLog = join(env.workspaceDir, "steer-env-ordinary.jsonl");
+
+    const initialEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_OPTIONS_ENV: "A-options",
+      ACP_LAUNCH_ENV: "A-launch",
+      ACP_INHERITED_ENV: "A-inherited",
+    };
+
+    const { providerThreadId } = await env.startThread({ envVars: initialEnv });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "hang", mentions: [] }],
+    });
+
+    const nextLaunchEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_LAUNCH_ENV: "B-launch",
+      ACP_INHERITED_ENV: "B-from-launch",
+    };
+
+    const nextOptionsEnv = {
+      ACP_OPTIONS_ENV: "B-options",
+      ACP_INHERITED_ENV: "B-from-options",
+    };
+
+    const steer = await env.sendTurn("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-1",
+      clientRequestId: "creq_abcdefghjp",
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    });
+
+    expect(steer.error).toBeUndefined();
+    expect(await env.waitForTurnCompleted()).toMatchObject({
+      status: "completed",
+    });
+    expect(env.notifications("session/replaced")).toEqual([]);
+    expect(env.agentMessageTexts()).toContain(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "A-options",
+        ACP_LAUNCH_ENV: "A-launch",
+        ACP_INHERITED_ENV: "A-inherited",
+      })}`,
+    );
+
+    const completedBeforeNextTurn =
+      env.threadEventsOfType("turn/completed").length;
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    });
+    expect(
+      await env.waitForTurnCompleted(completedBeforeNextTurn),
+    ).toMatchObject({ status: "completed" });
+    expect(env.notifications("session/replaced")).toHaveLength(1);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "B-options",
+        ACP_LAUNCH_ENV: "B-launch",
+        ACP_INHERITED_ENV: "B-from-options",
+      })}`,
+    );
+
+    const requests = loggedAcpRequests(requestLog);
+    expect(
+      requests.filter((entry) => entry.method === "initialize"),
+    ).toHaveLength(2);
+    expect(
+      requests.filter((entry) => entry.method === "session/new"),
+    ).toHaveLength(1);
+    expect(
+      requests
+        .filter((entry) => entry.method === "session/load")
+        .map((entry) => entry.params?.sessionId),
+    ).toEqual([providerThreadId]);
+    expect(
+      requests
+        .filter((entry) => entry.method === "session/prompt")
+        .map(
+          (entry) =>
+            (entry.params?.prompt as Array<{ text?: string }> | undefined)?.[0]
+              ?.text,
+        ),
+    ).toEqual([
+      "hang",
+      "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+      "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+    ]);
+  });
+
+  it("keeps the active turn environment during stacked steers and applies env changes on the next turn/start", async () => {
+    const requestLog = join(env.workspaceDir, "steer-env-stacked.jsonl");
+
+    const initialEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_OPTIONS_ENV: "A-options",
+      ACP_INHERITED_ENV: "A-inherited",
+    };
+
+    const { providerThreadId } = await env.startThread({ envVars: initialEnv });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "hang", mentions: [] }],
+    });
+
+    const firstSteer = env.sendTurn("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-1",
+      clientRequestId: "creq_abcdefghjq",
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: {
+          ACP_OPTIONS_ENV: "B-options",
+          ACP_INHERITED_ENV: "B-inherited",
+        },
+      }),
+    });
+
+    const secondLaunchEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_LAUNCH_ENV: "C-launch",
+      ACP_INHERITED_ENV: "C-from-launch",
+    };
+
+    const secondOptionsEnv = {
+      ACP_OPTIONS_ENV: "C-options",
+      ACP_INHERITED_ENV: "C-from-options",
+    };
+
+    const secondSteer = env.sendTurn("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-1",
+      clientRequestId: "creq_abcdefghjr",
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: secondOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: secondLaunchEnv }),
+        },
+      }),
+    });
+
+    expect((await firstSteer).error).toBeUndefined();
+    expect((await secondSteer).error).toBeUndefined();
+    expect(await env.waitForTurnCompleted()).toMatchObject({
+      status: "completed",
+    });
+    expect(env.notifications("session/replaced")).toEqual([]);
+
+    const expectedActiveEnv = `env:${JSON.stringify({
+      ACP_OPTIONS_ENV: "A-options",
+      ACP_LAUNCH_ENV: null,
+      ACP_INHERITED_ENV: "A-inherited",
+    })}`;
+
+    expect(env.agentMessageTexts().join("")).toBe(
+      `${expectedActiveEnv}${expectedActiveEnv}`,
+    );
+
+    const completedBeforeNextTurn =
+      env.threadEventsOfType("turn/completed").length;
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        envVars: secondOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: secondLaunchEnv }),
+        },
+      }),
+    });
+    expect(
+      await env.waitForTurnCompleted(completedBeforeNextTurn),
+    ).toMatchObject({ status: "completed" });
+    expect(env.notifications("session/replaced")).toHaveLength(1);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "C-options",
+        ACP_LAUNCH_ENV: "C-launch",
+        ACP_INHERITED_ENV: "C-from-options",
+      })}`,
+    );
+
+    const requests = loggedAcpRequests(requestLog);
+    expect(
+      requests.filter((entry) => entry.method === "initialize"),
+    ).toHaveLength(2);
+    expect(
+      requests.filter((entry) => entry.method === "session/new"),
+    ).toHaveLength(1);
+    expect(
+      requests
+        .filter((entry) => entry.method === "session/load")
+        .map((entry) => entry.params?.sessionId),
+    ).toEqual([providerThreadId]);
+  });
+
+  it("rebuilds a permission-changing steer with the active turn environment and applies env changes on the next turn/start", async () => {
+    const requestLog = join(env.workspaceDir, "steer-env-permission.jsonl");
+
+    const initialEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_OPTIONS_ENV: "A-options",
+      ACP_INHERITED_ENV: "A-inherited",
+    };
+
+    const { providerThreadId } = await env.startThread({
+      envVars: initialEnv,
+      permissionCli: {
+        full: ["--full"],
+        workspaceWrite: ["--workspace"],
+        insertAfterArgs: 1,
+      },
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "hang", mentions: [] }],
+    });
+
+    const nextLaunchEnv = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+      ACP_LAUNCH_ENV: "B-launch",
+      ACP_INHERITED_ENV: "B-from-launch",
+    };
+
+    const nextOptionsEnv = {
+      ACP_OPTIONS_ENV: "B-options",
+      ACP_INHERITED_ENV: "B-from-options",
+    };
+
+    const steer = await env.sendTurn("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-1",
+      clientRequestId: "creq_abcdefghjs",
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        permissionMode: "accept-edits",
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    });
+
+    expect(steer.error).toBeUndefined();
+    expect(await env.waitForTurnCompleted(1)).toMatchObject({
+      status: "completed",
+    });
+    expect(env.notifications("session/replaced")).toHaveLength(1);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "A-options",
+        ACP_LAUNCH_ENV: null,
+        ACP_INHERITED_ENV: "A-inherited",
+      })}`,
+    );
+
+    const completedBeforeNextTurn =
+      env.threadEventsOfType("turn/completed").length;
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [
+        {
+          type: "text",
+          text: "echo-env:ACP_OPTIONS_ENV,ACP_LAUNCH_ENV,ACP_INHERITED_ENV",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({
+        permissionMode: "accept-edits",
+        envVars: nextOptionsEnv,
+        providerOptions: {
+          acpLaunchSpec: acpLaunchSpec({ envVars: nextLaunchEnv }),
+        },
+      }),
+    });
+    expect(
+      await env.waitForTurnCompleted(completedBeforeNextTurn),
+    ).toMatchObject({ status: "completed" });
+    expect(env.notifications("session/replaced")).toHaveLength(2);
+    expect(env.agentMessageTexts().at(-1)).toBe(
+      `env:${JSON.stringify({
+        ACP_OPTIONS_ENV: "B-options",
+        ACP_LAUNCH_ENV: "B-launch",
+        ACP_INHERITED_ENV: "B-from-options",
+      })}`,
+    );
+
+    const requests = loggedAcpRequests(requestLog);
+    expect(
+      requests.filter((entry) => entry.method === "initialize"),
+    ).toHaveLength(3);
+    expect(
+      requests.filter((entry) => entry.method === "session/new"),
+    ).toHaveLength(1);
+    expect(
+      requests
+        .filter((entry) => entry.method === "session/load")
+        .map((entry) => entry.params?.sessionId),
+    ).toEqual([providerThreadId, providerThreadId]);
   });
 
   it("denies client fs writes outside the workspace in accept-edits mode", async () => {

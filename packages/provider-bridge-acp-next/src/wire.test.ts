@@ -4,6 +4,8 @@ import {
   acpSessionForkResultSchema,
   acpSessionNewResultSchema,
   acpToolCallUpdateEventSchema,
+  readAcpExtensionCompactionNotification,
+  readAcpMetaCompaction,
 } from "./wire.js";
 
 describe("acpToolCallUpdateEventSchema", () => {
@@ -220,5 +222,70 @@ describe("acpSessionForkResultSchema", () => {
       sessionId: "forked-session",
       configOptions: undefined,
     });
+  });
+});
+
+describe("vendor compaction extensions", () => {
+  it("reads an OpenCode compaction marker with its message ID and failure reason", () => {
+    expect(
+      readAcpMetaCompaction({
+        sessionUpdate: "session_info_update",
+        _meta: {
+          "opencode/compaction": {
+            messageId: "msg_compact",
+            status: "failed",
+            error: {
+              type: "provider.error",
+              message: "summary request failed",
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      extension: "opencode/compaction",
+      compactionId: "msg_compact",
+      status: "failed",
+      error: "summary request failed",
+    });
+  });
+
+  it("reads a Devin compaction notification that carries no compaction ID", () => {
+    expect(
+      readAcpExtensionCompactionNotification("_cognition.ai/compaction", {
+        status: "started",
+        sessionId: "navy-thunder",
+      }),
+    ).toEqual({
+      sessionId: "navy-thunder",
+      compaction: {
+        extension: "cognition.ai/compaction",
+        compactionId: undefined,
+        status: "in_progress",
+        error: undefined,
+      },
+    });
+  });
+
+  it.each([
+    [
+      "a standard method",
+      "session/compaction",
+      { status: "started", sessionId: "s" },
+    ],
+    [
+      "another extension",
+      "_cognition.ai/usage",
+      { status: "started", sessionId: "s" },
+    ],
+    ["a missing session", "_cognition.ai/compaction", { status: "started" }],
+    [
+      "an unknown status",
+      "_cognition.ai/compaction",
+      { status: "queued", sessionId: "s" },
+    ],
+  ])("ignores %s", (_case, method, params) => {
+    expect(
+      readAcpExtensionCompactionNotification(method, params),
+    ).toBeUndefined();
   });
 });

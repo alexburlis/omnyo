@@ -374,6 +374,33 @@ describe("acp configOptions model catalog", () => {
     expect(findAcpModelConfigOption([byId])).toBe(byId);
   });
 
+  it("prefers id 'model' when multiple options share category 'model'", () => {
+    const providerOpt = {
+      id: "provider",
+      category: "model",
+      type: "select",
+      options: [{ value: "openai", name: "OpenAI" }],
+    };
+
+    const modelOpt = {
+      id: "model",
+      category: "model",
+      type: "select",
+      options: [{ value: "gpt-5.6", name: "GPT-5.6" }],
+    };
+
+    const fastOpt = {
+      id: "fast",
+      category: "model",
+      type: "select",
+      options: [{ value: "true", name: "Fast" }],
+    };
+
+    expect(findAcpModelConfigOption([providerOpt, modelOpt, fastOpt])).toBe(
+      modelOpt,
+    );
+  });
+
   it("maps model configOptions values, names, and currentValue into picker models", () => {
     const reasoningByModel = new Map([
       [

@@ -16,12 +16,14 @@ import { z } from "zod";
 import {
   commandPresentation,
   fileChangePresentation,
+  imageViewPresentation,
   toolKindPresentation,
   type AcpFileChangeVerb,
 } from "./presentation.js";
 import {
   classifyAcpToolCall as classifyAcpToolCallOperation,
   extractAcpToolCallPaths,
+  isAcpLocalAbsolutePath,
   resolveAcpToolCallPath,
   type AcpToolCallOperation,
   type AcpToolCallPathOptions,
@@ -407,6 +409,8 @@ function fileChangeItem(
   };
 }
 
+const IMAGE_PATH_PATTERN = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
 function fileReadItem(
   event: AcpToolCallUpdateEvent,
   title: string | undefined,
@@ -414,17 +418,26 @@ function fileReadItem(
 ): AcpClassifiedToolCall | null {
   const ticked = tickedTokenFromTitle(title);
 
-  const path =
+  const readPath =
     extractAcpToolCallPaths(event, options)[0] ??
-    (ticked !== undefined && looksLikePath(ticked) ? ticked : undefined);
+    (ticked !== undefined && looksLikePath(ticked)
+      ? resolveAcpToolCallPath(ticked, options)
+      : undefined);
 
-  if (path === undefined) {
+  if (readPath === undefined) {
     return null;
   }
 
+  if (isAcpLocalAbsolutePath(readPath) && IMAGE_PATH_PATTERN.test(readPath)) {
+    return {
+      item: { type: "imageView", path: readPath },
+      presentation: imageViewPresentation(readPath),
+    };
+  }
+
   return {
-    item: { type: "fileRead", path },
-    presentation: fileReadPresentation(path),
+    item: { type: "fileRead", path: readPath },
+    presentation: fileReadPresentation(readPath),
   };
 }
 
