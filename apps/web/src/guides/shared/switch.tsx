@@ -33,6 +33,10 @@ export type SwitchTool = {
   keepsWorking: string;
   setupStep: ReactNode;
   chatImport: ChatImport | null;
+  /** Replaces the template description, which also feeds the meta tag. */
+  description?: string;
+  /** A comparison page with this tool, linked from the FAQ. */
+  compare?: { href: string; label: string };
 };
 
 export const SWITCH_TOOLS = {
@@ -77,6 +81,12 @@ export const SWITCH_TOOLS = {
       </>
     ),
     chatImport: null,
+    description:
+      "Conductor runs agents on your Mac or in its cloud. Omnyo runs Claude Code and Codex on your own computers, free and MIT. Bring a task over and keep going.",
+    compare: {
+      href: "/compare/conductor-alternatives",
+      label: "Conductor alternatives, and how Omnyo compares",
+    },
   },
   cursor: {
     id: "cursor",
@@ -258,9 +268,10 @@ export function switchGuide(meta: GuideMeta, tool: SwitchTool): Guide {
   return {
     ...meta,
     description:
-      chatImport === null
+      tool.description ??
+      (chatImport === null
         ? `Pick up where ${oldTool} left off. Open the task where it was, and your agent reads the old conversation, tells you where things stand, and keeps going.`
-        : `Pick up where ${oldTool} left off. Import your recent chats and keep going with their full history, or open the task where it was and let your agent catch up.`,
+        : `Pick up where ${oldTool} left off. Import your recent chats and keep going with their full history, or open the task where it was and let your agent catch up.`),
     heroTop: <SwitchConcept tool={tool.id} />,
     concept: null,
     agentPrompt: switchPrompt(tool),
@@ -389,6 +400,20 @@ export function switchGuide(meta: GuideMeta, tool: SwitchTool): Guide {
       },
     ],
     faq: [
+      ...(tool.compare
+        ? [
+            {
+              question: `How does Omnyo compare with ${tool.name}?`,
+              answer: (
+                <p>
+                  See <a href={tool.compare.href}>{tool.compare.label}</a>: a
+                  side-by-side table of price, platforms, licence, phone access
+                  and cloud, checked against each project's own pages.
+                </p>
+              ),
+            },
+          ]
+        : []),
       {
         question: `Will Omnyo change anything in ${tool.name}?`,
         answer: (
