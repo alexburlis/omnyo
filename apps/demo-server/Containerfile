@@ -9,7 +9,7 @@ RUN corepack enable && pnpm install --store-dir=/tmp/omnyo-pnpm-store --network-
     rm -rf /tmp/omnyo-pnpm-store /repo/.turbo
 
 FROM ${NODE_IMAGE}
-RUN apk upgrade --no-cache libcrypto3 libssl3 && \
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client && \
     rm -rf /usr/local/lib/node_modules /opt/yarn-v* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 COPY --from=build /repo/apps/app/dist ./public
