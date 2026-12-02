@@ -30,6 +30,7 @@ const familySize = 3;
 const groupSize = 2;
 
 const acronyms = new Set([
+  "aeo",
   "ai",
   "api",
   "aws",

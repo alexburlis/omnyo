@@ -63,3 +63,17 @@ test("groups Omnyo plugin skills by plugin and leaves unknown skills under Other
   assert.deepEqual(entries.get("guide").category, ["Omnyo plugins", "Built-in"]);
   assert.deepEqual(entries.get("weekly-standup").category, ["Other", "General"]);
 });
+
+test("keeps answer-engine acronyms upper case in subgroup names", () => {
+  const entries = byName(
+    buildCatalogue([
+      source("marketing-research"),
+      source("marketing-aeo-answer-sampling"),
+      source("marketing-aeo-list-placement"),
+    ]),
+  );
+
+  assert.deepEqual(entries.get("marketing-aeo-answer-sampling").category, ["Marketing", "AEO"]);
+  assert.deepEqual(entries.get("marketing-aeo-list-placement").category, ["Marketing", "AEO"]);
+  assert.equal(entries.get("marketing-aeo-list-placement").label, "AEO List Placement");
+});
