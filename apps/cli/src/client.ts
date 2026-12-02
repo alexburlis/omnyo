@@ -9,6 +9,7 @@ import {
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
+import { loadCliServerHeaders } from "@omnyo/config/cli";
 import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk/node";
 import { EnvHttpProxyAgent, type Dispatcher } from "undici";
 
@@ -49,13 +50,24 @@ export function cliFetch(
   input: RequestInfo | URL,
   init?: CliRequestInit,
 ): Promise<Response> {
-  const dispatcher = environmentProxyDispatcher();
+  const serverHeaders = loadCliServerHeaders();
+  let nextInit = init;
 
-  if (dispatcher === null || init?.dispatcher !== undefined) {
-    return fetch(input, init);
+  if (Object.keys(serverHeaders).length > 0) {
+    const headers = new Headers(serverHeaders);
+    new Headers(init?.headers).forEach((value, name) => {
+      headers.set(name, value);
+    });
+    nextInit = { ...init, headers };
   }
 
-  const proxiedInit: CliRequestInit = { ...init, dispatcher };
+  const dispatcher = environmentProxyDispatcher();
+
+  if (dispatcher === null || nextInit?.dispatcher !== undefined) {
+    return fetch(input, nextInit);
+  }
+
+  const proxiedInit: CliRequestInit = { ...nextInit, dispatcher };
 
   return fetch(input, proxiedInit);
 }

@@ -410,6 +410,9 @@ const DEV_BUILD_PROBLEM_LABELS: Record<PluginDevBuildKind, string> = {
 const PREVIOUS_INSTANCE_KEPT = "the previous instance is still running";
 
 const DEFAULT_LOAD_TIMEOUT_MS = 30_000;
+const DEFAULT_PREPARATION_TIMEOUT_MS = 60_000;
+const EARLIER_LOAD_STILL_WAITING =
+  "an earlier load is still waiting on this plugin's files; reload it once they are readable";
 
 const DEFAULT_SERVICE_STOP_TIMEOUT_MS = 5_000;
 
@@ -418,6 +421,17 @@ const DEFAULT_SERVICE_RESTART_BASE_MS = 1_000;
 const SERVICE_RESTART_MAX_MS = 60_000;
 
 const SERVICE_HEALTHY_RESET_MS = 5 * 60_000;
+
+interface PluginLoadAttempt {
+  readonly signal: AbortSignal;
+  prepare<T>(work: () => Promise<T>): Promise<T>;
+  endPreparation(): void;
+}
+
+function abortMessage(signal: AbortSignal): string {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason.message : String(reason);
+}
 
 interface ServiceInstance {
   id: string;
@@ -442,7 +456,7 @@ export interface SafeModeActivationRefusalArgs {
   action: "install" | "update";
 }
 
-const PLUGIN_SAFE_MODE_DETAIL = "safe mode is on";
+export const PLUGIN_SAFE_MODE_DETAIL = "safe mode is on";
 
 export interface PluginLoadHold {
   sources: readonly string[];
@@ -455,6 +469,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const settingsChanged = context.settingsChanged ?? (() => {});
   const logger = deps.logger;
   const loadTimeoutMs = deps.loadTimeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS;
+  const preparationTimeoutMs =
+    deps.preparationTimeoutMs ?? DEFAULT_PREPARATION_TIMEOUT_MS;
 
   const serviceStopTimeoutMs =
     deps.serviceStopTimeoutMs ?? DEFAULT_SERVICE_STOP_TIMEOUT_MS;
@@ -476,6 +492,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const withLifecycleLock = createKeyedLock<string>();
   const withArtifactLock = createKeyedLock<string>();
   const withPluginOperationLock = createKeyedLock<string>();
+  const loadAttempts = new Map<string, AbortController>();
+  const abandonedLoadWork = new Map<string, Set<Promise<unknown>>>();
   const REGISTRATION_MUTATION_KEY = "plugin-registration-mutations";
   const builtinSourceWatchers: FSWatcher[] = [];
 
@@ -693,6 +711,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
   const reportedStaleErrors = new WeakSet<PluginContextStaleError>();
   const pluginCodeLocations = new Map<string, string>();
+  const pluginCodeContext = new AsyncLocalStorage<string>();
 
   function pluginOwningStack(error: unknown): string | undefined {
     if (!(error instanceof Error) || typeof error.stack !== "string") {
@@ -704,6 +723,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     return undefined;
+  }
+
+  function hasCodeFrames(error: unknown): boolean {
+    if (!(error instanceof Error) || typeof error.stack !== "string") {
+      return false;
+    }
+
+    return error.stack.split("\n").some((line) => {
+      const location = /^\s+at (?:async )?(?:.*\()?(.+):\d+:\d+\)?$/.exec(
+        line,
+      )?.[1];
+      return location !== undefined && !location.startsWith("node:");
+    });
   }
 
   function reportStaleError(error: unknown): boolean {
@@ -722,13 +754,18 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
   function containPluginError(error: unknown): boolean {
     if (reportStaleError(error)) return true;
-    const pluginId = pluginOwningStack(error);
+    const stackOwner = pluginOwningStack(error);
+    const pluginId =
+      stackOwner ??
+      (hasCodeFrames(error) ? undefined : pluginCodeContext.getStore());
 
     if (pluginId === undefined) return false;
     const message = error instanceof Error ? error.message : String(error);
     logger.warn(
       { err: error },
-      `[plugin:${pluginId}] uncaught error: ${message}`,
+      stackOwner === undefined
+        ? `[plugin:${pluginId}] uncaught error from work this plugin started (its stack names no code): ${message}`
+        : `[plugin:${pluginId}] uncaught error: ${message}`,
     );
 
     if (statuses.get(pluginId)?.status === "running") {
@@ -1172,8 +1209,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     const stats = statsFor(id);
     const startedAt = performance.now();
 
-    const execution = runEventLoopWork(`plugin:${id} ${label}`, () =>
-      run(signal),
+    const execution = pluginCodeContext.run(id, () =>
+      runEventLoopWork(`plugin:${id} ${label}`, () => run(signal)),
     );
 
     const settled = execution.then(
@@ -1980,15 +2017,87 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     };
   }
 
-  async function populateIdentity(row: InstalledPluginRow): Promise<void> {
+  function abandonLoadWork(pluginId: string, work: Promise<unknown>): void {
+    let pending = abandonedLoadWork.get(pluginId);
+    if (pending === undefined) {
+      pending = new Set();
+      abandonedLoadWork.set(pluginId, pending);
+    }
+    const tracked = pending;
+    tracked.add(work);
+    const settle = () => {
+      tracked.delete(work);
+      if (tracked.size === 0 && abandonedLoadWork.get(pluginId) === tracked) {
+        abandonedLoadWork.delete(pluginId);
+      }
+    };
+    work.then(settle, settle);
+  }
+
+  function startLoadAttempt(pluginId: string): PluginLoadAttempt {
+    const controller = new AbortController();
+    loadAttempts.set(pluginId, controller);
+    if ((abandonedLoadWork.get(pluginId)?.size ?? 0) > 0) {
+      controller.abort(new Error(EARLIER_LOAD_STILL_WAITING));
+    }
+    const deadline = setTimeout(() => {
+      controller.abort(
+        new Error(
+          `load timed out after ${preparationTimeoutMs}ms reading or building the plugin's files`,
+        ),
+      );
+    }, preparationTimeoutMs);
+    deadline.unref();
+    return {
+      signal: controller.signal,
+      async prepare(work) {
+        controller.signal.throwIfAborted();
+        const pending = work();
+        return await new Promise((resolvePrepared, rejectPrepared) => {
+          const onAbort = () => {
+            abandonLoadWork(pluginId, pending);
+            rejectPrepared(controller.signal.reason);
+          };
+          controller.signal.addEventListener("abort", onAbort, { once: true });
+          pending.then(
+            (value) => {
+              controller.signal.removeEventListener("abort", onAbort);
+              resolvePrepared(value);
+            },
+            (error: unknown) => {
+              controller.signal.removeEventListener("abort", onAbort);
+              rejectPrepared(error);
+            },
+          );
+        });
+      },
+      endPreparation() {
+        clearTimeout(deadline);
+        if (loadAttempts.get(pluginId) === controller) {
+          loadAttempts.delete(pluginId);
+        }
+      },
+    };
+  }
+
+  function abortLoad(pluginId: string, reason: string): void {
+    loadAttempts.get(pluginId)?.abort(new Error(reason));
+  }
+
+  async function populateIdentity(
+    row: InstalledPluginRow,
+    attempt: PluginLoadAttempt,
+  ): Promise<void> {
     try {
-      const manifest = await readPluginManifest(row.rootDir);
-      identities.set(row.id, {
-        manifest,
-        brandingAssets: await loadPluginBrandingAssets(row.id, manifest),
-      });
+      const manifest = await attempt.prepare(() =>
+        readPluginManifest(row.rootDir),
+      );
+      const assets = await attempt.prepare(() =>
+        loadPluginBrandingAssets(row.id, manifest),
+      );
+      identities.set(row.id, { manifest, brandingAssets: assets });
     } catch {
-      identities.delete(row.id);
+      if (!attempt.signal.aborted) identities.delete(row.id);
     }
   }
 
@@ -2217,22 +2326,51 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return `plugin safe mode is on; turn it off with \`omnyo plugin safe-mode off\` before you ${args.action} "${args.pluginId}"`;
   }
 
+  function failBeforeFactory(
+    row: InstalledPluginRow,
+    status: PluginRuntimeStatus,
+    detail: string,
+  ): string {
+    if (loaded.has(row.id)) {
+      setStatus(row.id, "running", `reload failed: ${detail}`);
+      logger.warn(
+        `plugin ${row.id} reload failed (kept previous instance): ${detail}`,
+      );
+
+      return `${detail} (${PREVIOUS_INSTANCE_KEPT})`;
+    }
+
+    setStatus(row.id, status, detail);
+    logger.warn(`plugin ${row.id} not loaded (${status}): ${detail}`);
+
+    return detail;
+  }
+
   async function loadOne(
     row: InstalledPluginRow,
     allowPersistedGeneration = false,
   ): Promise<string | null> {
     pendingLoads++;
+    const attempt = startLoadAttempt(row.id);
 
     try {
-      return await loadOneInner(row, allowPersistedGeneration);
+      return await loadOneAttempt(row, allowPersistedGeneration, attempt);
+    } catch (error) {
+      if (!attempt.signal.aborted || error !== attempt.signal.reason) {
+        throw error;
+      }
+
+      return failBeforeFactory(row, "error", abortMessage(attempt.signal));
     } finally {
+      attempt.endPreparation();
       pendingLoads--;
     }
   }
 
-  async function loadOneInner(
+  async function loadOneAttempt(
     row: InstalledPluginRow,
     allowPersistedGeneration: boolean,
+    attempt: PluginLoadAttempt,
   ): Promise<string | null> {
     pendingReloads.delete(row.id);
 
@@ -2242,7 +2380,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     if (held !== null) {
       await disposeOne(row.id);
-      await populateIdentity(row);
+      await populateIdentity(row, attempt);
       setStatus(row.id, "disabled", held);
       logger.warn(`plugin ${row.id} not loaded (held): ${held}`);
 
@@ -2251,7 +2389,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     if (isSuppressedBySafeMode(row)) {
       await disposeOne(row.id);
-      await populateIdentity(row);
+      await populateIdentity(row, attempt);
 
       if ((hungServices.get(row.id)?.size ?? 0) === 0) {
         setStatus(row.id, "disabled", PLUGIN_SAFE_MODE_DETAIL);
@@ -2261,7 +2399,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     if (row.enabled && !loaded.has(row.id)) setStatus(row.id, "starting");
-    await populateIdentity(row);
+    await populateIdentity(row, attempt);
 
     if (!row.enabled) {
       await disposeOne(row.id);
@@ -2272,23 +2410,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const previous = loaded.get(row.id);
 
-    function failBeforeFactory(
+    function failPreparation(
       status: PluginRuntimeStatus,
       detail: string,
     ): string {
-      if (previous !== undefined) {
-        setStatus(row.id, "running", `reload failed: ${detail}`);
-        logger.warn(
-          `plugin ${row.id} reload failed (kept previous instance): ${detail}`,
-        );
-
-        return `${detail} (${PREVIOUS_INSTANCE_KEPT})`;
-      }
-
-      setStatus(row.id, status, detail);
-      logger.warn(`plugin ${row.id} not loaded (${status}): ${detail}`);
-
-      return detail;
+      return attempt.signal.aborted
+        ? failBeforeFactory(row, "error", abortMessage(attempt.signal))
+        : failBeforeFactory(row, status, detail);
     }
 
     const hung = hungServices.get(row.id);
@@ -2304,9 +2432,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     try {
-      await stat(row.rootDir);
+      await attempt.prepare(() => stat(row.rootDir));
     } catch {
-      return failBeforeFactory(
+      return failPreparation(
         "missing",
         `plugin directory not found: ${row.rootDir} (reinstall)`,
       );
@@ -2316,15 +2444,23 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     let immutableArtifact: PluginArtifactRow | undefined;
 
     try {
-      await verifyBuiltinPluginArtifact({
-        db: deps.db,
-        dataDir: deps.dataDir,
-        row,
+      const verified = await attempt.prepare(async () => {
+        await verifyBuiltinPluginArtifact({
+          db: deps.db,
+          dataDir: deps.dataDir,
+          row,
+        });
+        const readManifest = await readPluginManifest(row.rootDir);
+        const verifiedArtifact = await verifyImmutableInstalledArtifact(
+          row,
+          readManifest,
+        );
+        return { manifest: readManifest, immutableArtifact: verifiedArtifact };
       });
-      manifest = await readPluginManifest(row.rootDir);
-      immutableArtifact = await verifyImmutableInstalledArtifact(row, manifest);
+      manifest = verified.manifest;
+      immutableArtifact = verified.immutableArtifact;
     } catch (error) {
-      return failBeforeFactory(
+      return failPreparation(
         "error",
         error instanceof Error ? error.message : String(error),
       );
@@ -2334,43 +2470,44 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       checkEngineRange(manifest) ?? checkPluginSdkRange(manifest);
 
     if (engineProblem) {
-      return failBeforeFactory("incompatible", engineProblem);
+      return failPreparation("incompatible", engineProblem);
     }
 
-    const artifactProblem = await packagedBuiltinArtifactProblem(row, manifest);
+    const artifactProblem = await attempt.prepare(() =>
+      packagedBuiltinArtifactProblem(row, manifest),
+    );
 
     if (artifactProblem !== null) {
-      return failBeforeFactory("incompatible", artifactProblem);
+      return failPreparation("incompatible", artifactProblem);
     }
 
-    const appBundleCandidate = await loadAppBundleCandidate(
-      row,
-      manifest,
-      immutableArtifact,
+    const appBundleCandidate = await attempt.prepare(() =>
+      loadAppBundleCandidate(row, manifest, immutableArtifact),
     );
 
     let hostArtifactCandidate: PluginHostArtifactSnapshot | null = null;
     let hostArtifactProblem: string | null = null;
 
     try {
-      hostArtifactCandidate = await loadHostArtifactCandidate(
-        row,
-        manifest,
-        allowPersistedGeneration,
-        immutableArtifact,
+      hostArtifactCandidate = await attempt.prepare(() =>
+        loadHostArtifactCandidate(
+          row,
+          manifest,
+          allowPersistedGeneration,
+          immutableArtifact,
+        ),
       );
     } catch (error) {
       hostArtifactProblem =
         error instanceof Error ? error.message : String(error);
 
-      if (previous !== undefined) {
-        return failBeforeFactory("error", hostArtifactProblem);
+      if (previous !== undefined || attempt.signal.aborted) {
+        return failPreparation("error", hostArtifactProblem);
       }
     }
 
-    const brandingAssetCandidate = await loadPluginBrandingAssets(
-      row.id,
-      manifest,
+    const brandingAssetCandidate = await attempt.prepare(() =>
+      loadPluginBrandingAssets(row.id, manifest),
     );
 
     const settingsDescriptorsRef: { current: PluginSettingDescriptors } = {
@@ -2566,10 +2703,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     };
 
     try {
-      const serverEntry = await resolveServerEntry(
-        row,
-        manifest,
-        immutableArtifact,
+      const serverEntry = await attempt.prepare(() =>
+        resolveServerEntry(row, manifest, immutableArtifact),
       );
 
       if (row.sourceKind === "path" || row.sourceKind === "builtin") {
@@ -2585,10 +2720,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       }
 
       if (
-        await usesServerZodRuntime(
-          row.sourceKind,
-          serverEntry.path,
-          immutableArtifact !== undefined,
+        await attempt.prepare(() =>
+          usesServerZodRuntime(
+            row.sourceKind,
+            serverEntry.path,
+            immutableArtifact !== undefined,
+          ),
         )
       ) {
         hostZodParentUrls.add(pathToFileURL(serverEntry.path).href);
@@ -2601,7 +2738,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         pluginCodeLocations.set(filename, row.id);
 
         try {
-          const exported: unknown = runtimeRequire(filename);
+          const exported: unknown = pluginCodeContext.run(row.id, () =>
+            runtimeRequire(filename),
+          );
           mod =
             typeof exported === "function"
               ? { default: exported }
@@ -2621,10 +2760,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         rollbackGenerations.push(mutation.rollback);
         candidateModuleRootUrls.add(mutation.rootUrl);
         pluginCodeLocations.set(mutation.rootUrl, row.id);
-        mod = (await import(pathToFileURL(serverEntry.path).href)) as {
+        mod = (await attempt.prepare(() =>
+          pluginCodeContext.run(
+            row.id,
+            () => import(pathToFileURL(serverEntry.path).href),
+          ),
+        )) as {
           default?: unknown;
         };
       }
+
+      attempt.endPreparation();
 
       const factory = mod.default;
 
@@ -2647,9 +2793,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         stageLegacyPromptLibrary(deps.dataDir, handle.api.storage.database());
       }
 
-      await runFactoryTimeBoxed(
-        factory as (api: PluginApi) => unknown,
-        handle.api,
+      await pluginCodeContext.run(row.id, () =>
+        runFactoryTimeBoxed(
+          factory as (api: PluginApi) => unknown,
+          handle.api,
+        ),
       );
     } catch (error) {
       for (const rollback of rollbackGenerations.reverse()) rollback();
@@ -3027,6 +3175,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     getPluginMachineProvider,
     identities,
     isPackagedBuiltinEntry,
+    abortLoad,
     loadAll,
     loaded,
     loadOne,

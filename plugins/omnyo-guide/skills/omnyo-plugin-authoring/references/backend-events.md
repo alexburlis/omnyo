@@ -5,6 +5,7 @@
 ```ts
 api.events.on("experimental_thread.events", ({ thread, sequence }) => { ... });
 api.events.on("experimental_thread.parentChanged", ({ thread, previousParentThreadId }) => { ... }); // see backend-sdk.md
+api.events.on("experimental_thread.compacted", ({ thread, sequence }) => { ... }); // once per compaction; see backend-sdk.md
 api.events.on("experimental_thread.maintenance", ({ thread, phase, outcome }) => { ... }); // core maintenance run started or ended
 api.events.on("experimental_terminal.input", ({ terminal }) => { ... });
 api.events.on("experimental_environment.removed", ({ removal }) => { ... });

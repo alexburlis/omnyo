@@ -34,6 +34,9 @@ for (const [network, prefix] of [
   deniedMarketplaceIpv4Addresses.addSubnet(network, prefix, "ipv4");
 }
 
+const fakeIpIpv4Addresses = new BlockList();
+fakeIpIpv4Addresses.addSubnet("198.18.0.0", 15, "ipv4");
+
 const deniedMarketplaceIpv6Addresses = new BlockList();
 
 for (const [network, prefix] of [
@@ -58,7 +61,7 @@ function normalizedHostname(hostname: string): string {
     .toLowerCase();
 }
 
-export function assertPublicMarketplaceAddress(address: string): void {
+function assertPublicAddress(address: string, allowFakeIp: boolean): void {
   const family = isIP(address);
 
   if (family === 0) {
@@ -67,7 +70,8 @@ export function assertPublicMarketplaceAddress(address: string): void {
 
   const denied =
     family === 4
-      ? deniedMarketplaceIpv4Addresses.check(address, "ipv4")
+      ? deniedMarketplaceIpv4Addresses.check(address, "ipv4") &&
+        !(allowFakeIp && fakeIpIpv4Addresses.check(address, "ipv4"))
       : deniedMarketplaceIpv6Addresses.check(address, "ipv6");
 
   if (denied) {
@@ -75,6 +79,10 @@ export function assertPublicMarketplaceAddress(address: string): void {
       `marketplace host resolved to non-public address ${address}`,
     );
   }
+}
+
+export function assertPublicMarketplaceAddress(address: string): void {
+  assertPublicAddress(address, false);
 }
 
 export function assertPublicMarketplaceUrl(input: string): URL {
@@ -134,8 +142,10 @@ export function createPublicMarketplaceLookup(
           throw new Error(`marketplace host ${hostname} has no addresses`);
         }
 
+        const allowFakeIp = isIP(normalizedHostname(hostname)) === 0;
+
         for (const address of addresses) {
-          assertPublicMarketplaceAddress(address.address);
+          assertPublicAddress(address.address, allowFakeIp);
         }
 
         if (options.all) {

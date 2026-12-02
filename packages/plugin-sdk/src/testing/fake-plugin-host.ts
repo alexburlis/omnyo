@@ -1350,6 +1350,7 @@ function createFakePluginHostInternal(
   } = {
     "experimental_thread.events": [],
     "experimental_thread.parentChanged": [],
+    "experimental_thread.compacted": [],
     "experimental_thread.maintenance": [],
     "experimental_terminal.input": [],
     "experimental_host.deleted": [],
@@ -1953,6 +1954,8 @@ function createFakePluginHostInternal(
             threadEventHandlers["experimental_thread.events"].length,
           "experimental_thread.parentChanged":
             threadEventHandlers["experimental_thread.parentChanged"].length,
+          "experimental_thread.compacted":
+            threadEventHandlers["experimental_thread.compacted"].length,
           "experimental_thread.maintenance":
             threadEventHandlers["experimental_thread.maintenance"].length,
           "experimental_terminal.input":
@@ -2474,8 +2477,10 @@ function createFakePluginHostInternal(
       for (const handler of [...threadEventHandlers[event]]) {
         const filter = threadEventFilters.get(handler);
 
-        if (filter !== undefined && "sequence" in payload) {
+        if (filter !== undefined && event === "experimental_thread.events") {
           const batch =
+            "experimental_eventTypes" in payload &&
+            "experimental_coveredSequence" in payload &&
             payload.experimental_eventTypes !== undefined &&
             payload.experimental_coveredSequence !== undefined
               ? {
@@ -2484,13 +2489,17 @@ function createFakePluginHostInternal(
                 }
               : undefined;
 
-          if (!filter(payload.thread.id, batch)) continue;
+          if ("thread" in payload && !filter(payload.thread.id, batch)) continue;
         }
 
         try {
           await handler(payload);
         } catch (error) {
-          if (filter !== undefined && "sequence" in payload) {
+          if (
+            filter !== undefined &&
+            event === "experimental_thread.events" &&
+            "thread" in payload
+          ) {
             filter(payload.thread.id, undefined);
           }
 

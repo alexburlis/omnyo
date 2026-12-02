@@ -60,6 +60,7 @@ describe("omnyo thread list command output", () => {
         projectId: "proj-1",
         parentThreadId: "thread-manager-1",
         includePluginHome: "true",
+        limit: "200",
       },
     },
     {
@@ -73,17 +74,29 @@ describe("omnyo thread list command output", () => {
         "thr_b",
         "--json",
       ],
-      query: { threadIds: "thr_a,thr_b", includePluginHome: "true" },
+      query: {
+        threadIds: "thr_a,thr_b",
+        includePluginHome: "true",
+        limit: "200",
+      },
     },
     {
       name: "opts into hidden threads explicitly",
       args: ["thread", "list", "--include-hidden"],
-      query: { includeHidden: "true", includePluginHome: "true" },
+      query: {
+        includeHidden: "true",
+        includePluginHome: "true",
+        limit: "200",
+      },
     },
     {
       name: "--shelved asks for shelved threads only",
       args: ["thread", "list", "--shelved", "--json"],
-      query: { shelved: "true", includePluginHome: "true" },
+      query: {
+        shelved: "true",
+        includePluginHome: "true",
+        limit: "200",
+      },
     },
   ])("omnyo thread list $name", async ({ args, query }) => {
     const out = await runCliCase({
@@ -103,9 +116,44 @@ describe("omnyo thread list command output", () => {
     });
 
     expect(out.spies["v1.threads.$get"]).toHaveBeenCalledWith({
-      query: { hostId: "host_removed123", includePluginHome: "true" },
+      query: {
+        hostId: "host_removed123",
+        includePluginHome: "true",
+        limit: "200",
+      },
     });
     expect(out.spies["v1.hosts.$get"]).not.toHaveBeenCalled();
+  });
+
+  it("omnyo thread list pages with --limit and --offset and names the next offset when the page is full", async () => {
+    const list = vi.fn(async () =>
+      ["thread-a", "thread-b"].map((id) =>
+        makeThreadListEntry({
+          id,
+          projectId: "proj-1",
+          providerId: "codex",
+          status: "idle",
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      ),
+    );
+    stubServerApi({
+      "v1.threads.$get": list,
+      "v1.projects.$get": async () => [{ id: "proj-1", name: "Alpha" }],
+    });
+
+    await runCommand(
+      ["thread", "list", "--limit", "2", "--offset", "4"],
+      register,
+    );
+
+    expect(list).toHaveBeenCalledWith({
+      query: { includePluginHome: "true", limit: "2", offset: "4" },
+    });
+    expect(console.error).toHaveBeenCalledWith(
+      "(Showing 2 threads from offset 4; more may follow. Use --offset 6 for the next page.)",
+    );
   });
 
   it.each([
@@ -178,7 +226,7 @@ describe("omnyo thread list command output", () => {
       });
 
       expect(out.spies["v1.threads.$get"]).toHaveBeenCalledWith({
-        query: { includePluginHome: "true" },
+        query: { includePluginHome: "true", limit: "200" },
       });
       expect(out.payloads()).toEqual(["", table, ""]);
     },
@@ -205,7 +253,7 @@ describe("omnyo thread list command output", () => {
     });
 
     expect(out.spies["v1.threads.$get"]).toHaveBeenCalledWith({
-      query: { includePluginHome: "true" },
+      query: { includePluginHome: "true", limit: "200" },
     });
     expect(out.payloads()).toEqual([
       "",
@@ -292,7 +340,7 @@ describe("omnyo thread list command output", () => {
     });
 
     expect(out.spies["v1.threads.$get"]).toHaveBeenCalledWith({
-      query: { includePluginHome: "true" },
+      query: { includePluginHome: "true", limit: "200" },
     });
   });
 });

@@ -374,6 +374,16 @@ export interface PluginThreadEventPayloads {
     thread: PluginEventThread;
     previousParentThreadId: string | null;
   };
+  /**
+   * Fired once per compaction, after a `thread/compacted` event is persisted.
+   * `sequence` is that event's sequence and `thread` is the current DTO. Only
+   * newly persisted events fire it, and clearing the context does not.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  "experimental_thread.compacted": {
+    thread: PluginEventThread;
+    sequence: number;
+  };
   /** Real accepted terminal input; excludes output, keepalives and input contents. */
   "experimental_terminal.input": { terminal: TerminalSession };
   /**

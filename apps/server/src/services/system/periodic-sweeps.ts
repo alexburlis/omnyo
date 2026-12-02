@@ -411,9 +411,8 @@ export async function runEnvironmentProvisioningSweep(
   }
 }
 
-async function runThreadProvisioningOrphanCleanupSweep(
+async function runThreadProvisioningSweep(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  now: number,
 ): Promise<void> {
   const provisioningThreads = deps.db
     .select({
@@ -443,7 +442,12 @@ async function runThreadProvisioningOrphanCleanupSweep(
       );
     }
   }
+}
 
+async function runThreadTeardownSweeps(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  now: number,
+): Promise<void> {
   for (const thread of listArchivedThreadsPendingTeardown(deps.db)) {
     if (!archiveUndoGraceKeepsTerminals(thread, now)) {
       deps.terminalSessions.closeArchivedThreadTerminals({
@@ -499,6 +503,14 @@ async function runThreadProvisioningOrphanCleanupSweep(
 
     requestThreadStorageDeletion(deps, thread, environment);
   }
+}
+
+async function runThreadProvisioningOrphanCleanupSweep(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  now: number,
+): Promise<void> {
+  await runThreadProvisioningSweep(deps);
+  await runThreadTeardownSweeps(deps, now);
 }
 
 export async function runThreadLifecycleSweep(
@@ -815,6 +827,18 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   },
 ];
 
+async function runStartupRecoveryStep(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  step: string,
+  run: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    deps.logger.warn({ err: error, step }, "Startup recovery step failed");
+  }
+}
+
 export async function runStartupRecoverySweep(
   deps: LoggedPendingInteractionWorkSessionDeps,
 ): Promise<void> {
@@ -830,8 +854,21 @@ export async function runStartupRecoverySweep(
     );
   }
 
-  await runEnvironmentProvisioningSweep(deps);
-  await runThreadLifecycleSweep(deps);
+  await runStartupRecoveryStep(deps, "environment-provisioning", () =>
+    runEnvironmentProvisioningSweep(deps),
+  );
+  void runStartupRecoveryStep(deps, "thread-provisioning", () =>
+    runThreadProvisioningSweep(deps),
+  );
+  await runStartupRecoveryStep(deps, "thread-teardown", () =>
+    runThreadTeardownSweeps(deps, Date.now()),
+  );
+  await runStartupRecoveryStep(deps, "environment-provider-lifecycle", () =>
+    sweepProviderLifecycles(deps),
+  );
+  void runStartupRecoveryStep(deps, "machine-provider-lifecycle", () =>
+    sweepMachineLifecycles(deps),
+  );
 }
 
 export async function runPeriodicSweeps(

@@ -35,6 +35,7 @@ import {
   updateThreadTabsRequestSchema,
   type ThreadTabsWireResponse,
 } from "../api/thread-tabs.js";
+import { fileThumbnailQuerySchema } from "../api-types.js";
 import {
   archiveReadyThreadRequestSchema,
   importNativeThreadRequestSchema,
@@ -72,6 +73,7 @@ import {
   threadCountQuerySchema,
   threadDescendantsListRequestSchema,
   threadEventWaitQuerySchema,
+  threadStatusWaitQuerySchema,
   threadEventsQuerySchema,
   threadGetQuerySchema,
   threadHostFileQuerySchema,
@@ -557,6 +559,16 @@ export const threadsRoutes = {
     queryRequest(threadEventWaitQuerySchema),
     jsonResponse<ThreadEventRow | null>(),
   ),
+  /**
+   * Long-polls for a change that can end a status wait: answers with the
+   * thread as soon as its status is not `notStatus` or its queued messages
+   * change, and with 204 when `waitMs` (at most 60000) passes first.
+   */
+  statusWait: getRoute(
+    "/threads/:id/status/wait",
+    queryRequest(threadStatusWaitQuerySchema),
+    jsonResponse<ThreadResponse | null>(),
+  ),
   defaultExecutionOptions: getRoute(
     "/threads/:id/default-execution-options",
     jsonResponse<ResolvedThreadExecutionOptions | null>(),
@@ -572,6 +584,7 @@ export const threadsRoutes = {
   ),
   storageFile: getRoute(
     "/threads/:id/thread-storage/files/:filePath{.+}",
+    optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
   hostFile: getRoute(

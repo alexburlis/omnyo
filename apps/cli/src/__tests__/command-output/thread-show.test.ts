@@ -86,6 +86,8 @@ describe("omnyo thread show command output", () => {
       stubServerApi({
         "v1.threads.:id.$get": get,
         "v1.threads.:id.timeline.$get": timelineGet,
+        "v1.threads.:id.default-execution-options.$get":
+          fixtures.makeDefaultExecutionOptionsGetMock(),
       });
 
       await runCommand(["thread", "show", `thread-${flag}-1`], register);
@@ -146,6 +148,8 @@ describe("omnyo thread show command output", () => {
         "v1.environments.:id.pull-request.$get": () => pullRequest,
         "v1.threads.:id.$get": async () => thread,
         "v1.threads.:id.timeline.$get": timelineGet,
+        "v1.threads.:id.default-execution-options.$get":
+          fixtures.makeDefaultExecutionOptionsGetMock(),
       });
 
       const command = runCommand(
@@ -190,6 +194,8 @@ describe("omnyo thread show command output", () => {
     stubServerApi({
       "v1.threads.:id.$get": vi.fn(async () => thread),
       "v1.threads.:id.timeline.$get": fixtures.makeEmptyTimelineGetMock(),
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(["thread", "show", "thread-handoff"], register);
@@ -197,6 +203,53 @@ describe("omnyo thread show command output", () => {
     const lines = collectLogLines(vi.mocked(console.log));
     expect(lines).toContain("  Continued from: thread-source");
     expect(lines.some((line) => line.includes("Parent:"))).toBe(false);
+  });
+
+  it("omnyo thread show prints the provider, and the model and reasoning level the next turn uses", async () => {
+    const thread: domain.Thread = fixtures.makeThread({
+      id: "thread-execution-1",
+      projectId: "proj-1",
+      providerId: "claude-code",
+      status: "idle",
+    });
+    const executionOptions: domain.ResolvedThreadExecutionOptions = {
+      model: "claude-haiku-5-5",
+      reasoningLevel: "low",
+      serviceTier: "default",
+      permissionMode: "auto",
+      source: "client/turn/requested",
+    };
+    const executionOptionsGet =
+      fixtures.makeDefaultExecutionOptionsGetMock(executionOptions);
+    stubServerApi({
+      "v1.threads.:id.$get": vi.fn(async () => thread),
+      "v1.threads.:id.timeline.$get": fixtures.makeEmptyTimelineGetMock(),
+      "v1.threads.:id.default-execution-options.$get": executionOptionsGet,
+    });
+
+    await runCommand(["thread", "show", "thread-execution-1"], register);
+
+    expect(executionOptionsGet).toHaveBeenCalledWith({
+      param: { id: "thread-execution-1" },
+    });
+    const lines = collectLogLines(vi.mocked(console.log));
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "  Provider: claude-code",
+        "  Model: claude-haiku-5-5",
+        "  Reasoning level: low",
+      ]),
+    );
+
+    vi.mocked(console.log).mockClear();
+    await runCommand(
+      ["thread", "show", "thread-execution-1", "--json"],
+      register,
+    );
+
+    expect(
+      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
+    ).toMatchObject({ thread, executionOptions });
   });
 
   it("omnyo thread show --self resolves from OMNYO_THREAD_ID", async () => {
@@ -216,6 +269,8 @@ describe("omnyo thread show command output", () => {
     stubServerApi({
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(["thread", "show", "--self"], register);
@@ -263,6 +318,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.status.$get": statusGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(
@@ -339,6 +396,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.pull-request.$get": pullRequestGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(
@@ -396,6 +455,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.pull-request.$get": pullRequestGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(
@@ -462,6 +523,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.pull-request.$get": pullRequestGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(["thread", "show", "thread-show-pr"], register);
@@ -519,6 +582,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.pull-request.$get": pullRequestGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(["thread", "show", "thread-show-pr-down"], register);
@@ -550,6 +615,8 @@ describe("omnyo thread show command output", () => {
     stubServerApi({
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": fixtures.makeEmptyTimelineGetMock(),
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
     await runCommand(
       [
@@ -607,6 +674,8 @@ describe("omnyo thread show command output", () => {
       "v1.environments.:id.pull-request.$get": pullRequestGet,
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(
@@ -618,6 +687,7 @@ describe("omnyo thread show command output", () => {
       JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
     ).toEqual({
       thread,
+      executionOptions: null,
       environment: {
         ...environment,
         pullRequest: {
@@ -644,6 +714,8 @@ describe("omnyo thread show command output", () => {
     stubServerApi({
       "v1.threads.:id.$get": get,
       "v1.threads.:id.timeline.$get": timelineGet,
+      "v1.threads.:id.default-execution-options.$get":
+        fixtures.makeDefaultExecutionOptionsGetMock(),
     });
 
     await runCommand(
@@ -655,6 +727,7 @@ describe("omnyo thread show command output", () => {
       JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
     ).toEqual({
       thread,
+      executionOptions: null,
       environment: null,
       pendingTodos: null,
     });

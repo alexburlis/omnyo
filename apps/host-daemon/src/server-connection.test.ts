@@ -1,5 +1,8 @@
 import { Buffer } from "node:buffer";
-import { decodeDaemonWirePayload } from "@omnyo/host-daemon-contract";
+import {
+  decodeDaemonWirePayload,
+  hostDaemonDaemonWsMessageSchema,
+} from "@omnyo/host-daemon-contract";
 import type {
   HostDaemonOnlineRpcRequestMessage,
   HostDaemonOnlineRpcResponseMessage,
@@ -1368,6 +1371,63 @@ describe("ServerConnection", () => {
         "Server reported inactive daemon session; reconnecting",
       );
     } finally {
+      await connection.shutdown();
+    }
+  });
+
+  it("sends terminal output and replay without a schema parse and still parses other messages", async () => {
+    const { connection, webSocket } = createConnectionFixture();
+    const parse = vi.spyOn(hostDaemonDaemonWsMessageSchema, "parse");
+
+    try {
+      await connection.start();
+      const socket = webSocket.sockets[0];
+
+      if (!socket) {
+        throw new Error("Expected test socket");
+      }
+
+      const chunk = {
+        seq: 0,
+        dataBase64: Buffer.from("hello").toString("base64"),
+      };
+
+      const output = {
+        type: "terminal.output" as const,
+        terminalId: "term-1",
+        chunk,
+      };
+
+      const replay = {
+        type: "terminal.replay" as const,
+        requestId: "attach-1",
+        terminalId: "term-1",
+        chunks: [chunk],
+        replayStartSeq: 0,
+        nextSeq: 1,
+      };
+
+      const exited = {
+        type: "terminal.exited" as const,
+        terminalId: "term-1",
+        exitCode: 0,
+        closeReason: "process-exit" as const,
+      };
+
+      parse.mockClear();
+
+      expect(connection.sendMessage(output)).toBe(true);
+      expect(connection.sendMessage(replay)).toBe(true);
+      expect(parse).not.toHaveBeenCalled();
+      expect(connection.sendMessage(exited)).toBe(true);
+      expect(parse).toHaveBeenCalledTimes(1);
+      expect(
+        vi
+          .mocked(socket.send)
+          .mock.calls.map(([frame]) => decodeDaemonWirePayload(frame)?.message),
+      ).toEqual([output, replay, exited]);
+    } finally {
+      parse.mockRestore();
       await connection.shutdown();
     }
   });

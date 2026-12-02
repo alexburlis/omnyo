@@ -1,4 +1,22 @@
+import {
+  fileThumbnailModeSchema,
+  fileThumbnailQuerySchema,
+  fileThumbnailWidthSchema,
+  type FileThumbnailMode,
+  type FileThumbnailQuery,
+  type FileThumbnailWidth,
+} from "./shared.js";
 import { threadWorkSummarySchema } from "@omnyo/domain";
+
+export {
+  fileThumbnailModeSchema,
+  fileThumbnailQuerySchema,
+  fileThumbnailWidthSchema,
+  type FileThumbnailMode,
+  type FileThumbnailQuery,
+  type FileThumbnailWidth,
+};
+
 import { z } from "zod";
 import {
   activeThinkingSchema,
@@ -1632,6 +1650,12 @@ export const threadEventWaitQuerySchema = z.object({
 
 export type ThreadEventWaitQuery = z.infer<typeof threadEventWaitQuerySchema>;
 
+export const threadStatusWaitQuerySchema = z.object({
+  notStatus: threadStatusSchema,
+  waitMs: z.string().regex(/^\d+$/),
+});
+export type ThreadStatusWaitQuery = z.infer<typeof threadStatusWaitQuerySchema>;
+
 export const THREAD_MESSAGE_CONTEXT_LIMIT = 20;
 
 const threadMessageContextCountSchema = z
@@ -1670,11 +1694,9 @@ export type ThreadStorageFilesQuery = z.infer<
   typeof threadStorageFilesQuerySchema
 >;
 
-export const threadHostFileQuerySchema = z.object({
-  thumbnailWidth: z.enum(["160", "320", "640", "960"]).optional(),
-});
+export const threadHostFileQuerySchema = fileThumbnailQuerySchema;
 
-export type ThreadHostFileQuery = z.infer<typeof threadHostFileQuerySchema>;
+export type ThreadHostFileQuery = FileThumbnailQuery;
 
 export const threadStoragePathsQuerySchema =
   threadStorageFilesQuerySchema.extend({

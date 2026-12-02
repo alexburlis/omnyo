@@ -1,4 +1,7 @@
-import { PLUGIN_INTERACTION_MAX_PAYLOAD_BYTES } from "@omnyo/domain";
+import {
+  INBOX_CALLER_THREAD_HEADER,
+  PLUGIN_INTERACTION_MAX_PAYLOAD_BYTES,
+} from "@omnyo/domain";
 import {
   publicApiRoutes,
   typedRoutes,
@@ -8,7 +11,10 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
-import { getRequestPrincipal } from "../../request-context.js";
+import {
+  getRequestPrincipal,
+  getVerifiedCallerThreadId,
+} from "../../request-context.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 
 const pendingInteractionIdSchema = z
@@ -28,6 +34,28 @@ function parsePendingInteractionId(rawInteractionId: string): string {
   }
 
   return parsedInteractionId.data;
+}
+
+function resolveInteractionCallerThreadId(
+  context: Parameters<typeof getVerifiedCallerThreadId>[0],
+): string | null {
+  const rawCallerThreadId = getVerifiedCallerThreadId(context) ?? null;
+
+  if (rawCallerThreadId === null) {
+    return null;
+  }
+
+  const trimmed = rawCallerThreadId.trim();
+
+  if (trimmed.length === 0) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `${INBOX_CALLER_THREAD_HEADER} must not be empty`,
+    );
+  }
+
+  return trimmed;
 }
 
 export function registerThreadInteractionRoutes(
@@ -78,6 +106,7 @@ export function registerThreadInteractionRoutes(
 
     return context.json(
       deps.pendingInteractions.resolvePendingInteraction({
+        callerThreadId: resolveInteractionCallerThreadId(context),
         threadId: thread.id,
         interactionId: parsePendingInteractionId(
           context.req.param("interactionId"),
@@ -107,6 +136,7 @@ export function registerThreadInteractionRoutes(
 
     return context.json(
       await deps.pendingInteractions.respondToInteraction({
+        callerThreadId: resolveInteractionCallerThreadId(context),
         threadId: thread.id,
         interactionId: parsePendingInteractionId(
           context.req.param("interactionId"),
@@ -121,6 +151,7 @@ export function registerThreadInteractionRoutes(
 
     return context.json(
       deps.pendingInteractions.cancelPluginInteraction({
+        callerThreadId: resolveInteractionCallerThreadId(context),
         threadId: thread.id,
         interactionId: parsePendingInteractionId(
           context.req.param("interactionId"),

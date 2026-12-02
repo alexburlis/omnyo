@@ -3,7 +3,12 @@ import {
   formatAppConfigPath,
   parseAppManagedConfig,
 } from "./managed-app-config.js";
-import { resolveEnvLoader, type EnvLoaderArgs } from "./env.js";
+import {
+  readEnvVarWithDefault,
+  resolveEnvLoader,
+  type EnvLoaderArgs,
+} from "./env.js";
+import { OMNYO_SERVER_HEADERS_ENV } from "./env-vars.js";
 import { loadHostDaemonPortValue } from "./ports.js";
 import {
   OMNYO_LOOPBACK_HOST,
@@ -97,4 +102,16 @@ export function loadCliConfig(args: LoadCliConfigArgs = {}): CliConfig {
         : OMNYO_PROD_HOST_DAEMON_PORT,
     OMNYO_SERVER_URL: serverUrl,
   };
+}
+
+export function loadCliServerHeaders(
+  args: EnvLoaderArgs = {},
+): Record<string, string> {
+  const loader = resolveEnvLoader(args);
+  return readEnvVarWithDefault({
+    context: loader.context,
+    defaultValue: {},
+    definition: OMNYO_SERVER_HEADERS_ENV,
+    env: loader.env,
+  });
 }

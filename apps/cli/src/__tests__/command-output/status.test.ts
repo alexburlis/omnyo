@@ -66,6 +66,34 @@ describe("omnyo status command output", () => {
     );
   });
 
+  it("omnyo status keeps fallback output and ignores plugin failures when every request fails", async () => {
+    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    vi.stubEnv("OMNYO_THREAD_ID", "thread-1");
+    vi.mocked(fetch).mockRejectedValue(new TypeError("fetch failed"));
+
+    const unreachable = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const pluginsError = vi.fn(async () => {
+      throw new Error("plugins should not surface when server is unreachable");
+    });
+
+    stubServerApi({
+      "v1.plugins.$get": pluginsError,
+      "v1.projects.:id.$get": unreachable,
+      "v1.threads.:id.$get": unreachable,
+    });
+
+    await runCommand(["status"], register);
+
+    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+      "Project: proj-1",
+      "",
+      "Thread: thread-1",
+    ]);
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       flag: "pinned",

@@ -4005,27 +4005,23 @@ export function normalizeInteractionRequest(
     );
   }
 
-  let payload: JsonValue;
+  let json: string | undefined;
 
   try {
-    const json = JSON.stringify(request.payload);
-
-    if (json === undefined) throw new Error();
-
-    if (
-      Buffer.byteLength(json, "utf8") > PLUGIN_INTERACTION_MAX_PAYLOAD_BYTES
-    ) {
-      throw new Error("ui.requestInput payload exceeds 64 KiB");
-    }
-
-    payload = JSON.parse(json) as JsonValue;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("64 KiB")) {
-      throw error;
-    }
-
+    json = JSON.stringify(request.payload);
+  } catch {
     throw new Error("ui.requestInput payload must be JSON-serializable");
   }
+
+  if (json === undefined) {
+    throw new Error("ui.requestInput payload must be JSON-serializable");
+  }
+
+  if (Buffer.byteLength(json, "utf8") > PLUGIN_INTERACTION_MAX_PAYLOAD_BYTES) {
+    throw new Error("ui.requestInput payload exceeds 64 KiB");
+  }
+
+  const payload = JSON.parse(json) as JsonValue;
 
   const timeoutMs = request.timeoutMs ?? 10 * 60 * 1000;
 

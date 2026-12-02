@@ -185,6 +185,7 @@ import {
 import {
   createPluginRuntime,
   forgetMutableRoot,
+  PLUGIN_SAFE_MODE_DETAIL,
   type PluginLoadHold,
 } from "./plugin-runtime.js";
 import {
@@ -771,6 +772,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     listPluginEventSources,
     getPluginMachineProvider,
     isPackagedBuiltinEntry,
+    abortLoad,
     loadAll,
     loaded,
     loadOne,
@@ -1611,6 +1613,18 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           previousParentThreadId,
         }));
       },
+      emitThreadCompacted(threadId, sequence) {
+        emitThreadEvent("experimental_thread.compacted", () => {
+          const thread = getThread(deps.db, threadId);
+
+          return thread === null
+            ? null
+            : {
+                thread: buildThreadDto(thread),
+                sequence,
+              };
+        });
+      },
       emitThreadDeleted(thread) {
         emitThreadEvent("thread.deleted", () => ({
           thread: buildThreadDto(thread),
@@ -2146,6 +2160,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         const rows = listInstalledPlugins(deps.db)
           .filter((row) => row.enabled && !isSafeModeExemptRow(row))
           .sort((a, b) => a.id.localeCompare(b.id));
+
+        if (enabled) {
+          for (const row of rows) abortLoad(row.id, PLUGIN_SAFE_MODE_DETAIL);
+        }
 
         const problems: string[] = [];
 

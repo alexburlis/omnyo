@@ -17,9 +17,11 @@ import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
 import {
   booleanQueryValue,
   collectOption,
+  LIST_COMMAND_DEFAULT_LIMIT,
   outputJson,
   parseNonNegativeIntegerOption,
   prependErrorContext,
+  printListPageNotice,
   validateDigitsOnly,
 } from "./helpers.js";
 
@@ -447,12 +449,19 @@ export function registerEnvironmentCommands(
       "--status <status>",
       "Only environments in this status: provisioning, ready, error, destroyed",
     )
-    .option("--limit <n>", "At most this many rows, oldest first")
+    .option(
+      "--limit <n>",
+      `At most this many rows, oldest first (default ${LIST_COMMAND_DEFAULT_LIMIT})`,
+    )
     .option("--offset <n>", "Skip this many rows")
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: EnvironmentListCommandOptions) => {
-        const limit = parseNonNegativeIntegerOption(opts.limit, "--limit");
+        const limit = parseNonNegativeIntegerOption(
+          opts.limit,
+          "--limit",
+          LIST_COMMAND_DEFAULT_LIMIT,
+        );
         const offset = parseNonNegativeIntegerOption(opts.offset, "--offset");
         const sdk = createCliOmnyoSdk(getUrl());
 
@@ -472,7 +481,7 @@ export function registerEnvironmentCommands(
           ...(opts.status === undefined
             ? {}
             : { status: parseEnvironmentStatus(opts.status) }),
-          ...(limit === undefined ? {} : { limit }),
+          limit,
           ...(offset === undefined ? {} : { offset }),
         });
 
@@ -483,6 +492,12 @@ export function registerEnvironmentCommands(
             `${env.id}  ${env.status}  ${env.environmentProviderId ?? "-"}  ${env.path ?? "-"}`,
           );
         }
+        printListPageNotice({
+          count: rows.length,
+          limit,
+          noun: "environments",
+          offset,
+        });
       }),
     );
 

@@ -735,6 +735,7 @@ async function sendThreadMessageWithoutContextClear(
 
   const permissionEscalation = resolvePermissionEscalation({
     initiator,
+    senderThreadId,
   });
 
   const requestId = payload.requestId ?? createClientTurnRequestId();

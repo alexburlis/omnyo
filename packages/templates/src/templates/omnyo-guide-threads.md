@@ -366,11 +366,16 @@ Listing:
     --unsectioned                          Show only threads outside sections
     --group <id>                           Filter by chat group
     --include-hidden                       Include hidden threads
+    --limit <n> / --offset <n>             Page through the threads (default 200)
 
   The table prints ID, Title, Project, and Status. Title uses the thread
   title, then the fallback title from the first prompt, then "-". Long
   titles are cut at 60 characters. Project shows the project name; the
   personal project shows "-". Use --json for the full thread records.
+  The list prints one page: 200 threads unless --limit says otherwise.
+  When a page is full, the table is followed by a note on stderr
+  naming the --offset of the next page; --json prints only the page
+  (SDK: `threads.list({ limit, offset })`, where `limit` is recommended).
   Each record's activity counts live work; activeSubagentCount is the
   number of subagents running now (delegated agents in the open turn,
   background agents, and running workflow agents).
@@ -433,6 +438,11 @@ Inspecting:
     --diff-merge-base <branch>             Override merge-base branch for diff
 
   Shows pull request status for the attached environment branch when available.
+  `Provider:` is the thread's agent provider. `Model:` and `Reasoning level:`
+  are what the thread's next turn uses: the sticky choice from `omnyo thread
+  update --model`, else the last turn's, else the project default. `--json`
+  prints them with service tier and permission mode as `executionOptions`
+  (`null` when no model resolves).
 
   omnyo thread log [id]                       Show thread event log
     --self                                 Target current thread
@@ -467,7 +477,6 @@ Inspecting:
     --status <status>                      Wait for this status
     --event <type>                         Wait for this event type
     --timeout <duration>                   Seconds, or a duration with a unit: 90s, 20m, 4h (default: 1200s / 20 min)
-    --poll-interval <duration>             Milliseconds, or a duration with a unit
 
   A failed thread with an automatic retry queued remains eligible for waiting.
   A timeout reports its pending retry; an error with no automatic retry fails immediately.
@@ -629,6 +638,11 @@ Interactions:
   `show` prints a plugin form's `Data` so you can shape the `--value` JSON.
   A provider's plugin-defined request cannot be cancelled; stop the thread to
   back out of it.
+  When invoked from another thread, only the thread that sent the turn (or the
+  target thread's parent when no sender thread started the turn) may answer,
+  and approval authority is bounded by the caller thread's effective
+  permission mode (`accept-edits` cannot approve or grant; `auto` cannot grant
+  permissions beyond workspace scope).
 
 Queued messages:
   A newer user or agent message overtakes queued retries from other request chains.

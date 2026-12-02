@@ -24,6 +24,7 @@ import { NotificationBuffer } from "../lib/notification-buffer.js";
 import { audienceForThread } from "../../ws/audience.js";
 import {
   isApprovalPendingInteractionPayload,
+  isApprovalPendingInteractionResolution,
   isPluginPendingInteractionPayload,
   isPluginExtensionInteractionRequestPayload,
   isPluginExtensionPendingInteraction,
@@ -69,6 +70,8 @@ import {
   validatePendingInteractionResolution,
 } from "./pending-interaction-validation.js";
 import { emitPluginInteractionPending } from "../plugins/plugin-thread-events.js";
+import { resolveTurnInteractionSenderThreadId } from "../../internal/interactive-requests.js";
+import { resolveExistingThreadPermissionMode } from "../threads/thread-execution-plan.js";
 import { requireConnectedHostSession } from "../lib/entity-lookup.js";
 import {
   SERVER_MOVE_FROZEN_RETRY_MS,
@@ -90,6 +93,7 @@ interface RegisterPendingInteractionArgs {
 }
 
 interface ResolvePendingInteractionArgs {
+  callerThreadId?: string | null;
   interactionId: string;
   resolution: PendingInteractionResolution;
   threadId: string;
@@ -663,7 +667,93 @@ export class PendingInteractionLifecycle {
     return pending;
   }
 
+  private authorizeInteractionCaller(args: {
+    callerThreadId: string | null;
+    interaction: PendingInteraction;
+    resolution: PendingInteractionResolution | null;
+  }): void {
+    const { callerThreadId, interaction, resolution } = args;
+
+    if (callerThreadId === null) {
+      return;
+    }
+
+    const callerThread = getThread(this.deps.db, callerThreadId);
+
+    if (
+      callerThread === null ||
+      callerThread.deletedAt !== null ||
+      callerThread.archivedAt !== null
+    ) {
+      throw new ApiError(
+        403,
+        "interaction_caller_forbidden",
+        "Caller thread is not active",
+      );
+    }
+
+    const targetThread = getThread(this.deps.db, interaction.threadId);
+
+    if (targetThread === null) {
+      throw new ApiError(404, "invalid_request", "Thread not found");
+    }
+
+    const senderThreadId = resolveTurnInteractionSenderThreadId(this.deps.db, {
+      threadId: interaction.threadId,
+      turnId: interaction.turnId,
+    });
+
+    const authorizedThreadId = senderThreadId ?? targetThread.parentThreadId;
+
+    if (
+      authorizedThreadId === null ||
+      authorizedThreadId === interaction.threadId ||
+      callerThreadId !== authorizedThreadId
+    ) {
+      throw new ApiError(
+        403,
+        "interaction_caller_forbidden",
+        "Caller thread is not authorized to answer this interaction",
+      );
+    }
+
+    if (
+      resolution === null ||
+      !isApprovalPendingInteractionResolution(resolution) ||
+      resolution.decision === "deny"
+    ) {
+      return;
+    }
+
+    const callerPermissionMode = resolveExistingThreadPermissionMode(
+      this.deps,
+      callerThreadId,
+    );
+
+    if (callerPermissionMode === "accept-edits") {
+      throw new ApiError(
+        403,
+        "permission_escalation_forbidden",
+        "Caller thread in accept-edits mode cannot approve permission requests",
+      );
+    }
+
+    const grantsExtraPermissions =
+      (isApprovalPendingInteractionPayload(interaction.payload) &&
+        interaction.payload.subject.kind === "permission_grant") ||
+      resolution.grantedPermissions !== null;
+
+    if (callerPermissionMode === "auto" && grantsExtraPermissions) {
+      throw new ApiError(
+        403,
+        "permission_escalation_forbidden",
+        "Caller thread in auto mode cannot grant permissions beyond workspace scope",
+      );
+    }
+  }
+
   async respondToInteraction(args: {
+    callerThreadId?: string | null;
     interactionId: string;
     threadId: string;
     value: JsonValue;
@@ -672,6 +762,7 @@ export class PendingInteractionLifecycle {
 
     if (isPluginExtensionPendingInteraction(current)) {
       return this.resolvePendingInteraction({
+        callerThreadId: args.callerThreadId ?? null,
         interactionId: args.interactionId,
         threadId: args.threadId,
         resolution: { kind: "request_answer", value: args.value },
@@ -682,11 +773,18 @@ export class PendingInteractionLifecycle {
   }
 
   async respondToPluginInteraction(args: {
+    callerThreadId?: string | null;
     interactionId: string;
     threadId: string;
     value: JsonValue;
   }): Promise<PendingInteraction> {
     const current = this.getThreadInteraction(args);
+
+    this.authorizeInteractionCaller({
+      callerThreadId: args.callerThreadId ?? null,
+      interaction: current,
+      resolution: null,
+    });
 
     if (!isPluginPendingInteraction(current)) {
       throw new ApiError(400, "invalid_request", "Plugin interaction expected");
@@ -747,11 +845,18 @@ export class PendingInteractionLifecycle {
   }
 
   cancelPluginInteraction(args: {
+    callerThreadId?: string | null;
     interactionId: string;
     threadId: string;
     reason: PluginInteractionCancelReason;
   }): PendingInteraction {
     const current = this.getThreadInteraction(args);
+
+    this.authorizeInteractionCaller({
+      callerThreadId: args.callerThreadId ?? null,
+      interaction: current,
+      resolution: null,
+    });
 
     if (!isPluginPendingInteraction(current)) {
       throw new ApiError(
@@ -831,6 +936,12 @@ export class PendingInteractionLifecycle {
         "Pending interaction not found",
       );
     }
+
+    this.authorizeInteractionCaller({
+      callerThreadId: args.callerThreadId ?? null,
+      interaction: current,
+      resolution: args.resolution,
+    });
 
     if (current.status !== "pending") {
       if (

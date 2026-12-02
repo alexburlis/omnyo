@@ -1,6 +1,7 @@
 import { registerPluginUpdateJobRoutes } from "../../../src/routes/plugin-update-jobs.js";
 import { pluginUpdateJobResponseSchema } from "@omnyo/server-contract";
 import { createPluginUpdateJobs } from "../../../src/services/plugins/plugin-update-jobs.js";
+import { readPluginManifest } from "../../../src/services/plugins/manifest.js";
 import { execFile } from "node:child_process";
 import {
   mkdtemp,
@@ -9,6 +10,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import Database from "better-sqlite3";
@@ -1373,6 +1375,139 @@ describe("plugin update service and routes", () => {
       lastFailureDetail: expect.stringContaining("nested activation failed"),
     });
   });
+
+  it("updates a subdirectory plugin that imports from outside its directory", async () => {
+    await service.remove("updater");
+    const nestedRoot = join(repo, "plugins", "nested-shared");
+    await mkdir(nestedRoot, { recursive: true });
+    await writeFile(
+      join(nestedRoot, "package.json"),
+      JSON.stringify({
+        name: "omnyo-plugin-nested-updater",
+        version: "1.0.0",
+        omnyo: {
+          name: "Nested updater fixture",
+          description: "Nested plugin update fixture.",
+          branding: { icon: "Zap" },
+          server: "./server.ts",
+        },
+      }),
+    );
+    await writeFile(
+      join(nestedRoot, "server.ts"),
+      'export default function plugin(api: any) { api.log.info("1.0.0"); }',
+    );
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-qm", "nested-shared 1.0.0"]);
+    await service.install(`git:${repo}@main`, {
+      kind: "subdirectory",
+      path: "plugins/nested-shared",
+    });
+
+    await mkdir(join(repo, "shared"), { recursive: true });
+    await writeFile(
+      join(repo, "shared", "message.ts"),
+      'export const message = "shared one";',
+    );
+    await writeFile(
+      join(nestedRoot, "server.ts"),
+      'import { message } from "../../shared/message.js";\nexport default function plugin(api: any) { api.log.info(message); }',
+    );
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-qm", "Import a shared module"]);
+    const nextCommit = await git(repo, ["rev-parse", "HEAD"]);
+
+    expect(await service.checkForUpdates("nested-updater")).toMatchObject([
+      {
+        id: "nested-updater",
+        outcome: "update-available",
+        candidate: { version: nextCommit },
+      },
+    ]);
+    await expect(service.applyUpdate("nested-updater")).resolves.toMatchObject({
+      ok: true,
+      result: { applied: true },
+    });
+    expect(getInstalledPluginRegistration(db, "nested-updater")).toMatchObject({
+      gitResolvedCommit: nextCommit,
+    });
+    const rootDir = service
+      .list()
+      .find((entry) => entry.id === "nested-updater")?.rootDir;
+    if (rootDir === undefined) throw new Error("nested-updater has no rootDir");
+    expect(
+      await readFile(join(rootDir, "dist", "server.js"), "utf8"),
+    ).toContain("shared one");
+    await stat(join(rootDir, "..", "..", "shared", "message.ts"));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "updates a subdirectory plugin whose skills are a symlink out of its directory",
+    async () => {
+      await service.remove("updater");
+      const nestedRoot = join(repo, "plugins", "nested-skills");
+      await mkdir(nestedRoot, { recursive: true });
+      await writeFile(
+        join(nestedRoot, "package.json"),
+        JSON.stringify({
+          name: "omnyo-plugin-nested-updater",
+          version: "1.0.0",
+          omnyo: {
+            name: "Nested updater fixture",
+            description: "Nested plugin update fixture.",
+            branding: { icon: "Zap" },
+            server: "./server.ts",
+          },
+        }),
+      );
+      await writeFile(
+        join(nestedRoot, "server.ts"),
+        'export default function plugin(api: any) { api.log.info("1.0.0"); }',
+      );
+      await git(repo, ["add", "-A"]);
+      await git(repo, ["commit", "-qm", "nested-skills 1.0.0"]);
+      await service.install(`git:${repo}@main`, {
+        kind: "subdirectory",
+        path: "plugins/nested-skills",
+      });
+
+      await mkdir(join(repo, "shared", "skills", "review"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "shared", "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review changes.\n---\n\n# review\n",
+      );
+      await symlink(
+        join("..", "..", "shared", "skills"),
+        join(nestedRoot, "skills"),
+      );
+      await git(repo, ["add", "-A"]);
+      await git(repo, ["commit", "-qm", "Link shared skills"]);
+      const nextCommit = await git(repo, ["rev-parse", "HEAD"]);
+
+      await expect(
+        service.applyUpdate("nested-updater"),
+      ).resolves.toMatchObject({
+        ok: true,
+        result: { applied: true },
+      });
+      expect(
+        getInstalledPluginRegistration(db, "nested-updater"),
+      ).toMatchObject({
+        gitResolvedCommit: nextCommit,
+      });
+      const rootDir = service
+        .list()
+        .find((entry) => entry.id === "nested-updater")?.rootDir;
+      if (rootDir === undefined)
+        throw new Error("nested-updater has no rootDir");
+      await stat(join(rootDir, "skills", "review", "SKILL.md"));
+      expect((await readPluginManifest(rootDir)).skillNames).toEqual([
+        "review",
+      ]);
+    },
+  );
 
   it("refuses a pinned git tag unless the source is changed explicitly", async () => {
     await service.remove("updater");

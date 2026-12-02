@@ -228,6 +228,15 @@ describe.skipIf(process.platform === "win32")("omnyo entrypoint errors", () => {
     );
   }, 30_000);
 
+  it("suggests the core command for a top-level name no plugin owns", async () => {
+    const result = await runCli(["thraed", "list"]);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("error: unknown command 'thraed'");
+    expect(result.stderr).toContain("Did you mean: omnyo thread?");
+  }, 30_000);
+
   it("runs omnyo machine for omnyo host when no plugin owns that name", async () => {
     const result = await runCli(["host", "list", "--json"]);
 

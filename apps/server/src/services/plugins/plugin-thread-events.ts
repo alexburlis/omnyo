@@ -43,6 +43,13 @@ export function emitPluginThreadParentChanged(
   emitter?.emitThreadParentChanged(thread, previousParentThreadId);
 }
 
+export function emitPluginThreadCompacted(
+  threadId: string,
+  sequence: number,
+): void {
+  emitter?.emitThreadCompacted(threadId, sequence);
+}
+
 export function emitPluginThreadMaintenance(
   thread: Thread,
   phase: Parameters<PluginThreadEventEmitter["emitThreadMaintenance"]>[1],

@@ -181,7 +181,7 @@ type ThreadPendingInteractionsQueryOptions = QueryOptions;
 
 interface UseThreadsFilters extends Omit<
   ThreadListFilters,
-  "archived" | "projectId"
+  "archived" | "limit" | "offset" | "projectId"
 > {
   archived: boolean;
   projectId?: string;
@@ -248,7 +248,7 @@ interface GetThreadMentionCandidatePlaceholderArgs {
 const THREAD_MENTION_CANDIDATE_FILTERS = {
   archived: false,
   limit: THREAD_MENTION_CANDIDATE_LIMIT,
-} satisfies UseThreadsFilters;
+} satisfies ThreadListFilters;
 
 function buildThreadSubsetListFilters({
   filters,
@@ -453,6 +453,30 @@ export function useShelvedThreads(options?: QueryOptions) {
   });
 }
 
+const LIST_EVERY_THREAD_PAGE_SIZE = 500;
+
+interface ListEveryThreadArgs extends Omit<
+  ThreadListFilters,
+  "limit" | "offset"
+> {
+  signal: AbortSignal;
+}
+
+async function listEveryThread(
+  args: ListEveryThreadArgs,
+): Promise<ThreadListResponse> {
+  const threads: ThreadListResponse = [];
+  for (let offset = 0; ; offset += LIST_EVERY_THREAD_PAGE_SIZE) {
+    const page = await sdk.threads.list({
+      ...args,
+      limit: LIST_EVERY_THREAD_PAGE_SIZE,
+      offset,
+    });
+    threads.push(...page);
+    if (page.length < LIST_EVERY_THREAD_PAGE_SIZE) return threads;
+  }
+}
+
 export function useThreads(filters: UseThreadsFilters, options?: QueryOptions) {
   const queryClient = useQueryClient();
   const { projectId, ...rest } = filters;
@@ -468,7 +492,7 @@ export function useThreads(filters: UseThreadsFilters, options?: QueryOptions) {
     queryKey,
     queryFn: ({ signal }) =>
       readThreadList(queryClient, queryKey, () =>
-        sdk.threads.list({
+        listEveryThread({
           ...rest,
           projectId: requireThreadId(projectId ?? "", "useThreads"),
           signal,
@@ -557,7 +581,7 @@ export function useChildThreads({
         ? threadListQueryKey({ archived: false, parentThreadId })
         : disabledThreadListQueryKey({ archived: false }),
     queryFn: ({ signal }) =>
-      sdk.threads.list({
+      listEveryThread({
         archived: false,
         parentThreadId: requireThreadId(
           parentThreadId ?? "",
@@ -617,7 +641,7 @@ export function useProjectThreadSubset({
   const activeProjectThreadsQuery = useQuery<ThreadListResponse>({
     queryKey: activeProjectThreadListQueryKey,
     queryFn: ({ signal }) =>
-      sdk.threads.list({
+      listEveryThread({
         archived: false,
         projectId: requireThreadId(projectId ?? "", "useProjectThreadSubset"),
         signal,

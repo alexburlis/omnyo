@@ -27,10 +27,15 @@ import {
   type HostDaemonSettledCommandType,
 } from "@omnyo/host-daemon-contract";
 import { homedir } from "node:os";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentRuntimeBridgeLaunch } from "@omnyo/agent-runtime";
+import type {
+  AgentRuntime,
+  AgentRuntimeBridgeLaunch,
+} from "@omnyo/agent-runtime";
 import {
   ExpectedCommandDispatchError,
+  getErrorCode,
   requireServerMove,
   resolveRuntimeBridgeLaunch,
   runtimeUpdateBusyMessage,
@@ -160,6 +165,25 @@ function throwExpectedWorkspacePathNotFoundOrRethrow(error: unknown): never {
   }
 
   throw error;
+}
+
+async function isMissingWorkspaceError(
+  error: unknown,
+  workspacePath: string,
+): Promise<boolean> {
+  const code = getErrorCode(error);
+  if (code !== "missing_executable" && code !== "path_not_found") {
+    return false;
+  }
+  try {
+    return !(await stat(workspacePath)).isDirectory();
+  } catch (error) {
+    return (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    );
+  }
 }
 
 async function withRetainedThreadEnvironment<TResult>(
@@ -488,23 +512,42 @@ const commandHandlers: CommandHandlerMap = {
     return {};
   },
   "thread.archive": async (command, options) => {
-    const entry = await requireResolvedWorkspaceForCommand({
-      environmentId: command.environmentId,
-      runtimeManager: options.runtimeManager,
-      workspaceContext: command.workspaceContext,
-    });
-
     const bridgeLaunch = await resolveRuntimeBridgeLaunch(
       command.bridgeLaunch,
       options,
     );
 
-    await entry.runtime.archiveThread({
-      threadId: command.threadId,
-      providerId: command.providerId,
-      providerThreadId: command.providerThreadId,
-      bridgeLaunch,
-    });
+    const archiveThread = (runtime: AgentRuntime) =>
+      runtime.archiveThread({
+        threadId: command.threadId,
+        providerId: command.providerId,
+        providerThreadId: command.providerThreadId,
+        bridgeLaunch,
+      });
+
+    try {
+      const entry = await requireResolvedWorkspaceForCommand({
+        environmentId: command.environmentId,
+        runtimeManager: options.runtimeManager,
+        workspaceContext: command.workspaceContext,
+      });
+
+      await archiveThread(entry.runtime);
+    } catch (error) {
+      if (
+        !(await isMissingWorkspaceError(
+          error,
+          command.workspaceContext.workspacePath,
+        ))
+      ) {
+        throw error;
+      }
+
+      await options.runtimeManager.withProviderMaintenanceRuntime(
+        { dataDir: options.dataDir },
+        archiveThread,
+      );
+    }
 
     return {};
   },
@@ -931,6 +974,23 @@ export async function dispatchCommand<
       commandHandlers[command.type](command, options),
     );
   } catch (error) {
+    const workspaceContext =
+      "workspaceContext" in command
+        ? command.workspaceContext
+        : "resumeContext" in command
+          ? command.resumeContext.workspaceContext
+          : null;
+    if (
+      command.type !== "thread.archive" &&
+      workspaceContext !== null &&
+      (await isMissingWorkspaceError(error, workspaceContext.workspacePath))
+    ) {
+      throw new ExpectedCommandDispatchError(
+        "path_not_found",
+        `Workspace directory does not exist: ${workspaceContext.workspacePath}`,
+      );
+    }
+
     throwExpectedWorkspacePathNotFoundOrRethrow(error);
   } finally {
     invalidateWorkspaceReadsAfterCommand(command, options);

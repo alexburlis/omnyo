@@ -106,15 +106,62 @@ it("sends no caller identity from an owner's shell", async () => {
 it.each(["failures", "acknowledgeFailure"] as const)(
   "preserves actual agent caller headers for %s",
   async (operation) => {
-    expect(
-      await callerHeadersSeenByServer(
-        { OMNYO_THREAD_ID: "thr_parent" },
-        operation,
-      ),
-    ).toEqual({
-      [INBOX_CALLER_THREAD_HEADER]: "thr_parent",
-      [INBOX_CALLER_AUTOMATION_HEADER]: undefined,
-      [INBOX_CALLER_AUTOMATION_RUN_HEADER]: undefined,
-    });
-  },
-);
+      expect(
+        await callerHeadersSeenByServer(
+          { OMNYO_THREAD_ID: "thr_parent" },
+          operation,
+        ),
+      ).toEqual({
+        [INBOX_CALLER_THREAD_HEADER]: "thr_parent",
+        [INBOX_CALLER_AUTOMATION_HEADER]: undefined,
+        [INBOX_CALLER_AUTOMATION_RUN_HEADER]: undefined,
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "SDK requests",
+      send: async () => {
+        const { createCliOmnyoSdk } = await import("../client.js");
+        return createCliOmnyoSdk("http://server").threads.archive({
+          threadId: "thr_target",
+        });
+      },
+    },
+    {
+      name: "direct server requests",
+      send: async () => {
+        const { cliFetch } = await import("../client.js");
+        return cliFetch("http://server/api/v1/system/config");
+      },
+    },
+  ])("sends the machine's OMNYO_SERVER_HEADERS on $name", async ({ send }) => {
+    vi.stubEnv(
+      "OMNYO_SERVER_HEADERS",
+      JSON.stringify({ "x-omnyo-connect-machine": "bbcm_machine" }),
+    );
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true, archivedThreadIds: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await send();
+
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("x-omnyo-connect-machine")).toBe("bbcm_machine");
+  });
+
+  it("rejects a malformed OMNYO_SERVER_HEADERS instead of sending no credential", async () => {
+    vi.stubEnv("OMNYO_SERVER_HEADERS", "not-json");
+    vi.stubGlobal("fetch", vi.fn());
+    const { cliFetch } = await import("../client.js");
+
+    expect(() => cliFetch("http://server/api/v1/system/config")).toThrow(
+      "OMNYO_SERVER_HEADERS must be a JSON object with string values",
+    );
+  });

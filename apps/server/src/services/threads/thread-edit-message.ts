@@ -176,7 +176,7 @@ async function stopThreadBeforeMessageEdit(
       return thread;
     }
 
-    if (!(await waiter.promise)) {
+    if ((await waiter.promise) === null) {
       conflict("The thread did not stop before the message edit timed out");
     }
   }
@@ -619,6 +619,7 @@ export async function editThreadMessage(
       execution,
       permissionEscalation: resolvePermissionEscalation({
         initiator,
+        senderThreadId,
       }),
       environment: readyEnvironment,
       projectId: editableThread.projectId,

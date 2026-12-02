@@ -152,7 +152,12 @@ export interface EnvironmentListArgs {
   environmentProviderId?: string;
   hostId?: string;
   instanceKey?: string;
+  /**
+   * Page size. A caller that needs every row pages with `offset` until a
+   * page comes back shorter than its `limit`.
+   */
   limit?: number;
+  /** Rows to skip, in the list's own order; defaults to 0. */
   offset?: number;
   path?: string;
   projectId?: string;

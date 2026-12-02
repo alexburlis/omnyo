@@ -20,6 +20,18 @@ export interface MachineAuthProxy {
   close(): Promise<void>;
 }
 
+const UPSTREAM_READY_TIMEOUT_MS = 10_000;
+const UPSTREAM_READY_ATTEMPTS = 3;
+
+class UpstreamNotReadyError extends Error {
+  constructor() {
+    super(
+      `Upstream connection did not finish connecting within ${UPSTREAM_READY_TIMEOUT_MS} ms`,
+    );
+    this.name = "UpstreamNotReadyError";
+  }
+}
+
 const BROWSER_REQUEST_HEADERS = ["origin", "sec-fetch-site"] as const;
 
 const REJECTED_SOCKET_MESSAGES = {
@@ -135,6 +147,39 @@ function openUpstreamRequest(
   });
 }
 
+function whenUpstreamReady(
+  upstream: http.ClientRequest,
+  target: URL,
+  onReady: () => void,
+): void {
+  upstream.once("socket", (socket) => {
+    if (upstream.reusedSocket) {
+      onReady();
+      return;
+    }
+
+    const timer = setTimeout(
+      () => upstream.destroy(new UpstreamNotReadyError()),
+      UPSTREAM_READY_TIMEOUT_MS,
+    );
+
+    upstream.once("close", () => clearTimeout(timer));
+    socket.once(
+      target.protocol === "https:" ? "secureConnect" : "connect",
+      () => {
+        clearTimeout(timer);
+        onReady();
+      },
+    );
+  });
+}
+
+function shouldRetryUpstream(error: Error, attempt: number): boolean {
+  return (
+    error instanceof UpstreamNotReadyError && attempt < UPSTREAM_READY_ATTEMPTS
+  );
+}
+
 function proxyRequest(args: {
   boundPort: number | null;
   serverHeaders: Record<string, string>;
@@ -150,39 +195,55 @@ function proxyRequest(args: {
     return;
   }
 
-  const upstream = openUpstreamRequest(
-    args.request,
-    args.target,
-    args.serverHeaders,
-  );
+  let upstream: http.ClientRequest | null = null;
 
   args.response.once("close", () => {
-    if (!args.response.writableFinished) upstream.destroy();
+    if (!args.response.writableFinished) upstream?.destroy();
   });
-  upstream.once("response", (upstreamResponse) => {
-    args.response.writeHead(
-      upstreamResponse.statusCode ?? 502,
-      upstreamResponse.statusMessage,
-      upstreamResponse.headers,
+
+  const forward = (attempt: number): void => {
+    const current = openUpstreamRequest(
+      args.request,
+      args.target,
+      args.serverHeaders,
     );
-    upstreamResponse.on("error", () => args.response.destroy());
-    upstreamResponse.on("close", () => {
-      if (!upstreamResponse.complete) args.response.destroy();
+
+    upstream = current;
+    current.once("response", (upstreamResponse) => {
+      args.response.writeHead(
+        upstreamResponse.statusCode ?? 502,
+        upstreamResponse.statusMessage,
+        upstreamResponse.headers,
+      );
+      upstreamResponse.on("error", () => args.response.destroy());
+      upstreamResponse.on("close", () => {
+        if (!upstreamResponse.complete) args.response.destroy();
+      });
+      upstreamResponse.pipe(args.response);
     });
-    upstreamResponse.pipe(args.response);
-  });
-  upstream.on("error", () => {
-    if (args.response.destroyed) return;
+    current.on("error", (error) => {
+      if (args.response.destroyed) return;
 
-    if (args.response.headersSent) {
-      args.response.destroy();
+      if (shouldRetryUpstream(error, attempt)) {
+        forward(attempt + 1);
 
-      return;
-    }
+        return;
+      }
 
-    args.response.writeHead(502).end();
-  });
-  args.request.pipe(upstream);
+      if (args.response.headersSent) {
+        args.response.destroy();
+
+        return;
+      }
+
+      args.response
+        .writeHead(error instanceof UpstreamNotReadyError ? 504 : 502)
+        .end();
+    });
+    whenUpstreamReady(current, args.target, () => args.request.pipe(current));
+  };
+
+  forward(1);
 }
 
 function proxyUpgrade(args: {
@@ -201,48 +262,61 @@ function proxyUpgrade(args: {
     return;
   }
 
-  const upstreamRequest = openUpstreamRequest(
-    args.request,
-    args.target,
-    args.serverHeaders,
-  );
+  let upstreamRequest: http.ClientRequest | null = null;
 
-  upstreamRequest.on("upgrade", (response, upstreamSocket, upstreamHead) => {
-    upstreamSocket.on("error", () => upstreamSocket.destroy());
-    upstreamSocket.on("close", () => args.clientSocket.destroy());
-    args.clientSocket.on("close", () => upstreamSocket.destroy());
+  const forward = (attempt: number): void => {
+    const current = openUpstreamRequest(
+      args.request,
+      args.target,
+      args.serverHeaders,
+    );
 
-    if (args.clientSocket.destroyed) {
-      upstreamSocket.destroy();
+    upstreamRequest = current;
+    current.on("upgrade", (response, upstreamSocket, upstreamHead) => {
+      upstreamSocket.on("error", () => upstreamSocket.destroy());
+      upstreamSocket.on("close", () => args.clientSocket.destroy());
+      args.clientSocket.on("close", () => upstreamSocket.destroy());
 
-      return;
-    }
+      if (args.clientSocket.destroyed) {
+        upstreamSocket.destroy();
 
-    const statusLine = `HTTP/${response.httpVersion} ${response.statusCode ?? 101} ${response.statusMessage ?? "Switching Protocols"}\r\n`;
+        return;
+      }
 
-    const headerLines = response.rawHeaders
-      .reduce<string[]>((lines, value, index) => {
-        if (index % 2 === 0)
-          lines.push(`${value}: ${response.rawHeaders[index + 1] ?? ""}\r\n`);
+      const statusLine = `HTTP/${response.httpVersion} ${response.statusCode ?? 101} ${response.statusMessage ?? "Switching Protocols"}\r\n`;
 
-        return lines;
-      }, [])
-      .join("");
+      const headerLines = response.rawHeaders
+        .reduce<string[]>((lines, value, index) => {
+          if (index % 2 === 0)
+            lines.push(`${value}: ${response.rawHeaders[index + 1] ?? ""}\r\n`);
 
-    args.clientSocket.write(`${statusLine}${headerLines}\r\n`);
+          return lines;
+        }, [])
+        .join("");
 
-    if (upstreamHead.length > 0) args.clientSocket.write(upstreamHead);
+      args.clientSocket.write(`${statusLine}${headerLines}\r\n`);
 
-    if (args.head.length > 0) upstreamSocket.write(args.head);
-    upstreamSocket.pipe(args.clientSocket).pipe(upstreamSocket);
-  });
-  upstreamRequest.on("response", () =>
-    writeRejectedSocket(args.clientSocket, 400),
-  );
-  upstreamRequest.on("error", () => args.clientSocket.destroy());
+      if (upstreamHead.length > 0) args.clientSocket.write(upstreamHead);
+
+      if (args.head.length > 0) upstreamSocket.write(args.head);
+      upstreamSocket.pipe(args.clientSocket).pipe(upstreamSocket);
+    });
+    current.on("response", () => writeRejectedSocket(args.clientSocket, 400));
+    current.on("error", (error) => {
+      if (!args.clientSocket.destroyed && shouldRetryUpstream(error, attempt)) {
+        forward(attempt + 1);
+
+        return;
+      }
+
+      args.clientSocket.destroy();
+    });
+    whenUpstreamReady(current, args.target, () => current.end());
+  };
+
   args.clientSocket.on("error", () => args.clientSocket.destroy());
-  args.clientSocket.on("close", () => upstreamRequest.destroy());
-  upstreamRequest.end();
+  args.clientSocket.on("close", () => upstreamRequest?.destroy());
+  forward(1);
 }
 
 export async function startMachineAuthProxy(

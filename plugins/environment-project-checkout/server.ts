@@ -17,6 +17,7 @@ import {
 import { PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID } from "./provider-id.js";
 
 const ATTACH_TIMEOUT_MS = 15 * 60 * 1000;
+const LIST_PAGE_SIZE = 500;
 
 const LIVE_THREAD_STATUSES = new Set([
   "starting",
@@ -71,30 +72,52 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
     if (report !== undefined) reportHostProgress(report, event.payload);
   });
 
+  async function listEnvironmentsAtPath(args: {
+    hostId: string;
+    path: string;
+  }) {
+    const environments: Awaited<ReturnType<typeof api.sdk.environments.list>> =
+      [];
+
+    for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+      const page = await api.sdk.environments.list({
+        hostId: args.hostId,
+        path: args.path,
+        limit: LIST_PAGE_SIZE,
+        offset,
+      });
+
+      environments.push(...page);
+
+      if (page.length < LIST_PAGE_SIZE) return environments;
+    }
+  }
+
   async function otherLiveThreadUsesPath(args: {
     hostId: string;
     path: string;
     threadId: string | null;
   }): Promise<boolean> {
-    const rows = await api.sdk.environments.list({
-      hostId: args.hostId,
-      path: args.path,
-    });
+    for (const row of await listEnvironmentsAtPath(args)) {
+      for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+        const threads = await api.sdk.threads.list({
+          environmentId: row.id,
+          archived: false,
+          limit: LIST_PAGE_SIZE,
+          offset,
+        });
 
-    for (const row of rows) {
-      const threads = await api.sdk.threads.list({
-        environmentId: row.id,
-        archived: false,
-      });
+        if (
+          threads.some(
+            (thread) =>
+              thread.id !== args.threadId &&
+              LIVE_THREAD_STATUSES.has(thread.status),
+          )
+        ) {
+          return true;
+        }
 
-      if (
-        threads.some(
-          (thread) =>
-            thread.id !== args.threadId &&
-            LIVE_THREAD_STATUSES.has(thread.status),
-        )
-      ) {
-        return true;
+        if (threads.length < LIST_PAGE_SIZE) break;
       }
     }
 
@@ -166,10 +189,7 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
     hostId: string;
     path: string;
   }): Promise<string | null> {
-    const rows = await api.sdk.environments.list({
-      hostId: args.hostId,
-      path: args.path,
-    });
+    const rows = await listEnvironmentsAtPath(args);
 
     const environment = rows.find(
       (row) =>

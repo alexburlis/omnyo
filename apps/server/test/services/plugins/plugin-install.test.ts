@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -44,6 +44,7 @@ import {
   PLUGIN_SDK_VERSION,
 } from "@omnyo/domain";
 import { validatePluginArtifactMeta } from "../../../src/services/plugins/app-bundle.js";
+import { readPluginManifest } from "../../../src/services/plugins/manifest.js";
 import {
   gitArtifactCacheDir,
   gitRangeSourceSpec,
@@ -192,6 +193,38 @@ async function commitAll(repoDir: string, message: string): Promise<string> {
   await git(repoDir, ["commit", "-qm", message]);
 
   return git(repoDir, ["rev-parse", "HEAD"]);
+}
+
+async function initScratchRepo(dir: string): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  await git(dir, ["init", "-q"]);
+  return dir;
+}
+
+async function withGitConfig<T>(
+  entries: ReadonlyArray<readonly [key: string, value: string]>,
+  body: () => Promise<T>,
+): Promise<T> {
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(entries.length),
+  };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(env)) {
+    previous.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }
 
 function artifactMeta(args: {
@@ -835,23 +868,94 @@ describe("plugin install flows", () => {
       expect(getInstalledPluginRegistration(db, "connect")).toBeUndefined();
     });
 
-    it("installs a pinned commit sha via clone + checkout", async () => {
-      const repoDir = join(workDir, "repo-sha");
-      await writePluginFixture(repoDir, { name: "omnyo-plugin-shaman" });
+    it.for([40, 7])(
+      "installs a pinned %i-character commit sha",
+      async (shaLength) => {
+        const repoDir = join(workDir, "repo-sha");
+        await writePluginFixture(repoDir, { name: "omnyo-plugin-shaman" });
+        await initGitRepo(repoDir);
+        const sha = await commitAll(repoDir, "init");
+        await writePluginFixture(repoDir, {
+          name: "omnyo-plugin-shaman",
+          version: "9.9.9",
+        });
+        await commitAll(repoDir, "later");
+
+        const entry = await service.install(
+          `git:${repoDir}@${sha.slice(0, shaLength)}`,
+          { kind: "root" },
+        );
+
+        expect(entry.status).toBe("running");
+        expect(entry.version).toBe("0.1.0");
+      },
+    );
+
+    it("fetches only the resolved commit instead of the whole repository", async () => {
+      const repoDir = join(workDir, "repo-shallow");
+      await writePluginFixture(repoDir, { name: "omnyo-plugin-shallow" });
+      await initGitRepo(repoDir);
+      await writeFile(join(repoDir, "retired.txt"), "older release");
+      await commitAll(repoDir, "older release");
+      const retiredBlob = await git(repoDir, ["rev-parse", "HEAD:retired.txt"]);
+      await rm(join(repoDir, "retired.txt"));
+      const commit = await commitAll(repoDir, "selected release");
+      await rm(
+        join(
+          repoDir,
+          ".git",
+          "objects",
+          retiredBlob.slice(0, 2),
+          retiredBlob.slice(2),
+        ),
+      );
+
+      await withGitConfig(
+        [[`url.${pathToFileURL(repoDir).href}.insteadOf`, repoDir]],
+        async () => {
+          await expect(
+            run("git", ["clone", "--quiet", repoDir, join(workDir, "full")]),
+          ).rejects.toThrow(/unable to read/);
+
+          const entry = await service.install(`git:${repoDir}@main`, {
+            kind: "root",
+          });
+          expect(entry.status).toBe("running");
+          expect(existsSync(join(entry.rootDir, ".git"))).toBe(false);
+          expect(getInstalledPluginRegistration(db, "shallow")).toMatchObject({
+            gitResolvedCommit: commit,
+          });
+        },
+      );
+    });
+
+    it("falls back to a full clone when the server refuses to serve the commit directly", async () => {
+      const repoDir = join(workDir, "repo-fallback");
+      await writePluginFixture(repoDir, { name: "omnyo-plugin-fallback" });
       await initGitRepo(repoDir);
       const sha = await commitAll(repoDir, "init");
       await writePluginFixture(repoDir, {
-        name: "omnyo-plugin-shaman",
+        name: "omnyo-plugin-fallback",
         version: "9.9.9",
       });
       await commitAll(repoDir, "later");
 
-      const entry = await service.install(`git:${repoDir}@${sha}`, {
-        kind: "root",
-      });
+      await withGitConfig([["protocol.version", "0"]], async () => {
+        await expect(
+          run("git", ["fetch", "--depth", "1", repoDir, sha], {
+            cwd: await initScratchRepo(join(workDir, "scratch")),
+          }),
+        ).rejects.toThrow(/unadvertised object/);
 
-      expect(entry.status).toBe("running");
-      expect(entry.version).toBe("0.1.0");
+        const entry = await service.install(`git:${repoDir}@${sha}`, {
+          kind: "root",
+        });
+        expect(entry.status).toBe("running");
+        expect(entry.version).toBe("0.1.0");
+        expect(getInstalledPluginRegistration(db, "fallback")).toMatchObject({
+          gitResolvedCommit: sha,
+        });
+      });
     });
 
     it("never reuses an exact-resolution artifact owned by another plugin", async () => {
@@ -1551,6 +1655,352 @@ describe("plugin install flows", () => {
         expect(again.rootDir).toBe(alpha.rootDir);
         await stat(join(again.rootDir, "dist", "server.js"));
       });
+
+      it("checks out only the directories the selected plugin needs", async () => {
+        const repoDir = join(workDir, "repo-collection-sparse");
+        await mkdir(join(repoDir, "unrelated"), { recursive: true });
+        await writeFile(
+          join(repoDir, "unrelated", "large.bin"),
+          "x".repeat(1024),
+        );
+        await writeFile(join(repoDir, "README.md"), "# collection\n");
+        const commit = await writeCollectionRepo(repoDir);
+        const checkout = gitArtifactCacheDir(
+          dataDir,
+          localGitCachePath(repoDir),
+          commit,
+        );
+        const present = (path: string) =>
+          stat(join(checkout, path)).then(
+            () => true,
+            () => false,
+          );
+
+        const alpha = await service.install(`git:${repoDir}@main`, {
+          kind: "entry",
+          name: "alpha",
+        });
+
+        expect(alpha.status).toBe("running");
+        expect(await present(join("plugins", "alpha", "package.json"))).toBe(
+          true,
+        );
+        expect(await present(join(".omnyo", "plugins.json"))).toBe(true);
+        expect(await present("README.md")).toBe(true);
+        expect(await present("unrelated")).toBe(false);
+        expect(await present(join("plugins", "beta"))).toBe(false);
+
+        const beta = await service.install(`git:${repoDir}@main`, {
+          kind: "subdirectory",
+          path: "plugins/beta",
+        });
+
+        expect(beta.status).toBe("running");
+        expect(await present(join("plugins", "beta", "package.json"))).toBe(
+          true,
+        );
+        expect(
+          await present(join("plugins", "alpha", "dist", "server.js")),
+        ).toBe(true);
+        expect(await present("unrelated")).toBe(false);
+      });
+
+      it("installs a collection entry from a server that serves partial clones", async () => {
+        const repoDir = join(workDir, "repo-collection-partial");
+        await mkdir(join(repoDir, "unrelated"), { recursive: true });
+        await writeFile(
+          join(repoDir, "unrelated", "large.bin"),
+          "x".repeat(1024),
+        );
+        const commit = await writeCollectionRepo(repoDir);
+        await git(repoDir, ["config", "uploadpack.allowFilter", "true"]);
+
+        const beta = await service.install(`git:${repoDir}@main`, {
+          kind: "entry",
+          name: "beta",
+        });
+
+        expect(beta.status).toBe("running");
+        expect(
+          getInstalledPluginRegistration(db, "collection-beta"),
+        ).toMatchObject({
+          sourceGitSubdirectory: "plugins/beta",
+          gitResolvedCommit: commit,
+        });
+        const checkout = gitArtifactCacheDir(
+          dataDir,
+          localGitCachePath(repoDir),
+          commit,
+        );
+        await stat(join(checkout, "plugins", "beta", "dist", "server.js"));
+        await expect(stat(join(checkout, "unrelated"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        await expect(
+          stat(join(checkout, "plugins", "alpha")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      });
+
+      it("materializes the whole commit when the selected plugin imports from outside its directory", async () => {
+        const repoDir = join(workDir, "repo-collection-shared-import");
+        await writePluginFixture(join(repoDir, "plugins", "plain"), {
+          name: "omnyo-plugin-collection-plain",
+        });
+        await writeFile(join(repoDir, "plugins", "plain", ".npmrc"), "");
+        await writePluginFixture(join(repoDir, "plugins", "alpha"), {
+          name: "omnyo-plugin-collection-alpha",
+        });
+        await mkdir(join(repoDir, "shared"), { recursive: true });
+        await writeFile(
+          join(repoDir, "shared", "message.ts"),
+          `export const message = "shared";`,
+        );
+        await writeFile(
+          join(repoDir, "plugins", "alpha", "server.ts"),
+          `import { message } from "../../shared/message.js";\nexport default function plugin(api: any) { api.log.info(message); }`,
+        );
+        await initGitRepo(repoDir);
+        const commit = await commitAll(repoDir, "init");
+        const checkout = gitArtifactCacheDir(
+          dataDir,
+          localGitCachePath(repoDir),
+          commit,
+        );
+
+        const plain = await service.install(`git:${repoDir}@main`, {
+          kind: "subdirectory",
+          path: "plugins/plain",
+        });
+        expect(plain.status).toBe("running");
+        await expect(stat(join(checkout, "shared"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+
+        const alpha = await service.install(`git:${repoDir}@main`, {
+          kind: "subdirectory",
+          path: "plugins/alpha",
+        });
+
+        expect(alpha.status).toBe("running");
+        expect(
+          await readFile(join(alpha.rootDir, "dist", "server.js"), "utf8"),
+        ).toContain("shared");
+        await stat(join(checkout, "shared", "message.ts"));
+        await expect(
+          stat(join(checkout, "plugins", "plain", ".npmrc")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+        expect(
+          service
+            .list()
+            .filter((plugin) => plugin.id.startsWith("collection-"))
+            .map((plugin) => plugin.status),
+        ).toEqual(["running", "running"]);
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "materializes the whole commit when the selected plugin's entry is a symlink out of its directory",
+        async () => {
+          const repoDir = join(workDir, "repo-collection-shared-entry");
+          await writePluginFixture(join(repoDir, "plugins", "beta"), {
+            name: "omnyo-plugin-collection-beta",
+          });
+          await mkdir(join(repoDir, "shared"), { recursive: true });
+          await writeFile(
+            join(repoDir, "shared", "server.ts"),
+            `export default function plugin(api: any) { api.log.info("shared entry"); }`,
+          );
+          await rm(join(repoDir, "plugins", "beta", "server.ts"));
+          await symlink(
+            join("..", "..", "shared", "server.ts"),
+            join(repoDir, "plugins", "beta", "server.ts"),
+          );
+          await mkdir(join(repoDir, ".omnyo"), { recursive: true });
+          await writeFile(
+            join(repoDir, ".omnyo", "plugins.json"),
+            JSON.stringify({
+              schemaVersion: 1,
+              name: "collection",
+              plugins: [{ name: "beta", source: "./plugins/beta" }],
+            }),
+          );
+          await initGitRepo(repoDir);
+          const commit = await commitAll(repoDir, "init");
+
+          const beta = await service.install(`git:${repoDir}@main`, {
+            kind: "entry",
+            name: "beta",
+          });
+
+          expect(beta.status).toBe("running");
+          expect(
+            await readFile(join(beta.rootDir, "dist", "server.js"), "utf8"),
+          ).toContain("shared entry");
+          const checkout = gitArtifactCacheDir(
+            dataDir,
+            localGitCachePath(repoDir),
+            commit,
+          );
+          await stat(join(checkout, "shared", "server.ts"));
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "materializes the whole commit when the selected plugin's skills are a symlink out of its directory",
+        async () => {
+          const repoDir = join(workDir, "repo-collection-shared-skills");
+          await writePluginFixture(join(repoDir, "plugins", "plain"), {
+            name: "omnyo-plugin-collection-plain",
+          });
+          await writePluginFixture(join(repoDir, "plugins", "alpha"), {
+            name: "omnyo-plugin-collection-alpha",
+          });
+          await mkdir(join(repoDir, "shared", "skills", "review"), {
+            recursive: true,
+          });
+          await writeFile(
+            join(repoDir, "shared", "skills", "review", "SKILL.md"),
+            "---\nname: review\ndescription: Review changes.\n---\n\n# review\n",
+          );
+          await symlink(
+            join("..", "..", "shared", "skills"),
+            join(repoDir, "plugins", "alpha", "skills"),
+          );
+          await initGitRepo(repoDir);
+          const commit = await commitAll(repoDir, "init");
+          const checkout = gitArtifactCacheDir(
+            dataDir,
+            localGitCachePath(repoDir),
+            commit,
+          );
+
+          const plain = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "plugins/plain",
+          });
+          expect(plain.status).toBe("running");
+          await expect(stat(join(checkout, "shared"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+
+          const alpha = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "plugins/alpha",
+          });
+
+          expect(alpha.status).toBe("running");
+          await stat(join(alpha.rootDir, "skills", "review", "SKILL.md"));
+          expect((await readPluginManifest(alpha.rootDir)).skillNames).toEqual([
+            "review",
+          ]);
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "leaves a plugin installed through a symlinked path untouched when a sibling expands the shared checkout",
+        async () => {
+          const repoDir = join(workDir, "repo-collection-aliased-protected");
+          await writePluginFixture(join(repoDir, "plugins", "alpha"), {
+            name: "omnyo-plugin-collection-alpha",
+          });
+          await writeFile(join(repoDir, "plugins", "alpha", ".npmrc"), "");
+          await writePluginFixture(join(repoDir, "plugins", "gamma"), {
+            name: "omnyo-plugin-collection-gamma",
+          });
+          await mkdir(join(repoDir, "shared"), { recursive: true });
+          await writeFile(
+            join(repoDir, "shared", "message.ts"),
+            `export const message = "shared";`,
+          );
+          await writeFile(
+            join(repoDir, "plugins", "gamma", "server.ts"),
+            `import { message } from "../../shared/message.js";\nexport default function plugin(api: any) { api.log.info(message); }`,
+          );
+          await writePluginFixture(join(repoDir, "other", "beta"), {
+            name: "omnyo-plugin-collection-beta",
+          });
+          await symlink("plugins", join(repoDir, "alias"));
+          await initGitRepo(repoDir);
+          const commit = await commitAll(repoDir, "init");
+          const checkout = gitArtifactCacheDir(
+            dataDir,
+            localGitCachePath(repoDir),
+            commit,
+          );
+
+          await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "other/beta",
+          });
+          const alpha = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "alias/alpha",
+          });
+          expect(alpha.rootDir).toBe(join(checkout, "alias", "alpha"));
+          await expect(
+            stat(join(checkout, "plugins", "alpha", ".npmrc")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          const alphaArtifact = listPluginArtifacts(db, "collection-alpha")[0];
+          if (alphaArtifact === undefined)
+            throw new Error("alpha has no artifact");
+          expect(await hashInstallDir(alpha.rootDir)).toBe(
+            alphaArtifact.contentHash,
+          );
+
+          const gamma = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "plugins/gamma",
+          });
+
+          expect(gamma.status).toBe("running");
+          await stat(join(checkout, "shared", "message.ts"));
+          await expect(
+            stat(join(checkout, "plugins", "alpha", ".npmrc")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          expect(await hashInstallDir(alpha.rootDir)).toBe(
+            alphaArtifact.contentHash,
+          );
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "installs a plugin through a symlinked directory a sibling left dangling in the shared checkout",
+        async () => {
+          const repoDir = join(workDir, "repo-collection-aliased-dir");
+          await writePluginFixture(join(repoDir, "plugins", "alpha"), {
+            name: "omnyo-plugin-collection-alpha",
+          });
+          await writePluginFixture(join(repoDir, "other", "beta"), {
+            name: "omnyo-plugin-collection-beta",
+          });
+          await symlink("plugins", join(repoDir, "alias"));
+          await initGitRepo(repoDir);
+          const commit = await commitAll(repoDir, "init");
+          const checkout = gitArtifactCacheDir(
+            dataDir,
+            localGitCachePath(repoDir),
+            commit,
+          );
+
+          const beta = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "other/beta",
+          });
+          expect(beta.status).toBe("running");
+          await expect(stat(join(checkout, "alias"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+
+          const alpha = await service.install(`git:${repoDir}@main`, {
+            kind: "subdirectory",
+            path: "alias/alpha",
+          });
+
+          expect(alpha.status).toBe("running");
+          expect(alpha.rootDir).toBe(join(checkout, "alias", "alpha"));
+          await stat(join(alpha.rootDir, "dist", "server.js"));
+          await stat(join(checkout, "plugins", "alpha", "dist", "server.js"));
+        },
+      );
 
       it("lists the collection entries when no plugin is selected", async () => {
         const repoDir = join(workDir, "repo-collection-unselected");

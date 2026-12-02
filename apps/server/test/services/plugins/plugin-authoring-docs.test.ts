@@ -250,6 +250,7 @@ const THREAD_EVENT_PAYLOAD_FIELDS = {
     "experimental_coveredSequence",
   ],
   "experimental_thread.parentChanged": ["thread", "previousParentThreadId"],
+  "experimental_thread.compacted": ["thread", "sequence"],
   "experimental_thread.maintenance": ["thread", "phase", "outcome"],
   "experimental_terminal.input": ["terminal"],
   "experimental_host.deleted": ["host"],

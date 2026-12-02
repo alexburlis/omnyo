@@ -16,7 +16,10 @@ import { createThreadRecord } from "../../../src/services/threads/thread-create-
 import { archiveThreadAndReleaseChildren } from "../../../src/services/threads/thread-ownership.js";
 import type { ThreadCreateServiceRequest } from "../../../src/services/threads/thread-create-request.js";
 import {
+  seedEnvironment,
   seedEvent,
+  seedHostSession,
+  seedProjectWithSource,
   seedThreadFixture,
   seedThreadRuntimeState,
   seedTurnStarted,
@@ -94,6 +97,64 @@ function lifecycleDeps(harness: TestAppHarness) {
     hub: harness.hub,
     logger: testLogger,
     providerRegistry: harness.deps.providerRegistry,
+  };
+}
+
+interface RecordedCompaction {
+  thread: { id: string; status: string };
+  sequence: number;
+}
+
+async function postDaemonEvents(
+  harness: TestAppHarness,
+  sessionId: string,
+  events: HostDaemonEventEnvelope[],
+): Promise<void> {
+  const response = await harness.app.request("/internal/session/events", {
+    method: "POST",
+    headers: internalAuthHeaders(harness),
+    body: JSON.stringify({
+      sessionId,
+      eventGroups: groupHostDaemonEvents(events),
+    }),
+  });
+  expect(response.status).toBe(200);
+}
+
+function compactedEnvelope(threadId: string): HostDaemonEventEnvelope {
+  return {
+    threadId,
+    event: {
+      type: "thread/compacted",
+      threadId,
+      providerThreadId: "provider-compaction",
+      scope: turnScope("turn-compaction"),
+    },
+  };
+}
+
+function contextClearedEnvelope(threadId: string): HostDaemonEventEnvelope {
+  return {
+    threadId,
+    event: {
+      type: "thread/context/cleared",
+      threadId,
+      providerThreadId: "provider-compaction",
+      scope: turnScope("turn-compaction"),
+    },
+  };
+}
+
+function diffEnvelope(threadId: string): HostDaemonEventEnvelope {
+  return {
+    threadId,
+    event: {
+      type: "turn/diff/updated",
+      threadId,
+      providerThreadId: "provider-compaction",
+      scope: turnScope("turn-compaction"),
+      diff: "skipped snapshot",
+    },
   };
 }
 
@@ -766,6 +827,86 @@ describe("plugin thread lifecycle events", () => {
       );
     } finally {
       delete globals.__parentChangedEvents;
+      await cleanup();
+    }
+  });
+
+  it("delivers experimental_thread.compacted once per persisted compaction with its exact sequence", async () => {
+    const recorded: RecordedCompaction[] = [];
+    globals.__compactedEvents = recorded;
+    const { harness, cleanup } = await setUpPluginHarness(`
+      export default function plugin(api: any) {
+        api.events.on("experimental_thread.compacted", (payload: any) => {
+          (globalThis as any).__compactedEvents.push(payload);
+        });
+      }
+    `);
+    try {
+      const { host, session } = seedHostSession(harness.deps);
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+      const environment = seedEnvironment(harness.deps, {
+        hostId: host.id,
+        projectId: project.id,
+      });
+      const thread = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        status: "active",
+      });
+      seedTurnStarted(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        turnId: "turn-compaction",
+        sequence: 1,
+      });
+
+      await postDaemonEvents(harness, session.id, [
+        contextClearedEnvelope(thread.id),
+        diffEnvelope(thread.id),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(recorded).toEqual([]);
+
+      await postDaemonEvents(harness, session.id, [
+        compactedEnvelope(thread.id),
+      ]);
+      await vi.waitFor(() => expect(recorded).toHaveLength(1));
+      expect(recorded[0]?.thread.id).toBe(thread.id);
+      expect(recorded[0]?.sequence).toBe(
+        getLatestThreadSequence(harness.db, { threadId: thread.id }),
+      );
+
+      await postDaemonEvents(harness, session.id, [
+        diffEnvelope(thread.id),
+        {
+          threadId: thread.id,
+          event: {
+            type: "turn/started",
+            threadId: thread.id,
+            providerThreadId: "provider-compaction",
+            scope: turnScope("turn-compaction"),
+          },
+        },
+        compactedEnvelope(thread.id),
+        contextClearedEnvelope(thread.id),
+        compactedEnvelope(thread.id),
+      ]);
+      await vi.waitFor(() => expect(recorded).toHaveLength(3));
+      const first = recorded[0]?.sequence ?? 0;
+      expect(recorded.map((payload) => payload.sequence)).toEqual([
+        first,
+        first + 1,
+        first + 3,
+      ]);
+      expect(first + 3).toBe(
+        getLatestThreadSequence(harness.db, { threadId: thread.id }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(recorded).toHaveLength(3);
+    } finally {
+      delete globals.__compactedEvents;
       await cleanup();
     }
   });

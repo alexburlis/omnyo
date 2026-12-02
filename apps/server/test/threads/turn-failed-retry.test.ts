@@ -98,6 +98,7 @@ function recordFailureAnnouncements(): FailureAnnouncement[] {
     emitMessageCancelled: () => {},
     emitThreadUnarchived: () => {},
     emitThreadParentChanged: () => {},
+    emitThreadCompacted: () => {},
     emitThreadMaintenance: () => {},
     emitTurnFailed: (threadId) =>
       announced.push({ event: "turn.failed", threadId }),

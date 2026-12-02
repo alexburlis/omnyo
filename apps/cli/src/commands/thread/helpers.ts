@@ -10,10 +10,7 @@ import {
   serviceTierSchema,
   type ServiceTier,
 } from "@omnyo/domain";
-import {
-  DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS,
-  DEFAULT_THREAD_WAIT_TIMEOUT_MS,
-} from "@omnyo/sdk";
+import { DEFAULT_THREAD_WAIT_TIMEOUT_MS } from "@omnyo/sdk";
 import type { OmnyoSdk } from "@omnyo/sdk/node";
 import { parseDurationMs } from "../../duration.js";
 
@@ -184,19 +181,6 @@ export function parseThreadWaitTimeoutMs(value: string | undefined): number {
     allowZero: true,
     defaultUnit: "s",
     label: "--timeout",
-    value,
-  });
-}
-
-export function parseThreadWaitPollIntervalMs(
-  value: string | undefined,
-): number {
-  if (value === undefined) return DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS;
-
-  return parseDurationMs({
-    allowZero: false,
-    defaultUnit: "ms",
-    label: "--poll-interval",
     value,
   });
 }

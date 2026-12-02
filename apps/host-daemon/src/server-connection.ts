@@ -199,7 +199,10 @@ export class ServerConnection {
   }
 
   sendMessage(message: HostDaemonDaemonWsMessage): boolean {
-    const parsed = hostDaemonDaemonWsMessageSchema.parse(message);
+    const parsed =
+      message.type === "terminal.output" || message.type === "terminal.replay"
+        ? message
+        : hostDaemonDaemonWsMessageSchema.parse(message);
 
     if (parsed.type !== "terminal.replay")
       return this.sendParsedMessage(parsed);

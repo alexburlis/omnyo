@@ -6,15 +6,21 @@ import {
   type HostDaemonInternalSchema,
 } from "@omnyo/host-daemon-contract";
 import { formatPendingInteractionSubjectDetailLines } from "@omnyo/domain/core-ui";
-import type { PendingInteraction } from "@omnyo/domain";
+import type { PendingInteraction, Thread } from "@omnyo/domain";
 import {
   isApprovalPendingInteractionPayload,
   isPluginExtensionInteractionRequestPayload,
   isUserQuestionPendingInteractionPayload,
   parseExtensionKind,
 } from "@omnyo/domain";
-import { getThread, hasStoredTurnStarted } from "@omnyo/db";
+import {
+  getStoredTurnRequestEventForTurn,
+  getThread,
+  hasStoredTurnStarted,
+  type DbQueryConnection,
+} from "@omnyo/db";
 import { sliceUtf16Head } from "@omnyo/domain/text-utils";
+import { parseStoredTurnRequestEvent } from "../services/threads/thread-events.js";
 import {
   isParentNotifiableChildThread,
   resolveQuestionOwnerThread,
@@ -37,7 +43,7 @@ import { awaitRequestEventsThrough } from "../services/hosts/event-receipt-water
 
 interface RequestChildThreadNeedsAttentionNotificationArgs {
   blockerSummary: string | null;
-  childThreadId: string;
+  interaction: PendingInteraction;
 }
 
 const CHILD_THREAD_BLOCKER_SUMMARY_MAX_LINES = 4;
@@ -128,23 +134,73 @@ export function buildChildThreadBlockerSummary(
   );
 }
 
+export function resolveTurnInteractionSenderThreadId(
+  db: DbQueryConnection,
+  args: { threadId: string; turnId: string | null },
+): string | null {
+  if (args.turnId === null) {
+    return null;
+  }
+
+  const requestRow = getStoredTurnRequestEventForTurn(db, {
+    threadId: args.threadId,
+    turnId: args.turnId,
+  });
+
+  if (requestRow === null) {
+    return null;
+  }
+
+  return parseStoredTurnRequestEvent(requestRow).senderThreadId;
+}
+
+function resolveInteractionNoticeRecipientThreadId(
+  db: DbQueryConnection,
+  thread: Thread,
+  interaction: PendingInteraction,
+): string | null {
+  const senderThreadId = resolveTurnInteractionSenderThreadId(db, {
+    threadId: thread.id,
+    turnId: interaction.turnId,
+  });
+
+  if (senderThreadId !== null && senderThreadId !== thread.id) {
+    return senderThreadId;
+  }
+
+  if (!isParentNotifiableChildThread(thread)) {
+    return null;
+  }
+
+  return thread.parentThreadId;
+}
+
 function requestChildThreadNeedsAttentionNotification(
   deps: AppDeps,
   args: RequestChildThreadNeedsAttentionNotificationArgs,
 ): void {
-  const childThread = getThread(deps.db, args.childThreadId);
+  const childThread = getThread(deps.db, args.interaction.threadId);
 
-  if (!childThread || !isParentNotifiableChildThread(childThread)) {
+  if (!childThread) {
     return;
   }
 
-  const parentThreadId = childThread.parentThreadId;
+  const recipientThreadId = resolveInteractionNoticeRecipientThreadId(
+    deps.db,
+    childThread,
+    args.interaction,
+  );
+
+  if (recipientThreadId === null) {
+    return;
+  }
 
   deferAfterResponse({
     config: deps.config,
     context: {
       childThreadId: childThread.id,
-      parentThreadId,
+      interactionId: args.interaction.id,
+      parentThreadId: recipientThreadId,
     },
     logger: deps.logger,
     name: "Child thread needs-attention notification",
@@ -152,7 +208,7 @@ function requestChildThreadNeedsAttentionNotification(
       queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
         blockerSummary: args.blockerSummary,
         childThread,
-        parentThreadId,
+        parentThreadId: recipientThreadId,
       }),
   });
 }
@@ -305,7 +361,7 @@ export function registerInternalInteractiveRequestRoutes(
           blockerSummary: buildChildThreadBlockerSummary(
             registered.interaction,
           ),
-          childThreadId: registered.interaction.threadId,
+          interaction: registered.interaction,
         });
       }
 

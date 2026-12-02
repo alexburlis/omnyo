@@ -85,6 +85,7 @@ interface ResolveThreadRuntimeCommandConfigArgs {
 
 interface ResolvePermissionEscalationArgs {
   initiator: ThreadTurnInitiator;
+  senderThreadId: string | null;
 }
 
 export interface ResolvedThreadRuntimeCommandConfig {
@@ -136,11 +137,15 @@ function resolveDynamicTools(
 export function resolvePermissionEscalation(
   args: ResolvePermissionEscalationArgs,
 ): PermissionEscalation {
-  if (args.initiator !== "user") {
-    return "deny";
+  if (args.initiator === "user") {
+    return "ask";
   }
 
-  return "ask";
+  if (args.initiator === "agent" && args.senderThreadId !== null) {
+    return "ask";
+  }
+
+  return "deny";
 }
 
 const MAX_PREPARED_WORKSPACE_IDENTITIES = 256;

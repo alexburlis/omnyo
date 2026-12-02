@@ -8,7 +8,7 @@ export const JSON_SHAPE_BY_COMMAND_PATH: Readonly<Record<string, string>> = {
   "thread group create":
     "{group: {id, projectId, name, createdAt, updatedAt}, threadIds}",
   "thread show":
-    "{thread: {id, status, title, projectId, environmentId, parentThreadId, ...}, environment: {id, hostId, path, branchName, ...} | null, pendingTodos}    (thread fields are under .thread)",
+    "{thread: {id, status, title, projectId, environmentId, parentThreadId, ...}, executionOptions: {model, reasoningLevel, serviceTier, permissionMode, ...} | null, environment: {id, hostId, path, branchName, ...} | null, pendingTodos}    (thread fields are under .thread; executionOptions is what the next turn uses)",
   "thread log":
     "[{id, seq, type, createdAt, threadId, scope, data}]    (bare array of event envelopes with redacted or withheld text, oldest first; page with --after-seq <seq>); with --message: {message, before, after} of conversation rows",
   "thread output": "{output}",

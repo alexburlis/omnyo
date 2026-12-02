@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { createServer as createNetServer } from "node:net";
 import { delimiter, dirname, join } from "node:path";
+import { HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES } from "@omnyo/host-daemon-contract";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT_PATH = new URL(
@@ -377,6 +378,21 @@ function writeUnreachableUserBus(fixture: Fixture, init: string): void {
   );
   writeExecutable(join(fixture.binDir, "systemctl"), "#!/bin/sh\nexit 1\n");
   writeExecutable(join(fixture.binDir, "loginctl"), "#!/bin/sh\nexit 1\n");
+}
+
+function serviceSettingsAddedSinceFirstUnit(unit: string): string[] {
+  const lines = unit.split("\n").map((line) => line.trim());
+  const start = lines.indexOf("[Service]");
+  const end = lines.findIndex(
+    (line, index) => index > start && line.startsWith("["),
+  );
+  return lines
+    .slice(start + 1, end === -1 ? undefined : end)
+    .filter(
+      (line) =>
+        line !== "" &&
+        !/^(ExecStart|Environment|Restart|RestartSec)=/u.test(line),
+    );
 }
 
 afterEach(() => {
@@ -2100,6 +2116,9 @@ fi
       );
       expect(unit).toContain(
         `Environment="OMNYO_APP_NPM_PREFIX=${realpathSync(fixture.dataDir)}/npm"`,
+      );
+      expect(serviceSettingsAddedSinceFirstUnit(unit)).toEqual(
+        HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES,
       );
       expect(unit).toContain(
         container ? "WantedBy=default.target" : "WantedBy=multi-user.target",

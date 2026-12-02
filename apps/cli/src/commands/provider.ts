@@ -33,7 +33,7 @@ interface ProviderModelsCommandOptions {
   selectedModel?: string;
 }
 
-interface IncludeSelectedOnlyModelArgs {
+interface MergeAvailableModelsArgs {
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
   selectedModel?: string;
@@ -271,10 +271,7 @@ export function registerProviderCommands(
   addProviderRoutingOptions(provider.command("models [providerId]"))
     .description("List available models for a provider")
     .option("--json", "Print machine-readable JSON output")
-    .option(
-      "--selected-model <model>",
-      "Include a selected-only model if it matches",
-    )
+    .option("--selected-model <model>", "Discover reasoning for this model")
     .action(
       action(
         async (
@@ -292,7 +289,7 @@ export function registerProviderCommands(
             ...(providerId ? { providerId } : {}),
           });
 
-          const models = includeSelectedOnlyModel({
+          const models = mergeAvailableModels({
             models: executionOptions.models,
             selectedOnlyModels: executionOptions.selectedOnlyModels,
             selectedModel: opts.selectedModel,
@@ -315,22 +312,17 @@ export function registerProviderCommands(
     );
 }
 
-function includeSelectedOnlyModel(
-  args: IncludeSelectedOnlyModelArgs,
+function mergeAvailableModels(
+  args: MergeAvailableModelsArgs,
 ): AvailableModel[] {
-  if (!args.selectedModel) {
-    return args.models;
-  }
-
-  if (args.models.some((model) => model.model === args.selectedModel)) {
-    return args.models;
-  }
-
-  const selectedOnlyModel = args.selectedOnlyModels.find(
+  const promoted = args.selectedOnlyModels.filter(
     (model) => model.model === args.selectedModel,
   );
+  const remaining = args.selectedOnlyModels.filter(
+    (model) => model.model !== args.selectedModel,
+  );
 
-  return selectedOnlyModel ? [selectedOnlyModel, ...args.models] : args.models;
+  return [...promoted, ...args.models, ...remaining];
 }
 
 function printProviderTable(providers: SystemProviderInfo[]): void {

@@ -3,6 +3,7 @@ import {
   type EnvironmentDisplayProviderLookup,
   formatEnvironmentDisplay,
 } from "@omnyo/domain/core-ui";
+import type { Environment } from "@omnyo/domain";
 import type { OmnyoSdk } from "@omnyo/sdk";
 
 export interface ThreadEnvironmentInfo {
@@ -38,27 +39,23 @@ async function resolveEnvironmentProvider(args: {
 }
 
 export async function fetchEnvironmentInfo(args: {
-  environmentId: string;
+  environment: Environment;
   sdk: OmnyoSdk;
 }): Promise<ThreadEnvironmentInfo | null> {
   try {
-    const env = await args.sdk.environments.get({
-      environmentId: args.environmentId,
-    });
-
     return {
       display: formatEnvironmentDisplay({
-        environment: env,
+        environment: args.environment,
         host: {
           locality: "local",
           identity: null,
         },
         providerLookup: await resolveEnvironmentProvider({
-          environmentProviderId: env.environmentProviderId,
+          environmentProviderId: args.environment.environmentProviderId,
           sdk: args.sdk,
         }),
       }),
-      hostId: env.hostId,
+      hostId: args.environment.hostId,
     };
   } catch {
     return null;

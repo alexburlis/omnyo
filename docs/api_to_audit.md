@@ -4999,6 +4999,23 @@ entry behind `experimental_thread.events`, which forced the plugin to remember
 each thread's last parent. Stabilization requires deciding whether a general
 `thread.updated` event should replace it, and a second consumer.
 
+## Thread compaction notifications
+
+`experimental_thread.compacted` delivers `{ thread, sequence }` once per
+compaction, after the `thread/compacted` event is persisted. `sequence` is that
+event's sequence and `thread` is the current DTO. The trigger is the daemon
+event ingestion seam in `apps/server/src/internal/events.ts`, right after
+`appendDaemonEventsInTransaction` commits: it pairs `acceptedEvents` with
+`insertedInputIndexes`, so an input the append skips never fires and every
+newly stored row fires once with its own sequence. It is not debounced, and
+`thread/context/cleared` does not fire it.
+
+Docs: `backend-events.md`, `backend-sdk.md`.
+
+Stabilization requires deciding whether `thread/context/cleared` should share a
+union with it or get a separate event, and whether a general thread-event
+subscription should replace narrow events like this one.
+
 ## Thread maintenance runs
 
 `PluginEvents.on("experimental_thread.maintenance", handler)` delivers

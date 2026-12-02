@@ -133,6 +133,7 @@ export interface PluginServiceDeps {
   bundledPluginReplacements?: readonly BundledPluginReplacement[];
   watchBuiltinPluginSources?: boolean;
   loadTimeoutMs?: number;
+  preparationTimeoutMs?: number;
 
   installHandlerTimeoutMs?: number;
   serviceStopTimeoutMs?: number;
@@ -255,6 +256,7 @@ export interface PluginThreadEventEmitter {
     thread: Thread,
     previousParentThreadId: string | null,
   ): void;
+  emitThreadCompacted(threadId: string, sequence: number): void;
   emitThreadMaintenance(
     thread: Thread,
     phase: PluginThreadEventPayloads["experimental_thread.maintenance"]["phase"],

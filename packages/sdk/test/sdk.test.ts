@@ -4,7 +4,11 @@ import { z } from "zod";
 import type { Environment, JsonValue } from "@omnyo/domain";
 import { createOmnyoSdk } from "../src/core.js";
 import { createHttpTransport } from "../src/transport-http.js";
-import { ThreadWaitTimeoutError } from "../src/areas/threads.js";
+import {
+  ThreadWaitTimeoutError,
+  type ThreadListArgs,
+} from "../src/areas/threads.js";
+import type { EnvironmentListArgs } from "../src/areas/environments.js";
 import type { FetchImplementation } from "../src/response.js";
 
 interface CapturedRequest {
@@ -523,7 +527,7 @@ describe("@omnyo/sdk", () => {
     });
 
     await expect(
-      sdk.threads.list({ signal: controller.signal }),
+      sdk.threads.list({ limit: 10, signal: controller.signal }),
     ).resolves.toEqual([]);
     expect(receivedSignal).toBe(controller.signal);
   });
@@ -1142,23 +1146,41 @@ describe("@omnyo/sdk", () => {
     const { queue, sdk } = createTestSdk([{ body: [] }]);
 
     await expect(
-      sdk.threads.list({ archived: true, projectId: "proj_123" }),
+      sdk.threads.list({ archived: true, limit: 50, projectId: "proj_123" }),
     ).resolves.toEqual([]);
 
     expect(queue.requests).toEqual([
-      req("GET", "/api/v1/threads?projectId=proj_123&archived=true"),
+      req("GET", "/api/v1/threads?projectId=proj_123&archived=true&limit=50"),
+    ]);
+  });
+
+  it("still lists when a plugin built before limit was required passes no arguments", async () => {
+    const { queue, sdk } = createTestSdk([{ body: [] }, { body: [] }]);
+    const listThreadsUntyped = sdk.threads.list as (
+      args?: ThreadListArgs,
+    ) => Promise<unknown>;
+    const listEnvironmentsUntyped = sdk.environments.list as (
+      args?: EnvironmentListArgs,
+    ) => Promise<unknown>;
+
+    await expect(listThreadsUntyped()).resolves.toEqual([]);
+    await expect(listEnvironmentsUntyped()).resolves.toEqual([]);
+
+    expect(queue.requests.map((request) => request.url)).toEqual([
+      "http://omnyo.test/api/v1/threads",
+      "http://omnyo.test/api/v1/environments",
     ]);
   });
 
   it("sends thread ID filters comma-separated, keeping an empty list", async () => {
     const { queue, sdk } = createTestSdk([{ body: [] }, { body: [] }]);
 
-    await sdk.threads.list({ threadIds: ["thr_a", "thr_b"] });
-    await sdk.threads.list({ threadIds: [] });
+    await sdk.threads.list({ limit: 200, threadIds: ["thr_a", "thr_b"] });
+    await sdk.threads.list({ limit: 200, threadIds: [] });
 
     expect(queue.requests.map((request) => request.url)).toEqual([
-      "http://omnyo.test/api/v1/threads?threadIds=thr_a%2Cthr_b",
-      "http://omnyo.test/api/v1/threads?threadIds=",
+      "http://omnyo.test/api/v1/threads?limit=200&threadIds=thr_a%2Cthr_b",
+      "http://omnyo.test/api/v1/threads?limit=200&threadIds=",
     ]);
   });
 
@@ -1449,14 +1471,14 @@ describe("@omnyo/sdk", () => {
       { body: { id: "thr_hidden", visibility: "hidden" } },
     ]);
 
-    await sdk.threads.list({ includeHidden: true });
+    await sdk.threads.list({ includeHidden: true, limit: 10 });
     await sdk.threads.update({
       threadId: "thr_hidden",
       visibility: "hidden",
     });
 
     expect(queue.requests[0]?.url).toBe(
-      "http://omnyo.test/api/v1/threads?includeHidden=true",
+      "http://omnyo.test/api/v1/threads?includeHidden=true&limit=10",
     );
     expect(JSON.parse(queue.requests[1]?.bodyText ?? "{}")).toEqual({
       visibility: "hidden",
@@ -2113,7 +2135,6 @@ describe("@omnyo/sdk", () => {
         threadId: "thr_wait",
         status: "idle",
         timeoutMs: 1_000,
-        pollIntervalMs: 1,
       }),
     ).resolves.toMatchObject({
       matched: true,
@@ -2121,9 +2142,11 @@ describe("@omnyo/sdk", () => {
       threadId: "thr_wait",
     });
 
-    expect(queue.requests.map((request) => request.url)).toEqual([
-      "http://omnyo.test/api/v1/threads/thr_wait",
-      "http://omnyo.test/api/v1/threads/thr_wait",
+    expect(
+      queue.requests.map((request) => new URL(request.url).pathname),
+    ).toEqual([
+      "/api/v1/threads/thr_wait",
+      "/api/v1/threads/thr_wait/status/wait",
     ]);
   });
 
@@ -2137,7 +2160,6 @@ describe("@omnyo/sdk", () => {
         threadId: "thr_wait",
         status: "idle",
         timeoutMs: 0,
-        pollIntervalMs: 1,
       }),
     ).rejects.toBeInstanceOf(ThreadWaitTimeoutError);
   });

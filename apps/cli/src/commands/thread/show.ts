@@ -7,6 +7,7 @@ import {
 import {
   resolveEnvironmentMergeBaseBranch,
   type Environment,
+  type ResolvedThreadExecutionOptions,
   type Thread,
   type ThreadEventRow,
   type ThreadGitDiffResponse,
@@ -72,6 +73,7 @@ interface ThreadOutputCommandOptions {
 
 interface ThreadStatusPayload {
   thread: Thread;
+  executionOptions: ResolvedThreadExecutionOptions | null;
 }
 
 type ThreadShowEnvironmentJsonPayload = Environment & {
@@ -235,12 +237,18 @@ export function registerShowCommand(
         const threadId = requireThreadIdOrSelf(id, opts);
         const sdk = createCliOmnyoSdk(getUrl());
 
-        const thread = await sdk.threads.get({
-          threadId,
-          ...(opts.include === undefined ? {} : { include: opts.include }),
-        });
+        const [thread, executionOptions] = await Promise.all([
+          sdk.threads.get({
+            threadId,
+            ...(opts.include === undefined ? {} : { include: opts.include }),
+          }),
+          sdk.threads.defaultExecutionOptions({ threadId }),
+        ]);
 
-        const statusPayload: ThreadStatusPayload = { thread };
+        const statusPayload: ThreadStatusPayload = {
+          thread,
+          executionOptions,
+        };
         let environment: Promise<Environment | null> | undefined;
 
         const getEnvironment = () =>
@@ -262,6 +270,11 @@ export function registerShowCommand(
 
           return mergeBaseBranch;
         };
+
+        const pullRequestRead = thread.environmentId
+          ? fetchPullRequest({ environmentId: thread.environmentId, sdk })
+          : Promise.resolve(null);
+        const pendingTodosRead = fetchThreadPendingTodos({ sdk, threadId });
 
         const [
           fetchedWorkStatus,
@@ -333,14 +346,18 @@ export function registerShowCommand(
               sdk,
             });
           })(),
-          thread.environmentId
-            ? fetchPullRequest({ environmentId: thread.environmentId, sdk })
-            : null,
-          thread.environmentId
-            ? fetchEnvironmentInfo({ environmentId: thread.environmentId, sdk })
-            : null,
-          fetchThreadPendingTodos({ sdk, threadId }),
-          opts.json ? getEnvironment() : null,
+          pullRequestRead,
+          opts.json
+            ? Promise.resolve(null)
+            : getEnvironment().then(
+                (environment) =>
+                  environment === null
+                    ? null
+                    : fetchEnvironmentInfo({ environment, sdk }),
+                () => null,
+              ),
+          pendingTodosRead,
+          opts.json ? getEnvironment() : Promise.resolve(null),
         ]);
 
         if (opts.json) {
@@ -670,7 +687,7 @@ function printThreadStatus(
   environmentInfo: ThreadEnvironmentInfo | null,
   pullRequest: FetchedPullRequest | null,
 ): void {
-  const { thread } = payload;
+  const { thread, executionOptions } = payload;
   console.log(`Thread: ${thread.id}`);
   console.log(`  Status: ${thread.status}`);
 
@@ -679,6 +696,11 @@ function printThreadStatus(
   }
 
   console.log(`  Project: ${thread.projectId}`);
+  console.log(`  Provider: ${thread.providerId}`);
+  if (executionOptions !== null) {
+    console.log(`  Model: ${executionOptions.model}`);
+    console.log(`  Reasoning level: ${executionOptions.reasoningLevel}`);
+  }
 
   if (thread.parentThreadId) {
     console.log(`  Parent: ${thread.parentThreadId}`);

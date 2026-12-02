@@ -1,4 +1,9 @@
-import { environments, hasStoredSpawnAgentToolCall, threads } from "@omnyo/db";
+import {
+  environments,
+  getThread,
+  hasStoredSpawnAgentToolCall,
+  threads,
+} from "@omnyo/db";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   PromptInput,
@@ -11,6 +16,7 @@ import {
   ClientTurnRequestId,
   EnvironmentStatus,
   promptInputHasCommandMention,
+  threadScope,
 } from "@omnyo/domain";
 import {
   type HostDaemonCommand,
@@ -25,6 +31,7 @@ import {
   startLiveHostCommand,
 } from "../hosts/live-command.js";
 import {
+  appendSystemErrorEvent,
   getLastProviderThreadId,
   requireDispatchableProviderThreadId,
 } from "./thread-events.js";
@@ -577,6 +584,28 @@ export function dispatchArchivedThreadProviderArchiveCommand(
         { err: error, threadId: thread.id },
         "Live thread archive command failed",
       );
+
+      const current = getThread(deps.db, thread.id);
+
+      if (
+        current?.archivedAt !== thread.archivedAt ||
+        current.deletedAt !== null
+      ) {
+        return;
+      }
+
+      const providerName =
+        deps.providerRegistry.get(thread.providerId)?.info.displayName ??
+        thread.providerId;
+
+      appendSystemErrorEvent(deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        scope: threadScope(),
+        code: "provider_archive_failed",
+        message: `Archiving the ${providerName} session failed. Unarchive and archive again to retry.`,
+        detail: error.message,
+      });
     },
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "@omnyo/plugin-sdk",
   "private": true,
-  "version": "0.6.59",
+  "version": "0.6.60",
   "homepage": "https://github.com/example/omnyo",
   "bugs": {
     "url": "https://github.com/example/omnyo/issues"

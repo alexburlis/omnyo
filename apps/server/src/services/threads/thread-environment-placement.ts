@@ -123,10 +123,6 @@ type ProviderSelection = Pick<
   "machine" | "inputs"
 >;
 
-interface ResolvedProviderSelection extends ProviderSelection {
-  selectionResolved: boolean;
-}
-
 function refuseProviderSelection(
   environmentProviderId: string,
   detail: string,
@@ -293,30 +289,6 @@ export async function completeProviderSelection(
   }
 
   return { machine, inputs };
-}
-
-async function resolveCompleteProviderSelection(
-  deps: PlacementDeps,
-  projectId: string,
-  environmentProviderId: string,
-  selection: ProviderSelection,
-  ownerUserId?: string,
-): Promise<ResolvedProviderSelection> {
-  const record = getEnvironmentProvider(environmentProviderId);
-
-  if (record === undefined) {
-    return { ...selection, selectionResolved: false };
-  }
-
-  const completed = await completeProviderSelection(
-    deps,
-    record,
-    projectId,
-    selection,
-    ownerUserId,
-  );
-
-  return { ...completed, selectionResolved: true };
 }
 
 const VALIDATE_DECISION_SHAPE =
@@ -1501,20 +1473,26 @@ async function providerPlacement(
   requested: ProviderSelection,
   ownerUserId?: string,
 ): Promise<ThreadEnvironmentPlacement> {
-  const selection = await resolveCompleteProviderSelection(
+  const record = getEnvironmentProvider(environmentProviderId);
+
+  if (record === undefined) {
+    refuseProviderSelection(
+      environmentProviderId,
+      "is not registered. Enable its plugin before starting a thread.",
+    );
+  }
+
+  const selection = await completeProviderSelection(
     deps,
+    record,
     projectId,
-    environmentProviderId,
     requested,
     ownerUserId,
   );
 
-  const record = getEnvironmentProvider(environmentProviderId);
-
   if (
-    selection.selectionResolved &&
     selection.machine.type === "existing" &&
-    record?.provider.experimental_existingPath
+    record.provider.experimental_existingPath
   ) {
     const selectPath = record.provider.experimental_existingPath;
 
@@ -1573,6 +1551,7 @@ async function providerPlacement(
       type: "provider",
       environmentProviderId,
       ...selection,
+      selectionResolved: true,
     },
   };
 }

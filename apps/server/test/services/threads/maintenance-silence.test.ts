@@ -255,6 +255,7 @@ function recordPluginEvents(harness: TestAppHarness) {
     emitThreadArchived: named("thread.archived"),
     emitThreadUnarchived: named("thread.unarchived"),
     emitThreadParentChanged: named("experimental_thread.parentChanged"),
+    emitThreadCompacted: () => {},
     emitThreadMaintenance: (
       thread,
       phase: PluginThreadEventPayloads["experimental_thread.maintenance"]["phase"],

@@ -7,6 +7,7 @@ import type {
 import type {
   HostGlobalSkillsStatusResult,
   HostInstallGlobalSkill,
+  HostPlatform,
 } from "@omnyo/host-daemon-contract";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
@@ -19,7 +20,11 @@ import {
   createAsyncTtlMemo,
   type AsyncTtlMemo,
 } from "../lib/async-ttl-memo.js";
-import { resolveServerOwnedSkillCatalogEntries } from "./injected-skills.js";
+import {
+  hashSkillTreeEntries,
+  readSkillTreeManifest,
+  resolveServerOwnedSkillCatalogEntries,
+} from "./injected-skills.js";
 
 const GLOBAL_CLI_SKILL_NAMES: readonly string[] = ["omnyo-cli"];
 
@@ -115,9 +120,40 @@ interface InstallGlobalCliSkillsArgs {
   hostIds: readonly string[];
 }
 
+interface GlobalCliSkill {
+  install: HostInstallGlobalSkill;
+  windowsTreeHash: string | null;
+}
+
+function windowsReportedFileMode(mode: number): number {
+  return (mode & 0o200) === 0 ? 0o444 : 0o666;
+}
+
+function windowsReportedTreeHash(
+  skillTreeRegistry: GlobalSkillInstallDeps["skillTreeRegistry"],
+  treeHash: string,
+): string | null {
+  const rootPath = skillTreeRegistry.resolve(treeHash);
+
+  if (rootPath === undefined) return null;
+
+  try {
+    const manifest = readSkillTreeManifest(rootPath);
+
+    return hashSkillTreeEntries(
+      manifest.entries.map((entry) => ({
+        ...entry,
+        mode: windowsReportedFileMode(entry.mode),
+      })),
+    );
+  } catch {
+    return null;
+  }
+}
+
 function resolveGlobalCliSkills(
   deps: GlobalSkillInstallDeps,
-): HostInstallGlobalSkill[] {
+): GlobalCliSkill[] {
   return resolveServerOwnedSkillCatalogEntries({
     builtinSkillsRootPath: deps.config.builtinSkillsRootPath,
     dataDir: deps.config.dataDir,
@@ -129,9 +165,15 @@ function resolveGlobalCliSkills(
     GLOBAL_CLI_SKILL_NAMES.includes(runtimeSource.name)
       ? [
           {
-            name: runtimeSource.name,
-            treeHash: runtimeSource.treeHash,
-            entryPath: runtimeSource.entryPath,
+            install: {
+              name: runtimeSource.name,
+              treeHash: runtimeSource.treeHash,
+              entryPath: runtimeSource.entryPath,
+            },
+            windowsTreeHash: windowsReportedTreeHash(
+              deps.skillTreeRegistry,
+              runtimeSource.treeHash,
+            ),
           },
         ]
       : [],
@@ -140,10 +182,16 @@ function resolveGlobalCliSkills(
 
 function resolveMachineSkillStatus(args: {
   entries: HostGlobalSkillsStatusResult["entries"];
-  skills: readonly HostInstallGlobalSkill[];
+  platform: HostPlatform | null;
+  skills: readonly GlobalCliSkill[];
 }): CliSkillMachineStatus {
   const expectedByName = new Map(
-    args.skills.map((skill) => [skill.name, skill.treeHash]),
+    args.skills.map((skill) => [
+      skill.install.name,
+      args.platform === "win32"
+        ? skill.windowsTreeHash
+        : skill.install.treeHash,
+    ]),
   );
 
   const relevant = args.entries.filter((entry) =>
@@ -152,6 +200,10 @@ function resolveMachineSkillStatus(args: {
 
   if (relevant.length === 0 || relevant.every((e) => e.treeHash === null)) {
     return "missing";
+  }
+
+  if (relevant.some((entry) => expectedByName.get(entry.name) === null)) {
+    return "unknown";
   }
 
   return relevant.every(
@@ -169,7 +221,7 @@ export async function readGlobalCliSkillStatus(
   const skills = resolveGlobalCliSkills(deps);
 
   const skillsKey = skills
-    .map((skill) => `${skill.name}:${skill.treeHash}`)
+    .map((skill) => `${skill.install.name}:${skill.install.treeHash}`)
     .join(",");
 
   const cache = getGlobalSkillStatusCache(deps);
@@ -189,12 +241,13 @@ export async function readGlobalCliSkillStatus(
             timeoutMs: STATUS_TIMEOUT_MS,
             command: {
               type: "host.global_skills_status",
-              names: skills.map((skill) => skill.name),
+              names: skills.map((skill) => skill.install.name),
             },
           });
 
           return resolveMachineSkillStatus({
             entries: result.entries,
+            platform: deps.hub.getDaemonPlatformForHost(host.id),
             skills,
           });
         } catch (error) {
@@ -255,7 +308,10 @@ export async function installGlobalCliSkills(
         const result = await callHostOnlineRpcForWork(deps, {
           hostId: host.id,
           timeoutMs: COMMAND_TIMEOUT_MS,
-          command: { type: "host.install_global_skills", skills },
+          command: {
+            type: "host.install_global_skills",
+            skills: skills.map((skill) => skill.install),
+          },
         });
 
         return {

@@ -55,6 +55,14 @@ under a run the grace is protecting. A thread start still in flight is not
 covered: it is stopped as soon as it is archived, which is what keeps an
 unsettled start from leaking a session.
 
+When the provider supports archive (Codex), Omnyo also archives the provider
+session once the thread has no running turn. If that fails, the thread stays
+archived in Omnyo and its timeline gets a `provider_archive_failed` system error
+with the failure as its detail. Unarchive and archive the thread to send the
+provider archive again; archive on a thread that is already archived does not
+send it. A late failure from an archive that was undone, or replaced by a
+newer archive, is not recorded.
+
 Ownership cannot be updated or cleared. Assigning only at creation to an existing
 live thread prevents cycles, self-ownership and reassignment during deletion. The
 server validates the owner and inserts the dependent in one immediate database

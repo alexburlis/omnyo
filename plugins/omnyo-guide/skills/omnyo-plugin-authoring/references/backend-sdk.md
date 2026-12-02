@@ -125,6 +125,11 @@ and `previousParentThreadId`. Threads below it move with it and get no event of
 their own. Push notifications uses all three: a parent's level limits every
 thread below it.
 
+`api.events.on("experimental_thread.compacted", handler)` fires once per
+compaction with `thread` (the current DTO) and `sequence` (the sequence of the
+persisted `thread/compacted` event). Only newly persisted events fire it, and
+clearing the context does not.
+
 Every `api.agents.configure` callback receives its plugin's current namespace as
 a deep-frozen snapshot at top-level `context.pluginMetadata`, or `{}` when it
 is absent. The snapshot is typed deep-readonly (`ReadonlyJsonValue` values),
@@ -198,7 +203,9 @@ await api.sdk.threads.update({ threadId, title: "Fix the flaky test" });
 `parentThreadId`, `sourceThreadId`, `sectionId`, `originKind`,
 `originPluginId`, `archived`, `unsectioned`, `hasParent`, `includeHidden` and
 `experimental_includePluginHome` (plugin home chats are left out by default),
-and it pages with `limit` and `offset`. `threadIds` (at most 200) narrows it to
+and it returns one page of `limit`, so a caller that needs every
+match should pass `limit` and page with `offset` until a page comes back shorter than its `limit`
+(`environments.list` pages the same way). `threadIds` (at most 200) narrows it to
 those threads and leaves out unknown or deleted IDs, so it also answers which
 of a set of threads still exist.
 `threads.update` writes `title`, `sectionId`, `parentThreadId`, `model`,

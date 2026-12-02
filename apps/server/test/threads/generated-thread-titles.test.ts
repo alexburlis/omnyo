@@ -46,6 +46,7 @@ import {
   worktreeProviderInputsSchema,
 } from "../helpers/environment-provider.js";
 import { runEnvironmentProvisioningSweep } from "../../src/services/system/periodic-sweeps.js";
+import { storeAttachment } from "../../src/services/projects/attachments.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import { dispatchThreadRenameCommand } from "../../src/services/threads/thread-commands.js";
 import { requestThreadStopForCurrentState } from "../../src/services/threads/thread-lifecycle.js";
@@ -1448,4 +1449,80 @@ describe("generated thread titles", () => {
       );
     });
   });
+
+  it.each([
+    {
+      file: new File(
+        [
+          "Fix how the Burn plugin counts Cursor tokens\n\nMatch the billed usage.",
+        ],
+        "Pasted text.txt",
+        { type: "text/plain" },
+      ),
+      titleFallback:
+        "Fix how the Burn plugin counts Cursor tokens Match the billed usage.",
+      title: "Fix Burn Cursor token counts",
+    },
+    {
+      file: new File(
+        ['{"task": "Fix how the Burn plugin counts Cursor tokens"}'],
+        "usage.json",
+        { type: "application/json" },
+      ),
+      titleFallback: null,
+      title: null,
+    },
+  ])(
+    "titles a thread whose prompt is only the attachment $file.name",
+    async ({ file, titleFallback, title }) => {
+      mockThreadMetadata({ title: "Fix Burn Cursor token counts" });
+      await withTestHarness(async (harness) => {
+        const { host } = seedHostSession(harness.deps, {
+          id: "host-text-attachment-title",
+        });
+        const { project } = seedProjectWithSource(harness.deps, {
+          hostId: host.id,
+          path: "/tmp/text-attachment-title-project",
+        });
+        const environment = seedEnvironment(harness.deps, {
+          hostId: host.id,
+          projectId: project.id,
+          path: "/tmp/text-attachment-title-project",
+          status: "ready",
+        });
+        const attachment = await storeAttachment(
+          harness.deps.db,
+          harness.deps.config.dataDir,
+          project.id,
+          file,
+        );
+
+        const thread = await createThreadFromRequest(harness.deps, {
+          environment: { type: "reuse", environmentId: environment.id },
+          input: [attachment],
+          model: "gpt-5",
+          origin: "app",
+          projectId: project.id,
+          providerId: "codex",
+          startedOnBehalfOf: null,
+        });
+
+        expect(getThread(harness.db, thread.id)?.titleFallback).toBe(
+          titleFallback,
+        );
+        if (title === null) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          expect(getThread(harness.db, thread.id)?.title).toBeNull();
+          expect(completeTitle).not.toHaveBeenCalled();
+        } else {
+          await vi.waitFor(() => {
+            expect(getThread(harness.db, thread.id)?.title).toBe(title);
+          });
+          expect(sentPrompt()).toContain(
+            "Task:\nFix how the Burn plugin counts Cursor tokens Match the billed usage.",
+          );
+        }
+      });
+    },
+  );
 });

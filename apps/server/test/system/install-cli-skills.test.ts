@@ -1,15 +1,21 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   systemCliSkillsStatusResponseSchema,
   systemInstallCliSkillsResponseSchema,
 } from "@omnyo/server-contract";
 import { readJson } from "../helpers/json.js";
-import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+import {
+  registerHostRpcResponder,
+  type HostRpcHandlerResult,
+} from "../helpers/host-rpc.js";
 import { seedHost, seedHostSession } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
-import { resolveServerOwnedSkillCatalogEntries } from "../../src/services/skills/injected-skills.js";
+import {
+  hashSkillTreeEntries,
+  resolveServerOwnedSkillCatalogEntries,
+} from "../../src/services/skills/injected-skills.js";
 import {
   copyBuiltinSkills,
   resolveBuiltinSkillsRootPath,
@@ -35,6 +41,78 @@ function expectedCliSkillTreeHash(harness: TestAppHarness): string {
   }
 
   return entry.runtimeSource.treeHash;
+}
+
+const CLI_SKILL_MD =
+  "---\nname: omnyo-cli\ndescription: Control Omnyo from the CLI.\n---\n";
+
+const CLI_SKILL_FILES = [
+  { path: "SKILL.md", mode: 0o644, windowsMode: 0o666, content: CLI_SKILL_MD },
+  {
+    path: "scripts/run.sh",
+    mode: 0o755,
+    windowsMode: 0o666,
+    content: "#!/bin/sh\necho omnyo\n",
+  },
+  {
+    path: "references/locked.md",
+    mode: 0o464,
+    windowsMode: 0o444,
+    content: "Read-only reference\n",
+  },
+];
+
+async function writeCliSkillWithModes(
+  harness: TestAppHarness,
+): Promise<string> {
+  const skillDirectory = join(
+    harness.deps.config.builtinSkillsRootPath,
+    "omnyo-cli",
+  );
+  for (const file of CLI_SKILL_FILES) {
+    const filePath = join(skillDirectory, ...file.path.split("/"));
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeFile(filePath, file.content);
+    await chmod(filePath, file.mode);
+  }
+  return hashSkillTreeEntries(
+    CLI_SKILL_FILES.map((file) => ({
+      path: file.path,
+      mode: file.windowsMode,
+      bytes: Buffer.from(file.content),
+    })),
+  );
+}
+
+function statusResponse(
+  hostId: string,
+  treeHash: string | null,
+): HostRpcHandlerResult {
+  return {
+    ok: true,
+    result: {
+      entries: [
+        {
+          name: "omnyo-cli",
+          path: `/home/${hostId}/.agents/skills/omnyo-cli`,
+          treeHash,
+        },
+      ],
+    },
+  };
+}
+
+async function readCliSkillStatuses(
+  harness: TestAppHarness,
+): Promise<Record<string, string>> {
+  const response = await harness.app.request("/api/v1/system/cli-skills");
+  expect(response.status).toBe(200);
+  const body = systemCliSkillsStatusResponseSchema.parse(
+    await readJson(response),
+  );
+  return Object.fromEntries(
+    body.machines.map((machine) => [machine.hostId, machine.status]),
+  );
 }
 
 function installRequest(hostIds: string[]): Request {
@@ -221,6 +299,70 @@ describe("install cli skills", () => {
       expect(response.status).toBe(404);
     });
   });
+
+  it.skipIf(process.platform === "win32")(
+    "accepts a Windows machine's tree, whose files report only 0o666 or 0o444",
+    async () => {
+      await withTestHarness(async (harness) => {
+        const windowsTreeHash = await writeCliSkillWithModes(harness);
+        const windows = seedHostSession(harness.deps, {
+          id: "host-windows",
+          platform: "win32",
+        });
+        const linux = seedHostSession(harness.deps, {
+          id: "host-linux",
+          platform: "linux",
+        });
+        for (const { host, session } of [windows, linux]) {
+          registerHostRpcResponder(harness, {
+            hostId: host.id,
+            sessionId: session.id,
+            handle: () => statusResponse(host.id, windowsTreeHash),
+          });
+        }
+
+        expect(await readCliSkillStatuses(harness)).toEqual({
+          "host-windows": "installed",
+          "host-linux": "outdated",
+        });
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "compares a Windows machine against the tree resolved before a rescan replaced it",
+    async () => {
+      await withTestHarness(async (harness) => {
+        const windowsTreeHash = await writeCliSkillWithModes(harness);
+        const skillDirectory = join(
+          harness.deps.config.builtinSkillsRootPath,
+          "omnyo-cli",
+        );
+        const { host, session } = seedHostSession(harness.deps, {
+          id: "host-windows",
+          platform: "win32",
+        });
+        registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle: async () => {
+            await chmod(join(skillDirectory, "SKILL.md"), 0o600);
+            resolveServerOwnedSkillCatalogEntries({
+              builtinSkillsRootPath: harness.deps.config.builtinSkillsRootPath,
+              dataDir: harness.deps.config.dataDir,
+              logger: harness.deps.logger,
+              skillTreeRegistry: harness.deps.skillTreeRegistry,
+            });
+            return statusResponse(host.id, windowsTreeHash);
+          },
+        });
+
+        expect(await readCliSkillStatuses(harness)).toEqual({
+          "host-windows": "installed",
+        });
+      });
+    },
+  );
 
   it("rejects an empty machine list", async () => {
     await withTestHarness(async (harness) => {

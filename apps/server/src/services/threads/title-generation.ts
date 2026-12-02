@@ -1,6 +1,7 @@
 import { renderTemplate } from "@omnyo/templates";
 import { getThread, updateThread } from "@omnyo/db";
 import {
+  pathLooksRuntimeReadable,
   removeCommandMentionsFromPromptInput,
   type PromptInput,
   type PromptMentionCommandTrigger,
@@ -14,6 +15,7 @@ import {
 } from "@omnyo/domain/text-utils";
 import type { AppDeps, LoggedWorkSessionDeps } from "../../types.js";
 import { runTextAiTask } from "../ai/ai-tasks.js";
+import { readTextAttachmentPrefix } from "../projects/attachments.js";
 
 const MIN_TITLE_GENERATION_WORDS = 5;
 
@@ -22,6 +24,8 @@ const MAX_GENERATED_TITLE_WIDTH = 48;
 const MAX_TITLE_FALLBACK_WIDTH = 80;
 
 const MAX_TITLE_PROMPT_WIDTH = 4000;
+
+const MAX_TITLE_ATTACHMENT_BYTES = MAX_TITLE_PROMPT_WIDTH * 4;
 
 const ELLIPSIS = "...";
 
@@ -61,6 +65,44 @@ function cleanPromptText(input: PromptInput[]): string {
     .join(" ")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+interface ReadTitleInputArgs {
+  input: PromptInput[];
+  projectId: string;
+}
+
+export async function readTitleInput(
+  deps: Pick<AppDeps, "config">,
+  args: ReadTitleInputArgs,
+): Promise<PromptInput[]> {
+  return Promise.all(
+    args.input.map(async (part): Promise<PromptInput> => {
+      if (part.type !== "localFile" || pathLooksRuntimeReadable(part.path)) {
+        return part;
+      }
+
+      const text = await readTextAttachmentPrefix(
+        deps.config.dataDir,
+        args.projectId,
+        part.path,
+        MAX_TITLE_ATTACHMENT_BYTES,
+      );
+
+      if (text === null) {
+        return part;
+      }
+
+      return {
+        type: "text",
+        text,
+        mentions: [],
+        ...(part.visibility === undefined
+          ? {}
+          : { visibility: part.visibility }),
+      };
+    }),
+  );
 }
 
 function clampToWidth(text: string, maxWidth: number): string {

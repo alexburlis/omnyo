@@ -64,6 +64,9 @@ Providers are agent backends (e.g., codex, claude-code). Each supports different
                                           List models for a provider
 
 Use these before spawning threads if you are unsure which provider or model to use.
+`omnyo provider models` lists both primary and selected-only models reported by
+the provider. Use `--selected-model` to discover an unprobed model's reasoning
+choices; ACP probes only that model and caches the result.
 
 When a provider's models declare options (a mode, an on/off switch), `omnyo provider
 models` lists them under the table with their ids, values and defaults; `--json`

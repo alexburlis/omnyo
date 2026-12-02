@@ -258,6 +258,7 @@ export async function ensureThreadProvisionEnvironmentReady(
       if (!context.request.titleProvided)
         await inferThreadMetadata(deps, {
           input: context.request.input,
+          projectId: thread.projectId,
           provisioningId: context.state.provisioningId,
           threadId: thread.id,
           writeTranscript: true,
@@ -266,6 +267,7 @@ export async function ensureThreadProvisionEnvironmentReady(
       if (!context.request.titleProvided) {
         void inferThreadMetadata(deps, {
           input: context.request.input,
+          projectId: thread.projectId,
           provisioningId: context.state.provisioningId,
           threadId: thread.id,
           writeTranscript: false,

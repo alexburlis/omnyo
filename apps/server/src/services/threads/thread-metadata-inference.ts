@@ -4,12 +4,14 @@ import { appendThreadProvisioningEvent } from "./thread-events.js";
 import {
   applyGeneratedThreadTitle,
   generateThreadMetadataWithOutcome,
+  readTitleInput,
   type ThreadMetadataGenerationOutcome,
 } from "./title-generation.js";
 import { runtimeErrorLogFields } from "../lib/error-log-fields.js";
 
 interface ThreadMetadataInferenceArgs {
   input: PromptInput[];
+  projectId: string;
   provisioningId: string;
   threadId: string;
   writeTranscript: boolean;
@@ -70,7 +72,10 @@ export async function inferThreadMetadata(
   }
 
   const outcome = await generateThreadMetadataWithOutcome(deps, {
-    input: args.input,
+    input: await readTitleInput(deps, {
+      input: args.input,
+      projectId: args.projectId,
+    }),
     threadId: args.threadId,
   });
 

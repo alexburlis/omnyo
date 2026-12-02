@@ -1713,27 +1713,37 @@ describe("useChildThreads", () => {
     expect(sdk.threads.list).not.toHaveBeenCalled();
   });
 
-  it("falls back to the parent-keyed list request without a sidebar cache", async () => {
-    const child = makeThreadListEntry({
-      id: "child-1",
-      parentThreadId: "parent-1",
-    });
+  it("falls back to the parent-keyed list request without a sidebar cache, paging past a full page", async () => {
+    const pageSize = 500;
+    const children = Array.from({ length: pageSize + 1 }, (_, index) =>
+      makeThreadListEntry({
+        id: `child-${index}`,
+        parentThreadId: "parent-1",
+      }),
+    );
 
-    vi.mocked(sdk.threads.list).mockResolvedValue([child]);
+    vi.mocked(sdk.threads.list)
+      .mockResolvedValueOnce(children.slice(0, pageSize))
+      .mockResolvedValueOnce(children.slice(pageSize));
 
     const { result } = mountHook(() =>
       useChildThreads({ enabled: true, parentThreadId: "parent-1" }),
     );
 
     await waitFor(() => {
-      expect(result.current.data).toEqual([child]);
+      expect(result.current.data).toEqual(children);
     });
-    expect(sdk.threads.list).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(sdk.threads.list).mock.calls[0]?.[0]).toEqual({
-      archived: false,
-      parentThreadId: "parent-1",
-      signal: expect.any(AbortSignal),
-    });
+    expect(
+      vi.mocked(sdk.threads.list).mock.calls.map(([args]) => args),
+    ).toEqual(
+      [0, pageSize].map((offset) => ({
+        archived: false,
+        parentThreadId: "parent-1",
+        limit: pageSize,
+        offset,
+        signal: expect.any(AbortSignal),
+      })),
+    );
   });
 });
 

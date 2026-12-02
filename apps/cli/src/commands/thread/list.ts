@@ -13,7 +13,13 @@ import {
   printBorderlessTable,
   truncateCell,
 } from "../../table.js";
-import { collectOption, outputJson } from "../helpers.js";
+import {
+  collectOption,
+  LIST_COMMAND_DEFAULT_LIMIT,
+  outputJson,
+  parseNonNegativeIntegerOption,
+  printListPageNotice,
+} from "../helpers.js";
 import {
   resolveMachineHostId,
   resolveMachineTargetOption,
@@ -33,6 +39,8 @@ interface ThreadListCommandOptions {
   group?: string;
   json?: boolean;
   includeHidden?: boolean;
+  limit?: string;
+  offset?: string;
 }
 
 export function registerListCommand(
@@ -62,9 +70,20 @@ export function registerListCommand(
     .option("--archived", "Show only archived threads")
     .option("--shelved", "Show only shelved threads, in Shelf order")
     .option("--include-hidden", "Include hidden threads")
+    .option(
+      "--limit <n>",
+      `At most this many threads (default ${LIST_COMMAND_DEFAULT_LIMIT})`,
+    )
+    .option("--offset <n>", "Skip this many threads")
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: ThreadListCommandOptions) => {
+        const limit = parseNonNegativeIntegerOption(
+          opts.limit,
+          "--limit",
+          LIST_COMMAND_DEFAULT_LIMIT,
+        );
+        const offset = parseNonNegativeIntegerOption(opts.offset, "--offset");
         const sdk = createCliOmnyoSdk(getUrl());
 
         const projectId = resolveExplicitIdFlag({
@@ -133,6 +152,8 @@ export function registerListCommand(
           ...(groupId ? { groupId } : {}),
           ...(opts.includeHidden ? { includeHidden: true } : {}),
           experimental_includePluginHome: true,
+          limit,
+          ...(offset === undefined ? {} : { offset }),
         });
 
         if (outputJson(opts, threads)) return;
@@ -150,6 +171,12 @@ export function registerListCommand(
         );
 
         printThreadTable(threads, projectNames);
+        printListPageNotice({
+          count: threads.length,
+          limit,
+          noun: "threads",
+          offset,
+        });
       }),
     );
 }

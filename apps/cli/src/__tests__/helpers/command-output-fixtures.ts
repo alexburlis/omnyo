@@ -8,6 +8,7 @@ import {
   type PendingInteractionApprovalDecision,
   type Project,
   type ProviderPendingInteraction,
+  type ResolvedThreadExecutionOptions,
   type Thread,
 } from "@omnyo/domain";
 import type {
@@ -63,6 +64,14 @@ export function makeTimelineBase(args: TimelineBaseArgs): TimelineRowBase {
 
 export function makeEmptyTimelineGetMock() {
   return vi.fn(async () => makeTimelineResponse([]));
+}
+
+export function makeDefaultExecutionOptionsGetMock(
+  options: ResolvedThreadExecutionOptions | null = null,
+) {
+  return vi.fn(
+    async (): Promise<ResolvedThreadExecutionOptions | null> => options,
+  );
 }
 
 export function makeTimelineResponse(

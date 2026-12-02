@@ -92,7 +92,11 @@ import {
   type ThreadCreateServiceRequest,
 } from "./thread-create-request.js";
 import { resolveDispatchAuthor } from "./dispatch-author.js";
-import { deriveForkTitle, deriveTitleFallback } from "./title-generation.js";
+import {
+  deriveForkTitle,
+  deriveTitleFallback,
+  readTitleInput,
+} from "./title-generation.js";
 import {
   createThreadStartup,
   saveThreadProvisionContext,
@@ -1114,7 +1118,7 @@ export async function createThreadFromRequest(
       hierarchyParentThreadId !== undefined ||
       !machineCameFromDefault(requestInput.environment),
     providerId,
-    titleFallback: deriveTitleFallback(requestInput.input),
+    titleFallback: null,
   };
 
   if (
@@ -1282,6 +1286,13 @@ export async function createThreadFromRequest(
     hostId: placedHostId,
     ownerUserId,
   });
+
+  request.titleFallback = deriveTitleFallback(
+    await readTitleInput(deps, {
+      input: request.input,
+      projectId: request.projectId,
+    }),
+  );
 
   const fork = resolveForkPoint(deps, {
     originKind: request.originKind ?? null,

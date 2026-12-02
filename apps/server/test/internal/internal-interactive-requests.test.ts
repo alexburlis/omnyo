@@ -3,11 +3,21 @@ import {
   deleteThread,
   createPendingInteraction,
   listPendingInteractionsByThread,
+  listQueuedThreadMessages,
   markHostEnvironmentsDestroyed,
+  threads,
 } from "@omnyo/db";
+import { eq } from "drizzle-orm";
+import {
+  encodeClientTurnRequestIdNumber,
+  threadScope,
+  turnScope,
+  type Thread,
+} from "@omnyo/domain";
 import type { HostDaemonInteractiveRequest } from "@omnyo/host-daemon-contract";
 import { renderTemplate } from "@omnyo/templates";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { appendThreadEvent } from "../../src/services/threads/thread-events.js";
 import { toPendingInteraction } from "../../src/services/interactions/pending-interaction-serialization.js";
 import {
   internalAuthHeaders,
@@ -1188,7 +1198,7 @@ describe("internal interactive request lifecycle", () => {
 
       expect(deleteResponse.status).toBe(200);
 
-      expect(await threadEventWaiter.promise).toBe(true);
+      expect(await threadEventWaiter.promise).not.toBeNull();
 
       expect(
         listPendingInteractionsByThread(harness.db, {
@@ -1303,6 +1313,176 @@ describe("retained interruption delivery", () => {
           expect.objectContaining({ id: replacement.id, status: "pending" }),
         ]),
       );
+    });
+  });
+
+  it("notifies the turn sender thread for a root target thread and for a quiet-parent child thread", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "host-sender-needs-attention",
+      });
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+      const environment = seedEnvironment(harness.deps, {
+        hostId: host.id,
+        path: "/tmp/sender-needs-attention",
+        projectId: project.id,
+      });
+      const sender = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        status: "idle",
+      });
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: `provider-${sender.id}`,
+        threadId: sender.id,
+      });
+      const otherParent = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        status: "idle",
+      });
+      harness.db
+        .update(threads)
+        .set({ quiet: true })
+        .where(eq(threads.id, otherParent.id))
+        .run();
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: `provider-${otherParent.id}`,
+        threadId: otherParent.id,
+      });
+      const rootTarget = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        status: "active",
+      });
+      const mutedChildTarget = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: otherParent.id,
+        status: "active",
+      });
+
+      const triggerAgentTurnInteraction = async (
+        target: Thread,
+        requestValue: number,
+        turnId: string,
+      ) => {
+        const providerThreadId = `provider-${target.id}`;
+        const clientRequestId = encodeClientTurnRequestIdNumber({
+          value: requestValue,
+        });
+        appendThreadEvent(harness.deps, {
+          threadId: target.id,
+          environmentId: environment.id,
+          type: "client/turn/requested",
+          scope: threadScope(),
+          data: {
+            direction: "outbound",
+            requestId: clientRequestId,
+            input: [{ type: "text", text: "Run command", mentions: [] }],
+            target: { kind: "new-turn" },
+            execution: {
+              model: "gpt-5",
+              reasoningLevel: "medium",
+              permissionMode: "auto",
+              serviceTier: "default",
+              source: "client/turn/requested",
+            },
+            initiator: "agent",
+            senderThreadId: sender.id,
+            request: { method: "turn/start", params: {} },
+            source: "tell",
+          },
+        });
+        seedTurnStarted(harness.deps, {
+          threadId: target.id,
+          turnId,
+          providerThreadId,
+        });
+        appendThreadEvent(harness.deps, {
+          threadId: target.id,
+          environmentId: environment.id,
+          type: "turn/input/accepted",
+          providerThreadId,
+          scope: turnScope(turnId),
+          data: { clientRequestId, providerThreadId },
+        });
+
+        const response = await registerInteractiveRequest({
+          body: {
+            sessionId: session.id,
+            interaction: {
+              threadId: target.id,
+              turnId,
+              providerId: "codex",
+              providerThreadId,
+              providerRequestId: `request-${target.id}`,
+              payload: createCommandApprovalPayload({
+                itemId: `item-${target.id}`,
+                command: "rm -rf build",
+                cwd: "/tmp/project",
+              }),
+            },
+          },
+          harness,
+        });
+        expect(response.status).toBe(200);
+        await expect(readJson(response)).resolves.toMatchObject({
+          outcome: "created",
+        });
+      };
+
+      await triggerAgentTurnInteraction(rootTarget, 901, "turn-root-agent");
+
+      const firstNotice = await waitForQueuedCommand(
+        harness,
+        ({ command, row }) =>
+          row.state === "pending" &&
+          command.type === "turn.submit" &&
+          command.threadId === sender.id,
+      );
+      if (firstNotice.command.type !== "turn.submit") {
+        throw new Error(`Expected turn.submit, got ${firstNotice.command.type}`);
+      }
+      expect(
+        firstNotice.command.input
+          .map((part) => ("text" in part ? part.text : ""))
+          .join("\n"),
+      ).toContain(`@thread:${rootTarget.id}`);
+
+      await triggerAgentTurnInteraction(
+        mutedChildTarget,
+        902,
+        "turn-child-agent",
+      );
+
+      await vi.waitFor(() => {
+        const queued = listQueuedThreadMessages(harness.db, sender.id, {
+          includeClaimed: true,
+        });
+        expect(queued.map((row) => row.content).join("\n")).toContain(
+          `@thread:${mutedChildTarget.id}`,
+        );
+      });
+
+      expect(
+        listQueuedThreadMessages(harness.db, otherParent.id, {
+          includeClaimed: true,
+        }),
+      ).toEqual([]);
+      await expect(
+        waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" &&
+            command.threadId === otherParent.id,
+          100,
+        ),
+      ).rejects.toThrow("Timed out waiting for queued command");
     });
   });
 });

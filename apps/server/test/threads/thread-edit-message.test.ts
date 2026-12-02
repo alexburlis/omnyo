@@ -355,7 +355,7 @@ describe("editThreadMessage", () => {
       );
 
       expect(start.command).toMatchObject({
-        options: { permissionEscalation: "deny" },
+        options: { permissionEscalation: "ask" },
       });
     });
   });

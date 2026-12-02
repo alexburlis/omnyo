@@ -44,7 +44,7 @@ Fields beyond those shown exist; these are the ones scripts use.
   not shelved. Archived threads always report null.
 
   omnyo thread show <id> --json
-    {thread: {id, status, title, projectId, environmentId, parentThreadId, ...}, environment: {id, hostId, path, branchName, ...} | null, pendingTodos}    (thread fields are under .thread)
+    {thread: {id, status, title, projectId, environmentId, parentThreadId, ...}, executionOptions: {model, reasoningLevel, serviceTier, permissionMode, ...} | null, environment: {id, hostId, path, branchName, ...} | null, pendingTodos}    (thread fields are under .thread; executionOptions is what the next turn uses)
 
   omnyo thread log <id> --json
     [{id, seq, type, createdAt, threadId, scope, data}]    (bare array of event envelopes with redacted or withheld text, oldest first; page with --after-seq <seq>); with --message: {message, before, after} of conversation rows

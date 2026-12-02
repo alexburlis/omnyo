@@ -78,6 +78,7 @@ import {
 } from "./turn-completed-events.js";
 import { onTurnInputAccepted } from "../services/inbox/engine.js";
 import { refreshMaintenanceCacheReadShare } from "../services/threads/maintenance-silence.js";
+import { emitPluginThreadCompacted } from "../services/plugins/plugin-thread-events.js";
 import {
   applyGeneratedThreadTitle,
   sanitizeGeneratedTitle,
@@ -1230,6 +1231,28 @@ function resolveEventsToApply(
   );
 }
 
+function emitInsertedThreadCompactions(
+  args: ResolveActivePruneCandidatesArgs,
+): void {
+  for (const [acceptedIndex, acceptedEvent] of args.acceptedEvents.entries()) {
+    const inputIndex = args.insertedEventIndexes[acceptedIndex];
+
+    if (inputIndex === undefined) {
+      throw new Error("Missing inserted event index for accepted daemon event");
+    }
+
+    const entry = args.events[inputIndex];
+
+    if (entry === undefined) {
+      throw new Error("Missing daemon event for inserted event index");
+    }
+
+    if (entry.event.type === "thread/compacted") {
+      emitPluginThreadCompacted(entry.threadId, acceptedEvent.sequence);
+    }
+  }
+}
+
 function resolveActivePruneCandidates(
   args: ResolveActivePruneCandidatesArgs,
 ): ActivePruneCandidate[] {
@@ -1837,6 +1860,12 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
           });
         },
         ...afterCommitActions,
+        () =>
+          emitInsertedThreadCompactions({
+            acceptedEvents: appendResult.acceptedEvents,
+            events: postableEvents,
+            insertedEventIndexes: appendResult.insertedInputIndexes,
+          }),
         ...resolveActivePruneCandidates({
           acceptedEvents: appendResult.acceptedEvents,
           events: postableEvents,
