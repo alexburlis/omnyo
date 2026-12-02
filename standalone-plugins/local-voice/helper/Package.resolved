@@ -1,12 +1,12 @@
 {
-  "originHash" : "6915d65f1baef2ca414b3f7256693b9ce9e44d600c1c7443b15dc5fbcb118aa8",
+  "originHash" : "3ffbb0cdef84927688b15e5bd69bcdbf0ae1ce1821ca02180b3bafede426e1a4",
   "pins" : [
     {
       "identity" : "fluidaudio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/alexburlis/FluidAudio.git",
       "state" : {
-        "revision" : "93468021dcad336a8fda232e91dd61f616a20afd"
+        "revision" : "b28b40cafb09c4ae6ff81492b88426995cfce48a"
       }
     }
   ],

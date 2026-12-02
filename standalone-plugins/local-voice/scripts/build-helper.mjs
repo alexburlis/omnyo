@@ -40,11 +40,7 @@ function installExistingHelper(sourceArgument, manifestArgument) {
 
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 
-  const allowed = [
-    ["OmnyoLocalVoice", 0o755],
-    ["FluidAudio_FluidAudio.bundle/luxtts_en_us_g2p_aux.json", 0o444],
-    ["FluidAudio_FluidAudio.bundle/luxtts_en_us_lexicon.tsv.zz", 0o444],
-  ];
+  const allowed = [["OmnyoLocalVoice", 0o755]];
 
   if (
     manifest.schema !== 1 ||
@@ -69,22 +65,10 @@ function installExistingHelper(sourceArgument, manifestArgument) {
   }
 
   ownedDirectory(source);
-  ownedDirectory(join(source, "FluidAudio_FluidAudio.bundle"));
 
   const sourcePaths = readdirSync(source).sort();
-  const resourcePaths = readdirSync(join(source, "FluidAudio_FluidAudio.bundle")).sort();
 
-  if (
-    JSON.stringify(sourcePaths) !==
-      JSON.stringify(["FluidAudio_FluidAudio.bundle", "OmnyoLocalVoice"]) ||
-    JSON.stringify(resourcePaths) !==
-      JSON.stringify(
-        allowed
-          .slice(1)
-          .map(([path]) => basename(path))
-          .sort(),
-      )
-  )
+  if (JSON.stringify(sourcePaths) !== JSON.stringify(["OmnyoLocalVoice"]))
     throw new Error("The accepted Dictation by Paraspeech payload contains unexpected entries.");
 
   const inputs = allowed.map(([path, mode]) => {
@@ -125,17 +109,14 @@ function installExistingHelper(sourceArgument, manifestArgument) {
 
   const helperRoot = resolve("helper");
   const destination = join(helperRoot, "bin");
-  const bundle = join(destination, "FluidAudio_FluidAudio.bundle");
 
   ownedDirectory(helperRoot);
 
-  for (const directory of [destination, bundle]) {
-    try {
-      lstatSync(directory);
-      ownedDirectory(directory);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
+  try {
+    lstatSync(destination);
+    ownedDirectory(destination);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
   }
 
   const pending = inputs.filter((entry) => {
@@ -166,14 +147,9 @@ function installExistingHelper(sourceArgument, manifestArgument) {
   });
 
   mkdirSync(destination, { recursive: true });
-  mkdirSync(bundle, { recursive: true });
   ownedDirectory(destination);
-  ownedDirectory(bundle);
 
-  for (const entry of [
-    ...pending.filter((entry) => entry.path !== "OmnyoLocalVoice"),
-    ...pending.filter((entry) => entry.path === "OmnyoLocalVoice"),
-  ]) {
+  for (const entry of pending) {
     const target = join(destination, entry.path);
     const temporary = join(dirname(target), `.omnyo-local-voice-install-${randomUUID()}`);
     const descriptor = openSync(temporary, "wx", 0o600);

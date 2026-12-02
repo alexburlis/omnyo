@@ -112,13 +112,9 @@ try {
         await mkdir(join(destination, "helper"), { recursive: true });
         const manifestPath = join(scratch, "accepted-helper.json");
 
-        const entries = [
-          { ...binary, path: "OmnyoLocalVoice" },
-          ...binary.resourceRows.map((row) => ({
-            ...row,
-            path: "FluidAudio_FluidAudio.bundle/" + row.path,
-          })),
-        ].map(({ path, sha256, bytes, mode }) => ({ path, sha256, bytes, mode }));
+        const entries = [{ ...binary, path: "OmnyoLocalVoice" }].map(
+          ({ path, sha256, bytes, mode }) => ({ path, sha256, bytes, mode }),
+        );
 
         await writeFile(manifestPath, JSON.stringify({ schema: 1, files: entries }) + "\n", {
           flag: "wx",
@@ -139,7 +135,7 @@ try {
 
         const first = runInstall(destination);
         assert.equal(first.status, 0, first.stderr);
-        assert.equal(JSON.parse(first.stdout).installed, 3);
+        assert.equal(JSON.parse(first.stdout).installed, 1);
 
         for (const expected of entries) {
           const installed = join(destination, "helper/bin", expected.path);

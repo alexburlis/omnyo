@@ -7,7 +7,7 @@ let package = Package(
   dependencies: [
     .package(
       url: "https://github.com/alexburlis/FluidAudio.git",
-      revision: "93468021dcad336a8fda232e91dd61f616a20afd", traits: []
+      revision: "b28b40cafb09c4ae6ff81492b88426995cfce48a", traits: []
     )
   ],
   targets: [

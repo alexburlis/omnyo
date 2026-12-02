@@ -10,7 +10,7 @@ Dictation by Paraspeech is fully local English dictation for anyone whose Omnyo 
 - The model still unloads when the daemon stops the idle worker after five minutes. Never hold a worker lease to keep it loaded: a held lease blocks idle runtime and plugin updates.
 - Logs carry prepare and decode times, whether the model had to start, and whether Core ML's compiled-model cache (`~/Library/Caches/<helper name>`) was missing. A cleaner deleting it costs one load of about 20 seconds.
 - `audio.ts` turns recordings into 16 kHz mono WAV: WebM and Ogg Opus through the bundled `opus-decoder`, everything else through `/usr/bin/afconvert`. Never add an external tool such as ffmpeg.
-- `helper/` pins FluidAudio at `93468021dcad336a8fda232e91dd61f616a20afd`; English v2 only, with optional English CTC dictionary scoring.
+- `helper/` pins FluidAudio at `b28b40cafb09c4ae6ff81492b88426995cfce48a`; English v2 only, with optional English CTC dictionary scoring.
 - One Download click must install every prerequisite. Models download only through that button or RPC, or when the user adds dictionary words and the dictionary model is missing. The dictionary default stays empty.
 - Never hard-code a host ID, user path or Homebrew prefix. The server passes the helper path from its own package.
 - Use pnpm. `pnpm build:helper` rebuilds the helper in temporary scratch and accepts it into the untracked `native/OmnyoLocalVoice`, refusing a binary that embeds a home-folder path. Never commit the helper binary: it embeds the build machine's temporary paths.
