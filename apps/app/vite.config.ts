@@ -34,7 +34,6 @@ export const sharedViteConfig = {
   cacheDir: "node_modules/.vite/app",
   build: {
     sourcemap: "hidden",
-    chunkImportMap: true,
     reportCompressedSize: false,
     assetsInlineLimit: (filePath) =>
       filePath.includes("/workspace-open-target-icons/") ? false : undefined,

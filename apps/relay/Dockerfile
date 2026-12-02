@@ -18,6 +18,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." -
   && pnpm --filter @omnyo/plugin-build run generate \
   && pnpm --filter "@omnyo/app^..." run --if-present build \
   && OMNYO_WEB_SOURCE_REVISION=0000000000000000000000000000000000000000 pnpm --filter @omnyo/app exec vite build --logLevel warn \
+  && node /repo/scripts/prepare-web-sourcemaps.mjs /repo/apps/app/dist /tmp/omnyo-sourcemaps \
+  && rm -rf /tmp/omnyo-sourcemaps \
   && node /repo/scripts/precompress-app-dist.mjs /repo/apps/app/dist \
   && pnpm --filter @omnyo/relay run build \
   && pnpm --filter @omnyo/relay deploy --legacy --prod --ignore-scripts /out \
