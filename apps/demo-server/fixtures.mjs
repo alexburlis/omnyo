@@ -25,7 +25,7 @@ const PLUGIN_DIR = new URL(
   import.meta.url,
 );
 
-const THREADS = [
+export const THREADS = [
   {
     id: "thr_demo00000001",
     title: "Add a dark mode toggle",
@@ -249,7 +249,7 @@ const EMPTY_INBOX_REVISION = createHash("sha256")
   .digest("hex")
   .slice(0, 16);
 
-const BOOT_PART_PATHS = {
+export const BOOT_PART_PATHS = {
   systemConfig: "/system/config",
   uiPreferences: "/preferences/ui",
   serverMove: "/server/move",
@@ -419,9 +419,12 @@ function systemConfig(serverUrl) {
 }
 
 function threadTimes(thread, now) {
-  const updatedAt = now - thread.minutesAgo * MINUTE_MS;
+  const updatedAt = thread.updatedAt ?? now - thread.minutesAgo * MINUTE_MS;
 
-  return { createdAt: updatedAt - 2 * MINUTE_MS, updatedAt };
+  return {
+    createdAt: thread.createdAt ?? updatedAt - 2 * MINUTE_MS,
+    updatedAt,
+  };
 }
 
 function threadFields(thread, now) {
@@ -429,7 +432,7 @@ function threadFields(thread, now) {
 
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     environmentId: null,
     providerId: "demo",
     claudeProfileBinding: null,
@@ -446,11 +449,11 @@ function threadFields(thread, now) {
     visibility: "visible",
     pluginHome: false,
     quiet: false,
-    archivedAt: null,
-    pinnedAt: null,
+    archivedAt: thread.archivedAt ?? null,
+    pinnedAt: thread.pinnedAt ?? null,
     shelvedAt: null,
     deletedAt: null,
-    lastReadAt: now,
+    lastReadAt: thread.lastReadAt ?? now,
     latestAttentionAt: updatedAt,
     lastMessageAt: updatedAt,
     createdAt,
@@ -460,7 +463,7 @@ function threadFields(thread, now) {
   };
 }
 
-function threadListEntry(thread, now) {
+export function threadListEntry(thread, now) {
   return {
     ...threadFields(thread, now),
     activity: ZERO_ACTIVITY,
@@ -478,7 +481,7 @@ function threadListEntry(thread, now) {
   };
 }
 
-function threadResponse(thread, now) {
+export function threadResponse(thread, now) {
   return {
     ...threadFields(thread, now),
     activeBackgroundAgentCount: 0,
@@ -502,9 +505,16 @@ function project(id, name, threads, createdAt, updatedAt) {
   };
 }
 
-function sidebarBootstrap(now) {
+export function sidebarBootstrap(now, sourceThreads = THREADS) {
   const createdAt = now - 7 * 24 * 60 * MINUTE_MS;
-  const threads = THREADS.map((thread) => threadListEntry(thread, now));
+
+  const threads = sourceThreads
+    .filter((thread) => thread.projectId !== PERSONAL_PROJECT_ID)
+    .map((thread) => threadListEntry(thread, now));
+
+  const personalThreads = sourceThreads
+    .filter((thread) => thread.projectId === PERSONAL_PROJECT_ID)
+    .map((thread) => threadListEntry(thread, now));
 
   const demo = project(
     PROJECT_ID,
@@ -522,7 +532,7 @@ function sidebarBootstrap(now) {
     personalProject: project(
       PERSONAL_PROJECT_ID,
       "Personal",
-      [],
+      personalThreads,
       createdAt,
       createdAt,
     ),
@@ -605,7 +615,7 @@ function timelineRow(thread, row, index, startedAt) {
   };
 }
 
-function timeline(thread, now) {
+export function timeline(thread, now) {
   const { createdAt } = threadTimes(thread, now);
 
   return {
@@ -634,7 +644,7 @@ function timeline(thread, now) {
   };
 }
 
-function conversationOutline(thread, now, role) {
+export function conversationOutline(thread, now, role) {
   const rows = timeline(thread, now).rows.filter(
     (row) =>
       row.kind === "conversation" && (role === null || row.role === role),

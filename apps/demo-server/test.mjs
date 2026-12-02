@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
+import { runReviewerTests } from "./reviewer.test.mjs";
 
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -75,6 +76,8 @@ const OVERSIZED_PING = Buffer.concat([
 ]);
 
 async function run() {
+  await runReviewerTests();
+
   if (DIR === "/app/") assert.equal(process.getuid(), 65532);
 
   const port = await new Promise((resolve, reject) => {

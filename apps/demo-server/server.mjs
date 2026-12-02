@@ -5,6 +5,21 @@ import { extname, join } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { api, READ_ONLY_ERROR } from "./fixtures.mjs";
+import { loadReviewerAccess } from "./reviewer.mjs";
+
+const reviewConfigPath =
+  process.argv.length === 2
+    ? "/run/secrets/omnyo-review-capabilities.json"
+    : process.argv.length === 4 && process.argv[2] === "--review-capabilities"
+      ? process.argv[3]
+      : null;
+
+if (reviewConfigPath === null)
+  throw new Error("Unsupported demo server arguments.");
+
+const reviewerAccess = loadReviewerAccess(reviewConfigPath);
+
+const MAX_BODY_BYTES = 16_384;
 
 const PUBLIC_DIR = fileURLToPath(new URL("./public/", import.meta.url));
 
@@ -86,16 +101,22 @@ const SECURITY_HEADERS = {
   "content-security-policy": CONTENT_SECURITY_POLICY,
 };
 
-function sendJson(res, status, body) {
+const REVIEW_HEADERS = {
+  "referrer-policy": "no-referrer",
+  "x-robots-tag": "noindex, nofollow",
+};
+
+function sendJson(res, status, body, extraHeaders = {}) {
   res.writeHead(status, {
     "content-type": "application/json",
     "cache-control": "no-store",
     ...SECURITY_HEADERS,
+    ...extraHeaders,
   });
   res.end(JSON.stringify(body));
 }
 
-function sendFile(req, res, urlPath) {
+function sendFile(req, res, urlPath, extraHeaders = {}) {
   const accepted = String(req.headers["accept-encoding"] ?? "");
 
   const encoding = ENCODINGS.find(
@@ -113,6 +134,7 @@ function sendFile(req, res, urlPath) {
       ? "public, max-age=31536000, immutable"
       : "no-cache",
     ...SECURITY_HEADERS,
+    ...extraHeaders,
     vary: "Accept-Encoding",
   };
 
@@ -149,21 +171,72 @@ async function handle(req, res) {
     return;
   }
 
+  const review = reviewerAccess(req, path, serverUrl);
+
+  if (path.startsWith("/review/") && !review) {
+    sendJson(
+      res,
+      404,
+      { error: { code: "not_found", message: "Not found." } },
+      REVIEW_HEADERS,
+    );
+
+    return;
+  }
+
+  const extraHeaders = review ? REVIEW_HEADERS : {};
+
+  if (review) {
+    path = review.path;
+    serverUrl = review.serverUrl;
+    res.setHeader("set-cookie", review.cookie);
+  }
+
   const read = req.method === "GET" || req.method === "HEAD";
   const isApi = path === "/health" || path.startsWith("/api/");
 
+  let body;
+
+  if (review && isApi && !read) {
+    try {
+      body = await readJson(req);
+    } catch {
+      sendJson(
+        res,
+        400,
+        {
+          error: {
+            code: "invalid_body",
+            message: "Use a JSON body of at most 16 KiB.",
+          },
+        },
+        extraHeaders,
+      );
+
+      return;
+    }
+  }
+
   const result = isApi
-    ? api({ method: req.method, path, query, serverUrl })
+    ? review
+      ? review.session.request({
+          method: req.method,
+          path,
+          query,
+          serverUrl,
+          body,
+        })
+      : api({ method: req.method, path, query, serverUrl })
     : null;
 
   if (result) {
-    sendJson(res, result.status, result.body);
+    sendJson(res, result.status, result.body, extraHeaders);
 
     return;
   }
 
   if (isApi || !read) {
-    sendJson(res, 501, READ_ONLY_ERROR);
+    sendJson(res, 501, READ_ONLY_ERROR, extraHeaders);
 
     return;
   }
@@ -178,13 +251,41 @@ async function handle(req, res) {
     res.writeHead(404, {
       "content-type": "text/plain; charset=utf-8",
       ...SECURITY_HEADERS,
+      ...extraHeaders,
     });
     res.end("Not found");
 
     return;
   }
 
-  sendFile(req, res, urlPath);
+  sendFile(req, res, urlPath, extraHeaders);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+
+      if (size > MAX_BODY_BYTES) {
+        chunks = [];
+        reject(new Error("Request too large."));
+      } else chunks.push(chunk);
+    });
+    req.once("end", () => {
+      if (size > MAX_BODY_BYTES) return;
+
+      try {
+        resolve(
+          size === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        );
+      } catch {
+        reject(new Error("Invalid JSON."));
+      }
+    });
+    req.once("error", reject);
+  });
 }
 
 function readFrame(buffer) {
@@ -246,20 +347,26 @@ function isPing(payload) {
   }
 }
 
-function isSocketPath(req) {
+function socketAccess(req) {
   try {
-    return new URL(req.url, "http://demo").pathname === "/ws";
+    const path = decodeURIComponent(new URL(req.url, "http://demo").pathname);
+    const review = reviewerAccess(req, path, publicOrigin(req));
+
+    if (path.startsWith("/review/") && !review) return null;
+
+    return (review?.path ?? path) === "/ws" ? { review } : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 function acceptWebSocket(req, socket, head) {
   socket.on("error", () => socket.destroy());
   const key = req.headers["sec-websocket-key"];
+  const access = socketAccess(req);
 
   if (
-    !isSocketPath(req) ||
+    !access ||
     String(req.headers.upgrade).toLowerCase() !== "websocket" ||
     typeof key !== "string"
   ) {
@@ -272,11 +379,24 @@ function acceptWebSocket(req, socket, head) {
     .update(key + WEBSOCKET_GUID)
     .digest("base64");
 
+  const unsubscribe = access.review?.session.subscribe((message) =>
+    sendFrame(socket, 0x1, Buffer.from(JSON.stringify(message))),
+  );
+
+  if (access.review && !unsubscribe) {
+    socket.end(BAD_UPGRADE, () => socket.destroy());
+
+    return;
+  }
+
   socket.write(
     `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
   sockets.add(socket);
-  socket.on("close", () => sockets.delete(socket));
+  socket.on("close", () => {
+    sockets.delete(socket);
+    unsubscribe?.();
+  });
   let buffer = Buffer.alloc(0);
 
   const receive = (chunk) => {
@@ -304,8 +424,8 @@ function acceptWebSocket(req, socket, head) {
 }
 
 const server = createServer((req, res) => {
-  handle(req, res).catch((error) => {
-    console.error(error);
+  handle(req, res).catch(() => {
+    console.error("The demo request failed.");
 
     if (res.headersSent) res.destroy();
     else
@@ -314,6 +434,8 @@ const server = createServer((req, res) => {
       });
   });
 });
+
+server.requestTimeout = 15_000;
 
 server.on("upgrade", acceptWebSocket);
 
