@@ -6,6 +6,7 @@ import type {
 import type { PluginSdkTestFakes } from "@omnyo/plugin-sdk/testing/app";
 import { experimental_threadIndicatorCases } from "@omnyo/plugin-sdk/testing";
 import type { SidebarProject } from "./use-sidebar-data.js";
+import type { SidebarThread } from "./sidebar-thread.js";
 
 export function makeSidebarWork(
   label: NonNullable<
@@ -27,9 +28,9 @@ export type SidebarThreadEnvironment = NonNullable<
 >;
 
 export type SidebarThreadOverrides = Partial<
-  Omit<PluginSidebarThread, "activity">
+  Omit<SidebarThread, "activity">
 > & {
-  activity?: Partial<PluginSidebarThread["activity"]>;
+  activity?: Partial<SidebarThread["activity"]>;
 };
 
 function defaultDisplayTitle(
@@ -61,7 +62,7 @@ export function makeSidebarEnvironment(
 
 export function makeSidebarThread(
   overrides: SidebarThreadOverrides = {},
-): PluginSidebarThread {
+): SidebarThread {
   const id = overrides.id ?? "thr_test";
   const projectId = overrides.projectId ?? "proj_test";
   const title = overrides.title === undefined ? "Thread" : overrides.title;
@@ -112,6 +113,7 @@ export function makeSidebarThread(
     updatedAt: 1,
     lastReadAt,
     latestAttentionAt,
+    experimental_statusChangedAt: 0,
     lastMessageAt: null,
     ...overrides,
     activity: {

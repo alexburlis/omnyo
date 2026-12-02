@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 import type { Label, Task, TaskStatus } from "../../shared/contract.js";
 import { useCollapsedSections } from "../../shared/collapsed-sections.js";
@@ -33,12 +40,19 @@ import {
   useListScrollRestoration,
 } from "./scroll-restoration.js";
 import {
+  childrenByParent,
+  childrenForList,
+  displayRows,
   groupTasksByStatus,
   labelFilterOptions,
+  listTaskCount,
+  parentIsOpen,
   selectedLabelIds,
   STATUS_LABELS,
+  taskMatches,
+  type TaskMatchCriteria,
 } from "./lib.js";
-import { editedTasks, matchesFilters } from "./optimistic.js";
+import { editedTasks } from "./optimistic.js";
 import { useListTaskEdits } from "./use-task-edits.js";
 import { TaskRow } from "./row.js";
 import { rowWindows, useRowWindowViewport } from "./row-window.js";
@@ -92,24 +106,36 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   }, [preferenceScope]);
   const filters = preference.filters;
   const sort = preference.sort;
+  const expanded = preference.expandedTaskIds;
 
-  const setFilters = (next: ListFilterState) => {
-    setPreference((current) => {
-      const updated: ListPreference = { filters: next, sort: current.sort };
-      storeListPreference(preferenceScope, updated);
+  const updatePreference = useCallback(
+    (update: (current: ListPreference) => ListPreference) => {
+      setPreference((current) => {
+        const updated = update(current);
+        storeListPreference(preferenceScope, updated);
 
-      return updated;
-    });
-  };
+        return updated;
+      });
+    },
+    [preferenceScope],
+  );
 
-  const setSort = (next: TaskSort) => {
-    setPreference((current) => {
-      const updated: ListPreference = { filters: current.filters, sort: next };
-      storeListPreference(preferenceScope, updated);
+  const setFilters = (next: ListFilterState) =>
+    updatePreference((current) => ({ ...current, filters: next }));
 
-      return updated;
-    });
-  };
+  const setSort = (next: TaskSort) =>
+    updatePreference((current) => ({ ...current, sort: next }));
+
+  const toggleSubTasks = useCallback(
+    (taskId: string) =>
+      updatePreference((current) => ({
+        ...current,
+        expandedTaskIds: current.expandedTaskIds.includes(taskId)
+          ? current.expandedTaskIds.filter((id) => id !== taskId)
+          : [...current.expandedTaskIds, taskId],
+      })),
+    [updatePreference],
+  );
 
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const sections = useCollapsedSections(`list:${preferenceScope}`);
@@ -161,17 +187,27 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     return selectedLabelIds(labelOptions, filters.labelNames);
   }, [filters.labelNames, labelOptions, labels.data]);
 
-  const tasksQuery = useListTasks(projectId, activeOnly, {
-    statuses: filters.statuses,
-    priorities: filters.priorities,
-    labelIds,
-  });
-
-  const meta = useTaskListMeta(projectId);
-
+  const tasksQuery = useListTasks(projectId, activeOnly);
   const edits = useListTaskEdits(tasksQuery.data, (message) =>
     toast.error(message),
   );
+  const allEditedTasks = useMemo(
+    () =>
+      tasksQuery.data === undefined
+        ? undefined
+        : editedTasks(tasksQuery.data, edits.entries),
+    [tasksQuery.data, edits.entries],
+  );
+  const topLevelTasks = useMemo(
+    () => allEditedTasks?.filter((task) => task.parentTaskId === null),
+    [allEditedTasks],
+  );
+  const allChildrenByParent = useMemo(
+    () => childrenByParent(allEditedTasks ?? []),
+    [allEditedTasks],
+  );
+
+  const meta = useTaskListMeta(projectId);
 
   const labelsById = useMemo(
     () => new Map((labels.data ?? []).map((label) => [label.id, label])),
@@ -256,28 +292,48 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     [projects.data],
   );
 
-  const displayTasks = useMemo(() => {
-    if (tasksQuery.data === undefined) return undefined;
-
-    return editedTasks(tasksQuery.data, edits.entries).filter((task) =>
-      matchesFilters(
-        task,
-        filters.statuses,
-        filters.priorities,
-        labelIds ?? [],
-      ),
-    );
-  }, [
-    tasksQuery.data,
-    edits.entries,
-    filters.statuses,
-    filters.priorities,
-    labelIds,
-  ]);
+  const activeIds = tasksQuery.activeIds;
+  const matchCriteria = useMemo(
+    (): TaskMatchCriteria => ({
+      statuses: filters.statuses,
+      priorities: filters.priorities,
+      labelIds,
+      search: "",
+      activeIds,
+    }),
+    [filters.statuses, filters.priorities, labelIds, activeIds],
+  );
+  const { visible: visibleChildren, totals: childTotals } = useMemo(
+    () => childrenForList(allChildrenByParent, matchCriteria, sort),
+    [allChildrenByParent, matchCriteria, sort],
+  );
+  const displayTasks = useMemo(
+    () =>
+      topLevelTasks === undefined
+        ? undefined
+        : displayRows(topLevelTasks, matchCriteria, visibleChildren),
+    [topLevelTasks, matchCriteria, visibleChildren],
+  );
+  const taskCount = useMemo(
+    () =>
+      displayTasks === undefined
+        ? undefined
+        : listTaskCount(displayTasks, matchCriteria, visibleChildren),
+    [displayTasks, matchCriteria, visibleChildren],
+  );
 
   const groups = useMemo(
-    () => groupTasksByStatus(sortTasks(displayTasks ?? [], sort)),
-    [displayTasks, sort],
+    () =>
+      groupTasksByStatus(sortTasks(displayTasks ?? [], sort)).map((group) => {
+        let windowCount = group.tasks.length;
+        for (const task of group.tasks) {
+          if (!parentIsOpen(task.id, expanded, matchCriteria, visibleChildren))
+            continue;
+          windowCount += visibleChildren.get(task.id)?.length ?? 0;
+        }
+        return { ...group, count: group.tasks.length, windowCount };
+      }),
+    [displayTasks, sort, expanded, matchCriteria, visibleChildren],
   );
 
   const showProject = projectId === null;
@@ -312,7 +368,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
 
   const ranges = rowWindows({
     counts: groups.map((group) =>
-      sections.isOpen(group.status) ? group.tasks.length : 0,
+      sections.isOpen(group.status) ? group.windowCount : 0,
     ),
     headerHeight: viewport.headerHeight,
     rowHeight: viewport.rowHeight,
@@ -385,25 +441,95 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
       );
     }
   } else {
+    const rowProps = (task: Task) => ({
+      task,
+      meta: meta.data?.get(task.id),
+      project: projectsById.get(task.projectId),
+      showProject,
+      labelsById,
+      projectLabels: labelsByProject.get(task.projectId) ?? NO_LABELS,
+      projects: projects.data ?? [],
+      onMoveToProject: moveToProject,
+      onEdit: edits.edit,
+      onOpen: openTask,
+      pending: edits.pending.has(task.id),
+      muted: !taskMatches(task, matchCriteria),
+    });
+
     body = groups.map((group, groupIndex) => {
       const open = sections.isOpen(group.status);
 
       const [start, end] = open
-        ? (ranges[groupIndex] ?? [0, group.tasks.length])
+        ? (ranges[groupIndex] ?? [0, group.windowCount])
         : [0, 0];
 
       const hiddenAbove = start * viewport.rowHeight;
-      const hiddenBelow = (group.tasks.length - end) * viewport.rowHeight;
-      const visibleTasks = open ? group.tasks.slice(start, end) : [];
-      const staggerCount = Math.min(visibleTasks.length, 12);
+      const hiddenBelow = (group.windowCount - end) * viewport.rowHeight;
+      const staggerCount = Math.min(Math.max(0, end - start), 12);
       const staggering = revealing === group.status;
       const bodyId = `tasks-status-group-${group.status}`;
+      const rows: ReactNode[] = [];
+
+      if (open) {
+        let index = 0;
+
+        for (const task of group.tasks) {
+          const childrenOpen = parentIsOpen(
+            task.id,
+            expanded,
+            matchCriteria,
+            visibleChildren,
+          );
+
+          if (index >= start && index < end) {
+            const staggerIndex = rows.length;
+            rows.push(
+              <TaskRow
+                key={task.id}
+                {...rowProps(task)}
+                subTasks={childTotals.get(task.id)}
+                subTasksOpen={childrenOpen}
+                subTasksLocked={childrenOpen && !expanded.includes(task.id)}
+                onToggleSubTasks={toggleSubTasks}
+                {...getStaggerItemProps(
+                  staggerIndex,
+                  staggerCount,
+                  staggering && staggerIndex < staggerCount,
+                )}
+              />,
+            );
+          }
+
+          index += 1;
+          if (!childrenOpen) continue;
+
+          for (const child of visibleChildren.get(task.id) ?? []) {
+            if (index >= start && index < end) {
+              const staggerIndex = rows.length;
+              rows.push(
+                <TaskRow
+                  key={child.id}
+                  {...rowProps(child)}
+                  child
+                  {...getStaggerItemProps(
+                    staggerIndex,
+                    staggerCount,
+                    staggering && staggerIndex < staggerCount,
+                  )}
+                />,
+              );
+            }
+
+            index += 1;
+          }
+        }
+      }
 
       return (
         <section key={group.status} aria-label={STATUS_LABELS[group.status]}>
           <StatusGroupHeader
             status={group.status}
-            count={group.tasks.length}
+            count={group.count}
             open={open}
             onOpenChange={(next) => setGroupOpen(group.status, next)}
             controlsId={bodyId}
@@ -412,27 +538,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
             {hiddenAbove > 0 ? (
               <div aria-hidden style={{ height: hiddenAbove }} />
             ) : null}
-            {visibleTasks.map((task, index) => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                meta={meta.data?.get(task.id)}
-                project={projectsById.get(task.projectId)}
-                showProject={showProject}
-                labelsById={labelsById}
-                projectLabels={labelsByProject.get(task.projectId) ?? NO_LABELS}
-                projects={projects.data ?? []}
-                onMoveToProject={moveToProject}
-                onEdit={edits.edit}
-                onOpen={openTask}
-                pending={edits.pending.has(task.id)}
-                {...getStaggerItemProps(
-                  index,
-                  staggerCount,
-                  staggering && index < staggerCount,
-                )}
-              />
-            ))}
+            {rows}
             {open && hiddenBelow > 0 ? (
               <div aria-hidden style={{ height: hiddenBelow }} />
             ) : null}
@@ -450,7 +556,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         sort={sort}
         onSortChange={setSort}
         labelOptions={labelOptions}
-        taskCount={displayTasks?.length}
+        taskCount={taskCount}
       />
       <div
         ref={scrollRef}

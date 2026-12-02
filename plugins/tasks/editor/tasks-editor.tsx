@@ -21,6 +21,8 @@ import {
   type MentionItem,
   type MentionSuggestionHandle,
 } from "./extensions.js";
+import { handleEditorLinkClick } from "./links.js";
+import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 
 function isImeComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
@@ -247,6 +249,9 @@ export function TasksEditor({
   onSubmitRef.current = onSubmit;
   const readyRef = useRef(onEditorReady);
   readyRef.current = onEditorReady;
+  const navigate = experimental_useAppNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const initialValueRef = useRef(value);
   const isPointerCoarse = usePointerCoarse();
   const canSubmitWithEnterKey = Boolean(onSubmit) && !isPointerCoarse;
@@ -360,6 +365,12 @@ export function TasksEditor({
       content: initialValueRef.current,
       autofocus: false,
       editorProps: {
+        handleDOMEvents: {
+          click: (_view, event) =>
+            handleEditorLinkClick(event, {
+              url: (href) => navigateRef.current.openUrl(href),
+            }),
+        },
         handleKeyDown(_view, event) {
           if (!onSubmitRef.current || readOnly) return false;
 

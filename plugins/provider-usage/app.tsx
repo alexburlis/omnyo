@@ -56,9 +56,11 @@ import {
   type UsageWindow as UsageWindowValue,
 } from "./usage-schema.js";
 import {
+  currentUsageWindows,
   emptyUsageMessage,
   hasReportedUsage,
   offlineUsageMessage,
+  refreshErrorNotice,
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 
@@ -400,6 +402,8 @@ function AccountUsage({
   const email = usage?.status === "ok" ? usage.accountEmail : null;
   const title = account.accountLabel ?? email ?? account.displayName;
   const plan = usage?.status === "ok" ? usage.planLabel : null;
+  const windows =
+    usage?.status === "ok" ? currentUsageWindows(usage.windows) : [];
 
   const message = resolveAccountUsageMessage({
     account,
@@ -442,6 +446,11 @@ function AccountUsage({
           {email}
         </p>
       ) : null}
+      {account.refreshError ? (
+        <p className="col-span-full text-2xs text-subtle-foreground">
+          {refreshErrorNotice(account.refreshError, windows.length > 0)}
+        </p>
+      ) : null}
       {message !== null ? (
         <UsageStateMessage
           tone={message.tone}
@@ -451,11 +460,11 @@ function AccountUsage({
         >
           {message.text}
         </UsageStateMessage>
-      ) : usage?.status === "ok" ? (
-        usage.windows.map((window) => (
+      ) : (
+        windows.map((window) => (
           <UsageWindow key={window.label} window={window} />
         ))
-      ) : null}
+      )}
     </section>
   );
 }
@@ -624,7 +633,8 @@ export function ProviderUsageStatusContent({
 
   const showsWindows = activeAccounts.some(
     (account) =>
-      account.usage?.status === "ok" && account.usage.windows.length > 0,
+      account.usage?.status === "ok" &&
+      currentUsageWindows(account.usage.windows).length > 0,
   );
 
   const unavailable = activeMachine?.error != null || snapshot.error !== null;
@@ -964,6 +974,11 @@ export function ProviderUsageStatusContent({
         }
         className="min-h-0 overflow-y-auto p-2.5"
       >
+        {showsWindows ? (
+          <p className="mb-2 text-2xs font-medium text-subtle-foreground">
+            Quota used
+          </p>
+        ) : null}
         {notice !== null && notice.kind !== "loading" ? (
           <UsageNotice
             notice={notice}

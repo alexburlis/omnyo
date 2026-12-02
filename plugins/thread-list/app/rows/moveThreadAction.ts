@@ -81,7 +81,8 @@ export const moveThreadAction: PluginThreadActionRegistration<
     if (
       destinations === null ||
       thread.parentThreadId !== null ||
-      thread.archivedAt !== null
+      thread.archivedAt !== null ||
+      (thread as typeof thread & { isHidden?: boolean }).isHidden === true
     ) {
       return null;
     }

@@ -231,11 +231,7 @@ export default function providerUsagePlugin(api: PluginApi): void {
         .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
       api.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
       api.sdk.providers
-        .list(
-          hostId === undefined
-            ? { capability: "usage" }
-            : { capability: "usage", hostId },
-        )
+        .list(hostId === undefined ? {} : { hostId })
         .catch(() => []),
       api.sdk.system.config().catch(() => null),
     ]);

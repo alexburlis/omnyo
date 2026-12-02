@@ -95,6 +95,13 @@ provider ids have no icon.
 single row. Children sharing their parent's worktree stay directly beneath the
 parent without another worktree header.
 
+With the default direction in Updated at order, active threads come first
+(newest-created first). Inactive roots use their latest attention time; inactive
+children use the later of their attention time and last status change, so
+successful completion moves a child above older activity without making it
+unread. This applies at every nesting level and beneath pinned roots. Reading or
+renaming does not move a child.
+
 Organize → Groups → By read status lists threads that show the unread dot above
 the rest, keeping the selected sort within each group. `groupByReadStatus`
 defaults to `false`; use `omnyo thread-list prefs set groupByReadStatus true` to

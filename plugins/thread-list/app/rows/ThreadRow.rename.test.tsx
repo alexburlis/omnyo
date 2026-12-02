@@ -117,8 +117,8 @@ describe("ThreadRow inline rename", () => {
 
     const link = screen.getByRole("link", { name: "Open Thread" });
 
-    expect(fireEvent.click(link)).toBe(true);
-    expect(fireEvent.click(link)).toBe(false);
+    expect(fireEvent.click(link, { detail: 1 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 2 })).toBe(false);
     fireEvent.doubleClick(screen.getByText("Thread"));
 
     const dialog = await screen.findByRole("dialog");

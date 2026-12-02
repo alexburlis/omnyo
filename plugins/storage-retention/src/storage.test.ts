@@ -2508,7 +2508,7 @@ it("stops retrying archive storage cleanup once its thread no longer exists", as
   }
 });
 
-it("never clears thread storage that holds a workspace an environment still uses", async () => {
+it("clears a thread's workspace and deletes its environment once no live thread or hold uses it", async () => {
   type Environment = Awaited<
     ReturnType<
       import("@omnyo/plugin-sdk").PluginApi["sdk"]["environments"]["list"]
@@ -2522,7 +2522,9 @@ it("never clears thread storage that holds a workspace an environment still uses
     ["thr_owner/HANDOFF.md", 16],
     ["thr_owner/repair/src.ts", 16],
     ["thr_owner/repair/fixture.bin", large],
-    ["thr_plain/notes.md", 16],
+    ["thr_done/notes.md", 16],
+    ["thr_done/checkout/src.ts", 16],
+    ["thr_kept/scratch/src.ts", 16],
     ["thr_gone/worktrees/issue/src.ts", 16],
     ["thr_lonely/notes.md", 16],
   ] as const) {
@@ -2530,7 +2532,7 @@ it("never clears thread storage that holds a workspace an environment still uses
     await fs.writeFile(path.join(root, file), Buffer.alloc(size, 1));
   }
 
-  const environment: Environment = {
+  const base: Environment = {
     id: "env_repair",
     name: null,
     projectId: "proj_work",
@@ -2554,33 +2556,57 @@ it("never clears thread storage that holds a workspace an environment still uses
     updatedAt: 0,
   };
 
-  const environments: Environment[] = [
-    environment,
-    {
-      ...environment,
-      id: "env_orphaned",
-      path: `${path.join(root, "thr_gone", "worktrees", "issue")}/`,
-    },
-    {
-      ...environment,
-      id: "env_destroyed",
-      path: path.join(root, "thr_plain", "old"),
-      status: "destroyed",
-    },
-  ];
+  const environments = new Map<string, Environment>(
+    (
+      [
+        base,
+        {
+          ...base,
+          id: "env_done",
+          path: path.join(root, "thr_done", "checkout"),
+        },
+        {
+          ...base,
+          id: "env_kept",
+          path: path.join(root, "thr_kept", "scratch"),
+          heldBy: "user",
+        } as Environment,
+        {
+          ...base,
+          id: "env_orphaned",
+          path: `${path.join(root, "thr_gone", "worktrees", "issue")}/`,
+        },
+      ] satisfies Environment[]
+    ).map((env) => [env.id, env]),
+  );
 
   const threads = new Map(
-    ["thr_owner", "thr_plain"].map((id) => [
-      id,
+    [
       makeThreadResponse({
-        id,
-        status: "idle",
+        id: "thr_owner",
         environmentId: "env_repair",
         archivedAt: 1,
       }),
-    ]),
+      makeThreadResponse({
+        id: "thr_live",
+        title: "Still working",
+        environmentId: "env_repair",
+      }),
+      makeThreadResponse({
+        id: "thr_done",
+        environmentId: "env_done",
+        archivedAt: 1,
+      }),
+      makeThreadResponse({
+        id: "thr_reader",
+        environmentId: "env_done",
+        archivedAt: 1,
+      }),
+      makeThreadResponse({ id: "thr_kept", archivedAt: 1 }),
+    ].map((thread) => [thread.id, thread]),
   );
 
+  const deleted: string[] = [];
   const worker = createStorageWorker();
 
   const host = createStorageTestHost({
@@ -2602,9 +2628,39 @@ it("never clears thread storage that holds a workspace an environment still uses
           threadStorageRootPath: root,
         }),
       },
-      environments: { list: async () => environments },
+      environments: {
+        list: async () =>
+          [...environments.values()].filter(
+            (env) => env.status !== "destroyed",
+          ),
+        get: async ({ environmentId }) => environments.get(environmentId)!,
+        delete: async ({ environmentId }) => {
+          const live = [...threads.values()].some(
+            (thread) =>
+              thread.environmentId === environmentId &&
+              thread.archivedAt === null,
+          );
+
+          if (live) throw new Error("Environment still has live threads");
+          deleted.push(environmentId);
+          environments.set(environmentId, {
+            ...environments.get(environmentId)!,
+            status: "destroyed",
+          });
+
+          return { ok: true };
+        },
+      },
       threads: {
-        list: async () => [...threads.values()],
+        list: async (args) => {
+          const environmentId = args?.environmentId;
+
+          return [...threads.values()].filter(
+            (thread) =>
+              environmentId === undefined ||
+              thread.environmentId === environmentId,
+          );
+        },
         get: async ({ threadId }) => threads.get(threadId)!,
         storageLocation: async ({ threadId }) => ({
           hostId: "host_test",
@@ -2614,8 +2670,8 @@ it("never clears thread storage that holds a workspace an environment still uses
     },
   });
 
-  const ownerFiles = async () =>
-    (await fs.readdir(path.join(root, "thr_owner"), { recursive: true }))
+  const files = async (name: string) =>
+    (await fs.readdir(path.join(root, name), { recursive: true }))
       .map(String)
       .sort();
 
@@ -2636,13 +2692,14 @@ it("never clears thread storage that holds a workspace an environment still uses
 
     plugin(host.api);
 
-    for (const thread of threads.values())
+    for (const id of ["thr_owner", "thr_done", "thr_reader"])
       await host.harness.behavior.emitThreadEvent("thread.archived", {
-        thread,
+        thread: threads.get(id)!,
       });
     await host.harness.behavior.runSchedule("archive-storage-cleanup");
-    expect(await fs.readdir(path.join(root, "thr_plain"))).toEqual([]);
-    expect(await ownerFiles()).toEqual(expectedOwnerFiles);
+    await expect.poll(() => files("thr_done")).toEqual([]);
+    expect(deleted).toEqual(["env_done"]);
+    expect(await files("thr_owner")).toEqual(expectedOwnerFiles);
     await expect(
       host.harness.callRpc("clearThread", { threadId: "thr_owner" }),
     ).rejects.toThrow(
@@ -2656,8 +2713,13 @@ it("never clears thread storage that holds a workspace an environment still uses
 
     const report = (await readHostState(host)).report!;
 
+    await expect(
+      host.harness.callRpc("clearThread", { threadId: "thr_kept" }),
+    ).rejects.toThrow(
+      `contains the workspace ${path.join(root, "thr_kept", "scratch")}`,
+    );
     expect(report.archivedFiles.threadCount).toBe(0);
-    expect(report.orphanCount).toBe(1);
+    expect(report.orphanCount).toBe(2);
     expect(report.archivedLargeFiles.threadCount).toBe(0);
 
     await expect(
@@ -2665,13 +2727,26 @@ it("never clears thread storage that holds a workspace an environment still uses
     ).resolves.toMatchObject({ clearedThreads: 0 });
     await host.harness.callRpc("clearLargeFiles", { hostId: "host_test" });
     await host.harness.callRpc("removeOrphans", { hostId: "host_test" });
-    expect(await ownerFiles()).toEqual(expectedOwnerFiles);
-    expect(
-      await fs.readdir(path.join(root, "thr_gone", "worktrees", "issue")),
-    ).toEqual(["src.ts"]);
-    await expect(fs.stat(path.join(root, "thr_lonely"))).rejects.toThrow(
-      "ENOENT",
+    expect(await files("thr_owner")).toEqual(expectedOwnerFiles);
+    expect(await files("thr_kept")).toEqual([
+      "scratch",
+      path.join("scratch", "src.ts"),
+    ]);
+    for (const name of ["thr_gone", "thr_lonely"])
+      await expect(fs.stat(path.join(root, name))).rejects.toThrow("ENOENT");
+    expect(deleted).toEqual(["env_done", "env_orphaned"]);
+
+    threads.set(
+      "thr_live",
+      makeThreadResponse({
+        id: "thr_live",
+        environmentId: "env_repair",
+        archivedAt: 1,
+      }),
     );
+    await host.harness.callRpc("clearThread", { threadId: "thr_owner" });
+    expect(await files("thr_owner")).toEqual([]);
+    expect(deleted).toEqual(["env_done", "env_orphaned", "env_repair"]);
   } finally {
     await expect
       .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
@@ -3099,11 +3174,19 @@ it("refuses to clear storage containing a live Windows workspace with different 
             status: "idle",
             environmentId: "env_live",
           }),
+        list: async () => [
+          makeThreadResponse({
+            id: "thr_owner",
+            status: "idle",
+            environmentId: "env_live",
+          }),
+        ],
         storageLocation: async () => ({ hostId: "host_test" }),
       },
       environments: {
         list: async () => [
           {
+            id: "env_live",
             path: "c:/storage/THR_OWNER/repo",
             status: "ready",
             lifecycle: { teardown: null },

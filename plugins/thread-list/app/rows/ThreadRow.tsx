@@ -662,8 +662,7 @@ function ThreadRowComponent({
 
   const hasChildren = childCount > 0;
 
-  const reserveActionSpace =
-    crossProjectLabel !== null || (isParentRow && hasChildren);
+  const reserveActionSpace = isParentRow && hasChildren;
 
   const trailingIndicatorState: ThreadListIndicatorState = {
     work: hasChildren
@@ -910,7 +909,10 @@ function ThreadRowComponent({
               return;
             }
 
-            if (consumeSidebarTitleDoubleClick(thread.id)) {
+            if (
+              event.detail > 0 &&
+              consumeSidebarTitleDoubleClick(thread.id)
+            ) {
               startEditingFromDoubleClick();
               event.preventDefault();
               event.stopPropagation();

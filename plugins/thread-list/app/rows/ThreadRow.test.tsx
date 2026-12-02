@@ -1813,14 +1813,20 @@ describe("ThreadRow", () => {
     ]);
   });
 
-  it("starts a rename from a second click after the row remounts", async () => {
+  it("starts a rename from a second pointer click after the row remounts and ignores synthetic zero-detail clicks", async () => {
     const thread = createThread();
     const { rerenderThreadRow } = renderThreadRow({ thread });
     const link = screen.getByRole("link", { name: "Open Thread" });
 
-    fireEvent.click(link);
+    fireEvent.click(link, { detail: 0 });
+    fireEvent.click(link, { detail: 0 });
+    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
+
+    fireEvent.click(link, { detail: 1 });
     rerenderThreadRow(thread);
-    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }));
+    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }), {
+      detail: 1,
+    });
 
     expect(
       await screen.findByRole("textbox", { name: "Thread name" }),

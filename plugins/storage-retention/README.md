@@ -68,7 +68,9 @@ until their offered runtime update is installed.
 
 The machine page offers Clear archived files for whole storage folders, including
 small files, from archived, stopped, unpinned threads in the scan. Bulk clearing
-keeps conversations and uploaded attachments and requires confirmation. The
+keeps conversations and uploaded attachments and requires confirmation. A folder holding an
+environment's workspace is cleared only once no unarchived or running thread
+uses that environment and nothing holds it; the environment is deleted first. The
 matching CLI command is `omnyo storage clear-archived-files --machine HOST_ID --yes`.
 
 The Clean up section offers Remove instances for `~/.omnyo-dev` entries whose

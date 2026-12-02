@@ -24,7 +24,10 @@
       "icon": "ChartColumn"
     },
     "server": "./server.ts",
-    "app": "./app.tsx"
+    "app": "./app.tsx",
+    "skills": [
+      "skills"
+    ]
   },
   "keywords": [
     "omnyo-plugin"

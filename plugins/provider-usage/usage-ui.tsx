@@ -6,7 +6,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { formatUsdCents, usageBarColorClass } from "./usage-format.js";
-import { usageFeedbackMessages } from "./usage-feedback.js";
+import {
+  currentUsageWindows,
+  emptyWindowsMessage,
+  usageFeedbackMessages,
+} from "./usage-feedback.js";
 import type { UsageProvider, UsageWindow } from "./usage-schema.js";
 
 export type UsageMessageTone = "loading" | "neutral" | "warning" | "error";
@@ -153,8 +157,8 @@ export function resolveAccountUsageMessage(args: {
 
   switch (usage.status) {
     case "ok":
-      return usage.windows.length === 0
-        ? { text: "No usage limits reported for this plan.", tone: "neutral" }
+      return currentUsageWindows(usage.windows).length === 0
+        ? { text: emptyWindowsMessage(usage.windows), tone: "neutral" }
         : null;
     case "not_installed":
       return { text: "Not installed on this machine.", tone: "neutral" };

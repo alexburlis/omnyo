@@ -26,6 +26,7 @@ import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import type { IconSvgElement } from "@hugeicons/react";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import { createTiptapMarkdownExtensions } from "@/lib/tiptap-markdown-extensions";
+import { isAllowedEditorLink } from "./links.js";
 
 const { MarkdownTable, MarkdownTaskInput, TightTaskList } =
   createTiptapMarkdownExtensions({
@@ -271,7 +272,12 @@ export function createEditorExtensions(options?: {
 }): Extensions {
   return [
     StarterKit,
-    Link.configure({ openOnClick: false, autolink: true }),
+    Link.configure({
+      openOnClick: false,
+      autolink: true,
+      isAllowedUri: (href, { defaultValidate }) =>
+        isAllowedEditorLink(href, defaultValidate),
+    }),
     Image.configure({ allowBase64: false }),
     TightTaskList,
     TaskItem.configure({ nested: true }),

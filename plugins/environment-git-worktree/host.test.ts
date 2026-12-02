@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
+  chmod,
   mkdir,
   readdir,
   readFile,
@@ -260,6 +261,85 @@ describe("worktree host entry", () => {
     expect(existsSync(`${path}.completed`)).toBe(false);
     expect(await git(sourcePath, "show-ref")).toBe(refs);
   }, 120_000);
+
+  it("removes a worktree after a conflicted rebase finishes", async () => {
+    const { sourcePath, dataDir } = await createSourceRepository();
+    const harness = createHarness(dataDir);
+    const created = await harness.experimental_call(
+      "create",
+      createInput({
+        operationId: "create-rebased",
+        sourcePath,
+        pathKey: "rebased",
+        branchName: "omnyo/rebased",
+      }),
+    );
+    if (created.status !== "created") throw new Error(created.message);
+    await writeFile(join(created.path, "conflict.txt"), "branch\n");
+    await git(created.path, "add", ".");
+    await git(created.path, "commit", "-m", "branch");
+    const upstream = (await git(created.path, "rev-parse", "HEAD~1")).trim();
+    await git(created.path, "checkout", "-q", "--detach", upstream);
+    await writeFile(join(created.path, "conflict.txt"), "upstream\n");
+    await git(created.path, "add", ".");
+    await git(created.path, "commit", "-m", "upstream");
+    const onto = (await git(created.path, "rev-parse", "HEAD")).trim();
+    await git(created.path, "checkout", "-q", "omnyo/rebased");
+    await expect(git(created.path, "rebase", onto)).rejects.toThrow();
+    await writeFile(join(created.path, "conflict.txt"), "resolved\n");
+    await git(created.path, "add", ".");
+    await git(created.path, "-c", "core.editor=true", "rebase", "--continue");
+    const gitDir = (
+      await git(created.path, "rev-parse", "--absolute-git-dir")
+    ).trim();
+    expect(existsSync(join(gitDir, "REBASE_HEAD"))).toBe(true);
+
+    expect(
+      await harness.experimental_call("remove", {
+        operationId: "remove-rebased",
+        pathKey: "rebased",
+        path: created.path,
+      }),
+    ).toEqual({ status: "removed" });
+    expect(existsSync(created.path)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "removes a worktree containing a read-only Go module cache",
+    async () => {
+      const { sourcePath, dataDir } = await createSourceRepository();
+      const harness = createHarness(dataDir);
+      const created = await harness.experimental_call(
+        "create",
+        createInput({
+          operationId: "create-readonly",
+          sourcePath,
+          pathKey: "readonly",
+          branchName: "omnyo/readonly",
+        }),
+      );
+      if (created.status !== "created") throw new Error(created.message);
+      const module = join(created.path, ".module-cache", "pkg", "mod", "x@v1");
+      await mkdir(module, { recursive: true });
+      await writeFile(join(module, "go.mod"), "module x\n");
+      await git(created.path, "add", ".");
+      await git(created.path, "commit", "-m", "add read-only module cache fixture");
+      await chmod(join(module, "go.mod"), 0o444);
+      await chmod(module, 0o555);
+
+      expect(
+        await harness.experimental_call("remove", {
+          operationId: "remove-readonly",
+          pathKey: "readonly",
+          path: created.path,
+        }),
+      ).toEqual({ status: "removed" });
+      expect(existsSync(created.path)).toBe(false);
+      expect(
+        await git(sourcePath, "worktree", "list", "--porcelain"),
+      ).not.toContain(created.path);
+    },
+  );
 
   it("automatic worktree cleanup preserves a real consumer without stopping it", async () => {
     const { sourcePath, dataDir } = await createSourceRepository();

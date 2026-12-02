@@ -36,6 +36,10 @@ import {
 } from "@/components/ui/tooltip";
 import type { docsRpcContract } from "./server.js";
 import { isRecord, parseMarkdownDocument } from "./markdown-document.js";
+import {
+  handleEditorLinkClick,
+  isAllowedEditorLink,
+} from "./editor-links.js";
 import { Editor, Node, mergeAttributes } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -158,6 +162,21 @@ function dirname(value: string): string {
   const index = value.lastIndexOf("/");
 
   return index < 0 ? "" : value.slice(0, index);
+}
+
+function documentLinkPath(notePath: string, href: string): string | null {
+  if (/^[/#?]/.test(href) || href.includes("\\")) return null;
+  try {
+    const target = new URL(
+      href,
+      `https://docs.invalid/${encodePath(notePath)}`,
+    );
+    if (target.search || target.hash) return null;
+    const path = decodeURIComponent(target.pathname.slice(1));
+    return /\.(md|mdx|markdown)$/i.test(path) ? path : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeRelative(base: string, relative: string): string {
@@ -522,12 +541,16 @@ function TiptapEditor(props: {
   onUpload(file: File): Promise<{ markdownPath: string }>;
   onFirstRender(markdown: string): void;
   onMarkdownChange(markdown: string): void;
+  onOpenDocument?(path: string): void;
   value?: string;
   baseMarkdown?: string | null;
   inline?: boolean;
   disabled?: boolean;
   onFocusChange?(focused: boolean): void;
 }) {
+  const navigate = experimental_useAppNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const {
     initialValue,
     previewBaseUrl,
@@ -589,7 +612,12 @@ function TiptapEditor(props: {
       extensions: [
         StarterKit,
         createProposalDiff({ getBaseDocument: () => baselineRef.current }),
-        MarkdownLink.configure({ openOnClick: false, autolink: true }),
+        MarkdownLink.configure({
+          openOnClick: false,
+          autolink: true,
+          isAllowedUri: (href, { defaultValidate }) =>
+            isAllowedEditorLink(href, defaultValidate),
+        }),
         Image.configure({ allowBase64: false }),
         TightTaskList,
         TaskItem.configure({ nested: true }),
@@ -622,6 +650,19 @@ function TiptapEditor(props: {
           role: "textbox",
           "aria-label": "Document content",
           "aria-multiline": "true",
+        },
+        handleDOMEvents: {
+          click: (_view, event) =>
+            handleEditorLinkClick(event, {
+              url: (href) => navigateRef.current.openUrl(href),
+              relative: (href) => {
+                const path = documentLinkPath(latest.current.notePath, href);
+                const openDocument = latest.current.onOpenDocument;
+                if (path === null || !openDocument) return false;
+                openDocument(path);
+                return true;
+              },
+            }),
         },
         handleKeyDown(view, event) {
           if (!inline || event.key !== "Escape") return false;
@@ -1017,6 +1058,7 @@ function InlineDocument({
   );
 
   const rpc = useRpc<typeof docsRpcContract>();
+  const navigate = experimental_useAppNavigate();
   const composer = useComposer();
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -1229,6 +1271,11 @@ function InlineDocument({
                 <TiptapEditor
                   initialValue=""
                   value={state.draft}
+                  onOpenDocument={(path) =>
+                    navigate.toPluginPanel("docs", {
+                      subPath: `${document.vaultId}/${path}`,
+                    })
+                  }
                   baseMarkdown={pending?.baseContent ?? null}
                   inline
                   disabled={state.busy || truncated}
@@ -1456,11 +1503,13 @@ function SavedDocumentEditor({
   io,
   onUpload,
   onReload,
+  onOpenDocument,
   errorHint = "",
 }: {
   io: DocumentIO;
   onUpload(file: File): Promise<{ markdownPath: string }>;
   onReload?(): void;
+  onOpenDocument?(path: string): void;
   errorHint?: string;
 }) {
   const { state, session } = useSavedDocument(io);
@@ -1504,6 +1553,7 @@ function SavedDocumentEditor({
       <TiptapEditor
         initialValue={state.initialContent}
         value={state.draft}
+        onOpenDocument={onOpenDocument}
         previewBaseUrl={state.previewBaseUrl}
         notePath={state.previewPath}
         onUpload={onUpload}
@@ -1519,11 +1569,13 @@ function NotePane({
   notePath,
   onChanged,
   onRenamed,
+  onOpenDocument,
 }: {
   vaultId: string;
   notePath: string;
   onChanged(): void;
   onRenamed(path: string): void;
+  onOpenDocument?(path: string): void;
 }) {
   const rpc = useRpc<typeof docsRpcContract>();
   const callbacks = useRef({ onChanged, onRenamed });
@@ -1585,6 +1637,7 @@ function NotePane({
       io={io}
       onUpload={upload}
       onReload={() => location.reload()}
+      onOpenDocument={onOpenDocument}
     />
   );
 }
@@ -2493,6 +2546,7 @@ function NotesWorkspace({
             vaultId={activeVaultId}
             notePath={filePath}
             onChanged={refresh}
+            onOpenDocument={open}
             onRenamed={(next) => {
               refresh();
               open(next, true);

@@ -15,9 +15,11 @@ import { cn } from "@/lib/utils";
 import { formatUsageReset, usageBarColorClass } from "./usage-format.js";
 import type { providerUsageRpcContract } from "./server.js";
 import {
+  currentUsageWindows,
   emptyUsageMessage,
   hasReportedUsage,
   offlineUsageMessage,
+  refreshErrorNotice,
   UsageFeedback,
   usageFeedbackMessages,
 } from "./usage-feedback.js";
@@ -184,23 +186,40 @@ function AccountUsageBody({
     notReportedText: "Usage not provided.",
   });
 
+  const windows =
+    account.usage?.status === "ok"
+      ? currentUsageWindows(account.usage.windows)
+      : [];
+
   if (message) {
     return (
-      <UsageStateMessage
-        tone={message.tone}
-        variant="settings"
-        className="gap-1.5 text-xs leading-5"
-        iconClassName="size-3.5"
-      >
-        {message.text}
-      </UsageStateMessage>
+      <div className="space-y-2">
+        {account.refreshError ? (
+          <p className="text-xs text-muted-foreground">
+            {refreshErrorNotice(account.refreshError, windows.length > 0)}
+          </p>
+        ) : null}
+        <UsageStateMessage
+          tone={message.tone}
+          variant="settings"
+          className="gap-1.5 text-xs leading-5"
+          iconClassName="size-3.5"
+        >
+          {message.text}
+        </UsageStateMessage>
+      </div>
     );
   }
 
   if (account.usage?.status === "ok") {
     return (
       <div className="space-y-3.5">
-        {account.usage.windows.map((window) => (
+        {account.refreshError ? (
+          <p className="text-xs text-muted-foreground">
+            {refreshErrorNotice(account.refreshError, windows.length > 0)}
+          </p>
+        ) : null}
+        {windows.map((window) => (
           <UsageWindowRow key={window.label} window={window} />
         ))}
       </div>

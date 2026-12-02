@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask } from "../test-fixtures.js";
+import { makeTask, rpcInput } from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
 
 if (!window.matchMedia) {
@@ -928,6 +934,50 @@ describe("tasks app shell", () => {
     expect(slot.queryByText("No agents working right now")).toBeNull();
   });
 
+  it("shows the same active count in the sidebar and the Active view", async () => {
+    const activeSolo = makeTask({
+      id: "01HZT5ZZZZZZZZZZZZZZZZZZT5",
+      key: "TSK-18",
+      number: 18,
+      status: "in_progress",
+      title: "Solo active",
+    });
+    const idleParent = makeTask({
+      id: "01HZT6ZZZZZZZZZZZZZZZZZZT6",
+      key: "TSK-16",
+      number: 16,
+      title: "Idle parent",
+    });
+    const activeChild = makeTask({
+      id: "01HZT7ZZZZZZZZZZZZZZZZZZT7",
+      key: "TSK-17",
+      number: 17,
+      parentTaskId: idleParent.id,
+      status: "in_progress",
+      title: "Active child",
+    });
+    const rpc = seededRpc({
+      listLabels: () => ({ labels: [] }),
+      listTasks: (raw: unknown) => {
+        if (rpcInput(raw).activeOnly === true) {
+          return { tasks: [activeSolo, activeChild] };
+        }
+        return { tasks: [activeSolo, idleParent, activeChild] };
+      },
+    });
+    const navSlot = renderSlot(
+      navigationRegistration,
+      { subPath: "active" },
+      { rpc },
+    );
+    const activeButton = (await navSlot.findByText("Active")).closest("button");
+    expect(activeButton).toBeTruthy();
+    expect(await within(activeButton!).findByText("2")).toBeTruthy();
+
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "active" }, { rpc });
+    expect(await slot.findByText("2 tasks")).toBeTruthy();
+  });
+
   it("shows the empty state and opens the New project dialog", async () => {
     const slot = renderSlot(
       app.navPanels[0]!,
@@ -956,17 +1006,30 @@ describe("tasks app shell", () => {
     const pendingAll: Array<() => void> = [];
 
     const rpc = seededRpc({
+      listProjects: () => ({
+        projects: [
+          project,
+          { ...project, id: OTHER_PROJECT_ID, key: "OTH", name: "Other" },
+        ],
+      }),
       listLabels: () => ({ labels: [] }),
-      listTasks: (input: { activeOnly?: boolean; statuses?: string[] }) => {
+      listTasks: (input: {
+        activeOnly?: boolean;
+        projectId?: string;
+        statuses?: string[];
+      }) => {
         if (input.activeOnly === true) return { tasks: [] };
 
         const matching = tasks.filter(
           (task) =>
-            input.statuses === undefined ||
-            input.statuses.includes(task.status),
+            (input.projectId === undefined ||
+              task.projectId === input.projectId) &&
+            (input.statuses === undefined ||
+              input.statuses.includes(task.status)),
         );
 
-        if (!deferAll) return { tasks: matching };
+        if (!deferAll || input.projectId !== undefined)
+          return { tasks: matching };
 
         return new Promise((resolve) => {
           pendingAll.push(() => resolve({ tasks: matching }));
@@ -978,8 +1041,8 @@ describe("tasks app shell", () => {
     const slot = renderSlot(app.navPanels[0]!, { subPath: "all" }, { rpc });
     await slot.findByText("Scope truth");
 
-    slot.lifecycle.rerender(<Panel subPath="active" />);
-    await slot.findByText("No agents working right now");
+    slot.lifecycle.rerender(<Panel subPath={`${OTHER_PROJECT_ID}?view=list`} />);
+    await slot.findByText("No tasks yet");
 
     deferAll = true;
     slot.lifecycle.rerender(<Panel subPath="all" />);

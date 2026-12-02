@@ -23,6 +23,11 @@ provider, and directive are all Docs.
   compare-and-swap conflict handling. Local vaults use native filesystem
   watching for immediate UI refreshes; remote or unwatchable vaults fall back
   to polling.
+- **Clickable links:** click a relative `.md`, `.mdx`, or `.markdown` link in a
+  vault document to open it in Docs, relative to the current document's folder.
+  HTTP and HTTPS links use Omnyo's normal URL-opening behavior.
+  This also works in document thread panels and inline document cards. Relative
+  links with query strings or fragments are not handled by the editor.
 - **Default Markdown editor:** Docs registers for `.md`, `.mdx`, and
   `.markdown` files, so it can be selected under Settings → File openers or
   chosen from a file link's Open with menu. Workspace, absolute host, and

@@ -12,7 +12,8 @@ import {
   THREAD_JUMP_APP_COMMAND_IDS,
   type ThreadListEntry,
 } from "@omnyo/domain";
-import { useNavigate } from "react-router-dom";
+import { matchPath, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@/components/ui/overflow-fade.js";
 import {
   Sidebar,
@@ -36,7 +37,11 @@ import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
 import { MobileBottomRail } from "./MobileBottomRail";
 import { SidebarResizeHandle, SidebarTopReserveRow } from "./SidebarChrome";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
-import { getThreadRoutePath } from "@/lib/route-paths";
+import {
+  getThreadRoutePath,
+  PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
+  THREAD_DETAIL_ROUTE_PATH,
+} from "@/lib/route-paths";
 import {
   EMPTY_SIDEBAR_THREAD_SHORTCUT_KEYS,
   getSidebarThreadNavigationTargets,
@@ -52,7 +57,8 @@ import {
   useIsAppCommandModifierHeld,
   useIndexedAppCommandHandlers,
 } from "@/components/commands/AppCommandProvider";
-import { useRouteState } from "@/hooks/useRouteState";
+import { useRouteNavigate } from "@/components/ui/app-route-anchor";
+import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 import { useSidebarScopeFollowsLocation } from "./sidebarScope";
 import {
@@ -92,6 +98,14 @@ interface AppSidebarProps {
   railFooter: ReactNode;
 }
 
+function getThreadRouteThreadId(pathname: string): string | null {
+  return (
+    matchPath(PROJECTLESS_THREAD_DETAIL_ROUTE_PATH, pathname)?.params.threadId ??
+    matchPath(THREAD_DETAIL_ROUTE_PATH, pathname)?.params.threadId ??
+    null
+  );
+}
+
 function addComputerDismissedKey(userId: string): string {
   return `omnyo:dismiss-add-computer-card:${userId}`;
 }
@@ -128,8 +142,9 @@ export function AppSidebar({
     setAddComputerDismissed(readAddComputerCardDismissed(teamMe?.userId));
   }, [teamMe?.userId]);
   const threadListReplacement = useThreadListReplacement();
-  const { threadId: activeThreadId } = useRouteState();
   const navigate = useNavigate();
+  const navigateRoute = useRouteNavigate();
+  const queryClient = useQueryClient();
   const closeOnMobile = useCloseMobileSidebar();
   const { isCompactViewport, open, openMobile } = useSidebar();
 
@@ -199,24 +214,46 @@ export function AppSidebar({
     setThreadShortcutKeysById(EMPTY_SIDEBAR_THREAD_SHORTCUT_KEYS);
   }, []);
 
-  const activateThreadShortcut = useCallback((index: number): boolean => {
-    const targets = threadShortcutTargetsRef.current;
+  const openSidebarThread = useCallback(
+    (target: SidebarThreadShortcutTarget): boolean => {
+      const projectId =
+        target.projectId ??
+        lookupCachedThread(queryClient, target.threadId)?.projectId;
 
-    const target =
-      targets[index] ??
-      getSidebarThreadShortcutTargets(sidebarRef.current)[index];
+      if (projectId === undefined) return false;
+      closeOnMobile();
+      navigateRoute(
+        getThreadRoutePath({
+          projectId,
+          threadId: target.threadId,
+        }),
+      );
 
-    if (!target?.element) return false;
-    target.element.click();
+      return true;
+    },
+    [closeOnMobile, navigateRoute, queryClient],
+  );
 
-    return true;
-  }, []);
+  const activateThreadShortcut = useCallback(
+    (index: number): boolean => {
+      const targets = threadShortcutTargetsRef.current;
+
+      const target =
+        targets[index] ??
+        getSidebarThreadShortcutTargets(sidebarRef.current)[index];
+
+      return target !== undefined && openSidebarThread(target);
+    },
+    [openSidebarThread],
+  );
 
   const activateAdjacentThread = useCallback(
     (offset: -1 | 1): boolean => {
       const targets = getSidebarThreadNavigationTargets(sidebarRef.current);
 
       if (targets.length === 0) return false;
+
+      const activeThreadId = getThreadRouteThreadId(window.location.pathname);
 
       const activeIndex = targets.findIndex(
         (target) => target.threadId === activeThreadId,
@@ -231,26 +268,9 @@ export function AppSidebar({
 
       const target = targets[nextIndex];
 
-      if (!target) return false;
-
-      if (target.element) {
-        target.element.click();
-
-        return true;
-      }
-
-      if (!target.projectId) return false;
-      closeOnMobile();
-      void navigate(
-        getThreadRoutePath({
-          projectId: target.projectId,
-          threadId: target.threadId,
-        }),
-      );
-
-      return true;
+      return target !== undefined && openSidebarThread(target);
     },
-    [activeThreadId, closeOnMobile, navigate],
+    [openSidebarThread],
   );
 
   useEffect(() => {

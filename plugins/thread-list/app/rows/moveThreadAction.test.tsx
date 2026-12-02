@@ -156,6 +156,10 @@ describe("Move to section", () => {
   it.each([
     ["a child thread", makeTarget({ parentThreadId: "thr_parent" })],
     ["an archived thread", makeTarget({ archivedAt: 5 })],
+    [
+      "a hidden thread",
+      makeTarget({ isHidden: true } as Partial<PluginThreadActionTarget>),
+    ],
   ])("is hidden for %s", async (_label, thread) => {
     const { item, hydrated } = renderMove();
     await hydrated();

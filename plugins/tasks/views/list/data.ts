@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from "react";
 import {
   listAllTasks,
   listTasksOpenFirst,
@@ -7,95 +8,83 @@ import {
   type TaskSignal,
   type TasksRpc,
 } from "../../shell/data.js";
-import type {
-  Label,
-  Task,
-  TaskPriority,
-  TaskStatus,
-  TaskThread,
-} from "../../shared/contract.js";
+import type { Label, Task, TaskThread } from "../../shared/contract.js";
 import { isActiveThread } from "../detail/meta.js";
 
-interface ListTaskFilters {
-  statuses: readonly TaskStatus[];
-  priorities: readonly TaskPriority[];
-  labelIds: readonly string[] | null;
+const NO_TASKS: readonly Task[] = [];
+
+function mergeById(...lists: readonly (readonly Task[] | undefined)[]) {
+  const byId = new Map<string, Task>();
+
+  for (const list of lists) {
+    for (const task of list ?? []) byId.set(task.id, task);
+  }
+
+  return [...byId.values()];
 }
 
-function belongsToList(
-  task: Task,
-  projectId: string | null,
-  filters: ListTaskFilters,
-): boolean {
-  if (task.parentTaskId !== null) return false;
+export function useListTasks(projectId: string | null, activeOnly: boolean) {
+  const scope = projectId === null ? {} : { projectId };
 
-  if (projectId !== null && task.projectId !== projectId) return false;
-
-  if (filters.statuses.length > 0 && !filters.statuses.includes(task.status)) {
-    return false;
-  }
-
-  if (
-    filters.priorities.length > 0 &&
-    !filters.priorities.includes(task.priority)
-  ) {
-    return false;
-  }
-
-  if (filters.labelIds !== null) {
-    const wanted = new Set(filters.labelIds);
-
-    if (!task.labelIds.some((labelId) => wanted.has(labelId))) return false;
-  }
-
-  return true;
-}
-
-export function useListTasks(
-  projectId: string | null,
-  activeOnly: boolean,
-  filters: ListTaskFilters,
-) {
-  const query = {
-    ...(projectId === null ? {} : { projectId }),
-    ...(filters.priorities.length > 0
-      ? { priorities: [...filters.priorities] }
-      : {}),
-    ...(filters.labelIds !== null ? { labelIds: [...filters.labelIds] } : {}),
-    activeOnly,
-    parentTaskId: null,
-  };
-
-  return useTasksQuery<Task[]>(
-    async (rpc, publish) =>
-      filters.statuses.length > 0 || activeOnly
-        ? listAllTasks(rpc, {
-            ...query,
-            ...(filters.statuses.length > 0
-              ? { statuses: [...filters.statuses] }
-              : {}),
-          })
-        : listTasksOpenFirst(rpc, query, publish),
-    activeOnly ? ["tasks:changed", "threads:changed"] : ["tasks:changed"],
-    [
-      projectId,
-      activeOnly,
-      filters.statuses.join(),
-      filters.priorities.join(),
-      filters.labelIds === null ? "" : `active:${filters.labelIds.join()}`,
-    ],
-    activeOnly
-      ? {}
-      : {
-          applySignals: (rpc, current, signals) =>
-            patchTasks(
-              rpc,
-              current,
-              signalTaskIds(signals, "tasks:changed"),
-              (task) => belongsToList(task, projectId, filters),
-            ),
-        },
+  const tasksQuery = useTasksQuery<Task[]>(
+    async (rpc, publish) => listTasksOpenFirst(rpc, scope, publish),
+    ["tasks:changed"],
+    [projectId],
+    {
+      applySignals: (rpc, current, signals) =>
+        patchTasks(
+          rpc,
+          current,
+          signalTaskIds(signals, "tasks:changed"),
+          (task) => projectId === null || task.projectId === projectId,
+        ),
+    },
   );
+
+  const activeQuery = useTasksQuery<Task[]>(
+    async (rpc) =>
+      activeOnly ? listAllTasks(rpc, { ...scope, activeOnly: true }) : [],
+    activeOnly ? ["tasks:changed", "threads:changed"] : [],
+    [projectId, activeOnly],
+  );
+
+  const activeTasks = activeOnly ? activeQuery.data : NO_TASKS;
+
+  const data = useMemo(
+    () =>
+      tasksQuery.data === undefined || activeTasks === undefined
+        ? undefined
+        : activeOnly
+          ? mergeById(activeTasks, tasksQuery.data)
+          : tasksQuery.data,
+    [tasksQuery.data, activeTasks, activeOnly],
+  );
+
+  const activeIds = useMemo(
+    (): ReadonlySet<string> | null =>
+      activeOnly ? new Set((activeTasks ?? []).map((task) => task.id)) : null,
+    [activeOnly, activeTasks],
+  );
+
+  const { refresh: refreshAll } = tasksQuery;
+  const { refresh: refreshActive } = activeQuery;
+
+  const refresh = useCallback(() => {
+    refreshAll();
+    if (activeOnly) refreshActive();
+  }, [refreshAll, refreshActive, activeOnly]);
+
+  return {
+    data,
+    activeIds,
+    error: tasksQuery.error ?? (activeOnly ? activeQuery.error : null),
+    isLoading: tasksQuery.isLoading || (activeOnly && activeQuery.isLoading),
+    refresh,
+    mutate: tasksQuery.mutate,
+    beginMutation: tasksQuery.beginMutation,
+    endMutation: tasksQuery.endMutation,
+    currentMutationGen: tasksQuery.currentMutationGen,
+  };
 }
 
 export function useLabels(projectIds: readonly string[]) {
@@ -154,7 +143,6 @@ export function useTaskListMeta(projectId: string | null) {
       const activeTasks = await listAllTasks(rpc, {
         ...(projectId === null ? {} : { projectId }),
         activeOnly: true,
-        parentTaskId: null,
       });
 
       const entries = await Promise.all(

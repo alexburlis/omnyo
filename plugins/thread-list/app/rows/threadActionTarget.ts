@@ -13,10 +13,11 @@ export function toThreadActionTarget(
     shelvedAt: thread.experimental_shelvedAt,
     sectionId: thread.sectionId,
     isUnread: thread.isUnread,
+    isHidden: thread.isHidden,
     status: thread.status,
     environment:
       thread.environment?.id == null
         ? null
         : { id: thread.environment.id, path: thread.environment.path },
-  };
+  } as PluginThreadActionTarget;
 }

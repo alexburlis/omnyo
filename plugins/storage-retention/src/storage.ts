@@ -233,21 +233,16 @@ function linkedThreads(link: ThreadLink, threads: Thread[]) {
     }));
 }
 
-type WorkspaceEntries = {
-  has: (name: string) => boolean;
-  get: (name: string) => string | undefined;
-};
-
-const noWorkspaceEntries: WorkspaceEntries = {
-  has: () => false,
-  get: () => undefined,
+type WorkspaceHold = {
+  path: string;
+  environments: (Environment & { path: string })[];
 };
 
 function entriesHoldingWorkspaces(
   rootPath: string,
   environments: Environment[],
-): WorkspaceEntries {
-  const workspaces = new Map<string, string>();
+) {
+  const holds = new Map<string, WorkspaceHold>();
   const key = (name: string) => hostPath(`${rootPath}/${name}`);
 
   for (const env of environments) {
@@ -260,18 +255,28 @@ function entriesHoldingWorkspaces(
 
     const entryKey = name ? key(name) : null;
 
-    if (entryKey !== null && !workspaces.has(entryKey))
-      workspaces.set(entryKey, env.path);
+    if (entryKey === null) continue;
+    const hold = holds.get(entryKey);
+
+    if (hold === undefined)
+      holds.set(entryKey, { path: env.path, environments: [env] });
+    else hold.environments.push(env);
   }
 
-  const get = (name: string) => {
-    const entryKey = key(name);
+  return {
+    holds: [...holds.values()],
+    get: (name: string) => {
+      const entryKey = key(name);
 
-    return entryKey === null ? undefined : workspaces.get(entryKey);
+      return entryKey === null ? undefined : holds.get(entryKey);
+    },
   };
-
-  return { has: (name) => get(name) !== undefined, get };
 }
+
+const threadHoldsEnvironment = (thread: Thread) =>
+  (thread.archivedAt === null && thread.deletedAt === null) ||
+  thread.status === "active" ||
+  thread.status === "stopping";
 
 const retiredEnvironments = (environments: Environment[]) =>
   environments.filter(
@@ -288,12 +293,7 @@ const retiredEnvironments = (environments: Environment[]) =>
 function leftoverEnvironments(retired: Environment[], threads: Thread[]) {
   const occupied = new Set(
     threads
-      .filter(
-        (thread) =>
-          thread.archivedAt === null ||
-          thread.status === "active" ||
-          thread.status === "stopping",
-      )
+      .filter(threadHoldsEnvironment)
       .map((thread) => thread.environmentId),
   );
 
@@ -520,8 +520,60 @@ export function createStorage(
     return environments;
   }
 
+  async function readWorkspaces(rootPath: string, environments: Environment[]) {
+    const workspaces = entriesHoldingWorkspaces(rootPath, environments);
+    const users = (
+      await readThreadsInEnvironments(
+        api,
+        workspaces.holds.flatMap((hold) =>
+          hold.environments.map((env) => env.id),
+        ),
+        lifecycle.signal,
+      )
+    ).filter(threadHoldsEnvironment);
+
+    return (name: string) => {
+      const hold = workspaces.get(name);
+
+      if (hold === undefined) return undefined;
+      const ids = new Set(hold.environments.map((env) => env.id));
+
+      const threads = users.filter(
+        (thread) =>
+          thread.environmentId !== null && ids.has(thread.environmentId),
+      );
+
+      return {
+        ...hold,
+        threads,
+        inUse:
+          threads.length > 0 ||
+          hold.environments.some(
+            (env) => (env as { heldBy?: string | null }).heldBy != null,
+          ),
+      };
+    };
+  }
+
+  async function releaseWorkspace(hold: WorkspaceHold) {
+    for (const env of hold.environments)
+      await api.sdk.environments.delete({ environmentId: env.id });
+
+    for (const env of hold.environments) {
+      const current = await api.sdk.environments.get({
+        environmentId: env.id,
+        signal: lifecycle.signal,
+      });
+
+      if (current.status !== "destroyed")
+        throw new Error(
+          `The environment using ${hold.path} is still being removed. Clear the files again once it finishes`,
+        );
+    }
+  }
+
   async function workspaceEntries(hostId: string, rootPath: string) {
-    return entriesHoldingWorkspaces(rootPath, await readEnvironments(hostId));
+    return readWorkspaces(rootPath, await readEnvironments(hostId));
   }
 
   async function readLeftoverEnvironments(environments: Environment[]) {
@@ -607,13 +659,15 @@ export function createStorage(
     const threads = [...byId.values()];
     const linked = (path: string) => linkedThreads(links.get(path)!, threads);
 
-    const workspaces =
+    const workspace =
       machine.threadStorageRootPath === null
-        ? noWorkspaceEntries
-        : entriesHoldingWorkspaces(
+        ? () => undefined
+        : await readWorkspaces(
             machine.threadStorageRootPath,
             allEnvironments,
           );
+
+    const held = (name: string) => workspace(name)?.inUse === true;
 
     const environments = new Map(
       leftoverEnvironments(retired, threads).map((env) => [env.id, env]),
@@ -672,7 +726,7 @@ export function createStorage(
     });
 
     const orphans = entries.filter(
-      (entry) => !byId.has(entry.name) && !workspaces.has(entry.name),
+      (entry) => !byId.has(entry.name) && !held(entry.name),
     );
 
     const worktrees = scan.worktrees.flatMap((entry) => {
@@ -710,12 +764,12 @@ export function createStorage(
       return (
         thread !== undefined &&
         clearableArchived(thread) &&
-        !workspaces.has(entry.name)
+        workspace(entry.name) === undefined
       );
     });
 
     const clearableOwned = owned.filter(
-      (entry) => clearableArchived(entry.thread) && !workspaces.has(entry.name),
+      (entry) => clearableArchived(entry.thread) && !held(entry.name),
     );
 
     return {
@@ -1193,7 +1247,7 @@ export function createStorage(
       ]);
 
       const batch = candidates.filter((entry) => {
-        if (workspaces.has(entry.name)) return false;
+        if (workspaces(entry.name)?.inUse === true) return false;
         const thread = byId.get(entry.name);
 
         return eligibility === "orphan"
@@ -1202,6 +1256,12 @@ export function createStorage(
       });
 
       if (batch.length === 0) continue;
+
+      for (const entry of batch) {
+        const hold = workspaces(entry.name);
+
+        if (hold !== undefined) await releaseWorkspace(hold);
+      }
 
       const { removed } = await worker.call(
         "discard",
@@ -1285,7 +1345,7 @@ export function createStorage(
           return (
             thread !== undefined &&
             clearableArchived(thread) &&
-            !workspaces.has(name)
+            workspaces(name) === undefined
           );
         });
 
@@ -1796,16 +1856,16 @@ export function createStorage(
       if (["starting", "active", "stopping"].includes(current.status))
         throw new Error("Stop the thread before clearing its storage");
 
-      const workspace = (await workspaceEntries(hostId, rootPath)).get(
-        threadId,
-      );
+      const workspace = (await workspaceEntries(hostId, rootPath))(threadId);
 
-      if (workspace !== undefined) {
+      if (workspace?.inUse === true) {
         if (archivedAt !== null) return { ok: true as const };
         throw new Error(
-          `This thread’s storage contains the workspace ${workspace}, which an environment still uses`,
+          `This thread’s storage contains the workspace ${workspace.path}, which an environment still uses`,
         );
       }
+
+      if (workspace !== undefined) await releaseWorkspace(workspace);
 
       const { removed } = await worker.call(
         "discard",

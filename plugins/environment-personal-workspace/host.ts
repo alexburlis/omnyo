@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
   experimental_defineHostEntry,
@@ -11,6 +11,7 @@ import {
   PersonalWorkspacePathError,
   resolveWorkspacePath,
 } from "./host/paths.js";
+import { removeTree } from "./host/remove-tree.js";
 
 async function inspectTarget(
   target: string,
@@ -96,7 +97,7 @@ export function createPersonalWorkspaceHostEntry() {
           });
         }
 
-        await rm(target, { recursive: true, force: true });
+        await removeTree(target);
 
         return { removed: inspection.exists };
       },

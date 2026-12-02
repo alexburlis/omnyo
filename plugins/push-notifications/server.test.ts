@@ -56,6 +56,7 @@ const EXPO_URL = "https://exp.host/--/api/v2/push/send";
 const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
 
 interface FakeExpo {
+  experienceIds: Map<string, string>;
   fetch: PushSenderFetch;
   requests: ExpoPushMessage[][];
   receiptRequests: string[][];
@@ -64,7 +65,8 @@ interface FakeExpo {
   urls: string[];
 }
 
-function createFakeExpo(): FakeExpo {
+function createFakeExpo(options: { includeDetails?: boolean } = {}): FakeExpo {
+  const experienceIds = new Map<string, string>();
   const requests: ExpoPushMessage[][] = [];
   const receiptRequests: string[][] = [];
   const receiptErrors = new Map<string, string>();
@@ -104,6 +106,39 @@ function createFakeExpo(): FakeExpo {
     const messages = JSON.parse(init.body) as ExpoPushMessage[];
     requests.push(messages);
 
+    const groups = new Map<string, string[]>();
+
+    for (const message of messages) {
+      const experienceId = experienceIds.get(message.to) ?? "@omnyo/default";
+      const tokens = groups.get(experienceId);
+
+      if (tokens) {
+        tokens.push(message.to);
+      } else {
+        groups.set(experienceId, [message.to]);
+      }
+    }
+
+    if (groups.size > 1) {
+      return {
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            errors: [
+              {
+                code: "PUSH_TOO_MANY_EXPERIENCE_IDS",
+                message:
+                  "All push notification messages in a single request must be for the same project.",
+                ...(options.includeDetails === false
+                  ? {}
+                  : { details: Object.fromEntries(groups) }),
+              },
+            ],
+          }),
+      };
+    }
+
     return {
       ok: true,
       status: 200,
@@ -121,6 +156,7 @@ function createFakeExpo(): FakeExpo {
   };
 
   return {
+    experienceIds,
     fetch,
     requests,
     receiptRequests,
@@ -1716,6 +1752,142 @@ describe("push sender", () => {
     expect(JSON.stringify(host.harness.logEntries)).not.toContain(
       "ExponentPushToken",
     );
+  });
+
+  it("splits mixed-project batches on PUSH_TOO_MANY_EXPERIENCE_IDS and remembers project groups", async () => {
+    const host = await setup();
+    await host.addSubscription("ExponentPushToken[stable-1]", "Stable 1");
+    await host.addSubscription("ExponentPushToken[stable-2]", "Stable 2");
+    await host.addSubscription("ExponentPushToken[nightly-1]", "Nightly 1");
+    host.expo.experienceIds.set("ExponentPushToken[stable-1]", "@omnyo/stable");
+    host.expo.experienceIds.set("ExponentPushToken[stable-2]", "@omnyo/stable");
+    host.expo.experienceIds.set(
+      "ExponentPushToken[nightly-1]",
+      "@omnyo/nightly",
+    );
+
+    const first = host.setThread({ id: "thread-mixed-1" });
+    await host.emitIdle(first, "Done");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
+    expect(
+      host.expo.requests.map((batch) => batch.map((message) => message.to)),
+    ).toEqual([
+      [
+        "ExponentPushToken[stable-1]",
+        "ExponentPushToken[stable-2]",
+        "ExponentPushToken[nightly-1]",
+      ],
+      ["ExponentPushToken[stable-1]", "ExponentPushToken[stable-2]"],
+      ["ExponentPushToken[nightly-1]"],
+    ]);
+    await vi.waitFor(async () => {
+      expect((await host.status()).lastSendOutcome).toMatchObject({
+        status: "sent",
+        sentCount: 3,
+      });
+    });
+
+    const second = host.setThread({ id: "thread-mixed-2" });
+    await host.emitIdle(second, "Done again");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(5));
+    expect(
+      host.expo.requests
+        .slice(3)
+        .map((batch) => batch.map((message) => message.to)),
+    ).toEqual([
+      ["ExponentPushToken[stable-1]", "ExponentPushToken[stable-2]"],
+      ["ExponentPushToken[nightly-1]"],
+    ]);
+    expect(JSON.stringify(host.harness.logEntries)).not.toContain(
+      "ExponentPushToken",
+    );
+  });
+
+  it("falls back to single-token sends when PUSH_TOO_MANY_EXPERIENCE_IDS omits details", async () => {
+    const expo = createFakeExpo({ includeDetails: false });
+    const host = await setup({ expo });
+    await host.addSubscription("ExponentPushToken[stable-1]", "Stable 1");
+    await host.addSubscription("ExponentPushToken[nightly-1]", "Nightly 1");
+    expo.experienceIds.set("ExponentPushToken[stable-1]", "@omnyo/stable");
+    expo.experienceIds.set("ExponentPushToken[nightly-1]", "@omnyo/nightly");
+
+    const thread = host.setThread({ id: "thread-no-details" });
+    await host.emitIdle(thread, "Done");
+    await vi.waitFor(() => expect(expo.requests).toHaveLength(3));
+    expect(
+      expo.requests.map((batch) => batch.map((message) => message.to)),
+    ).toEqual([
+      ["ExponentPushToken[stable-1]", "ExponentPushToken[nightly-1]"],
+      ["ExponentPushToken[stable-1]"],
+      ["ExponentPushToken[nightly-1]"],
+    ]);
+    await vi.waitFor(async () => {
+      expect((await host.status()).lastSendOutcome).toMatchObject({
+        status: "sent",
+        sentCount: 2,
+      });
+    });
+  });
+
+  it("handles per-ticket errors after splitting mixed-project batches and stops on single-token rejection", async () => {
+    const host = await setup();
+    await host.addSubscription("ExponentPushToken[stable-1]", "Stable 1");
+    await host.addSubscription("ExponentPushToken[nightly-gone]", "Gone");
+    await host.addSubscription("ExponentPushToken[nightly-ok]", "Nightly OK");
+    host.expo.experienceIds.set("ExponentPushToken[stable-1]", "@omnyo/stable");
+    host.expo.experienceIds.set(
+      "ExponentPushToken[nightly-gone]",
+      "@omnyo/nightly",
+    );
+    host.expo.experienceIds.set(
+      "ExponentPushToken[nightly-ok]",
+      "@omnyo/nightly",
+    );
+    host.expo.ticketErrors.set(
+      "ExponentPushToken[nightly-gone]",
+      "DeviceNotRegistered",
+    );
+
+    const thread = host.setThread({ id: "thread-split-ticket-errors" });
+    await host.emitIdle(thread, "Done");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
+    await vi.waitFor(async () => {
+      const listed = listPushSubscriptionsOutputSchema.parse(
+        await host.harness.behavior.callRpc("pushSubscriptions.list", {}),
+      );
+
+      expect(listed.subscriptions).toHaveLength(2);
+    });
+    await vi.waitFor(async () => {
+      expect((await host.status()).lastSendOutcome).toMatchObject({
+        status: "sent",
+        sentCount: 2,
+      });
+    });
+
+    const singleRejection = await setup({
+      fetch: async () => ({
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS" }],
+          }),
+      }),
+    });
+
+    await singleRejection.addSubscription("ExponentPushToken[single]", "Single");
+    const rejectedThread = singleRejection.setThread({
+      id: "thread-single-reject",
+    });
+    await singleRejection.emitIdle(rejectedThread, "Done");
+    await waitForCoalesce();
+    await vi.waitFor(async () => {
+      expect((await singleRejection.status()).lastSendOutcome).toMatchObject({
+        status: "failed",
+        reason: "relay rejected the request",
+      });
+    });
   });
 });
 

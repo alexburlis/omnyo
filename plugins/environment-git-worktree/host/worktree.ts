@@ -30,6 +30,7 @@ import {
   withGitRefMutationLock,
   withWorktreeMetadataLock,
 } from "omnyo-environment-provider-host/locks";
+import { removeTree } from "omnyo-environment-provider-host/remove-tree";
 import {
   findUnreportedChanges,
   WORKTREE_INDEX_LISTING_MAX_BYTES,
@@ -1002,13 +1003,29 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
             await inspect(false);
           }
 
-          return runGit(
-            ["--git-dir", commonDir, "worktree", "remove", workspacePath],
-            {
-              cwd: path.dirname(workspacePath),
+          try {
+            return await runGit(
+              ["--git-dir", commonDir, "worktree", "remove", workspacePath],
+              {
+                cwd: path.dirname(workspacePath),
+                ...(args.signal !== undefined ? { signal: args.signal } : {}),
+              },
+            );
+          } catch (error) {
+            if (
+              !(error instanceof WorkspaceError) ||
+              error.code !== "git_command_failed" ||
+              !/permission denied|operation not permitted|eacces|eperm/i.test(
+                error.message,
+              )
+            )
+              throw error;
+            await removeTree(workspacePath);
+            return runGit(["--git-dir", commonDir, "worktree", "prune"], {
+              cwd: commonDir,
               ...(args.signal !== undefined ? { signal: args.signal } : {}),
-            },
-          );
+            });
+          }
         }),
       args.signal,
       signalOptions(args.signal),
