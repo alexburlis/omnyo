@@ -123,6 +123,8 @@ const FAILED_WORKER_CHECK_BATCH = 8;
 
 const RETENTION_SWEEP_RUNS = 20;
 
+const STRUCTURED_RESULT_CLEANUP_GRACE_MS = 30_000;
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -422,6 +424,7 @@ export function createWorkflowService(
   const handlerTasks = new Set<Promise<void>>();
   const idleHandlerTasks = new Map<string, Promise<void>>();
   const childStops = new Map<string, Promise<void>>();
+  const resultCleanupDeadlines = new Map<string, number>();
   const failedWorkers = new Map<string, { error: string; checkAt: number }>();
 
   const waiters = new Map<
@@ -552,9 +555,11 @@ export function createWorkflowService(
     for (const worker of retiredWorkers(db, Date.now())) {
       if (
         spawningCalls.has(worker.callId) ||
+        Date.now() < (resultCleanupDeadlines.get(worker.threadId) ?? 0) ||
         !isWorkerRetired(db, worker.threadId)
       )
         continue;
+      resultCleanupDeadlines.delete(worker.threadId);
       recordWorkerCleanup(
         db,
         worker.threadId,
@@ -804,6 +809,8 @@ export function createWorkflowService(
     const catalog = await api.sdk.providers.models({
       environmentId,
       providerId: requested.provider,
+      selectedModel: requested.model,
+      signal,
     });
 
     throwIfCancelled(signal);
@@ -814,11 +821,7 @@ export function createWorkflowService(
       );
     }
 
-    const eligibleModels = inherited
-      ? [...catalog.models, ...catalog.selectedOnlyModels]
-      : catalog.models;
-
-    const model = eligibleModels.find(
+    const model = [...catalog.models, ...catalog.selectedOnlyModels].find(
       (candidate) =>
         candidate.id === requested.model || candidate.model === requested.model,
     );
@@ -1316,6 +1319,7 @@ export function createWorkflowService(
   }
 
   function onThreadIdle(threadId: string, output: string | null): void {
+    if (resultCleanupDeadlines.delete(threadId)) wakeWorker();
     const call = getCallByChildThread(db, threadId);
 
     if (call === null || idleHandlers.has(call.id)) return;
@@ -1342,6 +1346,7 @@ export function createWorkflowService(
   }
 
   function failThreadCall(threadId: string, error: string): void {
+    if (resultCleanupDeadlines.delete(threadId)) wakeWorker();
     const call = getCallByChildThread(db, threadId);
 
     if (call === null || call.status !== "running") return;
@@ -1464,6 +1469,10 @@ export function createWorkflowService(
       const stored = storeStructuredResult(db, call.id, resolved.value);
 
       if (stored === "accepted") {
+        resultCleanupDeadlines.set(
+          threadId,
+          Date.now() + STRUCTURED_RESULT_CLEANUP_GRACE_MS,
+        );
         settleCall(db, {
           id: call.id,
           status: "succeeded",
@@ -1471,14 +1480,11 @@ export function createWorkflowService(
           error: null,
         });
         wakeCall(call);
-        await stopChild(threadId);
 
         return { ok: true };
       }
 
       if (stored === "idempotent") {
-        await stopChild(threadId);
-
         return { ok: true };
       }
 
@@ -1515,9 +1521,12 @@ export function createWorkflowService(
 
     if (attempts > MAX_REPAIR_ATTEMPTS) {
       const error = `Structured output failed after ${MAX_REPAIR_ATTEMPTS} corrective retries: ${validation.error}`;
+      resultCleanupDeadlines.set(
+        threadId,
+        Date.now() + STRUCTURED_RESULT_CLEANUP_GRACE_MS,
+      );
       settleCall(db, { id: call.id, status: "failed", result: null, error });
       wakeCall(call);
-      await stopChild(threadId);
 
       return { ok: false, terminal: true, error };
     }

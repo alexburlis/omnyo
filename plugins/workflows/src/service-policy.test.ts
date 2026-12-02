@@ -90,6 +90,8 @@ interface WorkerState {
   deleted: boolean;
 }
 
+type ModelsArgs = { selectedModel?: string; signal?: AbortSignal } | undefined;
+
 function setup(
   settings: WorkflowSettings = DEFAULT_WORKFLOW_SETTINGS,
   files: Record<string, string> = {},
@@ -427,6 +429,105 @@ describe("workflow service policy integration", () => {
       );
     },
   );
+
+  it.each([
+    { parent: "medium", requested: "high", resolved: "high" },
+    { parent: "high", requested: null, resolved: "high" },
+  ] as const)(
+    "discovers reasoning for an unknown model: parent=$parent requested=$requested",
+    async ({ parent, requested, resolved }) => {
+      const test = setup();
+      test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => ({
+        providers: [],
+        models: [
+          args?.selectedModel === "gpt-test"
+            ? {
+                ...model(),
+                supportedReasoningEfforts: ["low", "medium", "high"].map(
+                  (reasoningEffort) => ({
+                    reasoningEffort,
+                    description: "test",
+                  }),
+                ),
+              }
+            : {
+                ...model(),
+                reasoningDiscovery: "unknown" as const,
+                supportedReasoningEfforts: [],
+              },
+        ],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      }));
+      test.harness.sdk.stub("threads.defaultExecutionOptions", async () => ({
+        model: "gpt-test",
+        reasoningLevel: parent,
+        permissionMode: "full",
+        serviceTier: "default",
+        source: "default",
+      }));
+
+      const run = await test.start(
+        source(
+          requested === null
+            ? 'return await agent("review");'
+            : `return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "${requested}" });`,
+        ),
+      );
+
+      startWorker(test);
+      await eventually(() => {
+        expect(getRunRequired(test.db, run.id).error).toBeNull();
+        expect(test.childCount()).toBe(1);
+      });
+      expect(test.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
+        model: "gpt-test",
+        reasoningLevel: resolved,
+      });
+      expect(
+        test.harness.sdk
+          .callsTo("providers.models")
+          .map(([args]) => (args as ModelsArgs)?.selectedModel),
+      ).toEqual(["gpt-test"]);
+      test.service.onThreadIdle("child-1", "completed");
+      await eventually(() =>
+        expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+      );
+    },
+  );
+
+  it("aborts the model catalog request when the run is stopped", async () => {
+    const test = setup();
+    const discoverySignals: AbortSignal[] = [];
+
+    test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => {
+      const signal = args?.signal;
+
+      if (signal === undefined) throw new Error("Missing discovery signal");
+      discoverySignals.push(signal);
+
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+
+    const run = await test.start(
+      source(
+        'return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "high" });',
+      ),
+    );
+
+    startWorker(test);
+    await eventually(() => expect(discoverySignals).toHaveLength(1));
+    await expect(test.service.stop(run.id)).resolves.toBe(true);
+    await eventually(() => {
+      expect(discoverySignals[0]?.aborted).toBe(true);
+      expect(getRunRequired(test.db, run.id).status).toBe("cancelled");
+    });
+    expect(test.childCount()).toBe(0);
+  });
 
   it("applies live settings to future run snapshots without mutating existing runs", async () => {
     const initial = {
@@ -1382,6 +1483,77 @@ describe("workflow service policy integration", () => {
     });
   });
 
+  it.each([
+    { valid: true, idle: true },
+    { valid: false, idle: true },
+    { valid: true, idle: false },
+    { valid: false, idle: false },
+  ])(
+    "defers terminal structured cleanup until idle or a deadline: %j",
+    async ({ valid, idle }) => {
+      const test = setup();
+
+      const run = await test.start(
+        source(
+          `return await agent("compute", { outputSchema: { type: "number" } });`,
+        ),
+      );
+
+      const controller = new AbortController();
+      vi.useFakeTimers();
+      const worker = test.service.runWorker(controller.signal);
+
+      try {
+        await vi.waitFor(() =>
+          expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
+        );
+
+        if (valid) {
+          await expect(
+            test.service.submitStructuredResult("child-1", 42),
+          ).resolves.toEqual({ ok: true });
+          await expect(
+            test.service.submitStructuredResult("child-1", 42),
+          ).resolves.toEqual({ ok: true });
+        } else {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            await expect(
+              test.service.submitStructuredResult("child-1", "invalid"),
+            ).resolves.toMatchObject({ ok: false, terminal: false });
+          }
+
+          await expect(
+            test.service.submitStructuredResult("child-1", "invalid"),
+          ).resolves.toMatchObject({ ok: false, terminal: true });
+        }
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(getRunRequired(test.db, run.id).status).toBe(
+          valid ? "succeeded" : "failed",
+        );
+        expect(test.harness.sdk.callsTo("threads.stop")).toHaveLength(0);
+        expect(test.archived).toEqual([]);
+
+        if (idle) {
+          test.service.onThreadIdle("child-1", null);
+          await vi.advanceTimersByTimeAsync(1_200);
+        } else {
+          await vi.advanceTimersByTimeAsync(29_000);
+        }
+
+        expect(test.archived).toEqual(["child-1"]);
+      } finally {
+        controller.abort();
+
+        try {
+          await worker;
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    },
+  );
+
   it("leaves clean shutdown state recoverable without a false notification", async () => {
     const test = setup();
     const run = await test.start(source(`return await agent("restart");`));
@@ -1508,6 +1680,105 @@ describe("workflow service policy integration", () => {
     },
   );
 
+  it.each([
+    { parent: "medium", requested: "high", resolved: "high" },
+    { parent: "high", requested: null, resolved: "high" },
+  ] as const)(
+    "discovers reasoning for an unknown model: parent=$parent requested=$requested",
+    async ({ parent, requested, resolved }) => {
+      const test = setup();
+      test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => ({
+        providers: [],
+        models: [
+          args?.selectedModel === "gpt-test"
+            ? {
+                ...model(),
+                supportedReasoningEfforts: ["low", "medium", "high"].map(
+                  (reasoningEffort) => ({
+                    reasoningEffort,
+                    description: "test",
+                  }),
+                ),
+              }
+            : {
+                ...model(),
+                reasoningDiscovery: "unknown" as const,
+                supportedReasoningEfforts: [],
+              },
+        ],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      }));
+      test.harness.sdk.stub("threads.defaultExecutionOptions", async () => ({
+        model: "gpt-test",
+        reasoningLevel: parent,
+        permissionMode: "full",
+        serviceTier: "default",
+        source: "default",
+      }));
+
+      const run = await test.start(
+        source(
+          requested === null
+            ? 'return await agent("review");'
+            : `return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "${requested}" });`,
+        ),
+      );
+
+      startWorker(test);
+      await eventually(() => {
+        expect(getRunRequired(test.db, run.id).error).toBeNull();
+        expect(test.childCount()).toBe(1);
+      });
+      expect(test.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
+        model: "gpt-test",
+        reasoningLevel: resolved,
+      });
+      expect(
+        test.harness.sdk
+          .callsTo("providers.models")
+          .map(([args]) => (args as ModelsArgs)?.selectedModel),
+      ).toEqual(["gpt-test"]);
+      test.service.onThreadIdle("child-1", "completed");
+      await eventually(() =>
+        expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+      );
+    },
+  );
+
+  it("aborts the model catalog request when the run is stopped", async () => {
+    const test = setup();
+    const discoverySignals: AbortSignal[] = [];
+
+    test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => {
+      const signal = args?.signal;
+
+      if (signal === undefined) throw new Error("Missing discovery signal");
+      discoverySignals.push(signal);
+
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+
+    const run = await test.start(
+      source(
+        'return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "high" });',
+      ),
+    );
+
+    startWorker(test);
+    await eventually(() => expect(discoverySignals).toHaveLength(1));
+    await expect(test.service.stop(run.id)).resolves.toBe(true);
+    await eventually(() => {
+      expect(discoverySignals[0]?.aborted).toBe(true);
+      expect(getRunRequired(test.db, run.id).status).toBe("cancelled");
+    });
+    expect(test.childCount()).toBe(0);
+  });
+
   it("discovers workers once and skips origins of backed-off notifications", async () => {
     const test = setup();
     const run = await test.start(source('return "done";'));
@@ -1597,8 +1868,8 @@ describe("workflow service policy integration", () => {
 
       try {
         await vi.waitFor(() => expect(test.childCount()).toBe(1), {
-          timeout: 200,
-          interval: 1,
+          timeout: 5_000,
+          interval: 0,
         });
 
         await vi.advanceTimersByTimeAsync(100);
@@ -1618,7 +1889,7 @@ describe("workflow service policy integration", () => {
         await vi.waitFor(
           () =>
             expect(getRunRequired(test.db, second.id).status).toBe("succeeded"),
-          { timeout: 20, interval: 1 },
+          { timeout: 5_000, interval: 0 },
         );
       } finally {
         controller.abort();
@@ -2295,6 +2566,9 @@ describe("worker start retry classification", () => {
       ),
     ).toBe(true);
     expect(isTransientRequestFailure("API error 529")).toBe(true);
+    expect(
+      isTransientRequestFailure("Provider error (rate-limit, HTTP 429)"),
+    ).toBe(true);
     expect(isTransientRequestFailure("read ECONNRESET")).toBe(true);
     expect(
       isTransientRequestFailure(

@@ -27,7 +27,11 @@ interface ModelCatalog {
 export interface WorkflowCatalogDependencies {
   validateEnvironment(environmentId: string): Promise<void>;
   listProviders(environmentId: string): Promise<CatalogProvider[]>;
-  loadModels(environmentId: string, providerId: string): Promise<ModelCatalog>;
+  loadModels(
+    environmentId: string,
+    providerId: string,
+    selectedModel: string,
+  ): Promise<ModelCatalog>;
 }
 
 export interface WorkflowValidationSummary {
@@ -87,12 +91,21 @@ export async function validateWorkflowSource(
         );
       }
 
-      const catalogKey = JSON.stringify([targetEnvironmentId, provider.id]);
+      const catalogKey = JSON.stringify([
+        targetEnvironmentId,
+        provider.id,
+        selection.model,
+      ]);
+
       let models = catalogs.get(catalogKey);
 
       if (models === undefined) {
         try {
-          models = await catalog.loadModels(targetEnvironmentId, provider.id);
+          models = await catalog.loadModels(
+            targetEnvironmentId,
+            provider.id,
+            selection.model,
+          );
         } catch (error) {
           throw new Error(
             `Model-load error for provider ${provider.id}: ${error instanceof Error ? error.message : String(error)}`,
@@ -108,7 +121,7 @@ export async function validateWorkflowSource(
         );
       }
 
-      const model = models.models.find(
+      const model = [...models.models, ...models.selectedOnlyModels].find(
         (candidate) =>
           candidate.id === selection.model ||
           candidate.model === selection.model,

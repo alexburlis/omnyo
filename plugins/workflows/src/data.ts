@@ -253,6 +253,11 @@ export const migrations = [
    UPDATE workflow_calls SET resolved_environment_id = (
      SELECT environment_id FROM workflow_runs WHERE workflow_runs.id = workflow_calls.run_id
    );`,
+  `CREATE INDEX workflow_runs_resumed_from_idx ON workflow_runs(resumed_from_run_id)
+     WHERE resumed_from_run_id IS NOT NULL;
+   CREATE INDEX workflow_calls_replayed_from_idx ON workflow_calls(replayed_from_call_id)
+     WHERE replayed_from_call_id IS NOT NULL;
+   CREATE INDEX workflow_workers_run_idx ON workflow_workers(run_id);`,
 ];
 
 export function createRun(

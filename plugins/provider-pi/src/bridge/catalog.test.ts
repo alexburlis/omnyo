@@ -1,3 +1,5 @@
+import { ChildProcess } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import {
   existsSync,
   mkdtempSync,
@@ -7,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OMNYO_PI_EXTENSION_SOURCE } from "./omnyo-pi-extension.js";
 import { closeAllPiCatalogs, getPiCatalog } from "./catalog.js";
 import { PI_BRIDGE_ARGS_ENV, PI_BRIDGE_COMMAND_ENV } from "./rpc-child.js";
@@ -120,11 +122,39 @@ function readLogLines(path: string): string[] {
     : [];
 }
 
-function processIds(path: string, step: "spawn" | "exit"): string[] {
+function spawnedProcessIds(path: string): number[] {
   return readLogLines(path)
     .map((line) => line.split(":"))
-    .filter(([entry]) => entry === step)
-    .map(([, pid]) => pid ?? "");
+    .filter(([entry]) => entry === "spawn")
+    .map(([, pid]) => Number(pid));
+}
+
+function trackChildProcesses() {
+  const children: ChildProcess[] = [];
+  const childProcessChannel = channel("child_process");
+
+  const onChildProcess = (message: unknown): void => {
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "process" in message &&
+      message.process instanceof ChildProcess
+    ) {
+      children.push(message.process);
+    }
+  };
+
+  childProcessChannel.subscribe(onChildProcess);
+
+  return {
+    running: () =>
+      children.filter(
+        (child) => child.exitCode === null && child.signalCode === null,
+      ),
+    dispose: () => {
+      childProcessChannel.unsubscribe(onChildProcess);
+    },
+  };
 }
 
 function modelIds(result: { models: { id: string }[] }): string[] {
@@ -195,6 +225,8 @@ describe("pi catalog freshness", () => {
     "replaces the child when the model refresh %s",
     async (_label, failure) => {
       const paths = setUpFakeCatalog({ FAKE_PI_REFRESH_FAILURE: failure });
+      const children = trackChildProcesses();
+      onTestFinished(() => children.dispose());
 
       const catalog = await getPiCatalog(paths.workspace, paths.extensionPath);
       await catalog.listModels();
@@ -207,9 +239,11 @@ describe("pi catalog freshness", () => {
         "fake-provider/fake-model",
         "added-provider/added-model",
       ]);
-      const spawned = processIds(paths.processLogPath, "spawn");
+      const spawned = spawnedProcessIds(paths.processLogPath);
       expect(spawned).toHaveLength(2);
-      expect(processIds(paths.processLogPath, "exit")).toEqual([spawned[0]]);
+      expect(children.running().map((child) => child.pid)).toEqual([
+        spawned[1],
+      ]);
     },
     60_000,
   );

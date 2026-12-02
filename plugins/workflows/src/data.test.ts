@@ -142,7 +142,10 @@ describe("workflow durable data", () => {
     db.close();
     db = new Database(":memory:");
     db.pragma("foreign_keys = ON");
-    db.exec(migrations.slice(0, -1).join("\n"));
+    const placementMigration = migrations.findIndex((migration) =>
+      migration.includes("requested_environment_id"),
+    );
+    db.exec(migrations.slice(0, placementMigration).join("\n"));
     const run = newRun();
     db.prepare(`INSERT INTO workflow_calls(id, run_id, call_index, cache_key, prompt,
       options_json, resolved_provider, resolved_model, resolved_reasoning_level,
@@ -150,7 +153,7 @@ describe("workflow durable data", () => {
       VALUES ('legacy-placement', ?, 0, 'preserved-key', 'work', '{}', 'codex', 'gpt-test', 'medium', 'full', 'succeeded', 0)`).run(
       run.id,
     );
-    db.exec(migrations.at(-1)!);
+    db.exec(migrations.slice(placementMigration).join("\n"));
     expect(getCall(db, run.id, 0)).toMatchObject({
       cacheKey: "preserved-key",
       requestedEnvironmentId: null,

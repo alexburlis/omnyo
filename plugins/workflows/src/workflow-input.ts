@@ -55,8 +55,12 @@ export async function prepareWorkflowSource(
       listProviders(environmentId) {
         return api.sdk.providers.list({ environmentId });
       },
-      loadModels(environmentId, providerId) {
-        return api.sdk.providers.models({ environmentId, providerId });
+      loadModels(environmentId, providerId, selectedModel) {
+        return api.sdk.providers.models({
+          environmentId,
+          providerId,
+          selectedModel,
+        });
       },
     },
   );
