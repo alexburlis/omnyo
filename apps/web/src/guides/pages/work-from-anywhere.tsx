@@ -30,8 +30,8 @@ Do these steps in order and run each check. If a check fails, stop and tell me w
    Check: it says Enabled. If the keep-awake command isn't found, run \`omnyo plugin enable keep-awake\` and try again.
 
 4. Set up the phone. Tell me what to do, then wait until I say "done".
-   - iPhone with the Omnyo app: open Settings → Mobile in Omnyo on this computer and choose Add mobile device. In the app, choose Connect with Omnyo connect (if a server is already saved, open Servers and choose Add server first), then scan the QR code, or type the pairing code and choose Pair.
-   - Android, or an iPhone without the app: open my omnyo.link address in the phone's browser and sign in with the same GitHub account.
+   - Only once the Omnyo iPhone app is out and I use it: open Settings → Mobile in Omnyo on this computer and choose Add mobile device. In the app, choose Connect with Omnyo connect (if a server is already saved, open Servers and choose Add server first), then scan the QR code, or type the pairing code and choose Pair.
+   - Any phone without the app (Android, or any iPhone until the app is out): open my omnyo.link address in the phone's browser and sign in with the same GitHub account.
    - Only if "Notifications" is yes and I use the iPhone app: in the app, open Settings → Servers and phone settings → Notifications, turn on Push notifications for this server, and allow them when the phone asks. Then run \`omnyo push-notifications list\`.
    Check: my phone shows my Omnyo projects and threads. With notifications, my phone is in the push-notifications list.
 

@@ -6,11 +6,11 @@ export const meta: FeatureMeta = {
   group: "Stay on top",
   order: 3,
   tagline:
-    "Alerts when a chat finishes, needs you or fails, on iPhone, desktop or browser.",
+    "Alerts when a chat finishes, needs you or fails, in the Mac app or a browser.",
   visual: "notifications",
   seoTitle: "Claude Code Notifications When a Task Is Done | Omnyo",
   seoDescription:
-    "Omnyo tells you when a Claude Code or Codex chat finishes, needs input or fails, and holds iPhone pushes while the desktop app sees you at your computer.",
+    "Omnyo tells you when a Claude Code or Codex chat finishes, needs input or fails, with desktop notifications in the Mac app and alerts in any browser tab.",
   keyword: "claude code notifications",
   tile: "regular",
 };

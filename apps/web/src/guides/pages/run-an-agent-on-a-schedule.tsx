@@ -191,8 +191,8 @@ export const guide: Guide = {
             then choose <strong>Allow notifications</strong>.
           </li>
           <li>
-            For your phone, keep <strong>Mobile notifications</strong> on and
-            connect the Omnyo phone app in{" "}
+            For your phone, the Omnyo iPhone app is coming soon. Once it is out,
+            keep <strong>Mobile notifications</strong> on and connect it in{" "}
             <Ui icon="settings">Settings → Mobile</Ui>. See{" "}
             <a href="/guides/work-from-anywhere">Work from anywhere</a>. With{" "}
             <strong>Phone only when away</strong> on, while you're using a
@@ -318,11 +318,11 @@ export const guide: Guide = {
             settings.
           </li>
           <li>
-            For notifications with the app closed, connect the Omnyo phone app
-            in <Ui icon="settings">Settings → Mobile</Ui>. With Phone only when
-            away on, while you're using a computer with the Omnyo desktop app,
-            the phone waits until that computer locks or sits idle for 2
-            minutes.
+            For notifications with the app closed, connect the Omnyo iPhone app,
+            coming soon, in <Ui icon="settings">Settings → Mobile</Ui>. With
+            Phone only when away on, while you're using a computer with the
+            Omnyo desktop app, the phone waits until that computer locks or sits
+            idle for 2 minutes.
           </li>
         </ol>
       ),

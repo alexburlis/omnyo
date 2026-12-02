@@ -142,7 +142,7 @@ function recordDownload(id: PlatformId): void {
 
 export function PlatformRail({ macDownload }: DownloadProps) {
   return (
-    <ul className="get-rail" aria-label="Omnyo on every platform">
+    <ul className="get-rail" aria-label="Omnyo platforms">
       {PLATFORMS.map((platform) => {
         const download = platform.id === "mac" ? macDownload : null;
         const href = download?.url ?? platform.href;

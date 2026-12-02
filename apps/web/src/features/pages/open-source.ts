@@ -14,7 +14,7 @@ export const page: FeaturePageBody = {
     },
     {
       heading: "You decide which computer does what",
-      body: "One computer is the server and keeps your chats. Other Mac, Windows or Linux machines can join to run agents, and any browser, the desktop app or the phone app is a screen.",
+      body: "One computer is the server and keeps your chats. Other Mac, Windows or Linux machines can join to run agents, and any browser or the Mac desktop app is a screen. An iPhone app is coming soon.",
       bullets: [
         "One computer can be all three at once",
         "Phones only steer. They run nothing themselves",
@@ -25,7 +25,8 @@ export const page: FeaturePageBody = {
   goodToKnow: [
     {
       label: "License",
-      value: "MIT. Omnyo is built on the open source bb project.",
+      value:
+        "MIT. Omnyo began as a fork of the open source bb project and is developed separately.",
     },
     {
       label: "Needs",

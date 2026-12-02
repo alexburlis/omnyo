@@ -26,16 +26,13 @@ const structuredData = () =>
       downloadUrl: MACOS_DOWNLOAD_URL,
       license: "https://opensource.org/licenses/MIT",
       sameAs: [REPO_URL],
-      publisher: {
-        "@type": "Organization",
-        name: "Omnyo",
-        url: `${SITE_URL}/`,
-      },
+      publisher: { "@id": `${SITE_URL}/#organization` },
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     },
     {
       "@context": "https://schema.org",
       "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
       name: "Omnyo",
       url: `${SITE_URL}/`,
       logo: `${SITE_URL}/logo.png`,

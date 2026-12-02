@@ -38,13 +38,13 @@ export const DIRECT_DOWNLOADS: readonly DirectDownload[] = [
   {
     id: "windows",
     label: "Windows app coming soon",
-    note: "Available now for Mac",
+    note: "Mac app available today",
   },
   {
     id: "ios",
     label: "iPhone app coming soon",
     tabletLabel: "iPad app coming soon",
-    note: "Works in your phone's browser today",
+    note: "Works in your browser today",
   },
 ];
 

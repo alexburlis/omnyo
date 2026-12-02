@@ -94,7 +94,7 @@ export const BEATS = [
     problem: "You step away, and the agent stops to ask a question.",
     title: "Answer from anywhere.",
     detail:
-      "Follow and steer your chats from your phone or any browser with Omnyo connect. Phone notifications wait until you step away from your desk.",
+      "Follow and steer your chats from your phone or any browser with Omnyo connect. With the iPhone app, coming soon, phone notifications wait until you step away from your desk.",
   },
   {
     view: "schedule",

@@ -588,7 +588,7 @@ function FooterBottom({
   return (
     <div className={className}>
       <span>
-        Built on <a href={BB_URL}>bb</a> (MIT License)
+        Began as a fork of <a href={BB_URL}>bb</a> (MIT License)
       </span>
       {showReleases ? <a href={GITHUB_URL}>Releases</a> : null}
       <span>© {year} Omnyo</span>
