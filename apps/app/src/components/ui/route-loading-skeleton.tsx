@@ -7,6 +7,7 @@ import { useEffect, type ReactNode } from "react";
 
 interface RouteLoadingSkeletonProps {
   children?: ReactNode;
+  maxWidthClassName?: string;
   isBoundedPane: boolean;
 }
 
@@ -24,6 +25,7 @@ const STANDALONE_SHELL_BLEED_CLASS =
 export function RouteLoadingSkeleton({
   children,
   isBoundedPane,
+  maxWidthClassName = "max-w-[760px]",
 }: RouteLoadingSkeletonProps) {
   const isCompactViewport = useIsCompactViewport();
   const hasHeaderRow = isBoundedPane || isCompactViewport;
@@ -59,10 +61,20 @@ export function RouteLoadingSkeleton({
           <Skeleton className="h-4 w-40 max-w-[50%]" />
         </div>
       ) : null}
-      <div className="mx-auto min-h-0 w-full max-w-[760px] flex-1 overflow-hidden px-4">
+      <div
+        className={cn(
+          "mx-auto min-h-0 w-full flex-1 overflow-hidden px-4",
+          maxWidthClassName,
+        )}
+      >
         {children}
       </div>
-      <div className="mx-auto w-full max-w-[760px] shrink-0 px-4 pb-4 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)">
+      <div
+        className={cn(
+          "mx-auto w-full shrink-0 px-4 pb-4 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)",
+          maxWidthClassName,
+        )}
+      >
         <Skeleton className="h-24 w-full rounded-xl" />
       </div>
     </div>

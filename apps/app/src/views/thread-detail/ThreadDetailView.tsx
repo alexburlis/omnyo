@@ -116,7 +116,7 @@ import { PageShell } from "@/components/ui/page-shell.js";
 import { LauncherComposer } from "@/components/new-chat-launcher/LauncherComposer";
 import { LazyLauncherComposer } from "@/components/new-chat-launcher/LazyLauncherComposer";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
-import { RouteLoadingSkeleton } from "@/components/ui/route-loading-skeleton";
+import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
 import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
@@ -646,9 +646,9 @@ function LoadingThreadDetailView(
           hasPersistedThreadTimelineDisplay(props.threadId))
       }
       fallback={
-        <RouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+        <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
           <ThreadTimelineLoadingSkeleton />
-        </RouteLoadingSkeleton>
+        </ThreadRouteLoadingSkeleton>
       }
     >
       <ThreadDetailViewInternal {...props} />
@@ -2688,7 +2688,7 @@ function ThreadDetailViewInternal(
 
   if (showReadOnlyCachedTimeline) {
     return (
-      <RouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+      <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
           <p className="py-3 text-center text-sm text-destructive" role="alert">
@@ -2725,7 +2725,7 @@ function ThreadDetailViewInternal(
         ) : (
           <ThreadTimelineLoadingSkeleton />
         )}
-      </RouteLoadingSkeleton>
+      </ThreadRouteLoadingSkeleton>
     );
   }
 

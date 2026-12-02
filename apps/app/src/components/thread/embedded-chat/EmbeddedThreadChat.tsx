@@ -26,7 +26,11 @@ import type { HistoryConfig } from "@/components/promptbox/PromptBoxInternal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
-import { PageShell } from "@/components/ui/page-shell.js";
+import {
+  PageShell,
+  THREAD_TIMELINE_SHELL_PROPS,
+} from "@/components/ui/page-shell.js";
+import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import {
   FollowUpPromptBox,
   type FollowUpComposerProps,
@@ -173,6 +177,8 @@ function EmbeddedThreadChatHostedFooter({
   scrollOverlay,
   surface,
 }: EmbeddedThreadChatHostedFooterProps) {
+  const chatWidthClassName = useChatWidthClassName();
+
   return (
     <CompactionQueuedMessagesProvider
       runtimeStatus={surface.threadRuntimeDisplayStatus}
@@ -189,10 +195,8 @@ function EmbeddedThreadChatHostedFooter({
           animateFollowLatest={
             surface.showOngoingIndicator || surface.activeThinking !== null
           }
-          shellClassName="!mx-0 !mb-0 !mt-0 md:!mx-0 md:!mb-0 md:!mt-0"
-          scrollAreaClassName="scroll-pt-4"
-          contentClassName="gap-2 pt-4"
-          footerClassName="chat-prompt-box"
+          {...THREAD_TIMELINE_SHELL_PROPS}
+          maxWidthClassName={chatWidthClassName}
           footer={footer}
           scrollOverlay={scrollOverlay}
         >
@@ -223,6 +227,7 @@ function EmbeddedThreadChatWithComposer({
   composer,
   conversation,
 }: EmbeddedThreadChatComposerModeProps) {
+  const chatWidthClassName = useChatWidthClassName();
   const systemConfigQuery = useSystemConfig();
 
   const steerActiveThreadOnEnter =
@@ -1141,7 +1146,8 @@ function EmbeddedThreadChatWithComposer({
     </div>
   );
 
-  const maxWidthClassName = measure === "page" ? "max-w-[760px]" : "max-w-none";
+  const maxWidthClassName =
+    measure === "page" ? chatWidthClassName : "max-w-none";
 
   const timelineBody = (
     <ThreadTimelinePanelContent

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
@@ -20,6 +21,8 @@ export function ThreadChatLoadingBody({
   leadingContent: ReactNode;
   variant: "full" | "compact" | "timeline";
 }) {
+  const chatWidthClassName = useChatWidthClassName();
+
   return (
     <div
       role="status"
@@ -28,7 +31,7 @@ export function ThreadChatLoadingBody({
         variant === "timeline"
           ? "px-2 pb-3 pt-3"
           : variant === "full"
-            ? "mx-auto w-full max-w-[760px] px-4 pb-3 pt-4"
+            ? cn("mx-auto w-full px-4 pb-3 pt-4", chatWidthClassName)
             : "px-2 pb-3 pt-4",
       )}
     >

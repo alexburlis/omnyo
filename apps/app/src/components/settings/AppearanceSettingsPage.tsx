@@ -41,6 +41,7 @@ import {
 } from "@/lib/favicon-color-preference";
 import { getRootComposeRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
+import { ChatWidthSetting } from "./ChatWidthSetting";
 import { CodeRendererSettings } from "./CodeRendererSettings";
 import { SidebarThreadListSetting } from "./SidebarThreadListSetting";
 import { SidebarFooterSettings } from "./SidebarFooterSettings";
@@ -415,6 +416,7 @@ export function AppearanceSettingsSection({
       </SettingsSection>
       <SettingsSection title="Interface">
         <div className={SETTINGS_ROW_STACK_CLASS}>
+          <ChatWidthSetting />
           <SidebarThreadListSetting />
           <CodeRendererSettings />
           <SidebarFooterSettings />
