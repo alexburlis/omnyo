@@ -30,6 +30,8 @@ interface LocalPathPickerController {
   isAvailable: boolean;
   hostId: string | null;
   hostName: string | null;
+  /** The machine this app runs on, which owns dropped and picked folders. */
+  localHostId: string | null;
   openPathEntry: (target: ProjectPathDialogTarget) => void;
   openPicker: (target: ProjectPathDialogTarget) => void;
   platform: HostPlatform | null;
@@ -161,6 +163,7 @@ export function useLocalPathPicker({
     isAvailable: hostId != null,
     hostId,
     hostName,
+    localHostId: clientHostId,
     openPathEntry,
     openPicker,
     platform,

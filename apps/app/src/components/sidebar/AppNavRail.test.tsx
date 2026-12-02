@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
+import { appToast } from "@/components/ui/app-toast";
 import { createStore, Provider } from "jotai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -79,6 +80,8 @@ const mocks = vi.hoisted(() => ({
   onNavigate: vi.fn(),
   onNewChat: vi.fn(),
   navigate: (() => {}) as NavigateFunction,
+  openCreateDialog: vi.fn(),
+  openCreateDialogForLocalFolder: vi.fn((_path: string) => true),
 }));
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
@@ -101,7 +104,8 @@ vi.mock("@/hooks/useQuickCreateProject", () => ({
   useQuickCreateProjectController: () => ({
     isAvailable: true,
     isCreating: false,
-    openCreateDialog: vi.fn(),
+    openCreateDialog: mocks.openCreateDialog,
+    openCreateDialogForLocalFolder: mocks.openCreateDialogForLocalFolder,
   }),
 }));
 
@@ -437,6 +441,58 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("opens Add project with a folder dropped anywhere on the rail", async () => {
+    vi.stubGlobal("omnyoDesktop", {
+      platform: "macos",
+      resolveNativeFiles: async () => [
+        { kind: "directory", path: "/Users/me/projects/dropped" },
+      ],
+    });
+    renderRail("/");
+    const rail = screen.getByTestId("app-nav-rail");
+
+    const dataTransfer = {
+      types: ["Files"],
+      files: [new File([""], "dropped")],
+      dropEffect: "none",
+    };
+
+    expect(fireEvent.dragOver(rail, { dataTransfer })).toBe(false);
+    expect(rail.hasAttribute("data-file-drop-active")).toBe(true);
+    fireEvent.drop(railButton("Inbox"), { dataTransfer });
+
+    await waitFor(() =>
+      expect(mocks.openCreateDialogForLocalFolder).toHaveBeenCalledWith(
+        "/Users/me/projects/dropped",
+      ),
+    );
+    expect(mocks.openCreateDialog).not.toHaveBeenCalled();
+    expect(rail.hasAttribute("data-file-drop-active")).toBe(false);
+  });
+
+  it("asks for a folder when files are dropped on the rail", async () => {
+    vi.stubGlobal("omnyoDesktop", {
+      platform: "macos",
+      resolveNativeFiles: async () => [
+        { kind: "file", path: "/Users/me/notes.txt" },
+      ],
+    });
+    const toastError = vi.spyOn(appToast, "error");
+    renderRail("/");
+
+    fireEvent.drop(screen.getByTestId("app-nav-rail"), {
+      dataTransfer: { types: ["Files"], files: [new File(["x"], "notes.txt")] },
+    });
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Drop a folder to add it as a project.",
+      ),
+    );
+    toastError.mockRestore();
+    expect(mocks.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
+  });
+
   it("opens Canvas from the single tile directly below Inbox", () => {
     registerCanvas();
     renderRail("/");

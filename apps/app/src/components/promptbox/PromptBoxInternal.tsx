@@ -23,6 +23,12 @@ import {
 } from "./useComposerTypeaheadMenu";
 import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
 import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
+import {
+  clearFileDropHighlight,
+  isFileDrag,
+  registerComposerFileDrop,
+  showFileDropHighlight,
+} from "@/lib/chat-file-drop";
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import type {
   PromptMentionCommandTrigger,
@@ -2695,6 +2701,92 @@ export function PromptBoxInternal({
     ],
   );
 
+  /**
+   * Places dropped files and folders at the drop point, or at the cursor when
+   * they were dropped elsewhere in the chat.
+   */
+  const dropFiles = (
+    files: File[],
+    point: { left: number; top: number } | null,
+  ) => {
+    const nativeResolver = getNativeFileResolver();
+
+    if (nativeResolver === null) {
+      attachFilesWithHistory(
+        files,
+        undefined,
+        point === null
+          ? undefined
+          : editorRef.current?.view.posAtCoords(point)?.pos,
+      );
+
+      return;
+    }
+
+    if (nativeFilesPendingRef.current) {
+      appToast.error("Wait a moment, then drop the files again.");
+
+      return;
+    }
+
+    const currentEditor = editorRef.current;
+
+    if (currentEditor === null || currentEditor.isDestroyed) return;
+    const activeElement = document.activeElement;
+
+    const position =
+      (point === null
+        ? currentEditor.state.selection.to
+        : currentEditor.view.posAtCoords(point)?.pos) ??
+      currentEditor.state.doc.content.size;
+
+    resolveNativeEditorFiles({
+      nativeResolver,
+      files,
+      editor: currentEditor,
+      doc: currentEditor.state.doc,
+      selection: currentEditor.state.selection,
+      isFocused: () => document.activeElement === activeElement,
+      staleMessage: "The draft changed. Drop the files again.",
+      errorMessage: "The files could not be resolved. Drop them again.",
+      onResolved: (resolved, targetEditor) => {
+        if (resolved.directories.length > 0) {
+          targetEditor
+            .chain()
+            .focus()
+            .setTextSelection(position)
+            .insertContent(
+              promptEditorInlineContentFromValue({
+                text: resolved.directories.join("\n"),
+                mentions: [],
+              }),
+            )
+            .setMeta("uiEvent", "paste")
+            .run();
+        }
+
+        attachFilesWithHistoryRef.current(
+          resolved.files,
+          undefined,
+          resolved.directories.length > 0 ? undefined : position,
+        );
+      },
+    });
+  };
+
+  const dropFilesRef = useLatestRef(dropFiles);
+  const acceptsFileDrops = onAttachFiles !== undefined;
+
+  useEffect(() => {
+    const element = formRef.current;
+
+    if (!element || !acceptsFileDrops) return;
+
+    return registerComposerFileDrop(element, (files) =>
+      dropFilesRef.current(files, null),
+    );
+  }, [acceptsFileDrops, dropFilesRef]);
+
   useEffect(() => {
     const element = formRef.current;
 
@@ -3972,80 +4064,23 @@ export function PromptBoxInternal({
         onDragOver={(event) => {
           if (!onAttachFiles) return;
           event.preventDefault();
+
+          if (isFileDrag(event.dataTransfer))
+            showFileDropHighlight(event.currentTarget);
         }}
         onDrop={(event) => {
           if (!onAttachFiles) return;
           event.preventDefault();
+          clearFileDropHighlight();
 
           if (
             !event.dataTransfer?.files ||
             event.dataTransfer.files.length === 0
           )
             return;
-          const files = Array.from(event.dataTransfer.files);
-          const nativeResolver = getNativeFileResolver();
-
-          if (nativeResolver === null) {
-            attachFilesWithHistory(
-              files,
-              undefined,
-              editorRef.current?.view.posAtCoords({
-                left: event.clientX,
-                top: event.clientY,
-              })?.pos,
-            );
-
-            return;
-          }
-
-          if (nativeFilesPendingRef.current) {
-            appToast.error("Wait a moment, then drop the files again.");
-
-            return;
-          }
-
-          const currentEditor = editorRef.current;
-
-          if (currentEditor === null || currentEditor.isDestroyed) return;
-          const activeElement = document.activeElement;
-
-          const position =
-            currentEditor.view.posAtCoords({
-              left: event.clientX,
-              top: event.clientY,
-            })?.pos ?? currentEditor.state.doc.content.size;
-
-          resolveNativeEditorFiles({
-            nativeResolver,
-            files,
-            editor: currentEditor,
-            doc: currentEditor.state.doc,
-            selection: currentEditor.state.selection,
-            isFocused: () => document.activeElement === activeElement,
-            staleMessage: "The draft changed. Drop the files again.",
-            errorMessage: "The files could not be resolved. Drop them again.",
-            onResolved: (resolved, targetEditor) => {
-              if (resolved.directories.length > 0) {
-                targetEditor
-                  .chain()
-                  .focus()
-                  .setTextSelection(position)
-                  .insertContent(
-                    promptEditorInlineContentFromValue({
-                      text: resolved.directories.join("\n"),
-                      mentions: [],
-                    }),
-                  )
-                  .setMeta("uiEvent", "paste")
-                  .run();
-              }
-
-              attachFilesWithHistoryRef.current(
-                resolved.files,
-                undefined,
-                resolved.directories.length > 0 ? undefined : position,
-              );
-            },
+          dropFiles(Array.from(event.dataTransfer.files), {
+            left: event.clientX,
+            top: event.clientY,
           });
         }}
         className={cn(

@@ -27,6 +27,8 @@ import {
   type OpenAttachmentRequest,
 } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { registerComposerMenuPlugins } from "@/test/fixtures/composer-menu";
+import type { DragEvent } from "react";
+import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { resolveThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import { sdk } from "@/lib/sdk";
 import type { PromptTextMention } from "@omnyo/domain";
@@ -6341,6 +6343,41 @@ describe("thread URL clipboard paste", () => {
 });
 
 describe("native composer file ownership", () => {
+  it("adds a folder dropped elsewhere in the chat to the composer", async () => {
+    vi.stubGlobal("omnyoDesktop", {
+      platform: "macos",
+      resolveNativeFiles: async () => [
+        { kind: "directory", path: "/Users/me/projects/example" },
+      ],
+    });
+    const upload = vi.fn(async (files: File[]) => uploadedAs(files));
+
+    const view = renderPromptBox("Look at ", {
+      upload,
+      targetHostId: "host-local",
+    });
+
+    await focusPromptEnd(view.promptBoxRef);
+    const preventDefault = vi.fn();
+    chatFileDropSurfaceProps.onDrop({
+      currentTarget: document.body,
+      defaultPrevented: false,
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File([""], "example")],
+      },
+      preventDefault,
+    } as unknown as DragEvent<HTMLElement>);
+
+    expect(preventDefault).toHaveBeenCalledOnce();
+    await waitFor(() =>
+      expect(getPromptEditorElement().textContent).toBe(
+        "Look at /Users/me/projects/example",
+      ),
+    );
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it("keeps same-host large files local with distinct paths and undo history", async () => {
     vi.stubGlobal("omnyoDesktop", {
       platform: "macos",

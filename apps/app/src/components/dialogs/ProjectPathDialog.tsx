@@ -37,6 +37,8 @@ import { sdk } from "@/lib/sdk";
 export type ProjectPathDialogTarget =
   | {
       kind: "create";
+      /** A folder already chosen on a machine, such as one dropped onto the rail. */
+      initialSelection?: { hostId: string; path: string };
       select?: {
         onCreated?: (project: Pick<ProjectResponse, "id" | "name">) => void;
       };
@@ -97,7 +99,7 @@ export function ProjectPathDialog({
           <ProjectPathDialogContent
             key={
               target.kind === "create"
-                ? "create"
+                ? `create:${target.initialSelection?.hostId ?? ""}:${target.initialSelection?.path ?? ""}`
                 : `${target.kind}:${target.projectId}`
             }
             target={target}
@@ -200,8 +202,11 @@ export function ProjectPathDialogContent({
     (host) => host.status === "connected",
   )?.id;
 
+  const initialSelection =
+    target.kind === "create" ? (target.initialSelection ?? null) : null;
+
   const [selectedHostIdState, setSelectedHostId] = useState(
-    hostId ?? firstConnectedHostId ?? null,
+    initialSelection?.hostId ?? hostId ?? firstConnectedHostId ?? null,
   );
 
   const selectedHostId =
@@ -230,7 +235,7 @@ export function ProjectPathDialogContent({
   const [selection, setSelection] = useState<{
     hostId: string;
     path: string;
-  } | null>(null);
+  } | null>(initialSelection);
 
   const [browseInOmnyo, setBrowseInOmnyo] = useState(false);
   const [nativePickerPending, setNativePickerPending] = useState(false);
@@ -471,9 +476,18 @@ export function ProjectPathDialogContent({
           <RemotePathBrowser
             key={selectedHostId}
             hostId={selectedHostId}
-            initialPath={target.kind === "update" ? target.currentPath : null}
+            initialPath={
+              target.kind === "update"
+                ? target.currentPath
+                : initialSelection?.hostId === selectedHostId
+                  ? initialSelection.path
+                  : null
+            }
             allowCreateFolder={target.kind === "create"}
-            selectInitialFolder={target.kind === "update"}
+            selectInitialFolder={
+              target.kind === "update" ||
+              initialSelection?.hostId === selectedHostId
+            }
             onDirectoryChange={setHostSelection}
             disabled={busy}
           />

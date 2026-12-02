@@ -1,3 +1,4 @@
+import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
@@ -136,7 +137,10 @@ export function RootComposeSecondaryContent({
   );
 
   return (
-    <div className="-mx-4 -mb-4 -mt-4 flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip md:-mx-5 md:-mb-5 md:-mt-5">
+    <div
+      className="-mx-4 -mb-4 -mt-4 flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip md:-mx-5 md:-mb-5 md:-mt-5"
+      {...chatFileDropSurfaceProps}
+    >
       <SecondaryPanelLayout
         open={isSecondaryPanelOpen}
         onToggle={onToggleSecondaryPanel}

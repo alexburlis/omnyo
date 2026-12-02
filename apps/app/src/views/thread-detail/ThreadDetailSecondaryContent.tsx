@@ -1,3 +1,4 @@
+import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -120,7 +121,10 @@ function ThreadDetailSecondaryContentBody({
   );
 
   return (
-    <div className={threadPageFrameClassName(isBoundedPane)}>
+    <div
+      className={threadPageFrameClassName(isBoundedPane)}
+      {...chatFileDropSurfaceProps}
+    >
       <SecondaryPanelLayout
         open={isSecondaryPanelOpen}
         onToggle={onToggleSecondaryPanel}

@@ -1153,6 +1153,27 @@
   }
 }
 
+/* Files dragged over a drop target: the same tint as the split drop overlay. */
+[data-file-drop-active]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  box-shadow: inset 0 0 0 2px
+    color-mix(in oklab, var(--primary) 55%, transparent);
+  animation: omnyo-file-drop-in var(--motion-duration-fast)
+    var(--motion-ease-out) both;
+}
+
+@keyframes omnyo-file-drop-in {
+  from {
+    opacity: 0;
+  }
+}
+
 [data-composer-working]
   > .omnyo-composer-working-frame
   [data-promptbox]::after {

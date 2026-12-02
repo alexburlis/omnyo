@@ -68,6 +68,42 @@ afterEach(() => {
 });
 
 describe("ProjectPathDialog machine selection", () => {
+  it("opens with a dropped folder already chosen on its machine", () => {
+    nativePicker.hostId = kunst.id;
+    const onSubmit = vi.fn();
+
+    const target = {
+      kind: "create" as const,
+      initialSelection: {
+        hostId: kunst.id,
+        path: "/Users/me/projects/dropped",
+      },
+    };
+
+    render(
+      <ProjectPathDialog
+        target={target}
+        platform="darwin"
+        hostId={atum.id}
+        hostName={atum.name}
+        hosts={[atum, kunst]}
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText("/Users/me/projects/dropped")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Machine" }).textContent,
+    ).toContain("Kunst");
+    fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      target,
+      "/Users/me/projects/dropped",
+      kunst.id,
+    );
+  });
+
   it("offers the system picker on the local Mac and confirms its folder on that machine", async () => {
     nativePicker.hostId = kunst.id;
     nativePicker.pickFolder

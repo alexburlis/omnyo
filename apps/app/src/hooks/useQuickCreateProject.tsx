@@ -44,6 +44,8 @@ interface QuickCreateProjectController {
   isAvailable: boolean;
   isCreating: boolean;
   openCreateDialog: () => void;
+  /** Opens Add project with a folder on this machine chosen; false without one. */
+  openCreateDialogForLocalFolder: (path: string) => boolean;
   openCreateDialogSelectOnly: (
     onCreated?: (project: Pick<ProjectResponse, "id" | "name">) => void,
   ) => boolean;
@@ -124,6 +126,25 @@ export function useQuickCreateProject(): QuickCreateProjectController {
     controller.openPathEntry({ kind: "create" });
   }, [controller]);
 
+  const { onOpen: openProjectPathDialog } = controller.projectPathDialog;
+
+  const { localHostId } = controller;
+
+  const openCreateDialogForLocalFolder = useCallback<
+    QuickCreateProjectController["openCreateDialogForLocalFolder"]
+  >(
+    (path) => {
+      if (localHostId === null) return false;
+      openProjectPathDialog({
+        kind: "create",
+        initialSelection: { hostId: localHostId, path },
+      });
+
+      return true;
+    },
+    [localHostId, openProjectPathDialog],
+  );
+
   const openCreateDialogSelectOnly = useCallback<
     QuickCreateProjectController["openCreateDialogSelectOnly"]
   >(
@@ -143,6 +164,7 @@ export function useQuickCreateProject(): QuickCreateProjectController {
       isAvailable: controller.isAvailable,
       isCreating: false,
       openCreateDialog,
+      openCreateDialogForLocalFolder,
       openCreateDialogSelectOnly,
       platform: controller.platform,
       hostId: controller.hostId,
@@ -151,7 +173,13 @@ export function useQuickCreateProject(): QuickCreateProjectController {
       projectPathDialog: controller.projectPathDialog,
       submitProjectPath: controller.submitProjectPath,
     }),
-    [controller, hosts, openCreateDialog, openCreateDialogSelectOnly],
+    [
+      controller,
+      hosts,
+      openCreateDialog,
+      openCreateDialogForLocalFolder,
+      openCreateDialogSelectOnly,
+    ],
   );
 }
 

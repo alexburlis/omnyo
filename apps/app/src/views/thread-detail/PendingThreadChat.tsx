@@ -1,3 +1,4 @@
+import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { useWaitingToSendEntries } from "@/components/promptbox/banner/WaitingToSendCard";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import {
@@ -80,6 +81,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
       ref={rootRef}
       data-pending-thread-chat=""
       className={threadPageFrameClassName(isBoundedPane)}
+      {...chatFileDropSurfaceProps}
       onFocus={(event) => insertTypeAheadOnEditorFocus(event, promptBoxRef)}
     >
       {reservesHeaderRow ? (

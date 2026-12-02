@@ -80,6 +80,7 @@ import { useProjectSidebarItems } from "@/lib/plugin-project-sidebar-items";
 import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
 import { InboxRailTile, ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
+import { useRailFolderDrop } from "./useRailFolderDrop";
 import {
   SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
   useLocationProject,
@@ -696,6 +697,7 @@ export function AppNavRail({
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
+  const folderDrop = useRailFolderDrop(!isChatOnlyMember);
 
   const primaryPanels = useMemo(
     () => getPrimaryPluginNavPanels(navPanelChrome),
@@ -798,6 +800,8 @@ export function AppNavRail({
     <div
       ref={railRef}
       data-testid="app-nav-rail"
+      onDragOver={folderDrop.onDragOver}
+      onDrop={folderDrop.onDrop}
       className={cn(
         "relative z-10 flex min-h-0 flex-1 flex-col",
         NAV_RAIL_WIDTH_CLASS,
