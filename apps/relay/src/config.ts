@@ -98,6 +98,7 @@ export interface RelayConfig {
   backupPushUrl: string | null;
   securityContact: string;
   publicAssetCdnOrigin?: string | null;
+  publicAssetUploadToken?: string | null;
 }
 
 export class RelayConfigError extends Error {
@@ -365,6 +366,19 @@ const sharedSchema = z.object({
 
       return url.origin;
     }),
+  PUBLIC_ASSET_UPLOAD_TOKEN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value === undefined || value === "" ? null : value))
+    .pipe(
+      z
+        .string()
+        .min(MIN_AUTH_SECRET_LENGTH, {
+          error: `must be at least ${MIN_AUTH_SECRET_LENGTH} characters`,
+        })
+        .nullable(),
+    ),
 });
 
 const proxyProtocolSchema = z.object({
@@ -564,5 +578,6 @@ export function parseRelayConfig(
     securityContact:
       values.RELAY_SECURITY_CONTACT ?? `abuse@${values.BASE_DOMAIN}`,
     publicAssetCdnOrigin: values.PUBLIC_ASSET_CDN_ORIGIN,
+    publicAssetUploadToken: values.PUBLIC_ASSET_UPLOAD_TOKEN,
   };
 }

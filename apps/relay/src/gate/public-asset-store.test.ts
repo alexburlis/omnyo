@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,10 +11,15 @@ import { join } from "node:path";
 import {
   brotliCompressSync,
   brotliDecompressSync,
+  gunzipSync,
   gzipSync,
 } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPublicAssetStore } from "./public-asset-store.js";
+import {
+  MAX_UPLOAD_ASSET_BYTES,
+  PublicAssetUploadError,
+  createPublicAssetStore,
+} from "./public-asset-store.js";
 
 const tempDirs: string[] = [];
 
@@ -253,5 +259,193 @@ describe("public asset store", () => {
     expect(untouched.headers.get("x-omnyo-asset-cdn")).toBeNull();
     expect(untouched.headers.get("etag")).toBe('"keep-me"');
     expect(await untouched.text()).toBe(mismatchedHtml);
+  });
+
+  it("verifies inline script /assets/ references before rewriting HTML", async () => {
+    const dataDir = makeTempDir("omnyo-pub-inline-data-");
+    const bundleDir = makeTempDir("omnyo-pub-inline-bundle-");
+
+    writeBundle(bundleDir, {
+      entryAsset: "app-Entry123.js",
+      files: ["app-Entry123.js", "startup-workspace-Ab12.js"],
+    });
+
+    const store = createPublicAssetStore({ bundleDir, dataDir });
+
+    const validInlineHtml = [
+      "<!doctype html><html><head>",
+      '<script type="module" crossorigin src="/assets/app-Entry123.js"></script>',
+      '<script>(function(){const urls=["/assets/startup-workspace-Ab12.js"];})()</script>',
+      "</head><body></body></html>",
+    ].join("");
+
+    const rewritten = await store.rewriteHtmlIfMatched(
+      new Response(validInlineHtml, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+      "https://assets.omnyo.link",
+    );
+
+    expect(rewritten.headers.get("x-omnyo-asset-cdn")).toBe("hit");
+    expect(await rewritten.text()).toContain(
+      '"https://assets.omnyo.link/assets/startup-workspace-Ab12.js"',
+    );
+
+    const missingInlineHtml = [
+      "<!doctype html><html><head>",
+      '<script type="module" crossorigin src="/assets/app-Entry123.js"></script>',
+      '<script>(function(){const urls=["/assets/startup-thread-Missing99.js"];})()</script>',
+      "</head><body></body></html>",
+    ].join("");
+
+    const untouched = await store.rewriteHtmlIfMatched(
+      new Response(missingInlineHtml, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+      "https://assets.omnyo.link",
+    );
+
+    expect(untouched.headers.get("x-omnyo-asset-cdn")).toBeNull();
+    expect(await untouched.text()).toBe(missingInlineHtml);
+  });
+
+  it("supports delta upload staging, compressed variants, atomic commit, grace protection, and hot reload", async () => {
+    let clockMs = Date.now();
+    const dataDir = makeTempDir("omnyo-pub-upload-data-");
+
+    const store = createPublicAssetStore({
+      dataDir,
+      maxManifests: 1,
+      now: () => clockMs,
+      pruneGraceMs: 60_000,
+    });
+
+    expect(store.missingFiles(["app-U1.js", "chunk-U1.js", "app-U1.js"])).toEqual([
+      "app-U1.js",
+      "chunk-U1.js",
+    ]);
+
+    expect(() => store.missingFiles(["../secret.json"])).toThrowError(
+      PublicAssetUploadError,
+    );
+
+    const entryCode = Buffer.from('console.log("u1-entry");', "utf8");
+    const brBytes = brotliCompressSync(entryCode);
+
+    const stagedBr = store.stageFile({
+      filename: "app-U1.js",
+      bytes: new Uint8Array(brBytes),
+      precompressed: "br",
+    });
+
+    expect(stagedBr).toEqual({
+      filename: "app-U1.js",
+      rawBytes: entryCode.byteLength,
+      hasBr: true,
+      hasGz: true,
+    });
+    expect(readFileSync(join(dataDir, "assets", "app-U1.js.br"))).toEqual(brBytes);
+    expect(gunzipSync(readFileSync(join(dataDir, "assets", "app-U1.js.gz")))).toEqual(
+      entryCode,
+    );
+
+    const fontBytes = Buffer.from("woff2-binary", "utf8");
+
+    const stagedRaw = store.stageFile({
+      filename: "font-U1.woff2",
+      bytes: new Uint8Array(fontBytes),
+      precompressed: null,
+    });
+
+    expect(stagedRaw).toEqual({
+      filename: "font-U1.woff2",
+      rawBytes: fontBytes.byteLength,
+      hasBr: false,
+      hasGz: false,
+    });
+
+    expect(() =>
+      store.stageFile({
+        filename: "bad.js",
+        bytes: new Uint8Array([0xff, 0x00, 0x11]),
+        precompressed: "br",
+      }),
+    ).toThrowError(
+      expect.objectContaining({ code: "invalid-compressed-body" }),
+    );
+
+    expect(() =>
+      store.stageFile({
+        filename: "too-big.js",
+        bytes: new Uint8Array(MAX_UPLOAD_ASSET_BYTES + 1),
+      }),
+    ).toThrowError(expect.objectContaining({ code: "file-too-large" }));
+
+    expect(() =>
+      store.commitManifest({
+        entryAsset: "app-U1.js",
+        files: ["app-U1.js", "missing-chunk.js"],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        code: "missing-assets",
+        missing: ["missing-chunk.js"],
+      }),
+    );
+
+    store.stageFile({
+      filename: "inflight-U2.js",
+      bytes: new Uint8Array(Buffer.from('console.log("u2");', "utf8")),
+    });
+
+    const committed = store.commitManifest({
+      entryAsset: "app-U1.js",
+      files: ["app-U1.js", "font-U1.woff2"],
+    });
+
+    expect(committed).toEqual({
+      entryAsset: "app-U1.js",
+      fileCount: 2,
+      manifestCount: 1,
+    });
+    expect(existsSync(join(dataDir, "assets", "inflight-U2.js"))).toBe(true);
+    expect(store.missingFiles(["app-U1.js", "new-U1.js"])).toEqual(["new-U1.js"]);
+
+    const served = store.serve(
+      new Request("https://assets.omnyo.link/assets/app-U1.js", {
+        headers: { "accept-encoding": "br" },
+      }),
+      new URL("https://assets.omnyo.link/assets/app-U1.js"),
+    );
+
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-encoding")).toBe("br");
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(brBytes);
+
+    const htmlRes = await store.rewriteHtmlIfMatched(
+      new Response(
+        '<!doctype html><html><head><script type="module" crossorigin src="/assets/app-U1.js"></script></head></html>',
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+      "https://assets.omnyo.link",
+    );
+
+    expect(htmlRes.headers.get("x-omnyo-asset-cdn")).toBe("hit");
+
+    clockMs += 120_000;
+    store.stageFile({
+      filename: "app-U2.js",
+      bytes: new Uint8Array(Buffer.from('console.log("app2");', "utf8")),
+    });
+    store.commitManifest({
+      entryAsset: "app-U2.js",
+      files: ["app-U2.js"],
+    });
+
+    expect(store.hasManifest("app-U2.js")).toBe(true);
+    expect(store.hasManifest("app-U1.js")).toBe(false);
+    expect(existsSync(join(dataDir, "assets", "app-U1.js"))).toBe(false);
   });
 });

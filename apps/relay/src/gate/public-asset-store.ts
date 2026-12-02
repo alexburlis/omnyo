@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -24,6 +25,12 @@ import {
 
 const DEFAULT_MAX_MANIFESTS = 25;
 
+export const MAX_UPLOAD_ASSET_BYTES = 16 * 1024 * 1024;
+
+export const MAX_MANIFEST_FILES = 5000;
+
+export const DEFAULT_RUNTIME_PRUNE_GRACE_MS = 15 * 60 * 1000;
+
 const MAX_HTML_REWRITE_BYTES = 256 * 1024;
 
 const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
@@ -40,7 +47,36 @@ const PREFETCH_MANIFEST_RE =
 const TAG_ATTR_ASSET_RE =
   /\b(?:src|href)=["']\/assets\/([^"'?#]+)["']/giu;
 
+const QUOTED_ASSET_REF_RE = /(["'])\/assets\/([^"'?#]+)\1/gu;
+
 const QUOTED_ASSET_PREFIX_RE = /(["'])\/assets\//gu;
+
+export type PublicAssetUploadErrorCode =
+  | "invalid-filename"
+  | "invalid-compressed-body"
+  | "file-too-large"
+  | "invalid-manifest"
+  | "missing-assets"
+  | "too-many-files";
+
+export class PublicAssetUploadError extends Error {
+  readonly code: PublicAssetUploadErrorCode;
+  readonly missing?: readonly string[];
+
+  constructor(
+    code: PublicAssetUploadErrorCode,
+    message: string,
+    missing?: readonly string[],
+  ) {
+    super(message);
+    this.name = "PublicAssetUploadError";
+    this.code = code;
+
+    if (missing !== undefined) {
+      this.missing = missing;
+    }
+  }
+}
 
 export interface PublicAssetManifest {
   readonly entryAsset: string;
@@ -51,6 +87,8 @@ export interface CreatePublicAssetStoreOptions {
   readonly bundleDir?: string;
   readonly dataDir: string;
   readonly maxManifests?: number;
+  readonly now?: () => number;
+  readonly pruneGraceMs?: number;
 }
 
 export interface PublicAssetStore {
@@ -61,6 +99,17 @@ export interface PublicAssetStore {
   ): Promise<Response>;
   hasManifest(entryAsset: string): boolean;
   manifestCount(): number;
+  missingFiles(files: readonly string[]): string[];
+  stageFile(input: {
+    filename: string;
+    bytes: Uint8Array;
+    precompressed?: "br" | null;
+  }): { filename: string; rawBytes: number; hasBr: boolean; hasGz: boolean };
+  commitManifest(manifest: PublicAssetManifest): {
+    entryAsset: string;
+    fileCount: number;
+    manifestCount: number;
+  };
 }
 
 interface StoredAssetEntry {
@@ -71,7 +120,7 @@ interface StoredAssetEntry {
   readonly etagBase: string;
 }
 
-function isValidAssetFilename(name: string): boolean {
+export function isValidAssetFilename(name: string): boolean {
   if (!SAFE_ASSET_FILENAME_RE.test(name)) return false;
 
   return (
@@ -110,7 +159,7 @@ function contentTypeForAsset(filename: string): string {
   }
 }
 
-function parseManifestJson(raw: string): PublicAssetManifest | null {
+export function parseManifestJson(raw: string): PublicAssetManifest | null {
   try {
     const parsed: unknown = JSON.parse(raw);
 
@@ -274,6 +323,20 @@ function extractVerifiedAssetTargets(html: string): {
     requiredFiles.push(file);
   }
 
+  const htmlWithoutImportmap = html.replace(IMPORTMAP_RE, "");
+
+  for (const match of htmlWithoutImportmap.matchAll(QUOTED_ASSET_REF_RE)) {
+    const ref = match[2];
+
+    if (ref === undefined) continue;
+
+    const normalized = normalizeAssetReference(`/assets/${ref}`);
+
+    if (normalized === null) return null;
+
+    requiredFiles.push(normalized);
+  }
+
   return { entryAsset, requiredFiles };
 }
 
@@ -344,6 +407,11 @@ export function createPublicAssetStore(
   options: CreatePublicAssetStoreOptions,
 ): PublicAssetStore {
   const maxManifests = options.maxManifests ?? DEFAULT_MAX_MANIFESTS;
+  const now = options.now ?? Date.now;
+
+  const runtimePruneGraceMs =
+    options.pruneGraceMs ?? DEFAULT_RUNTIME_PRUNE_GRACE_MS;
+
   const assetsDir = join(options.dataDir, "assets");
   const manifestsDir = join(options.dataDir, "manifests");
 
@@ -352,6 +420,63 @@ export function createPublicAssetStore(
 
   const manifests = new Map<string, Set<string>>();
   const storedAssets = new Map<string, StoredAssetEntry>();
+
+  const etagCache = new Map<
+    string,
+    { size: number; mtimeMs: number; etagBase: string }
+  >();
+
+  let tmpSeq = 0;
+
+  function writeAtomic(destPath: string, data: Uint8Array | string): void {
+    tmpSeq += 1;
+    const tmpPath = `${destPath}.${process.pid}.${tmpSeq}.tmp`;
+
+    try {
+      if (typeof data === "string") {
+        writeFileSync(tmpPath, data, "utf8");
+      } else {
+        writeFileSync(tmpPath, data);
+      }
+
+      renameSync(tmpPath, destPath);
+    } catch (error) {
+      if (existsSync(tmpPath)) {
+        try {
+          unlinkSync(tmpPath);
+        } catch {}
+      }
+
+      throw error;
+    }
+  }
+
+  function validateFileList(
+    files: readonly string[],
+    errorCode: "invalid-filename" | "invalid-manifest",
+  ): string[] {
+    if (files.length > MAX_MANIFEST_FILES) {
+      throw new PublicAssetUploadError(
+        "too-many-files",
+        `Manifest exceeds ${MAX_MANIFEST_FILES} files`,
+      );
+    }
+
+    const unique = new Set<string>();
+
+    for (const file of files) {
+      if (typeof file !== "string" || !isValidAssetFilename(file)) {
+        throw new PublicAssetUploadError(
+          errorCode,
+          `Invalid asset filename: ${String(file)}`,
+        );
+      }
+
+      unique.add(file);
+    }
+
+    return [...unique].sort();
+  }
 
   function ingestBundleDir(bundleDir: string): string | null {
     const manifestPath = join(bundleDir, "manifest.json");
@@ -376,16 +501,20 @@ export function createPublicAssetStore(
       copyVariantIfPresent(`${sourcePath}.gz`, `${destPath}.gz`);
     }
 
-    writeFileSync(
+    writeAtomic(
       join(manifestsDir, `${manifest.entryAsset}.json`),
       `${JSON.stringify(manifest, null, 2)}\n`,
-      "utf8",
     );
 
     return manifest.entryAsset;
   }
 
-  function loadAndPrune(pinnedEntryAsset: string | null): void {
+  function loadAndPrune(
+    pinnedEntryAsset: string | null,
+    pruneGraceMs: number,
+  ): void {
+    const cutoffMs = now() - pruneGraceMs;
+
     const manifestRecords: Array<{
       manifest: PublicAssetManifest;
       fileName: string;
@@ -393,9 +522,20 @@ export function createPublicAssetStore(
     }> = [];
 
     for (const entry of readdirSync(manifestsDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      if (!entry.isFile()) continue;
 
       const fullPath = join(manifestsDir, entry.name);
+
+      if (entry.name.endsWith(".tmp")) {
+        if (pruneGraceMs === 0 || statSync(fullPath).mtimeMs <= cutoffMs) {
+          unlinkSync(fullPath);
+        }
+
+        continue;
+      }
+
+      if (!entry.name.endsWith(".json")) continue;
+
       const parsed = parseManifestJson(readFileSync(fullPath, "utf8"));
 
       if (parsed === null) {
@@ -450,14 +590,28 @@ export function createPublicAssetStore(
     for (const entry of readdirSync(assetsDir, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
 
+      const fullPath = join(assetsDir, entry.name);
+
+      if (entry.name.endsWith(".tmp")) {
+        if (pruneGraceMs === 0 || statSync(fullPath).mtimeMs <= cutoffMs) {
+          unlinkSync(fullPath);
+        }
+
+        continue;
+      }
+
       const baseName = entry.name.endsWith(".br")
         ? entry.name.slice(0, -3)
         : entry.name.endsWith(".gz")
           ? entry.name.slice(0, -3)
           : entry.name;
 
-      if (!retainedFiles.has(baseName)) {
-        unlinkSync(join(assetsDir, entry.name));
+      if (
+        !retainedFiles.has(baseName) &&
+        (pruneGraceMs === 0 || statSync(fullPath).mtimeMs <= cutoffMs)
+      ) {
+        etagCache.delete(baseName);
+        unlinkSync(fullPath);
       }
     }
 
@@ -466,10 +620,29 @@ export function createPublicAssetStore(
       const brPath = existsSync(`${filePath}.br`) ? `${filePath}.br` : null;
       const gzPath = existsSync(`${filePath}.gz`) ? `${filePath}.gz` : null;
 
-      const etagBase = createHash("sha256")
-        .update(readFileSync(filePath))
-        .digest("hex")
-        .slice(0, 16);
+      const stats = statSync(filePath);
+      const cached = etagCache.get(file);
+
+      let etagBase: string;
+
+      if (
+        cached !== undefined &&
+        cached.size === stats.size &&
+        cached.mtimeMs === stats.mtimeMs
+      ) {
+        etagBase = cached.etagBase;
+      } else {
+        etagBase = createHash("sha256")
+          .update(readFileSync(filePath))
+          .digest("hex")
+          .slice(0, 16);
+
+        etagCache.set(file, {
+          size: stats.size,
+          mtimeMs: stats.mtimeMs,
+          etagBase,
+        });
+      }
 
       storedAssets.set(file, {
         filePath,
@@ -484,7 +657,7 @@ export function createPublicAssetStore(
   const pinned =
     options.bundleDir !== undefined ? ingestBundleDir(options.bundleDir) : null;
 
-  loadAndPrune(pinned);
+  loadAndPrune(pinned, 0);
 
   return {
     hasManifest(entryAsset) {
@@ -493,6 +666,139 @@ export function createPublicAssetStore(
 
     manifestCount() {
       return manifests.size;
+    },
+
+    missingFiles(files) {
+      const uniqueFiles = validateFileList(files, "invalid-filename");
+
+      return uniqueFiles.filter((file) => !existsSync(join(assetsDir, file)));
+    },
+
+    stageFile({ filename, bytes, precompressed = null }) {
+      if (!isValidAssetFilename(filename)) {
+        throw new PublicAssetUploadError(
+          "invalid-filename",
+          `Invalid asset filename: ${filename}`,
+        );
+      }
+
+      if (bytes.byteLength > MAX_UPLOAD_ASSET_BYTES) {
+        throw new PublicAssetUploadError(
+          "file-too-large",
+          `Asset exceeds ${MAX_UPLOAD_ASSET_BYTES} bytes`,
+        );
+      }
+
+      const destPath = join(assetsDir, filename);
+      etagCache.delete(filename);
+
+      if (precompressed === "br") {
+        let raw: Buffer;
+
+        try {
+          raw = brotliDecompressSync(bytes, {
+            maxOutputLength: MAX_UPLOAD_ASSET_BYTES,
+          });
+        } catch (error) {
+          const code =
+            error instanceof RangeError ||
+            (error instanceof Error &&
+              "code" in error &&
+              error.code === "ERR_BUFFER_TOO_LARGE")
+              ? "file-too-large"
+              : "invalid-compressed-body";
+
+          throw new PublicAssetUploadError(
+            code,
+            code === "file-too-large"
+              ? `Decompressed asset exceeds ${MAX_UPLOAD_ASSET_BYTES} bytes`
+              : "Invalid brotli-compressed asset payload",
+          );
+        }
+
+        const gz = gzipSync(raw, { level: 6 });
+
+        writeAtomic(destPath, raw);
+        writeAtomic(`${destPath}.br`, bytes);
+        writeAtomic(`${destPath}.gz`, gz);
+
+        return {
+          filename,
+          rawBytes: raw.byteLength,
+          hasBr: true,
+          hasGz: true,
+        };
+      }
+
+      writeAtomic(destPath, bytes);
+
+      for (const suffix of [".br", ".gz"]) {
+        const variantPath = `${destPath}${suffix}`;
+
+        if (existsSync(variantPath)) {
+          unlinkSync(variantPath);
+        }
+      }
+
+      return {
+        filename,
+        rawBytes: bytes.byteLength,
+        hasBr: false,
+        hasGz: false,
+      };
+    },
+
+    commitManifest(manifest) {
+      if (
+        typeof manifest.entryAsset !== "string" ||
+        !isValidAssetFilename(manifest.entryAsset)
+      ) {
+        throw new PublicAssetUploadError(
+          "invalid-manifest",
+          "Invalid manifest entryAsset",
+        );
+      }
+
+      if (!Array.isArray(manifest.files)) {
+        throw new PublicAssetUploadError(
+          "invalid-manifest",
+          "Manifest files must be an array",
+        );
+      }
+
+      const uniqueFiles = validateFileList(manifest.files, "invalid-manifest");
+
+      if (!uniqueFiles.includes(manifest.entryAsset)) {
+        throw new PublicAssetUploadError(
+          "invalid-manifest",
+          "Manifest entryAsset must be listed in files",
+        );
+      }
+
+      const missing = uniqueFiles.filter(
+        (file) => !existsSync(join(assetsDir, file)),
+      );
+
+      if (missing.length > 0) {
+        throw new PublicAssetUploadError(
+          "missing-assets",
+          `Manifest references ${missing.length} missing asset(s)`,
+          missing,
+        );
+      }
+
+      writeAtomic(
+        join(manifestsDir, `${manifest.entryAsset}.json`),
+        `${JSON.stringify({ entryAsset: manifest.entryAsset, files: uniqueFiles }, null, 2)}\n`,
+      );
+
+      loadAndPrune(manifest.entryAsset, runtimePruneGraceMs);
+
+      return {
+        entryAsset: manifest.entryAsset,
+        fileCount: uniqueFiles.length,
+        manifestCount: manifests.size,
+      };
     },
 
     serve(request, url) {

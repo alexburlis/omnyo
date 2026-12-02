@@ -545,6 +545,7 @@ export async function startRelay(
       auth: relayAuth.service,
       log,
       now,
+      publicAssets,
     });
 
     const handlers = createPublicHandlers({
