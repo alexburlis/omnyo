@@ -646,3 +646,26 @@ it("rechecks the head commit each time the merge dialog opens", async () => {
     },
   );
 }, 30_000);
+
+it("scopes the thread Pull Requests tab to the thread project's repositories", async () => {
+  const app = await loadPluginApp(() => import("../app"));
+  const tab = app.threadPanelActions[0]!;
+  const slot = renderSlot(
+    tab,
+    { threadId: "thr-widgets", params: null },
+    {
+      rpc: rpc({
+        pullForThread: () => ({ pull: null }),
+        threadRepos: () => ({ repos: ["acme/widgets"] }),
+      }),
+    },
+  );
+
+  try {
+    expect(await slot.findByText("Update tailwind")).toBeTruthy();
+    expect(slot.queryByText("Bump next [SECURITY]")).toBeNull();
+    expect(slot.getByRole("combobox", { name: "Repository" })).toBeTruthy();
+  } finally {
+    slot.lifecycle.unmount();
+  }
+}, 30_000);

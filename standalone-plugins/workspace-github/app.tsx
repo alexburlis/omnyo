@@ -1101,7 +1101,75 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   );
 }
 
-function PullPicker({ onPick }: { onPick: (repo: string, number: number) => void }) {
+const ALL_REPOS = "all";
+const PROJECT_REPOS = "project";
+
+function defaultPullScope(projectRepos: string[]): string {
+  if (projectRepos.length === 0) return ALL_REPOS;
+  if (projectRepos.length === 1) return projectRepos[0]!;
+  return PROJECT_REPOS;
+}
+
+function scopeIncludes(scope: string, projectRepos: string[], repo: string): boolean {
+  if (scope === ALL_REPOS) return true;
+  if (scope === PROJECT_REPOS) return projectRepos.includes(repo);
+  return scope === repo;
+}
+
+function scopeLabel(scope: string): string {
+  if (scope === ALL_REPOS) return "the tracked repositories";
+  if (scope === PROJECT_REPOS) return "this project's repositories";
+  return scope;
+}
+
+function PullScopeSelect({
+  scope,
+  projectRepos,
+  onScopeChange,
+}: {
+  scope: string;
+  projectRepos: string[];
+  onScopeChange: (scope: string) => void;
+}) {
+  const { status } = useStatus();
+  const repos = useMemo(() => {
+    const tracked = status?.repos.map((entry) => entry.repo) ?? [];
+    return [...projectRepos, ...tracked.filter((repo) => !projectRepos.includes(repo))];
+  }, [status, projectRepos]);
+
+  if (repos.length <= 1) return null;
+
+  return (
+    <Select value={scope} onValueChange={onScopeChange}>
+      <SelectTrigger aria-label="Repository" className="h-8 w-full text-sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {projectRepos.length > 1 ? (
+          <SelectItem value={PROJECT_REPOS}>
+            This project ({projectRepos.length} repos)
+          </SelectItem>
+        ) : null}
+        {repos.map((repo) => (
+          <SelectItem key={repo} value={repo}>
+            {repo}
+          </SelectItem>
+        ))}
+        <SelectItem value={ALL_REPOS}>All repositories</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function PullPicker({
+  scope,
+  projectRepos,
+  onPick,
+}: {
+  scope: string;
+  projectRepos: string[];
+  onPick: (repo: string, number: number) => void;
+}) {
   const [model] = useState(() => new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000));
   const { items, error } = useItems(model);
 
@@ -1109,10 +1177,15 @@ function PullPicker({ onPick }: { onPick: (repo: string, number: number) => void
 
   if (items === null) return <ListLoading />;
 
-  const open = items.filter((item) => item.kind === "pr" && item.state === "OPEN");
+  const open = items.filter(
+    (item) =>
+      item.kind === "pr" &&
+      item.state === "OPEN" &&
+      scopeIncludes(scope, projectRepos, item.repo),
+  );
 
   if (open.length === 0) {
-    return <EmptyState message="No open pull requests in the tracked repositories." />;
+    return <EmptyState message={`No open pull requests in ${scopeLabel(scope)}.`} />;
   }
 
   return (
@@ -1143,25 +1216,35 @@ type SelectedPull = {
 type PullTabState =
   | { kind: "loading"; threadId: string }
   | { kind: "failed"; threadId: string }
-  | { kind: "unlinked"; threadId: string }
-  | { kind: "selected"; threadId: string; pull: SelectedPull };
+  | { kind: "unlinked"; threadId: string; projectRepos: string[] }
+  | { kind: "selected"; threadId: string; pull: SelectedPull; projectRepos: string[] };
 
 function PullPanelTab({ threadId }: PluginThreadPanelProps) {
   const rpc = useRpc<typeof githubRpcContract>();
   const [attempt, setAttempt] = useState(0);
+  const [chosenScope, setChosenScope] = useState<string | null>(null);
   const [tab, setTab] = useState<PullTabState>(() => ({ kind: "loading", threadId }));
 
   useEffect(() => {
     let cancelled = false;
+    setChosenScope(null);
     setTab({ kind: "loading", threadId });
-    rpc.call("pullForThread", { threadId }).then(
-      (result) => {
+    Promise.all([
+      rpc.call("pullForThread", { threadId }),
+      rpc.call("threadRepos", { threadId }).catch(() => ({ repos: [] })),
+    ]).then(
+      ([pullResult, reposResult]) => {
         if (cancelled) return;
 
-        if (result.pull !== null) {
-          setTab({ kind: "selected", threadId, pull: result.pull });
+        if (pullResult.pull !== null) {
+          setTab({
+            kind: "selected",
+            threadId,
+            pull: pullResult.pull,
+            projectRepos: reposResult.repos,
+          });
         } else {
-          setTab({ kind: "unlinked", threadId });
+          setTab({ kind: "unlinked", threadId, projectRepos: reposResult.repos });
         }
       },
       () => {
@@ -1190,19 +1273,35 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
           </Button>
         </div>
       );
-    case "unlinked":
+    case "unlinked": {
+      const scope = chosenScope ?? defaultPullScope(activeTab.projectRepos);
       return (
         <div className="flex flex-col gap-3 p-1">
-          <p className="text-xs text-muted-foreground">
-            No pull request is linked to this chat yet. Pick one:
-          </p>
+          <div className="sticky -top-4 z-10 -mt-4 flex flex-col gap-3 bg-sidebar pt-4 pb-1">
+            <p className="text-xs text-muted-foreground">
+              No pull request is linked to this chat yet. Pick one:
+            </p>
+            <PullScopeSelect
+              scope={scope}
+              projectRepos={activeTab.projectRepos}
+              onScopeChange={setChosenScope}
+            />
+          </div>
           <PullPicker
+            scope={scope}
+            projectRepos={activeTab.projectRepos}
             onPick={(repo, number) =>
-              setTab({ kind: "selected", threadId, pull: { repo, number, environmentId: null } })
+              setTab({
+                kind: "selected",
+                threadId,
+                pull: { repo, number, environmentId: null },
+                projectRepos: activeTab.projectRepos,
+              })
             }
           />
         </div>
       );
+    }
     case "selected":
       return (
         <PullInspector
@@ -1212,7 +1311,12 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
           navigation={{
             layout: "thread",
             backLabel: "All PRs",
-            onBack: () => setTab({ kind: "unlinked", threadId }),
+            onBack: () =>
+              setTab({
+                kind: "unlinked",
+                threadId,
+                projectRepos: activeTab.projectRepos,
+              }),
           }}
         />
       );

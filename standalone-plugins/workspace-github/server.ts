@@ -136,6 +136,21 @@ const syncResultSchema = z
 
 const okResultSchema = z.object({ ok: z.literal(true) }).strict();
 
+function sliceUtf16Head(value: string, maxChars: number): string {
+  let end = Math.min(value.length, Math.max(0, maxChars));
+
+  if (end > 0) {
+    const high = value.charCodeAt(end - 1);
+    const low = value.charCodeAt(end);
+
+    if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) {
+      end -= 1;
+    }
+  }
+
+  return value.slice(0, end);
+}
+
 const commentSchema = z
   .object({ author: z.string(), body: z.string(), createdAt: z.string() })
   .strict();
@@ -339,6 +354,10 @@ export const githubRpcContract = defineRpcContract({
   commentPull: {
     input: itemInputSchema.extend({ body: nonBlankStringSchema }).strict(),
     output: okResultSchema,
+  },
+  threadRepos: {
+    input: z.object({ threadId: z.string().min(1) }).strict(),
+    output: z.object({ repos: z.array(repoNameSchema) }).strict(),
   },
   pullForThread: {
     input: z.object({ threadId: z.string().min(1) }).strict(),
@@ -1155,6 +1174,7 @@ export default async function plugin(api: PluginApi) {
 
   type CatalogSnapshot = {
     repos: RepoInfo[];
+    projectRepos: Map<string, string[]>;
     projects: { id: string; name: string }[];
     warnings: string[];
     notices: string[];
@@ -1163,6 +1183,7 @@ export default async function plugin(api: PluginApi) {
 
   const emptyCatalog: CatalogSnapshot = {
     repos: [],
+    projectRepos: new Map(),
     projects: [],
     warnings: [],
     notices: [],
@@ -1247,6 +1268,7 @@ export default async function plugin(api: PluginApi) {
     const callSignal = combineSignals(signal);
     callSignal.throwIfAborted();
     const byRepo = new Map<string, RepoInfo>();
+    const projectRepos = new Map<string, string[]>();
     const warnings: string[] = [];
     const notices: string[] = [];
 
@@ -1348,8 +1370,19 @@ export default async function plugin(api: PluginApi) {
 
         const repo = canonicalRepo(entry.repo);
 
-        if (owner !== undefined && !byRepo.has(repo.toLowerCase())) {
-          byRepo.set(repo.toLowerCase(), { repo, projectId: owner.projectId });
+        if (owner !== undefined) {
+          if (!byRepo.has(repo.toLowerCase())) {
+            byRepo.set(repo.toLowerCase(), { repo, projectId: owner.projectId });
+          }
+
+          for (const source of roots) {
+            if (source.path !== owner.path) continue;
+            const ownRepos = projectRepos.get(source.projectId) ?? [];
+
+            if (!ownRepos.includes(repo)) {
+              projectRepos.set(source.projectId, [...ownRepos, repo]);
+            }
+          }
         }
       }
     }
@@ -1381,6 +1414,7 @@ export default async function plugin(api: PluginApi) {
 
     return {
       repos,
+      projectRepos,
       projects: projectList,
       warnings,
       notices,
@@ -1541,6 +1575,7 @@ export default async function plugin(api: PluginApi) {
     `ALTER TABLE items ADD COLUMN pull_review TEXT`,
     `ALTER TABLE items ADD COLUMN pull_merge TEXT`,
     `ALTER TABLE items ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`,
+    `CREATE INDEX IF NOT EXISTS items_kind_state_updated_number ON items (kind, state, updated_at, number)`,
   ]);
 
   function parseStringArray(raw: string): string[] {
@@ -1577,9 +1612,10 @@ export default async function plugin(api: PluginApi) {
     state?: "open" | "closed";
     assignee?: string;
     includeBody?: boolean;
+    limit?: number;
   }): CachedItem[] {
     const clauses: string[] = [];
-    const params: string[] = [];
+    const params: Array<string | number> = [];
 
     if (options.kind !== undefined) {
       clauses.push("kind = ?");
@@ -1610,7 +1646,32 @@ export default async function plugin(api: PluginApi) {
       params.push(like, like, like);
     }
 
+    if (exclusions.length > 0) {
+      const excludedCanonical = new Set(
+        exclusions.map((excluded) => canonicalRepo(excluded).toLowerCase()),
+      );
+      const excludedNames = new Set<string>([
+        ...exclusions.map((excluded) => excluded.toLowerCase()),
+        ...excludedCanonical,
+      ]);
+
+      for (const [origin, canonical] of repoAliases) {
+        if (excludedCanonical.has(canonical.toLowerCase())) {
+          excludedNames.add(origin);
+        }
+      }
+
+      const excludedList = [...excludedNames];
+      clauses.push(`lower(repo) NOT IN (${excludedList.map(() => "?").join(", ")})`);
+      params.push(...excludedList);
+    }
+
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limitClause = options.limit !== undefined ? "LIMIT ?" : "";
+
+    if (options.limit !== undefined) {
+      params.push(options.limit);
+    }
 
     const columns =
       options.includeBody === false
@@ -1618,7 +1679,9 @@ export default async function plugin(api: PluginApi) {
         : "*";
 
     const rows = db
-      .prepare(`SELECT ${columns} FROM items ${where} ORDER BY updated_at DESC`)
+      .prepare(
+        `SELECT ${columns} FROM items ${where} ORDER BY updated_at DESC, number DESC ${limitClause}`,
+      )
       .all(...params);
 
     return rows
@@ -2228,7 +2291,7 @@ export default async function plugin(api: PluginApi) {
     const thread = await api.sdk.threads.spawn({
       projectId,
       environment: { type: "project-default" },
-      title: `${ref}: ${title}`.slice(0, 120),
+      title: sliceUtf16Head(`${ref}: ${title}`, 120),
       prompt,
     });
 
@@ -2843,6 +2906,17 @@ export default async function plugin(api: PluginApi) {
       return { ok: true };
     },
 
+    async threadRepos({ threadId }) {
+      const thread = await api.sdk.threads.get({ threadId });
+      const catalog = await discoverCatalogSnapshot();
+
+      return {
+        repos: (catalog.projectRepos.get(thread.projectId) ?? []).filter(
+          (repo) => !isExcludedRepo(repo),
+        ),
+      };
+    },
+
     async pullForThread({ threadId }) {
       let environmentId: string | null = null;
 
@@ -2943,13 +3017,13 @@ export default async function plugin(api: PluginApi) {
   });
 
   function mentionItems(kind: "issue" | "pr", query: string) {
-    return listCachedItems({ kind, query, state: "open" })
-      .slice(0, 8)
-      .map((item) => ({
+    return listCachedItems({ kind, query, state: "open", includeBody: false, limit: 8 }).map(
+      (item) => ({
         id: `${item.repo}#${item.number}`,
         title: `#${item.number} ${item.title}`,
         subtitle: item.repo,
-      }));
+      }),
+    );
   }
 
   function parseMentionId(itemId: string) {
