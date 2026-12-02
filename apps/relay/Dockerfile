@@ -10,10 +10,15 @@ WORKDIR /repo
 
 COPY . .
 
-RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." --filter omnyo \
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." --filter "@omnyo/app..." --filter omnyo \
   && pnpm --filter @omnyo/relay rebuild better-sqlite3 \
+  && pnpm --filter "@omnyo/app^..." run --if-present build \
+  && pnpm --filter @omnyo/app run build:assets \
   && pnpm --filter @omnyo/relay run build \
   && pnpm --filter @omnyo/relay deploy --legacy --prod --ignore-scripts /out \
+  && mkdir -p /out/public-assets/assets \
+  && cp -a /repo/apps/app/dist/assets/. /out/public-assets/assets/ \
+  && node /repo/scripts/write-public-asset-manifest.mjs --dist /repo/apps/app/dist --out /out/public-assets \
   && cd /out \
   && npm rebuild better-sqlite3
 

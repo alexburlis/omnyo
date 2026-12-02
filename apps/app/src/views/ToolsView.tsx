@@ -224,7 +224,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
   const [installTarget, setInstallTarget] =
     useState<PluginCatalogSearchEntry | null>(null);
 
-  const listQuery = usePluginList({ enabled: true });
+  const listQuery = usePluginList({ enabled: true, full: true });
   const catalogQuery = usePluginCatalogSearch("", { enabled: true });
 
   const plugins = useMemo(
@@ -526,7 +526,7 @@ export function PluginsView({ detailKey }: { detailKey?: string } = {}) {
     activePluginId !== null && (!isCompact || detailKey !== undefined);
 
   const catalogQuery = usePluginCatalogSearch("", { enabled: isPanelOpen });
-  const listQuery = usePluginList({ enabled: true });
+  const listQuery = usePluginList({ enabled: true, full: true });
 
   const openIds = useMemo(
     () =>

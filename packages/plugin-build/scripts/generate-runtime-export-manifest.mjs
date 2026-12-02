@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import {
-  RUNTIME_SHIM_NPM_SPECIFIERS,
+  ALL_RUNTIME_SHIM_NPM_SPECIFIERS,
   SHARED_UI_ICON_SPECIFIER,
   SHARED_UI_QUESTION_FORM_HOST_SPECIFIER,
   SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER,
@@ -23,7 +23,7 @@ const appRequire = createRequire(
   path.join(scriptDir, "..", "..", "..", "apps", "app", "package.json"),
 );
 
-const RUNTIME_MODULE_IDS = RUNTIME_SHIM_NPM_SPECIFIERS;
+const RUNTIME_MODULE_IDS = ALL_RUNTIME_SHIM_NPM_SPECIFIERS;
 
 const RUNTIME_SOURCE_MODULES = {
   [SHARED_UI_QUESTION_FORM_HOST_SPECIFIER]: path.join(

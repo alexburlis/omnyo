@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issueGateCookie } from "./gate-cookie.js";
+import { GATE_USER_ROLE_HEADER } from "./protocol-headers.js";
 import {
   type Harness,
   type TestUser,
@@ -175,6 +177,76 @@ describe("gate immutable asset cache", () => {
 
     expect(first.headers["x-omnyo-relay-cache"]).toBeUndefined();
     expect(second.headers["x-omnyo-relay-cache"]).toBeUndefined();
+    expect(h.tunnels.httpRequests).toHaveLength(2);
+  });
+
+  it("caches content-addressed plugin app assets and isolates cache entries by caller role", async () => {
+    const row = h.database.db.get<{ id: string }>(
+      sql`SELECT id FROM server WHERE subdomain = ${"sawyer"}`,
+    );
+
+    if (row === undefined) throw new Error("expected server row");
+
+    h.database.db.run(
+      sql`INSERT INTO server_member (server_id, user_id, role, invited_by_user_id, joined_at) VALUES (${row.id}, ${secondOwner.id}, ${"member"}, ${owner.id}, ${h.clock.now()})`,
+    );
+
+    h.tunnels.origin = (request) => {
+      const role = new Headers(request.headers).get(GATE_USER_ROLE_HEADER) ?? "none";
+
+      return new Response(`plugin-${role}`, {
+        status: 200,
+        headers: {
+          "content-type": "application/javascript",
+          "cache-control": "public, max-age=31536000, immutable",
+          etag: `"plugin-${role}"`,
+        },
+      });
+    };
+
+    const ownerCookie = cookieFor(owner, OWNER_HOST);
+    const memberCookie = cookieFor(secondOwner, OWNER_HOST);
+
+    const ownerMiss = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/api/v1/plugin-app-assets/0123456789abcdef/app.js",
+      headers: { cookie: ownerCookie },
+    });
+
+    const ownerHit = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/api/v1/plugin-app-assets/0123456789abcdef/app.js",
+      headers: { cookie: ownerCookie },
+    });
+
+    const memberMiss = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/api/v1/plugin-app-assets/0123456789abcdef/app.js",
+      headers: { cookie: memberCookie },
+    });
+
+    const memberHit = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/api/v1/plugin-app-assets/0123456789abcdef/app.js",
+      headers: { cookie: memberCookie },
+    });
+
+    expect(ownerMiss.status).toBe(200);
+    expect(ownerMiss.body).toBe("plugin-owner");
+    expect(ownerMiss.headers["x-omnyo-relay-cache"]).toBe("miss");
+
+    expect(ownerHit.status).toBe(200);
+    expect(ownerHit.body).toBe("plugin-owner");
+    expect(ownerHit.headers["x-omnyo-relay-cache"]).toBe("hit");
+
+    expect(memberMiss.status).toBe(200);
+    expect(memberMiss.body).toBe("plugin-member");
+    expect(memberMiss.headers["x-omnyo-relay-cache"]).toBe("miss");
+
+    expect(memberHit.status).toBe(200);
+    expect(memberHit.body).toBe("plugin-member");
+    expect(memberHit.headers["x-omnyo-relay-cache"]).toBe("hit");
+
     expect(h.tunnels.httpRequests).toHaveLength(2);
   });
 });

@@ -98,7 +98,7 @@ function MemberAvatar({ member }: { member: TeamMemberSummary }) {
 export function TeamSettingsPage() {
   const teamMeQuery = useTeamMe();
   const teamMembersQuery = useTeamMembers();
-  const pluginsQuery = usePluginList({ enabled: true });
+  const pluginsQuery = usePluginList({ enabled: true, full: true });
   const setPluginEnabled = useSetPluginEnabled();
   const updateTeamMe = useUpdateTeamMe();
   const updateWorkspace = useUpdateWorkspaceName();

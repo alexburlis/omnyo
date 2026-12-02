@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brotliCompressSync } from "node:zlib";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { registerStaticAppRoutes } from "./server.js";
@@ -147,5 +147,35 @@ describe("app shell serving", () => {
   it("keeps /assets/ misses as 404 instead of the SPA fallback", async () => {
     const res = await app.request("/assets/stale-chunk.js");
     expect(res.status).toBe(404);
+  });
+
+  it("compresses leased index HTML responses with brotli when accepted", async () => {
+    const leasedApp = new Hono();
+    registerStaticAppRoutes(leasedApp, dir, undefined, {
+      roots: async () => ({
+        shell: dir,
+        assets: dir,
+        clientLease: "lease-123",
+        sourceCommit: "abc123",
+      }),
+      releaseClient: async () => undefined,
+    } as never);
+
+    const res = await leasedApp.request("/", {
+      headers: { "accept-encoding": "br, gzip" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBe("br");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("vary")).toContain("Accept-Encoding");
+    expect(res.headers.get("etag")).toBeNull();
+
+    const body = brotliDecompressSync(
+      Buffer.from(await res.arrayBuffer()),
+    ).toString("utf8");
+
+    expect(body).toContain(shellHtml);
+    expect(body).toContain("/_omnyo/web-client/lease-123/release");
   });
 });

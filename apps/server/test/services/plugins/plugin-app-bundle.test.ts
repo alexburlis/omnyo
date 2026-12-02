@@ -6,6 +6,10 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import {
+  detectDeferredSurfaces,
+  loadPluginAppBundle,
+} from "../../../src/services/plugins/app-bundle.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertInstalledPlugin } from "@omnyo/db";
 import {
@@ -947,5 +951,82 @@ describe("plugin app bundles (build policy, inventory, asset routes)", () => {
         }
       },
     );
+  });
+
+  describe("detectDeferredSurfaces", () => {
+    it("defers bundles that only register lazy surface slots", () => {
+      expect(
+        detectDeferredSurfaces(
+          `export default definePluginApp((app) => { app.slots.settingsSection({ id: "s", component: C }); });`,
+        ),
+      ).toEqual(["settings"]);
+
+      expect(
+        detectDeferredSurfaces(
+          `export default definePluginApp((app) => { app.slots.fileOpener({ id: "f", label: "F", extensions: ["pdf"], component: C }); app.slots.settingsSection({ id: "s", component: C }); });`,
+        ),
+      ).toEqual(["file-opener", "settings"]);
+
+      expect(
+        detectDeferredSurfaces(
+          `export default definePluginApp((app) => { app.slots.experimental_browserToolbarAction({ id: "b", component: C }); });`,
+        ),
+      ).toEqual(["browser"]);
+
+      expect(
+        detectDeferredSurfaces(
+          `export default definePluginApp((app) => { app.slots.experimental_environmentProviderInputs({ environmentProviderId: "e", component: C }); });`,
+        ),
+      ).toEqual(["environment-inputs"]);
+    });
+
+    it("keeps bundles eager when they register content scripts, overlays, unknown slots, or mixed slots", () => {
+      expect(
+        detectDeferredSurfaces(
+          `app.contentScripts.register({ id: "c", mount() {} }); app.slots.settingsSection({ id: "s", component: C });`,
+        ),
+      ).toBeUndefined();
+
+      expect(
+        detectDeferredSurfaces(
+          `app.slots.navPanel({ id: "n", label: "N", component: C }); app.slots.settingsSection({ id: "s", component: C });`,
+        ),
+      ).toBeUndefined();
+
+      expect(
+        detectDeferredSurfaces(
+          `app.slots.experimental_appOverlay({ id: "o", component: C });`,
+        ),
+      ).toBeUndefined();
+
+      expect(
+        detectDeferredSurfaces(
+          `app.slots.settingsSection({ id: "s", component: C }); app.slots.futureSlot({ id: "x" });`,
+        ),
+      ).toBeUndefined();
+
+      expect(detectDeferredSurfaces(`export default definePluginApp(() => {});`)).toBeUndefined();
+    });
+
+    it("ignores Array/Object prototype calls on state.slots arrays while detecting deferred slots", async () => {
+      const rootDir = join(
+        harness.config.dataDir,
+        "fixtures",
+        "omnyo-plugin-deferred-settings",
+      );
+
+      await mkdir(join(rootDir, "dist"), { recursive: true });
+      await writeFile(
+        join(rootDir, "dist", "app.js"),
+        `const list = state.slots.map((s) => s.id); app.slots.settingsSection({ id: "s", component: () => list });\n`,
+      );
+      await writeFile(
+        join(rootDir, "dist", "app.meta.json"),
+        compatibleArtifactMeta("deferred-settings"),
+      );
+
+      const snapshot = await loadPluginAppBundle("deferred-settings", rootDir);
+      expect(snapshot.state.bundle?.deferredSurfaces).toEqual(["settings"]);
+    });
   });
 });

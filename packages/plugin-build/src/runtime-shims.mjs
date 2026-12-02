@@ -37,6 +37,10 @@ export const RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
   [SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER]: "voiceInputTextarea",
 });
 
+export const SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
+  zod: "zod",
+});
+
 function packageNameOf(specifier) {
   const segments = specifier.split("/");
 
@@ -55,6 +59,11 @@ export const RUNTIME_SHIM_NPM_SPECIFIERS = Object.freeze(
     (specifier) => !NON_NPM_SHIM_PACKAGES.has(packageNameOf(specifier)),
   ),
 );
+
+export const ALL_RUNTIME_SHIM_NPM_SPECIFIERS = Object.freeze([
+  ...RUNTIME_SHIM_NPM_SPECIFIERS,
+  ...Object.keys(SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER),
+]);
 
 export const SHIMMED_TYPE_PACKAGES = Object.freeze(
   [

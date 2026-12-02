@@ -47,6 +47,7 @@ import {
 } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { usePluginSlots } from "@/lib/plugin-slots";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { PluginMachineServerAccessNotice } from "@/components/machines/MachineServerAccessNotice";
 import { invalidateMachineProviders } from "@/hooks/cache-owners/system-cache-effects";
@@ -755,7 +756,10 @@ export function PluginSettingsPage({
   pluginId: string;
   onBackToDetails?: () => void;
 }) {
-  const listQuery = usePluginList({ enabled: true });
+  useEffect(() => {
+    activatePluginDeferredSurface("settings");
+  }, []);
+  const listQuery = usePluginList({ enabled: true, full: true });
 
   const plugin =
     listQuery.data?.plugins.find(

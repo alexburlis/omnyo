@@ -8,6 +8,7 @@ import {
   PLUGIN_SDK_PACKAGE_NAME,
   PLUGIN_RUNTIME_ABI,
 } from "@omnyo/domain";
+import type { PluginDeferredSurface } from "@omnyo/server-contract";
 import {
   assertValidPluginCompactIconSvg,
   assertValidPluginIconSvg,
@@ -40,6 +41,125 @@ interface PluginAppBundleInfo {
   sdkMajor: number;
   sdkVersion: string;
   compatible: boolean;
+  deferredSurfaces?: PluginDeferredSurface[];
+}
+
+const DEFERRED_SURFACE_BY_SLOT: Readonly<
+  Record<string, PluginDeferredSurface>
+> = {
+  settingsSection: "settings",
+  fileOpener: "file-opener",
+  experimental_browserToolbarAction: "browser",
+  experimental_environmentProviderInputs: "environment-inputs",
+  experimental_machineProviderInputs: "environment-inputs",
+};
+
+const KNOWN_EAGER_SLOT_NAMES: ReadonlySet<string> = new Set([
+  "experimental_projectSidebarItems",
+  "homepageSection",
+  "experimental_appOverlay",
+  "experimental_sidebarFooterCard",
+  "experimental_titleBarCenter",
+  "experimental_sidebarEntry",
+  "navPanel",
+  "threadPanelAction",
+  "experimental_newThreadPanelAction",
+  "pendingInteraction",
+  "sidebarFooterAction",
+  "experimental_threadList",
+  "experimental_threadHeaderAction",
+  "experimental_threadCompanion",
+  "experimental_threadView",
+  "experimental_threadAction",
+  "experimental_sourceCodeRenderer",
+  "experimental_diffRenderer",
+  "messageDirective",
+  "experimental_codeFenceRenderer",
+  "messageAction",
+  "commandPaletteAction",
+  "experimental_providerIcon",
+  "experimental_timelineRenderer",
+  "threadHeader",
+]);
+
+const ARRAY_OR_OBJECT_PROTO_METHODS: ReadonlySet<string> = new Set([
+  "at",
+  "slice",
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "splice",
+  "concat",
+  "flat",
+  "flatMap",
+  "map",
+  "filter",
+  "find",
+  "findIndex",
+  "some",
+  "every",
+  "includes",
+  "indexOf",
+  "forEach",
+  "reduce",
+  "reduceRight",
+  "sort",
+  "reverse",
+  "join",
+  "keys",
+  "values",
+  "entries",
+]);
+
+export function detectDeferredSurfaces(
+  code: string,
+): PluginDeferredSurface[] | undefined {
+  if (
+    /\.contentScripts\.register\s*\(/u.test(code) ||
+    /\.slots\s*\[/u.test(code) ||
+    /\.commands\.(?:register|experimental_registerPaletteProvider)\s*\(/u.test(
+      code,
+    ) ||
+    /\.composer\.(?:customize|experimental_registerCommand)\s*\(/u.test(code) ||
+    /\.icons\.register\s*\(/u.test(code) ||
+    /\.providers\.(?:registerAgent|registerEnvironment|registerMachine)\s*\(/u.test(
+      code,
+    )
+  ) {
+    return undefined;
+  }
+
+  const slotPattern = /\.slots\.([A-Za-z0-9_]+)\s*\(/gu;
+  const surfaces = new Set<PluginDeferredSurface>();
+  let matchedPluginSlotCount = 0;
+
+  for (const match of code.matchAll(slotPattern)) {
+    const slotName = match[1];
+
+    if (slotName === undefined) continue;
+
+    if (ARRAY_OR_OBJECT_PROTO_METHODS.has(slotName)) continue;
+    matchedPluginSlotCount += 1;
+
+    if (KNOWN_EAGER_SLOT_NAMES.has(slotName)) {
+      return undefined;
+    }
+
+    const surface = DEFERRED_SURFACE_BY_SLOT[slotName];
+
+    if (surface === undefined) {
+      return undefined;
+    }
+
+    surfaces.add(surface);
+  }
+
+  if (matchedPluginSlotCount === 0 || surfaces.size === 0) {
+    return undefined;
+  }
+
+  return [...surfaces].sort();
 }
 
 interface PluginAppState {
@@ -438,6 +558,8 @@ export async function loadPluginAppBundle(
   const assetUrl = (file: string) =>
     `/api/v1/plugin-app-assets/${hash}/${file}`;
 
+  const deferredSurfaces = detectDeferredSurfaces(js.toString("utf8"));
+
   return {
     state: {
       hasApp: true,
@@ -449,6 +571,7 @@ export async function loadPluginAppBundle(
         sdkMajor: meta.sdkMajor,
         sdkVersion: meta.sdkVersion,
         compatible: isPluginArtifactRuntimeCompatible(meta),
+        ...(deferredSurfaces === undefined ? {} : { deferredSurfaces }),
       },
     },
     assets: isPluginArtifactRuntimeCompatible(meta)

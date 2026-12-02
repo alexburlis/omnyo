@@ -1,8 +1,14 @@
+import { createHash } from "node:crypto";
+
 export type NegotiatedAssetEncoding = "br" | "gzip" | "identity";
 
-export const DEFAULT_ASSET_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+export type CachedAssetRole = "owner" | "member" | "anon";
+
+export const DEFAULT_ASSET_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
 export const DEFAULT_ASSET_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
+
+export const DEFAULT_ASSET_CACHE_MAX_ENTRIES = 100_000;
 
 export const DEFAULT_ASSET_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -25,8 +31,16 @@ export interface CachedImmutableAsset {
   etag: string | null;
 }
 
-interface StoredAssetEntry extends CachedImmutableAsset {
+interface StoredAssetBlob {
+  body: Uint8Array;
   bytes: number;
+  refCount: number;
+}
+
+interface StoredAssetEntry {
+  headers: Array<[string, string]>;
+  etag: string | null;
+  blobHash: string;
   expiresAt: number;
 }
 
@@ -34,6 +48,7 @@ export interface ImmutableAssetCache {
   readonly maxEntryBytes: number;
   key(
     routingKey: string,
+    role: CachedAssetRole,
     pathname: string,
     encoding: NegotiatedAssetEncoding,
   ): string;
@@ -215,6 +230,7 @@ export function etagMatchesIfNoneMatch(
 export function createImmutableAssetCache(options?: {
   maxBytes?: number;
   maxEntryBytes?: number;
+  maxEntries?: number;
   ttlMs?: number;
   now?: () => number;
 }): ImmutableAssetCache {
@@ -223,22 +239,31 @@ export function createImmutableAssetCache(options?: {
   const maxEntryBytes =
     options?.maxEntryBytes ?? DEFAULT_ASSET_CACHE_MAX_ENTRY_BYTES;
 
+  const maxEntries = options?.maxEntries ?? DEFAULT_ASSET_CACHE_MAX_ENTRIES;
   const ttlMs = options?.ttlMs ?? DEFAULT_ASSET_CACHE_TTL_MS;
   const now = options?.now ?? Date.now;
 
   const entries = new Map<string, StoredAssetEntry>();
+  const blobs = new Map<string, StoredAssetBlob>();
   let totalBytes = 0;
 
   function remove(key: string, entry: StoredAssetEntry): void {
-    if (entries.delete(key)) {
-      totalBytes = Math.max(0, totalBytes - entry.bytes);
+    if (!entries.delete(key)) return;
+    const blob = blobs.get(entry.blobHash);
+
+    if (blob === undefined) return;
+    blob.refCount -= 1;
+
+    if (blob.refCount <= 0) {
+      blobs.delete(entry.blobHash);
+      totalBytes = Math.max(0, totalBytes - blob.bytes);
     }
   }
 
   return {
     maxEntryBytes,
-    key(routingKey, pathname, encoding) {
-      return `${routingKey}\u0000${encoding}\u0000${pathname}`;
+    key(routingKey, role, pathname, encoding) {
+      return `${routingKey}\u0000${role}\u0000${encoding}\u0000${pathname}`;
     },
     get(key) {
       const entry = entries.get(key);
@@ -251,15 +276,27 @@ export function createImmutableAssetCache(options?: {
         return null;
       }
 
+      const blob = blobs.get(entry.blobHash);
+
+      if (blob === undefined) {
+        entries.delete(key);
+
+        return null;
+      }
+
       entries.delete(key);
       entries.set(key, entry);
 
-      return entry;
+      return {
+        headers: entry.headers,
+        body: blob.body,
+        etag: entry.etag,
+      };
     },
     set(key, entry) {
       const bytes = entry.body.byteLength;
 
-      if (bytes > maxEntryBytes || bytes > maxBytes) {
+      if (bytes > maxEntryBytes || bytes > maxBytes || maxEntries <= 0) {
         return false;
       }
 
@@ -269,7 +306,14 @@ export function createImmutableAssetCache(options?: {
         remove(key, existing);
       }
 
-      while (entries.size > 0 && totalBytes + bytes > maxBytes) {
+      const blobHash = createHash("sha256").update(entry.body).digest("hex");
+      const existingBlob = blobs.get(blobHash);
+      const addedBytes = existingBlob === undefined ? bytes : 0;
+
+      while (
+        entries.size > 0 &&
+        (totalBytes + addedBytes > maxBytes || entries.size >= maxEntries)
+      ) {
         const oldestKey = entries.keys().next().value;
 
         if (oldestKey === undefined) break;
@@ -280,12 +324,22 @@ export function createImmutableAssetCache(options?: {
         }
       }
 
+      let blob = blobs.get(blobHash);
+
+      if (blob === undefined) {
+        blob = { body: entry.body, bytes, refCount: 0 };
+        blobs.set(blobHash, blob);
+        totalBytes += bytes;
+      }
+
+      blob.refCount += 1;
+
       entries.set(key, {
-        ...entry,
-        bytes,
+        headers: entry.headers,
+        etag: entry.etag,
+        blobHash,
         expiresAt: now() + ttlMs,
       });
-      totalBytes += bytes;
 
       return true;
     },
@@ -297,6 +351,7 @@ export function createImmutableAssetCache(options?: {
     },
     clear() {
       entries.clear();
+      blobs.clear();
       totalBytes = 0;
     },
   };

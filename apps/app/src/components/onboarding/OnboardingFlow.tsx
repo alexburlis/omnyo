@@ -1010,7 +1010,7 @@ function PluginsStepContainer({
   onBack: () => void;
   onContinue: () => void;
 }) {
-  const listQuery = usePluginList({ enabled: true });
+  const listQuery = usePluginList({ enabled: true, full: true });
   const setPluginEnabled = useSetPluginEnabled();
   const { refetch: refetchList } = listQuery;
 

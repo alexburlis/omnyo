@@ -23,6 +23,11 @@ import {
 } from "@omnyo/server-contract";
 import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
 import {
+  clearPluginListCompact,
+  isCompactInstalledPluginList,
+  markPluginListCompact,
+} from "../queries/plugin-settings-queries";
+import {
   hostsQueryKey,
   pluginListQueryKey,
   pluginSafeModeQueryKey,
@@ -194,8 +199,19 @@ export function seedStoredBootDisplay(
   for (const part of BOOT_DISPLAY_PARTS) {
     if (!Object.hasOwn(record.parts, part.name)) continue;
 
-    if (part.seed(queryClient, record.parts[part.name], record.savedAt))
+    if (part.seed(queryClient, record.parts[part.name], record.savedAt)) {
       seeded.push(part.name);
+
+      if (part.name === "plugins") {
+        const parsed = installedPluginsSchema.safeParse(record.parts[part.name]);
+
+        if (parsed.success && isCompactInstalledPluginList(parsed.data)) {
+          markPluginListCompact(queryClient);
+        } else {
+          clearPluginListCompact(queryClient);
+        }
+      }
+    }
   }
 
   return seeded;

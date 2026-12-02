@@ -1,4 +1,5 @@
 import { registerNewChatStagedCallback } from "@/lib/send-outbox/new-chat-staging";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import type { CapturedAttachmentUploads } from "./usePendingAttachmentUploads";
 import { useDraftAttachmentUploads } from "@/components/thread/embedded-chat/useComposerAttachmentUploads";
@@ -1405,6 +1406,12 @@ export function NewThreadComposer({
   const providerTakesInputs =
     inputEnvironmentProvider !== undefined &&
     inputEnvironmentProvider.inputs !== null;
+
+  useEffect(() => {
+    if (providerTakesInputs) {
+      activatePluginDeferredSurface("environment-inputs");
+    }
+  }, [providerTakesInputs]);
 
   const pluginSlots = usePluginSlots();
   const environmentProviderInputsSlots = pluginSlots.environmentProviderInputs;

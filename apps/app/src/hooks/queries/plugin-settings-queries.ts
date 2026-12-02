@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useEffect } from "react";
 import type {
   InstalledPlugin,
   PluginCachePruneResponse,
@@ -11,6 +11,7 @@ import {
   QueryClientContext,
   queryOptions,
   useQuery,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { appQueryClient } from "@/lib/app-query-client";
 import { createPluginsClient } from "./plugin-client";
@@ -165,11 +166,67 @@ export function toPluginListItem(plugin: InstalledPlugin): PluginListItem {
   };
 }
 
+const compactPluginListClients = new WeakSet<QueryClient>();
+
+const fullPluginListRefreshes = new WeakMap<QueryClient, Promise<void>>();
+
+export function markPluginListCompact(queryClient: QueryClient): void {
+  compactPluginListClients.add(queryClient);
+}
+
+export function clearPluginListCompact(queryClient: QueryClient): void {
+  compactPluginListClients.delete(queryClient);
+}
+
+export function isPluginListCompact(queryClient: QueryClient): boolean {
+  return compactPluginListClients.has(queryClient);
+}
+
+export function isCompactInstalledPluginList(
+  plugins: readonly InstalledPlugin[],
+): boolean {
+  return plugins.some(
+    (plugin) => plugin.source === "" && plugin.rootDir === "",
+  );
+}
+
 export async function fetchInstalledPlugins(
   fetchImpl: FetchLike,
   signal?: AbortSignal,
+  queryClient?: QueryClient,
+  options?: { bypassBootRead?: boolean },
 ): Promise<InstalledPlugin[]> {
-  return (await createPluginsClient(fetchImpl).list({ signal })).plugins;
+  const result = await createPluginsClient(fetchImpl, options).list({ signal });
+
+  if (queryClient !== undefined) {
+    if (result.compact === true) markPluginListCompact(queryClient);
+    else clearPluginListCompact(queryClient);
+  }
+
+  return result.plugins;
+}
+
+function refreshFullPluginList(queryClient: QueryClient): Promise<void> {
+  const existing = fullPluginListRefreshes.get(queryClient);
+
+  if (existing !== undefined) return existing;
+
+  const pending = fetchInstalledPlugins(fetch, undefined, queryClient, {
+    bypassBootRead: true,
+  })
+    .then((plugins) => {
+      queryClient.setQueryData(pluginListQueryKey(true), plugins);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (fullPluginListRefreshes.get(queryClient) === pending) {
+        fullPluginListRefreshes.delete(queryClient);
+      }
+    });
+
+  fullPluginListRefreshes.set(queryClient, pending);
+
+  return pending;
 }
 
 export type PluginSettingFieldDescriptor = PluginSettingDescriptor;
@@ -261,16 +318,19 @@ export function usePluginSafeMode(options?: { enabled?: boolean }) {
 export function pluginListQueryOptions(args: { enabled: boolean }) {
   return queryOptions({
     queryKey: pluginListQueryKey(true),
-    queryFn: ({ signal }) => fetchInstalledPlugins(fetch, signal),
+    queryFn: ({ client, signal }) =>
+      fetchInstalledPlugins(fetch, signal, client),
     enabled: args.enabled,
     staleTime: 5 * 60_000,
   });
 }
 
-export function usePluginList(args: { enabled: boolean }) {
+export function usePluginList(args: { enabled: boolean; full?: boolean }) {
   const contextClient = useContext(QueryClientContext);
+  const effectiveClient = contextClient ?? appQueryClient;
+  const fullRequested = args.full === true && args.enabled;
 
-  return useQuery(
+  const query = useQuery(
     {
       ...pluginListQueryOptions({
         enabled: contextClient !== undefined && args.enabled,
@@ -279,8 +339,17 @@ export function usePluginList(args: { enabled: boolean }) {
         plugins: plugins.map(toPluginListItem),
       }),
     },
-    contextClient ?? appQueryClient,
+    effectiveClient,
   );
+
+  useEffect(() => {
+    if (!fullRequested) return;
+
+    if (!isPluginListCompact(effectiveClient)) return;
+    void refreshFullPluginList(effectiveClient);
+  }, [effectiveClient, fullRequested, query.dataUpdatedAt]);
+
+  return query;
 }
 
 export function usePluginSettingsView(

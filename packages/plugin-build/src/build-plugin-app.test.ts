@@ -151,6 +151,92 @@ describe("plugin app runtime shim", () => {
       if (specifier.endsWith("/plugin-sdk/app")) continue;
       expect(RUNTIME_EXPORT_MANIFEST[specifier], specifier).toBeDefined();
     }
+
+    expect(RUNTIME_EXPORT_MANIFEST.zod).toBeDefined();
+    expect(RUNTIME_EXPORT_MANIFEST.zod).toContain("z");
+  });
+
+  it("shims bare zod v4 imports to runtime.zod while bundling zod v3 locally", async () => {
+    const v4Dir = await mkdtemp(join(tmpdir(), "omnyo-plugin-zod4-"));
+    tempDirs.push(v4Dir);
+
+    await mkdir(join(v4Dir, "node_modules", "zod"), { recursive: true });
+    await writeFile(
+      join(v4Dir, "node_modules", "zod", "package.json"),
+      JSON.stringify({ name: "zod", version: "4.1.0" }),
+    );
+    await writeFile(
+      join(v4Dir, "node_modules", "zod", "index.js"),
+      "export const z = { local: true }; export default z;\n",
+    );
+
+    const v4Result = await build({
+      stdin: {
+        contents: `import { z } from "zod"; export { z };`,
+        loader: "js",
+        resolveDir: v4Dir,
+      },
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      write: false,
+      logLevel: "silent",
+      plugins: [runtimeShimPlugin()],
+    });
+
+    const v4Js = v4Result.outputFiles[0]?.text ?? "";
+    expect(v4Js).toMatch(/runtime\d*\.zod\b/);
+
+    const hostZod = { fromHost: true };
+    (globalThis as { __omnyoPluginRuntime?: unknown }).__omnyoPluginRuntime = {
+      zod: { default: hostZod, z: hostZod },
+    };
+
+    try {
+      const bundlePath = join(v4Dir, "bundle.mjs");
+      await writeFile(bundlePath, v4Js);
+
+      const loaded = (await import(pathToFileURL(bundlePath).href)) as Record<
+        string,
+        unknown
+      >;
+
+      expect(loaded.z).toBe(hostZod);
+    } finally {
+      delete (globalThis as { __omnyoPluginRuntime?: unknown })
+        .__omnyoPluginRuntime;
+    }
+
+    const v3Dir = await mkdtemp(join(tmpdir(), "omnyo-plugin-zod3-"));
+    tempDirs.push(v3Dir);
+
+    await mkdir(join(v3Dir, "node_modules", "zod"), { recursive: true });
+    await writeFile(
+      join(v3Dir, "node_modules", "zod", "package.json"),
+      JSON.stringify({ name: "zod", version: "3.24.0" }),
+    );
+    await writeFile(
+      join(v3Dir, "node_modules", "zod", "index.js"),
+      `export const z = { versionMarker: "zod-v3-bundled" }; export default z;\n`,
+    );
+
+    const v3Result = await build({
+      stdin: {
+        contents: `import { z } from "zod"; export { z };`,
+        loader: "js",
+        resolveDir: v3Dir,
+      },
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      write: false,
+      logLevel: "silent",
+      plugins: [runtimeShimPlugin()],
+    });
+
+    const v3Js = v3Result.outputFiles[0]?.text ?? "";
+    expect(v3Js).not.toMatch(/runtime\d*\.zod\b/);
+    expect(v3Js).toContain("zod-v3-bundled");
   });
 
   it("routes host-resident libraries to runtime slots and forwards real default exports", async () => {

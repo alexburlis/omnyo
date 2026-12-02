@@ -118,6 +118,7 @@ import {
   isCacheableImmutableAssetResponse,
   negotiateAssetEncoding,
 } from "./immutable-asset-cache.js";
+import type { PublicAssetStore } from "./public-asset-store.js";
 import {
   DESKTOP_KEY_LABEL,
   GATE_KEY_LABEL,
@@ -225,9 +226,24 @@ export interface GateRequestMeta {
   splitAssetAttempt?: ReturnType<typeof prepareSplitAssetAttempt>;
 }
 
+const PLUGIN_APP_ASSET_PATH =
+  /^\/api\/v1\/plugin-app-assets\/[a-f0-9]{16}\/app\.(?:js|css)$/u;
+
+function isCacheableImmutableAssetPath(
+  pathname: string,
+  search: string,
+): boolean {
+  if (search !== "") return false;
+
+  return (
+    pathname.startsWith("/assets/") || PLUGIN_APP_ASSET_PATH.test(pathname)
+  );
+}
+
 export interface GateOptions {
   deps: RelayDeps;
   journal: RevocationJournal;
+  publicAssets?: PublicAssetStore;
   signInUrl(returnTo: string): string;
 }
 
@@ -1859,12 +1875,12 @@ export function createGate(options: GateOptions): Gate {
       (request.method === "GET" || request.method === "HEAD") &&
       opts.route === "proxy" &&
       target === null &&
-      url.search === "" &&
-      url.pathname.startsWith("/assets/") &&
+      isCacheableImmutableAssetPath(url.pathname, url.search) &&
       !request.headers.has("range") &&
       splitAssetAttempt === undefined
         ? assetCache.key(
             resolved.routingKey,
+            authResult?.role ?? "anon",
             url.pathname,
             negotiateAssetEncoding(request.headers.get("accept-encoding")),
           )
@@ -2002,7 +2018,18 @@ export function createGate(options: GateOptions): Gate {
       return budgetSpentResponse("preview_budget_reached");
     }
 
-    return visitorResponse(response, {
+    const cdnOrigin = config.publicAssetCdnOrigin ?? null;
+
+    const finalResponse =
+      options.publicAssets !== undefined &&
+      cdnOrigin !== null &&
+      opts.route === "proxy" &&
+      target === null &&
+      request.method === "GET"
+        ? await options.publicAssets.rewriteHtmlIfMatched(response, cdnOrigin)
+        : response;
+
+    return visitorResponse(finalResponse, {
       route: opts.route,
       method: request.method,
       startedAt: opts.startedAt,
@@ -2476,6 +2503,18 @@ export function createGate(options: GateOptions): Gate {
       case "healthcheck":
         return text("ok\n", 200);
       case "reserved":
+        if (
+          cls.label === "assets" &&
+          url.hostname === `assets.${config.baseDomain}` &&
+          options.publicAssets !== undefined
+        ) {
+          const response = options.publicAssets.serve(request, url);
+
+          logRoute("reserved", request.method, response.status, startedAt);
+
+          return response;
+        }
+
         logRoute("reserved", request.method, 301, startedAt);
 
         return new Response(null, {

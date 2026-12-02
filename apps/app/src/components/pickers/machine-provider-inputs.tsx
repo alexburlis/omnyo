@@ -1,11 +1,12 @@
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import {
   usePluginSlots,
   type PluginMachineProviderInputsSlot,
 } from "@/lib/plugin-slots";
 import type { JsonValue } from "@omnyo/domain";
 import type { PluginMachineProviderInputsChange } from "@omnyo/plugin-sdk";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 export interface MachineProviderInputsDescriptor {
   id: string;
@@ -50,6 +51,15 @@ export function useMachineProviderInputs({
   control: ReactNode;
 } {
   const slots = usePluginSlots().machineProviderInputs;
+
+  const needsInputs = provider !== null && provider.inputs !== null;
+
+  useEffect(() => {
+    if (needsInputs) {
+      activatePluginDeferredSurface("environment-inputs");
+    }
+  }, [needsInputs]);
+
   const registration = findRegistration(provider, slots);
 
   const scopeKey =

@@ -8,12 +8,17 @@ import {
   createPluginFrontendReconcileState,
   orderPluginFrontendCandidates,
   getThreadBootstrapFrontendPluginIds,
+  reconcileDeferredSurface,
   reconcilePluginFrontends,
   type PluginFrontendCandidate,
   type PluginFrontendReconcileDeps,
 } from "./plugin-frontend";
 
-function candidate(pluginId: string, jsBytes: number): PluginFrontendCandidate {
+function candidate(
+  pluginId: string,
+  jsBytes: number,
+  deferredSurfaces?: PluginFrontendCandidate["bundle"]["deferredSurfaces"],
+): PluginFrontendCandidate {
   return {
     pluginId,
     bundle: {
@@ -24,6 +29,7 @@ function candidate(pluginId: string, jsBytes: number): PluginFrontendCandidate {
       sdkMajor: 0,
       sdkVersion: "0.1.0",
       compatible: true,
+      ...(deferredSurfaces === undefined ? {} : { deferredSurfaces }),
     },
   };
 }
@@ -225,6 +231,43 @@ describe("reconcilePluginFrontends load scheduling", () => {
     expect(state.records.get("broken")?.status).toBe("failed");
     expect(state.records.get("fine")?.status).toBe("loaded");
     expect(state.records.get("also")?.status).toBe("loaded");
+  });
+
+  it("defers surface-scoped bundles at boot and loads them when their surface activates", async () => {
+    const state = createPluginFrontendReconcileState();
+    const loadedUrls: string[] = [];
+
+    const deps = makeDeps(
+      [
+        candidate("eager", 10),
+        candidate("settings-only", 20, ["settings"]),
+        candidate("route-target", 30, ["settings"]),
+      ],
+      {
+        routePluginId: () => "route-target",
+        importModule: async (url) => {
+          loadedUrls.push(url);
+
+          return pluginModule();
+        },
+      },
+    );
+
+    await reconcilePluginFrontends(state, deps);
+    expect(loadedUrls).toEqual([
+      "/api/v1/plugins/route-target/assets/app.js?h=h",
+      "/api/v1/plugins/eager/assets/app.js?h=h",
+    ]);
+    expect(state.records.get("settings-only")).toBeUndefined();
+
+    state.activatedDeferredSurfaces.add("settings");
+    await reconcileDeferredSurface("settings", state, deps);
+    expect(loadedUrls).toEqual([
+      "/api/v1/plugins/route-target/assets/app.js?h=h",
+      "/api/v1/plugins/eager/assets/app.js?h=h",
+      "/api/v1/plugins/settings-only/assets/app.js?h=h",
+    ]);
+    expect(state.records.get("settings-only")?.status).toBe("loaded");
   });
 });
 

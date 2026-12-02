@@ -25,6 +25,7 @@ import {
   usePluginSlots,
   type PluginPaletteProviderSlot,
 } from "@/lib/plugin-slots";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
 import { buildSettingsPaletteActions } from "@/lib/command-palette/palette-settings-actions";
 import { buildPluginPagePaletteActions } from "@/lib/command-palette/palette-plugin-page-actions";
@@ -145,6 +146,10 @@ export function CommandPaletteBody({
   >({});
 
   const pluginSlots = usePluginSlots();
+  useEffect(() => {
+    activatePluginDeferredSurface("settings");
+    activatePluginDeferredSurface("file-opener");
+  }, []);
   const paletteProviders = pluginSlots.paletteProviders ?? [];
   const settingsSections = useSettingsNavSections(pluginSlots.fileOpeners);
 

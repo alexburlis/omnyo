@@ -8,6 +8,12 @@ export const SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER: "@omnyo/shared-ui/voice-i
 
 export const RUNTIME_SLOT_BY_SPECIFIER: Readonly<Record<string, string>>;
 
+export const SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER: Readonly<
+  Record<string, string>
+>;
+
 export const RUNTIME_SHIM_NPM_SPECIFIERS: readonly string[];
+
+export const ALL_RUNTIME_SHIM_NPM_SPECIFIERS: readonly string[];
 
 export const SHIMMED_TYPE_PACKAGES: readonly string[];

@@ -112,14 +112,14 @@ describe("immutable asset cache helpers", () => {
       now: () => clock,
     });
 
-    const aKey = cache.key("rk1", "/assets/a.js", "br");
-    const bKey = cache.key("rk1", "/assets/b.js", "br");
-    const cKey = cache.key("rk1", "/assets/c.js", "br");
+    const aKey = cache.key("rk1", "owner", "/assets/a.js", "br");
+    const bKey = cache.key("rk1", "owner", "/assets/b.js", "br");
+    const cKey = cache.key("rk1", "owner", "/assets/c.js", "br");
 
     expect(
       cache.set(aKey, {
         headers: [["cache-control", "public, max-age=31536000, immutable"]],
-        body: new Uint8Array(5),
+        body: new Uint8Array([1, 2, 3, 4, 5]),
         etag: null,
       }),
     ).toBe(true);
@@ -127,7 +127,7 @@ describe("immutable asset cache helpers", () => {
     expect(
       cache.set(bKey, {
         headers: [["cache-control", "public, max-age=31536000, immutable"]],
-        body: new Uint8Array(5),
+        body: new Uint8Array([6, 7, 8, 9, 10]),
         etag: null,
       }),
     ).toBe(true);
@@ -137,7 +137,7 @@ describe("immutable asset cache helpers", () => {
     expect(
       cache.set(cKey, {
         headers: [["cache-control", "public, max-age=31536000, immutable"]],
-        body: new Uint8Array(5),
+        body: new Uint8Array([11, 12, 13, 14, 15]),
         etag: null,
       }),
     ).toBe(true);
@@ -148,5 +148,67 @@ describe("immutable asset cache helpers", () => {
 
     clock += 600;
     expect(cache.get(aKey)).toBeNull();
+  });
+
+  it("deduplicates identical bodies across tenants and isolates keys by role", () => {
+    const cache = createImmutableAssetCache({
+      maxBytes: 16,
+      maxEntryBytes: 16,
+      ttlMs: 1_000,
+    });
+
+    const sharedBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const k1 = cache.key("rk1", "owner", "/assets/shared.js", "br");
+    const k2 = cache.key("rk2", "owner", "/assets/shared.js", "br");
+    const memberKey = cache.key("rk1", "member", "/assets/shared.js", "br");
+
+    expect(
+      cache.set(k1, {
+        headers: [["cache-control", "public, max-age=31536000, immutable"]],
+        body: sharedBytes,
+        etag: '"h"',
+      }),
+    ).toBe(true);
+    expect(cache.sizeBytes()).toBe(8);
+
+    expect(
+      cache.set(k2, {
+        headers: [["cache-control", "public, max-age=31536000, immutable"]],
+        body: new Uint8Array(sharedBytes),
+        etag: '"h"',
+      }),
+    ).toBe(true);
+    expect(cache.count()).toBe(2);
+    expect(cache.sizeBytes()).toBe(8);
+    expect(cache.get(memberKey)).toBeNull();
+
+    const thirdKey = cache.key("rk3", "owner", "/assets/other.js", "br");
+
+    expect(
+      cache.set(thirdKey, {
+        headers: [["cache-control", "public, max-age=31536000, immutable"]],
+        body: new Uint8Array(8),
+        etag: '"o"',
+      }),
+    ).toBe(true);
+    expect(cache.get(k1)).not.toBeNull();
+    expect(cache.get(k2)).not.toBeNull();
+    expect(cache.get(thirdKey)).not.toBeNull();
+    expect(cache.sizeBytes()).toBe(16);
+
+    const fourthKey = cache.key("rk4", "owner", "/assets/big.js", "br");
+
+    expect(
+      cache.set(fourthKey, {
+        headers: [["cache-control", "public, max-age=31536000, immutable"]],
+        body: new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]),
+        etag: '"b"',
+      }),
+    ).toBe(true);
+    expect(cache.get(k1)).toBeNull();
+    expect(cache.get(k2)).toBeNull();
+    expect(cache.get(thirdKey)).not.toBeNull();
+    expect(cache.get(fourthKey)).not.toBeNull();
+    expect(cache.sizeBytes()).toBe(16);
   });
 });

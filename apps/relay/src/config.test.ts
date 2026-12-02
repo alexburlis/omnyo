@@ -429,4 +429,35 @@ describe("parseRelayConfig", () => {
       "RELAY_PREVIEW_MB_PER_LABEL_PER_DAY must be a positive number",
     ]);
   });
+
+  it("validates optional PUBLIC_ASSET_CDN_ORIGIN as an https origin", () => {
+    expect(parseRelayConfig(xffEnv).publicAssetCdnOrigin).toBeNull();
+    expect(
+      parseRelayConfig({ ...xffEnv, PUBLIC_ASSET_CDN_ORIGIN: "" })
+        .publicAssetCdnOrigin,
+    ).toBeNull();
+    expect(
+      parseRelayConfig({
+        ...xffEnv,
+        PUBLIC_ASSET_CDN_ORIGIN: "https://assets.omnyo.link/",
+      }).publicAssetCdnOrigin,
+    ).toBe("https://assets.omnyo.link");
+
+    expect(
+      problems({
+        ...xffEnv,
+        PUBLIC_ASSET_CDN_ORIGIN: "http://assets.omnyo.link",
+      }),
+    ).toEqual([
+      "PUBLIC_ASSET_CDN_ORIGIN must be an https origin without a path, query or fragment",
+    ]);
+    expect(
+      problems({
+        ...xffEnv,
+        PUBLIC_ASSET_CDN_ORIGIN: "https://assets.omnyo.link/assets",
+      }),
+    ).toEqual([
+      "PUBLIC_ASSET_CDN_ORIGIN must be an https origin without a path, query or fragment",
+    ]);
+  });
 });

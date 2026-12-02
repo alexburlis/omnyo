@@ -1,4 +1,6 @@
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { sameOriginWorkerUrl } from "@/lib/same-origin-worker-url";
+import pierreDiffsWorkerUrl from "@pierre/diffs/worker/worker-portable.js?worker&url";
 
 const DIFF_WORKER_POOL_MAX_SIZE = 4;
 
@@ -70,8 +72,8 @@ export function getDiffWorkerPoolSize(): number {
 }
 
 export function createDiffWorker(): Worker {
-  return new Worker(
-    new URL("@pierre/diffs/worker/worker-portable.js", import.meta.url),
-    { name: "pierre-diffs-worker", type: "module" },
-  );
+  return new Worker(sameOriginWorkerUrl(pierreDiffsWorkerUrl), {
+    name: "pierre-diffs-worker",
+    type: "module",
+  });
 }

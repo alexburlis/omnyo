@@ -5,7 +5,7 @@ import type { AddressInfo, Server as NetServer, Socket } from "node:net";
 import { dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { type SecureContext, TLSSocket, createSecureContext } from "node:tls";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { RequestError, getRequestListener } from "@hono/node-server";
 import {
   CERTIFICATE_DIRECTORY,
@@ -40,6 +40,7 @@ import { AUTHORIZE_PATH } from "./gate/handshake.js";
 import { classifyHost } from "./gate/host.js";
 import { createGateNodeHandlers } from "./gate/node.js";
 import { gateErrorPage } from "./gate/pages.js";
+import { createPublicAssetStore } from "./gate/public-asset-store.js";
 import {
   createRevocationJournal,
   replayRevocationJournal,
@@ -513,9 +514,19 @@ export async function startRelay(
       now,
     };
 
+    const publicAssets = createPublicAssetStore({
+      bundleDir: join(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "public-assets",
+      ),
+      dataDir: join(dataDirectory, "public-assets"),
+    });
+
     const gate = createGate({
       deps,
       journal,
+      publicAssets,
       signInUrl: (returnTo) => signInUrlFor(config.appUrl, returnTo),
     });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BOOT_COMPACT_HEADER_NAME } from "@omnyo/config/app-surface";
 import { clearPluginHomeThreads } from "@omnyo/db";
 import type { PluginUpdateJobs } from "../services/plugins/plugin-update-jobs.js";
 import { timingSafeEqual } from "node:crypto";
@@ -62,7 +63,61 @@ import {
   pluginSettingsUpdateRequestSchema,
   pluginTokenRequestSchema,
   pluginUpdateCheckRequestSchema,
+  type InstalledPlugin,
 } from "@omnyo/server-contract";
+
+const COMPACT_EMPTY_HANDLER_STATS: InstalledPlugin["handlerStats"] = {
+  count: 0,
+  totalMs: 0,
+  maxMs: 0,
+  errorCount: 0,
+};
+
+const COMPACT_EMPTY_UPDATE_STATE: InstalledPlugin["updateState"] = {};
+
+export function compactInstalledPlugin(
+  plugin: InstalledPlugin,
+): InstalledPlugin {
+  return {
+    id: plugin.id,
+    source: "",
+    rootDir: "",
+    version: plugin.version,
+    provenance: plugin.provenance,
+    isOrphanedBuiltin: plugin.isOrphanedBuiltin,
+    removable: plugin.removable,
+    publisherLabel: null,
+    official: plugin.official,
+    author: null,
+    repositoryUrl: null,
+    sourceDisplay: "",
+    updateState: COMPACT_EMPTY_UPDATE_STATE,
+    enabled: plugin.enabled,
+    ...(plugin.consolidatedInto === undefined
+      ? {}
+      : { consolidatedInto: plugin.consolidatedInto }),
+    description: null,
+    name: plugin.name,
+    shortName: plugin.shortName,
+    screenshots: [],
+    collections: [],
+    icon: plugin.icon,
+    iconUrl: plugin.iconUrl,
+    status: plugin.status,
+    statusDetail: plugin.statusDetail,
+    handlerStats: COMPACT_EMPTY_HANDLER_STATS,
+    services: [],
+    schedules: [],
+    cliCommand: null,
+    capabilities: [],
+    hasSettings: plugin.hasSettings,
+    app: plugin.app,
+    logoUrl: plugin.logoUrl,
+    logoDarkUrl: plugin.logoDarkUrl,
+    providerIds: plugin.providerIds,
+    icons: plugin.icons,
+  };
+}
 
 interface PluginRoutesDeps {
   config: Pick<ServerRuntimeConfig, "serverPort" | "appUrl" | "devAppPort">;
@@ -672,13 +727,19 @@ export function registerPluginRoutes(
     const principal = getRequestPrincipal(context);
     const list = plugins.list();
 
-    if (principal.role === "member") {
+    const visible =
+      principal.role === "member"
+        ? list.filter((entry) => plugins.isMultiUser(entry.id))
+        : list;
+
+    if (context.req.header(BOOT_COMPACT_HEADER_NAME) === "1") {
       return context.json({
-        plugins: list.filter((entry) => plugins.isMultiUser(entry.id)),
+        plugins: visible.map(compactInstalledPlugin),
+        compact: true as const,
       });
     }
 
-    return context.json({ plugins: list });
+    return context.json({ plugins: visible });
   });
 
   app.get("/plugins/contributions", (context) => {
