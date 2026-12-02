@@ -408,12 +408,34 @@ function forkablePluginPathsCacheInputs(): Plugin {
   };
 }
 
+/**
+ * Vitest's fs module cache skips modules that call `import.meta.glob(`, because
+ * their output depends on which files exist. Its check misses calls with a type
+ * argument, `import.meta.glob<T>(`, so those modules kept a stale file list
+ * from the cache and new pages went unseen. Skip caching them too.
+ */
+const TYPED_GLOB = /import\.meta\.glob\s*</u;
+
+function typedGlobModulesSkipFsCache(): Plugin {
+  return {
+    name: "omnyo:typed-glob-modules-skip-fs-cache",
+    configureVitest({ experimental_defineCacheKeyGenerator }) {
+      experimental_defineCacheKeyGenerator(({ sourceCode }) =>
+        TYPED_GLOB.test(sourceCode) ? false : undefined,
+      );
+    },
+  };
+}
+
 export function defineWorkspaceTestConfig(
   config: ViteUserConfig,
 ): ViteUserConfig {
   return mergeConfig(
     {
-      plugins: [forkablePluginPathsCacheInputs()],
+      plugins: [
+        forkablePluginPathsCacheInputs(),
+        typedGlobModulesSkipFsCache(),
+      ],
       resolve: {
         conditions: ["source"],
       },
