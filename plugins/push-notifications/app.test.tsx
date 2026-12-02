@@ -1894,6 +1894,163 @@ describe("chat notice cards", () => {
     view.rerender(<Component />);
     await waitFor(() => expect(cards()).toEqual(["Chat"]));
   });
+
+  it("renders the CircleQuestion icon on needs-you cards and keeps short quick answers inline without fixed h-7", async () => {
+    foreground();
+
+    const view = renderCards([askingThread], {
+      sdk: {
+        experimental_attention: {
+          history: async () => ({
+            questions: [nativeQuestion()],
+            callbacks: [],
+          }),
+        },
+      },
+    });
+
+    await view.behavior.emitRealtime(
+      CLIENT_NOTIFICATION_CHANNEL,
+      notice("one", "thr_q", "DB migration plan"),
+    );
+
+    const shown = await screen.findByRole("article", {
+      name: "DB migration plan",
+    });
+
+    expect(shown.querySelector('[data-icon="CircleQuestion"]')).not.toBeNull();
+    expect(shown.querySelector('[data-icon="Zap"]')).toBeNull();
+
+    const choicesGroup = await waitFor(() => {
+      const el = shown.querySelector('[data-chat-notice-choices="inline"]');
+      expect(el).not.toBeNull();
+
+      return el!;
+    });
+
+    const buttons = within(choicesGroup as HTMLElement).getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+
+    for (const button of buttons) {
+      expect(button.className).toContain("min-h-7");
+      expect(button.className).toContain("whitespace-normal");
+      expect(button.className).toContain("[overflow-wrap:anywhere]");
+      expect(button.className).not.toMatch(/(?:^|\s)h-7(?:\s|$)/);
+    }
+  });
+
+  it("stacks long multi-line quick answers cleanly at full card width and still submits selection", async () => {
+    foreground();
+
+    const longOptions = [
+      choice(
+        "alpine-atd",
+        "(Recommended) Alpine ARM64 + Android aosp_atd default (keep Debian & Play Store via flags)",
+      ),
+      choice(
+        "keep-standard",
+        "Keep Debian 13 & Play Store as standard; use Alpine & aosp_atd only for --profile lean",
+      ),
+      choice(
+        "alpine-play",
+        "Alpine ARM64 default, keep Android Play Store default",
+      ),
+      choice(
+        "debian-atd",
+        "Keep Debian 13 default, switch Android to aosp_atd default",
+      ),
+    ];
+
+    const command = vi.fn(async () => ({
+      questions: [
+        nativeQuestion({
+          id: "q-vm",
+          state: "answered",
+          prompt:
+            "Default Linux & Android base images: Switching defaults unlocks ~8-14x Linux and ~5-6x Android cuts, replacing Debian 13.",
+          options: longOptions,
+        }),
+      ],
+      callbacks: [],
+      cleared: true,
+      callbackMarker: null,
+      routedToThreadId: null,
+    }));
+
+    const view = renderCards(
+      [
+        sidebarThread("thr_q", {
+          displayTitle: "Optimize VM Storage And RAM",
+          experimental_attention: attention("required-answer"),
+        }),
+      ],
+      {
+        sdk: {
+          experimental_attention: {
+            history: async () => ({
+              questions: [
+                nativeQuestion({
+                  id: "q-vm",
+                  revision: 2,
+                  prompt:
+                    "Default Linux & Android base images: Switching defaults unlocks ~8-14x Linux and ~5-6x Android cuts, replacing Debian 13.",
+                  options: longOptions,
+                }),
+              ],
+              callbacks: [],
+            }),
+            command,
+          },
+        },
+      },
+    );
+
+    await view.behavior.emitRealtime(
+      CLIENT_NOTIFICATION_CHANNEL,
+      notice("vm-opt", "thr_q", "Optimize VM Storage And RAM"),
+    );
+
+    const shown = await screen.findByRole("article", {
+      name: "Optimize VM Storage And RAM",
+    });
+
+    const choicesGroup = await waitFor(() => {
+      const el = shown.querySelector('[data-chat-notice-choices="stacked"]');
+      expect(el).not.toBeNull();
+
+      return el!;
+    });
+
+    const buttons = within(choicesGroup as HTMLElement).getAllByRole("button");
+    expect(buttons).toHaveLength(4);
+
+    for (const button of buttons) {
+      expect(button.className).toContain("w-full");
+      expect(button.className).toContain("shrink-0");
+      expect(button.className).toContain("text-left");
+      expect(button.className).toContain("min-h-7");
+      expect(button.className).toContain("whitespace-normal");
+      expect(button.className).toContain("[overflow-wrap:anywhere]");
+      expect(button.className).not.toMatch(/(?:^|\s)h-7(?:\s|$)/);
+    }
+
+    fireEvent.click(buttons[1]!);
+
+    expect(command).toHaveBeenCalledWith({
+      threadId: "thr_q",
+      command: {
+        action: "answer",
+        id: "q-vm",
+        revision: 2,
+        answer: { selected: ["keep-standard"] },
+      },
+    });
+    expect(
+      await within(shown).findByText(
+        "Sent “Keep Debian 13 & Play Store as standard; use Alpine & aosp_atd only for --profile lean”",
+      ),
+    ).toBeTruthy();
+  });
 });
 
 describe("notification identity persistence", () => {

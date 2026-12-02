@@ -33,6 +33,7 @@ import {
   quickAnswers,
   SENT_DWELL_MS,
   shownChatNotices,
+  stackQuickAnswers,
   type ChatNoticeAction,
   type ChatNoticeHold,
   type ChatNoticeStack,
@@ -73,6 +74,8 @@ const DRAW_WAIT_MS = 1_500;
 
 const CARD_WIDTH = 312;
 
+const BOTTOM_INSET = 12;
+
 const COMPACT_MAX_WIDTH = 767;
 
 const RING_LENGTH = 2 * Math.PI * 10;
@@ -95,7 +98,7 @@ const TONES = {
     ring: "stroke-attention",
     glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--attention)_15%,transparent),transparent_62%)]",
     edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--attention)_70%,transparent)_30%,transparent)]",
-    icon: "HelpCircle",
+    icon: "CircleQuestion",
   },
   failed: {
     label: "Failed",
@@ -132,9 +135,31 @@ const NOTICE_STYLE = {
   "--chat-notice-sent-dwell": `${SENT_DWELL_MS}ms`,
 } as CSSProperties;
 
-const CHOICE = `pointer-events-auto h-7 rounded-[9px] border border-foreground/14 bg-foreground/4 px-[11px] text-xs font-semibold text-foreground hover:bg-foreground/10 disabled:opacity-50 ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
+const CHOICE_BASE = `pointer-events-auto inline-flex min-h-7 max-w-full items-center rounded-[9px] border text-xs font-semibold leading-snug whitespace-normal [overflow-wrap:anywhere] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
 
-const PRIMARY_CHOICE = `pointer-events-auto h-7 rounded-[9px] border border-transparent bg-foreground px-[11px] text-xs font-semibold text-background hover:bg-foreground/86 disabled:opacity-50 ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
+const CHOICE_TONE =
+  "border-foreground/14 bg-foreground/4 text-foreground hover:bg-foreground/10";
+
+const PRIMARY_CHOICE_TONE =
+  "border-transparent bg-foreground text-background hover:bg-foreground/86";
+
+const COMPACT_CHOICE_LAYOUT = "justify-center px-[11px] py-1.5 text-center";
+
+const STACKED_CHOICE_LAYOUT =
+  "w-full shrink-0 justify-start px-3 py-2 text-left";
+
+const CHOICE = `${CHOICE_BASE} ${CHOICE_TONE} ${COMPACT_CHOICE_LAYOUT}`;
+
+const PRIMARY_CHOICE = `${CHOICE_BASE} ${PRIMARY_CHOICE_TONE} ${COMPACT_CHOICE_LAYOUT}`;
+
+function quickAnswerClassName(
+  recommended: boolean | undefined,
+  stacked: boolean,
+): string {
+  return `${CHOICE_BASE} ${recommended ? PRIMARY_CHOICE_TONE : CHOICE_TONE} ${
+    stacked ? STACKED_CHOICE_LAYOUT : COMPACT_CHOICE_LAYOUT
+  }`;
+}
 
 export function ChatNotices({
   stack,
@@ -198,6 +223,7 @@ export function ChatNotices({
         left: placement.left,
         top: placement.top,
         width: placement.width,
+        maxHeight: `calc(100dvh - ${Math.max(0, placement.top) + BOTTOM_INSET}px)`,
       }}
     >
       {shown.map((entry) => {
@@ -223,7 +249,7 @@ export function ChatNotices({
         <button
           type="button"
           onClick={() => send({ type: "cycle" })}
-          className={`pointer-events-auto animate-in self-start rounded-full border border-foreground/10 bg-popover/92 px-2.5 py-1 text-xs font-semibold text-popover-foreground shadow-[0_6px_16px_-8px_var(--shadow-color)] backdrop-blur-[18px] fade-in-0 ${CONTROL_HOVER_TRANSITION} hover:bg-popover`}
+          className={`pointer-events-auto shrink-0 animate-in self-start rounded-full border border-foreground/10 bg-popover/92 px-2.5 py-1 text-xs font-semibold text-popover-foreground shadow-[0_6px_16px_-8px_var(--shadow-color)] backdrop-blur-[18px] fade-in-0 ${CONTROL_HOVER_TRANSITION} hover:bg-popover`}
         >
           +{hidden} more waiting
         </button>
@@ -316,7 +342,7 @@ function ChatNoticeCard({
         if (!keepsFocus(event)) hold("focus", false);
       }}
       style={NOTICE_STYLE}
-      className={`group/notice pointer-events-auto relative overflow-hidden rounded-[14px] border border-foreground/10 bg-popover/92 px-3 pb-2.5 pt-3 text-popover-foreground shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] ${MOTION[phase.kind]}`}
+      className={`group/notice pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-[14px] border border-foreground/10 bg-popover/92 px-3 pb-2.5 pt-3 text-popover-foreground shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] ${MOTION[phase.kind]}`}
     >
       <span
         aria-hidden
@@ -333,7 +359,7 @@ function ChatNoticeCard({
         onClick={open}
         className={`absolute inset-0 cursor-pointer rounded-[inherit] ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
       />
-      <div className="pointer-events-none relative flex items-start gap-2.5">
+      <div className="pointer-events-none relative flex shrink-0 items-start gap-2.5">
         <span
           aria-hidden
           className={`grid size-[26px] shrink-0 place-items-center rounded-[9px] ${tone.tile}`}
@@ -367,7 +393,7 @@ function ChatNoticeCard({
           <Icon name="X" className="relative size-3" aria-hidden />
         </button>
       </div>
-      <div className="pointer-events-none relative">
+      <div className="pointer-events-none relative flex min-h-0 flex-1 flex-col">
         {phase.tone === "needs-you" ? (
           <NeedsYouBody
             entry={entry}
@@ -382,7 +408,7 @@ function ChatNoticeCard({
           />
         )}
       </div>
-      <div className="relative -mx-3 -mb-2.5 mt-3 grid grid-cols-2 border-t border-foreground/10 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/notice:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/notice:opacity-100">
+      <div className="relative -mx-3 -mb-2.5 mt-3 grid shrink-0 grid-cols-2 border-t border-foreground/10 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/notice:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/notice:opacity-100">
         <button
           type="button"
           disabled={phase.kind === "leaving"}
@@ -431,6 +457,7 @@ function QuestionBody({
   const [expanded, setExpanded] = useState(false);
   const { notice, phase } = entry;
   const options = quickAnswers(question);
+  const stacked = options !== null && stackQuickAnswers(options);
   const busy = phase.kind !== "card";
 
   const answer = (option: NativeQuestionOption) => {
@@ -463,12 +490,12 @@ function QuestionBody({
 
   return (
     <>
-      <p className="relative ml-9 mt-2 line-clamp-3 text-sm leading-normal text-foreground/92">
+      <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground/92 [overflow-wrap:anywhere]">
         {question.question.prompt}
       </p>
-      <NoticeOutcome phase={phase}>
-        <div className="relative ml-9 mt-2.5 flex flex-wrap gap-1.5">
-          {options === null ? (
+      <NoticeOutcome phase={phase} indent={!stacked}>
+        {options === null ? (
+          <div className="relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5">
             <button
               type="button"
               aria-expanded={expanded}
@@ -478,8 +505,17 @@ function QuestionBody({
             >
               Answer here
             </button>
-          ) : (
-            options.map((option) => (
+          </div>
+        ) : (
+          <div
+            data-chat-notice-choices={stacked ? "stacked" : "inline"}
+            className={
+              stacked
+                ? "pointer-events-auto relative mt-3 flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain max-h-[min(22rem,45dvh)]"
+                : "relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5"
+            }
+          >
+            {options.map((option) => (
               <button
                 key={option.value}
                 type="button"
@@ -490,20 +526,22 @@ function QuestionBody({
                     : undefined
                 }
                 onClick={() => answer(option)}
-                className={option.recommended ? PRIMARY_CHOICE : CHOICE}
+                className={quickAnswerClassName(option.recommended, stacked)}
               >
-                {option.label}
-                {option.recommended ? (
-                  <span aria-hidden className="ml-1 text-2xs opacity-70">
-                    ★
-                  </span>
-                ) : null}
+                <span className="min-w-0">
+                  {option.label}
+                  {option.recommended ? (
+                    <span aria-hidden className="ml-1 text-2xs opacity-70">
+                      ★
+                    </span>
+                  ) : null}
+                </span>
               </button>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
         {expanded && options === null ? (
-          <div className="pointer-events-auto relative ml-9 mt-2 max-h-80 overflow-y-auto">
+          <div className="pointer-events-auto relative mt-2.5 min-h-0 flex-1 max-h-80 overflow-y-auto overscroll-contain">
             <ThreadAttention threadId={notice.threadId} />
           </div>
         ) : null}
@@ -554,14 +592,14 @@ function FailedBody({
 
   return (
     <>
-      <div className="relative ml-9 mt-2">
+      <div className="relative ml-9 mt-2 shrink-0">
         <p className="line-clamp-4 whitespace-pre-wrap break-words rounded-lg bg-foreground/6 px-2 py-1.5 font-mono text-xs leading-normal text-foreground/82">
           {state?.message ?? notice.body}
         </p>
       </div>
       <NoticeOutcome phase={phase}>
         {resumable ? (
-          <div className="relative ml-9 mt-2.5 flex flex-wrap gap-1.5">
+          <div className="relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5">
             <button
               type="button"
               disabled={phase.kind !== "card"}
@@ -574,7 +612,7 @@ function FailedBody({
         ) : state?.pending === true ? (
           <p
             role="status"
-            className="relative ml-9 mt-2.5 text-xs text-muted-foreground"
+            className="relative ml-9 mt-2.5 shrink-0 text-xs text-muted-foreground"
           >
             Automatic recovery pending
           </p>
@@ -586,7 +624,7 @@ function FailedBody({
 
 function NoticeText({ children }: { children: ReactNode }) {
   return (
-    <p className="relative ml-9 mt-2 line-clamp-3 text-sm leading-normal text-foreground/92">
+    <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground/92 [overflow-wrap:anywhere]">
       {children}
     </p>
   );
@@ -594,19 +632,21 @@ function NoticeText({ children }: { children: ReactNode }) {
 
 function NoticeOutcome({
   phase,
+  indent = true,
   children,
 }: {
   phase: ShownChatNoticePhase;
+  indent?: boolean;
   children: ReactNode;
 }) {
   if (phase.kind === "sent")
     return (
       <p
         role="status"
-        className="relative ml-9 mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-success"
+        className="relative ml-9 mt-2.5 flex shrink-0 items-start gap-1.5 text-xs font-semibold leading-snug text-success"
       >
-        <Icon name="Check" className="size-2.5" aria-hidden />
-        {phase.detail}
+        <Icon name="Check" className="mt-0.5 size-2.5 shrink-0" aria-hidden />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{phase.detail}</span>
       </p>
     );
 
@@ -616,7 +656,7 @@ function NoticeOutcome({
       {phase.kind === "card" && phase.error !== null ? (
         <p
           role="alert"
-          className="relative ml-9 mt-1.5 text-xs text-destructive-text"
+          className={`relative ${indent ? "ml-9 " : ""}mt-1.5 shrink-0 text-xs text-destructive-text [overflow-wrap:anywhere]`}
         >
           {phase.error}
         </p>
