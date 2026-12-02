@@ -13,6 +13,7 @@ import {
   backgroundCommandRow,
   workflowRow,
 } from "@/test/fixtures/thread-timeline-rows";
+import type { TimelineWorkflowWorkRow } from "@omnyo/server-contract";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { ThreadBackgroundCommandsCard } from "./ThreadBackgroundCommandsCard";
@@ -65,24 +66,28 @@ describe("ThreadBackgroundCommandsCard", () => {
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the card width when a narrow composer sits in a wide viewport", () => {
+  it("uses the card width when a narrow composer sits in a wide viewport, even when the first command starts after mount", () => {
     const description = "Poll all CI runs for batching head until completion";
     const resizeObserver = installControlledResizeObserver();
-    render(
+    const renderCard = (commands: TimelineWorkflowWorkRow[]) => (
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <ThreadBackgroundCommandsCard
-          commands={[
-            backgroundCommandRow({
-              description,
-              startedAt: 1,
-              status: "pending",
-              taskStatus: "running",
-            }),
-          ]}
+          commands={commands}
           isExpanded={false}
           onToggle={() => {}}
         />
-      </CompactViewportOverrideProvider>,
+      </CompactViewportOverrideProvider>
+    );
+    const { rerender } = render(renderCard([]));
+    rerender(
+      renderCard([
+        backgroundCommandRow({
+          description,
+          startedAt: 1,
+          status: "pending",
+          taskStatus: "running",
+        }),
+      ]),
     );
 
     const card = screen.getByRole("region", { name: "Background commands" });

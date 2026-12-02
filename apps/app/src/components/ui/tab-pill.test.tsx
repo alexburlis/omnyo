@@ -95,6 +95,14 @@ describe("TabPill", () => {
     expect(
       closeButton.classList.contains("max-md:pointer-coarse:min-w-9"),
     ).toBe(true);
+    expect(closeButton.classList.contains("max-md:pointer-coarse:left-0")).toBe(
+      true,
+    );
+    expect(
+      closeButton.firstElementChild?.classList.contains(
+        "max-md:pointer-coarse:size-7",
+      ),
+    ).toBe(true);
   });
 
   it("separates an enlarged coarse-pointer close target from the label", () => {

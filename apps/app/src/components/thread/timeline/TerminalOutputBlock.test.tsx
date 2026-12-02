@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow";
 import { TerminalOutputBlock } from "./TerminalOutputBlock";
 
@@ -68,5 +68,67 @@ it("adds contrast styling only to ANSI span attributes without mutating literal 
   const styledSpan = outputNode?.querySelector("span");
   expect(styledSpan?.getAttribute("style")).toBe(
     "background-color:var(--ansi-1);color:var(--ansi-bg-fg-1)",
+  );
+});
+
+function renderOutput(output: string): HTMLElement {
+  const { container } = render(
+    <TerminalOutputBlock
+      commandLine=""
+      exitCode={0}
+      metadataLines={[]}
+      output={output}
+      streaming={false}
+    />,
+  );
+  const outputNode = container.querySelector<HTMLElement>(".whitespace-pre");
+  if (!outputNode) {
+    throw new Error("Missing terminal output container");
+  }
+  return outputNode;
+}
+
+it.each(["", "\u001b[32m"])(
+  "avoids background replacement passes for output without backgrounds (%j)",
+  (prefix) => {
+    const text = "build <ok> & ready\n".repeat(1_800);
+    const replaceAll = vi.spyOn(String.prototype, "replaceAll");
+    try {
+      const outputNode = renderOutput(`${prefix}${text}`);
+
+      expect(outputNode.textContent).toBe(text);
+      expect(outputNode.innerHTML).toContain("&lt;ok&gt; &amp; ready");
+      expect(
+        replaceAll.mock.calls.filter(
+          ([pattern]) =>
+            typeof pattern === "string" &&
+            pattern.startsWith("background-color:"),
+        ),
+      ).toHaveLength(0);
+    } finally {
+      replaceAll.mockRestore();
+    }
+  },
+);
+
+it.each(Array.from({ length: 16 }, (_, index) => index))(
+  "keeps contrast foregrounds for ANSI background %i",
+  (colorIndex) => {
+    const code = colorIndex < 8 ? 40 + colorIndex : 100 + colorIndex - 8;
+    const outputNode = renderOutput(`\u001b[${code}mreadable\u001b[0m`);
+
+    expect(outputNode.textContent).toBe("readable");
+    expect(outputNode.innerHTML).toContain(
+      `background-color:var(--ansi-${colorIndex});color:var(--ansi-bg-fg-${colorIndex})`,
+    );
+  },
+);
+
+it("does not leak contrast foregrounds after resetting an ANSI background", () => {
+  const outputNode = renderOutput("\u001b[41mred\u001b[49mdefault\u001b[0m");
+
+  expect(outputNode.textContent).toBe("reddefault");
+  expect(outputNode.innerHTML).toContain(
+    '<span style="background-color:var(--ansi-1);color:var(--ansi-bg-fg-1)">red<span style="background-color:var(--background);color:var(--foreground)">default</span></span>',
   );
 });

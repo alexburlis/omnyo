@@ -2370,12 +2370,16 @@ export function PromptBoxInternal({
     suggestionOverlayShown,
   ]);
 
+  const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;
+  const [mountedInFocusedPane] = useState(isFocusedPane);
+  const resolvedAutoFocus = mountedInFocusedPane ? autoFocus : false;
+
   const yieldsExistingFocusRef = useLatestRef(yieldsExistingFocus);
 
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed) return;
 
-    if (!autoFocus) {
+    if (!resolvedAutoFocus) {
       if (editor.view.dom.contains(document.activeElement)) {
         blurPromptEditor(editor);
       }
@@ -2409,7 +2413,7 @@ export function PromptBoxInternal({
 
     return () => window.cancelAnimationFrame(handle);
   }, [
-    autoFocus,
+    resolvedAutoFocus,
     editor,
     focusScopeKey,
     scheduleRevealEditorSelection,
@@ -2922,8 +2926,6 @@ export function PromptBoxInternal({
     },
     [composerMenuOpen, dismissComposerMenu, popupOpen],
   );
-
-  const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;
 
   const ownsCommandTarget = useCallback(
     (target: EventTarget | null) =>

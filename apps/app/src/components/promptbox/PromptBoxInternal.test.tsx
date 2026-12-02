@@ -70,6 +70,10 @@ import {
   type ProviderCommandSuggestion,
 } from "@omnyo/client-core";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
+import {
+  PaneContext,
+  type PaneContextValue,
+} from "@/views/thread-detail/PaneContext";
 import { getComposerInputLock, useComposer } from "@/lib/plugin-sdk-hooks";
 import {
   getComposerTextEffects,
@@ -1675,6 +1679,43 @@ describe("PromptBoxInternal controlled value sync", () => {
         }
       }),
   );
+
+  it("leaves the caret alone when it mounts in an unfocused split pane", () =>
+    withPointerCoarse(false, async () => {
+      const pane = (isFocused: boolean): PaneContextValue => ({
+        paneId: "pane-2",
+        isFocused,
+        isSplitPane: true,
+        secondaryPanelHost: null,
+        reservesWindowPanelToggle: false,
+        onRequestClose: null,
+        isMaximized: false,
+        onToggleMaximize: null,
+        isBoundedPane: true,
+        isTopRow: true,
+        ownsWindowTopLeft: false,
+        navigateInPane: () => undefined,
+      });
+      const props = createPromptBoxProps();
+      const view = render(
+        <PaneContext.Provider value={pane(false)}>
+          <PromptBoxInternal {...props} />
+        </PaneContext.Provider>,
+      );
+      await waitFor(() =>
+        expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+      );
+      await nextAnimationFrame();
+      expect(document.activeElement).not.toBe(getPromptEditorElement());
+
+      view.rerender(
+        <PaneContext.Provider value={pane(true)}>
+          <PromptBoxInternal {...props} />
+        </PaneContext.Provider>,
+      );
+      await nextAnimationFrame();
+      expect(document.activeElement).not.toBe(getPromptEditorElement());
+    }));
 
   it("preserves an active sidebar rename when composer autofocus starts", () =>
     withPointerCoarse(false, async () => {

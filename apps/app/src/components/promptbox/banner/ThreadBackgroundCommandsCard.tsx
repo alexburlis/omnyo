@@ -176,6 +176,28 @@ export function ThreadBackgroundCommandsCard({
   isExpanded,
   onToggle,
 }: ThreadBackgroundCommandsCardProps) {
+  const primary = commands[0];
+
+  if (!primary) {
+    return null;
+  }
+
+  return (
+    <BackgroundCommandsCard
+      commands={commands}
+      primary={primary}
+      isExpanded={isExpanded}
+      onToggle={onToggle}
+    />
+  );
+}
+
+function BackgroundCommandsCard({
+  commands,
+  primary,
+  isExpanded,
+  onToggle,
+}: ThreadBackgroundCommandsCardProps & { primary: TimelineWorkflowWorkRow }) {
   const isCompactViewport = useIsCompactViewport();
   const cardRef = useRef<HTMLElement>(null!);
   const [isCompactCard, setIsCompactCard] = useState<boolean | null>(null);
@@ -197,11 +219,6 @@ export function ThreadBackgroundCommandsCard({
       );
     },
   });
-  const primary = commands[0];
-
-  if (!primary) {
-    return null;
-  }
 
   const others = commands.slice(1);
   const hasMore = others.length > 0;

@@ -159,14 +159,7 @@ export class TerminalWebSocketTransport {
     this.connect("connecting", 0);
   }
 
-  dispose(): void {
-    if (this.state.kind === "disposed") {
-      return;
-    }
-
-    const socket = this.detachStateResources();
-    this.state = { kind: "disposed" };
-
+  private closeDetachedSocket(socket: TerminalBrowserSocket | null): void {
     if (socket !== null) {
       socket.onclose = null;
       socket.onerror = null;
@@ -176,6 +169,26 @@ export class TerminalWebSocketTransport {
     }
 
     this.emitState("closed");
+  }
+
+  suspend(): void {
+    if (this.state.kind === "disposed" || this.state.kind === "closed") {
+      return;
+    }
+
+    const socket = this.detachStateResources();
+    this.state = { kind: "idle" };
+    this.closeDetachedSocket(socket);
+  }
+
+  dispose(): void {
+    if (this.state.kind === "disposed") {
+      return;
+    }
+
+    const socket = this.detachStateResources();
+    this.state = { kind: "disposed" };
+    this.closeDetachedSocket(socket);
   }
 
   private detachStateResources(): TerminalBrowserSocket | null {

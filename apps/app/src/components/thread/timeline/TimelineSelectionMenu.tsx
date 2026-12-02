@@ -204,6 +204,8 @@ export function TimelineSelectionMenu({
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           {...portalScopeProps}
+          role="group"
+          aria-label="Selection actions"
           side={anchorSide}
           align="center"
           sideOffset={6}

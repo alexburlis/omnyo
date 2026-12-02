@@ -1,33 +1,15 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useState,
-  type CSSProperties,
-  type Key,
-} from "react";
+import { useEffect, useLayoutEffect, useState, type Key } from "react";
 
-type PanelCollapseTransitionStyle = CSSProperties & {
-  "--panel-collapse-duration": string;
-};
+export const PANEL_COLLAPSE_INSTANT_ATTRIBUTE = "data-panel-collapse-instant";
 
 export const PANEL_COLLAPSE_TRANSITION_CLASS =
-  "duration-[var(--panel-collapse-duration,var(--motion-duration-panel))] ease-smooth motion-reduce:transition-none";
+  "duration-[var(--motion-duration-panel)] ease-smooth motion-reduce:transition-none [[data-panel-collapse-instant]_&]:duration-0";
 
 export const PANEL_SLIDE_OPEN_CLASS =
-  "visible translate-x-0 starting:translate-x-full [transition:translate_var(--panel-collapse-duration,var(--motion-duration-panel))_var(--motion-ease-smooth),visibility_0s_linear_0s] motion-reduce:transition-none";
+  "visible translate-x-0 starting:translate-x-full [transition:translate_var(--motion-duration-panel)_var(--motion-ease-smooth),visibility_0s_linear_0s] motion-reduce:transition-none [[data-panel-collapse-instant]_&]:[transition-duration:0ms] [data-panel-collapse-instant]&:[transition-duration:0ms]";
 
 export const PANEL_SLIDE_CLOSED_CLASS =
-  "invisible translate-x-full [transition:translate_var(--panel-collapse-duration,var(--motion-duration-panel))_var(--motion-ease-smooth),visibility_0s_linear_var(--panel-collapse-duration,var(--motion-duration-panel))] motion-reduce:transition-none";
-
-export function getPanelCollapseTransitionStyle(
-  transitionsReady: boolean,
-): PanelCollapseTransitionStyle {
-  return {
-    "--panel-collapse-duration": transitionsReady
-      ? "var(--motion-duration-panel)"
-      : "0ms",
-  };
-}
+  "invisible translate-x-full [transition:translate_var(--motion-duration-panel)_var(--motion-ease-smooth),visibility_0s_linear_var(--motion-duration-panel)] motion-reduce:transition-none [[data-panel-collapse-instant]_&]:[transition-duration:0ms,0ms] [[data-panel-collapse-instant]_&]:[transition-delay:0s,0s] [data-panel-collapse-instant]&:[transition-duration:0ms,0ms] [data-panel-collapse-instant]&:[transition-delay:0s,0s]";
 
 let visibleInlinePlaceholderCount = 0;
 
@@ -75,7 +57,7 @@ export function usePanelCollapseTransitionsReady(
 export const PANEL_RESIZE_HANDLE_LAYER_CLASS = "z-[25]";
 
 export const PANEL_RESIZE_HANDLE_TRANSITION_CLASS =
-  "[transition:opacity_var(--panel-collapse-duration,var(--motion-duration-panel))_var(--motion-ease-smooth),background-color_var(--motion-duration-fast)_var(--motion-ease-standard)] motion-reduce:transition-none!";
+  "[transition:opacity_var(--motion-duration-panel)_var(--motion-ease-smooth),background-color_var(--motion-duration-fast)_var(--motion-ease-standard)] motion-reduce:transition-none! [[data-panel-collapse-instant]_&]:[transition-duration:0ms,var(--motion-duration-fast)]";
 
 export const PANEL_RESIZE_HIT_TARGET_CLASS =
   "absolute inset-y-0 left-1/2 z-10 w-4 -translate-x-1/2 touch-none cursor-col-resize pointer-coarse:w-8 bg-transparent";

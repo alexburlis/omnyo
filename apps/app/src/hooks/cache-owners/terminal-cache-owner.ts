@@ -8,6 +8,7 @@ import {
   terminalsQueryKey,
   type TerminalQueryScope,
 } from "../queries/query-keys";
+import { evictTerminalRuntime } from "@/lib/terminal-runtime-cache";
 
 interface TerminalSessionCacheArgs {
   queryClient: QueryClient;
@@ -104,6 +105,7 @@ export function applyTerminalSessionMissing({
   queryClient: QueryClient;
   terminalId: string;
 }): void {
+  evictTerminalRuntime(terminalId);
   const affectedKeys = queryClient
     .getQueriesData<TerminalListResponse>({
       queryKey: allTerminalsQueryKeyPrefix(),
@@ -138,6 +140,9 @@ export function applyTerminalSessionClose({
   session,
   terminalId,
 }: CloseTerminalSessionCacheArgs): void {
+  if (session.status === "exited") {
+    evictTerminalRuntime(terminalId);
+  }
   const scopes = terminalScopesForSession(session);
 
   for (const scope of scopes) {

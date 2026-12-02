@@ -1,9 +1,11 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import "@xterm/xterm/css/xterm.css";
@@ -45,6 +47,8 @@ import { TimelineSelectionMenu } from "@/components/thread/timeline/TimelineSele
 import { buildTerminalWebSocketUrl } from "./terminal-websocket-url";
 import { encodeTerminalInputChunks } from "@/lib/terminal-input-encoding";
 import { TerminalWebSocketTransport } from "@omnyo/client-core";
+import { useAppCommandKeyDispatch } from "@/components/commands/AppCommandProvider";
+import { createTerminalAppCommandKeyHandler } from "./terminal-app-command-keys";
 import { TerminalLinkOpenDialog } from "./TerminalLinkOpenDialog";
 import { TerminalMobileControls } from "./TerminalMobileControls";
 import {
@@ -52,6 +56,11 @@ import {
   encodeTerminalArrow,
 } from "./terminal-mobile-input";
 import { forwardLateImeInput } from "./terminal-late-ime-input";
+import {
+  type ParkedTerminalRuntime,
+  parkTerminalRuntime,
+  takeParkedTerminalRuntime,
+} from "@/lib/terminal-runtime-cache";
 import {
   createTerminalOsc8LinkHandler,
   requestTerminalLinkOpen,
@@ -435,6 +444,7 @@ interface ThreadTerminalViewProps {
   autoFocus: boolean;
   interceptInput?: TerminalInputInterceptor;
   isPanelOpen: boolean;
+  keepAlive?: boolean;
   onAutoFocusHandled?: () => void;
   onOpenLink?: MarkdownPreviewLinkHandler;
   onSelectionAddToChat?: (text: string) => void;
@@ -454,6 +464,7 @@ const TERMINAL_RECONNECTED_NOTICE_DURATION_MS = 1_500;
 interface WriteTerminalStatusArgs {
   terminal: XTermTerminal;
   text: string;
+  onParsed?: () => void;
 }
 
 interface WriteTerminalSessionStatusNoticeArgs {
@@ -495,6 +506,14 @@ interface CaptureTerminalContextMenuStateArgs {
 
 interface TerminalReplayWriteState {
   suppressedWriteCount: number;
+  suppressingReply: boolean;
+}
+
+interface TerminalReplayState {
+  nextSeq: number;
+  version: number;
+  screen: HTMLElement;
+  renderSubscription: IDisposable | null;
 }
 
 type TerminalSessionStatusNotice = "exited";
@@ -507,23 +526,19 @@ interface HandleTerminalServerMessageArgs {
   acknowledgeOutput: (nextSeq: number) => void;
   message: TerminalServerMessage;
   onSessionChange?: (session: TerminalSession) => void;
-  replayNextSeq: number | null;
+  replay: TerminalReplayState;
   replayWriteState: TerminalReplayWriteState;
-  setReplayNextSeq: (nextSeq: number) => void;
   terminal: XTermTerminal;
 }
 
-export function forwardTerminalData({
+function forwardTerminalData({
   data,
   interceptInput,
   onInput,
   replayWriteState,
   sessionStatus,
 }: ForwardTerminalDataArgs): void {
-  if (
-    replayWriteState.suppressedWriteCount > 0 ||
-    sessionStatus !== "running"
-  ) {
+  if (replayWriteState.suppressingReply || sessionStatus !== "running") {
     return;
   }
 
@@ -583,8 +598,72 @@ function buildTerminalSelection({
 function writeTerminalStatus({
   terminal,
   text,
+  onParsed,
 }: WriteTerminalStatusArgs): void {
-  terminal.write(`\r\n\x1b[2m${text}\x1b[0m\r\n`);
+  terminal.write(`\r\n\x1b[2m${text}\x1b[0m\r\n`, onParsed);
+}
+
+function hideTerminalReplay(replay: TerminalReplayState): void {
+  replay.version += 1;
+  replay.renderSubscription?.dispose();
+  replay.renderSubscription = null;
+  replay.screen.style.visibility = "hidden";
+}
+
+function revealTerminalReplay(
+  replay: TerminalReplayState,
+  terminal: XTermTerminal,
+  version: number,
+): void {
+  if (
+    version !== replay.version ||
+    replay.screen.style.visibility !== "hidden"
+  ) {
+    return;
+  }
+  replay.renderSubscription?.dispose();
+  replay.renderSubscription = terminal.onRender(() => {
+    replay.renderSubscription?.dispose();
+    replay.renderSubscription = null;
+    if (version === replay.version) {
+      replay.screen.style.removeProperty("visibility");
+    }
+  });
+  terminal.refresh(0, terminal.rows - 1);
+}
+
+function observeTerminalReplayQueries(
+  terminal: XTermTerminal,
+  replayWriteState: TerminalReplayWriteState,
+): void {
+  const observeQuery = () => {
+    replayWriteState.suppressingReply =
+      replayWriteState.suppressedWriteCount > 0;
+    queueMicrotask(() => {
+      replayWriteState.suppressingReply = false;
+    });
+    return false;
+  };
+  for (const identifier of [
+    { final: "c" },
+    { prefix: ">", final: "c" },
+    { final: "n" },
+    { prefix: "?", final: "n" },
+    { prefix: ">", final: "q" },
+    { intermediates: "$", final: "p" },
+    { prefix: "?", intermediates: "$", final: "p" },
+    { final: "t" },
+    { prefix: "?", final: "u" },
+  ]) {
+    terminal.parser.registerCsiHandler(identifier, observeQuery);
+  }
+  terminal.parser.registerDcsHandler(
+    { intermediates: "$", final: "q" },
+    observeQuery,
+  );
+  for (const identifier of [4, 10, 11, 12]) {
+    terminal.parser.registerOscHandler(identifier, observeQuery);
+  }
 }
 
 function writeTerminalSessionStatusNotice({
@@ -674,6 +753,7 @@ export function writeTerminalOutput({
   replayWriteState.suppressedWriteCount += 1;
   terminal.write(data, () => {
     replayWriteState.suppressedWriteCount -= 1;
+    replayWriteState.suppressingReply = false;
     onParsed();
   });
 }
@@ -682,15 +762,22 @@ function handleTerminalServerMessage({
   acknowledgeOutput,
   message,
   onSessionChange,
-  replayNextSeq,
+  replay,
   replayWriteState,
-  setReplayNextSeq,
   terminal,
 }: HandleTerminalServerMessageArgs): void {
   switch (message.type) {
     case "attached":
       onSessionChange?.(message.session);
-      setReplayNextSeq(message.nextSeq);
+      replay.nextSeq = message.nextSeq;
+      if (message.replayStartSeq < message.nextSeq) {
+        hideTerminalReplay(replay);
+      } else if (replay.screen.style.visibility === "hidden") {
+        const version = replay.version;
+        terminal.write("", () =>
+          revealTerminalReplay(replay, terminal, version),
+        );
+      }
 
       return;
     case "pong":
@@ -701,10 +788,16 @@ function handleTerminalServerMessage({
       return;
     case "output": {
       const nextSeq = message.chunk.seq + 1;
+      const version = replay.version;
       writeTerminalOutput({
         data: decodeBase64Bytes(message.chunk.dataBase64),
-        isReplay: replayNextSeq !== null && message.chunk.seq < replayNextSeq,
-        onParsed: () => acknowledgeOutput(nextSeq),
+        isReplay: message.chunk.seq < replay.nextSeq,
+        onParsed: () => {
+          acknowledgeOutput(nextSeq);
+          if (nextSeq >= replay.nextSeq) {
+            revealTerminalReplay(replay, terminal, version);
+          }
+        },
         replayWriteState,
         terminal,
       });
@@ -712,14 +805,19 @@ function handleTerminalServerMessage({
       return;
     }
 
-    case "error":
+    case "error": {
+      const version = replay.version;
       writeTerminalStatus({
         terminal,
         text: `Terminal error: ${message.message}`,
+        onParsed: () => revealTerminalReplay(replay, terminal, version),
       });
 
       return;
-    case "exited":
+    }
+
+    case "exited": {
+      const version = replay.version;
       onSessionChange?.(message.session);
       writeTerminalStatus({
         terminal,
@@ -727,16 +825,596 @@ function handleTerminalServerMessage({
           message.session.exitCode === null
             ? "Terminal exited"
             : `Terminal exited with code ${message.session.exitCode}`,
+        onParsed: () => revealTerminalReplay(replay, terminal, version),
       });
 
       return;
+    }
   }
+}
+
+interface TerminalRuntimeLive {
+  autoFocusRef: RefObject<boolean>;
+  controlActiveRef: RefObject<boolean>;
+  dispatchAppCommandKeyRef: RefObject<(event: KeyboardEvent) => boolean>;
+  interceptInputRef: RefObject<TerminalInputInterceptor | undefined>;
+  isPanelOpenRef: RefObject<boolean>;
+  lastPointerReleaseAnchorRef: RefObject<SelectionAnchor | null>;
+  onAutoFocusHandledRef: RefObject<(() => void) | undefined>;
+  onSessionChangeRef: RefObject<
+    ((session: TerminalSession) => void) | undefined
+  >;
+  onTitleChangeRef: RefObject<TerminalTitleChangeHandler | undefined>;
+  pointerIsDownRef: RefObject<boolean>;
+  reportTerminalSelection: (anchor: SelectionAnchor | null) => void;
+  requestOpenTerminalLink: (target: TerminalLinkTarget) => void;
+  sessionRef: RefObject<TerminalSession>;
+  sessionStatusRef: RefObject<TerminalSession["status"]>;
+  setConnectionNotice: (notice: TerminalConnectionNotice | null) => void;
+  setControlActive: (active: boolean) => void;
+  setTerminalReady: (ready: boolean) => void;
+  themeKey: string;
+  updateHoveredTerminalLink: (target: TerminalLinkTarget | null) => void;
+}
+
+interface TerminalRuntimeParts {
+  dispose: () => void;
+  element: HTMLDivElement;
+  fitAddon: FitAddon;
+  live: RefObject<TerminalRuntimeLive>;
+  terminal: XTermTerminal;
+  themeKey: string;
+  transport: TerminalWebSocketTransport;
+}
+
+class TerminalRuntime implements ParkedTerminalRuntime {
+  connectionNotice: TerminalConnectionNotice | null = null;
+  ended = false;
+  fontsLoadedWhileParked = false;
+  readonly lastStatusNotice: TerminalSessionStatusNoticeRef = {
+    current: null,
+  };
+  parked = false;
+  scheduleFit: TerminalFitScheduler | null = null;
+  live: RefObject<TerminalRuntimeLive>;
+  readonly dispose: () => void;
+  readonly element: HTMLDivElement;
+  readonly fitAddon: FitAddon;
+  readonly terminal: XTermTerminal;
+  themeKey: string;
+  readonly transport: TerminalWebSocketTransport;
+
+  constructor(parts: TerminalRuntimeParts) {
+    this.dispose = parts.dispose;
+    this.element = parts.element;
+    this.fitAddon = parts.fitAddon;
+    this.live = parts.live;
+    this.terminal = parts.terminal;
+    this.themeKey = parts.themeKey;
+    this.transport = parts.transport;
+  }
+}
+
+function applyTerminalTheme(
+  runtime: TerminalRuntime,
+  themeKey: string,
+  scheduleFit: TerminalFitScheduler,
+): void {
+  if (runtime.themeKey === themeKey) {
+    return;
+  }
+  runtime.themeKey = themeKey;
+  applyTerminalFontFamily(
+    runtime.terminal,
+    readTerminalFontFamily(),
+    scheduleFit,
+  );
+  runtime.terminal.options.theme = buildTerminalTheme();
+}
+
+function takeParkedThreadTerminalRuntime(
+  terminalId: string,
+): TerminalRuntime | null {
+  const parked = takeParkedTerminalRuntime(terminalId);
+  if (parked instanceof TerminalRuntime) {
+    return parked;
+  }
+  parked?.dispose();
+  return null;
+}
+
+const TERMINAL_ENDED_ERROR_CODES = new Set([
+  "terminal_exited",
+  "terminal_not_found",
+  "terminal_not_running",
+]);
+
+function isTerminalEndedMessage(message: TerminalServerMessage): boolean {
+  return (
+    message.type === "exited" ||
+    (message.type === "error" && TERMINAL_ENDED_ERROR_CODES.has(message.code))
+  );
+}
+
+interface MountThreadTerminalOptions {
+  container: HTMLDivElement;
+  keepAlive: boolean;
+  liveRef: RefObject<TerminalRuntimeLive>;
+  runtimeRef: RefObject<TerminalRuntime | null>;
+  scheduleFitRef: RefObject<TerminalFitScheduler | null>;
+  sessionId: string;
+  terminalRef: RefObject<XTermTerminal | null>;
+}
+
+function mountThreadTerminal({
+  container,
+  keepAlive,
+  liveRef,
+  runtimeRef,
+  scheduleFitRef,
+  sessionId,
+  terminalRef,
+}: MountThreadTerminalOptions): () => void {
+  const activeElementAtMount = document.activeElement;
+
+  let disposed = false;
+  let attached: TerminalRuntime | null = null;
+  let resizeAnimationFrame: number | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+
+  const reportDocumentVisibility = () => {
+    attached?.transport.setVisible(document.visibilityState === "visible");
+  };
+
+  const attachRuntime = (runtime: TerminalRuntime) => {
+    const live = liveRef.current;
+    attached = runtime;
+    runtime.live = liveRef;
+    runtime.parked = false;
+    container.appendChild(runtime.element);
+    terminalRef.current = runtime.terminal;
+    runtimeRef.current = runtime;
+    live.setConnectionNotice(runtime.connectionNotice);
+
+    const fitTerminal = () => {
+      if (!hasVisibleTerminalSize({ containerElement: container })) {
+        return;
+      }
+
+      runtime.fitAddon.fit();
+      runtime.transport.sendResize(
+        runtime.terminal.cols,
+        runtime.terminal.rows,
+      );
+    };
+
+    const scheduleFit: TerminalFitScheduler = () => {
+      if (resizeAnimationFrame !== null) {
+        return;
+      }
+
+      resizeAnimationFrame = window.requestAnimationFrame(() => {
+        resizeAnimationFrame = null;
+        fitTerminal();
+      });
+    };
+
+    fitTerminal();
+    runtime.scheduleFit = scheduleFit;
+    applyTerminalTheme(runtime, live.themeKey, scheduleFit);
+    if (runtime.fontsLoadedWhileParked) {
+      runtime.fontsLoadedWhileParked = false;
+      forceTerminalFontMeasurement(runtime.terminal);
+      scheduleFit();
+    }
+    scheduleFitRef.current = scheduleFit;
+    const currentActiveElement = document.activeElement;
+
+    if (
+      shouldFocusTerminalAfterAsyncMount({
+        currentFocusIsAvailable:
+          currentActiveElement !== null &&
+          currentActiveElement !== document.body &&
+          currentActiveElement.isConnected,
+        hasExplicitFocusRequest: live.autoFocusRef.current,
+        focusMovedDuringMount: currentActiveElement !== activeElementAtMount,
+        isPanelOpen: live.isPanelOpenRef.current,
+      })
+    ) {
+      runtime.terminal.focus();
+      live.onAutoFocusHandledRef.current?.();
+    }
+
+    reportDocumentVisibility();
+    document.addEventListener("visibilitychange", reportDocumentVisibility);
+    live.setTerminalReady(true);
+
+    resizeObserver = new ResizeObserver((entries) => {
+      if (!hasVisibleTerminalSize({ containerElement: container, entries })) {
+        return;
+      }
+
+      scheduleFit();
+    });
+    resizeObserver.observe(container);
+  };
+
+  async function mountTerminal(containerElement: HTMLDivElement): Promise<void> {
+    const requiredModulesPromise = Promise.all([
+      import("@xterm/xterm"),
+      import("@xterm/addon-fit"),
+      import("@xterm/addon-web-links"),
+      import("@xterm/addon-unicode11"),
+    ]);
+
+    const webglAddonModulePromise = loadOptionalTerminalWebglAddon(
+      () => import("@xterm/addon-webgl"),
+    );
+
+    const [
+      { Terminal },
+      { FitAddon: LoadedFitAddon },
+      { WebLinksAddon },
+      { Unicode11Addon },
+    ] = await requiredModulesPromise;
+
+    const webglAddonModule = await webglAddonModulePromise;
+
+    if (disposed) {
+      return;
+    }
+
+    let runtimeDisposed = false;
+    const replayWriteState: TerminalReplayWriteState = {
+      suppressedWriteCount: 0,
+      suppressingReply: false,
+    };
+    let connectionNoticeTimeout: ReturnType<typeof setTimeout> | null = null;
+    let selectionAnimationFrame: number | null = null;
+    const live = () => runtime.live.current;
+    const showConnectionNotice = (notice: TerminalConnectionNotice | null) => {
+      runtime.connectionNotice = notice;
+      if (!runtime.parked) {
+        live().setConnectionNotice(notice);
+      }
+    };
+
+    const osc8LinkHandler = createTerminalOsc8LinkHandler({
+      onActivate: (target) => live().requestOpenTerminalLink(target),
+      onHover: (target) => {
+        if (!runtime.parked) {
+          live().updateHoveredTerminalLink(target);
+        }
+      },
+    });
+
+    const element = document.createElement("div");
+    element.style.width = "100%";
+    element.style.height = "100%";
+    const themeKey = liveRef.current.themeKey;
+    const terminal = new Terminal({
+      allowProposedApi: TERMINAL_ALLOW_PROPOSED_API,
+      convertEol: true,
+      cursorBlink: true,
+      fontFamily: readTerminalFontFamily(),
+      fontSize: 12,
+      linkHandler: osc8LinkHandler,
+      scrollback: 10_000,
+      theme: buildTerminalTheme(),
+    });
+    terminal.attachCustomKeyEventHandler(
+      createTerminalAppCommandKeyHandler((event) =>
+        live().dispatchAppCommandKeyRef.current(event),
+      ),
+    );
+    const fitAddon = new LoadedFitAddon();
+    terminal.loadAddon(fitAddon);
+    terminal.loadAddon(new Unicode11Addon());
+    terminal.unicode.activeVersion = TERMINAL_UNICODE_VERSION;
+    terminal.loadAddon(
+      new WebLinksAddon(
+        (event, uri) => {
+          if (event.button !== 0) {
+            return;
+          }
+
+          live().requestOpenTerminalLink({ source: "detected-url", uri });
+        },
+        {
+          hover: (_event, uri) => {
+            live().updateHoveredTerminalLink({ source: "detected-url", uri });
+          },
+          leave: () => {
+            live().updateHoveredTerminalLink(null);
+          },
+        },
+      ),
+    );
+
+    if (webglAddonModule !== null) {
+      loadTerminalWebglRenderer(
+        terminal,
+        () => new webglAddonModule.WebglAddon(),
+      );
+    }
+
+    containerElement.appendChild(element);
+    terminal.open(element);
+    const screen = element.querySelector<HTMLElement>(".xterm-screen");
+    if (screen === null) {
+      throw new Error("Terminal screen is unavailable");
+    }
+    const replay: TerminalReplayState = {
+      nextSeq: 0,
+      version: 0,
+      screen,
+      renderSubscription: null,
+    };
+    observeTerminalReplayQueries(terminal, replayWriteState);
+    const lateImeInputDisposable = forwardLateImeInput(terminal);
+
+    let reconnecting = false;
+    let reconnectingNoticeVisible = false;
+
+    const clearConnectionNoticeTimeout = () => {
+      if (connectionNoticeTimeout !== null) {
+        clearTimeout(connectionNoticeTimeout);
+        connectionNoticeTimeout = null;
+      }
+    };
+
+    const transport = new TerminalWebSocketTransport({
+      onConnectionState: (state) => {
+        if (runtimeDisposed) {
+          return;
+        }
+
+        if (state === "reconnecting") {
+          if (reconnecting) {
+            return;
+          }
+
+          reconnecting = true;
+          clearConnectionNoticeTimeout();
+          showConnectionNotice(null);
+          connectionNoticeTimeout = setTimeout(() => {
+            connectionNoticeTimeout = null;
+            reconnectingNoticeVisible = true;
+            showConnectionNotice("reconnecting");
+          }, TERMINAL_RECONNECTING_NOTICE_DELAY_MS);
+
+          return;
+        }
+
+        reconnecting = false;
+        clearConnectionNoticeTimeout();
+
+        if (state === "attached" && reconnectingNoticeVisible) {
+          showConnectionNotice("reconnected");
+          connectionNoticeTimeout = setTimeout(() => {
+            connectionNoticeTimeout = null;
+            showConnectionNotice(null);
+          }, TERMINAL_RECONNECTED_NOTICE_DURATION_MS);
+        } else {
+          showConnectionNotice(null);
+        }
+
+        reconnectingNoticeVisible = false;
+      },
+      onInputOverflow: (maxBytes) => {
+        writeTerminalStatus({
+          terminal,
+          text: `Terminal input queue is full (${maxBytes} bytes); input was not sent`,
+        });
+      },
+      onInvalidMessage: () => {
+        writeTerminalStatus({
+          terminal,
+          text: "Terminal received an invalid server message",
+        });
+      },
+      onMessage: (message) => {
+        if (isTerminalEndedMessage(message)) {
+          runtime.ended = true;
+        }
+        handleTerminalServerMessage({
+          acknowledgeOutput: (nextSeq) => transport.acknowledgeOutput(nextSeq),
+          message,
+          onSessionChange: live().onSessionChangeRef.current,
+          replay,
+          replayWriteState,
+          terminal,
+        });
+      },
+      onSequenceGap: () => {
+        hideTerminalReplay(replay);
+        writeTerminalOutput({
+          terminal,
+          data: "\x1bc\r\n\x1b[2mSome terminal output was unavailable after reconnect\x1b[0m\r\n",
+          isReplay: true,
+          onParsed: () => undefined,
+          replayWriteState,
+        });
+      },
+      shouldReconnect: () =>
+        !runtimeDisposed && live().sessionStatusRef.current === "running",
+      url: buildTerminalWebSocketUrl({ terminalId: sessionId }),
+    });
+
+    const fontSet = document.fonts;
+    const stopObservingFonts =
+      fontSet === undefined
+        ? () => undefined
+        : observeTerminalFontLoading(fontSet, () => {
+            if (runtime.scheduleFit === null) {
+              runtime.fontsLoadedWhileParked = true;
+              return;
+            }
+
+            forceTerminalFontMeasurement(terminal);
+            runtime.scheduleFit();
+          });
+
+    const runtime = new TerminalRuntime({
+      dispose: () => {
+        if (runtimeDisposed) {
+          return;
+        }
+        runtimeDisposed = true;
+        stopObservingFonts();
+        clearConnectionNoticeTimeout();
+        if (selectionAnimationFrame !== null) {
+          window.cancelAnimationFrame(selectionAnimationFrame);
+          selectionAnimationFrame = null;
+        }
+        replay.renderSubscription?.dispose();
+        lateImeInputDisposable.dispose();
+        transport.dispose();
+        terminal.dispose();
+        element.remove();
+      },
+      element,
+      fitAddon,
+      live: liveRef,
+      terminal,
+      themeKey,
+      transport,
+    });
+
+    writeTerminalSessionStatusNotice({
+      lastNotice: runtime.lastStatusNotice,
+      session: liveRef.current.sessionRef.current,
+      terminal,
+    });
+
+    terminal.onData((data) => {
+      const current = live();
+      if (current.controlActiveRef.current) {
+        data = applyTerminalControl(data);
+        current.controlActiveRef.current = false;
+        current.setControlActive(false);
+      }
+
+      forwardTerminalData({
+        data,
+        interceptInput: current.interceptInputRef.current,
+        onInput: (dataBase64) => transport.sendInput(dataBase64),
+        replayWriteState,
+        sessionStatus: current.sessionStatusRef.current,
+      });
+    });
+
+    terminal.onTitleChange((title) => {
+      if (replayWriteState.suppressedWriteCount > 0) {
+        return;
+      }
+
+      const current = live();
+      if (current.sessionStatusRef.current !== "running") {
+        return;
+      }
+
+      current.onTitleChangeRef.current?.(title);
+    });
+
+    terminal.onSelectionChange(() => {
+      if (
+        runtime.parked ||
+        live().pointerIsDownRef.current ||
+        selectionAnimationFrame !== null
+      ) {
+        return;
+      }
+
+      selectionAnimationFrame = window.requestAnimationFrame(() => {
+        selectionAnimationFrame = null;
+        const current = live();
+        current.reportTerminalSelection(
+          current.lastPointerReleaseAnchorRef.current,
+        );
+      });
+    });
+
+    attachRuntime(runtime);
+    transport.start();
+  }
+
+  const reused = keepAlive ? takeParkedThreadTerminalRuntime(sessionId) : null;
+  let pendingAttachFrame: number | null = null;
+  if (reused !== null) {
+    pendingAttachFrame = window.requestAnimationFrame(() => {
+      pendingAttachFrame = null;
+      attachRuntime(reused);
+      reused.terminal.refresh(0, reused.terminal.rows - 1);
+      reused.transport.start();
+    });
+  } else {
+    void mountTerminal(container).catch((error) => {
+      if (!disposed) {
+        container.textContent =
+          error instanceof Error ? error.message : String(error);
+      }
+    });
+  }
+
+  return () => {
+    const live = liveRef.current;
+    disposed = true;
+    live.controlActiveRef.current = false;
+    live.setControlActive(false);
+    live.setTerminalReady(false);
+
+    if (resizeAnimationFrame !== null) {
+      window.cancelAnimationFrame(resizeAnimationFrame);
+    }
+
+    live.setConnectionNotice(null);
+    resizeObserver?.disconnect();
+    document.removeEventListener("visibilitychange", reportDocumentVisibility);
+    terminalRef.current = null;
+    runtimeRef.current = null;
+    scheduleFitRef.current = null;
+
+    const keepRuntime = (runtime: TerminalRuntime) =>
+      keepAlive &&
+      !runtime.ended &&
+      live.sessionStatusRef.current === "running";
+
+    if (pendingAttachFrame !== null && reused !== null) {
+      window.cancelAnimationFrame(pendingAttachFrame);
+      pendingAttachFrame = null;
+      if (keepRuntime(reused)) {
+        parkTerminalRuntime(sessionId, reused);
+      } else {
+        reused.dispose();
+      }
+      return;
+    }
+
+    const runtime = attached;
+    attached = null;
+    if (runtime === null) {
+      return;
+    }
+
+    runtime.scheduleFit = null;
+    if (keepRuntime(runtime)) {
+      runtime.element.remove();
+      runtime.parked = true;
+      runtime.transport.suspend();
+      parkTerminalRuntime(sessionId, runtime);
+      return;
+    }
+
+    runtime.dispose();
+  };
 }
 
 export function ThreadTerminalView({
   autoFocus,
   interceptInput,
   isPanelOpen,
+  keepAlive = false,
   onAutoFocusHandled,
   onOpenLink,
   onSelectionAddToChat,
@@ -799,11 +1477,17 @@ export function ThreadTerminalView({
   const isPanelOpenRef = useRef(isPanelOpen);
   const sessionStatusRef = useRef<TerminalSession["status"]>(session.status);
   const sessionRef = useRef(session);
-  const lastStatusNoticeRef = useRef<TerminalSessionStatusNotice | null>(null);
+  const runtimeRef = useRef<TerminalRuntime | null>(null);
   const scheduleFitRef = useRef<TerminalFitScheduler | null>(null);
   const preferredTheme = usePreferredTheme();
   const appThemeEpoch = useAppThemeEpoch();
+  const themeKey = `${preferredTheme}:${appThemeEpoch}`;
   const appNavigation = useAppNavigationHost();
+  const dispatchAppCommandKey = useAppCommandKeyDispatch();
+  const dispatchAppCommandKeyRef = useRef(dispatchAppCommandKey);
+  useLayoutEffect(() => {
+    dispatchAppCommandKeyRef.current = dispatchAppCommandKey;
+  }, [dispatchAppCommandKey]);
 
   const handleOpenLinkByPreference = useCallback<MarkdownPreviewLinkHandler>(
     ({ href }) => appNavigation.openUrl({ url: href }),
@@ -982,6 +1666,32 @@ export function ThreadTerminalView({
     touchFocusGestureRef.current = null;
   }, []);
 
+  const live: TerminalRuntimeLive = {
+    autoFocusRef,
+    controlActiveRef,
+    dispatchAppCommandKeyRef,
+    interceptInputRef,
+    isPanelOpenRef,
+    lastPointerReleaseAnchorRef,
+    onAutoFocusHandledRef,
+    onSessionChangeRef,
+    onTitleChangeRef,
+    pointerIsDownRef,
+    reportTerminalSelection,
+    requestOpenTerminalLink,
+    sessionRef,
+    sessionStatusRef,
+    setConnectionNotice,
+    setControlActive,
+    setTerminalReady,
+    themeKey,
+    updateHoveredTerminalLink,
+  };
+  const liveRef = useRef(live);
+  useLayoutEffect(() => {
+    liveRef.current = live;
+  });
+
   useEffect(() => {
     touchFocusGestureRef.current = null;
     setActiveSelection(null);
@@ -997,367 +1707,16 @@ export function ThreadTerminalView({
       return;
     }
 
-    const activeElementAtMount = document.activeElement;
-
-    let disposed = false;
-    let transport: TerminalWebSocketTransport | null = null;
-    let terminal: XTermTerminal | null = null;
-    let fitAddon: FitAddon | null = null;
-    let replayNextSeq: number | null = null;
-
-    const replayWriteState: TerminalReplayWriteState = {
-      suppressedWriteCount: 0,
-    };
-
-    let resizeAnimationFrame: number | null = null;
-    let connectionNoticeTimeout: ReturnType<typeof setTimeout> | null = null;
-    let selectionAnimationFrame: number | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let selectionChangeDisposable: { dispose: () => void } | null = null;
-    let lateImeInputDisposable: { dispose: () => void } | null = null;
-    let stopObservingFonts: (() => void) | null = null;
-
-    const reportDocumentVisibility = () => {
-      transport?.setVisible(document.visibilityState === "visible");
-    };
-
-    async function mountTerminal(
-      containerElement: HTMLDivElement,
-    ): Promise<void> {
-      const requiredModulesPromise = Promise.all([
-        import("@xterm/xterm"),
-        import("@xterm/addon-fit"),
-        import("@xterm/addon-web-links"),
-        import("@xterm/addon-unicode11"),
-      ]);
-
-      const webglAddonModulePromise = loadOptionalTerminalWebglAddon(
-        () => import("@xterm/addon-webgl"),
-      );
-
-      const [
-        { Terminal },
-        { FitAddon: LoadedFitAddon },
-        { WebLinksAddon },
-        { Unicode11Addon },
-      ] = await requiredModulesPromise;
-
-      const webglAddonModule = await webglAddonModulePromise;
-
-      if (disposed) {
-        return;
-      }
-
-      const osc8LinkHandler = createTerminalOsc8LinkHandler({
-        onActivate: requestOpenTerminalLink,
-        onHover: (target) => {
-          if (!disposed) {
-            updateHoveredTerminalLink(target);
-          }
-        },
-      });
-
-      terminal = new Terminal({
-        allowProposedApi: TERMINAL_ALLOW_PROPOSED_API,
-        convertEol: true,
-        cursorBlink: true,
-        fontFamily: readTerminalFontFamily(),
-        fontSize: 12,
-        linkHandler: osc8LinkHandler,
-        scrollback: 10_000,
-        theme: buildTerminalTheme(),
-      });
-      terminalRef.current = terminal;
-      fitAddon = new LoadedFitAddon();
-      terminal.loadAddon(fitAddon);
-      terminal.loadAddon(new Unicode11Addon());
-      terminal.unicode.activeVersion = TERMINAL_UNICODE_VERSION;
-      terminal.loadAddon(
-        new WebLinksAddon(
-          (event, uri) => {
-            if (event.button !== 0) {
-              return;
-            }
-
-            requestOpenTerminalLink({ source: "detected-url", uri });
-          },
-          {
-            hover: (_event, uri) => {
-              updateHoveredTerminalLink({ source: "detected-url", uri });
-            },
-            leave: () => {
-              updateHoveredTerminalLink(null);
-            },
-          },
-        ),
-      );
-
-      if (webglAddonModule !== null) {
-        loadTerminalWebglRenderer(
-          terminal,
-          () => new webglAddonModule.WebglAddon(),
-        );
-      }
-
-      terminal.open(containerElement);
-      lateImeInputDisposable = forwardLateImeInput(terminal);
-      writeTerminalSessionStatusNotice({
-        lastNotice: lastStatusNoticeRef,
-        session: sessionRef.current,
-        terminal,
-      });
-
-      const fitTerminal = () => {
-        if (!fitAddon || !terminal) {
-          return;
-        }
-
-        if (!hasVisibleTerminalSize({ containerElement })) {
-          return;
-        }
-
-        fitAddon.fit();
-        transport?.sendResize(terminal.cols, terminal.rows);
-      };
-
-      const scheduleFit: TerminalFitScheduler = () => {
-        if (resizeAnimationFrame !== null) {
-          return;
-        }
-
-        resizeAnimationFrame = window.requestAnimationFrame(() => {
-          resizeAnimationFrame = null;
-          fitTerminal();
-        });
-      };
-
-      fitTerminal();
-      const fontSet = document.fonts;
-
-      if (fontSet !== undefined) {
-        stopObservingFonts = observeTerminalFontLoading(fontSet, () => {
-          if (terminal === null) {
-            return;
-          }
-
-          forceTerminalFontMeasurement(terminal);
-          scheduleFit();
-        });
-      }
-
-      scheduleFitRef.current = scheduleFit;
-      const currentActiveElement = document.activeElement;
-
-      if (
-        shouldFocusTerminalAfterAsyncMount({
-          currentFocusIsAvailable:
-            currentActiveElement !== null &&
-            currentActiveElement !== document.body &&
-            currentActiveElement.isConnected,
-          hasExplicitFocusRequest: autoFocusRef.current,
-          focusMovedDuringMount: currentActiveElement !== activeElementAtMount,
-          isPanelOpen: isPanelOpenRef.current,
-        })
-      ) {
-        terminal.focus();
-        onAutoFocusHandledRef.current?.();
-      }
-
-      const activeTerminal = terminal;
-      let reconnecting = false;
-      let reconnectingNoticeVisible = false;
-
-      const clearConnectionNoticeTimeout = () => {
-        if (connectionNoticeTimeout !== null) {
-          clearTimeout(connectionNoticeTimeout);
-          connectionNoticeTimeout = null;
-        }
-      };
-
-      const activeTransport = new TerminalWebSocketTransport({
-        onConnectionState: (state) => {
-          if (disposed) {
-            return;
-          }
-
-          if (state === "reconnecting") {
-            if (reconnecting) {
-              return;
-            }
-
-            reconnecting = true;
-            clearConnectionNoticeTimeout();
-            setConnectionNotice(null);
-            connectionNoticeTimeout = setTimeout(() => {
-              connectionNoticeTimeout = null;
-              reconnectingNoticeVisible = true;
-              setConnectionNotice("reconnecting");
-            }, TERMINAL_RECONNECTING_NOTICE_DELAY_MS);
-
-            return;
-          }
-
-          reconnecting = false;
-          clearConnectionNoticeTimeout();
-
-          if (state === "attached" && reconnectingNoticeVisible) {
-            setConnectionNotice("reconnected");
-            connectionNoticeTimeout = setTimeout(() => {
-              connectionNoticeTimeout = null;
-              setConnectionNotice(null);
-            }, TERMINAL_RECONNECTED_NOTICE_DURATION_MS);
-          } else {
-            setConnectionNotice(null);
-          }
-
-          reconnectingNoticeVisible = false;
-        },
-        onInputOverflow: (maxBytes) => {
-          writeTerminalStatus({
-            terminal: activeTerminal,
-            text: `Terminal input queue is full (${maxBytes} bytes); input was not sent`,
-          });
-        },
-        onInvalidMessage: () => {
-          writeTerminalStatus({
-            terminal: activeTerminal,
-            text: "Terminal received an invalid server message",
-          });
-        },
-        onMessage: (message) => {
-          handleTerminalServerMessage({
-            acknowledgeOutput: (nextSeq) =>
-              activeTransport.acknowledgeOutput(nextSeq),
-            message,
-            onSessionChange: onSessionChangeRef.current,
-            replayNextSeq,
-            replayWriteState,
-            setReplayNextSeq: (nextSeq) => {
-              replayNextSeq = nextSeq;
-            },
-            terminal: activeTerminal,
-          });
-        },
-        onSequenceGap: () => {
-          activeTerminal.reset();
-          writeTerminalStatus({
-            terminal: activeTerminal,
-            text: "Some terminal output was unavailable after reconnect",
-          });
-        },
-        shouldReconnect: () =>
-          !disposed && sessionStatusRef.current === "running",
-        url: buildTerminalWebSocketUrl({ terminalId: session.id }),
-      });
-
-      transport = activeTransport;
-      activeTransport.sendResize(activeTerminal.cols, activeTerminal.rows);
-      reportDocumentVisibility();
-      document.addEventListener("visibilitychange", reportDocumentVisibility);
-      activeTransport.start();
-
-      const sendTerminalInput = (dataBase64: string) =>
-        activeTransport.sendInput(dataBase64);
-
-      activeTerminal.onData((data) => {
-        if (controlActiveRef.current) {
-          data = applyTerminalControl(data);
-          controlActiveRef.current = false;
-          setControlActive(false);
-        }
-
-        forwardTerminalData({
-          data,
-          interceptInput: interceptInputRef.current,
-          onInput: sendTerminalInput,
-          replayWriteState,
-          sessionStatus: sessionStatusRef.current,
-        });
-      });
-      setTerminalReady(true);
-      activeTerminal.onTitleChange((title) => {
-        if (replayWriteState.suppressedWriteCount > 0) {
-          return;
-        }
-
-        if (sessionStatusRef.current !== "running") {
-          return;
-        }
-
-        onTitleChangeRef.current?.(title);
-      });
-
-      const scheduleSelectionReport = () => {
-        if (pointerIsDownRef.current || selectionAnimationFrame !== null) {
-          return;
-        }
-
-        selectionAnimationFrame = window.requestAnimationFrame(() => {
-          selectionAnimationFrame = null;
-          reportTerminalSelection(lastPointerReleaseAnchorRef.current);
-        });
-      };
-
-      selectionChangeDisposable = activeTerminal.onSelectionChange(
-        scheduleSelectionReport,
-      );
-
-      resizeObserver = new ResizeObserver((entries) => {
-        if (!hasVisibleTerminalSize({ containerElement, entries })) {
-          return;
-        }
-
-        scheduleFit();
-      });
-      resizeObserver.observe(containerElement);
-    }
-
-    void mountTerminal(container).catch((error) => {
-      if (!disposed) {
-        container.textContent =
-          error instanceof Error ? error.message : String(error);
-      }
+    return mountThreadTerminal({
+      container,
+      keepAlive,
+      liveRef,
+      runtimeRef,
+      scheduleFitRef,
+      sessionId: session.id,
+      terminalRef,
     });
-
-    return () => {
-      disposed = true;
-      controlActiveRef.current = false;
-      setControlActive(false);
-      setTerminalReady(false);
-      stopObservingFonts?.();
-
-      if (resizeAnimationFrame !== null) {
-        window.cancelAnimationFrame(resizeAnimationFrame);
-      }
-
-      if (selectionAnimationFrame !== null) {
-        window.cancelAnimationFrame(selectionAnimationFrame);
-      }
-
-      if (connectionNoticeTimeout !== null) {
-        clearTimeout(connectionNoticeTimeout);
-      }
-
-      setConnectionNotice(null);
-      resizeObserver?.disconnect();
-      selectionChangeDisposable?.dispose();
-      lateImeInputDisposable?.dispose();
-      document.removeEventListener(
-        "visibilitychange",
-        reportDocumentVisibility,
-      );
-      transport?.dispose();
-      terminal?.dispose();
-      terminalRef.current = null;
-      scheduleFitRef.current = null;
-    };
-  }, [
-    reportTerminalSelection,
-    requestOpenTerminalLink,
-    session.id,
-    session.threadId,
-    updateHoveredTerminalLink,
-  ]);
+  }, [keepAlive, session.id, session.threadId]);
 
   useEffect(() => {
     if (!isPanelOpen || !autoFocus) {
@@ -1375,31 +1734,26 @@ export function ThreadTerminalView({
   }, [autoFocus, isPanelOpen]);
 
   useEffect(() => {
-    const terminal = terminalRef.current;
+    const runtime = runtimeRef.current;
 
-    if (!terminal) {
+    if (!runtime) {
       return;
     }
 
     writeTerminalSessionStatusNotice({
-      lastNotice: lastStatusNoticeRef,
+      lastNotice: runtime.lastStatusNotice,
       session,
-      terminal,
+      terminal: runtime.terminal,
     });
   }, [session]);
 
   useEffect(() => {
-    const terminal = terminalRef.current;
+    const runtime = runtimeRef.current;
 
-    if (!terminal) {
-      return;
+    if (runtime) {
+      applyTerminalTheme(runtime, themeKey, () => scheduleFitRef.current?.());
     }
-
-    applyTerminalFontFamily(terminal, readTerminalFontFamily(), () =>
-      scheduleFitRef.current?.(),
-    );
-    terminal.options.theme = buildTerminalTheme();
-  }, [preferredTheme, appThemeEpoch]);
+  }, [themeKey]);
 
   const connectionNoticeText =
     session.status === "disconnected"

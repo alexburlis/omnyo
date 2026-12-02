@@ -22,6 +22,9 @@ const DIFF_VIEW_STYLE = {
   "--diffs-line-height": "18px",
 } as CSSProperties;
 
+const DIFF_CODE_WITHOUT_VERTICAL_SCROLLBAR_GUTTER_CSS =
+  "[data-code]{scrollbar-gutter:auto}";
+
 const DEFAULT_DIFF_EXPANSION_LINE_COUNT = 30;
 
 function OmnyoDiff({
@@ -115,6 +118,7 @@ function OmnyoDiff({
       onLineSelectionChange: lineSelectionActions.onLineSelectionChange,
       onLineSelectionEnd: lineSelectionActions.onLineSelectionEnd,
       onLineSelectionStart: lineSelectionActions.onLineSelectionStart,
+      unsafeCSS: DIFF_CODE_WITHOUT_VERTICAL_SCROLLBAR_GUTTER_CSS,
     }),
     [
       codeTheme,
