@@ -1,60 +1,10 @@
-import { pluginSdkAppImplementation } from "../src/lib/plugin-sdk-app-impl";
+/**
+ * Ladle's `@omnyo/plugin-sdk/app`: the real SDK facade plus the runtime the
+ * app installs before loading plugin bundles. Re-exporting the facade keeps
+ * every SDK export available to stories without a hand-maintained list.
+ */
+export * from "../../../packages/plugin-sdk/src/app";
 
-export type * from "@omnyo/plugin-sdk";
+import { installPluginRuntime } from "../src/lib/plugin-frontend";
 
-export const {
-  experimental_useInitialLoadPending,
-  experimental_Icon,
-  experimental_ProviderIcon,
-  definePluginApp,
-  ThreadChat,
-  experimental_ResponsiveDrawerShell,
-  Markdown,
-  experimental_FileLink,
-  UrlLink,
-  experimental_NewThreadComposer,
-  experimental_ProviderModelPicker,
-  experimental_PermissionModePicker,
-  experimental_BranchPicker,
-  experimental_useBranches,
-  experimental_useCheckoutState,
-  experimental_SourceCode,
-  experimental_Diff,
-  useRpc,
-  useRealtime,
-  useRealtimeConnectionState,
-  useSettings,
-  experimental_useAppContext,
-  experimental_useAppNavigate,
-  experimental_useAppPanel,
-  experimental_useFixedTabTarget,
-  useComposer,
-  experimental_useSidebarThreads,
-  experimental_useThreadActions,
-  experimental_useThreadActionRegistrations,
-  experimental_useArchiveEnvironmentThreads,
-  experimental_ThreadActionsMenu,
-  experimental_ThreadActionsContextMenu,
-  experimental_ThreadStatusGlyph,
-  experimental_THREAD_ACTION_GROUPS,
-  experimental_useSidebarThreadPullRequest,
-  experimental_useSidebarThreadSplit,
-  useSidebarThreadDraft,
-  useSidebarThreadDraftIds,
-  useSidebarThreadRowStatus,
-  useSidebarThreadRowStatuses,
-  useSidebarSplitLayout,
-  useSidebarThreadShortcut,
-  ThreadTitle,
-  useEnvironmentProviders,
-  useSdk,
-  experimental_useProviders,
-  experimental_useCodeTheme,
-  experimental_copyToClipboard,
-  experimental_usePluginId,
-  experimental_threadIndicators,
-  experimental_useProjectSidebarItems,
-  experimental_useThreadGroupActions,
-  experimental_useChatSelection,
-  experimental_setChatSelection,
-} = pluginSdkAppImplementation;
+installPluginRuntime();

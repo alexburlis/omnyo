@@ -197,7 +197,7 @@ function selectPrimaryRowAction(
     if (lifecycle !== undefined) return lifecycle;
   }
 
-  return actions.find((action) => action.id === "move-server") ?? null;
+  return null;
 }
 
 function resolveHardwareKind(host: Host, platformLabel: string | null) {
@@ -390,19 +390,19 @@ function MachineAgentClis({
           );
         }
 
-        const chipText = entry.currentVersion
-          ? `${entry.displayName} ${entry.currentVersion}`
-          : entry.displayName;
-
         return (
           <MetaChip
             key={providerId}
             tone="neutral"
-            description={chipText}
+            description={
+              entry.currentVersion
+                ? `${entry.displayName} ${entry.currentVersion}`
+                : entry.displayName
+            }
             label={
               <span className="inline-flex items-center gap-1">
                 {iconNode}
-                <span>{chipText}</span>
+                <span>{entry.displayName}</span>
               </span>
             }
           />
@@ -634,12 +634,10 @@ export function MachineServerCard({
             </Link>
             {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
             {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
-            <span aria-hidden="true" className="text-xs text-subtle-foreground">
-              ·
-            </span>
             <MachineStatusDot
               tone={machineStatusTone(host)}
               label={machineStatusSummary(host)}
+              className="ml-1"
               decorative
             />
             <span className="text-xs text-subtle-foreground">
@@ -852,12 +850,10 @@ export function MachineRowContent({
           {host.type === "persistent" && host.availability === "away" ? (
             <SettingsBadge>away</SettingsBadge>
           ) : null}
-          <span aria-hidden="true" className="text-xs text-subtle-foreground">
-            ·
-          </span>
           <MachineStatusDot
             tone={machineStatusTone(host)}
             label={machineStatusSummary(host)}
+            className="ml-1"
             decorative
           />
           <span className="text-xs text-subtle-foreground">
