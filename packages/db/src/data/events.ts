@@ -1617,9 +1617,11 @@ export function getHighWaterMarks(
 ): Record<string, number> {
   if (threadIds.length === 1) {
     const threadId = threadIds[0]!;
+
     const row = prepareCachedQuery(db, prepareLatestThreadSequence).get({
       threadId,
     });
+
     return row === undefined ? {} : { [threadId]: row.sequence };
   }
 
@@ -1759,6 +1761,7 @@ function storedEventRowSqlFields(
 ) {
   const data =
     storedEventRowFieldsWithInlineOutputLimit(maxInlineOutputChars).data;
+
   const defer = sql<number>`CASE
     WHEN ${events.type} = 'provider/unhandled'
       AND length(CAST(${events.data} AS BLOB)) > 4096
@@ -1769,6 +1772,7 @@ function storedEventRowSqlFields(
     ELSE 0 END
     ELSE 0
   END`;
+
   return {
     createdAt: sql<number>`${events.createdAt}`,
     data: deferDiagnosticPayloads
@@ -1796,6 +1800,7 @@ function storedEventRowAliasedSqlFields(
     maxInlineOutputChars,
     deferDiagnosticPayloads,
   );
+
   return {
     createdAt: fields.createdAt.as("createdAt"),
     data: fields.data.as("data"),
@@ -2241,8 +2246,8 @@ function listLatestThreadStateRowsBeforeSequence(
   threadIds: readonly string[],
 ): StoredEventRow[] {
   return db
-    .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .select(storedEventRowFields)
+    .from(events)
     .where(
       sql`${events}.rowid IN (
         SELECT (
@@ -2465,8 +2470,8 @@ export function listLatestTimelineHeadStateEventRows(
   );
 
   return db
-    .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .select(storedEventRowFields)
+    .from(events)
     .where(
       sql`${events}.rowid IN (
         SELECT (
@@ -2505,6 +2510,7 @@ export function listLatestTimelineHeadStateEventRows(
 
 const prepareOpenTurnInputAcceptedRows = (db: DbQueryConnection) => {
   const completed = alias(events, "completed_turn_for_accepted_input");
+
   return db
     .select(storedEventRowFields)
     .from(events)
@@ -2627,6 +2633,7 @@ export function listStoredClientTurnRequestRowsByKeys(
 
   for (const key of keysByRequest.values()) {
     const hasBeforeSequence = key.beforeSequence !== null;
+
     const row = prepareCachedQueryVariant(
       db,
       `events.clientTurnRequest:${hasBeforeSequence}`,
@@ -3496,6 +3503,7 @@ export function listTodoSnapshotEventRowsForThread(
   args: ListTodoSnapshotEventRowsForThreadArgs,
 ): StoredEventRow[] {
   const hasBeforeSequence = args.beforeSequence !== undefined;
+
   const row = prepareCachedQueryVariant(
     db,
     `events.todoSnapshot:${hasBeforeSequence}`,
@@ -3554,8 +3562,8 @@ export function listLatestBackgroundTaskStateRowsByItemIds(
       : sql`AND sequence < ${args.beforeSequence}`;
 
   return db
-    .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .select(storedEventRowFields)
+    .from(events)
     .where(
       and(
         eq(events.threadId, args.threadId),
@@ -4431,6 +4439,7 @@ function prepareStoredConversationOutlineEventRows(
 ) {
   const threadId = placeholder("threadId");
   const sequenceStart = placeholder("sequenceStart");
+
   const rootWhere = rootOnly
     ? and(
         isNull(events.parentToolCallId),
@@ -4515,6 +4524,7 @@ function selectStoredConversationOutlineEventRows(
   rootOnly: boolean,
 ): StoredEventRow[] {
   const hasBeforeSequence = args.beforeSequence !== undefined;
+
   const rows = prepareCachedQueryVariant(
     db,
     `events.conversationOutlineRows:${rootOnly}:${hasBeforeSequence}`,
@@ -4572,6 +4582,7 @@ export function findTimelineWindowBudgetFloorSequence(
   args: FindTimelineWindowBudgetFloorSequenceArgs,
 ): number | undefined {
   const hasBeforeSequence = args.beforeSequence !== undefined;
+
   const row = prepareCachedQueryVariant(
     db,
     `events.budgetFloor:${hasBeforeSequence}:${args.excludeDiagnosticEvents === true}:${args.excludedTypes.join(",")}`,
@@ -4904,6 +4915,7 @@ function prepareCachedRawStatement<TRow>(
 ): CachedRawStatement<TRow> {
   return prepareCachedQueryVariant(db, key, (connection) => {
     const query = build(connection).toSQL();
+
     return {
       params: query.params,
       statement: getSqliteClient(connection).prepare<unknown[], TRow>(
@@ -4938,6 +4950,7 @@ export function findStoredTimelineWindowByteBudgetFloor(
   const hasBeforeSequence = args.beforeSequence !== undefined;
   const hasLeafItemId = args.leafItemId !== undefined;
   const excludedTypes = args.excludedTypes ?? [];
+
   const query = prepareCachedRawStatement<{
     created_at: number;
     data_bytes: number;
@@ -4948,6 +4961,7 @@ export function findStoredTimelineWindowByteBudgetFloor(
     `events.timelineByteBudgetFloor:${args.maxInlineOutputChars}:${hasBeforeSequence}:${hasLeafItemId}:${args.excludeDiagnosticEvents === true}:${excludedTypes.join(",")}`,
     (connection) => {
       const data = storedTimelineWindowDataColumn(args.maxInlineOutputChars);
+
       return connection
         .select({
           createdAt: sql<number>`${events.createdAt}`,
@@ -5046,6 +5060,7 @@ export function listStoredTimelineTurnEventRows(
   const hasExcludedSequences = (args.excludedSequences?.length ?? 0) > 0;
   const hasTypes = args.types !== undefined;
   const excludedTypes = args.excludedTypes ?? [];
+
   const query = prepareCachedRawStatement<StoredEventRow>(
     db,
     `events.timelineTurnRows:${args.maxInlineOutputChars}:${args.deferDiagnosticPayloads === true}:${hasBeforeSequence}:${hasLeafItemId}:${args.excludeDiagnosticEvents === true}:${excludedTypes.join(",")}:${hasExcludedSequences}:${hasTypes}`,
@@ -5109,6 +5124,7 @@ export function listTimelineRootWindowTurnIds(
   const hasBeforeSequence = args.beforeSequence !== undefined;
   const hasLeafItemId = args.leafItemId !== undefined;
   const excludedTypes = args.excludedTypes ?? [];
+
   return prepareCachedQueryVariant(
     db,
     `events.timelineRootTurns:${hasBeforeSequence}:${hasLeafItemId}:${args.excludeDiagnosticEvents === true}:${excludedTypes.join(",")}`,
@@ -5151,6 +5167,7 @@ export function listStoredTimelineThreadWindowEventRows(
   const hasBeforeSequence = args.beforeSequence !== undefined;
   const hasLeafItemId = args.leafItemId !== undefined;
   const excludedTypes = args.excludedTypes ?? [];
+
   return prepareCachedQueryVariant(
     db,
     `events.timelineThreadWindow:${args.maxInlineOutputChars}:${args.deferDiagnosticPayloads === true}:${hasBeforeSequence}:${hasLeafItemId}:${args.excludeDiagnosticEvents === true}:${excludedTypes.join(",")}`,
@@ -5193,6 +5210,7 @@ export function listStoredTimelineWindowEventRows(
   const hasBeforeSequence = args.beforeSequence !== undefined;
   const hasLeafItemId = args.leafItemId !== undefined;
   const excludedTypes = args.excludedTypes ?? [];
+
   return prepareCachedQueryVariant(
     db,
     `events.timelineWindow:${args.maxInlineOutputChars}:${args.deferDiagnosticPayloads === true}:${hasBeforeSequence}:${hasLeafItemId}:${args.excludeDiagnosticEvents === true}:${excludedTypes.join(",")}`,
