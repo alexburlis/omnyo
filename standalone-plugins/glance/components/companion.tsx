@@ -24,6 +24,7 @@ import {
   type LoadedCard,
 } from "./chat-card";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
+import { archiveOverview, cleanOverviewText } from "./overview";
 import type { PresentationStatus } from "./presentation";
 import {
   readyLabel,
@@ -123,10 +124,14 @@ function summarize(
   const about = thread?.displayTitle ?? null;
   const result = resultLine(status, text);
   const shown = result?.text ?? text.headline;
+  const cleanedReason = cleanOverviewText(reason) ?? "";
 
   return {
     status,
-    reason: status === "working" || reason === "" || reason === shown ? null : reason,
+    reason:
+      status === "working" || cleanedReason === "" || cleanedReason === shown
+        ? null
+        : cleanedReason,
     about: about === started ? null : about,
     started,
     toward: result === null ? text.headline : null,
@@ -187,12 +192,16 @@ function pillText(summary: ChatSummary | null): PillText {
 export function ArchiveRow({
   thread,
   className = "mt-3",
+  summary,
   reason,
 }: {
   thread: PluginSidebarThread;
   className?: string;
+  summary?: string;
   reason?: string;
 }) {
+  const overview = archiveOverview({ summary, reason });
+
   return (
     <div
       role="group"
@@ -204,9 +213,20 @@ export function ArchiveRow({
       </span>
       <div className="min-w-0">
         <p className="text-sm leading-5 font-semibold text-foreground">{readyLabel}</p>
-        {reason ? (
-          <p className="mt-px whitespace-normal break-words text-sm leading-5 text-muted-foreground">
-            {reason}
+        {overview.summary ? (
+          <p
+            className="mt-px line-clamp-2 whitespace-normal break-words text-sm leading-5 text-foreground"
+            title={overview.summary}
+          >
+            {overview.summary}
+          </p>
+        ) : null}
+        {overview.reason ? (
+          <p
+            className="mt-px line-clamp-2 whitespace-normal break-words text-xs leading-4 text-muted-foreground"
+            title={overview.reason}
+          >
+            {overview.reason}
           </p>
         ) : null}
       </div>
@@ -225,7 +245,12 @@ function SummaryHeader({ summary, source }: { summary: ChatSummary; source: Card
       <StaleStatus stale={summary.stale} />
       {source === null ? null : <LastLoaded current={source.current} loading={source.loading} />}
       {summary.reason === null ? null : (
-        <p className="w-full min-w-0 break-words text-xs text-muted-foreground">{summary.reason}</p>
+        <p
+          className="line-clamp-2 w-full min-w-0 break-words text-xs text-muted-foreground"
+          title={summary.reason}
+        >
+          {summary.reason}
+        </p>
       )}
     </div>
   );

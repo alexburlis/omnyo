@@ -1,6 +1,12 @@
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { archiveResultSchema, chatCount, chatIdSchema } from "./archive-approval.ts";
+import {
+  archiveResultSchema,
+  chatCount,
+  chatIdSchema,
+  cleanOverviewText,
+  distinctOverviewReason,
+} from "./archive-approval.ts";
 import { createArchiveProposals } from "./archive-proposals.ts";
 
 const READ_TIMEOUT_MS = 10_000;
@@ -23,6 +29,7 @@ const maintenanceRequestSchema = z.object({
 
 const entrySchema = z.object({
   threadId: z.string(),
+  summary: z.string().nullable().default(null),
   reason: z.string(),
   title: z.string(),
   projectId: z.string(),
@@ -111,7 +118,7 @@ const COMPLETION_INSTRUCTIONS = [
   "Continue recoverable work within existing authority. When a required action cannot proceed safely because authority, access, essential information or an external condition is unavailable, preserve progress and report the exact gate and next actor. Do not retry indefinitely or invent a blocker for optional work.",
   "An approval or outside event matters only when required for the requested finish line. Waiting for the user to install an update you already delivered does not by itself block completion. Foreign workspace changes are not this chat's work.",
   "A missing screenshot, timed-out test or disclosed limit blocks only if it leaves the requested result unestablished. A bare claim of completion cannot close missing core verification or a lost requested deliverable. Finish necessary work within existing authority before responding.",
-  "Use report_chat_outcome when available to record the requested outcome and evidence, or the material blocker and next action. Answer the user normally and honor their output format. Keep completion bookkeeping out of the visible reply.",
+  "Use report_chat_outcome when available to record a terse scannable outcome (what the chat did) and brief verification reason (why it is ready), or blocker and next action — aim <= 80 characters each in plain English with no SHAs, file paths, URLs, commands, HTTP codes, or raw logs. Answer the user normally and honor their output format. Keep completion bookkeeping out of the visible reply.",
   "Without an assessment or a report, readiness remains unassessed. Current work, questions and callback guards still apply.",
   "Agents cannot set readiness or archive; Omnyo combines the assessment with current obligations after the turn ends.",
 ].join(" ");
@@ -768,7 +775,10 @@ export default async function plugin(api: PluginApi) {
   function entry(thread: Candidate, names: Map<string, string>, notes: Caveat[]): Entry {
     return {
       threadId: thread.id,
-      reason: thread.work?.primary.reason.text ?? "The shared work summary is unavailable.",
+      summary: cleanOverviewText(thread.work?.assessment.recap),
+      reason:
+        cleanOverviewText(thread.work?.primary.reason.text) ??
+        "The shared work summary is unavailable.",
       title: threadTitle(thread),
       projectId: thread.projectId,
       projectName: names.get(thread.projectId) ?? "",
@@ -887,12 +897,21 @@ export default async function plugin(api: PluginApi) {
           ? thread.work.basis
           : null;
 
+      const readyOverview =
+        basis === null
+          ? null
+          : (cleanOverviewText(thread.work?.assessment.recap) ??
+            cleanOverviewText(thread.work?.primary.reason.text));
+
       chats.push({
         threadId,
         title: threadTitle(thread),
         basis,
         state: thread.archivedAt !== null ? "archived" : basis === null ? "not-ready" : "ready",
-        detail: thread.archivedAt === null && basis === null ? "No longer ready to archive" : null,
+        detail:
+          thread.archivedAt === null && basis === null
+            ? "No longer ready to archive"
+            : readyOverview,
       });
     }
 
@@ -1024,7 +1043,15 @@ export default async function plugin(api: PluginApi) {
           const lines =
             entries.length === 0
               ? ["No chats are recommended Ready to archive."]
-              : entries.map((item) => `${item.title} [${item.threadId}]\n  ${item.reason}`);
+              : entries.map((item) => {
+                  const why = distinctOverviewReason(item.summary, item.reason);
+
+                  return [
+                    `${item.title} [${item.threadId}]`,
+                    ...(item.summary === null ? [] : [`  ${item.summary}`]),
+                    ...(why === null ? [] : [`  ${why}`]),
+                  ].join("\n");
+                });
 
           if (queue.omitted > 0) lines.push(`${queue.omitted} more not shown.`);
 
@@ -1086,12 +1113,17 @@ export default async function plugin(api: PluginApi) {
 
         if (command === "show") {
           const found = await readEntry(threadId);
+          const why = found === null ? null : distinctOverviewReason(found.summary, found.reason);
 
           return reply(
             { threadId, entry: found },
             found === null
               ? "That chat is not ready to archive."
-              : `${found.title} [${threadId}]\n  ${found.reason}`,
+              : [
+                  `${found.title} [${threadId}]`,
+                  ...(found.summary === null ? [] : [`  ${found.summary}`]),
+                  ...(why === null ? [] : [`  ${why}`]),
+                ].join("\n"),
           );
         }
 

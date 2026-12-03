@@ -62,7 +62,12 @@ function ChatList({ chats }: { chats: ApprovalChat[] }) {
               </button>
             )}
             {chat.detail === null ? null : (
-              <span className="block break-words text-xs text-muted-foreground">{chat.detail}</span>
+              <span
+                title={chat.detail}
+                className="line-clamp-2 block break-words text-xs text-muted-foreground"
+              >
+                {chat.detail}
+              </span>
             )}
           </div>
         </li>

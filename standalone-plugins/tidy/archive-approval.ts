@@ -195,3 +195,31 @@ export function approvalReceiptTitle(result: ArchiveResult): string {
 export function legacyProposalText(count: number): string {
   return `Archive proposal for ${chatCount(count)}`;
 }
+
+export function cleanOverviewText(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+
+  const cleaned = value
+    .replace(/\s*\(reported by the agent\)\s*$/iu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+  return cleaned === "" ? null : cleaned;
+}
+
+export function distinctOverviewReason(
+  summary: string | null,
+  reason: string | null,
+): string | null {
+  if (reason === null) return null;
+
+  if (summary === null) return reason;
+
+  const normalize = (text: string) =>
+    text
+      .replace(/[.!?]+$/u, "")
+      .trim()
+      .toLowerCase();
+
+  return normalize(summary) === normalize(reason) ? null : reason;
+}

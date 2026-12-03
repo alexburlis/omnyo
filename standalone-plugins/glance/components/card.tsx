@@ -698,7 +698,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
               </span>
               {open || compact || presentation.headline === line ? null : (
                 <span
-                  className="block whitespace-normal break-words text-xs text-muted-foreground"
+                  className="line-clamp-2 block whitespace-normal break-words text-xs text-muted-foreground"
                   title={presentation.headline}
                 >
                   {presentation.headline}

@@ -113,9 +113,9 @@ const archiveReadinessInstruction = [
   "Delivery is complete when the requested surface is active or verified as offered through its normal update channel, unless the user explicitly required installation or another later result. Owner installation, relaunch or trying an offered update does not by itself keep the chat open. A known incompatible delivery or imminent rollback of the requested change remains incomplete.",
   "Judge only work this chat requested, started or still owns. Foreign workspace changes never block. Superseded failures, optional polish and an assistant-proposed next step do not create material work. Existing active work, required questions, callbacks and jobs matter only insofar as they still carry an obligation from the request.",
   "Waiting for an outside event blocks only when that event is part of the requested finish line. A requested submission is complete after verified submission, without waiting for editorial acceptance. If a required external outcome remains pending, set ready to false and waitingOn to a short noun phrase naming that event. Decisions, approvals, access and work still owed by the user or agent are not external waits. Otherwise set waitingOn to null.",
-  "Set ask to one imperative phrase of at most 160 characters naming the single decision, approval, access or information the user must supply before the work can continue, or null when nothing is owed by the user. Never restate finished work as an ask. Set recap to at most two sentences, result first, covering what changed since the user's last message.",
+  "Set ask to one imperative phrase of at most 160 characters naming the single decision, approval, access or information the user must supply before the work can continue, or null when nothing is owed by the user. Never restate finished work as an ask. Set recap to one terse plain-English phrase (aim <= 80 characters, at most 140) telling a busy CTO what this chat accomplished, result first. Omit commit SHAs, file paths, URLs, commands, HTTP codes, check counts and internal IDs.",
   'A "Not ready:" sentence is an agent report to assess against this rule, not an unconditional veto. A finished turn, idle chat or missing suggested next message alone does not establish completion.',
-  "For ready=true, give one short reason naming the delivered requested result and its proportionate evidence. For ready=false, name the material unmet result and concrete next actor/action. If the requested outcome itself cannot be established, use false and say what essential evidence is missing. Give the reason in the user's language. This is advisory: do not archive or perform actions. Return both assessments in one response.",
+  "For ready=true, set reason to one terse plain-English phrase (aim <= 80 characters, at most 140) explaining why it is safe to archive (the key verification or live state), without repeating recap and without commit SHAs, file paths, URLs, commands, HTTP status codes, version lists or raw logs. For ready=false, name the material unmet result and concrete next actor/action in one short phrase. If the requested outcome itself cannot be established, use false and say what essential evidence is missing. Give the reason in the user's language. This is advisory: do not archive or perform actions. Return both assessments in one response.",
 ].join(" ");
 
 function assessmentPrompt(required: boolean) {
@@ -156,10 +156,10 @@ export function composerPredictionSchema(
         type: "object",
         properties: {
           ready: { type: "boolean" },
-          reason: { type: "string", minLength: 1, maxLength: 1000 },
+          reason: { type: "string", minLength: 1, maxLength: 180 },
           waitingOn: { type: ["string", "null"], maxLength: 120 },
           ask: { type: ["string", "null"], minLength: 1, maxLength: 200 },
-          recap: { type: ["string", "null"], minLength: 1, maxLength: 400 },
+          recap: { type: ["string", "null"], minLength: 1, maxLength: 140 },
         },
         required: ["ready", "reason", "waitingOn", "ask", "recap"],
         additionalProperties: false,

@@ -1824,10 +1824,13 @@ describe("prediction server public boundaries", () => {
                   ready: scenario === "complete",
                   reason:
                     scenario === "complete"
-                      ? "Read back the active artifact. (reported by the agent)"
+                      ? "Read back the active artifact."
                       : scenario === "legacy-blocker"
                         ? "Not ready: Production verification is still pending."
                         : "GitHub checks are pending.",
+                  ...(scenario === "complete"
+                    ? { recap: "The change is active." }
+                    : {}),
                 },
           }),
         );
@@ -1836,6 +1839,73 @@ describe("prediction server public boundaries", () => {
         );
       },
     );
+
+    it("rejects verbose >140-char reports while keeping stored <=400-char receipts readable", async () => {
+      const test = await setup();
+      const [completed] = test.source.events.splice(0);
+
+      const request = {
+        seq: 10,
+        type: "client/turn/requested",
+        data: { requestId: "request_one" },
+      };
+
+      test.source.reportEvents = {
+        started: [
+          { seq: 11, type: "turn/started", scope: completed.scope, data: {} },
+        ],
+        requests: [request],
+        accepted: [
+          {
+            seq: 12,
+            type: "turn/input/accepted",
+            scope: completed.scope,
+            data: { clientRequestId: request.data.requestId },
+          },
+        ],
+      };
+
+      await expect(
+        test.harness.callAgentTool(
+          "report_chat_outcome",
+          {
+            report: {
+              status: "complete",
+              outcome: "x".repeat(141),
+              evidence: "Live on web and macOS.",
+            },
+          },
+          { threadId: "thr_one" },
+        ),
+      ).rejects.toThrow();
+
+      await test.api.storage.kv.set("completion-report:v1:thr_one", {
+        turnId: completed.scope.turnId,
+        requestSeq: request.seq,
+        report: {
+          status: "complete",
+          outcome: "Legacy outcome ".repeat(10).trim(),
+          evidence: "Legacy verified ".repeat(10).trim(),
+        },
+      });
+
+      test.source.events.push(completed);
+      test.source.replies = [reply("Here’s the result.")];
+      await test.emitIdle();
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      test.pending.reject(new Error(ALLOWANCE_ERROR));
+
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          status: "ready",
+          archiveReadiness: {
+            ready: true,
+            reason: "Legacy verified ".repeat(10).trim(),
+            recap: "Legacy outcome ".repeat(10).trim(),
+          },
+        }),
+      );
+    });
 
     async function settleWithoutAllowance(replies: unknown[]) {
       const test = await setup();

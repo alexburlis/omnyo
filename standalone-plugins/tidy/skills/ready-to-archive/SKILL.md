@@ -27,7 +27,7 @@ An approval or outside event matters only when required for the requested finish
 
 A missing screenshot, timed-out test or disclosed limit blocks only if it leaves the requested result unestablished. A bare claim of completion cannot close missing core verification or a lost requested deliverable. Finish necessary work within existing authority before responding.
 
-Use `report_chat_outcome` when available to record a verified outcome and evidence, or the material blocker and next action. Answer the user normally and honor their output format. Keep completion bookkeeping out of the reply.
+Use `report_chat_outcome` when available to record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready), or blocker and next action — aim <= 80 characters each in plain English with no SHAs, file paths, URLs, commands, HTTP codes, or raw logs. Answer the user normally and honor their output format. Keep completion bookkeeping out of the reply.
 
 Without an assessment or a report, readiness remains unassessed. Current work, questions and callback guards still apply.
 

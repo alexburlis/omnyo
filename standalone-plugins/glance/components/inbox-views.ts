@@ -9,6 +9,7 @@ export interface ServerView {
   view: InboxEntry["view"];
   state: InboxEntry["state"];
   reason: InboxEntry["reason"];
+  recap: InboxEntry["recap"];
   archiveReady: boolean;
   stale: boolean;
   card: NonNullable<InboxEntry["card"]>["kind"] | null;
@@ -28,6 +29,7 @@ export function viewsFromSnapshot(snapshot: InboxSnapshot, stale = false): Map<s
       view: entry.view,
       state: entry.state,
       reason: entry.reason,
+      recap: entry.recap,
       archiveReady: entry.archiveReady,
       stale,
       card: entry.card?.kind ?? null,

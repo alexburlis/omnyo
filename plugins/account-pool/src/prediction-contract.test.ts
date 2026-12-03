@@ -70,10 +70,13 @@ describe("archive-readiness prediction instructions", () => {
 
     expect(prompt).toContain("Foreign workspace changes never block");
     expect(prompt).toContain(
-      "For ready=true, give one short reason naming the delivered requested result and its proportionate evidence",
+      "For ready=true, set reason to one terse plain-English phrase (aim <= 80 characters, at most 140) explaining why it is safe to archive",
     );
     expect(prompt).toContain(
       "For ready=false, name the material unmet result and concrete next actor/action",
+    );
+    expect(prompt).toContain(
+      "Set recap to one terse plain-English phrase (aim <= 80 characters, at most 140) telling a busy CTO what this chat accomplished, result first",
     );
     expect(prompt).toContain(
       'A "Not ready:" sentence is an agent report to assess against this rule, not an unconditional veto',
@@ -88,6 +91,7 @@ describe("archive-readiness prediction instructions", () => {
         properties: z.object({
           archiveReadiness: z.object({
             properties: z.object({
+              reason: z.json(),
               waitingOn: z.json(),
               ask: z.json(),
               recap: z.json(),
@@ -106,6 +110,9 @@ describe("archive-readiness prediction instructions", () => {
       "ask",
       "recap",
     ]);
+    expect(schema.properties.archiveReadiness.properties).toMatchObject({
+      reason: { type: "string", minLength: 1, maxLength: 180 },
+    });
     expect(schema.properties.archiveReadiness.properties.ask).toEqual({
       type: ["string", "null"],
       minLength: 1,
@@ -114,7 +121,7 @@ describe("archive-readiness prediction instructions", () => {
     expect(schema.properties.archiveReadiness.properties.recap).toEqual({
       type: ["string", "null"],
       minLength: 1,
-      maxLength: 400,
+      maxLength: 140,
     });
     expect(schema.properties.archiveReadiness.properties.waitingOn).toEqual({
       type: ["string", "null"],

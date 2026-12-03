@@ -16,6 +16,7 @@ function view(change: Partial<ServerView>): ServerView {
     view: "inbox",
     state: "finished",
     reason: { kind: "recap", text: "Result verified", threadId: "lead" },
+    recap: null,
     archiveReady: false,
     stale: false,
     card: "result",
@@ -175,4 +176,38 @@ it("keeps the failure reason when the reported card says done", () => {
       }),
     ),
   ).toMatchObject({ status: "failed", headline: "The operation failed" });
+});
+
+it("keeps a fresh done headline over finished recap and strips agent-report boilerplate", () => {
+  expect(
+    cardPresentation(
+      reported,
+      undefined,
+      work("ready-to-archive"),
+      view({
+        state: "finished",
+        reason: {
+          kind: "recap",
+          text: "Long inbox recap (reported by the agent)",
+          threadId: "lead",
+        },
+      }),
+    ),
+  ).toMatchObject({ status: "finished", headline: "Card is live" });
+
+  expect(
+    cardPresentation(
+      { ...reported, stale: true },
+      undefined,
+      work("ready-to-archive"),
+      view({
+        state: "finished",
+        reason: {
+          kind: "recap",
+          text: "Result verified (reported by the agent)",
+          threadId: "lead",
+        },
+      }),
+    ),
+  ).toMatchObject({ status: "finished", headline: "Result verified" });
 });

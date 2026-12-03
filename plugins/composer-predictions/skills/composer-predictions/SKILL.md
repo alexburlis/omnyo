@@ -78,11 +78,14 @@ verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
 
-Agents use `report_chat_outcome` to record an outcome and evidence or a blocker
-and next action. In Same chat mode, include `suggestedReply` when a useful next
-user message is clear. Omnyo stores this draft and reads it after the turn. Answer the user normally. Reports apply only to the matching
-input and successful turn. A reported blocker overrides a positive prediction.
-Older replies with explicit `Not ready:` reports can still keep a chat open.
+Agents use `report_chat_outcome` to record a CTO-glanceable outcome phrase and
+brief verification reason (aim <= 80 characters each, without commit SHAs, file
+paths, URLs, commands, HTTP codes, or raw logs), or a blocker and next step,
+outside the visible reply. In Same chat mode, include `suggestedReply` when a
+useful next user message is clear. Omnyo stores this draft and reads it after
+the turn. Answer the user normally. Reports apply only to the matching input
+and successful turn. A reported blocker overrides a positive prediction. Older
+replies with explicit `Not ready:` reports can still keep a chat open.
 
 When prediction allowance runs out, a current report can supply the assessment.
 A previously checked prediction can be reused for the same turn, conversation
@@ -128,7 +131,8 @@ and the prediction are never logged by this plugin.
 Archive assessments also expose `ask` and `recap`. `ask` names the single
 user decision, approval, access or information required to continue, or is null
 when the user owes nothing. A ready assessment always has a null ask. `recap`
-summarizes the result and changes since the user's last message in at most two
-sentences. Older assessments default both fields to null. Composer Predictions
+summarizes what the chat accomplished in one terse CTO-glanceable phrase
+(aim <= 80 characters, at most 140), omitting SHAs, paths, URLs, commands, and
+HTTP codes. Older assessments default both fields to null. Composer Predictions
 publishes these fields with the assessment for the server-owned Inbox state and
 reason. A private report supplies the outcome or next action as the recap.

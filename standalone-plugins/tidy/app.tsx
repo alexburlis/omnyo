@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalSt
 import type { ReactNode } from "react";
 import { z } from "zod";
 import { ArchiveApprovalForm, ArchiveProposalReceipt } from "./ArchiveApproval";
-import { ARCHIVE_APPROVAL_RENDERER_ID } from "./archive-approval";
+import { ARCHIVE_APPROVAL_RENDERER_ID, distinctOverviewReason } from "./archive-approval";
 import { archiveFailureText, createArchiveStore } from "./archive-store";
 import {
   broadcastReadiness,
@@ -311,6 +311,34 @@ function ErrorLine({ children }: { children: ReactNode }) {
   );
 }
 
+function EntryOverview({ summary, reason }: { summary: string | null; reason: string }) {
+  const why = distinctOverviewReason(summary, reason);
+
+  return (
+    <div className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
+      <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+      <div className="min-w-0">
+        {summary === null ? null : (
+          <p className="line-clamp-2 text-sm leading-5 font-medium text-foreground" title={summary}>
+            {summary}
+          </p>
+        )}
+        {why === null ? null : (
+          <p
+            className={cn(
+              "line-clamp-2 leading-5",
+              summary === null ? "text-sm text-foreground" : "mt-0.5 text-xs text-muted-foreground",
+            )}
+            title={why}
+          >
+            {why}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EntryCard({
   entry,
   onOpen,
@@ -358,10 +386,7 @@ function EntryCard({
           </span>
         </div>
       </div>
-      <p className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
-        <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
-        <span className="min-w-0">{entry.reason}</span>
-      </p>
+      <EntryOverview summary={entry.summary} reason={entry.reason} />
       <CaveatList caveats={entry.caveats} />
     </li>
   );

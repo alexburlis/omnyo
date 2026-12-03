@@ -88,11 +88,12 @@ verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
 
-Agents can use `report_chat_outcome` to send the outcome and its evidence, or
-the blocker and next action, outside the visible reply. Reports apply only to
-the input and successful turn they came from. A reported blocker overrides a
-positive prediction. Older replies with explicit `Not ready:` reports can
-still keep a chat open.
+Agents can use `report_chat_outcome` to send a CTO-glanceable outcome phrase
+and brief verification reason (aim <= 80 characters each, without SHAs, paths,
+URLs, commands, HTTP codes, or logs), or a blocker and next step, outside the
+visible reply. Reports apply only to the input and successful turn they came
+from. A reported blocker overrides a positive prediction. Older replies with
+explicit `Not ready:` reports can still keep a chat open.
 
 When prediction allowance runs out, a current report can supply the
 assessment. A previously checked prediction can be reused for the same turn,

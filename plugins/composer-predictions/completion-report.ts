@@ -2,21 +2,84 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import type { PredictionState } from "./contract";
 
-const text = z.string().trim().min(1).max(400);
+const storedText = z.string().trim().min(1).max(400);
+
+const outcomeText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(140)
+  .describe(
+    "What this chat accomplished, result first, in one terse plain-English phrase for a busy CTO (aim <= 80 chars, max 140). No commit SHAs, file paths, URLs, commands, HTTP codes, or internal IDs.",
+  );
+
+const evidenceText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(140)
+  .describe(
+    "Why it is safe to archive — one terse plain-English verification phrase (aim <= 80 chars, max 140), e.g. 'Live on web and macOS' or 'Tests and build passed'. No SHAs, file paths, commands, version dumps, HTTP codes, or URLs.",
+  );
+
+const blockerText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .describe(
+    "What blocks finishing and who or what unblocks it, in one terse plain-English phrase (aim <= 90 chars, max 160). No logs, paths, or IDs.",
+  );
+
+const nextText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(140)
+  .describe(
+    "Single concrete next step in plain English (aim <= 80 chars, max 140).",
+  );
 
 const suggestedReplySchema = z.string().trim().min(1).max(4_000);
 
 const reportSchema = z.discriminatedUnion("status", [
   z
-    .object({ status: z.literal("complete"), outcome: text, evidence: text })
+    .object({
+      status: z.literal("complete"),
+      outcome: outcomeText,
+      evidence: evidenceText,
+    })
     .strict(),
-  z.object({ status: z.literal("open"), blocker: text, next: text }).strict(),
+  z
+    .object({
+      status: z.literal("open"),
+      blocker: blockerText,
+      next: nextText,
+    })
+    .strict(),
+]);
+
+const storedReportSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("complete"),
+      outcome: storedText,
+      evidence: storedText,
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("open"),
+      blocker: storedText,
+      next: storedText,
+    })
+    .strict(),
 ]);
 
 const receiptSchema = z.object({
   turnId: z.string().min(1),
   requestSeq: z.number().int().positive(),
-  report: reportSchema,
+  report: storedReportSchema,
   suggestedReply: suggestedReplySchema.optional(),
 });
 
@@ -58,7 +121,7 @@ export function registerCompletionReports(
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
     instructions:
-      "Before a final reply, report the whole requested outcome and its concrete evidence, or the material blocker and next action. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
+      "Before a final reply, record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready to archive), or the material blocker and next step. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
     presentation: { suppress: true },
     parameters: z.strictObject({
       report: reportSchema,
@@ -188,7 +251,7 @@ export function registerCompletionReports(
           report.status === "complete"
             ? {
                 ready: true,
-                reason: `${report.evidence} (reported by the agent)`,
+                reason: report.evidence,
                 recap: report.outcome,
                 waitingOn: null,
                 ask: null,

@@ -926,3 +926,49 @@ test("transitionCoordinator clears retry timer on every exit from retry-wait", (
   assert.equal(afterDispose.state.kind, "disposed");
   assert.equal(afterDispose.startDrain, false);
 });
+
+test("populates summary from assessment recap, strips agent attribution noise, and adds ready approval details", async (t) => {
+  const { rpc, host } = await fixture(t, [
+    { id: "source", work: work(false) },
+    {
+      id: "clean",
+      title: "Clean release",
+      work: work(true, {
+        primary: {
+          label: "ready-to-archive",
+          reason: {
+            code: "assessed-complete",
+            text: "Live on web and macOS. (reported by the agent)",
+          },
+        },
+        assessment: {
+          ...work().assessment,
+          recap: "  Shipped Sentry overhaul across web and desktop  ",
+        },
+      }),
+    },
+  ]);
+
+  const queue = await rpc("queue_get");
+  assert.equal(queue.entries.length, 1);
+  assert.equal(queue.entries[0].summary, "Shipped Sentry overhaul across web and desktop");
+  assert.equal(queue.entries[0].reason, "Live on web and macOS.");
+
+  const shown = await rpc("entry_get", { threadId: "clean" });
+  assert.equal(shown.entry?.summary, "Shipped Sentry overhaul across web and desktop");
+  assert.equal(shown.entry?.reason, "Live on web and macOS.");
+
+  const cliList = await host.harness.runCli(["list"]);
+  assert.match(
+    cliList.stdout,
+    /Shipped Sentry overhaul across web and desktop\n {2}Live on web and macOS\./u,
+  );
+
+  const review = await rpc("archive_review", {
+    sourceThreadId: "source",
+    threadIds: ["clean"],
+  });
+
+  assert.equal(review.chats[0]?.state, "ready");
+  assert.equal(review.chats[0]?.detail, "Shipped Sentry overhaul across web and desktop");
+});

@@ -1,6 +1,7 @@
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import type { CardStatus } from "../contract";
 import type { ServerView } from "./inbox-views";
+import { cleanOverviewText } from "./overview";
 
 export type PresentationStatus =
   | CardStatus
@@ -77,7 +78,7 @@ function workPresentation(source: PresentationSource, work: WorkSummary): CardPr
 
   return {
     ...updatedStatus(source, status),
-    headline: work.primary.reason.text,
+    headline: cleanOverviewText(work.primary.reason.text) ?? work.primary.reason.text,
     next: next === "" ? null : next,
   };
 }
@@ -121,7 +122,10 @@ export function currentWorkPresentation(
             ? "waiting"
             : label
         : serverStatus(view),
-    headline: view?.reason.text || work.primary.reason.text,
+    headline:
+      cleanOverviewText(view?.reason.text) ??
+      cleanOverviewText(work.primary.reason.text) ??
+      work.primary.reason.text,
     blocker: null,
     next: next === "" ? null : next,
     lastReported: null,
@@ -134,14 +138,26 @@ export function cardPresentation(
   work: WorkSummary | null = thread?.experimental_work ?? null,
   view: ServerView | null = null,
 ): CardPresentation {
-  if (view !== null)
+  if (view !== null) {
+    const cleanedViewReason = cleanOverviewText(view.reason.text);
+    const cleanedSourceHeadline = cleanOverviewText(source.headline);
+
+    const preserveReportedDoneHeadline =
+      !source.stale &&
+      source.status === "done" &&
+      view.state === "finished" &&
+      view.reason.kind === "recap";
+
     return {
       status: inboxStatus(view, work),
-      headline: view.reason.text || source.headline,
+      headline: preserveReportedDoneHeadline
+        ? (cleanedSourceHeadline ?? cleanedViewReason ?? source.headline)
+        : (cleanedViewReason ?? cleanedSourceHeadline ?? source.headline),
       blocker: null,
       next: source.next ?? null,
       lastReported: null,
     };
+  }
 
   if (work !== null) return workPresentation(source, work);
 

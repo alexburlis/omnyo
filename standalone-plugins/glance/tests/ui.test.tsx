@@ -2647,6 +2647,59 @@ describe("shared Inbox archive readiness", () => {
       }
     },
   );
+
+  it("shows cleaned chat recap and distinct archive reason in composer readiness without RPCs", async () => {
+    const work = serverWork("ready-to-archive", "All checks passed (reported by the agent)");
+    work.assessment.recap = "Shipped overview fixes for Ready to archive (reported by the agent)";
+    const live = { ...thread("thr_one"), experimental_work: work };
+    const snapshot = statusSnapshot("finished", "All checks passed");
+    snapshot.inbox[0]!.archiveReady = true;
+
+    const slot = renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        sdk: tidy({ ids: ["thr_one"], fails: false }),
+        composer: { scope: { kind: "thread", threadId: "thr_one" } },
+        sidebarThreads: { threads: [live] },
+        experimental_threadWork: { thr_one: work },
+        inboxSnapshot: { snapshot },
+      },
+    );
+
+    const group = await screen.findByRole("group", { name: "Ready to archive" });
+    expect(group.textContent).toContain("Shipped overview fixes for Ready to archive");
+    expect(group.textContent).toContain("All checks passed");
+    expect(group.textContent).not.toContain("(reported by the agent)");
+    expect(slot.inspection.rpcCalls).toEqual([]);
+  });
+
+  it("falls back to inbox snapshot recap and avoids duplicate summary and reason text", async () => {
+    const work = serverWork("ready-to-archive", "Shipped overview fixes (reported by the agent)");
+    work.assessment.recap = null;
+    const live = { ...thread("thr_one"), experimental_work: work };
+    const snapshot = statusSnapshot("finished", "Shipped overview fixes");
+    snapshot.inbox[0]!.archiveReady = true;
+    snapshot.inbox[0]!.recap = "Shipped overview fixes";
+
+    renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        sdk: tidy({ ids: ["thr_one"], fails: false }),
+        composer: { scope: { kind: "thread", threadId: "thr_one" } },
+        sidebarThreads: { threads: [live] },
+        experimental_threadWork: { thr_one: work },
+        inboxSnapshot: { snapshot },
+      },
+    );
+
+    const group = await screen.findByRole("group", { name: "Ready to archive" });
+    expect(group.textContent?.match(/Shipped overview fixes/g)).toHaveLength(1);
+    expect(group.textContent).not.toContain("(reported by the agent)");
+  });
 });
 
 describe("finished subtitles", () => {
