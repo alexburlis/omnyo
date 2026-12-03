@@ -391,9 +391,9 @@ describe("grok session context _meta", () => {
 
 describe("antigravity dialect", () => {
   it("resolves agy commands and explicit antigravity dialect", () => {
-    expect(resolveAcpDialect({ command: "/Users/developer/.local/bin/agy" })).toBe(
-      ANTIGRAVITY_ACP_DIALECT,
-    );
+    expect(
+      resolveAcpDialect({ command: "/Users/developer/.local/bin/agy" }),
+    ).toBe(ANTIGRAVITY_ACP_DIALECT);
     expect(
       resolveAcpDialect({ dialectId: "antigravity", command: "wrapper" }),
     ).toBe(ANTIGRAVITY_ACP_DIALECT);

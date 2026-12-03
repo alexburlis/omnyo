@@ -2970,16 +2970,6 @@ error; it does not silently move work to another machine.
 If the project has no checkout on that machine, the composer keeps the machine
 and Project checkout selected and requires project setup before sending.
 
-## Private web delivery
-
-`scripts/private-continuous.json` enables `webUpdates: true` and supplies
-`commands.webBuild` as a command array. The runner persists its delivery route
-before activation. Matching committed non-UI runtime fingerprints select the
-web-only route; unsupported capabilities or changed runtime inputs select the
-full route with a recorded reason. Other capability errors stop delivery.
-Only private runtime builds with a packaged `web-build.json` support this path.
-See [private shipping](private-ship.md#web-only-delivery).
-
 ## Project icons
 
 Project settings → Change icon saves a custom image across clients. Use automatic icon restores repository discovery. The app converts selected images to PNG at up to 96 pixels. `omnyo project update ID --icon FILE.png` and SDK `projects.update({ projectId, customIcon: pngDataUrl })` accept PNG up to 512 × 512 pixels and 48 KiB; `--reset-icon` or `customIcon: null` resets the override. Personal keeps its built-in icon.

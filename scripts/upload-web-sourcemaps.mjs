@@ -11,12 +11,19 @@ const DEFAULT_DIST_DIR = "apps/app/dist";
 
 const DEFAULT_SOURCEMAPS_DIR = "apps/app/.sourcemaps";
 
+const DEFAULT_SENTRY_URL = "https://de.sentry.io";
+
+const DEFAULT_SENTRY_PROJECT = "omnyo";
+
 const RELEASE_PATTERN = /^web-[a-f0-9]{64}$/;
 
 function parseArgs(argv) {
   let distDir = DEFAULT_DIST_DIR;
   let sourcemapsDir = DEFAULT_SOURCEMAPS_DIR;
   let release;
+  let org;
+  let project;
+  let url;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -31,6 +38,15 @@ function parseArgs(argv) {
     } else if (arg === "--release" && next !== undefined) {
       release = next;
       index += 1;
+    } else if (arg === "--org" && next !== undefined) {
+      org = next;
+      index += 1;
+    } else if (arg === "--project" && next !== undefined) {
+      project = next;
+      index += 1;
+    } else if (arg === "--url" && next !== undefined) {
+      url = next;
+      index += 1;
     }
   }
 
@@ -38,6 +54,9 @@ function parseArgs(argv) {
     distDir: resolve(distDir),
     sourcemapsDir: resolve(sourcemapsDir),
     release,
+    org,
+    project,
+    url,
   };
 }
 
@@ -70,17 +89,32 @@ async function main() {
     throw new Error(`Invalid web release identity: ${release}`);
   }
 
+  const org = (args.org ?? process.env.SENTRY_ORG ?? "").trim();
+
+  if (org.length === 0) {
+    throw new Error(
+      "Missing Sentry organization: pass --org or set SENTRY_ORG",
+    );
+  }
+
+  const sentryUrl =
+    (args.url ?? process.env.SENTRY_URL ?? "").trim() || DEFAULT_SENTRY_URL;
+
+  const project =
+    (args.project ?? process.env.SENTRY_PROJECT ?? "").trim() ||
+    DEFAULT_SENTRY_PROJECT;
+
   const { stdout, stderr } = await execFileAsync(
     "sentry-cli",
     [
       "--url",
-      "https://de.sentry.io",
+      sentryUrl,
       "sourcemaps",
       "upload",
       "--org",
-      "example-org",
+      org,
       "--project",
-      "omnyo",
+      project,
       "--release",
       release,
       args.sourcemapsDir,

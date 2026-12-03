@@ -188,7 +188,7 @@ function poolSnapshot(now: number) {
         [
           {
             id: "acct_claude_2",
-            name: "claude2@acme.test",
+            name: "claude2@example.com",
             plan: "max",
             remaining: 41,
             resetIn: 5 * DAY,
@@ -198,7 +198,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "acct_claude_3",
-            name: "claude3@acme.test",
+            name: "claude3@example.com",
             plan: "max",
             remaining: 0,
             resetIn: 4 * HOUR + 48 * MINUTE,
@@ -208,7 +208,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "acct_claude_4",
-            name: "claude4@acme.test",
+            name: "claude4@example.com",
             plan: "max",
             remaining: 0,
             resetIn: 3 * DAY,
@@ -225,7 +225,7 @@ function poolSnapshot(now: number) {
         [
           {
             id: "6b1f9c64-1d7e-4f1e-9a51-1d2c0e7a1001",
-            name: "openai@acme.test",
+            name: "openai@example.com",
             plan: "promax",
             remaining: 0,
             resetIn: 3 * DAY,
@@ -236,7 +236,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "6b1f9c64-1d7e-4f1e-9a51-1d2c0e7a1002",
-            name: "openai2@acme.test",
+            name: "openai2@example.com",
             plan: "prolite",
             remaining: 0,
             resetIn: 4 * DAY,
@@ -247,7 +247,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "6b1f9c64-1d7e-4f1e-9a51-1d2c0e7a1003",
-            name: "openai3@acme.test",
+            name: "openai3@example.com",
             plan: "free",
             remaining: 100,
             resetIn: 30 * DAY,
@@ -256,7 +256,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "6b1f9c64-1d7e-4f1e-9a51-1d2c0e7a1004",
-            name: "openai4@acme.test",
+            name: "openai4@example.com",
             plan: "free",
             remaining: 100,
             resetIn: 30 * DAY,
@@ -266,7 +266,7 @@ function poolSnapshot(now: number) {
           },
           {
             id: "6b1f9c64-1d7e-4f1e-9a51-1d2c0e7a1006",
-            name: "openai6@acme.test",
+            name: "openai6@example.com",
             plan: "free",
             remaining: 100,
             resetIn: 30 * DAY,
