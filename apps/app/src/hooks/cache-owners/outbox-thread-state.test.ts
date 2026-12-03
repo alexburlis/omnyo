@@ -1,8 +1,10 @@
+import type { ThreadQueuedMessage } from "@omnyo/domain";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   makeThreadListEntry,
+  makeThreadQueuedMessage,
   makeThreadWorkSummary,
 } from "@omnyo/test-helpers/domain-fixtures";
 import {
@@ -14,8 +16,16 @@ import {
   sidebarNavigationQueryKey,
   systemAppUpdateQueryKey,
   threadQueryKey,
+  threadQueuedMessagesQueryKey,
 } from "../queries/query-keys";
-import { beginOutboxThreadMessageTransaction } from "./outbox-thread-state-cache-owner";
+import {
+  applyOutboxThreadMessageDelivered,
+  beginOutboxThreadMessageTransaction,
+} from "./outbox-thread-state-cache-owner";
+import {
+  SEND_OUTBOX_ATTACHMENT_TOKEN_PREFIX,
+  type OutboxEntry,
+} from "@/lib/send-outbox/send-outbox-entry";
 import {
   INBOX_SNAPSHOT_QUERY_KEY,
   readPredictedInboxSnapshot,
@@ -511,5 +521,155 @@ describe("durable outbox thread state", () => {
 
     expect(sidebar()).toMatchObject({ status: "active", queuedWork: "none" });
     expect(sidebar()?.work?.waits).toEqual([]);
+  });
+
+  it("seeds active and stopping delivered messages, resolves attachment paths, and preserves an authoritative row", () => {
+    const { queryClient, idle } = fixture();
+    const attachmentRef = `${SEND_OUTBOX_ATTACHMENT_TOKEN_PREFIX}att-1`;
+
+    const activeEntry: OutboxEntry = {
+      schema: 1,
+      sequence: 1,
+      state: { kind: "waiting" },
+      storeId: "store",
+      submissionId: "sub_0123456789abcdef0123456789abcdef",
+      createdAt: 100,
+      attachments: [
+        {
+          token: attachmentRef,
+          blob: new Blob(["hello"], { type: "text/plain" }),
+          name: "note.txt",
+          mimeType: "text/plain",
+          sha256: "a".repeat(64),
+          sizeBytes: 5,
+          uploadedPath: "attachments/note.txt",
+        },
+      ],
+      action: {
+        kind: "thread-message",
+        projectId: idle.projectId,
+        target: { threadId: idle.id },
+        message: {
+          input: [
+            { type: "text", text: "Check file", mentions: [] },
+            {
+              type: "localFile",
+              path: attachmentRef,
+              name: "note.txt",
+              sizeBytes: 5,
+            },
+          ],
+          messageSource: { kind: "user" },
+        },
+      },
+    };
+
+    queryClient.setQueryData(
+      threadQueryKey(idle.id),
+      makeThreadResponse({ ...idle, status: "active" }),
+    );
+    queryClient.setQueryData(threadQueuedMessagesQueryKey(idle.id), []);
+
+    applyOutboxThreadMessageDelivered({
+      entry: activeEntry,
+      queryClient,
+      receipt: {
+        version: 1,
+        submissionId: activeEntry.submissionId,
+        storeId: "store",
+        action: "thread-message",
+        threadId: idle.id,
+        queuedMessageId: "qtm_active",
+        acceptedAt: 200,
+        replayed: false,
+      },
+    });
+
+    const activeRows =
+      queryClient.getQueryData<ThreadQueuedMessage[]>(
+        threadQueuedMessagesQueryKey(idle.id),
+      ) ?? [];
+
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0]).toMatchObject({
+      id: "qtm_active",
+      waitingOn: { kind: "thread-busy" },
+      editable: false,
+      content: [
+        {
+          type: "text",
+          text: "Check file",
+          submissionId: activeEntry.submissionId,
+        },
+        {
+          type: "localFile",
+          path: "attachments/note.txt",
+          submissionId: activeEntry.submissionId,
+        },
+      ],
+    });
+
+    const authoritativeRow = makeThreadQueuedMessage({
+      id: "qtm_active",
+      threadId: idle.id,
+      editable: true,
+      waitingOn: { kind: "thread-busy" },
+    });
+
+    queryClient.setQueryData(threadQueuedMessagesQueryKey(idle.id), [
+      authoritativeRow,
+    ]);
+
+    applyOutboxThreadMessageDelivered({
+      entry: activeEntry,
+      queryClient,
+      receipt: {
+        version: 1,
+        submissionId: activeEntry.submissionId,
+        storeId: "store",
+        action: "thread-message",
+        threadId: idle.id,
+        queuedMessageId: "qtm_active",
+        acceptedAt: 200,
+        replayed: false,
+      },
+    });
+
+    expect(
+      queryClient.getQueryData(threadQueuedMessagesQueryKey(idle.id)),
+    ).toEqual([authoritativeRow]);
+
+    queryClient.setQueryData(
+      threadQueryKey(idle.id),
+      makeThreadResponse({ ...idle, status: "stopping" }),
+    );
+
+    applyOutboxThreadMessageDelivered({
+      entry: {
+        ...activeEntry,
+        submissionId: "sub_fedcba9876543210fedcba9876543210",
+      },
+      queryClient,
+      receipt: {
+        version: 1,
+        submissionId: "sub_fedcba9876543210fedcba9876543210",
+        storeId: "store",
+        action: "thread-message",
+        threadId: idle.id,
+        queuedMessageId: "qtm_stopping",
+        acceptedAt: 250,
+        replayed: false,
+      },
+    });
+
+    const rowsWithStopping =
+      queryClient.getQueryData<ThreadQueuedMessage[]>(
+        threadQueuedMessagesQueryKey(idle.id),
+      ) ?? [];
+
+    expect(rowsWithStopping[1]).toMatchObject({
+      id: "qtm_stopping",
+      waitingOn: { kind: "stopping" },
+    });
   });
 });

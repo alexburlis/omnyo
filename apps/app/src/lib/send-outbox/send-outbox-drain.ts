@@ -94,9 +94,21 @@ async function uploadMissingAttachments(
 async function deliverEntry(
   deps: SendOutboxDrainDeps,
   args: { entry: OutboxEntry; storeId: string; threadId: string | null },
-): Promise<SubmissionReceipt> {
+): Promise<DeliveredOutboxEntry> {
   const { entry } = args;
   const pathByToken = await uploadMissingAttachments(deps, entry);
+
+  const deliveredEntry: OutboxEntry =
+    entry.attachments.length === 0
+      ? entry
+      : {
+          ...entry,
+          attachments: entry.attachments.map((attachment) => ({
+            ...attachment,
+            uploadedPath:
+              pathByToken.get(attachment.token) ?? attachment.uploadedPath,
+          })),
+        };
 
   const attachments = entry.attachments.flatMap((attachment) => {
     const path = pathByToken.get(attachment.token);
@@ -107,7 +119,7 @@ async function deliverEntry(
   });
 
   if (entry.action.kind === "new-thread") {
-    return deps.transport.submit({
+    const receipt = await deps.transport.submit({
       version: SUBMISSION_CONTRACT_VERSION,
       submissionId: entry.submissionId,
       storeId: args.storeId,
@@ -120,13 +132,15 @@ async function deliverEntry(
       },
       attachments,
     });
+
+    return { entry: deliveredEntry, receipt };
   }
 
   if (args.threadId === null) {
     throw new Error("A waiting message has no chat to go to");
   }
 
-  return deps.transport.submit({
+  const receipt = await deps.transport.submit({
     version: SUBMISSION_CONTRACT_VERSION,
     submissionId: entry.submissionId,
     storeId: args.storeId,
@@ -140,6 +154,8 @@ async function deliverEntry(
     },
     attachments,
   });
+
+  return { entry: deliveredEntry, receipt };
 }
 
 export async function drainSendOutbox(
@@ -213,9 +229,7 @@ export async function drainSendOutbox(
     }
 
     try {
-      const receipt = await deliverEntry(deps, { entry, storeId, threadId });
-
-      const delivery = { entry, receipt };
+      const delivery = await deliverEntry(deps, { entry, storeId, threadId });
       deps.onDelivered?.(delivery);
 
       await deps.store.settle({
@@ -223,7 +237,7 @@ export async function drainSendOutbox(
           entry.action.kind === "new-thread"
             ? {
                 pendingChatId: entry.action.pendingChatId,
-                threadId: receipt.threadId,
+                threadId: delivery.receipt.threadId,
               }
             : null,
         submissionId: entry.submissionId,

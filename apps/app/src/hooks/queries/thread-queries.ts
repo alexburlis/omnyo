@@ -14,7 +14,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
-import { mergePendingComposerQueuedMessages } from "../cache-owners/pending-composer-cache-owner";
+import { beginPendingQueuedMessagesRead } from "../cache-owners/pending-composer-cache-owner";
 import { beginPendingSentMessageRead } from "../cache-owners/pending-sent-messages";
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
@@ -984,15 +984,16 @@ export function useThreadQueuedMessages(
 
   return useQuery<ThreadQueuedMessageListResponse>({
     queryKey: threadQueuedMessagesQueryKey(id),
-    queryFn: async ({ signal }) =>
-      mergePendingComposerQueuedMessages(
-        queryClient,
-        id,
+    queryFn: async ({ signal }) => {
+      const reconcile = beginPendingQueuedMessagesRead(queryClient, id);
+
+      return reconcile(
         await sdk.threads.queuedMessages.list({
           threadId: requireThreadId(id, "useThreadQueuedMessages"),
           signal,
         }),
-      ),
+      );
+    },
     enabled,
     refetchOnMount: options?.refetchOnMount ?? true,
     refetchOnWindowFocus: true,

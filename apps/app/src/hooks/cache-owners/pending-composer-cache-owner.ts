@@ -25,6 +25,11 @@ import {
 } from "./local-thread-work";
 import { applyToCachedThreadLists } from "./thread-list-cache-data";
 
+interface RetainedQueuedMessage {
+  row: ThreadQueuedMessage;
+  accepted: boolean;
+}
+
 const removedQueuedMessagesByClient = new WeakMap<
   QueryClient,
   Map<string, Map<string, "pending" | "confirmed">>
@@ -32,7 +37,7 @@ const removedQueuedMessagesByClient = new WeakMap<
 
 const pendingQueuedMessagesByClient = new WeakMap<
   QueryClient,
-  Map<string, Map<string, ThreadQueuedMessage>>
+  Map<string, Map<string, RetainedQueuedMessage>>
 >();
 
 type ThreadStatusFields = Omit<ThreadStatusChangeMetadata, "activity">;
@@ -501,6 +506,7 @@ export function retainPendingComposerQueuedMessage(
   queryClient: QueryClient,
   threadId: string,
   row: ThreadQueuedMessage,
+  options?: { accepted?: boolean },
 ): void {
   let threads = pendingQueuedMessagesByClient.get(queryClient);
 
@@ -516,7 +522,29 @@ export function retainPendingComposerQueuedMessage(
     threads.set(threadId, rows);
   }
 
-  rows.set(row.id, row);
+  rows.set(row.id, { row, accepted: options?.accepted === true });
+}
+
+export function beginPendingQueuedMessagesRead(
+  queryClient: QueryClient,
+  threadId: string,
+): (fetched: ThreadQueuedMessage[]) => ThreadQueuedMessage[] {
+  const pending = pendingQueuedMessagesByClient.get(queryClient)?.get(threadId);
+  const acceptedBeforeRead = new Set<string>();
+
+  if (pending !== undefined) {
+    for (const [id, entry] of pending) {
+      if (entry.accepted) acceptedBeforeRead.add(id);
+    }
+  }
+
+  return (fetched) =>
+    mergePendingComposerQueuedMessages(
+      queryClient,
+      threadId,
+      fetched,
+      acceptedBeforeRead,
+    );
 }
 
 export function releasePendingComposerQueuedMessage(
@@ -593,29 +621,54 @@ export function mergePendingComposerQueuedMessages(
   queryClient: QueryClient,
   threadId: string,
   fetched: ThreadQueuedMessage[],
+  acceptedBeforeRead?: ReadonlySet<string>,
 ): ThreadQueuedMessage[] {
-  const removed = removedQueuedMessagesByClient.get(queryClient)?.get(threadId);
+  const fetchedIds = new Set(fetched.map((row) => row.id));
+  const removedMap = removedQueuedMessagesByClient.get(queryClient);
+  let removed = removedMap?.get(threadId);
 
   if (removed !== undefined) {
-    const fetchedIds = new Set(fetched.map((row) => row.id));
-
     for (const [id, state] of removed)
       if (state === "confirmed" && !fetchedIds.has(id)) removed.delete(id);
 
-    if (removed.size === 0)
-      removedQueuedMessagesByClient.get(queryClient)?.delete(threadId);
+    if (removed.size === 0) {
+      removedMap?.delete(threadId);
+      removed = undefined;
+    }
   }
 
   const messages =
-    removed === undefined || removed.size === 0
+    removed === undefined
       ? fetched
       : fetched.filter((row) => !removed.has(row.id));
 
-  const pending = pendingQueuedMessagesByClient.get(queryClient)?.get(threadId);
+  const pendingMap = pendingQueuedMessagesByClient.get(queryClient);
+  const pending = pendingMap?.get(threadId);
 
   if (pending === undefined || pending.size === 0) return messages;
+
+  for (const [id, entry] of pending) {
+    if (
+      entry.accepted &&
+      (fetchedIds.has(id) || acceptedBeforeRead?.has(id) === true)
+    ) {
+      pending.delete(id);
+    }
+  }
+
+  if (pending.size === 0) {
+    pendingMap?.delete(threadId);
+
+    return messages;
+  }
+
   const existing = new Set(messages.map((row) => row.id));
-  const missing = [...pending.values()].filter((row) => !existing.has(row.id));
+
+  const missing = [...pending.values()]
+    .filter(
+      ({ row }) => !existing.has(row.id) && !(removed?.has(row.id) === true),
+    )
+    .map(({ row }) => row);
 
   return missing.length === 0 ? messages : [...messages, ...missing];
 }

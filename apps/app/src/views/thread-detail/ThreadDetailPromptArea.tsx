@@ -2512,7 +2512,7 @@ export function ThreadDetailPromptArea({
           ? 0
           : queuedMessagesPending
             ? queuedMessageCount
-            : actionableQueuedMessages.length
+            : actionableQueuedMessages.length + pendingQueueFollowUps.length
       }
       pendingInteraction={pendingInteractionNode}
       working={composerWorking}

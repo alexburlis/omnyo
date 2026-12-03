@@ -1795,6 +1795,40 @@ describe("createRealtimeCacheEffects", () => {
     expect(invalidated(threadKey)).not.toBe(true);
   });
 
+  it("does not abort an in-flight queued-messages fetch when queue-changed arrives and schedules a trailing catch-up", async () => {
+    vi.useFakeTimers();
+
+    const { emitThread, watch } = createRealtimeEffectsTestContext();
+    const queuedMessagesKey = K.queue();
+    const firstFetch = createDeferredPromise<unknown[]>();
+    const signals: AbortSignal[] = [];
+
+    const queryFn = vi.fn(({ signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+
+      return signals.length === 1
+        ? firstFetch.promise
+        : Promise.resolve([{ id: "qmsg_1" }]);
+    });
+
+    const { observer } = watch(queuedMessagesKey, queryFn);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+
+    emitThread("thr_1", ["queue-changed"], { projectId: "project-1" });
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    firstFetch.resolve([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(signals[0]?.aborted).toBe(false);
+    expect(observer.getCurrentResult().data).toEqual([{ id: "qmsg_1" }]);
+  });
+
   it("uses thread project metadata to mark only affected project thread lists stale for read-state changes", () => {
     vi.useFakeTimers();
 

@@ -32,9 +32,9 @@ import {
 import { buildOptimisticUserMessageRow } from "./optimistic-user-message";
 import {
   beginPendingComposerStatus,
+  beginPendingQueuedMessagesRead,
   cancelPendingComposerThreadStatusReads,
   confirmPendingQueuedMessageRemoval,
-  mergePendingComposerQueuedMessages,
   releasePendingComposerQueuedMessage,
   releasePendingQueuedMessageRemoval,
   retainPendingComposerQueuedMessage,
@@ -765,6 +765,11 @@ function removeCachedQueuedMessage(
   const previousQueuedMessages = getQueuedMessages(queryClient, request.id);
   const removedIds = new Set([request.queuedMessageId]);
 
+  releasePendingComposerQueuedMessage(
+    queryClient,
+    request.id,
+    request.queuedMessageId,
+  );
   updateQueuedMessages(queryClient, request.id, (currentQueuedMessages) =>
     removeQueuedMessagesAndRepairGroupEdges(currentQueuedMessages, removedIds),
   );
@@ -1139,12 +1144,11 @@ export function prefetchThreadQueuedMessages({
 }: PrefetchThreadQueuedMessagesArgs): Promise<void> {
   return queryClient.prefetchQuery<ThreadQueuedMessageListResponse>({
     queryKey: threadQueuedMessagesQueryKey(threadId),
-    queryFn: async ({ signal }) =>
-      mergePendingComposerQueuedMessages(
-        queryClient,
-        threadId,
-        await load(signal),
-      ),
+    queryFn: async ({ signal }) => {
+      const reconcile = beginPendingQueuedMessagesRead(queryClient, threadId);
+
+      return reconcile(await load(signal));
+    },
   });
 }
 
@@ -1678,6 +1682,7 @@ export function applyQueuedMessageUpdateResult({
   queuedMessage,
   threadId,
 }: Omit<QueuedMessageSuccessArgs, "transaction">): void {
+  releasePendingComposerQueuedMessage(queryClient, threadId, queuedMessage.id);
   queryClient.setQueryData<ThreadQueuedMessageListResponse>(
     threadQueuedMessagesQueryKey(threadId),
     (currentQueuedMessages) =>
@@ -1723,6 +1728,8 @@ function beginAcceptedQueuedMessageSend(
   const pendingStatusToken = nanoid();
   const optimisticCreatedAt = Date.now();
 
+  for (const id of removedIds)
+    releasePendingComposerQueuedMessage(queryClient, request.id, id);
   retainPendingQueuedMessageRemoval(queryClient, request.id, removedIds);
   updateQueuedMessages(queryClient, request.id, (currentQueuedMessages) =>
     removeQueuedMessagesAndRepairGroupEdges(currentQueuedMessages, removedIds),
@@ -1936,6 +1943,11 @@ export function settleQueuedMessageAlreadySent({
   transaction,
 }: RollbackRemoveQueuedMessageTransactionArgs): void {
   rollbackRemoveQueuedMessageTransaction({ queryClient, request, transaction });
+  releasePendingComposerQueuedMessage(
+    queryClient,
+    request.id,
+    request.queuedMessageId,
+  );
   updateQueuedMessages(queryClient, request.id, (messages) =>
     removeQueuedMessagesAndRepairGroupEdges(
       messages,
@@ -2003,6 +2015,11 @@ export function applyQueuedMessageSendResult({
   } else if (transaction !== undefined) {
     const sendIds = new Set([request.queuedMessageId]);
 
+    releasePendingComposerQueuedMessage(
+      queryClient,
+      request.id,
+      request.queuedMessageId,
+    );
     releasePendingQueuedMessageRemoval(
       queryClient,
       request.id,

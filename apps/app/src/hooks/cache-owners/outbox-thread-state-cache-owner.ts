@@ -1,15 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
   type QueuedMessageWork,
+  type ResolvedThreadExecutionOptions,
   type ThreadListEntry,
+  type ThreadQueuedMessage,
   type ThreadRuntimeState,
   type ThreadStatus,
   type ThreadWorkSummary,
 } from "@omnyo/domain";
 import type {
+  SubmissionReceipt,
   ThreadQueuedMessageListResponse,
   ThreadResponse,
 } from "@omnyo/server-contract";
+import type { OutboxEntry } from "@/lib/send-outbox/send-outbox-entry";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { queueInboxSend, startInboxTurn } from "@/lib/inbox-predictions";
 import {
@@ -26,14 +30,17 @@ import {
 } from "./local-thread-work";
 import { predictCachedThreadSendWait } from "./dispatch-readiness-cache-owner";
 import {
+  retainPendingComposerQueuedMessage,
   retainPendingComposerThreadState,
   settlePendingComposerThreadState,
 } from "./pending-composer-cache-owner";
+import { carryQueuedMessageRenderKey } from "./queued-message-render-keys";
 import {
   applyToCachedThreadListsAndSidebarNavigation,
   getCachedSidebarNavigationThreads,
   updateCachedThread,
 } from "./query-cache";
+import { invalidateQueryKeysWithoutCancelingActiveFetches } from "./realtime-cache-registry";
 import {
   sidebarNavigationQueryKey,
   threadDetailBootstrapQueryKey,
@@ -42,6 +49,7 @@ import {
   threadsQueryKey,
   threadTimelineQueryKey,
 } from "../queries/query-keys";
+import { threadDefaultExecutionOptionsQueryKey } from "../queries/thread-default-execution-options-query";
 
 export interface OutboxThreadPrediction {
   startsTurn: boolean;
@@ -127,9 +135,13 @@ export function beginOutboxThreadMessageTransaction({
       sidebarNavigationQueryKey(),
       threadsQueryKey(),
       threadQueryKey(threadId),
-      threadQueuedMessagesQueryKey(threadId),
     ])
       void queryClient.invalidateQueries({ queryKey });
+
+    invalidateQueryKeysWithoutCancelingActiveFetches({
+      queryClient,
+      queryKeys: [threadQueuedMessagesQueryKey(threadId)],
+    });
   };
 
   const onceRefresh = () => {
@@ -433,6 +445,144 @@ export function beginOutboxThreadMessageTransaction({
       refresh();
     },
   };
+}
+
+function buildDeliveredOutboxQueuedMessage({
+  attachments,
+  message,
+  queryClient,
+  receipt,
+  submissionId,
+}: {
+  attachments: OutboxEntry["attachments"];
+  message: Extract<
+    OutboxEntry["action"],
+    { kind: "thread-message" }
+  >["message"];
+  queryClient: QueryClient;
+  receipt: SubmissionReceipt;
+  submissionId: string;
+}): ThreadQueuedMessage {
+  const paths = new Map(
+    attachments.map((file) => [file.token, file.uploadedPath]),
+  );
+
+  const defaultExecutionOptions =
+    queryClient.getQueryData<ResolvedThreadExecutionOptions | null>(
+      threadDefaultExecutionOptionsQueryKey(receipt.threadId),
+    );
+
+  const cachedThread =
+    queryClient.getQueryData<ThreadResponse>(
+      threadQueryKey(receipt.threadId),
+    ) ??
+    getCachedSidebarNavigationThreads(queryClient).find(
+      (current) => current.id === receipt.threadId,
+    );
+
+  return {
+    id: receipt.queuedMessageId,
+    origin: null,
+    originPluginId: null,
+    initiator: "user",
+    ...(message.messageSource === undefined
+      ? {}
+      : { messageSource: message.messageSource }),
+    senderThreadId: message.senderThreadId ?? null,
+    threadId: receipt.threadId,
+    content: message.input.map((part) => {
+      const withSubmissionId = { ...part, submissionId };
+
+      if (
+        withSubmissionId.type !== "localImage" &&
+        withSubmissionId.type !== "localFile"
+      )
+        return withSubmissionId;
+
+      return {
+        ...withSubmissionId,
+        path: paths.get(withSubmissionId.path) ?? withSubmissionId.path,
+      };
+    }),
+    model: message.model ?? defaultExecutionOptions?.model ?? "pending",
+    reasoningLevel:
+      message.reasoningLevel ??
+      defaultExecutionOptions?.reasoningLevel ??
+      "medium",
+    permissionMode:
+      message.permissionMode ??
+      defaultExecutionOptions?.permissionMode ??
+      "auto",
+    serviceTier:
+      message.serviceTier ?? defaultExecutionOptions?.serviceTier ?? "default",
+    groupWithNext: false,
+    sendAt: null,
+    waitingOn:
+      cachedThread?.status === "stopping"
+        ? { kind: "stopping" }
+        : { kind: "thread-busy" },
+    failureReason: null,
+    payload: { kind: "inline" },
+    editable: false,
+    createdAt: receipt.acceptedAt,
+    updatedAt: receipt.acceptedAt,
+  };
+}
+
+export function applyOutboxThreadMessageDelivered({
+  entry,
+  queryClient,
+  receipt,
+  triggerRefresh = false,
+}: {
+  entry: OutboxEntry;
+  queryClient: QueryClient;
+  receipt: SubmissionReceipt;
+  triggerRefresh?: boolean;
+}): void {
+  if (entry.action.kind !== "thread-message") return;
+
+  carryQueuedMessageRenderKey(
+    queryClient,
+    `optimistic-queued-${entry.submissionId}`,
+    receipt.queuedMessageId,
+  );
+
+  if (!receipt.replayed) {
+    const delivered = buildDeliveredOutboxQueuedMessage({
+      attachments: entry.attachments,
+      message: entry.action.message,
+      queryClient,
+      receipt,
+      submissionId: entry.submissionId,
+    });
+
+    retainPendingComposerQueuedMessage(
+      queryClient,
+      receipt.threadId,
+      delivered,
+      { accepted: true },
+    );
+
+    queryClient.setQueryData<ThreadQueuedMessageListResponse>(
+      threadQueuedMessagesQueryKey(receipt.threadId),
+      (current) => {
+        if (!current) return [delivered];
+
+        if (current.some((message) => message.id === delivered.id))
+          return current;
+
+        return [...current, delivered];
+      },
+    );
+  }
+
+  if (triggerRefresh) {
+    invalidateQueryKeysWithoutCancelingActiveFetches({
+      queryClient,
+      queryKeys: [threadQueuedMessagesQueryKey(receipt.threadId)],
+    });
+  }
 }
 
 export async function invalidateThreadTimelineAfterDelivery(

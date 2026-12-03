@@ -342,15 +342,19 @@ describe("send outbox drain", () => {
       attachments: [attachment],
     });
 
+    const onDelivered = vi.fn();
+
     transport.failNextSubmit = new RetryableFailure("offline");
-    await drainSendOutbox({ classify, store, transport });
+    await drainSendOutbox({ classify, store, transport, onDelivered });
     const keptBytes = store.entries[0]?.attachments[0]?.blob.size;
-    await drainSendOutbox({ classify, store, transport });
+    await drainSendOutbox({ classify, store, transport, onDelivered });
 
     const request = transport.requests[0];
 
     expect({
       declared: request?.attachments,
+      deliveredUploadedPath:
+        onDelivered.mock.calls[0]?.[0]?.entry.attachments[0]?.uploadedPath,
       keptBytes,
       remaining: store.entries.length,
       sentPath:
@@ -366,6 +370,7 @@ describe("send outbox drain", () => {
           sizeBytes: 10,
         },
       ],
+      deliveredUploadedPath: "uploaded/notes.txt-1",
       keptBytes: 10,
       remaining: 0,
       sentPath: {

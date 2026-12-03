@@ -1,5 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { beginOutboxThreadMessageTransaction } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
+import {
+  applyOutboxThreadMessageDelivered,
+  beginOutboxThreadMessageTransaction,
+} from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import type { PromptInput } from "@omnyo/domain";
 import type {
@@ -65,6 +68,7 @@ const threadMessagePredictions = new Map<
   string,
   {
     persisted: boolean;
+    queryClient: QueryClient;
     settle: () => void;
     discard: () => void;
   }
@@ -84,6 +88,7 @@ export function trackOutboxThreadMessage(args: {
 
   const prediction = {
     persisted: false,
+    queryClient: args.queryClient,
     settle: tx.settle,
     discard() {
       clearTurnStartSubmission(args.submissionId);
@@ -215,9 +220,20 @@ function ensureRuntime(): SendOutboxRuntime {
 
   const drainer = createSendOutboxDrainer({
     classify: classifyOutboxFailure,
-    onDelivered: ({ entry }) => {
+    onDelivered: ({ entry, receipt }) => {
       const prediction = threadMessagePredictions.get(entry.submissionId);
       threadMessagePredictions.delete(entry.submissionId);
+      const queryClient = prediction?.queryClient ?? outboxQueryClient;
+
+      if (queryClient !== null && entry.action.kind === "thread-message") {
+        applyOutboxThreadMessageDelivered({
+          entry,
+          queryClient,
+          receipt,
+          triggerRefresh: prediction === undefined,
+        });
+      }
+
       prediction?.settle();
     },
     store,

@@ -495,7 +495,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
     flush: "debounced",
     dirty: [
       dirtyInboxSnapshot,
-      getThreadQueueContentInvalidationQueryKeys,
+      dirtyThreadQueueContentQueries,
       refreshThreadListEntryOrActiveLists,
       dirtyThreadContinuationQueries,
     ],
@@ -1073,6 +1073,16 @@ function dirtyThreadDetailQueries({
   threadId,
 }: ThreadRealtimeDirtyContext): QueryKey[] {
   return getThreadDetailInvalidationQueryKeys({ threadId });
+}
+
+function dirtyThreadQueueContentQueries({
+  queryClient,
+  threadId,
+}: ThreadRealtimeDirtyContext): void {
+  invalidateQueryKeysWithoutCancelingActiveFetches({
+    queryClient,
+    queryKeys: getThreadQueueContentInvalidationQueryKeys({ threadId }),
+  });
 }
 
 function dirtyThreadDefaultExecutionOptionsQueries({

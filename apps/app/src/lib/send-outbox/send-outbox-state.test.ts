@@ -1,12 +1,20 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
-import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeThreadListEntry,
+  makeThreadQueuedMessage,
+} from "@omnyo/test-helpers/domain-fixtures";
 import {
   makeProjectWithThreadsResponse,
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
-import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
+import { makeThreadResponse } from "@/test/fixtures/thread-responses";
+import {
+  sidebarNavigationQueryKey,
+  threadQueryKey,
+  threadQueuedMessagesQueryKey,
+} from "@/hooks/queries/query-keys";
 import type { OutboxEntry } from "./send-outbox-entry";
 import type { DeliveredOutboxEntry } from "./send-outbox-drain";
 import type { SendOutboxStore } from "./send-outbox-store";
@@ -306,4 +314,243 @@ it("starts running on first connected send, keeps follow-up clean, and clears tu
   await vi.waitFor(() => expect(sidebar()?.status).toBe("idle"));
   expect(readTurnStartSubmissions().has(first.submissionId)).toBe(false);
   await outbox.discardOutboxEntry(second.submissionId);
+});
+
+it("keeps a busy-thread follow-up continuously in the queue cache across delivery, settle, and stale reads", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { pendingQueueFollowUps } = await import("./timeline-submissions");
+  const { readStagingFollowUps } = await import("./staging-follow-ups");
+
+  const { beginPendingQueuedMessagesRead } =
+    await import("@/hooks/cache-owners/pending-composer-cache-owner");
+
+  const { queuedMessageRenderKey } =
+    await import("@/hooks/cache-owners/queued-message-render-keys");
+
+  const { queryClient, args } = fixture();
+
+  const activeThread = makeThreadListEntry({
+    id: "thr_saved",
+    projectId: "proj_saved",
+    status: "active",
+    runtime: { displayStatus: "active" },
+  });
+
+  queryClient.setQueryData(
+    sidebarNavigationQueryKey(),
+    makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: activeThread.projectId,
+          threads: [activeThread],
+        }),
+      ],
+    }),
+  );
+  queryClient.setQueryData(
+    threadQueryKey(activeThread.id),
+    makeThreadResponse(activeThread),
+  );
+  queryClient.setQueryData(threadQueuedMessagesQueryKey(activeThread.id), []);
+
+  await outbox.startSendOutbox(queryClient);
+  expect(await stageTimelineFollowUp(args)).toBe(true);
+  expect(state.entries).toHaveLength(1);
+  const entry = state.entries[0]!;
+
+  const staleReconcile = beginPendingQueuedMessagesRead(
+    queryClient,
+    activeThread.id,
+  );
+
+  const delivered = state.onDelivered;
+
+  if (delivered === null) throw new Error("No delivery callback");
+
+  delivered({
+    entry,
+    receipt: {
+      version: 1,
+      submissionId: entry.submissionId,
+      storeId: "store",
+      action: "thread-message",
+      threadId: activeThread.id,
+      queuedMessageId: "qtm_delivered",
+      acceptedAt: 250,
+      replayed: false,
+    },
+  });
+
+  await state.store.settle({ alias: null, submissionId: entry.submissionId });
+
+  const cachedAfterSettle =
+    queryClient.getQueryData<ReturnType<typeof makeThreadQueuedMessage>[]>(
+      threadQueuedMessagesQueryKey(activeThread.id),
+    ) ?? [];
+
+  expect(cachedAfterSettle.map((message) => message.id)).toEqual([
+    "qtm_delivered",
+  ]);
+  expect(
+    pendingQueueFollowUps(
+      activeThread.id,
+      "active",
+      readStagingFollowUps(),
+      outbox.readSendOutboxSnapshot(),
+      cachedAfterSettle,
+    ),
+  ).toEqual([]);
+  expect(queuedMessageRenderKey(queryClient, "qtm_delivered")).toBe(
+    `optimistic-queued-${entry.submissionId}`,
+  );
+
+  const afterStaleRead = staleReconcile([]);
+  queryClient.setQueryData(
+    threadQueuedMessagesQueryKey(activeThread.id),
+    afterStaleRead,
+  );
+  expect(afterStaleRead.map((message) => message.id)).toEqual([
+    "qtm_delivered",
+  ]);
+
+  const freshReconcile = beginPendingQueuedMessagesRead(
+    queryClient,
+    activeThread.id,
+  );
+
+  const serverRow = makeThreadQueuedMessage({
+    id: "qtm_delivered",
+    threadId: activeThread.id,
+    content: [
+      {
+        type: "text",
+        text: "Send",
+        mentions: [],
+        submissionId: entry.submissionId,
+      },
+    ],
+    editable: true,
+    createdAt: 250,
+    updatedAt: 250,
+  });
+
+  const afterFreshRead = freshReconcile([serverRow]);
+  queryClient.setQueryData(
+    threadQueuedMessagesQueryKey(activeThread.id),
+    afterFreshRead,
+  );
+  expect(afterFreshRead).toEqual([serverRow]);
+
+  const afterDispatchRead = beginPendingQueuedMessagesRead(
+    queryClient,
+    activeThread.id,
+  )([]);
+
+  expect(afterDispatchRead).toEqual([]);
+});
+
+it("carries the render key on a replayed receipt without inserting a duplicate placeholder row", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+
+  const { queuedMessageRenderKey } =
+    await import("@/hooks/cache-owners/queued-message-render-keys");
+
+  const { queryClient, args } = fixture();
+
+  queryClient.setQueryData(threadQueuedMessagesQueryKey("thr_saved"), []);
+  await outbox.startSendOutbox(queryClient);
+  expect(await stageTimelineFollowUp(args)).toBe(true);
+  const entry = state.entries[0]!;
+  const delivered = state.onDelivered;
+
+  if (delivered === null) throw new Error("No delivery callback");
+
+  delivered({
+    entry,
+    receipt: {
+      version: 1,
+      submissionId: entry.submissionId,
+      storeId: "store",
+      action: "thread-message",
+      threadId: "thr_saved",
+      queuedMessageId: "qtm_replayed",
+      acceptedAt: 200,
+      replayed: true,
+    },
+  });
+
+  expect(
+    queryClient.getQueryData(threadQueuedMessagesQueryKey("thr_saved")),
+  ).toEqual([]);
+  expect(queuedMessageRenderKey(queryClient, "qtm_replayed")).toBe(
+    `optimistic-queued-${entry.submissionId}`,
+  );
+  await state.store.discard(entry.submissionId);
+});
+
+it("does not resurrect a deleted queued message from a stale pre-delivery read", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+
+  const { beginPendingQueuedMessagesRead } =
+    await import("@/hooks/cache-owners/pending-composer-cache-owner");
+
+  const { beginRemoveQueuedMessageTransaction } =
+    await import("@/hooks/cache-owners/thread-runtime-cache-owner");
+
+  const { queryClient, args } = fixture();
+
+  const activeThread = makeThreadListEntry({
+    id: "thr_saved",
+    projectId: "proj_saved",
+    status: "active",
+    runtime: { displayStatus: "active" },
+  });
+
+  queryClient.setQueryData(
+    threadQueryKey(activeThread.id),
+    makeThreadResponse(activeThread),
+  );
+  queryClient.setQueryData(threadQueuedMessagesQueryKey(activeThread.id), []);
+
+  await outbox.startSendOutbox(queryClient);
+  expect(await stageTimelineFollowUp(args)).toBe(true);
+  const entry = state.entries[0]!;
+
+  const staleReconcile = beginPendingQueuedMessagesRead(
+    queryClient,
+    activeThread.id,
+  );
+
+  const delivered = state.onDelivered;
+
+  if (delivered === null) throw new Error("No delivery callback");
+
+  delivered({
+    entry,
+    receipt: {
+      version: 1,
+      submissionId: entry.submissionId,
+      storeId: "store",
+      action: "thread-message",
+      threadId: activeThread.id,
+      queuedMessageId: "qtm_deleted",
+      acceptedAt: 300,
+      replayed: false,
+    },
+  });
+
+  await state.store.settle({ alias: null, submissionId: entry.submissionId });
+
+  beginRemoveQueuedMessageTransaction({
+    queryClient,
+    request: { id: activeThread.id, queuedMessageId: "qtm_deleted" },
+  });
+
+  expect(
+    queryClient.getQueryData(threadQueuedMessagesQueryKey(activeThread.id)),
+  ).toEqual([]);
+  expect(staleReconcile([])).toEqual([]);
 });
