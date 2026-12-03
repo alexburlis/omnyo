@@ -115,7 +115,7 @@ export function Rows() {
     <StoryCard labelWidth="220px" className="max-w-4xl">
       <StoryRow
         label="online connected machine"
-        hint="installed agents, workload counts, Move server here button, and inline permission picker"
+        hint="installed agents, workload counts, and inline permission picker; Move server here lives in the actions menu"
       >
         <Row
           host={makeHost({

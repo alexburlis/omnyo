@@ -1151,7 +1151,7 @@ describe("MachinesSettingsSection", () => {
     ).toBeNull();
   });
 
-  it("opens the move dialog from the row button as well as the row menu", async () => {
+  it("opens the move dialog only from the row menu, not a row button", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, deskHost]);
     vi.mocked(sdk.experimental_server.checkMove).mockResolvedValue({
@@ -1169,8 +1169,12 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
+    await openHostMenu("desk");
+    expect(
+      screen.queryByRole("button", { name: "Move server here" }),
+    ).toBeNull();
     fireEvent.click(
-      await screen.findByRole("button", { name: "Move server here" }),
+      await screen.findByRole("menuitem", { name: "Move server here" }),
     );
 
     expect(
@@ -1182,19 +1186,6 @@ describe("MachinesSettingsSection", () => {
         { targetHostId: "host_desk", serverUrl: null },
       );
     });
-
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
-
-    await openHostMenu("desk");
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Move server here" }),
-    );
-    expect(
-      await screen.findByRole("heading", { name: "Move the server to desk" }),
-    ).toBeDefined();
   });
 
   it("renders the server card, inline access footer, hardware glyphs, and connector branches", async () => {
@@ -1349,7 +1340,9 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    expect(await screen.findByText("Claude Code 2.1.0")).toBeDefined();
+    expect(
+      await screen.findByRole("img", { name: "Claude Code 2.1.0" }),
+    ).toBeDefined();
 
     const updateLink = screen.getByRole("link", {
       name: /Codex needs update/u,
