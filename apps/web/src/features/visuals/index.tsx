@@ -2,9 +2,7 @@ import "../../components/app-mock/app-mock.css";
 import "./styles.css";
 
 import {
-  lazy,
   memo,
-  Suspense,
   useEffect,
   useRef,
   type ComponentType,
@@ -16,27 +14,24 @@ export interface VisualModule {
   Demo?: ComponentType;
 }
 
-const MODULES = import.meta.glob<VisualModule>("./*.visual.tsx");
+const MODULES = import.meta.glob<VisualModule>("./*.visual.tsx", {
+  eager: true,
+});
 
-const VISUALS = new Map(
-  Object.entries(MODULES).map(([path, load]) => [
+const VISUALS = new Map<string, VisualModule>(
+  Object.entries(MODULES).map(([path, entry]) => [
     path.slice(2, -".visual.tsx".length),
-    lazy(async () => {
-      const entry = await load();
-
-      return { default: () => <VisualArtwork entry={entry} /> };
-    }),
+    entry,
   ]),
 );
 
 export const visualIds = () => [...VISUALS.keys()];
 
-const DEMOS = new Map([
-  [
-    "terminal",
-    lazy(async () => ({ default: (await import("./terminal.visual")).Demo })),
-  ],
-]);
+const terminalDemo = MODULES["./terminal.visual.tsx"]?.Demo;
+
+const DEMOS = new Map<string, ComponentType>(
+  terminalDemo ? [["terminal", terminalDemo]] : [],
+);
 
 export const getFeatureDemo = (id: string) => DEMOS.get(id);
 
@@ -87,13 +82,9 @@ export const FeatureVisual = memo(function FeatureVisual({
 }: {
   id: string;
 }) {
-  const Artwork = VISUALS.get(id);
+  const entry = VISUALS.get(id);
 
-  if (!Artwork) throw new Error(`Feature visual ${id} is not registered`);
+  if (!entry) throw new Error(`Feature visual ${id} is not registered`);
 
-  return (
-    <Suspense fallback={null}>
-      <Artwork />
-    </Suspense>
-  );
+  return <VisualArtwork entry={entry} />;
 });

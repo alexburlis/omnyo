@@ -43,6 +43,7 @@ function FeaturedCard({ item }: { item: ExploreItem }) {
             width={item.preview.width}
             height={item.preview.height}
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <KindIcon kind={item.kind} className="ex-featured-icon" />

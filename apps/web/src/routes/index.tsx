@@ -1,5 +1,3 @@
-import bricolageWoff2 from "@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2?url";
-import geistWoff2 from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { QUESTIONS } from "../home/content";
@@ -49,19 +47,10 @@ const structuredData = () =>
     },
   ]).replace(/</g, "\\u003c");
 
-const fontPreload = (href: string) => ({
-  rel: "preload",
-  href,
-  as: "font",
-  type: "font/woff2",
-  crossOrigin: "anonymous" as const,
-});
-
 export const Route = createFileRoute("/")({
   loader: () => getPublicMacDownload(),
   head: () => ({
     meta: pageMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/"),
-    links: [fontPreload(bricolageWoff2), fontPreload(geistWoff2)],
     scripts: [{ type: "application/ld+json", children: structuredData() }],
   }),
   component: LandingRoute,

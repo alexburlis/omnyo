@@ -76,8 +76,12 @@ function SiteBrand({ href = "/" }: { href?: string }) {
   );
 }
 
-function useDismissableDetails() {
+function useDismissableDetails(path?: string) {
   const ref = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    ref.current?.removeAttribute("open");
+  }, [path]);
 
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
@@ -129,7 +133,7 @@ function GuidesMenu({
   inSection: boolean;
   path?: string;
 }) {
-  const details = useDismissableDetails();
+  const details = useDismissableDetails(path);
 
   const [openGroup, setOpenGroup] = useState(
     guideMenu().find(
@@ -338,7 +342,7 @@ export function SiteNavMenu({
 }) {
   const showWorkflows = useContext(WorkflowNavigation);
   const showExplore = useContext(ExploreNavigation);
-  const details = useDismissableDetails();
+  const details = useDismissableDetails(path);
 
   return (
     <details className="site-nav-mobile" {...details}>
@@ -440,7 +444,7 @@ export function SiteNav({
     return () => {
       removeEventListener("scroll", update);
     };
-  }, []);
+  }, [path]);
 
   return (
     <header ref={header} className="site-nav">

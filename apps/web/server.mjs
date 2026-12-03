@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -5,13 +6,14 @@ import { extname, join, normalize, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   brotliCompress,
   constants as zlibConstants,
+  createBrotliCompress,
   createGzip,
   gzip,
 } from "node:zlib";
-import { promisify } from "node:util";
 
 import site from "./dist/server/server-entry.js";
 
@@ -52,6 +54,12 @@ const compressibleTypes =
 
 const MIN_COMPRESSED_BYTES = 1024;
 
+const MAX_STATIC_CACHE_ENTRIES = 2000;
+
+const MAX_HTML_CACHE_ENTRIES = 250;
+
+const HOME_HTML_CACHE_TTL_MS = 60_000;
+
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -83,6 +91,20 @@ const compressGzip = promisify(gzip);
 
 const compressedFiles = new Map();
 
+const staticFileCache = new Map();
+
+const htmlPageCache = new Map();
+
+function setBounded(map, key, value, maxEntries) {
+  if (!map.has(key) && map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+
+    if (oldest !== undefined) map.delete(oldest);
+  }
+
+  map.set(key, value);
+}
+
 function acceptedEncodings(request) {
   const header = String(request.headers["accept-encoding"] ?? "").toLowerCase();
 
@@ -105,21 +127,35 @@ function acceptedEncoding(request) {
   return null;
 }
 
+function matchesIfNoneMatch(request, etag) {
+  const header = request.headers["if-none-match"];
+
+  if (!header) return false;
+
+  const value = String(header).trim();
+
+  if (value === "*") return true;
+
+  return value.split(",").some((candidate) => candidate.trim() === etag);
+}
+
+function compressBytes(bytes, encoding, brotliQuality = 5) {
+  return encoding === "br"
+    ? compressBrotli(bytes, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: brotliQuality,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+        },
+      })
+    : compressGzip(bytes, { level: 6 });
+}
+
 function compressedFile(file, encoding) {
   const key = `${encoding}:${file}`;
   let entry = compressedFiles.get(key);
 
   if (entry === undefined) {
-    entry = readFile(file).then((bytes) =>
-      encoding === "br"
-        ? compressBrotli(bytes, {
-            params: {
-              [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
-              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
-            },
-          })
-        : compressGzip(bytes, { level: 6 }),
-    );
+    entry = readFile(file).then((bytes) => compressBytes(bytes, encoding, 5));
     entry.catch(() => compressedFiles.delete(key));
     compressedFiles.set(key, entry);
   }
@@ -127,7 +163,28 @@ function compressedFile(file, encoding) {
   return entry;
 }
 
+function staticCacheControl(pathname) {
+  if (pathname.startsWith("/assets/")) {
+    return "public, max-age=31536000, immutable";
+  }
+
+  if (
+    pathname.startsWith("/guides/") ||
+    pathname.startsWith("/brand/") ||
+    pathname.startsWith("/favicon") ||
+    pathname === "/apple-touch-icon.png"
+  ) {
+    return "public, max-age=86400, stale-while-revalidate=604800";
+  }
+
+  return "public, max-age=3600, stale-while-revalidate=86400";
+}
+
 async function staticFile(pathname) {
+  if (staticFileCache.has(pathname)) {
+    return staticFileCache.get(pathname);
+  }
+
   let decoded;
 
   try {
@@ -138,16 +195,47 @@ async function staticFile(pathname) {
 
   const file = normalize(join(clientRoot, decoded));
 
-  if (!file.startsWith(clientRoot) || file.endsWith(sep)) return null;
+  if (!file.startsWith(clientRoot) || file.endsWith(sep)) {
+    setBounded(staticFileCache, pathname, null, MAX_STATIC_CACHE_ENTRIES);
+
+    return null;
+  }
 
   const info = await stat(file).catch(() => null);
 
-  return info?.isFile() ? { file, size: info.size } : null;
+  if (!info?.isFile()) {
+    setBounded(staticFileCache, pathname, null, MAX_STATIC_CACHE_ENTRIES);
+
+    return null;
+  }
+
+  const entry = {
+    file,
+    size: info.size,
+    etag: `W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`,
+  };
+
+  setBounded(staticFileCache, pathname, entry, MAX_STATIC_CACHE_ENTRIES);
+
+  return entry;
 }
 
-async function sendStatic(request, response, { file, size }, pathname) {
+async function sendStatic(request, response, { file, size, etag }, pathname) {
   const extension = extname(file).toLowerCase();
   const compressible = compressibleExtensions.has(extension);
+  const cacheControl = staticCacheControl(pathname);
+
+  if (matchesIfNoneMatch(request, etag)) {
+    response.writeHead(304, {
+      etag,
+      "cache-control": cacheControl,
+      ...(compressible ? { vary: "accept-encoding" } : {}),
+      ...securityHeaders,
+    });
+    response.end();
+
+    return;
+  }
 
   const encoding =
     compressible && size >= MIN_COMPRESSED_BYTES
@@ -162,9 +250,8 @@ async function sendStatic(request, response, { file, size }, pathname) {
     "content-length": String(compressed === null ? size : compressed.length),
     ...(compressed === null ? {} : { "content-encoding": encoding }),
     ...(compressible ? { vary: "accept-encoding" } : {}),
-    "cache-control": pathname.startsWith("/assets/")
-      ? "public, max-age=31536000, immutable"
-      : "public, max-age=3600",
+    etag,
+    "cache-control": cacheControl,
     ...securityHeaders,
   });
 
@@ -212,7 +299,190 @@ function webRequest(request, url) {
   });
 }
 
-async function sendWeb(request, response, result) {
+function isExploreOrWorkflowPath(pathname) {
+  return (
+    pathname === "/explore" ||
+    pathname.startsWith("/explore/") ||
+    pathname === "/workflows" ||
+    pathname.startsWith("/workflows/")
+  );
+}
+
+function isDynamicPrivatePath(pathname) {
+  return (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_serverFn") ||
+    pathname.startsWith("/w/") ||
+    pathname === "/ox" ||
+    pathname.startsWith("/ox/")
+  );
+}
+
+function applyResponseCachingHeaders(headers, result, url) {
+  if (result.status !== 200) return;
+
+  if (isDynamicPrivatePath(url.pathname)) return;
+
+  if (url.pathname === "/robots.txt") {
+    headers["cache-control"] ??= "public, max-age=3600";
+
+    return;
+  }
+
+  const contentType = headers["content-type"] ?? "";
+
+  if (!/^text\/html\b/i.test(contentType)) return;
+
+  if (Array.isArray(headers["set-cookie"]) && headers["set-cookie"].length > 0) {
+    return;
+  }
+
+  if (/\bnoindex\b/i.test(headers["x-robots-tag"] ?? "")) return;
+
+  if (headers["cache-control"] === undefined) {
+    headers["cache-control"] = "public, max-age=0, must-revalidate";
+    headers["cdn-cache-control"] =
+      "public, max-age=300, stale-while-revalidate=60";
+    headers["cloudflare-cdn-cache-control"] =
+      "public, max-age=300, stale-while-revalidate=60";
+
+    return;
+  }
+
+  if (isExploreOrWorkflowPath(url.pathname) && url.search === "") {
+    headers["cloudflare-cdn-cache-control"] =
+      "public, max-age=120, stale-while-revalidate=60";
+  }
+}
+
+function extractEarlyHintLinks(html) {
+  const headEnd = html.indexOf("</head>");
+  const head = headEnd === -1 ? html.slice(0, 8192) : html.slice(0, headEnd);
+  const hints = [];
+  const seen = new Set();
+
+  for (const match of head.matchAll(/<link\b([^>]*)>/gi)) {
+    const attrs = match[1] ?? "";
+    const rel = /\brel=["']([^"']+)["']/i.exec(attrs)?.[1]?.toLowerCase();
+    const href = /\bhref=["']([^"']+)["']/i.exec(attrs)?.[1];
+
+    if (!href || !href.startsWith("/assets/")) continue;
+
+    if (rel === "preload") {
+      const as = /\bas=["']([^"']+)["']/i.exec(attrs)?.[1]?.toLowerCase();
+
+      if (as === "font" && !seen.has(`font:${href}`)) {
+        seen.add(`font:${href}`);
+        hints.push(
+          `<${href}>; rel=preload; as=font; type="font/woff2"; crossorigin`,
+        );
+      }
+    } else if (rel === "stylesheet" && !seen.has(`style:${href}`)) {
+      seen.add(`style:${href}`);
+      hints.push(`<${href}>; rel=preload; as=style`);
+    }
+
+    if (hints.length >= 6) break;
+  }
+
+  return hints;
+}
+
+function appendVaryAcceptEncoding(headers) {
+  if (!/\baccept-encoding\b/i.test(headers.vary ?? "")) {
+    headers.vary = headers.vary
+      ? `${headers.vary}, accept-encoding`
+      : "accept-encoding";
+  }
+}
+
+function cachedEntryCompression(entry, encoding) {
+  if (encoding === "br") {
+    if (entry.br === null) {
+      entry.br = compressBytes(entry.raw, "br", 6).catch((error) => {
+        entry.br = null;
+        throw error;
+      });
+    }
+
+    return entry.br;
+  }
+
+  if (entry.gzip === null) {
+    entry.gzip = compressBytes(entry.raw, "gzip", 6).catch((error) => {
+      entry.gzip = null;
+      throw error;
+    });
+  }
+
+  return entry.gzip;
+}
+
+async function sendCachedHtml(request, response, entry) {
+  if (matchesIfNoneMatch(request, entry.etag)) {
+    const notModifiedHeaders = { ...entry.headers };
+    delete notModifiedHeaders["content-type"];
+    delete notModifiedHeaders["content-length"];
+    delete notModifiedHeaders["content-encoding"];
+    response.writeHead(304, notModifiedHeaders);
+    response.end();
+
+    return;
+  }
+
+  const encoding =
+    entry.raw.length >= MIN_COMPRESSED_BYTES ? acceptedEncoding(request) : null;
+
+  const payload =
+    encoding === null ? entry.raw : await cachedEntryCompression(entry, encoding);
+
+  const headers = {
+    ...entry.headers,
+    "content-length": String(payload.length),
+    ...(encoding === null ? {} : { "content-encoding": encoding }),
+  };
+
+  response.writeHead(entry.status, entry.statusText, headers);
+
+  if (request.method === "HEAD") {
+    response.end();
+
+    return;
+  }
+
+  response.end(payload);
+}
+
+function canCacheHtmlPage(request, url, result, headers, cookies) {
+  return (
+    request.method === "GET" &&
+    url.search === "" &&
+    !isDynamicPrivatePath(url.pathname) &&
+    result.status === 200 &&
+    result.body !== null &&
+    cookies.length === 0 &&
+    !result.headers.has("content-encoding") &&
+    /^text\/html\b/i.test(headers["content-type"] ?? "") &&
+    !/\bprivate\b/i.test(headers["cache-control"] ?? "") &&
+    !/\bnoindex\b/i.test(headers["x-robots-tag"] ?? "")
+  );
+}
+
+function getCachedHtml(pathname) {
+  const entry = htmlPageCache.get(pathname);
+
+  if (entry === undefined) return null;
+
+  if (entry.expiresAt <= Date.now()) {
+    htmlPageCache.delete(pathname);
+
+    return null;
+  }
+
+  return entry;
+}
+
+async function sendWeb(request, response, result, url) {
   const headers = {};
 
   for (const [name, value] of result.headers) {
@@ -227,25 +497,59 @@ async function sendWeb(request, response, result) {
     headers[name] ??= value;
   }
 
+  applyResponseCachingHeaders(headers, result, url);
+
+  if (canCacheHtmlPage(request, url, result, headers, cookies)) {
+    const raw = Buffer.from(await result.arrayBuffer());
+    const etag = `W/"${createHash("sha256").update(raw).digest("hex").slice(0, 24)}"`;
+    const hints = extractEarlyHintLinks(raw.toString("utf8"));
+
+    if (hints.length > 0) {
+      headers.link = hints.join(", ");
+    }
+
+    delete headers["content-length"];
+    delete headers["content-encoding"];
+    headers.etag = etag;
+    appendVaryAcceptEncoding(headers);
+
+    const entry = {
+      status: result.status,
+      statusText: result.statusText,
+      headers,
+      raw,
+      etag,
+      br: null,
+      gzip: null,
+      expiresAt:
+        url.pathname === "/"
+          ? Date.now() + HOME_HTML_CACHE_TTL_MS
+          : Number.POSITIVE_INFINITY,
+    };
+
+    setBounded(htmlPageCache, url.pathname, entry, MAX_HTML_CACHE_ENTRIES);
+    await sendCachedHtml(request, response, entry);
+
+    return;
+  }
+
   const compressible =
     result.body !== null &&
     request.method !== "HEAD" &&
     result.status !== 204 &&
     result.status !== 304 &&
     !result.headers.has("content-encoding") &&
-    compressibleTypes.test(result.headers.get("content-type") ?? "");
+    compressibleTypes.test(headers["content-type"] ?? "");
 
-  const compress = compressible && acceptedEncodings(request).has("gzip");
+  const encoding = compressible ? acceptedEncoding(request) : null;
 
-  if (compressible && !/\baccept-encoding\b/i.test(headers.vary ?? "")) {
-    headers.vary = headers.vary
-      ? `${headers.vary}, accept-encoding`
-      : "accept-encoding";
+  if (compressible) {
+    appendVaryAcceptEncoding(headers);
   }
 
-  if (compress) {
+  if (encoding !== null) {
     delete headers["content-length"];
-    headers["content-encoding"] = "gzip";
+    headers["content-encoding"] = encoding;
   }
 
   response.writeHead(result.status, result.statusText, headers);
@@ -256,7 +560,21 @@ async function sendWeb(request, response, result) {
     return;
   }
 
-  if (compress) {
+  if (encoding === "br") {
+    await pipeline(
+      Readable.fromWeb(result.body),
+      createBrotliCompress({
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+        },
+      }),
+      response,
+    );
+
+    return;
+  }
+
+  if (encoding === "gzip") {
     await pipeline(
       Readable.fromWeb(result.body),
       createGzip({ flush: zlibConstants.Z_SYNC_FLUSH }),
@@ -290,9 +608,39 @@ async function handle(request, response) {
 
       return;
     }
+
+    if (url.pathname.startsWith("/assets/")) {
+      const body = "Not Found";
+
+      response.writeHead(404, {
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": String(Buffer.byteLength(body)),
+        "cache-control": "no-store",
+        "x-robots-tag": "noindex",
+        ...securityHeaders,
+      });
+      response.end(request.method === "HEAD" ? undefined : body);
+
+      return;
+    }
+
+    if (url.search === "" && !isDynamicPrivatePath(url.pathname)) {
+      const cached = getCachedHtml(url.pathname);
+
+      if (cached !== null) {
+        await sendCachedHtml(request, response, cached);
+
+        return;
+      }
+    }
   }
 
-  await sendWeb(request, response, await site.fetch(webRequest(request, url)));
+  await sendWeb(
+    request,
+    response,
+    await site.fetch(webRequest(request, url)),
+    url,
+  );
 }
 
 const server = createServer((request, response) => {
@@ -336,4 +684,5 @@ process.once("SIGINT", shutDown);
 
 server.listen(port, host, () => {
   console.log(`Omnyo site listening on http://${host}:${port}`);
+  site.warm?.();
 });

@@ -9,10 +9,7 @@ const feedUrl = new URL(FEED_NAME, PUBLIC_MAC_RELEASE_URL);
 
 const feedLifetimeMs = 120_000;
 
-let cached: {
-  expiresAt: number;
-  result: Promise<PublicMacDownload | null>;
-} | null = null;
+const retryLifetimeMs = 30_000;
 
 export function parsePublicMacDownload(feed: string): PublicMacDownload | null {
   const version = /^version: (\d+\.\d+\.\d+(?:\+private\.\d+)?)\r?$/mu.exec(
@@ -45,14 +42,71 @@ async function readPublicMacDownload(): Promise<PublicMacDownload | null> {
   }
 }
 
+export function createPublicMacDownloadLoader(
+  reader: () => Promise<PublicMacDownload | null> = readPublicMacDownload,
+  options: {
+    feedLifetimeMs?: number;
+    retryLifetimeMs?: number;
+    now?: () => number;
+  } = {},
+) {
+  const freshMs = options.feedLifetimeMs ?? feedLifetimeMs;
+  const retryMs = options.retryLifetimeMs ?? retryLifetimeMs;
+  const now = options.now ?? Date.now;
+
+  let lastKnown: PublicMacDownload | null = null;
+  let expiresAt = -Infinity;
+  let inflight: Promise<PublicMacDownload | null> | null = null;
+
+  const refresh = () => {
+    if (inflight !== null) return inflight;
+
+    const current = reader()
+      .then((next) => {
+        if (next !== null) {
+          lastKnown = next;
+          expiresAt = now() + freshMs;
+
+          return next;
+        }
+
+        expiresAt = now() + retryMs;
+
+        return lastKnown;
+      })
+      .catch(() => {
+        expiresAt = now() + retryMs;
+
+        return lastKnown;
+      })
+      .finally(() => {
+        if (inflight === current) inflight = null;
+      });
+
+    inflight = current;
+
+    return current;
+  };
+
+  return (): Promise<PublicMacDownload | null> => {
+    if (now() < expiresAt) return Promise.resolve(lastKnown);
+
+    const pending = refresh();
+
+    if (lastKnown !== null) {
+      return Promise.resolve(lastKnown);
+    }
+
+    return pending;
+  };
+}
+
+const loadCachedPublicMacDownload = createPublicMacDownloadLoader();
+
 export function publicMacDownload(): Promise<PublicMacDownload | null> {
-  const now = Date.now();
+  return loadCachedPublicMacDownload();
+}
 
-  if (cached === null || cached.expiresAt <= now)
-    cached = {
-      expiresAt: now + feedLifetimeMs,
-      result: readPublicMacDownload(),
-    };
-
-  return cached.result;
+export function warmPublicMacDownload(): void {
+  void publicMacDownload().catch(() => undefined);
 }

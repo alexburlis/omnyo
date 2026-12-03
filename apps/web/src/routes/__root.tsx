@@ -1,7 +1,10 @@
+import bricolageWoff2 from "@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2?url";
+import geistWoff2 from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import {
   HeadContent,
   Scripts,
   createRootRoute,
+  useRouter,
   useRouterState,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -13,10 +16,25 @@ import { DEVICE_SCRIPT } from "../landing/device";
 import landingCss from "../landing/landing.css?url";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import { canonicalHref } from "../lib/canonical";
+import {
+  ASSET_ERROR_RECOVERY_SCRIPT,
+  installChunkRecoveryListeners,
+  isChunkLoadError,
+  reloadOnceForChunkError,
+} from "../lib/chunk-recovery";
+import { installSpaNavigation } from "../lib/spa-navigation";
 import { THEME_COLORS, THEME_INIT, watchTheme } from "../lib/theme";
 import { getSiteNavigation } from "../explore/loaders";
 import { ExploreNavigation } from "../explore/navigation";
 import { WorkflowNavigation } from "../workflow-catalog/navigation";
+
+const fontPreload = (href: string) => ({
+  rel: "preload",
+  href,
+  as: "font",
+  type: "font/woff2",
+  crossOrigin: "anonymous" as const,
+});
 
 export const Route = createRootRoute({
   staleTime: Infinity,
@@ -28,6 +46,8 @@ export const Route = createRootRoute({
       { title: "Omnyo" },
     ],
     links: [
+      fontPreload(bricolageWoff2),
+      fontPreload(geistWoff2),
       {
         rel: "icon",
         type: "image/png",
@@ -65,7 +85,58 @@ export const Route = createRootRoute({
   }),
   shellComponent: RootDocument,
   notFoundComponent: NotFound,
+  errorComponent: RouteErrorComponent,
 });
+
+function RouteErrorComponent({
+  error,
+  reset,
+}: {
+  error: unknown;
+  reset: () => void;
+}) {
+  useEffect(() => {
+    if (isChunkLoadError(error)) {
+      reloadOnceForChunkError();
+    }
+  }, [error]);
+
+  return (
+    <>
+      <link rel="stylesheet" href={landingCss} precedence="default" />
+      <link rel="stylesheet" href={blogCss} precedence="default" />
+      <SiteNav />
+      <div className="wrap">
+        <article className="post article">
+          <div className="post-body">
+            <h1>Something went wrong</h1>
+            <p className="lede">
+              This page ran into a loading error. Reload the page to fetch the
+              latest version, or return to the{" "}
+              <a className="release-link" href="/">
+                home page
+              </a>
+              .
+            </p>
+            <p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  reset();
+                  window.location.reload();
+                }}
+              >
+                Reload page
+              </button>
+            </p>
+          </div>
+        </article>
+      </div>
+      <SiteFooter />
+    </>
+  );
+}
 
 function NotFound() {
   return (
@@ -99,7 +170,19 @@ function NotFound() {
 const JS_INIT = `document.documentElement.classList.add("js")`;
 
 function RootDocument({ children }: { children: React.ReactNode }) {
-  useEffect(() => watchTheme(), []);
+  const router = useRouter();
+
+  useEffect(() => {
+    const stopTheme = watchTheme();
+    const stopChunkRecovery = installChunkRecoveryListeners();
+    const stopSpaNavigation = installSpaNavigation(router);
+
+    return () => {
+      stopSpaNavigation();
+      stopChunkRecovery();
+      stopTheme();
+    };
+  }, [router]);
 
   const navigation = Route.useLoaderData();
 
@@ -121,6 +204,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           content={THEME_COLORS.dark}
         />
         {}
+        <script
+          dangerouslySetInnerHTML={{ __html: ASSET_ERROR_RECOVERY_SCRIPT }}
+        />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
         <script dangerouslySetInnerHTML={{ __html: JS_INIT }} />
         <script dangerouslySetInnerHTML={{ __html: DEVICE_SCRIPT }} />

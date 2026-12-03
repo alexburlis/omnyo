@@ -35,7 +35,7 @@ export function BrandMark({
     return <span aria-hidden="true" className={`omnyo-mark ${className}`} />;
   }
 
-  return <img src={logo.src} alt="" className={className} />;
+  return <img src={logo.src} alt="" decoding="async" className={className} />;
 }
 
 type Provider = typeof ClaudeIcon;

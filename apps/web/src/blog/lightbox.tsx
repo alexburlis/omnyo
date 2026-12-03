@@ -100,6 +100,7 @@ export function LightboxImage({
           src={src}
           alt={alt}
           loading={loading}
+          decoding="async"
           width={size.width}
           height={size.height}
         />
@@ -126,7 +127,7 @@ export function LightboxImage({
                 <span aria-hidden="true">×</span>
                 <span className="sr-only">Close</span>
               </button>
-              <img src={src} alt={alt} />
+              <img src={src} alt={alt} decoding="async" />
             </div>,
             document.body,
           )

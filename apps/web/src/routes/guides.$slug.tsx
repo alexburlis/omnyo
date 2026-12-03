@@ -5,6 +5,7 @@ import exploreCss from "../explore/explore.css?url";
 import { getExploreRelated } from "../explore/loaders";
 import { GuidePage, guideHead } from "../guides/guide-page";
 import type { Guide } from "../guides/guide-types";
+import { loadChunkWithRetry } from "../lib/chunk-recovery";
 
 const guideModules = import.meta.glob<Guide>("../guides/pages/*.tsx", {
   import: "guide",
@@ -20,7 +21,7 @@ function loadGuide(slug: string) {
   let pending = pendingGuides.get(slug);
 
   if (!pending) {
-    pending = load();
+    pending = loadChunkWithRetry(load);
     pendingGuides.set(slug, pending);
     void pending.catch(() => pendingGuides.delete(slug));
   }

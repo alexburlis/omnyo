@@ -1,3 +1,4 @@
+import { loadChunkWithRetry } from "../lib/chunk-recovery";
 import {
   FEATURE_GROUP_NOTES,
   FEATURE_GROUPS,
@@ -56,5 +57,5 @@ export async function loadFeatureBody(slug: string) {
 
   if (!load) return undefined;
 
-  return (await load()).page;
+  return (await loadChunkWithRetry(load)).page;
 }

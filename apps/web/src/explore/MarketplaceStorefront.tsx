@@ -397,6 +397,7 @@ export function FeaturedBento({
                 width={preview.width}
                 height={preview.height}
                 loading="lazy"
+                decoding="async"
               />
             ) : null}
             <span className="mk-tile-body">

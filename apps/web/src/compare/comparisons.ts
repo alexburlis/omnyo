@@ -1,3 +1,4 @@
+import { loadChunkWithRetry } from "../lib/chunk-recovery";
 import type { ComparisonBody, ComparisonMeta } from "./comparison-types";
 
 const META_MODULES = import.meta.glob<{ meta: ComparisonMeta }>(
@@ -30,5 +31,5 @@ export async function loadComparisonBody(slug: string) {
 
   if (!load) return undefined;
 
-  return (await load()).page;
+  return (await loadChunkWithRetry(load)).page;
 }

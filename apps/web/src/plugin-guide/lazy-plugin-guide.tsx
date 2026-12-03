@@ -1,7 +1,11 @@
 import { ClientOnly } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
-const PluginGuide = lazy(() => import("./plugin-guide"));
+import { loadChunkWithRetry } from "../lib/chunk-recovery";
+
+const PluginGuide = lazy(() =>
+  loadChunkWithRetry(() => import("./plugin-guide")),
+);
 
 export function LazyPluginGuide({
   initialSlideId,
