@@ -711,4 +711,194 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       },
     });
   });
+
+  it("normalizes bare targetBranch onto origin/ for remote routes and sends push notification with Devin PR report", async () => {
+    const inspectRefs: string[] = [];
+    const publishInputs: unknown[] = [];
+    const notifications: unknown[] = [];
+
+    const remoteRoute = { ...baseRoute, id: "client_remote", baseRef: "origin/main" };
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId === "state-machines" && request.method === "sm_instance_inspect") {
+              return {
+                ok: true,
+                value: {
+                  instanceId: "ins_1",
+                  entryId: "ent_1",
+                  stateId: "create-pr",
+                  homeThreadId: "thr_home_9",
+                },
+              };
+            }
+
+            if (
+              request.pluginId === "push-notifications" &&
+              request.method === "notifications.send"
+            ) {
+              notifications.push(request.input);
+
+              return {
+                id: "ntf_pr_1",
+                status: "dispatched",
+                duplicate: false,
+                durable: true,
+                acceptedTargetCount: 1,
+              };
+            }
+
+            throw new Error(`Unexpected plugin RPC: ${request.pluginId}.${request.method}`);
+          },
+        },
+      },
+      experimental_callHostRpc: (request) => {
+        if (request.method === "inspectRepository") {
+          const parsed = z.object({ baseRef: z.string() }).parse(request.input);
+          inspectRefs.push(parsed.baseRef);
+
+          return {
+            repositoryPath: remoteRoute.repositoryPath,
+            commonDirectory: "/projects/umbrella/.git",
+            baseSha: "a".repeat(40),
+            branch: parsed.baseRef,
+            remoteUrl: "acme/app",
+            dirtyPaths: [],
+          };
+        }
+
+        if (request.method === "worktreePath") return { path: "/tmp/wt-as-remote" };
+
+        if (request.method === "createWorktree") {
+          const parsed = z.object({ branch: z.string(), baseSha: z.string() }).parse(request.input);
+
+          return {
+            path: "/tmp/wt-as-remote",
+            baseSha: parsed.baseSha,
+            branch: parsed.branch,
+          };
+        }
+
+        if (request.method === "autoSolvePublish") {
+          publishInputs.push(request.input);
+
+          return {
+            url: "https://github.com/acme/app/pull/88",
+            number: 88,
+            head: "b".repeat(40),
+            branch: "sentry/auto-client-103",
+            baseBranch: "sentry-e2e/controlled-test",
+            draft: true,
+          };
+        }
+
+        throw new Error(`Unexpected host call: ${request.method}`);
+      },
+    });
+
+    hosts.push(host);
+
+    await createSentryPlugin(async (input) => {
+      const url = new URL(String(input));
+
+      if (url.pathname.endsWith("/issues/")) {
+        return Response.json([{ ...sentryIssue("103"), level: "error" }]);
+      }
+
+      if (url.pathname.endsWith("/events/latest/")) {
+        return Response.json({ title: "Unhandled status", culprit: "AuthCallbackView.tsx" });
+      }
+
+      return Response.json([]);
+    })(host.api);
+
+    await host.harness.behavior.callRpc("routes.save", remoteRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: remoteRoute.id, enabled: true });
+
+    const checkRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("check-issues", {
+          routeId: remoteRoute.id,
+          targetBranch: "sentry-e2e/controlled-test",
+        }),
+      ),
+    );
+
+    expect(inspectRefs).toEqual(["origin/sentry-e2e/controlled-test"]);
+    expect(checkRes.result).toMatchObject({
+      outcome: "issue-found",
+      payload: {
+        baseBranch: "sentry-e2e/controlled-test",
+      },
+    });
+
+    const found = z
+      .object({ runId: z.string(), branch: z.string() })
+      .parse(checkRes.result?.payload);
+
+    await host.harness.behavior.callRpc(
+      "autoSolve.start",
+      makeInvocation("create-pr", {
+        runId: found.runId,
+        activeRouteId: remoteRoute.id,
+        shortId: "CLIENT-103",
+        issueTitle: "Unhandled status",
+        issueUrl: "https://acme.sentry.io/issues/103/",
+        worktreePath: "/tmp/wt-as-remote",
+        branch: found.branch,
+        baseBranch: "sentry-e2e/controlled-test",
+        baseSha: "a".repeat(40),
+        commitSha: "b".repeat(40),
+        reproEnvironment: "Headless Chromium on Vite localhost:4173",
+        reproCommand: "playwright open /auth/callback?status=cancelled",
+        rootCause: "STATUS_CONTENT lookup returned undefined",
+        fixSummary: "Fallback unknown status values cleanly",
+        verificationReport: "Before: TypeError crash; After: renders unknown status cleanly",
+        reviewSummary: "Approved",
+        deliveryMode: "draft-pr",
+        githubRepository: "acme/app",
+      }),
+    );
+
+    expect(publishInputs).toHaveLength(1);
+    expect(publishInputs[0]).toMatchObject({
+      draft: true,
+      baseBranch: "sentry-e2e/controlled-test",
+      body: expect.stringContaining(
+        "### Reproduction environment\nHeadless Chromium on Vite localhost:4173",
+      ),
+    });
+    expect(publishInputs[0]).toMatchObject({
+      body: expect.stringContaining(
+        "### Before / after verification\nBefore: TypeError crash; After: renders unknown status cleanly",
+      ),
+    });
+
+    expect(notifications).toEqual([
+      {
+        id: `sentry-autosolve-pr-${found.runId}`,
+        title: "Draft PR #88 ready: CLIENT-103",
+        body: expect.stringContaining("Verified in Headless Chromium on Vite localhost:4173"),
+        recipientUserIds: ["local-owner"],
+        routePath: "/threads/thr_home_9",
+      },
+    ]);
+
+    const logRes = rpcContract["autoSolve.log"].output.parse(
+      await host.harness.behavior.callRpc("autoSolve.log", {
+        ...makeInvocation("create-pr"),
+        cursor: 0,
+        limit: 8192,
+      }),
+    );
+
+    expect(logRes.text).toContain(
+      "Sent Omnyo push notification (dispatched, targets=1, id=ntf_pr_1)",
+    );
+  });
 });

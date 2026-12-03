@@ -1832,18 +1832,36 @@ export class SentryRunner {
     return next;
   }
 
-  async notify(id: string, title: string, body: string) {
+  async notify(
+    id: string,
+    title: string,
+    body: string,
+    options?: { routePath?: string; recipientUserIds?: string[] },
+  ) {
     try {
-      await this.api.sdk.plugins.callRpc({
+      const entries: Array<[string, string | string[]]> = [
+        ["id", id],
+        ["title", title],
+        ["body", body],
+      ];
+
+      if (options?.routePath) entries.push(["routePath", options.routePath]);
+
+      if (options?.recipientUserIds?.length)
+        entries.push(["recipientUserIds", options.recipientUserIds]);
+
+      return await this.api.sdk.plugins.callRpc({
         pluginId: "push-notifications",
         method: "notifications.send",
-        input: { id, title, body },
+        input: Object.fromEntries(entries),
         outputSchema: noticeReceipt,
       });
     } catch {
       this.api.log.warn(
         "Sentry status is retained; the configured desktop notification route is unavailable",
       );
+
+      return null;
     }
   }
 
