@@ -53,6 +53,7 @@ export const marketplaceItemSchema = z
         source: z.enum(["github", "omnyo"]),
         sourceUrl,
         setupUrl: sourceUrl.optional(),
+        packSlug: slug.optional(),
         revision: z.string().min(1).max(100),
         sha256,
         license: z.string().min(1).max(80),
@@ -106,6 +107,18 @@ export const marketplaceItemSchema = z
           path: ["setupUrl"],
           message: "Expected a setup URL at the pinned GitHub revision",
         });
+    }
+
+    if (
+      item.kind === "skill" &&
+      item.packSlug !== undefined &&
+      (item.source !== "omnyo" || item.packSlug !== item.slug)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["packSlug"],
+        message: "Expected the slug of the matching Omnyo skill pack",
+      });
     }
   });
 

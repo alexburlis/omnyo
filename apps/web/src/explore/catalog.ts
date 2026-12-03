@@ -45,6 +45,22 @@ export const exploreSkillPath = (slug: string) =>
 export const exploreSkillFilePath = (slug: string, sha256: string) =>
   `${exploreSkillPath(slug)}/file/${sha256}`;
 
+export const exploreSkillZipPath = (slug: string, sha256: string) =>
+  `${exploreSkillPath(slug)}/zip/${sha256}`;
+
+export type SkillItemDownloadFormat = "md" | "pack" | "zip";
+
+export const exploreSkillItemFilePath = (
+  slug: string,
+  skillId: string,
+  sha256: string,
+  format: SkillItemDownloadFormat = "md",
+) => {
+  const base = `${exploreSkillPath(slug)}/item/${skillId}/${sha256}`;
+
+  return format === "md" ? base : `${base}?format=${format}`;
+};
+
 export const canonicalExploreUrl = (path: string) => `${SITE_URL}${path}`;
 
 export interface ExploreItemKey {

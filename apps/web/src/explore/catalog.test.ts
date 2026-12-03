@@ -89,6 +89,7 @@ describe("curated Explore seed", () => {
       "prompt/review-a-product-update",
       "skill/product-update-review",
       "skill/customer-lab",
+      "skill/seo-skills",
       "plugin/browser-automation",
       "guide/run-an-agent-on-a-schedule",
     ]);
@@ -283,7 +284,7 @@ describe("activation", () => {
       expect(exploreCatalog.sitemapPaths).toEqual([]);
       expect(exploreCatalog.catalogResponse().status).toBe(404);
     } else {
-      expect(exploreCatalog.items.length).toBe(7);
+      expect(exploreCatalog.items.length).toBe(8);
       expect(exploreCatalog.catalogResponse().status).toBe(200);
     }
   });
@@ -347,7 +348,7 @@ describe("published projection", () => {
     expect(catalog.promptDetail("review-a-product-update")?.related).toEqual(
       [],
     );
-    expect(catalog.items).toHaveLength(5);
+    expect(catalog.items).toHaveLength(6);
   });
 
   it("hides a prompt whose text is not canonical", () => {
@@ -438,6 +439,7 @@ describe("discovery", () => {
       "/explore/prompts/review-a-product-update",
       "/explore/skills/product-update-review",
       "/explore/skills/customer-lab",
+      "/explore/skills/seo-skills",
       "/explore/plugins/browser-automation",
     ]);
     expect(catalog.sitemapPaths.filter((path) => owned.includes(path))).toEqual(

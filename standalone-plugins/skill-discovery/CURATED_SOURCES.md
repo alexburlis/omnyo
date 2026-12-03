@@ -1,6 +1,6 @@
 # Curated source maintenance
 
-The catalog contains 22 reviewed entries: 16 from GitHub Awesome Copilot, four from Vercel Agent Skills, one from Superpowers, and one from Supabase. It is a small selection, not a mirror or a search of the publishers' current catalogs.
+The catalog contains 25 reviewed entries: 16 from GitHub Awesome Copilot, four from Vercel Agent Skills, three from Illyism SEO Skills, one from Superpowers, and one from Supabase. It is a small selection, not a mirror or a search of the publishers' current catalogs.
 
 ## Refresh the approved snapshot
 
@@ -27,6 +27,7 @@ To change the selection, edit `curated-allowlist.json` after reviewing the publi
 | Vercel Agent Skills    | `5a37a6329fbad3666c3207392a6a7c0110e92efb` | Four release assets from the publisher manifest; the pinned README declares MIT. That revision has no standalone LICENSE or copyright notice. `LICENSE.curated-vercel.txt` preserves the declaration and MIT terms. |
 | Superpowers            | `22f0b463e7a5e579904dd6211a520321035526f7` | The complete `skills/brainstorming/` directory; the root MIT license appears in `LICENSE.curated-obra.txt`.                                                                                                         |
 | Supabase Agent Skills  | `c9be0e931b7930f7d02126d04774d904c381e7d7` | The complete `skills/supabase-postgres-best-practices/` directory; the root MIT license appears in `LICENSE.curated-supabase.txt`.                                                                                  |
+| Illyism SEO Skills     | `8611e46c9252823953d743c0ba5dc55e9d8c4649` | Three multi-file skills (`content/intro/`, `seo/domain-migration/`, `seo/internal-linking/`) with bundled examples and scripts; the root MIT license appears in `LICENSE.curated-illyism.txt`.                      |
 
 The loader returns every selected file and a `LICENSE.curated.txt` notice. Vercel archives retain their supporting rule and reference files, including underscore-prefixed files. It neither extracts onto disk nor runs bundled scripts. Only the confirmed installer writes files.
 

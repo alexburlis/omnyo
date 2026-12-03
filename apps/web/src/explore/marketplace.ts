@@ -53,6 +53,37 @@ export const marketplaceSources = ["omnyo", "github"] as const;
 
 export type MarketplaceSource = (typeof marketplaceSources)[number];
 
+export interface MarketplacePackUpstream {
+  author: string;
+  authorUrl: string;
+  websiteUrl?: string;
+  repo: string;
+  repoUrl: string;
+  revision: string;
+  licenseUrl: string;
+}
+
+export interface MarketplacePackSkill {
+  id: string;
+  sha256: string;
+  supportingFiles: readonly string[];
+}
+
+export interface MarketplacePackSummary {
+  slug: string;
+  title: string;
+  summary: string;
+  publisher: string;
+  license: string;
+  skillCount: number;
+  path: string;
+  sha256: string;
+  packFilePath: string;
+  zipFilePath: string;
+  skills: readonly MarketplacePackSkill[];
+  upstream?: MarketplacePackUpstream;
+}
+
 export interface MarketplaceSearch extends PublicSkillsSearch {
   type?: MarketplaceKind | (typeof auxiliaryKinds)[number];
   source?: MarketplaceSource;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { marketplaceCatalogSchema } from "../../../../standalone-plugins/skill-discovery/marketplace-contract";
 import {
   filterExploreItems as sdkFilter,
   filterExploreMarketplace,
@@ -65,6 +66,10 @@ describe("web emitter and SDK reader", () => {
       schemaVersion: 1,
       items: marketplaceItems,
     });
+    expect(marketplaceCatalogSchema.parse(json)).toEqual({
+      schemaVersion: 1,
+      items: marketplaceItems,
+    });
 
     const { items } = await readExploreMarketplace({
       fetch: candidateFetch(requests),
@@ -125,6 +130,7 @@ describe("web emitter and SDK reader", () => {
         "prompt/review-a-product-update",
         "skill/product-update-review",
         "skill/customer-lab",
+        "skill/seo-skills",
         "plugin/browser-automation",
         "guide/run-an-agent-on-a-schedule",
       ],
@@ -139,7 +145,11 @@ describe("web emitter and SDK reader", () => {
       kind: "skill",
       query: "",
       normalized: "",
-      keys: ["skill/product-update-review", "skill/customer-lab"],
+      keys: [
+        "skill/product-update-review",
+        "skill/customer-lab",
+        "skill/seo-skills",
+      ],
     },
     {
       kind: "guide",

@@ -10,7 +10,10 @@ import {
   validateMarketplaceSearch,
 } from "../explore/marketplace";
 import marketplaceCss from "../explore/marketplace.css?url";
-import { loadMarketplace } from "../explore/marketplace-loaders";
+import {
+  loadMarketplace,
+  loadMarketplacePacks,
+} from "../explore/marketplace-loaders";
 import { MarketplaceIndex } from "../explore/MarketplaceIndex";
 import { pageMeta, siteHeadLinks } from "../landing/page-head";
 
@@ -29,11 +32,14 @@ export const Route = createFileRoute("/explore/")({
       return { mode: "auxiliary", items } as const;
     }
 
-    const items = await loadMarketplace();
+    const [items, packs] = await Promise.all([
+      loadMarketplace(),
+      loadMarketplacePacks(),
+    ]);
 
     if (!items.length) throw notFound();
 
-    return { mode: "marketplace", items } as const;
+    return { mode: "marketplace", items, packs } as const;
   },
   head: ({ loaderData }) =>
     loaderData
@@ -71,6 +77,7 @@ function ExploreRoute() {
     <MarketplaceIndex
       key={marketplaceHref(search)}
       items={data.items}
+      packs={data.packs}
       search={search}
     />
   );

@@ -605,3 +605,83 @@
     grid-column: 1 / -1;
   }
 }
+
+.ex-skill-hint a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ex-skill-groups {
+  display: grid;
+  gap: 36px;
+}
+
+.ex-skill-group > h3 {
+  margin-bottom: 6px;
+}
+
+.ex-skill-group > p {
+  margin-bottom: 14px;
+  color: var(--dim);
+}
+
+.ex-skill-rows {
+  display: grid;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.ex-skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ex-skill-row-main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.ex-skill-row-main p {
+  margin-top: 4px;
+  color: var(--dim);
+}
+
+.ex-skill-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 560;
+  color: var(--heading);
+}
+
+.ex-skill-row-title a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ex-skill-files {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.ex-skill-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ex-btn-compact {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
+}

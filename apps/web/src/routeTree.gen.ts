@@ -39,6 +39,8 @@ import { Route as ExplorePromptsSlugTextRouteImport } from "./routes/explore.pro
 import { Route as ExploreSkillsSourceSlugRouteImport } from "./routes/explore.skills.source.$slug";
 import { Route as WorkflowsSlugFileSha256RouteImport } from "./routes/workflows.$slug_.file.$sha256";
 import { Route as ExploreSkillsSlugFileSha256RouteImport } from "./routes/explore.skills.$slug_.file.$sha256";
+import { Route as ExploreSkillsSlugZipSha256RouteImport } from "./routes/explore.skills.$slug_.zip.$sha256";
+import { Route as ExploreSkillsSlugItemSkillIdSha256RouteImport } from "./routes/explore.skills.$slug_.item.$skillId.$sha256";
 
 const IndexRoute = IndexRouteImport.update({
   id: "/",
@@ -194,6 +196,18 @@ const ExploreSkillsSlugFileSha256Route =
     path: "/explore/skills/$slug/file/$sha256",
     getParentRoute: () => rootRouteImport,
   } as any);
+const ExploreSkillsSlugZipSha256Route =
+  ExploreSkillsSlugZipSha256RouteImport.update({
+    id: "/explore/skills/$slug_/zip/$sha256",
+    path: "/explore/skills/$slug/zip/$sha256",
+    getParentRoute: () => rootRouteImport,
+  } as any);
+const ExploreSkillsSlugItemSkillIdSha256Route =
+  ExploreSkillsSlugItemSkillIdSha256RouteImport.update({
+    id: "/explore/skills/$slug_/item/$skillId/$sha256",
+    path: "/explore/skills/$slug/item/$skillId/$sha256",
+    getParentRoute: () => rootRouteImport,
+  } as any);
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
@@ -226,6 +240,8 @@ export interface FileRoutesByFullPath {
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
   "/workflows/$slug/file/$sha256": typeof WorkflowsSlugFileSha256Route;
   "/explore/skills/$slug/file/$sha256": typeof ExploreSkillsSlugFileSha256Route;
+  "/explore/skills/$slug/zip/$sha256": typeof ExploreSkillsSlugZipSha256Route;
+  "/explore/skills/$slug/item/$skillId/$sha256": typeof ExploreSkillsSlugItemSkillIdSha256Route;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
@@ -258,6 +274,8 @@ export interface FileRoutesByTo {
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
   "/workflows/$slug/file/$sha256": typeof WorkflowsSlugFileSha256Route;
   "/explore/skills/$slug/file/$sha256": typeof ExploreSkillsSlugFileSha256Route;
+  "/explore/skills/$slug/zip/$sha256": typeof ExploreSkillsSlugZipSha256Route;
+  "/explore/skills/$slug/item/$skillId/$sha256": typeof ExploreSkillsSlugItemSkillIdSha256Route;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -291,6 +309,8 @@ export interface FileRoutesById {
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
   "/workflows/$slug_/file/$sha256": typeof WorkflowsSlugFileSha256Route;
   "/explore/skills/$slug_/file/$sha256": typeof ExploreSkillsSlugFileSha256Route;
+  "/explore/skills/$slug_/zip/$sha256": typeof ExploreSkillsSlugZipSha256Route;
+  "/explore/skills/$slug_/item/$skillId/$sha256": typeof ExploreSkillsSlugItemSkillIdSha256Route;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
@@ -324,7 +344,9 @@ export interface FileRouteTypes {
     | "/explore/prompts/$slug/text"
     | "/explore/skills/source/$slug"
     | "/workflows/$slug/file/$sha256"
-    | "/explore/skills/$slug/file/$sha256";
+    | "/explore/skills/$slug/file/$sha256"
+    | "/explore/skills/$slug/zip/$sha256"
+    | "/explore/skills/$slug/item/$skillId/$sha256";
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/"
@@ -356,7 +378,9 @@ export interface FileRouteTypes {
     | "/explore/prompts/$slug/text"
     | "/explore/skills/source/$slug"
     | "/workflows/$slug/file/$sha256"
-    | "/explore/skills/$slug/file/$sha256";
+    | "/explore/skills/$slug/file/$sha256"
+    | "/explore/skills/$slug/zip/$sha256"
+    | "/explore/skills/$slug/item/$skillId/$sha256";
   id:
     | "__root__"
     | "/"
@@ -388,7 +412,9 @@ export interface FileRouteTypes {
     | "/explore/prompts/$slug_/text"
     | "/explore/skills/source/$slug"
     | "/workflows/$slug_/file/$sha256"
-    | "/explore/skills/$slug_/file/$sha256";
+    | "/explore/skills/$slug_/file/$sha256"
+    | "/explore/skills/$slug_/zip/$sha256"
+    | "/explore/skills/$slug_/item/$skillId/$sha256";
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -422,6 +448,8 @@ export interface RootRouteChildren {
   ExploreSkillsSourceSlugRoute: typeof ExploreSkillsSourceSlugRoute;
   WorkflowsSlugFileSha256Route: typeof WorkflowsSlugFileSha256Route;
   ExploreSkillsSlugFileSha256Route: typeof ExploreSkillsSlugFileSha256Route;
+  ExploreSkillsSlugZipSha256Route: typeof ExploreSkillsSlugZipSha256Route;
+  ExploreSkillsSlugItemSkillIdSha256Route: typeof ExploreSkillsSlugItemSkillIdSha256Route;
 }
 
 declare module "@tanstack/react-router" {
@@ -636,6 +664,20 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ExploreSkillsSlugFileSha256RouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/explore/skills/$slug_/zip/$sha256": {
+      id: "/explore/skills/$slug_/zip/$sha256";
+      path: "/explore/skills/$slug/zip/$sha256";
+      fullPath: "/explore/skills/$slug/zip/$sha256";
+      preLoaderRoute: typeof ExploreSkillsSlugZipSha256RouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/explore/skills/$slug_/item/$skillId/$sha256": {
+      id: "/explore/skills/$slug_/item/$skillId/$sha256";
+      path: "/explore/skills/$slug/item/$skillId/$sha256";
+      fullPath: "/explore/skills/$slug/item/$skillId/$sha256";
+      preLoaderRoute: typeof ExploreSkillsSlugItemSkillIdSha256RouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
   }
 }
 
@@ -670,6 +712,9 @@ const rootRouteChildren: RootRouteChildren = {
   ExploreSkillsSourceSlugRoute: ExploreSkillsSourceSlugRoute,
   WorkflowsSlugFileSha256Route: WorkflowsSlugFileSha256Route,
   ExploreSkillsSlugFileSha256Route: ExploreSkillsSlugFileSha256Route,
+  ExploreSkillsSlugZipSha256Route: ExploreSkillsSlugZipSha256Route,
+  ExploreSkillsSlugItemSkillIdSha256Route:
+    ExploreSkillsSlugItemSkillIdSha256Route,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -42,6 +42,14 @@ export const exploreRecords: readonly ExploreRecord[] = [
     related: [],
   },
   {
+    kind: "skill",
+    slug: "seo-skills",
+    state: "published",
+    position: 17,
+    tags: ["seo", "geo", "ai search", "content", "backlinks", "copywriting"],
+    related: [],
+  },
+  {
     kind: "plugin",
     slug: "browser-automation",
     state: "published",

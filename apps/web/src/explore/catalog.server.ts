@@ -14,9 +14,14 @@ import {
   type ExploreItemKey,
   type ExploreKind,
   type ExploreLink,
+  type SkillItemDownloadFormat,
 } from "./catalog";
 import type { PromptSource } from "./prompts.server";
-import type { ExploreSkillSource } from "./skill-packs.server";
+import { publicSkillBySlug } from "./public-skill-catalog.server";
+import type {
+  ExploreSkillSource,
+  SkillPackSkillItem,
+} from "./skill-packs.server";
 
 export type ExploreActivation = "inactive" | "active";
 
@@ -66,9 +71,17 @@ export interface ExplorePluginDetail {
   related: ExploreLink[];
 }
 
+export interface ExploreSkillPackItem extends SkillPackSkillItem {
+  title: string;
+  summary?: string;
+  detailPath?: string;
+  sourceUrl?: string;
+}
+
 export interface ExploreSkillDetail {
   item: ExploreItem;
   release: ExploreSkillSource["detail"];
+  items: ExploreSkillPackItem[];
   related: ExploreLink[];
 }
 
@@ -238,7 +251,10 @@ function resolveRecord(
           title: skill.detail.title,
           summary: skill.detail.summary,
           publisher:
-            skill.detail.publisher === "omnyo" ? OMNYO : skill.detail.publisher,
+            skill.detail.upstream?.author ??
+            (skill.detail.publisher === "omnyo"
+              ? OMNYO
+              : skill.detail.publisher),
           path,
           preview: null,
           cta: { kind: "get-skill-pack", label: "View skill pack", path },
@@ -396,13 +412,31 @@ export function createExploreCatalog({
     skillDetail(slug: string): ExploreSkillDetail | undefined {
       const entry = find("skill", slug);
 
-      return entry?.owner === "skill"
-        ? {
-            item: entry.item,
-            release: entry.skill.detail,
-            related: related(entry.record),
-          }
-        : undefined;
+      if (entry?.owner !== "skill") return undefined;
+
+      const items: ExploreSkillPackItem[] = entry.skill.detail.items.map(
+        (skillItem) => {
+          const listed = publicSkillBySlug(skillItem.id);
+
+          return {
+            ...skillItem,
+            title: listed?.title ?? skillItem.id,
+            ...(listed?.summary === undefined
+              ? {}
+              : { summary: listed.summary }),
+            ...(listed
+              ? { detailPath: listed.detailPath, sourceUrl: listed.sourceUrl }
+              : {}),
+          };
+        },
+      );
+
+      return {
+        item: entry.item,
+        release: entry.skill.detail,
+        items,
+        related: related(entry.record),
+      };
     },
     skillFileResponse(slug: string, sha256: string): Response {
       const entry = find("skill", slug);
@@ -418,6 +452,71 @@ export function createExploreCatalog({
         headers: {
           ...publicHeaders("application/octet-stream"),
           "content-disposition": `attachment; filename="${slug}.omnyoskillpack"`,
+        },
+      });
+    },
+    skillZipResponse(slug: string, sha256: string): Response {
+      const entry = find("skill", slug);
+
+      const release =
+        entry?.owner === "skill" ? entry.skill.release(sha256) : undefined;
+
+      if (!release) return undiscoverable(404);
+
+      if (release.state === "withdrawn") return undiscoverable(410);
+
+      const zip =
+        entry?.owner === "skill" ? entry.skill.zipBytes(sha256) : undefined;
+
+      if (!zip) return undiscoverable(404);
+
+      return new Response(new Uint8Array(zip), {
+        headers: {
+          ...publicHeaders("application/zip"),
+          "content-disposition": `attachment; filename="${slug}.zip"`,
+        },
+      });
+    },
+    skillItemResponse(
+      slug: string,
+      skillId: string,
+      sha256: string,
+      format: SkillItemDownloadFormat,
+    ): Response {
+      const entry = find("skill", slug);
+
+      if (entry?.owner !== "skill") return undiscoverable(404);
+
+      if (!SLUG.test(skillId) || !/^[a-f0-9]{64}$/u.test(sha256)) {
+        return undiscoverable(404);
+      }
+
+      const skillEntry = entry.skill.skillEntry(skillId);
+
+      if (skillEntry?.sha256 !== sha256) return undiscoverable(404);
+
+      if (format === "md") {
+        return new Response(skillEntry.skillMd, {
+          headers: {
+            ...publicHeaders("text/markdown; charset=utf-8"),
+            "content-disposition": `attachment; filename="${skillId}.md"`,
+          },
+        });
+      }
+
+      if (format === "pack") {
+        return new Response(skillEntry.singlePackBytes(), {
+          headers: {
+            ...publicHeaders("application/octet-stream"),
+            "content-disposition": `attachment; filename="${skillId}.omnyoskillpack"`,
+          },
+        });
+      }
+
+      return new Response(new Uint8Array(skillEntry.singleZipBytes()), {
+        headers: {
+          ...publicHeaders("application/zip"),
+          "content-disposition": `attachment; filename="${skillId}.zip"`,
         },
       });
     },

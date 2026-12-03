@@ -7,6 +7,7 @@ import {
   validateMarketplaceSearch,
 } from "./marketplace";
 import { marketplaceItems } from "./marketplace.server";
+import { listPublishedMarketplacePacks } from "./marketplace-detail.server";
 import {
   catalogWallRows,
   facetCounts,
@@ -147,5 +148,40 @@ describe("Marketplace storefront", () => {
 
     expect(rows(second)).toBe(24);
     expect(second).toContain(`href="${marketplaceHref({})}"`);
+  });
+
+  it("renders skill pack collection cards and publisher banner with 1-click downloads and credit", () => {
+    const packs = listPublishedMarketplacePacks();
+    const seoPack = packs.find((pack) => pack.slug === "seo-skills");
+
+    if (!seoPack) throw new Error("Missing seo-skills pack");
+
+    const homeHtml = renderToStaticMarkup(
+      <MarketplaceIndex items={marketplaceItems} packs={packs} search={{}} />,
+    );
+
+    expect(rows(homeHtml)).toBe(24);
+    expect(homeHtml).toContain("SEO Skills by Ilias Ism");
+    expect(homeHtml).toContain('href="https://github.com/Illyism/seo-skills"');
+    expect(homeHtml).toContain(
+      `href="omnyo://skills/import/seo-skills/${seoPack.sha256}"`,
+    );
+    expect(homeHtml).toContain(`href="${seoPack.packFilePath}" download=""`);
+    expect(homeHtml).toContain(`href="${seoPack.zipFilePath}" download=""`);
+
+    const publisherHtml = renderToStaticMarkup(
+      <MarketplaceIndex
+        items={marketplaceItems}
+        packs={packs}
+        search={validateMarketplaceSearch({
+          publisher: "Illyism/seo-skills",
+        })}
+      />,
+    );
+
+    expect(publisherHtml).toContain('class="mk-pack-banner"');
+    expect(publisherHtml).toContain("32 skills by");
+    expect(publisherHtml).toContain('href="https://il.ly"');
+    expect(publisherHtml).toContain("Install all 32 in Omnyo");
   });
 });

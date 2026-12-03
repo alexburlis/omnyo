@@ -1,15 +1,18 @@
 import { useEffect, type ReactNode } from "react";
-import { sendSiteUsage } from "../analytics/usage";
 
-import { SiteFooter, SiteNav } from "../landing/site-chrome";
+import { sendSiteUsage } from "../analytics/usage";
 import { MACOS_DOWNLOAD_URL } from "../landing/site";
+import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import { explorePath, exploreSkillPath } from "./catalog";
 import {
   marketplaceHref,
   type MarketplaceConnector,
   type MarketplaceItem,
 } from "./marketplace";
-import type { MarketplaceDetail } from "./marketplace-detail.server";
+import type {
+  MarketplaceDetail,
+  MarketplaceSkillPack,
+} from "./marketplace-detail.server";
 import {
   installSteps,
   marketplaceItemKey,
@@ -137,12 +140,83 @@ function Related({
   );
 }
 
-function SkillHero({ skill }: { skill: PublicSkill & { kind: "skill" } }) {
+function SkillHero({
+  skill,
+  skillPack,
+}: {
+  skill: PublicSkill & { kind: "skill" };
+  skillPack?: MarketplaceSkillPack;
+}) {
   const owned = skill.source === "omnyo";
   const source = owned ? new URL(skill.sourceUrl).pathname : skill.sourceUrl;
 
   const packPath =
     skill.packSlug === undefined ? undefined : exploreSkillPath(skill.packSlug);
+
+  const hasSupport = (skillPack?.supportingFiles.length ?? 0) > 0;
+
+  const factRows: Array<[string, ReactNode]> = [
+    ...(skillPack
+      ? ([
+          [
+            "Author",
+            <a
+              key="a"
+              href={
+                skillPack.upstream.websiteUrl ?? skillPack.upstream.authorUrl
+              }
+              rel="noreferrer"
+            >
+              {skillPack.upstream.author}
+            </a>,
+          ],
+          [
+            "Repository",
+            <a key="repo" href={skillPack.upstream.repoUrl} rel="noreferrer">
+              {skillPack.upstream.repo}
+            </a>,
+          ],
+        ] satisfies Array<[string, ReactNode]>)
+      : []),
+    [
+      "Publisher",
+      <a key="p" href={marketplaceHref({ publisher: skill.publisher })}>
+        {skill.publisher}
+      </a>,
+    ],
+    [
+      "Category",
+      <a key="c" href={marketplaceHref({ category: skill.category })}>
+        {skill.category}
+      </a>,
+    ],
+    [
+      "License",
+      owned ? (
+        <a key="l" href={publicSkillLicensePath}>
+          {skill.license}
+        </a>
+      ) : skillPack ? (
+        <a key="l" href={skillPack.upstream.licenseUrl} rel="noreferrer">
+          {skill.license}
+        </a>
+      ) : (
+        skill.license
+      ),
+    ],
+    [
+      owned ? "Version" : "Screened revision",
+      <code key="r" title={skill.revision}>
+        {revisionLabel(skill)}
+      </code>,
+    ],
+    [
+      "SKILL.md SHA-256",
+      <code key="s" title={skill.sha256}>
+        {skill.sha256.slice(0, 12)}…
+      </code>,
+    ],
+  ];
 
   return (
     <header className="mk-detail-hero">
@@ -178,6 +252,35 @@ function SkillHero({ skill }: { skill: PublicSkill & { kind: "skill" } }) {
             <a className="btn mk-btn-lg" href={source} download="SKILL.md">
               {packPath ? "Download coordinator" : "Download SKILL.md"}
             </a>
+          ) : skillPack ? (
+            <>
+              {hasSupport ? (
+                <a
+                  className="btn mk-btn-lg"
+                  href={skillPack.itemPackFilePath}
+                  download
+                >
+                  Download skill pack
+                </a>
+              ) : null}
+              <a
+                className="btn mk-btn-lg"
+                href={skillPack.itemFilePath}
+                download
+              >
+                Download SKILL.md
+              </a>
+              <a
+                className="btn mk-btn-lg"
+                href={skillPack.itemZipFilePath}
+                download
+              >
+                Download ZIP
+              </a>
+              <a className="btn mk-btn-lg" href={source} rel="noreferrer">
+                View source on GitHub
+              </a>
+            </>
           ) : (
             <a className="btn mk-btn-lg" href={source} rel="noreferrer">
               View source on GitHub
@@ -197,55 +300,71 @@ function SkillHero({ skill }: { skill: PublicSkill & { kind: "skill" } }) {
           <span aria-hidden="true">●</span>
           {owned ? "Written and tested by Omnyo" : "Source screened by Omnyo"}
         </p>
-        <Facts
-          rows={[
-            [
-              "Publisher",
-              <a key="p" href={marketplaceHref({ publisher: skill.publisher })}>
-                {skill.publisher}
-              </a>,
-            ],
-            [
-              "Category",
-              <a key="c" href={marketplaceHref({ category: skill.category })}>
-                {skill.category}
-              </a>,
-            ],
-            [
-              "License",
-              owned ? (
-                <a key="l" href={publicSkillLicensePath}>
-                  {skill.license}
-                </a>
-              ) : (
-                skill.license
-              ),
-            ],
-            [
-              owned ? "Version" : "Screened revision",
-              <code key="r" title={skill.revision}>
-                {revisionLabel(skill)}
-              </code>,
-            ],
-            [
-              "SKILL.md SHA-256",
-              <code key="s" title={skill.sha256}>
-                {skill.sha256.slice(0, 12)}…
-              </code>,
-            ],
-          ]}
-        />
+        <Facts rows={factRows} />
       </aside>
     </header>
+  );
+}
+
+function SkillPackBanner({ skillPack }: { skillPack: MarketplaceSkillPack }) {
+  const { upstream } = skillPack;
+
+  return (
+    <section
+      className="mk-file mk-file-linked"
+      aria-label={`${skillPack.title} collection`}
+    >
+      <div>
+        <span className="mk-kicker">Part of {skillPack.title}</span>
+        <h2>Get all {skillPack.skillCount} skills in one click</h2>
+        <p>
+          Open-source collection by{" "}
+          <a href={upstream.websiteUrl ?? upstream.authorUrl} rel="noreferrer">
+            {upstream.author}
+          </a>{" "}
+          in{" "}
+          <a href={upstream.repoUrl} rel="noreferrer">
+            {upstream.repo}
+          </a>{" "}
+          (
+          <a href={upstream.licenseUrl} rel="noreferrer">
+            MIT license
+          </a>
+          ). Install every skill at once in Omnyo or download the whole package.
+        </p>
+      </div>
+      <div className="mk-detail-cta">
+        <a
+          className="btn mk-btn-brand"
+          href={`omnyo://skills/import/${skillPack.slug}/${skillPack.sha256}`}
+          onClick={() =>
+            sendSiteUsage({ name: "install_intent", kind: "skill" })
+          }
+        >
+          Install all {skillPack.skillCount} in Omnyo
+        </a>
+        <a className="btn" href={skillPack.packFilePath} download>
+          Download pack
+        </a>
+        <a className="btn" href={skillPack.zipFilePath} download>
+          Download ZIP
+        </a>
+        <a className="btn btn-ghost" href={skillPack.path}>
+          Browse all {skillPack.skillCount} skills
+        </a>
+      </div>
+    </section>
   );
 }
 
 function SkillFile({
   skill,
   preview,
+  skillPack,
 }: {
   skill: PublicSkill & { kind: "skill" };
   preview: MarketplaceDetail["preview"];
+  skillPack?: MarketplaceSkillPack;
 }) {
   const owned = skill.source === "omnyo";
   const source = owned ? new URL(skill.sourceUrl).pathname : skill.sourceUrl;
@@ -275,9 +394,26 @@ function SkillFile({
     <section className="mk-file" aria-label="SKILL.md preview">
       <header>
         <span className="mk-file-name">
-          SKILL.md <small>v{skill.revision}</small>
+          SKILL.md{" "}
+          <small>{owned ? `v${skill.revision}` : revisionLabel(skill)}</small>
+          {skillPack && skillPack.supportingFiles.length > 0 ? (
+            <small>· Includes {skillPack.supportingFiles.join(", ")}</small>
+          ) : null}
         </span>
-        <a href={source}>Open the full file</a>
+        <span className="mk-file-actions">
+          {skillPack ? (
+            <>
+              <a href={skillPack.itemFilePath} download>
+                Download SKILL.md
+              </a>
+              <a href={source} rel="noreferrer">
+                Open on GitHub
+              </a>
+            </>
+          ) : (
+            <a href={source}>Open the full file</a>
+          )}
+        </span>
       </header>
       <pre>
         <code>
@@ -357,6 +493,7 @@ export function MarketplaceDetailPage({
   related,
   preview,
   packResearch,
+  skillPack,
 }: MarketplaceDetail) {
   useEffect(() => {
     sendSiteUsage({ name: "listing_open", kind: item.kind });
@@ -370,7 +507,8 @@ export function MarketplaceDetailPage({
           <Crumbs item={item} />
           {item.kind === "skill" ? (
             <>
-              <SkillHero skill={item} />
+              <SkillHero skill={item} skillPack={skillPack} />
+              {skillPack ? <SkillPackBanner skillPack={skillPack} /> : null}
               {packResearch ? (
                 <section className="mk-section" aria-labelledby="mk-research">
                   <header className="mk-section-head">
@@ -384,7 +522,7 @@ export function MarketplaceDetailPage({
                   </header>
                 </section>
               ) : null}
-              <SkillFile skill={item} preview={preview} />
+              <SkillFile skill={item} preview={preview} skillPack={skillPack} />
               <InstallSection item={item} id="install" />
             </>
           ) : item.kind === "connector" ? (

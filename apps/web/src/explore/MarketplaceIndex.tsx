@@ -6,6 +6,7 @@ import { explorePath } from "./catalog";
 import {
   isAuxiliaryExploreKind,
   type MarketplaceItem,
+  type MarketplacePackSummary,
   type MarketplaceSearch,
 } from "./marketplace";
 import { isOmnyoEdition, marketplaceItemKey } from "./marketplace-view";
@@ -17,13 +18,16 @@ import {
   MarketplaceBand,
   MarketplaceHero,
   MarketplaceStats,
+  SkillPacksSection,
 } from "./MarketplaceStorefront";
 
 export function MarketplaceIndex({
   items,
+  packs = [],
   search,
 }: {
   items: readonly MarketplaceItem[];
+  packs?: readonly MarketplacePackSummary[];
   search: MarketplaceSearch;
 }) {
   const [filters, setFilters] = useState<MarketplaceSearch>(() =>
@@ -86,6 +90,7 @@ export function MarketplaceIndex({
             items={items}
             onFilter={(next) => applyFilters(next)}
           />
+          <SkillPacksSection packs={packs} />
           <CategoryCards
             items={items}
             current={filters.category}
@@ -96,6 +101,7 @@ export function MarketplaceIndex({
           <div ref={directory} className="mk-anchor">
             <MarketplaceDirectory
               items={items}
+              packs={packs}
               filters={filters}
               onChange={(next) => applyFilters(next, false)}
               selected={selected}

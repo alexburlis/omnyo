@@ -22,12 +22,37 @@ test("catalog preserves all three kinds and rejects unsafe or inconsistent desti
     { ...connector, slug: "other-plugin" },
     { ...workflow, sha256: "invalid" },
     { ...workflow, stateMachineTemplate: "../escape" },
+    {
+      ...skill,
+      source: "omnyo",
+      slug: "customer-lab",
+      detailPath: "/explore/skills/source/customer-lab",
+      packSlug: "other-pack",
+    },
+    { ...skill, packSlug: "documentation-writer" },
     { ...skill, category: "Unreviewed" },
   ])
     assert.equal(
       marketplaceCatalogSchema.safeParse({ schemaVersion: 1, items: [item] }).success,
       false,
     );
+  assert.equal(
+    marketplaceCatalogSchema.safeParse({
+      schemaVersion: 1,
+      items: [
+        {
+          ...skill,
+          source: "omnyo",
+          publisher: "Omnyo",
+          slug: "customer-lab",
+          detailPath: "/explore/skills/source/customer-lab",
+          revision: "1.0.0",
+          packSlug: "customer-lab",
+        },
+      ],
+    }).success,
+    true,
+  );
   assert.equal(
     marketplaceCatalogSchema.safeParse({ ...catalog, items: [skill, skill] }).success,
     false,
@@ -72,6 +97,36 @@ test("search requires every whitespace term and composes exact filters", () => {
 test("only the exact public source revision and digest receive the reviewed installer", () => {
   const expected = { "documentation-writer": "github/awesome-copilot/documentation-writer" };
   assert.deepEqual(matchReviewedSkills(catalog, curatedSnapshot), expected);
+
+  const seoSkills = [
+    ["intro", "content/intro", "ab0c45d620755f2adba9afab18bbfb8c6d0e686bcaa9fb8775f35ac242b09834"],
+    [
+      "domain-migration",
+      "seo/domain-migration",
+      "4ec4fe14aa30d7a17d4e3d44144022fee42558d0f7dd99ac04cb8eeb94448497",
+    ],
+    [
+      "internal-linking",
+      "seo/internal-linking",
+      "e1ca8bcb74af458e87e904732746180c0e8ecadd0bf74f658168ff76de803099",
+    ],
+  ].map(([slug, dir, sha256]) => ({
+    ...skill,
+    slug,
+    title: slug,
+    publisher: "Illyism/seo-skills",
+    category: "Marketing & growth",
+    detailPath: `/explore/skills/source/${slug}`,
+    sourceUrl: `https://github.com/Illyism/seo-skills/blob/8611e46c9252823953d743c0ba5dc55e9d8c4649/${dir}/SKILL.md`,
+    revision: "8611e46c9252823953d743c0ba5dc55e9d8c4649",
+    sha256,
+  }));
+
+  assert.deepEqual(matchReviewedSkills({ schemaVersion: 1, items: seoSkills }, curatedSnapshot), {
+    intro: "illyism/seo-skills/intro",
+    "domain-migration": "illyism/seo-skills/domain-migration",
+    "internal-linking": "illyism/seo-skills/internal-linking",
+  });
 
   for (const change of [
     { source: "omnyo" },

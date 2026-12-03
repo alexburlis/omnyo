@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import seoSkillsPack from "./seo-skills.json";
 import { workflowCatalog } from "../workflow-catalog/entries.server";
 import {
   filterMarketplaceItems,
@@ -20,7 +21,7 @@ describe("Marketplace catalog", () => {
     expect(marketplaceItems.filter(({ kind }) => kind === "skill")).toEqual(
       publicSkills.map((skill) => ({ ...skill, kind: "skill" })),
     );
-    expect(publicSkills).toHaveLength(518);
+    expect(publicSkills).toHaveLength(550);
     expect(
       marketplaceItems.flatMap((item) =>
         item.kind === "workflow"
@@ -122,5 +123,41 @@ describe("Marketplace catalog", () => {
         publisher: "Omnyo",
       }),
     ).toHaveLength(2);
+  });
+
+  it("includes all 32 Illyism/seo-skills entries pinned to MIT commit 8611e46 in both payloads", async () => {
+    const seoEntries = marketplaceItems.filter(
+      (item) =>
+        item.kind === "skill" && item.publisher === "Illyism/seo-skills",
+    );
+
+    const expectedSlugs = seoSkillsPack.skills.map((skill) => skill.id);
+
+    expect(expectedSlugs).toHaveLength(32);
+    expect(seoEntries.map((item) => item.slug)).toEqual(expectedSlugs);
+
+    for (const item of seoEntries) {
+      expect(item).toMatchObject({
+        kind: "skill",
+        source: "github",
+        category: "Marketing & growth",
+        publisher: "Illyism/seo-skills",
+        license: "MIT",
+        revision: "8611e46c9252823953d743c0ba5dc55e9d8c4649",
+      });
+    }
+
+    const legacyJson = (await marketplaceResponse(false).json()) as {
+      items: Array<{ slug: string }>;
+    };
+
+    const modernJson = (await marketplaceResponse(true).json()) as {
+      items: Array<{ slug: string }>;
+    };
+
+    for (const slug of expectedSlugs) {
+      expect(legacyJson.items.some((item) => item.slug === slug)).toBe(true);
+      expect(modernJson.items.some((item) => item.slug === slug)).toBe(true);
+    }
   });
 });

@@ -1,11 +1,18 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { marketplaceKinds, type MarketplaceKind } from "./marketplace";
-import { marketplaceDetail } from "./marketplace-detail.server";
+import {
+  listPublishedMarketplacePacks,
+  marketplaceDetail,
+} from "./marketplace-detail.server";
 import { marketplaceItems } from "./marketplace.server";
 
 export const loadMarketplace = createServerFn({ method: "GET" }).handler(
   () => marketplaceItems,
+);
+
+export const loadMarketplacePacks = createServerFn({ method: "GET" }).handler(
+  () => listPublishedMarketplacePacks(),
 );
 
 export const loadMarketplaceDetail = createServerFn({ method: "GET" })

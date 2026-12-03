@@ -22,9 +22,9 @@ async function archive(entries) {
 }
 
 test("catalog pins every source and binds each use-once approval to exact instructions", () => {
-  assert.equal(curatedEntries.length, 22);
+  assert.equal(curatedEntries.length, 25);
   assert.equal(curatedEntries.filter((entry) => entry.useOnce).length, 8);
-  assert.equal(new Set(curatedEntries.map((entry) => entry.id)).size, 22);
+  assert.equal(new Set(curatedEntries.map((entry) => entry.id)).size, 25);
 
   for (const entry of curatedEntries) {
     assert.equal(entry.useOnce, entry.useOnceReview !== null);

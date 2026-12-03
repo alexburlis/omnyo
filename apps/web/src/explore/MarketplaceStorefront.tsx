@@ -6,6 +6,7 @@ import {
   filterMarketplaceItems,
   marketplaceHref,
   type MarketplaceItem,
+  type MarketplacePackSummary,
   type MarketplaceSearch,
 } from "./marketplace";
 import {
@@ -485,6 +486,77 @@ export function FeaturedBento({
             ))}
           </ol>
         </div>
+      </div>
+    </section>
+  );
+}
+
+export function SkillPacksSection({
+  packs,
+}: {
+  packs: readonly MarketplacePackSummary[];
+}) {
+  if (!packs.length) return null;
+
+  return (
+    <section className="mk-section" aria-labelledby="mk-packs">
+      <header className="mk-section-head">
+        <span className="mk-kicker">Skill packs</span>
+        <h2 id="mk-packs">One-click skill collections</h2>
+        <p>
+          Install every skill in a collection inside Omnyo, or download the full
+          pack or ZIP in one click.
+        </p>
+      </header>
+      <div className="mk-packs-grid">
+        {packs.map((pack) => (
+          <article className="mk-tile mk-pack-card" key={pack.slug}>
+            <span className="mk-tile-kind">
+              {pack.skillCount} skills · {pack.license}
+            </span>
+            <h3>
+              <a href={pack.path}>{pack.title}</a>
+            </h3>
+            <p className="mk-tile-text">{pack.summary}</p>
+            {pack.upstream ? (
+              <p className="mk-pack-credit">
+                By{" "}
+                <a
+                  href={pack.upstream.websiteUrl ?? pack.upstream.authorUrl}
+                  rel="noreferrer"
+                >
+                  {pack.upstream.author}
+                </a>{" "}
+                ·{" "}
+                <a href={pack.upstream.repoUrl} rel="noreferrer">
+                  {pack.upstream.repo}
+                </a>
+              </p>
+            ) : null}
+            <div className="mk-detail-cta">
+              <a
+                className="btn mk-btn-brand"
+                href={`omnyo://skills/import/${pack.slug}/${pack.sha256}`}
+                onClick={() =>
+                  sendSiteUsage({ name: "install_intent", kind: "skill" })
+                }
+              >
+                {pack.upstream
+                  ? `Install all ${pack.skillCount} in Omnyo`
+                  : "Install in Omnyo"}
+              </a>
+              <a className="btn" href={pack.packFilePath} download>
+                Download pack
+              </a>
+              <a className="btn" href={pack.zipFilePath} download>
+                Download ZIP
+              </a>
+              <a className="btn btn-ghost" href={pack.path}>
+                Browse skills
+              </a>
+            </div>
+          </article>
+        ))}
       </div>
     </section>
   );

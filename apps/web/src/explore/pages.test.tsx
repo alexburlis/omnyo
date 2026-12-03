@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -74,6 +76,273 @@ it("finds Customer Lab in the Marketplace and serves its cited six-skill pack", 
   ]);
   expect(pack.skills[0].files[0].content).toContain(paper);
   expect(pack.skills[5].files[0].content).toContain(paper);
+});
+
+function readZipPaths(bytes: Uint8Array): Map<string, string> {
+  const view = Buffer.from(bytes);
+  const out = new Map<string, string>();
+  let cursor = 0;
+
+  while (
+    cursor + 4 <= view.length &&
+    view.readUInt32LE(cursor) === 0x04034b50
+  ) {
+    const compressedSize = view.readUInt32LE(cursor + 18);
+    const nameLength = view.readUInt16LE(cursor + 26);
+    const extraLength = view.readUInt16LE(cursor + 28);
+    const nameStart = cursor + 30;
+    const dataStart = nameStart + nameLength + extraLength;
+
+    const entryPath = view
+      .subarray(nameStart, nameStart + nameLength)
+      .toString("utf8");
+
+    const content = inflateRawSync(
+      view.subarray(dataStart, dataStart + compressedSize),
+    ).toString("utf8");
+
+    out.set(entryPath, content);
+    cursor = dataStart + compressedSize;
+  }
+
+  return out;
+}
+
+describe("Illyism SEO Skills store integration", () => {
+  it("renders /explore/skills/seo-skills with credit, repo link, pack downloads, and all 32 individual controls", () => {
+    const detail = catalog.skillDetail("seo-skills");
+
+    if (!detail) throw new Error("Missing seo-skills pack");
+
+    const markup = renderToStaticMarkup(<ExploreSkillPage {...detail} />);
+    const { sha256 } = detail.release;
+
+    expect(markup).toContain("SEO Skills by Ilias Ism");
+    expect(markup).toContain("Ilias Ism");
+    expect(markup).toContain('href="https://il.ly"');
+    expect(markup).toContain('href="https://github.com/Illyism/seo-skills"');
+    expect(markup).toContain(
+      `href="omnyo://skills/import/seo-skills/${sha256}"`,
+    );
+    expect(markup).toContain(
+      `href="/explore/skills/seo-skills/file/${sha256}" download=""`,
+    );
+    expect(markup).toContain(
+      `href="/explore/skills/seo-skills/zip/${sha256}" download=""`,
+    );
+    expect(markup).toContain("All 32 skills included");
+
+    for (const skill of detail.items) {
+      expect(markup).toContain(
+        `href="omnyo://skills/source/${skill.id}/${skill.sha256}"`,
+      );
+      expect(markup).toContain(
+        `href="/explore/skills/seo-skills/item/${skill.id}/${skill.sha256}" download=""`,
+      );
+      expect(markup).toContain(
+        `href="/explore/skills/seo-skills/item/${skill.id}/${skill.sha256}?format=zip" download=""`,
+      );
+      expect(markup).toContain(`href="${skill.sourceUrl}"`);
+    }
+
+    expect(markup).toContain(
+      'href="/explore/skills/seo-skills/item/domain-migration/' +
+        detail.items.find((item) => item.id === "domain-migration")?.sha256 +
+        '?format=pack" download=""',
+    );
+  });
+
+  it("renders individual SEO skill pages with preview, credit, repo link, and one-click single and pack downloads", () => {
+    const seoDetail = catalog.skillDetail("seo-skills");
+
+    if (!seoDetail) throw new Error("Missing seo-skills pack");
+
+    const roast = marketplaceDetail("skill", "seo-roast");
+
+    if (!roast || roast.item.kind !== "skill") {
+      throw new Error("Missing seo-roast listing");
+    }
+
+    const roastMarkup = renderToStaticMarkup(
+      <MarketplaceDetailPage {...roast} />,
+    );
+
+    expect(roast.preview).not.toBeNull();
+    expect(roastMarkup).toContain("Ilias Ism");
+    expect(roastMarkup).toContain(
+      'href="https://github.com/Illyism/seo-skills"',
+    );
+    expect(roastMarkup).toContain(`href="${roast.item.sourceUrl}"`);
+    expect(roastMarkup).toContain(
+      `href="/explore/skills/seo-skills/item/seo-roast/${roast.item.sha256}" download=""`,
+    );
+    expect(roastMarkup).toContain(
+      `href="/explore/skills/seo-skills/item/seo-roast/${roast.item.sha256}?format=zip" download=""`,
+    );
+    expect(roastMarkup).toContain(
+      `href="omnyo://skills/import/seo-skills/${seoDetail.release.sha256}"`,
+    );
+    expect(roastMarkup).toContain(
+      `href="/explore/skills/seo-skills/zip/${seoDetail.release.sha256}" download=""`,
+    );
+
+    const migration = marketplaceDetail("skill", "domain-migration");
+
+    if (!migration || migration.item.kind !== "skill") {
+      throw new Error("Missing domain-migration listing");
+    }
+
+    const migrationMarkup = renderToStaticMarkup(
+      <MarketplaceDetailPage {...migration} />,
+    );
+
+    expect(migrationMarkup).toContain("Includes scripts/verify-redirects.sh");
+    expect(migrationMarkup).toContain(
+      `href="/explore/skills/seo-skills/item/domain-migration/${migration.item.sha256}?format=pack" download=""`,
+    );
+  });
+
+  it("serves valid .omnyoskillpack, ZIP, and individual skill downloads with exact digests", async () => {
+    const detail = catalog.skillDetail("seo-skills");
+
+    if (!detail) throw new Error("Missing seo-skills pack");
+
+    const packSha = detail.release.sha256;
+
+    const packRes = catalog.skillFileResponse("seo-skills", packSha);
+
+    expect(packRes.status).toBe(200);
+    expect(packRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="seo-skills.omnyoskillpack"',
+    );
+
+    const packBody = (await packRes.json()) as {
+      publisher: string;
+      slug: string;
+      skills: Array<{
+        id: string;
+        files: Array<{ path: string; content: string }>;
+      }>;
+    };
+
+    expect(packBody.publisher).toBe("omnyo");
+    expect(packBody.slug).toBe("seo-skills");
+    expect(packBody.skills).toHaveLength(32);
+
+    const zipRes = catalog.skillZipResponse("seo-skills", packSha);
+
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers.get("content-type")).toBe("application/zip");
+    expect(zipRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="seo-skills.zip"',
+    );
+
+    const zipEntries = readZipPaths(new Uint8Array(await zipRes.arrayBuffer()));
+
+    expect(zipEntries.get("seo-skills/LICENSE.md")).toContain(
+      "Copyright (c) 2026 Ilias Ism",
+    );
+    expect(
+      zipEntries.has("seo-skills/domain-migration/scripts/verify-redirects.sh"),
+    ).toBe(true);
+    expect(
+      zipEntries.has(
+        "seo-skills/internal-linking/scripts/internal-link-graph.mjs",
+      ),
+    ).toBe(true);
+    expect(zipEntries.has("seo-skills/intro/examples.md")).toBe(true);
+
+    for (const skill of detail.items) {
+      expect(zipEntries.has(`seo-skills/${skill.id}/SKILL.md`)).toBe(true);
+    }
+
+    expect(catalog.skillZipResponse("seo-skills", "0".repeat(64)).status).toBe(
+      404,
+    );
+
+    const roastItem = detail.items.find((item) => item.id === "seo-roast");
+
+    const migrationItem = detail.items.find(
+      (item) => item.id === "domain-migration",
+    );
+
+    if (!roastItem || !migrationItem) throw new Error("Missing test items");
+
+    const mdRes = catalog.skillItemResponse(
+      "seo-skills",
+      "seo-roast",
+      roastItem.sha256,
+      "md",
+    );
+
+    expect(mdRes.status).toBe(200);
+    expect(mdRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="seo-roast.md"',
+    );
+
+    const mdText = await mdRes.text();
+
+    expect(createHash("sha256").update(mdText).digest("hex")).toBe(
+      roastItem.sha256,
+    );
+
+    const singlePackRes = catalog.skillItemResponse(
+      "seo-skills",
+      "domain-migration",
+      migrationItem.sha256,
+      "pack",
+    );
+
+    expect(singlePackRes.status).toBe(200);
+    expect(singlePackRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="domain-migration.omnyoskillpack"',
+    );
+
+    const singlePack = (await singlePackRes.json()) as {
+      slug: string;
+      skills: Array<{ id: string; files: Array<{ path: string }> }>;
+    };
+
+    expect(singlePack.slug).toBe("domain-migration");
+    expect(singlePack.skills[0]?.files.map((file) => file.path)).toEqual(
+      expect.arrayContaining([
+        "SKILL.md",
+        "scripts/verify-redirects.sh",
+        "LICENSE.md",
+      ]),
+    );
+
+    const singleZipRes = catalog.skillItemResponse(
+      "seo-skills",
+      "domain-migration",
+      migrationItem.sha256,
+      "zip",
+    );
+
+    expect(singleZipRes.status).toBe(200);
+
+    const singleZipEntries = readZipPaths(
+      new Uint8Array(await singleZipRes.arrayBuffer()),
+    );
+
+    expect(
+      singleZipEntries.has("domain-migration/scripts/verify-redirects.sh"),
+    ).toBe(true);
+    expect(singleZipEntries.has("domain-migration/LICENSE.md")).toBe(true);
+
+    expect(
+      catalog.skillItemResponse("seo-skills", "seo-roast", "0".repeat(64), "md")
+        .status,
+    ).toBe(404);
+    expect(
+      catalog.skillItemResponse(
+        "seo-skills",
+        "missing-skill",
+        roastItem.sha256,
+        "md",
+      ).status,
+    ).toBe(404);
+  });
 });
 
 function withNavigation(

@@ -1,13 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { resultCountBucket, sendSiteUsage } from "../analytics/usage";
 
-import { EXPLORE_QUERY_MAX_LENGTH, explorePath } from "./catalog";
+import {
+  EXPLORE_QUERY_MAX_LENGTH,
+  explorePath,
+  exploreSkillItemFilePath,
+} from "./catalog";
 import {
   filterMarketplaceItems,
   marketplaceHref,
   marketplaceKinds,
   marketplaceLabels,
   type MarketplaceItem,
+  type MarketplacePackSummary,
   type MarketplaceSearch,
 } from "./marketplace";
 import {
@@ -86,6 +91,7 @@ function toggled(
 
 export function MarketplaceDirectory({
   items,
+  packs = [],
   filters,
   onChange,
   selected,
@@ -94,6 +100,7 @@ export function MarketplaceDirectory({
   onCloseSheet,
 }: {
   items: readonly MarketplaceItem[];
+  packs?: readonly MarketplacePackSummary[];
   filters: MarketplaceSearch;
   onChange: (search: MarketplaceSearch) => void;
   selected: MarketplaceItem | undefined;
@@ -192,6 +199,10 @@ export function MarketplaceDirectory({
     }));
 
   const query = filters.q ?? "";
+
+  const publisherPack = filters.publisher
+    ? packs.find((pack) => pack.upstream?.repo === filters.publisher)
+    : undefined;
 
   return (
     <section
@@ -380,6 +391,57 @@ export function MarketplaceDirectory({
               </span>
             ) : null}
           </div>
+          {publisherPack?.upstream ? (
+            <div className="mk-pack-banner">
+              <div>
+                <strong>{publisherPack.title}</strong>
+                <p>
+                  {publisherPack.skillCount} skills by{" "}
+                  <a
+                    href={
+                      publisherPack.upstream.websiteUrl ??
+                      publisherPack.upstream.authorUrl
+                    }
+                    rel="noreferrer"
+                  >
+                    {publisherPack.upstream.author}
+                  </a>{" "}
+                  ·{" "}
+                  <a href={publisherPack.upstream.repoUrl} rel="noreferrer">
+                    {publisherPack.upstream.repo}
+                  </a>
+                </p>
+              </div>
+              <div className="mk-detail-cta">
+                <a
+                  className="btn mk-btn-brand btn-sm"
+                  href={`omnyo://skills/import/${publisherPack.slug}/${publisherPack.sha256}`}
+                  onClick={() =>
+                    sendSiteUsage({ name: "install_intent", kind: "skill" })
+                  }
+                >
+                  Install all {publisherPack.skillCount} in Omnyo
+                </a>
+                <a
+                  className="btn btn-sm"
+                  href={publisherPack.packFilePath}
+                  download
+                >
+                  Download pack
+                </a>
+                <a
+                  className="btn btn-sm"
+                  href={publisherPack.zipFilePath}
+                  download
+                >
+                  Download ZIP
+                </a>
+                <a className="btn btn-ghost btn-sm" href={publisherPack.path}>
+                  Browse pack
+                </a>
+              </div>
+            </div>
+          ) : null}
           {visible.length ? (
             <ul className="mk-rows">
               {visible.map((item) => (
@@ -455,6 +517,7 @@ export function MarketplaceDirectory({
         {selected ? (
           <ListingDetail
             item={selected}
+            packs={packs}
             open={sheetOpen}
             onClose={onCloseSheet}
           />
@@ -466,14 +529,51 @@ export function MarketplaceDirectory({
 
 function ListingDetail({
   item,
+  packs,
   open,
   onClose,
 }: {
   item: MarketplaceItem;
+  packs: readonly MarketplacePackSummary[];
   open: boolean;
   onClose: () => void;
 }) {
   const [primary, secondary] = marketplaceActions(item);
+
+  const pack =
+    item.kind === "skill"
+      ? packs.find((candidate) =>
+          item.source === "github"
+            ? candidate.upstream?.repo === item.publisher &&
+              candidate.skills.some((skill) => skill.id === item.slug)
+            : item.packSlug === candidate.slug,
+        )
+      : undefined;
+
+  const packSkill =
+    item.kind === "skill"
+      ? pack?.skills.find((skill) => skill.id === item.slug)
+      : undefined;
+
+  const hasSupport = (packSkill?.supportingFiles.length ?? 0) > 0;
+
+  const packSecondary =
+    item.kind === "skill" &&
+    item.source === "github" &&
+    pack !== undefined &&
+    packSkill !== undefined
+      ? {
+          label: hasSupport ? "Download skill pack" : "Download SKILL.md",
+          href: exploreSkillItemFilePath(
+            pack.slug,
+            item.slug,
+            packSkill.sha256,
+            hasSupport ? "pack" : "md",
+          ),
+          download: "",
+          external: false,
+        }
+      : secondary;
 
   const kindLabel =
     item.kind === "skill"
@@ -506,6 +606,25 @@ function ListingDetail({
           `Screened from github.com/${item.publisher} at the pinned revision below. The publisher’s own README describes it in full.`}
       </p>
       <dl className="mk-facts">
+        {pack?.upstream ? (
+          <>
+            <dt>Author</dt>
+            <dd>
+              <a
+                href={pack.upstream.websiteUrl ?? pack.upstream.authorUrl}
+                rel="noreferrer"
+              >
+                {pack.upstream.author}
+              </a>
+            </dd>
+            <dt>Repository</dt>
+            <dd className="mk-mono">
+              <a href={pack.upstream.repoUrl} rel="noreferrer">
+                {pack.upstream.repo}
+              </a>
+            </dd>
+          </>
+        ) : null}
         <dt>Publisher</dt>
         <dd className="mk-mono">{item.publisher}</dd>
         {item.kind === "skill" ? (
@@ -553,17 +672,41 @@ function ListingDetail({
             {primary.label}
           </a>
         ) : null}
-        {secondary ? (
+        {packSecondary ? (
           <a
             className="btn btn-ghost"
-            href={secondary.href}
-            download={secondary.download}
-            rel={secondary.external ? "noreferrer" : undefined}
+            href={packSecondary.href}
+            download={packSecondary.download}
+            rel={packSecondary.external ? "noreferrer" : undefined}
           >
-            {secondary.label}
+            {packSecondary.label}
           </a>
         ) : null}
       </div>
+      {item.kind === "skill" &&
+      item.source === "github" &&
+      pack &&
+      packSkill ? (
+        <div className="mk-detail-links">
+          <a
+            href={exploreSkillItemFilePath(
+              pack.slug,
+              item.slug,
+              packSkill.sha256,
+              "zip",
+            )}
+            download
+          >
+            Download ZIP
+          </a>
+          <a href={item.sourceUrl} rel="noreferrer">
+            View on GitHub
+          </a>
+          <a href={pack.path}>
+            All {pack.skillCount} in {pack.title}
+          </a>
+        </div>
+      ) : null}
       <a className="mk-detail-page" href={item.detailPath}>
         Open the full listing <span aria-hidden="true">→</span>
       </a>

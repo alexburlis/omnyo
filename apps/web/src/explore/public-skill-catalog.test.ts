@@ -19,9 +19,9 @@ describe("public Explore skills", () => {
     const external = publicSkills.filter((skill) => skill.source === "github");
     const owned = publicSkills.filter((skill) => skill.source === "omnyo");
 
-    expect(external).toHaveLength(501);
+    expect(external).toHaveLength(533);
     expect(owned).toHaveLength(17);
-    expect(new Set(publicSkills.map((skill) => skill.slug)).size).toBe(518);
+    expect(new Set(publicSkills.map((skill) => skill.slug)).size).toBe(550);
 
     for (const skill of external) {
       expect(skill.sourceUrl).toMatch(
@@ -68,7 +68,7 @@ describe("public Explore skills", () => {
     ]);
     expect(found).toMatchObject({
       total: 1,
-      catalogTotal: 518,
+      catalogTotal: 550,
       page: 1,
       lastPage: 1,
     });
