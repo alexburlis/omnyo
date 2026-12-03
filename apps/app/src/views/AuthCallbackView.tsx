@@ -13,14 +13,9 @@ const STATUS_CONTENT = {
 } as const;
 
 export function resolveAuthCallbackContent(statusParam: string | null) {
-  const key = (statusParam ?? "success").toLowerCase();
-  const entry = STATUS_CONTENT[key as keyof typeof STATUS_CONTENT];
+  const status = statusParam?.toLowerCase() === "error" ? "error" : "success";
 
-  return {
-    status: key === "error" ? ("error" as const) : ("success" as const),
-    title: entry.title,
-    message: entry.message,
-  };
+  return { status, ...STATUS_CONTENT[status] };
 }
 
 export function AuthCallbackView() {
