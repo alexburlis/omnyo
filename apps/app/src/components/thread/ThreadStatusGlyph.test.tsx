@@ -19,7 +19,7 @@ describe("ThreadStatusGlyph", () => {
     ["runtime", "Working", null],
     ["open", "Done", "CircleCheck"],
     ["external", "External", "Sent"],
-    ["ready-to-archive", "Ready to archive", "CircleCheckSolid"],
+    ["ready-to-archive", "Ready to archive", "Archive"],
     ["draft", "Thread has unsubmitted draft", "Edit"],
   ] satisfies [PluginSidebarThreadIndicator, string, string | null][])(
     "draws %s as a labelled %s glyph",

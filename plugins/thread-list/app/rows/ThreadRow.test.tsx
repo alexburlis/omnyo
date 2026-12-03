@@ -35,11 +35,7 @@ import {
   getCollapsedChildActivity,
   NO_COLLAPSED_CHILD_ACTIVITY,
 } from "../model/thread-activity.js";
-import {
-  makeSidebarEnvironment,
-  makeSidebarThread,
-  makeSidebarWork,
-} from "../model/fixtures.js";
+import { makeSidebarThread, makeSidebarWork } from "../model/fixtures.js";
 import { sidebarShowProviderIconsAtom } from "../preferences/atoms.js";
 import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
@@ -349,15 +345,6 @@ function statusGlyph(): HTMLElement {
   }
 
   return glyph;
-}
-
-function openActionsMenu() {
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Thread actions" }),
-    {
-      button: 0,
-    },
-  );
 }
 
 function deferred() {
@@ -1508,7 +1495,7 @@ describe("ThreadRow", () => {
     },
   );
 
-  it("shows the yellow unread indicator beside Working for an active child", () => {
+  it("shows the blue unread dot beside Working for an active child", () => {
     renderThreadRow({
       thread: createThread({
         status: "active",
@@ -1519,7 +1506,7 @@ describe("ThreadRow", () => {
     });
     expect(renderedIndicators()).toEqual(["runtime"]);
     expect(screen.getByRole("img", { name: "Unread" }).classList).toContain(
-      "bg-attention",
+      "bg-timeline-accent",
     );
   });
 

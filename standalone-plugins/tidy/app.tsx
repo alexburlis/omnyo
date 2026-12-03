@@ -186,7 +186,7 @@ function formatAge(timestamp: number): string {
 /* -------------------------------------------------- row decoration -- */
 
 const ROW_STATUS: PluginComposerThreadRowStatus = {
-  icon: "CircleCheckSolid",
+  icon: "Archive",
   label: "Ready to archive",
   tone: "success",
 };

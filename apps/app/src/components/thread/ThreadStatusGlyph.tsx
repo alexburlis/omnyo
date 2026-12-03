@@ -234,7 +234,7 @@ export function ThreadStatusGlyph({
     case "ready-to-archive":
       return (
         <Icon
-          name="CircleCheckSolid"
+          name="Archive"
           className={cn(SIDEBAR_SUCCESS_STATUS_COLOR_CLASS, iconSizeClass)}
           aria-label={threadIndicatorLabel(kind) ?? undefined}
         />

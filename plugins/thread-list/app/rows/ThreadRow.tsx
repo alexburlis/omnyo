@@ -1010,7 +1010,7 @@ function ThreadRowComponent({
             data-sidebar-thread-unread=""
             role="img"
             aria-label="Unread"
-            className="pointer-events-none size-1.5 shrink-0 rounded-full bg-attention"
+            className="pointer-events-none size-2 shrink-0 rounded-full bg-timeline-accent"
           />
         ) : null}
         {crossProjectLabel !== null ? (
