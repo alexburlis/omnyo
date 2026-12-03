@@ -15,9 +15,8 @@ message. An agent can run `omnyo canvas on` inside its own chat. Both routes del
 the board brief. Turning Canvas off keeps its content.
 
 On desktop, Canvas opens beside its own chat. The header button reopens it.
-Pinch on a trackpad, or hold ⌘/Ctrl while scrolling, to zoom around the pointer.
-Scroll with two fingers in any direction, drag the background, or hold the middle
-mouse button to pan. Shift + mouse wheel pans horizontally. The zoom buttons at
+Scroll or pinch to zoom around the pointer, and drag the background or hold the
+middle mouse button to pan. Shift + scroll pans horizontally. The zoom buttons at
 the bottom right use the viewport center, and clicking the percentage between them
 fits the board. The padded minimap, **Jump to latest** and full-screen controls
 help you navigate.

@@ -156,10 +156,11 @@ function worldAt(world: HTMLElement, x: number, y: number) {
 }
 
 it.each([
-  { deltaMode: 0, deltaY: 80, metaKey: true },
-  { deltaMode: 1, deltaY: 3, metaKey: true },
-  { deltaMode: 2, deltaY: 0.08, metaKey: true },
+  { deltaMode: 0, deltaY: 80 },
+  { deltaMode: 1, deltaY: 3 },
+  { deltaMode: 2, deltaY: 0.08 },
   { deltaMode: 0, deltaY: 12, ctrlKey: true },
+  { deltaMode: 0, deltaY: 80, metaKey: true },
 ])("returns to the same view through repeated wheel zoom cycles: %j", (input) => {
   const { surface, world } = setup();
   const initial = viewport(world);
@@ -185,43 +186,56 @@ it.each([
   }
 });
 
-it("pans with two-finger scroll on both axes without zooming", () => {
+it("zooms on plain scroll around the pointer and pans on Shift+wheel or horizontal wheel", () => {
   const { surface, world } = setup();
   const start = viewport(world);
+  const pointer = worldAt(world, 30, 30);
 
-  fireEvent.wheel(surface, { deltaX: 30, deltaY: 50, clientX: 130, clientY: 80 });
+  fireEvent.wheel(surface, { deltaX: 30, deltaY: -100, clientX: 130, clientY: 80 });
+  expect(viewport(world).zoom).toBeGreaterThan(start.zoom);
+  expect(worldAt(world, 30, 30).x).toBeCloseTo(pointer.x);
+  expect(worldAt(world, 30, 30).y).toBeCloseTo(pointer.y);
+
+  fireEvent.wheel(surface, { deltaX: -30, deltaY: 100, clientX: 130, clientY: 80 });
   expect(viewport(world)).toEqual({
-    zoom: start.zoom,
-    x: expect.closeTo(start.x - 30),
-    y: expect.closeTo(start.y - 50),
+    zoom: expect.closeTo(start.zoom),
+    x: expect.closeTo(start.x),
+    y: expect.closeTo(start.y),
   });
 
   fireEvent.wheel(surface, { deltaY: 3, deltaMode: 1, shiftKey: true });
   expect(viewport(world)).toEqual({
     zoom: start.zoom,
+    x: expect.closeTo(start.x - 48),
+    y: expect.closeTo(start.y),
+  });
+
+  fireEvent.wheel(surface, { deltaX: 30, deltaY: 0 });
+  expect(viewport(world)).toEqual({
+    zoom: start.zoom,
     x: expect.closeTo(start.x - 78),
-    y: expect.closeTo(start.y - 50),
+    y: expect.closeTo(start.y),
   });
 });
 
 it("keeps wheel zoom-out under the pointer, including after resize", () => {
   const { surface, world, resize } = setup();
   const pointer = worldAt(world, 30, 30);
-  fireEvent.wheel(surface, { deltaY: 100, ctrlKey: true, clientX: 130, clientY: 80 });
+  fireEvent.wheel(surface, { deltaY: 100, clientX: 130, clientY: 80 });
   expect(worldAt(world, 30, 30).x).toBeCloseTo(pointer.x);
   expect(worldAt(world, 30, 30).y).toBeCloseTo(pointer.y);
 
   resize(1000, 800);
   const resizedPointer = worldAt(world, 800, 700);
-  fireEvent.wheel(surface, { deltaY: 100, ctrlKey: true, clientX: 900, clientY: 750 });
+  fireEvent.wheel(surface, { deltaY: 100, clientX: 900, clientY: 750 });
   expect(worldAt(world, 800, 700).x).toBeCloseTo(resizedPointer.x);
   expect(worldAt(world, 800, 700).y).toBeCloseTo(resizedPointer.y);
 
   for (let i = 0; i < 10; i += 1)
-    fireEvent.wheel(surface, { deltaY: 1000, ctrlKey: true, clientX: 130, clientY: 80 });
+    fireEvent.wheel(surface, { deltaY: 1000, clientX: 130, clientY: 80 });
   const clamped = viewport(world);
   expect(clamped.zoom).toBe(minZoom);
-  fireEvent.wheel(surface, { deltaY: 1000, ctrlKey: true, clientX: 900, clientY: 750 });
+  fireEvent.wheel(surface, { deltaY: 1000, clientX: 900, clientY: 750 });
   expect(viewport(world)).toEqual({
     zoom: clamped.zoom,
     x: expect.closeTo(clamped.x),
@@ -232,20 +246,56 @@ it("keeps wheel zoom-out under the pointer, including after resize", () => {
 it("keeps wheel zoom-in under the pointer", () => {
   const { surface, world } = setup();
   const pointer = worldAt(world, 30, 30);
-  fireEvent.wheel(surface, { deltaY: -100, metaKey: true, clientX: 130, clientY: 80 });
+  fireEvent.wheel(surface, { deltaY: -100, clientX: 130, clientY: 80 });
   expect(worldAt(world, 30, 30).x).toBeCloseTo(pointer.x);
   expect(worldAt(world, 30, 30).y).toBeCloseTo(pointer.y);
 
   for (let i = 0; i < 10; i += 1)
-    fireEvent.wheel(surface, { deltaY: -1000, metaKey: true, clientX: 130, clientY: 80 });
+    fireEvent.wheel(surface, { deltaY: -1000, clientX: 130, clientY: 80 });
   const clamped = viewport(world);
   expect(clamped.zoom).toBe(2.5);
-  fireEvent.wheel(surface, { deltaY: -1000, metaKey: true, clientX: 900, clientY: 750 });
+  fireEvent.wheel(surface, { deltaY: -1000, clientX: 900, clientY: 750 });
   expect(viewport(world)).toEqual({
     zoom: clamped.zoom,
     x: expect.closeTo(clamped.x),
     y: expect.closeTo(clamped.y),
   });
+});
+
+it("scrolls inner scrollable panels on plain wheel while still zooming on pinch or at boundary", () => {
+  const { world } = setup();
+  const conversation = document.createElement("div");
+  conversation.className = "cnv-conversation";
+  conversation.style.overflowY = "auto";
+  Object.defineProperties(conversation, {
+    scrollHeight: { value: 400, configurable: true },
+    clientHeight: { value: 100, configurable: true },
+    scrollTop: { value: 0, writable: true, configurable: true },
+  });
+  world.appendChild(conversation);
+
+  const start = viewport(world);
+  const scrollDown = new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true });
+  conversation.dispatchEvent(scrollDown);
+  expect(scrollDown.defaultPrevented).toBe(false);
+  expect(viewport(world)).toEqual(start);
+
+  const pinchOverScrollable = new WheelEvent("wheel", {
+    deltaY: 40,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+
+  conversation.dispatchEvent(pinchOverScrollable);
+  expect(pinchOverScrollable.defaultPrevented).toBe(true);
+  const zoomedOut = viewport(world);
+  expect(zoomedOut.zoom).toBeLessThan(start.zoom);
+
+  const scrollPastTop = new WheelEvent("wheel", { deltaY: -40, bubbles: true, cancelable: true });
+  conversation.dispatchEvent(scrollPastTop);
+  expect(scrollPastTop.defaultPrevented).toBe(true);
+  expect(viewport(world).zoom).toBeGreaterThan(zoomedOut.zoom);
 });
 
 it("centers the minimap content with a ten-pixel inset and maps clicks back to the same node", () => {
@@ -298,7 +348,7 @@ function wheelData(overrides = {}) {
       clientX: 100,
       clientY: 80,
       pointerRevision: 0,
-      ctrlKey: true,
+      ctrlKey: false,
       metaKey: false,
       shiftKey: false,
       ...overrides,
@@ -403,10 +453,23 @@ it("relays only its own valid visual wheel events with scaled parent coordinates
       }),
     ),
   );
+  const afterPlainZoom = viewport(world);
+  expect(afterPlainZoom.zoom).toBeLessThan(unchanged.zoom);
+  expect(worldAt(world, 150, 140).x).toBeCloseTo(pointer.x);
+  expect(worldAt(world, 150, 140).y).toBeCloseTo(pointer.y);
+
+  act(() =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source,
+        data: wheelData({ ctrlKey: false, shiftKey: true, deltaX: 0, deltaY: 40 }),
+      }),
+    ),
+  );
   expect(viewport(world)).toEqual({
-    zoom: unchanged.zoom,
-    x: expect.closeTo(unchanged.x - 20),
-    y: expect.closeTo(unchanged.y - 40),
+    zoom: afterPlainZoom.zoom,
+    x: expect.closeTo(afterPlainZoom.x - 40),
+    y: expect.closeTo(afterPlainZoom.y),
   });
 });
 

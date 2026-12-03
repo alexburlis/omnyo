@@ -239,8 +239,15 @@ export function WorldSurface({
   const interactingStateRef = useRef(false);
   const coveredRectRef = useRef<Rect | null>(null);
 
-  const wheelTargetCacheRef = useRef<{ target: EventTarget | null; scrollable: boolean }>({
+  const wheelTargetCacheRef = useRef<{
+    target: EventTarget | null;
+    dirX: number;
+    dirY: number;
+    scrollable: boolean;
+  }>({
     target: null,
+    dirX: 0,
+    dirY: 0,
     scrollable: false,
   });
 
@@ -770,7 +777,7 @@ export function WorldSurface({
     wheelIdleTimerRef.current = window.setTimeout(() => {
       wheelIdleTimerRef.current = undefined;
       wheelActiveRef.current = false;
-      wheelTargetCacheRef.current = { target: null, scrollable: false };
+      wheelTargetCacheRef.current = { target: null, dirX: 0, dirY: 0, scrollable: false };
       updateInteractingDom();
       const latest = viewportRef.current;
 
@@ -1010,14 +1017,23 @@ export function WorldSurface({
     if (target === null) return;
 
     function wheel(event: WheelEvent) {
-      const zooming = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.deltaY !== 0;
+      const zooming = !event.shiftKey && event.deltaY !== 0;
 
-      if (!zooming && target !== null) {
+      if (!event.ctrlKey && !event.metaKey && target !== null) {
+        const horizontal = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
+        const vertical = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
+        const dirX = Math.sign(horizontal);
+        const dirY = Math.sign(vertical);
         const cached = wheelTargetCacheRef.current;
 
-        if (wheelActiveRef.current && cached.target === event.target) {
-          if (cached.scrollable) return;
-        } else {
+        const hitNonScrollable =
+          wheelActiveRef.current &&
+          !cached.scrollable &&
+          cached.target === event.target &&
+          cached.dirX === dirX &&
+          cached.dirY === dirY;
+
+        if (!hitNonScrollable) {
           const scrollable = scrollsInside(
             event.target,
             target,
@@ -1027,7 +1043,7 @@ export function WorldSurface({
             event.shiftKey,
           );
 
-          wheelTargetCacheRef.current = { target: event.target, scrollable };
+          wheelTargetCacheRef.current = { target: event.target, dirX, dirY, scrollable };
 
           if (scrollable) return;
         }
@@ -1507,7 +1523,7 @@ export function WorldSurface({
       data-canvas-grid={useCanvas2d ? "true" : undefined}
       data-detail={detail}
       role="region"
-      aria-label="Canvas board. Pinch or hold Command or Control while scrolling to zoom. Scroll with two fingers, drag the background or hold the middle mouse button to pan."
+      aria-label="Canvas board. Scroll or pinch to zoom. Drag the background, hold the middle mouse button, or hold Shift while scrolling to pan."
       onDoubleClick={(event) => {
         if (
           !(event.target instanceof Element) ||

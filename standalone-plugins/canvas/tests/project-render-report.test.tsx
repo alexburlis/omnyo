@@ -141,12 +141,12 @@ it("zooms into the real project modules while retaining one world and its neighb
   const closeZoom = world.style.getPropertyValue("--cnv-zoom");
   const closeTransform = world.style.transform;
 
-  fireEvent.wheel(surface, { deltaX: 12000, deltaY: 5000 });
+  fireEvent.wheel(surface, { deltaX: 12000, deltaY: 5000, shiftKey: true });
   expect(world.style.transform).not.toBe(closeTransform);
   expect(world.style.getPropertyValue("--cnv-zoom")).toBe(closeZoom);
   expect(within(world).getByText("Evidence sec_proj_beta")).toBe(content);
 
-  fireEvent.wheel(surface, { deltaX: -12000, deltaY: -5000 });
+  fireEvent.wheel(surface, { deltaX: -12000, deltaY: -5000, shiftKey: true });
   const readX = (transform: string) => Number.parseFloat(transform.slice("translate(".length));
   expect(readX(world.style.transform)).toBeCloseTo(readX(closeTransform));
   const returnedTransform = world.style.transform;
@@ -656,7 +656,7 @@ it("opens the configured home view from the Canvas row over a remembered camera,
   test.view.rerender(<test.Page compact={false} subPath="proj_reports/v/view_wall" />);
   await waitFor(() => expect(world.style.transform).not.toBe(remembered));
   const framed = world.style.transform;
-  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120 });
+  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120, shiftKey: true });
   await waitFor(() => expect(world.style.transform).not.toBe(framed));
   test.view.rerender(<test.Page compact={false} subPath="proj_reports/h" />);
   await waitFor(() =>
@@ -701,7 +701,7 @@ it("fits cold Overview Home to the same loaded bounds as a warm Home visit", asy
 
     if (!world || !surface) throw new Error("Missing project navigation surface");
     const cold = world.style.transform;
-    fireEvent.wheel(surface, { deltaX: 300, deltaY: 120 });
+    fireEvent.wheel(surface, { deltaX: 300, deltaY: 120, shiftKey: true });
     await waitFor(() => expect(world.style.transform).not.toBe(cold));
     const panned = world.style.transform;
     test.view.rerender(<test.Page compact={false} subPath="proj_reports/h" />);
@@ -920,7 +920,7 @@ it("fits Home against the collapsed World before its resize notification and pre
       `translate(${expected.x}px, ${expected.y}px) scale(${expected.zoom})`,
     ),
   );
-  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120 });
+  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120, shiftKey: true });
   const panned = world.style.transform;
   width = 1301;
   act(() => notifyResize());
@@ -938,7 +938,7 @@ it("fits Home against the collapsed World before its resize notification and pre
     ),
   );
   test.view.rerender(<test.Page compact={false} subPath="proj_reports/v/view_wall" />);
-  fireEvent.wheel(surface, { deltaX: 120, deltaY: 80 });
+  fireEvent.wheel(surface, { deltaX: 120, deltaY: 80, shiftKey: true });
   const interrupted = world.style.transform;
   await act(async () => {
     await new Promise<void>((resolve) =>

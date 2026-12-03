@@ -376,7 +376,7 @@ describe("side panel", () => {
     expect(document.querySelector('.cnv-world[data-animate="true"]')).toBeTruthy();
   });
 
-  it("zooms on pinch around the pointer and pans with two-finger scroll", async () => {
+  it("zooms on scroll and pinch around the pointer and pans with Shift", async () => {
     renderPanel("thr_zoom");
 
     await screen.findByText("Thread list under 1 s");
@@ -386,15 +386,24 @@ describe("side panel", () => {
     const world = () => surface.querySelector<HTMLElement>(".cnv-world")?.style.transform;
     const before = zoom();
 
-    fireEvent.wheel(surface, { deltaY: -20, ctrlKey: true });
+    fireEvent.wheel(surface, { deltaY: -200 });
     await waitFor(() =>
       expect(Number.parseInt(zoom() ?? "", 10)).toBeGreaterThan(Number.parseInt(before ?? "", 10)),
+    );
+
+    const afterScroll = zoom();
+
+    fireEvent.wheel(surface, { deltaY: -20, ctrlKey: true });
+    await waitFor(() =>
+      expect(Number.parseInt(zoom() ?? "", 10)).toBeGreaterThan(
+        Number.parseInt(afterScroll ?? "", 10),
+      ),
     );
 
     const zoomed = zoom();
     const transform = world();
 
-    fireEvent.wheel(surface, { deltaX: 40, deltaY: 120 });
+    fireEvent.wheel(surface, { deltaY: 120, shiftKey: true });
     await waitFor(() => expect(world()).not.toBe(transform));
     expect(zoom()).toBe(zoomed);
   });
