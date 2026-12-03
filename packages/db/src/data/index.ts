@@ -564,6 +564,7 @@ export {
   updateCoalescedQueuedThreadMessageInTransaction,
   listReadySystemNoticesOnBusyThreads,
   createUniqueQueuedThreadMessageInTransaction,
+  deleteQueuedRetriesForThreadInTransaction,
   deleteQueuedRetriesForThreadEventSuffixInTransaction,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   deleteQueuedThreadMessage,

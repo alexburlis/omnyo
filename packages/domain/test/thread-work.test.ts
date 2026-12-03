@@ -87,7 +87,73 @@ describe("shared chat work projection", () => {
           now: 1,
         },
       ),
-    ).toMatchObject({ kind: "wait", wait: { actor: { kind: "user" } } });
+    ).toMatchObject({
+      kind: "blocked",
+      blocker: { code: "retry-superseded", actor: { kind: "user" } },
+    });
+  });
+
+  it("classifies a Stop-paused queue message as Blocked rather than Waiting", () => {
+    expect(
+      queuedMessageWork(
+        {
+          id: "paused",
+          pausedAfterStop: true,
+          sendAt: 10_000,
+          waitingOn: { kind: "time" },
+        },
+        {
+          threadId: "thread",
+          threadStatus: "idle",
+          waitingForHost: false,
+          hasRequiredInput: false,
+          pluginAvailable: () => true,
+          now: 1,
+        },
+      ),
+    ).toMatchObject({
+      kind: "blocked",
+      blocker: {
+        code: "queue-paused",
+        reason: "Queue paused after Stop.",
+        actor: { kind: "user" },
+      },
+    });
+  });
+
+  it("projects blockers as Blocked below Failed and above Waiting", () => {
+    const blocker = {
+      id: "paused",
+      code: "queue-paused",
+      reason: "Queue paused after Stop.",
+      actor: { kind: "user" as const, id: null, label: "You" },
+    };
+
+    const wait = {
+      id: "w",
+      reason: "Waiting on CI.",
+      actor: { kind: "external" as const, id: null, label: "CI" },
+    };
+
+    const blocked = projectThreadWork(
+      evidence({ blockers: [blocker], waits: [wait] }),
+    );
+
+    expect(blocked.primary).toEqual({
+      label: "blocked",
+      reason: { code: "queue-paused", text: "Queue paused after Stop." },
+    });
+    expect(blocked.archive.eligible).toBe(false);
+    expect(blocked.nextActors).toEqual([blocker.actor, wait.actor]);
+
+    const failed = projectThreadWork(
+      evidence({
+        blockers: [blocker],
+        failures: [{ code: "run-failed", text: "Failed.", sourceId: "root" }],
+      }),
+    );
+
+    expect(failed.primary.label).toBe("failed");
   });
   it("does not roll a family up to Ready while another member's work is unknown", () => {
     const ready = projectThreadWork(evidence({ assessment }));

@@ -48,9 +48,38 @@ export function isInboxDomainRoot(row: InboxThreadRow): boolean {
   );
 }
 
+function listHandoffPredecessors(
+  db: DbQueryConnection,
+  ids: readonly string[],
+): Set<string> {
+  const predecessors = new Set<string>();
+
+  for (let offset = 0; offset < ids.length; offset += 400) {
+    const batch = ids.slice(offset, offset + 400);
+
+    for (const continuation of db
+      .select({ sourceId: threads.sourceThreadId })
+      .from(threads)
+      .where(
+        and(
+          inArray(threads.sourceThreadId, batch),
+          eq(threads.originKind, "handoff"),
+          isNull(threads.deletedAt),
+        ),
+      )
+      .all()) {
+      if (continuation.sourceId !== null)
+        predecessors.add(continuation.sourceId);
+    }
+  }
+
+  return predecessors;
+}
+
 export function listFamilyThreads(
   db: DbQueryConnection,
   rootIds: readonly string[],
+  options?: { excludeHandoffPredecessors?: boolean },
 ): Map<string, InboxThreadRow[]> {
   const families = new Map<string, InboxThreadRow[]>();
   const rootOf = new Map<string, string>();
@@ -77,10 +106,18 @@ export function listFamilyThreads(
       )
       .all();
 
+    const handoffPredecessors =
+      options?.excludeHandoffPredecessors === true && children.length > 0
+        ? listHandoffPredecessors(
+            db,
+            children.map((child) => child.id),
+          )
+        : null;
+
     const next: string[] = [];
 
     for (const child of children) {
-      if (rootOf.has(child.id)) continue;
+      if (rootOf.has(child.id) || handoffPredecessors?.has(child.id)) continue;
 
       const up = parentOf(child);
       const rootId = up === null ? undefined : rootOf.get(up);
@@ -98,9 +135,15 @@ export function listFamilyThreads(
   return families;
 }
 
-export function familyIdsOf(db: DbQueryConnection, rootId: string): string[] {
+export function familyIdsOf(
+  db: DbQueryConnection,
+  rootId: string,
+  options?: { excludeHandoffPredecessors?: boolean },
+): string[] {
   return [
     rootId,
-    ...(listFamilyThreads(db, [rootId]).get(rootId) ?? []).map((row) => row.id),
+    ...(listFamilyThreads(db, [rootId], options).get(rootId) ?? []).map(
+      (row) => row.id,
+    ),
   ];
 }

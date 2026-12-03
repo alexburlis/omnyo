@@ -85,6 +85,7 @@ function pendingChatWork(
           },
         ]
       : [],
+    blockers: queued?.kind === "blocked" ? [queued.blocker] : [],
     waits: queued?.kind === "wait" ? [queued.wait] : [],
     coverageComplete: true,
     unknownReason: null,

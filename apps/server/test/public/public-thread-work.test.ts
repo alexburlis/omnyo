@@ -5,8 +5,10 @@ import { eq } from "drizzle-orm";
 import {
   archiveThread,
   createPendingInteraction,
+  createQueuedThreadMessage,
   getThread,
   publishThreadWork,
+  queuedThreadMessages,
   setPendingInteractionResolving,
   threadFailures,
   threads,
@@ -268,7 +270,7 @@ describe("shared thread work API", () => {
   });
 
   it.each([null, "Schedule the Round 9 comparison."])(
-    "keeps a predicted external run without an owner ask in Waiting (suggestion: %s)",
+    "keeps a predicted external run without a real wait out of Waiting (suggestion: %s)",
     async (suggestion) => {
       await withTestHarness(async (harness) => {
         const { thread } = seedThreadFixture(harness);
@@ -315,12 +317,11 @@ describe("shared thread work API", () => {
 
         expect(
           snapshot.waiting.find((entry) => entry.threadId === thread.id),
+        ).toBeUndefined();
+        expect(
+          snapshot.inbox.find((entry) => entry.threadId === thread.id),
         ).toMatchObject({
-          state: "waiting",
-          reason: {
-            kind: "wait",
-            text: "Waiting on held-out candidate run and paired grading",
-          },
+          state: "finished",
           archiveReady: false,
         });
       });
@@ -1203,7 +1204,7 @@ describe("work of chats a chat launched or parents", () => {
     });
   });
 
-  it("waits on a visible child that needs recovery but not on a failed hidden worker", async () => {
+  it("surfaces a visible failed child as failed rather than waiting while ignoring a failed hidden worker", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1234,15 +1235,16 @@ describe("work of chats a chat launched or parents", () => {
       });
 
       const held = await read(harness, parent.id);
-      expect(held.primary.label).toBe("waiting");
+      expect(held.primary.label).toBe("failed");
+      expect(held.waits).toEqual([]);
       expect(held.experimental_ownState).toMatchObject({
         primary: { label: "ready-to-archive" },
         hasActivity: false,
       });
-      expect(held.waits).toContainEqual(
+      expect(held.failures).toContainEqual(
         expect.objectContaining({
-          id: child.id,
-          actor: { kind: "thread", id: child.id, label: "Child chat" },
+          code: "child-failed",
+          sourceId: child.id,
         }),
       );
     });
@@ -1327,6 +1329,344 @@ describe("work of chats a chat launched or parents", () => {
       ).toBe(200);
       expect((await read(harness, first.id)).primary.label).toBe("working");
       expect((await read(harness, second.id)).primary.label).toBe("working");
+    });
+  });
+
+  it("rolls a blocked visible child up as blocked rather than waiting", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: parent,
+      } = seedThreadFixture(harness);
+
+      await seedAssessedTurn(harness, parent.id);
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+        status: "active",
+        title: "Blocked child",
+      });
+
+      createPendingInteraction(harness.db, {
+        threadId: child.id,
+        turnId: "turn-child-permission",
+        providerId: "codex",
+        providerThreadId: "provider-child-permission",
+        providerRequestId: "request-child-permission",
+        payload: JSON.stringify(
+          createCommandApprovalPayload({
+            itemId: "child-permission-command",
+          }),
+        ),
+      });
+
+      const parentWork = await read(harness, parent.id);
+      expect(parentWork.primary.label).toBe("blocked");
+      expect(parentWork.waits).toEqual([]);
+      expect(parentWork.archive.eligible).toBe(false);
+    });
+  });
+
+  it("does not turn a visible child's unscheduled external assessment into a parent wait", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: parent,
+      } = seedThreadFixture(harness);
+
+      await seedAssessedTurn(harness, parent.id);
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+        title: "External child",
+      });
+
+      const basis = await seedAssessedTurn(harness, child.id, {
+        requestSeq: 1,
+        completedSeq: 3,
+      });
+
+      expect(
+        (
+          await publish(harness, child.id, "composer-predictions", {
+            kind: "assessment",
+            assessment: {
+              basis,
+              contractVersion: 1,
+              availability: "available",
+              reason: "Waiting on an unscheduled manual deploy.",
+              sourceSeq: 3,
+              text: null,
+              noSuggestionReason: "Waiting on manual deploy.",
+              waitingOn: "manual deploy confirmation",
+              ask: null,
+              recap: null,
+              archiveReady: false,
+            },
+          })
+        ).status,
+      ).toBe(200);
+
+      expect((await read(harness, child.id)).primary.label).toBe("external");
+      const parentWork = await read(harness, parent.id);
+      expect(parentWork.waits).toEqual([]);
+      expect(parentWork.primary.label).not.toBe("waiting");
+
+      const snapshot = inboxSnapshotSchema.parse(
+        await (await harness.app.request("/api/v1/inbox")).json(),
+      );
+
+      expect(
+        snapshot.waiting.some((entry) => entry.threadId === parent.id),
+      ).toBe(false);
+    });
+  });
+
+  it("treats an orphaned held failure whose retry message is gone or failed as failed", async () => {
+    await withTestHarness(async (harness) => {
+      const now = Date.now();
+
+      const { thread: deletedRetryThread } = seedThreadFixture(harness, {
+        thread: { status: "error" },
+      });
+
+      harness.db
+        .insert(threadFailures)
+        .values({
+          id: "failure-missing-retry",
+          threadId: deletedRetryThread.id,
+          state: "held",
+          reason: "Provider overloaded",
+          retryQueuedMessageId: "qmsg_missing_retry",
+          decisionDeadline: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const missingWork = await read(harness, deletedRetryThread.id);
+      expect(missingWork.primary.label).toBe("failed");
+      expect(missingWork.primary.reason.code).toBe("run-failed");
+      expect(missingWork.waits).toEqual([]);
+
+      const { thread: failedRetryThread } = seedThreadFixture(harness, {
+        thread: { status: "error" },
+      });
+
+      const retryRow = createQueuedThreadMessage(harness.db, harness.hub, {
+        threadId: failedRetryThread.id,
+        content: textInput("Retry after transient error"),
+        model: "gpt-5",
+        reasoningLevel: "medium",
+        permissionMode: "full",
+        serviceTier: "default",
+        waitingOn: { kind: "time" },
+        sendAt: now + 60_000,
+        payload: {
+          kind: "retry",
+          retryOfTurnRequestId: "creq_23456789cd",
+          attempt: 2,
+          reason: "Transient",
+        },
+        systemNotice: null,
+      });
+
+      harness.db
+        .update(queuedThreadMessages)
+        .set({ failureReason: "Delivery failed permanently" })
+        .where(eq(queuedThreadMessages.id, retryRow.id))
+        .run();
+
+      harness.db
+        .insert(threadFailures)
+        .values({
+          id: "failure-failed-retry",
+          threadId: failedRetryThread.id,
+          state: "held",
+          reason: "Provider overloaded",
+          retryQueuedMessageId: retryRow.id,
+          decisionDeadline: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const failedRetryWork = await read(harness, failedRetryThread.id);
+      expect(failedRetryWork.primary.label).toBe("failed");
+      expect(failedRetryWork.waits).toEqual([]);
+    });
+  });
+
+  it("excludes superseded handoff predecessors from continuation work while keeping real child waits and failures", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: first,
+      } = seedThreadFixture(harness, {
+        thread: { status: "error", title: "Handoff v1" },
+      });
+
+      const now = Date.now();
+
+      seedQueuedMessage(harness.deps, {
+        threadId: first.id,
+        content: textInput("Stale retry v1"),
+        sendAt: now + 120_000,
+        waitingOn: { kind: "time" },
+      });
+
+      const second = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        originKind: "handoff",
+        sourceThreadId: first.id,
+        status: "error",
+        title: "Handoff v2",
+      });
+
+      harness.db
+        .update(threads)
+        .set({ parentThreadId: second.id })
+        .where(eq(threads.id, first.id))
+        .run();
+
+      harness.db
+        .insert(threadFailures)
+        .values({
+          id: "failure-v2",
+          threadId: second.id,
+          state: "actionable",
+          reason: "Old skill error",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const continuation = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        originKind: "handoff",
+        sourceThreadId: second.id,
+        status: "idle",
+        title: "Handoff v3",
+      });
+
+      harness.db
+        .update(threads)
+        .set({ parentThreadId: continuation.id })
+        .where(eq(threads.id, second.id))
+        .run();
+
+      await seedAssessedTurn(harness, continuation.id);
+
+      const cleanWork = await read(harness, continuation.id);
+      expect(cleanWork.primary.label).toBe("ready-to-archive");
+      expect(cleanWork.waits).toEqual([]);
+      expect(cleanWork.failures).toEqual([]);
+
+      const timedChild = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: continuation.id,
+        title: "Timed child",
+      });
+
+      insertWait(harness.db, {
+        threadId: timedChild.id,
+        key: "child-timer",
+        generation: 1,
+        kind: "date",
+        status: "live",
+        readiness: "all",
+        createdBy: "agent",
+        automationId: null,
+        ownerAccepted: true,
+        forText: "Deployment window",
+        resumeText: null,
+        marker: "marker-child-timer",
+        deadline: now + 600_000,
+        chainStartAt: now,
+        nextCheckAt: null,
+        checkIntervalMs: null,
+        reminderAt: null,
+        questionId: null,
+        questionRevision: null,
+        coversReceiptIds: [],
+        proposalKind: null,
+        afterWaitId: null,
+        now,
+      });
+
+      const waitingWork = await read(harness, continuation.id);
+      expect(waitingWork.primary.label).toBe("waiting");
+      expect(waitingWork.waits).toContainEqual(
+        expect.objectContaining({ id: timedChild.id }),
+      );
+
+      const failedChild = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: continuation.id,
+        status: "error",
+        title: "Real failed child",
+      });
+
+      const failedWork = await read(harness, continuation.id);
+      expect(failedWork.primary.label).toBe("failed");
+      expect(failedWork.failures).toContainEqual(
+        expect.objectContaining({
+          code: "child-failed",
+          sourceId: failedChild.id,
+        }),
+      );
+    });
+  });
+
+  it("does not roll a superseded handoff predecessor failure into its launcher chat", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: launcher,
+      } = seedThreadFixture(harness, {
+        thread: { status: "idle", title: "Launcher" },
+      });
+
+      const failedChild = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        launchedByThreadId: launcher.id,
+        status: "error",
+        title: "Superseded launched child",
+      });
+
+      const continuation = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        originKind: "handoff",
+        sourceThreadId: failedChild.id,
+        status: "idle",
+        title: "Clean handoff",
+      });
+
+      harness.db
+        .update(threads)
+        .set({ parentThreadId: continuation.id })
+        .where(eq(threads.id, failedChild.id))
+        .run();
+
+      await seedAssessedTurn(harness, launcher.id);
+
+      const launcherWork = await read(harness, launcher.id);
+      expect(launcherWork.primary.label).toBe("ready-to-archive");
+      expect(launcherWork.failures).toEqual([]);
     });
   });
 });

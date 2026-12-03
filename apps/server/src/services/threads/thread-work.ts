@@ -30,7 +30,9 @@ import {
   type ThreadVisibility,
   type ThreadWorkActivity,
   type ThreadWorkActor,
+  type ThreadWorkBlocker,
   type ThreadWorkEvidence,
+  type ThreadWorkFailure,
   type ThreadWorkSummary,
   type ThreadWorkWait,
 } from "@omnyo/domain";
@@ -78,7 +80,14 @@ interface ThreadWorkGraph {
 
 type DependentWork =
   | { kind: "activity"; activity: ThreadWorkActivity }
-  | { kind: "wait"; wait: ThreadWorkWait };
+  | { kind: "failure"; failure: ThreadWorkFailure }
+  | { kind: "blocker"; blocker: ThreadWorkBlocker }
+  | { kind: "wait"; wait: ThreadWorkWait }
+  | {
+      kind: "postponement";
+      postponement: NonNullable<ThreadWorkEvidence["postponement"]>;
+    }
+  | { kind: "unverified"; reason: string };
 
 const OBLIGATION_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
   "status-changed",
@@ -272,7 +281,7 @@ function collectThreadWorkGraph(
       const batch = frontier.slice(offset, offset + 400);
       const members = new Set(batch);
 
-      for (const row of db
+      const rows = db
         .select({
           id: threads.id,
           parentId: threads.parentThreadId,
@@ -291,7 +300,39 @@ function collectThreadWorkGraph(
             isNull(threads.deletedAt),
           ),
         )
-        .all()) {
+        .all();
+
+      const rowIds = [...new Set(rows.map((row) => row.id))];
+      const handoffPredecessors = new Set<string>();
+
+      for (
+        let childOffset = 0;
+        childOffset < rowIds.length;
+        childOffset += 400
+      ) {
+        const childBatch = rowIds.slice(childOffset, childOffset + 400);
+
+        for (const continuation of db
+          .select({ sourceId: threads.sourceThreadId })
+          .from(threads)
+          .where(
+            and(
+              inArray(threads.sourceThreadId, childBatch),
+              eq(threads.originKind, "handoff"),
+              isNull(threads.deletedAt),
+            ),
+          )
+          .all()) {
+          if (continuation.sourceId !== null)
+            handoffPredecessors.add(continuation.sourceId);
+        }
+      }
+
+      for (const row of rows) {
+        if (handoffPredecessors.has(row.id)) continue;
+
+        let linked = false;
+
         for (const ancestorId of [row.parentId, row.ownerId, row.launcherId]) {
           if (
             ancestorId === null ||
@@ -303,9 +344,10 @@ function collectThreadWorkGraph(
 
           if (!children.includes(row.id)) children.push(row.id);
           dependents.set(ancestorId, children);
+          linked = true;
         }
 
-        found.add(row.id);
+        if (linked) found.add(row.id);
       }
     }
 
@@ -371,20 +413,66 @@ function dependentWork(
       },
     };
 
-  if (
-    child.visibility === "hidden" ||
-    (work.archive.eligible && work.primary.label !== "external")
-  )
-    return null;
+  if (child.visibility === "hidden") return null;
 
-  return {
-    kind: "wait",
-    wait: {
-      id: child.id,
+  if (work.primary.label === "failed")
+    return {
+      kind: "failure",
+      failure: {
+        code: "child-failed",
+        text: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
+        sourceId: child.id,
+      },
+    };
+
+  if (work.primary.label === "blocked")
+    return {
+      kind: "blocker",
+      blocker: {
+        id: child.id,
+        code: "child-blocked",
+        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
+        actor,
+      },
+    };
+
+  if (work.primary.label === "needs-you" && !work.archive.eligible)
+    return {
+      kind: "blocker",
+      blocker: {
+        id: child.id,
+        code: "child-needs-you",
+        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
+        actor,
+      },
+    };
+
+  if (work.primary.label === "waiting")
+    return {
+      kind: "wait",
+      wait: {
+        id: child.id,
+        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
+        actor,
+      },
+    };
+
+  if (work.postponement !== null)
+    return {
+      kind: "postponement",
+      postponement: {
+        ...work.postponement,
+        reason: `${label}: ${work.postponement.reason}`.slice(0, 1000),
+      },
+    };
+
+  if (!work.archive.eligible)
+    return {
+      kind: "unverified",
       reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-      actor,
-    },
-  };
+    };
+
+  return null;
 }
 
 interface PendingWaitCondition {
@@ -609,6 +697,7 @@ export function buildThreadWorkSummaries(
       requiredInput: [],
       optionalInput: [],
       failures: [],
+      blockers: [],
       waits: [],
       coverageComplete: saved?.corrupt !== true,
       unknownReason:
@@ -688,6 +777,8 @@ export function buildThreadWorkSummaries(
       );
 
       if (fact.kind === "activity") evidence.activity.push(fact.activity);
+      else if (fact.kind === "blocked")
+        (evidence.blockers ??= []).push(fact.blocker);
       else if (fact.kind === "wait") evidence.waits.push(fact.wait);
       else if (fact.kind === "unverified") {
         evidence.coverageComplete = false;
@@ -871,12 +962,33 @@ export function buildThreadWorkSummaries(
         ...delegatedActivity,
         ...evidence.activity.slice(insertionIndex),
       ];
+      evidence.failures = [
+        ...evidence.failures,
+        ...delegated.flatMap((fact) =>
+          fact.kind === "failure" ? [fact.failure] : [],
+        ),
+      ];
+      evidence.blockers = [
+        ...(evidence.blockers ?? []),
+        ...delegated.flatMap((fact) =>
+          fact.kind === "blocker" ? [fact.blocker] : [],
+        ),
+      ];
       evidence.waits = [
         ...delegated.flatMap((fact) =>
           fact.kind === "wait" ? [fact.wait] : [],
         ),
         ...evidence.waits,
       ];
+
+      for (const fact of delegated) {
+        if (fact.kind === "postponement")
+          evidence.postponement ??= fact.postponement;
+        else if (fact.kind === "unverified") {
+          evidence.coverageComplete = false;
+          evidence.unknownReason ??= fact.reason;
+        }
+      }
     }
 
     evidence.revision = digest([
@@ -900,7 +1012,10 @@ export function buildThreadWorkSummaries(
       evidence.activity,
       evidence.requiredInput,
       evidence.failures,
+      evidence.blockers,
       evidence.waits,
+      evidence.postponement,
+      evidence.unknownReason,
       contributions.map((contribution) => [
         contribution.pluginId,
         contribution.version,

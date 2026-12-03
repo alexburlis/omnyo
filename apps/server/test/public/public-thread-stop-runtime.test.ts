@@ -1142,7 +1142,7 @@ describe("thread runtime stop", () => {
     });
   });
 
-  it("refreshes the child and parent as waiting after Stop then enqueue, until Send now", async () => {
+  it("refreshes the child and parent as blocked after Stop then enqueue, until Send now", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1218,27 +1218,22 @@ describe("thread runtime stop", () => {
 
       const entries = await refresh();
 
-      for (const [id, waitId] of [
-        [child.id, message!.id],
-        [parent.id, child.id],
-      ]) {
+      for (const id of [child.id, parent.id]) {
         const entry = entries.find((row) => row.id === id);
         expect(entry?.status).toBe("idle");
-        expect.soft(entry?.work?.primary.label).toBe("waiting");
+        expect(entry?.work?.primary.label).toBe("blocked");
+        expect(entry?.work?.primary.reason.text).toMatch(/paused after stop/i);
         expect(entry?.work?.activity).toEqual([]);
-        expect(entry?.work?.waits).toContainEqual(
-          expect.objectContaining({
-            id: waitId,
-            reason: expect.stringMatching(/paused after stop/i),
-          }),
-        );
+        expect(entry?.work?.waits).toEqual([]);
       }
 
       const inbox = inboxSnapshotSchema.parse(
         await (await harness.app.request("/api/v1/inbox")).json(),
       );
 
-      expect(inbox.waiting.map((entry) => entry.threadId)).toContain(parent.id);
+      expect(inbox.waiting.map((entry) => entry.threadId)).not.toContain(
+        parent.id,
+      );
 
       const sent = await harness.app.request(
         `${queueUrl}/${message!.id}/send`,

@@ -1,5 +1,7 @@
 import {
+  audienceForThread,
   createThread,
+  deleteQueuedRetriesForThreadInTransaction,
   InvalidLifecycleOwnerError,
   getThreadSectionById,
   getProjectSourceByHost,
@@ -8,6 +10,7 @@ import {
   isSqliteForeignKeyConstraint,
   listNonDeletedChildThreads,
   LOCAL_OWNER_USER_ID,
+  resolveOpenFailuresForThreadInTransaction,
   updateThread,
 } from "@omnyo/db";
 import type { CreateThreadInput, DbNotifier } from "@omnyo/db";
@@ -15,6 +18,7 @@ import type { HostDaemonCommand } from "@omnyo/host-daemon-contract";
 import {
   PERSONAL_PROJECT_ID,
   type Thread,
+  type ThreadChangeKind,
   type LocalPathProjectSource,
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
@@ -222,6 +226,30 @@ export function completeThreadHandoff(
 
     if (source === null)
       throw new ApiError(404, "thread_not_found", "Handoff source not found");
+
+    const deletedRetries = deleteQueuedRetriesForThreadInTransaction(
+      tx,
+      source.id,
+    );
+
+    const resolvedFailures = resolveOpenFailuresForThreadInTransaction(
+      tx,
+      source.id,
+      Date.now(),
+    );
+
+    const sourceChanges: ThreadChangeKind[] = [];
+
+    if (deletedRetries > 0) sourceChanges.push("queue-changed");
+
+    if (resolvedFailures > 0) sourceChanges.push("work-changed");
+
+    if (sourceChanges.length > 0)
+      notifications.notifyThread(
+        source.id,
+        sourceChanges,
+        audienceForThread(tx, source.id),
+      );
 
     return [
       ...listNonDeletedChildThreads(tx, { parentThreadId: source.id }),

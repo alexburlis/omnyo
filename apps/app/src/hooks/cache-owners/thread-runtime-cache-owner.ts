@@ -610,7 +610,8 @@ function workMentions(
   return (
     thread.work !== null &&
     (thread.work.activity.some((activity) => ids.has(activity.id)) ||
-      thread.work.waits.some((wait) => ids.has(wait.id)))
+      thread.work.waits.some((wait) => ids.has(wait.id)) ||
+      (ids.size > 0 && thread.work.primary.label === "blocked"))
   );
 }
 

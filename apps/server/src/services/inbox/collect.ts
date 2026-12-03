@@ -108,7 +108,13 @@ function failureFacts(
 
   return {
     id: failure.id,
-    state: failure.state === "resolved" ? "actionable" : failure.state,
+    state:
+      failure.state === "resolved" ||
+      (failure.state === "held" &&
+        retry === undefined &&
+        failure.decisionDeadline === null)
+        ? "actionable"
+        : failure.state,
     reason: failure.reason,
     retryAt: retry?.sendAt ?? (retry === undefined ? null : failure.updatedAt),
     decisionDeadline: failure.decisionDeadline,
@@ -192,6 +198,7 @@ export function collectInboxEntries(
   const families = listFamilyThreads(
     db,
     roots.map((root) => root.id),
+    { excludeHandoffPredecessors: true },
   );
 
   const memberIds = roots.flatMap((root) => [
@@ -264,7 +271,12 @@ export function collectInboxEntries(
             attempt: queuedThreadMessages.retryAttempt,
           })
           .from(queuedThreadMessages)
-          .where(inArray(queuedThreadMessages.id, retryQueuedMessageIds))
+          .where(
+            and(
+              inArray(queuedThreadMessages.id, retryQueuedMessageIds),
+              isNull(queuedThreadMessages.failureReason),
+            ),
+          )
           .all()
           .map((row) => [row.id, { sendAt: row.sendAt, attempt: row.attempt }]),
   );
@@ -497,16 +509,13 @@ export function collectInboxEntries(
         threadId: member.id,
         title: member.title ?? member.titleFallback ?? "Untitled chat",
         isRoot: member.id === root.id,
+        hidden: member.visibility === "hidden",
         running,
         working,
         runningLabel:
           turn?.note ?? work?.activity[0]?.label ?? producer?.label ?? null,
         runningProgress: turn?.progress ?? null,
-        waitingLabel:
-          work?.primary.label === "waiting" ||
-          work?.primary.label === "external"
-            ? work.primary.reason.text
-            : (work?.waits[0]?.reason ?? null),
+        waitingLabel: null,
         queuedOwnerWork: ownerQueued.length > scheduled,
         checkingWaitId,
         requiredQuestions: (work?.requiredInput ?? []).map(questionFacts),
@@ -537,55 +546,53 @@ export function collectInboxEntries(
     for (const member of members) {
       for (const row of (queuedByThread.get(member.id) ?? []).filter(
         (item) =>
-          item.ownerQueued && item.sendAt !== null && item.sendAt > options.now,
-      ))
-        familyWaits.push({
-          id: row.id,
-          threadId: member.id,
-          kind: "send-later",
-          status: "live",
-          forText: "Your message sends",
-          createdBy: "owner",
-          ownerAccepted: true,
-          deadline: row.sendAt,
-          nextCheckAt: null,
-          checkCount: 0,
-          reminderAt: null,
-          readiness: "all",
-          conditions: [],
-          proposalKind: null,
-          proposalReceiptId: null,
-          questionId: null,
-          behindTitle: null,
-        });
-    }
-
-    for (const member of members) {
-      for (const row of (queuedByThread.get(member.id) ?? []).filter(
-        (item) =>
-          item.senderThreadId !== null &&
+          item.autoSendAllowedAfterStop &&
+          item.failureReason === null &&
           item.sendAt !== null &&
           item.sendAt > options.now,
-      ))
-        familyWaits.push({
-          id: row.id,
-          threadId: member.id,
-          kind: "date",
-          status: "live",
-          forText: `Message from ${titleOf(row.senderThreadId ?? "") ?? "another chat"}`,
-          createdBy: "agent",
-          ownerAccepted: false,
-          deadline: row.sendAt,
-          nextCheckAt: null,
-          checkCount: 0,
-          reminderAt: null,
-          readiness: "all",
-          conditions: [],
-          proposalKind: null,
-          proposalReceiptId: null,
-          questionId: null,
-          behindTitle: null,
-        });
+      )) {
+        if (row.ownerQueued) {
+          familyWaits.push({
+            id: row.id,
+            threadId: member.id,
+            kind: "send-later",
+            status: "live",
+            forText: "Your message sends",
+            createdBy: "owner",
+            ownerAccepted: true,
+            deadline: row.sendAt,
+            nextCheckAt: null,
+            checkCount: 0,
+            reminderAt: null,
+            readiness: "all",
+            conditions: [],
+            proposalKind: null,
+            proposalReceiptId: null,
+            questionId: null,
+            behindTitle: null,
+          });
+        } else if (row.senderThreadId !== null) {
+          familyWaits.push({
+            id: row.id,
+            threadId: member.id,
+            kind: "date",
+            status: "live",
+            forText: `Message from ${titleOf(row.senderThreadId) ?? "another chat"}`,
+            createdBy: "agent",
+            ownerAccepted: false,
+            deadline: row.sendAt,
+            nextCheckAt: null,
+            checkCount: 0,
+            reminderAt: null,
+            readiness: "all",
+            conditions: [],
+            proposalKind: null,
+            proposalReceiptId: null,
+            questionId: null,
+            behindTitle: null,
+          });
+        }
+      }
     }
 
     const rootEntry = entries.get(root.id);

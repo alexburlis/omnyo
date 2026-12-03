@@ -1,7 +1,9 @@
 import {
+  createQueuedThreadMessage,
   getThread,
   hosts,
   listQueuedThreadMessages,
+  queuedThreadMessages,
   threadFailures,
   threadPluginMetadata,
   threadReceipts,
@@ -13,6 +15,7 @@ import {
   INBOX_CALLER_PLUGIN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
   inboxWaitRegisterResponseSchema,
+  threadWorkSummarySchema,
   type InboxEntry,
   type Thread,
 } from "@omnyo/domain";
@@ -26,7 +29,14 @@ import {
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { onHostReconnected } from "../../src/services/inbox/waits.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
-import { listQueuedThreadCommands } from "../helpers/commands.js";
+import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
+import {
+  listQueuedThreadCommands,
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import { textInput } from "../helpers/prompt-input.js";
+import { seedThread } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
   agentRequest,
@@ -1482,6 +1492,550 @@ describe("inbox scenarios on the real server", () => {
           (item) => item.card?.kind === "runs",
         ),
       ).toHaveLength(1);
+    });
+  });
+
+  it("keeps handoff continuations out of Waiting when their predecessor has orphaned retries or failures and archives both", async () => {
+    await withWorld("handoff-predecessor-cleanup", async (world) => {
+      const legacyPredecessor = seedChat(world);
+      await ownerSend(world, legacyPredecessor.id, "Legacy turn");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, legacyPredecessor.id),
+        "failed",
+      );
+      await advance(world, 31_000);
+
+      createQueuedThreadMessage(world.harness.db, world.harness.hub, {
+        threadId: legacyPredecessor.id,
+        content: textInput("Stale retry"),
+        model: "gpt-5",
+        reasoningLevel: "medium",
+        permissionMode: "full",
+        serviceTier: "default",
+        waitingOn: { kind: "time" },
+        sendAt: Date.now() + 60 * 60 * 1000,
+        payload: {
+          kind: "retry",
+          retryOfTurnRequestId: "creq_23456789ef",
+          attempt: 2,
+          reason: "Overloaded",
+        },
+        systemNotice: null,
+      });
+
+      const legacyContinuation = seedThread(world.harness.deps, {
+        projectId: world.projectId,
+        environmentId: world.environmentId,
+        originKind: "handoff",
+        sourceThreadId: legacyPredecessor.id,
+        status: "idle",
+        title: "Legacy continuation",
+      });
+
+      world.harness.db
+        .update(threads)
+        .set({ parentThreadId: legacyContinuation.id })
+        .where(eq(threads.id, legacyPredecessor.id))
+        .run();
+
+      const legacySnapshot = await snapshot(world);
+      expect(
+        legacySnapshot.waiting.some(
+          (item) =>
+            item.threadId === legacyContinuation.id ||
+            item.threadId === legacyPredecessor.id,
+        ),
+      ).toBe(false);
+      expect(entryOf(legacySnapshot, legacyContinuation.id)?.view).not.toBe(
+        "waiting",
+      );
+
+      const archived = await act(world, {
+        action: "archive",
+        threadId: legacyContinuation.id,
+        displayedReceiptIds:
+          entryOf(legacySnapshot, legacyContinuation.id)?.card?.causes.map(
+            (cause) => cause.receiptId,
+          ) ?? [],
+        stopRunning: false,
+      });
+
+      expect(archived.status).toBe(200);
+      expect(
+        getThread(world.harness.db, legacyContinuation.id)?.archivedAt,
+      ).not.toBeNull();
+      expect(
+        getThread(world.harness.db, legacyPredecessor.id)?.archivedAt,
+      ).not.toBeNull();
+
+      const freshSource = seedChat(world);
+      await ownerSend(world, freshSource.id, "Fresh handoff source");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, freshSource.id),
+        "failed",
+      );
+      await advance(world, 31_000);
+
+      createQueuedThreadMessage(world.harness.db, world.harness.hub, {
+        threadId: freshSource.id,
+        content: textInput("Stale fresh retry"),
+        model: "gpt-5",
+        reasoningLevel: "medium",
+        permissionMode: "full",
+        serviceTier: "default",
+        waitingOn: { kind: "time" },
+        sendAt: Date.now() + 60 * 60 * 1000,
+        payload: {
+          kind: "retry",
+          retryOfTurnRequestId: "creq_23456789gh",
+          attempt: 2,
+          reason: "Overloaded",
+        },
+        systemNotice: null,
+      });
+
+      const freshContinuation = seedThread(world.harness.deps, {
+        projectId: world.projectId,
+        environmentId: world.environmentId,
+        originKind: "handoff",
+        sourceThreadId: freshSource.id,
+        status: "idle",
+        title: "Fresh continuation",
+      });
+
+      completeThreadHandoff(world.harness.deps, freshContinuation);
+      expect(
+        listQueuedThreadMessages(world.harness.db, freshSource.id),
+      ).toEqual([]);
+      expect(
+        failuresOf(world, freshSource).every((f) => f.state === "resolved"),
+      ).toBe(true);
+      expect(
+        (await snapshot(world)).waiting.some(
+          (item) =>
+            item.threadId === freshContinuation.id ||
+            item.threadId === freshSource.id,
+        ),
+      ).toBe(false);
+    });
+  });
+
+  it("keeps unscheduled assessment.waitingOn predictions in Inbox instead of Waiting", async () => {
+    await withWorld("external-assessment-not-waiting", async (world) => {
+      const root = seedChat(world);
+      await ownerSend(world, root.id, "Wait for external vendor review");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, root.id),
+        "completed",
+      );
+
+      const work = threadWorkSummarySchema.parse(
+        await (
+          await world.harness.app.request(`/api/v1/threads/${root.id}/work`)
+        ).json(),
+      );
+
+      const published = await world.harness.app.request(
+        `/api/v1/threads/${root.id}/work`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            pluginId: "composer-predictions",
+            contribution: {
+              kind: "assessment",
+              assessment: {
+                basis: work.basis,
+                contractVersion: 1,
+                availability: "available",
+                reason: "Waiting on vendor sign-off with no schedule.",
+                sourceSeq: 3,
+                text: null,
+                noSuggestionReason: "Waiting on external vendor.",
+                waitingOn: "vendor sign-off email",
+                ask: null,
+                recap: null,
+                archiveReady: false,
+              },
+            },
+          }),
+        },
+      );
+
+      expect(published.status).toBe(200);
+      const current = await snapshot(world);
+      expect(current.waiting.some((item) => item.threadId === root.id)).toBe(
+        false,
+      );
+      expect(entryOf(current, root.id)).toMatchObject({
+        view: "inbox",
+        state: "finished",
+        archiveReady: false,
+      });
+    });
+  });
+
+  it("surfaces an idle parent with a visible failed child in Inbox as Failed with a child resume target", async () => {
+    await withWorld("visible-failed-child-problem", async (world) => {
+      const parent = seedChat(world);
+      const child = seedChat(world, { parentThreadId: parent.id });
+
+      world.harness.db
+        .update(threads)
+        .set({ title: "Failing child" })
+        .where(eq(threads.id, child.id))
+        .run();
+
+      await failAndDecide(world, child, "Run failing child step");
+
+      const current = await snapshot(world);
+      expect(current.waiting.some((item) => item.threadId === parent.id)).toBe(
+        false,
+      );
+      expect(entryOf(current, parent.id)).toMatchObject({
+        view: "inbox",
+        state: "failed",
+        card: {
+          kind: "problem",
+          primary: {
+            kind: "resume",
+            targetThreadId: child.id,
+            targetTitle: "Failing child",
+          },
+        },
+      });
+    });
+  });
+
+  it("degrades an orphaned held failure to Failed in Inbox when its retry message is missing or failed", async () => {
+    await withWorld("orphaned-held-failure", async (world) => {
+      const deletedRetryChat = seedChat(world);
+      await ownerSend(world, deletedRetryChat.id, "Retry deleted turn");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, deletedRetryChat.id),
+        "failed",
+      );
+
+      const sendAt = Date.now() + 60 * 60 * 1000;
+
+      expect(
+        (
+          await world.harness.app.request(
+            `/api/v1/threads/${deletedRetryChat.id}/retry`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
+              },
+              body: JSON.stringify({
+                turnRequestId: null,
+                sendAt,
+                reason: "Overloaded",
+              }),
+            },
+            { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+          )
+        ).status,
+      ).toBe(200);
+
+      expect((await entry(world, deletedRetryChat)).view).toBe("waiting");
+
+      world.harness.db
+        .delete(queuedThreadMessages)
+        .where(eq(queuedThreadMessages.threadId, deletedRetryChat.id))
+        .run();
+      vi.setSystemTime(Date.now() + 5_000);
+
+      expect(await entry(world, deletedRetryChat)).toMatchObject({
+        view: "inbox",
+        state: "failed",
+        card: { kind: "problem" },
+      });
+
+      const failedRetryChat = seedChat(world);
+      await ownerSend(world, failedRetryChat.id, "Retry failed queue turn");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, failedRetryChat.id),
+        "failed",
+      );
+
+      expect(
+        (
+          await world.harness.app.request(
+            `/api/v1/threads/${failedRetryChat.id}/retry`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
+              },
+              body: JSON.stringify({
+                turnRequestId: null,
+                sendAt,
+                reason: "Overloaded",
+              }),
+            },
+            { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+          )
+        ).status,
+      ).toBe(200);
+
+      world.harness.db
+        .update(queuedThreadMessages)
+        .set({ failureReason: "Queue aborted permanently" })
+        .where(eq(queuedThreadMessages.threadId, failedRetryChat.id))
+        .run();
+      vi.setSystemTime(Date.now() + 5_000);
+
+      expect(await entry(world, failedRetryChat)).toMatchObject({
+        view: "inbox",
+        state: "failed",
+        card: { kind: "problem" },
+      });
+    });
+  });
+
+  it("keeps a Stop-paused scheduled queued message out of Waiting", async () => {
+    await withWorld("stop-paused-scheduled", async (world) => {
+      const root = seedChat(world);
+      await ownerSend(world, root.id, "Start task");
+      await startSubmittedTurn(world, root.id);
+
+      const stopping = world.harness.app.request(
+        `/api/v1/threads/${root.id}/stop`,
+        { method: "POST" },
+      );
+
+      const stop = await waitForQueuedCommand(
+        world.harness,
+        ({ command }) =>
+          command.type === "thread.stop" && command.threadId === root.id,
+      );
+
+      await reportQueuedCommandSuccess(world.harness, stop, {
+        providerCheckpointId: null,
+      });
+      expect((await stopping).status).toBe(200);
+
+      const sendAt = Date.now() + 2 * 60 * 60 * 1000;
+
+      const queued = await world.harness.app.request(
+        `/api/v1/threads/${root.id}/queued-messages`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            input: [{ type: "text", text: "Later follow-up" }],
+            model: "gpt-5",
+            reasoningLevel: "medium",
+            permissionMode: "full",
+            serviceTier: "default",
+            sendAt,
+          }),
+        },
+      );
+
+      expect(queued.status).toBe(201);
+      await runQueuedMessageDispatch(world.harness.deps, {
+        kind: "idle-recovery",
+        now: Date.now(),
+      });
+
+      const current = await snapshot(world);
+      expect(current.waiting.some((item) => item.threadId === root.id)).toBe(
+        false,
+      );
+      expect(entryOf(current, root.id)?.view).not.toBe("waiting");
+    });
+  });
+
+  it("keeps real timed waits, scheduled owner messages, and live held retries in Waiting with concrete returnAt", async () => {
+    await withWorld("real-waiting-sources", async (world) => {
+      const timed = seedChat(world);
+      const sendLater = seedChat(world);
+      const retrying = seedChat(world);
+
+      const waitAt = Date.now() + 60 * 60 * 1000;
+      const sendLaterAt = Date.now() + 2 * 60 * 60 * 1000;
+      const retryAt = Date.now() + 30 * 60 * 1000;
+
+      await ownerSend(world, timed.id, "Wait until Friday");
+      const timedTurn = await startSubmittedTurn(world, timed.id);
+      expect(
+        (
+          await agentRequest(world, timed.id, `/threads/${timed.id}/waits`, {
+            key: "friday",
+            for: "release window",
+            check: { what: "Check release window", at: waitAt },
+            by: waitAt,
+          })
+        ).status,
+      ).toBe(200);
+      await endTurn(world, timedTurn, "completed");
+
+      const sentLater = await world.harness.app.request(
+        `/api/v1/threads/${sendLater.id}/send`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            input: [{ type: "text", text: "Send in two hours", mentions: [] }],
+            mode: "auto",
+            sendAt: sendLaterAt,
+          }),
+        },
+      );
+
+      expect(sentLater.status).toBe(200);
+
+      await ownerSend(world, retrying.id, "Transient fail");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, retrying.id),
+        "failed",
+      );
+      expect(
+        (
+          await world.harness.app.request(
+            `/api/v1/threads/${retrying.id}/retry`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
+              },
+              body: JSON.stringify({
+                turnRequestId: null,
+                sendAt: retryAt,
+                reason: "Rate limit",
+              }),
+            },
+            { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+          )
+        ).status,
+      ).toBe(200);
+
+      const current = await snapshot(world);
+
+      expect(entryOf(current, timed.id)).toMatchObject({
+        view: "waiting",
+        state: "waiting",
+        waiting: { returnAt: waitAt },
+      });
+      expect(entryOf(current, sendLater.id)).toMatchObject({
+        view: "waiting",
+        state: "waiting",
+        waiting: { returnAt: sendLaterAt },
+      });
+      expect(entryOf(current, retrying.id)).toMatchObject({
+        view: "waiting",
+        state: "waiting",
+        waiting: { returnAt: retryAt },
+      });
+    });
+  });
+
+  it("settles failed and untimed held retries to actionable in DB during sweep", async () => {
+    await withWorld("settle-failed-and-untimed-held", async (world) => {
+      const failedRetryChat = seedChat(world);
+      await ownerSend(world, failedRetryChat.id, "Retry fails in queue");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, failedRetryChat.id),
+        "failed",
+      );
+
+      const sendAt = Date.now() + 60 * 60 * 1000;
+
+      expect(
+        (
+          await world.harness.app.request(
+            `/api/v1/threads/${failedRetryChat.id}/retry`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
+              },
+              body: JSON.stringify({
+                turnRequestId: null,
+                sendAt,
+                reason: "Overloaded",
+              }),
+            },
+            { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+          )
+        ).status,
+      ).toBe(200);
+
+      world.harness.db
+        .update(queuedThreadMessages)
+        .set({ failureReason: "Queue aborted permanently" })
+        .where(eq(queuedThreadMessages.threadId, failedRetryChat.id))
+        .run();
+
+      const untimedHeldChat = seedChat(world);
+      await ownerSend(world, untimedHeldChat.id, "Untimed held turn");
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, untimedHeldChat.id),
+        "failed",
+      );
+
+      const now = Date.now();
+      world.harness.db
+        .insert(threadFailures)
+        .values({
+          id: "untimed-held-failure",
+          threadId: untimedHeldChat.id,
+          state: "held",
+          reason: "Untimed hold without deadline",
+          retryQueuedMessageId: null,
+          decisionDeadline: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      expect(await entry(world, failedRetryChat)).toMatchObject({
+        view: "inbox",
+        state: "failed",
+      });
+      expect(await entry(world, untimedHeldChat)).toMatchObject({
+        view: "inbox",
+        state: "failed",
+      });
+
+      await runInboxSweep(world.harness.deps, now + 5_000);
+
+      for (const chat of [failedRetryChat, untimedHeldChat]) {
+        const failure = world.harness.db
+          .select()
+          .from(threadFailures)
+          .where(eq(threadFailures.threadId, chat.id))
+          .get();
+
+        expect(failure).toMatchObject({
+          state: "actionable",
+          retryQueuedMessageId: null,
+        });
+
+        const receipts = world.harness.db
+          .select()
+          .from(threadReceipts)
+          .where(eq(threadReceipts.threadId, chat.id))
+          .all();
+
+        expect(receipts.some((receipt) => receipt.cause === "problem")).toBe(
+          true,
+        );
+      }
     });
   });
 });
