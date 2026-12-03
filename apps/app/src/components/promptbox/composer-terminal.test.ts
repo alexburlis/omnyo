@@ -5,34 +5,33 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { makeTerminalSession } from "@/test/fixtures/terminal-sessions";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import {
-  parseComposerShellCommand,
-  shellCommandInput,
-  useComposerTerminal,
-} from "./composer-terminal";
+import { shellCommandInput, useComposerTerminal } from "./composer-terminal";
 
 describe("composer shell commands", () => {
-  it.each([
-    ["! ls -la", "ls -la"],
-    ["  !git status  ", "git status"],
-    ["!python3 run.py ~/a.ts", "python3 run.py ~/a.ts"],
-    ["!", ""],
-    ["!\n", ""],
-  ])("treats %j as a shell command", (text, command) => {
-    expect(parseComposerShellCommand(text)).toBe(command);
-  });
-
-  it.each(["ls", "Run !this", "", "  "])(
-    "keeps %j as a chat message",
-    (text) => {
-      expect(parseComposerShellCommand(text)).toBeNull();
-    },
-  );
-
   it("submits every line of a multi-line command with Enter", () => {
     expect(shellCommandInput("cd /tmp\r\necho hi\nls")).toBe(
       "cd /tmp\recho hi\rls\r",
     );
+  });
+
+  it("keeps terminal mode separately for each chat", () => {
+    const { wrapper } = createQueryClientTestHarness();
+
+    const first = renderHook(() => useComposerTerminal("thr_mode_a"), {
+      wrapper,
+    });
+
+    const second = renderHook(() => useComposerTerminal("thr_mode_b"), {
+      wrapper,
+    });
+
+    expect(first.result.current?.shellMode).toBe(false);
+    act(() => first.result.current?.setShellMode(true));
+    expect(first.result.current?.shellMode).toBe(true);
+    expect(second.result.current?.shellMode).toBe(false);
+
+    act(() => first.result.current?.setShellMode(false));
+    expect(first.result.current?.shellMode).toBe(false);
   });
 });
 

@@ -20,6 +20,7 @@ interface UseComposerSuggestionControllerArgs {
   attachments: readonly PromptDraftAttachment[];
   pendingUploads: readonly PendingAttachmentUpload[] | undefined;
   composerInputLocked: boolean;
+  inputModeActive: boolean;
   showVoiceActionGroup: boolean;
   showCompactLayout: boolean;
   focusScopeKey: string | number | undefined;
@@ -32,6 +33,7 @@ export function useComposerSuggestionController({
   attachments,
   pendingUploads,
   composerInputLocked,
+  inputModeActive,
   showVoiceActionGroup,
   showCompactLayout,
   focusScopeKey,
@@ -69,6 +71,7 @@ export function useComposerSuggestionController({
     attachments.length === 0 &&
     !pendingUploads?.length &&
     !composerInputLocked &&
+    !inputModeActive &&
     !showVoiceActionGroup;
 
   const suggestionShown = suggestionAvailable && !suggestionEngaged;

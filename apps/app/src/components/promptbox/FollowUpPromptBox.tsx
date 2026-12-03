@@ -26,10 +26,11 @@ import type { ComposerView, PluginComposerScope } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { modifierSubmitShortcutLabel } from "./modifier-submit-shortcut";
 import {
+  COMPOSER_SHELL_PLACEHOLDER,
+  COMPOSER_SHELL_TRIGGER,
   ComposerShellModeHeader,
   ComposerTerminalCard,
   ComposerTerminalToggleButton,
-  parseComposerShellCommand,
   useComposerTerminal,
 } from "./composer-terminal";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
@@ -72,6 +73,7 @@ import {
   type HistoryConfig,
   type PromptBoxAction,
   type PromptBoxHandle,
+  type PromptBoxInputMode,
   type PromptSubmitOptions,
   type TypeaheadConfig,
 } from "@/components/promptbox/PromptBoxInternal";
@@ -353,12 +355,30 @@ function FollowUpPromptBoxWithComposer({
       : null,
   );
 
-  const shellCommand =
-    composerTerminal !== null && attachmentCount === 0
-      ? parseComposerShellCommand(composer.message)
-      : null;
+  const isShellMode =
+    composerTerminal?.shellMode === true && attachmentCount === 0;
 
-  const isShellMode = shellCommand !== null;
+  const shellCommand = isShellMode ? composer.message.trim() : null;
+
+  const setShellMode = composerTerminal?.setShellMode ?? null;
+
+  const shellInputMode = useMemo<PromptBoxInputMode | undefined>(
+    () =>
+      setShellMode === null || attachmentCount > 0
+        ? undefined
+        : {
+            trigger: COMPOSER_SHELL_TRIGGER,
+            active: isShellMode,
+            onActiveChange: setShellMode,
+          },
+    [attachmentCount, isShellMode, setShellMode],
+  );
+
+  const shellTypeahead = useMemo<TypeaheadConfig>(
+    () => ({ ...typeahead, command: { ...typeahead.command, triggers: [] } }),
+    [typeahead],
+  );
+
   const isTerminalShown = composerTerminal?.isShown ?? false;
 
   const [terminalWasShown, setTerminalWasShown] = useState(isTerminalShown);
@@ -421,7 +441,7 @@ function FollowUpPromptBoxWithComposer({
   }
 
   const isComposerEmpty =
-    composer.message.trim() === "" && attachmentCount === 0;
+    !isShellMode && composer.message.trim() === "" && attachmentCount === 0;
 
   const isComposerEmptyRef = useRef(isComposerEmpty);
 
@@ -712,6 +732,8 @@ function FollowUpPromptBoxWithComposer({
     !(steerOnPrimarySubmit && !composer.canModifierSubmit);
 
   const sendShellTextToChat = useCallback(() => {
+    setShellMode?.(false);
+
     if (steerOnPrimarySubmit) {
       modifierSubmitComposer();
 
@@ -719,13 +741,21 @@ function FollowUpPromptBoxWithComposer({
     }
 
     submitComposer();
-  }, [modifierSubmitComposer, steerOnPrimarySubmit, submitComposer]);
+  }, [
+    modifierSubmitComposer,
+    setShellMode,
+    steerOnPrimarySubmit,
+    submitComposer,
+  ]);
 
   const runShellCommand = useCallback(() => {
     if (composerTerminal === null || !shellCommand) return;
     void composerTerminal
       .run(shellCommand)
-      .then(() => changeComposerMessage("", []))
+      .then(() => {
+        composerTerminal.setShellMode(false);
+        changeComposerMessage("", []);
+      })
       .catch(() => composerTerminal.hide());
   }, [changeComposerMessage, composerTerminal, shellCommand]);
 
@@ -891,14 +921,21 @@ function FollowUpPromptBoxWithComposer({
           onComposerLayoutChange={setComposerLayout}
           scrollToBottomOnSubmit={submitMode.kind !== "queue"}
           history={composer.history}
+          inputMode={shellInputMode}
           focusEndKey={focusEndKey}
           yieldsExistingFocus={yieldsExistingFocus}
           placeholder={
-            isCompactViewport
-              ? composer.compactPromptPlaceholder
-              : composer.promptPlaceholder
+            isShellMode
+              ? COMPOSER_SHELL_PLACEHOLDER
+              : isCompactViewport
+                ? composer.compactPromptPlaceholder
+                : composer.promptPlaceholder
           }
-          containerCompactPlaceholder={composer.compactPromptPlaceholder}
+          containerCompactPlaceholder={
+            isShellMode
+              ? COMPOSER_SHELL_PLACEHOLDER
+              : composer.compactPromptPlaceholder
+          }
           heightAnimationKey={isComposerCompact ? "compact" : "expanded"}
           mentionMenuPlacement="top"
           submission={
@@ -977,7 +1014,7 @@ function FollowUpPromptBoxWithComposer({
                   isRunning: canStopRuntime,
                 }
           }
-          typeahead={typeahead}
+          typeahead={isShellMode ? shellTypeahead : typeahead}
           attachments={attachments}
           promptActions={promptActions}
           chatMenu={chatMenu}
