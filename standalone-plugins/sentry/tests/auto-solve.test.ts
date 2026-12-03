@@ -1,0 +1,537 @@
+import { createHmac } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { z } from "zod";
+import { rpcContract } from "../contract";
+import { createSentryPlugin } from "../server";
+import { route, sentryIssue } from "./fixtures";
+
+const hosts: FakePluginHost[] = [];
+
+afterEach(async () => {
+  for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
+});
+
+const baseRoute = {
+  ...route(),
+  enabled: true,
+  delivery: "pr" as const,
+  githubRepository: "acme/app",
+};
+
+function makeInvocation(
+  operation: "check-issues" | "create-pr" | "merge-pr" | "triage-sentry" | "cleanup",
+  context: Record<string, string | number | boolean> = {},
+  attemptId = `try_${operation}`,
+) {
+  return {
+    instanceId: "ins_1",
+    entryId: "ent_1",
+    invocationId: `inv_${operation}`,
+    attemptId,
+    generation: 1,
+    specHash: "a".repeat(64),
+    projectId: baseRoute.projectId,
+    environmentId: "env_1",
+    stateId: operation,
+    operation,
+    context: {
+      deliveryMode: "draft-pr",
+      targetBranch: "",
+      mergeMethod: "squash",
+      requireReproduction: true,
+      requireReview: true,
+      sentryTriage: "resolve-next-release",
+      severityFilter: "error",
+      onFailure: "skip-and-continue",
+      dailyLimit: 5,
+      routeId: "",
+      ...context,
+    },
+    deadlineAt: Date.now() + 60_000,
+  };
+}
+
+describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
+  it("always spawns distinct fresh chats for chat.solveIssue and chat.solveProject without blocking on repo_claims", async () => {
+    let threadSeq = 0;
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        environments: {
+          list: () => [],
+        },
+        providers: {
+          models: () => {
+            throw new Error("No explicit solver model configured");
+          },
+        },
+        threads: {
+          spawn: () => ({ id: `thr_fresh_${++threadSeq}`, environmentId: null }),
+        },
+      },
+    });
+
+    hosts.push(host);
+
+    await createSentryPlugin(async (input) => {
+      const url = new URL(String(input));
+
+      if (url.pathname.endsWith("/events/latest/")) {
+        return Response.json({
+          title: "TypeError: Cannot read id",
+          culprit: "src/app.ts in run",
+          message: "Bearer secret_token_1234567890 failed",
+          entries: [
+            {
+              type: "exception",
+              data: {
+                values: [
+                  {
+                    type: "TypeError",
+                    value: "Cannot read id",
+                    stacktrace: {
+                      frames: [
+                        { filename: "src/app.ts", function: "run", lineNo: 42, inApp: true },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+
+      if (url.pathname.endsWith("/issues/")) {
+        return Response.json([
+          { ...sentryIssue("101"), culprit: "src/a.ts", count: "25", userCount: 8 },
+          { ...sentryIssue("102"), culprit: "src/b.ts", count: "99", userCount: 30 },
+        ]);
+      }
+
+      return Response.json({
+        ...sentryIssue("101"),
+        culprit: "src/a.ts",
+        count: "25",
+        userCount: 8,
+      });
+    })(host.api);
+
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await host.harness.behavior.callRpc("sync", { dryRun: false });
+
+    const first = await host.harness.behavior.callRpc("chat.solveIssue", {
+      routeId: baseRoute.id,
+      issueUrl: "https://acme.sentry.io/issues/101/",
+      model: null,
+    });
+
+    const second = await host.harness.behavior.callRpc("chat.solveIssue", {
+      routeId: baseRoute.id,
+      issueUrl: "https://acme.sentry.io/issues/101/",
+      model: null,
+    });
+
+    const projectChat = await host.harness.behavior.callRpc("chat.solveProject", {
+      projectId: baseRoute.projectId,
+      routeId: null,
+      search: "",
+      severity: "",
+      model: null,
+    });
+
+    expect(first).toMatchObject({ threadId: "thr_fresh_1", kind: "issue", shortId: "CLIENT-101" });
+    expect(second).toMatchObject({ threadId: "thr_fresh_2", kind: "issue", shortId: "CLIENT-101" });
+    expect(projectChat).toMatchObject({
+      threadId: "thr_fresh_3",
+      kind: "project",
+      issueCount: 2,
+    });
+
+    const spawns = host.harness.inspection.sdk.callsTo("threads.spawn");
+    expect(spawns).toHaveLength(3);
+
+    const firstPrompt = JSON.stringify(spawns[0]);
+    expect(firstPrompt).not.toContain("secret_token_1234567890");
+    expect(firstPrompt).toContain("src/app.ts:42");
+
+    const inboxByEvents = rpcContract["inbox.list"].output.parse(
+      await host.harness.behavior.callRpc("inbox.list", {
+        projectId: baseRoute.projectId,
+        routeId: null,
+        search: "src/b.ts",
+        severity: "",
+        sort: "events",
+        offset: 0,
+      }),
+    );
+
+    expect(inboxByEvents.incidents.map((item) => item.id)).toEqual(["102"]);
+    expect(inboxByEvents.incidents[0]?.count).toBe(99);
+    expect(inboxByEvents.incidents[0]?.userCount).toBe(30);
+  });
+
+  it("executes autoSolve check-issues -> create-pr -> merge-pr -> triage-sentry -> cleanup and enforces dailyLimit", async () => {
+    const sentryRequests: Array<{ method: string; path: string; body: string | null }> = [];
+    const hostCalls: Array<{ method: string; input: unknown }> = [];
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      experimental_callHostRpc: (request) => {
+        hostCalls.push({ method: request.method, input: request.input });
+
+        switch (request.method) {
+          case "inspectRepository":
+            return {
+              repositoryPath: baseRoute.repositoryPath,
+              commonDirectory: "/projects/umbrella/.git",
+              baseSha: "a".repeat(40),
+              branch: "main",
+              remoteUrl: "acme/app",
+              dirtyPaths: [],
+            };
+          case "worktreePath":
+            return { path: "/tmp/wt-as-1" };
+          case "createWorktree":
+            return {
+              path: "/tmp/wt-as-1",
+              baseSha: "a".repeat(40),
+              branch: "sentry/auto-client-102",
+            };
+          case "autoSolvePublish":
+            return {
+              url: "https://github.com/acme/app/pull/55",
+              number: 55,
+              head: "b".repeat(40),
+              branch: "sentry/auto-client-102",
+              baseBranch: "main",
+              draft: false,
+            };
+          case "autoSolveMerge":
+            return {
+              status: "merged",
+              head: "b".repeat(40),
+              mergeCommit: "c".repeat(40),
+              prUrl: "https://github.com/acme/app/pull/55",
+              reason: null,
+            };
+          case "autoSolveCleanupWorktree":
+            return { removed: true, preservedSha: "c".repeat(40) };
+          default:
+            throw new Error(`Unexpected host call: ${request.method}`);
+        }
+      },
+    });
+
+    hosts.push(host);
+
+    let issueResolved = false;
+    const postedComments: Array<{ type: string; data: { text: string } }> = [];
+
+    await createSentryPlugin(async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      sentryRequests.push({
+        method,
+        path: url.pathname,
+        body: init?.body ? String(init.body) : null,
+      });
+
+      if (url.pathname.endsWith("/issues/")) {
+        return Response.json([
+          { ...sentryIssue("101"), level: "error", lastSeen: "2026-10-18T11:00:00Z" },
+          {
+            ...sentryIssue("102"),
+            level: "fatal",
+            culprit: "src/crash.ts",
+            lastSeen: "2026-10-18T10:00:00Z",
+          },
+        ]);
+      }
+
+      if (url.pathname.endsWith("/events/latest/")) {
+        return Response.json({ title: "Fatal panic", culprit: "src/crash.ts" });
+      }
+
+      if (url.pathname.endsWith("/issues/102/")) {
+        if (method === "PUT") issueResolved = true;
+
+        return Response.json({
+          ...sentryIssue("102"),
+          level: "fatal",
+          status: issueResolved ? "resolved" : "unresolved",
+        });
+      }
+
+      if (url.pathname.endsWith("/activities/")) return Response.json({ activity: [] });
+
+      if (url.pathname.endsWith("/comments/")) {
+        if (method === "POST") {
+          const parsedBody = z.object({ text: z.string() }).parse(JSON.parse(String(init?.body)));
+          postedComments.push({ type: "note", data: { text: parsedBody.text } });
+
+          return Response.json({ id: `note_${postedComments.length}` });
+        }
+
+        return Response.json(postedComments);
+      }
+
+      return Response.json([]);
+    })(host.api);
+
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    const checkRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("check-issues", {
+          deliveryMode: "pr-auto-merge",
+          severityFilter: "fatal",
+          dailyLimit: 1,
+        }),
+      ),
+    );
+
+    expect(checkRes.result).toMatchObject({
+      type: "result",
+      outcome: "issue-found",
+      payload: {
+        issueId: "102",
+        shortId: "CLIENT-102",
+        issueTitle: "src/crash.ts",
+        worktreePath: "/tmp/wt-as-1",
+      },
+    });
+
+    const foundPayload = z
+      .object({ runId: z.string(), branch: z.string() })
+      .parse(checkRes.result?.payload);
+
+    const runId = foundPayload.runId;
+    const branch = foundPayload.branch;
+
+    expect(
+      await host.harness.behavior.callRpc(
+        "autoSolve.authorize",
+        makeInvocation("create-pr", {
+          deliveryMode: "pr-auto-merge",
+          activeRouteId: baseRoute.id,
+          githubRepository: "acme/app",
+        }),
+      ),
+    ).toMatchObject({ allowed: true, scope: "create-pr:acme/app" });
+
+    const prRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("create-pr", {
+          runId,
+          activeRouteId: baseRoute.id,
+          shortId: "CLIENT-102",
+          issueTitle: "Fatal panic",
+          issueUrl: "https://acme.sentry.io/issues/102/",
+          worktreePath: "/tmp/wt-as-1",
+          branch,
+          baseBranch: "main",
+          baseSha: "a".repeat(40),
+          commitSha: "b".repeat(40),
+          fixSummary: "Fixed panic",
+          reproCommand: "pnpm test",
+          rootCause: "Null deref",
+          reviewSummary: "Approved",
+          deliveryMode: "pr-auto-merge",
+          githubRepository: "acme/app",
+        }),
+      ),
+    );
+
+    expect(prRes.result).toMatchObject({
+      outcome: "pr-created",
+      payload: { prNumber: 55, prUrl: "https://github.com/acme/app/pull/55" },
+    });
+
+    const mergeRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("merge-pr", {
+          runId,
+          activeRouteId: baseRoute.id,
+          worktreePath: "/tmp/wt-as-1",
+          branch,
+          baseBranch: "main",
+          githubRepository: "acme/app",
+          prNumber: 55,
+          headSha: "b".repeat(40),
+          mergeMethod: "squash",
+        }),
+      ),
+    );
+
+    expect(mergeRes.result).toMatchObject({
+      outcome: "merged",
+      payload: { mergeCommit: "c".repeat(40) },
+    });
+
+    const triageRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("triage-sentry", {
+          runId,
+          activeRouteId: baseRoute.id,
+          issueId: "102",
+          prUrl: "https://github.com/acme/app/pull/55",
+          mergeCommit: "c".repeat(40),
+          fixSummary: "Fixed panic",
+          sentryTriage: "resolve-next-release",
+        }),
+      ),
+    );
+
+    expect(triageRes.result).toMatchObject({ outcome: "triaged" });
+    expect(
+      sentryRequests.some((req) => req.method === "PUT" && req.body?.includes("inNextRelease")),
+    ).toBe(true);
+
+    const cleanupRes = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation("cleanup", {
+          runId,
+          activeRouteId: baseRoute.id,
+          worktreePath: "/tmp/wt-as-1",
+          branch,
+          lastOutcome: "merged",
+          prUrl: "https://github.com/acme/app/pull/55",
+        }),
+      ),
+    );
+
+    expect(cleanupRes.result).toMatchObject({ outcome: "cleaned" });
+    expect(hostCalls.map((item) => item.method)).toContain("autoSolveCleanupWorktree");
+
+    // Second check-issues hits dailyLimit: 1
+    const blockedByLimit = rpcContract["autoSolve.start"].output.parse(
+      await host.harness.behavior.callRpc(
+        "autoSolve.start",
+        makeInvocation(
+          "check-issues",
+          { deliveryMode: "pr-auto-merge", severityFilter: "all", dailyLimit: 1 },
+          "try_check_2",
+        ),
+      ),
+    );
+
+    expect(blockedByLimit.result).toMatchObject({ outcome: "no-issues" });
+  });
+
+  it("wakes running State Machine instances via sm_instance_signal when a signed Sentry webhook arrives", async () => {
+    const signals: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: {
+        apiOrigin: "https://de.sentry.io",
+        apiToken: "tok_synthetic",
+        webhookSecret: "whsec_test_secret",
+      },
+      sdk: {
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
+
+            if (request.method === "sm_instance_list") {
+              return {
+                ok: true,
+                value: [
+                  {
+                    instanceId: "ins_watch_1",
+                    lifecycle: "running",
+                    stateId: "watch",
+                    updatedAt: Date.now(),
+                  },
+                ],
+              };
+            }
+
+            if (request.method === "sm_events_catalog") {
+              return {
+                ok: true,
+                value: [
+                  {
+                    eventType: "sentry.issue-received",
+                    subscriptionId: "sub_wh_1",
+                    epoch: 3,
+                  },
+                ],
+              };
+            }
+
+            if (request.method === "sm_instance_inspect") {
+              return {
+                ok: true,
+                value: {
+                  instanceId: "ins_watch_1",
+                  entryId: "ent_watch_1",
+                  stateId: "watch",
+                },
+              };
+            }
+
+            if (request.method === "sm_instance_signal") {
+              signals.push(request.input);
+
+              return { ok: true, value: { eventId: "evt_wh_1" } };
+            }
+
+            throw new Error(`Unexpected sm method: ${request.method}`);
+          },
+        },
+      },
+    });
+
+    hosts.push(host);
+
+    await createSentryPlugin()(host.api);
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    const payload = JSON.stringify({
+      action: "created",
+      data: { issue: { id: "900", project: { id: baseRoute.sentryProjectId } } },
+    });
+
+    const sig = createHmac("sha256", "whsec_test_secret").update(payload).digest("hex");
+
+    const response = await host.harness.behavior.fetchHttp("POST", "/webhook", {
+      headers: {
+        "content-type": "application/json",
+        "sentry-hook-signature": sig,
+        "request-id": "req_wh_1",
+      },
+      body: payload,
+    });
+
+    expect(response.status).toBe(202);
+    await expect.poll(() => signals.length).toBe(1);
+    expect(signals[0]).toMatchObject({
+      instanceId: "ins_watch_1",
+      entryId: "ent_watch_1",
+      subscriptionId: "sub_wh_1",
+      epoch: 3,
+      eventType: "sentry.issue-received",
+    });
+
+    const statusRes = rpcContract.status.output.parse(
+      await host.harness.behavior.callRpc("status", null),
+    );
+
+    expect(statusRes.webhookConfigured).toBe(true);
+    expect(statusRes.webhookPath).toBe("/plugins/sentry/webhook");
+  });
+});

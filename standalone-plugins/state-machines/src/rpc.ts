@@ -500,7 +500,7 @@ export function createStateMachineRpcHandlers(
     items.length === limit ? nextCursor : null;
 
   return {
-    sm_machine_list: handle((input) =>
+    sm_machine_list: handleWorkflow((input) =>
       service
         .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
         .map((machine) => machineSummary(service, machine)),
@@ -549,7 +549,9 @@ export function createStateMachineRpcHandlers(
       };
     }),
     sm_machine_export: handle((input) => ({ definition: service.exportDefinition(input, actor) })),
-    sm_instance_list: handle((input) => service.listInstances(input, actor).map(instanceSummary)),
+    sm_instance_list: handleWorkflow((input) =>
+      service.listInstances(input, actor).map(instanceSummary),
+    ),
     sm_instance_start: handleWorkflow(async ({ home, ...input }) => ({
       instanceId: (
         await service.startInstance(
@@ -606,7 +608,7 @@ export function createStateMachineRpcHandlers(
         allowWorkflow ? SENTRY_WORKFLOW_PLUGINS : [],
       )(input, context);
     },
-    sm_instance_signal: handle((input) => ({
+    sm_instance_signal: handleWorkflow((input) => ({
       eventId: service.signalInstance(
         {
           instanceId: input.instanceId,
@@ -685,7 +687,7 @@ export function createStateMachineRpcHandlers(
         retainedSince: page.retainedSince,
       };
     }),
-    sm_events_catalog: handle((input) => {
+    sm_events_catalog: handleWorkflow((input) => {
       const instance = service.inspectInstance(input, actor);
 
       return service.eventCatalog(input, actor).map((entry) => ({

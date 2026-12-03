@@ -21,6 +21,7 @@ test("catalog preserves all three kinds and rejects unsafe or inconsistent desti
     { ...connector, pluginId: "../sentry" },
     { ...connector, slug: "other-plugin" },
     { ...workflow, sha256: "invalid" },
+    { ...workflow, stateMachineTemplate: "../escape" },
     { ...skill, category: "Unreviewed" },
   ])
     assert.equal(
@@ -84,10 +85,21 @@ test("only the exact public source revision and digest receive the reviewed inst
     );
 });
 
-test("workflow navigation uses the verified share digest prefix", () => {
+test("workflow navigation uses the verified share digest prefix or state-machine template", () => {
   assert.equal(
     workflowImportPath(workflow),
     "/plugins/automations/automations/import/1234567890abcdef1234567890abcdef",
+  );
+
+  const stateMachineWorkflow = marketplaceCatalogSchema.parse({
+    schemaVersion: 1,
+    items: [{ ...workflow, stateMachineTemplate: "sentry-auto-solve" }],
+  }).items[0];
+
+  assert.equal(stateMachineWorkflow.kind, "workflow");
+  assert.equal(
+    workflowImportPath(stateMachineWorkflow),
+    "/plugins/state-machines/machines/new/sentry-auto-solve",
   );
 });
 

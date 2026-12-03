@@ -62,7 +62,7 @@ function Item({
           </button>
         ) : item.kind === "workflow" ? (
           <UrlLink className="sd-button sd-primary" href={workflowImportPath(item)}>
-            Review workflow
+            {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}
           </UrlLink>
         ) : configure ? (
           <UrlLink className="sd-button sd-primary" href={`/settings/plugins/${item.pluginId}`}>

@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
+  freshChatSchema,
   incidentSchema,
   batchSchema,
   batchSummarySchema,
+  type FreshChat,
   type ProjectBatch,
   projectPolicySchema,
   badgeSchema,
@@ -116,7 +118,43 @@ export class SentryStore {
       "CREATE TABLE model_defaults (id TEXT PRIMARY KEY, payload TEXT NOT NULL)",
       ...workflowTableDefinitions,
       "CREATE TABLE diagnostics_holds (issue_key TEXT PRIMARY KEY, payload TEXT NOT NULL)",
+      "CREATE TABLE fresh_chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, project_id TEXT NOT NULL, route_id TEXT, issue_key TEXT, thread_id TEXT NOT NULL, created_at TEXT NOT NULL, payload TEXT NOT NULL)",
+      "CREATE INDEX fresh_chats_by_issue ON fresh_chats (issue_key, created_at DESC)",
+      "CREATE TABLE auto_solve_attempts (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, project_id TEXT NOT NULL, route_id TEXT NOT NULL, issue_key TEXT NOT NULL, day TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+      "CREATE INDEX auto_solve_attempts_by_day ON auto_solve_attempts (instance_id, day)",
+      "CREATE TABLE auto_solve_steps (attempt_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, log TEXT NOT NULL, updated_at TEXT NOT NULL)",
     ]);
+  }
+
+  get database() {
+    return this.db;
+  }
+
+  recordFreshChat(input: FreshChat): FreshChat {
+    const value = freshChatSchema.parse(input);
+    this.db
+      .prepare(
+        "INSERT INTO fresh_chats VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+      )
+      .run(
+        value.id,
+        value.kind,
+        value.projectId,
+        value.routeId,
+        value.issueKey,
+        value.threadId,
+        value.createdAt,
+        JSON.stringify(value),
+      );
+
+    return value;
+  }
+
+  listFreshChats(limit = 30): FreshChat[] {
+    return this.db
+      .prepare("SELECT payload FROM fresh_chats ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(limit)
+      .map((row) => freshChatSchema.parse(JSON.parse(payloadRow.parse(row).payload)));
   }
 
   diagnosticsHold(issueKey: string) {
@@ -358,6 +396,8 @@ export class SentryStore {
          HAVING @search='' OR instr(sentry_inbox_lower(
            json_extract(incidents.payload, '$.shortId') || ' ' ||
            json_extract(incidents.payload, '$.exceptionType') || ' ' ||
+           coalesce(json_extract(incidents.payload, '$.title'), '') || ' ' ||
+           coalesce(json_extract(incidents.payload, '$.culprit'), '') || ' ' ||
            json_extract(incidents.payload, '$.environment') || ' ' ||
            coalesce(json_extract(incidents.payload, '$.release'), '') || ' ' ||
            group_concat(json_extract(routes.payload, '$.name'), ' ')
@@ -366,6 +406,7 @@ export class SentryStore {
          SELECT payload, members, row_number() OVER (
            ORDER BY CASE WHEN @sort='oldest' THEN json_extract(payload, '$.firstSeen') END,
                     CASE WHEN @sort='severity' THEN json_extract(payload, '$.level')='fatal' END DESC,
+                    CASE WHEN @sort='events' THEN coalesce(CAST(json_extract(payload, '$.count') AS INTEGER), 0) END DESC,
                     CASE WHEN @sort!='oldest' THEN json_extract(payload, '$.lastSeen') END DESC, id
          ) AS position
          FROM matches ORDER BY position LIMIT @limit OFFSET @offset

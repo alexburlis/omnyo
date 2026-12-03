@@ -1,0 +1,70 @@
+{
+  "revision": 1,
+  "sha256": "ea137ad763211863b155fa91023e2d03c96743f0c9450d6f404c65a825673693",
+  "candidateBudget": {
+    "target": 1,
+    "limit": 10
+  },
+  "schedule": {
+    "cron": "*/10 * * * *",
+    "tz": "UTC"
+  },
+  "capabilities": [
+    "sentry-auto-solve",
+    "model-agent-steps",
+    "git-worktree",
+    "github-pr-delivery"
+  ],
+  "inputs": [
+    {
+      "id": "deliveryMode",
+      "label": "Delivery mode (local, draft-pr, pr, pr-auto-merge)",
+      "type": "select"
+    },
+    {
+      "id": "targetBranch",
+      "label": "Target branch",
+      "type": "text"
+    },
+    {
+      "id": "mergeMethod",
+      "label": "Merge method (squash, merge, rebase)",
+      "type": "select"
+    },
+    {
+      "id": "requireReproduction",
+      "label": "Replicate first before fixing",
+      "type": "boolean"
+    },
+    {
+      "id": "requireReview",
+      "label": "Independent review before delivery",
+      "type": "boolean"
+    },
+    {
+      "id": "sentryTriage",
+      "label": "Sentry issue triage policy",
+      "type": "select"
+    },
+    {
+      "id": "severityFilter",
+      "label": "Minimum severity (all, error, fatal)",
+      "type": "select"
+    },
+    {
+      "id": "onFailure",
+      "label": "Behavior when unfixable or checks fail",
+      "type": "select"
+    },
+    {
+      "id": "dailyLimit",
+      "label": "Daily attempt limit",
+      "type": "integer"
+    },
+    {
+      "id": "routeId",
+      "label": "Sentry route filter",
+      "type": "text"
+    }
+  ]
+}

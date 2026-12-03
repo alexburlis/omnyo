@@ -1,6 +1,9 @@
 import type { WorkflowPreview } from "./weekly-content-feed-preview";
 
-type Week = Pick<WorkflowPreview, "company" | "days">;
+type Week = Pick<
+  WorkflowPreview,
+  "company" | "days" | "sheetTitle" | "sheetCountLabel"
+>;
 
 const shortDay = (day: string) => day.slice(0, 3);
 
@@ -8,9 +11,11 @@ function SheetHead({ week, headingId }: { week: Week; headingId?: string }) {
   return (
     <div className="wf-sheet-head">
       <p className="wf-label" id={headingId}>
-        A week for {week.company}
+        {week.sheetTitle ?? `A week for ${week.company}`}
       </p>
-      <p className="wf-label">{week.days.length} drafts</p>
+      <p className="wf-label">
+        {week.sheetCountLabel ?? `${week.days.length} drafts`}
+      </p>
     </div>
   );
 }
@@ -48,7 +53,10 @@ export function WeekPicker({
   return (
     <section className="wf-sheet" aria-labelledby="wf-week-heading">
       <SheetHead week={week} headingId="wf-week-heading" />
-      <ol className="wf-week" aria-label="Seven-day example calendar">
+      <ol
+        className="wf-week"
+        aria-label={week.sheetTitle ?? "Seven-day example calendar"}
+      >
         {week.days.map((entry, index) => {
           const active = index === selected;
 
@@ -73,7 +81,11 @@ export function WeekPicker({
                   {index === 0 && (
                     <>
                       {" "}
-                      <a href="#wf-draft-heading">Read the post ↓</a>
+                      <a href="#wf-draft-heading">
+                        {week.sheetTitle
+                          ? "Read the example fix ↓"
+                          : "Read the post ↓"}
+                      </a>
                     </>
                   )}
                 </p>

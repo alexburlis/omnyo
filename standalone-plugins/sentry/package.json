@@ -62,7 +62,7 @@
   },
   "omnyo": {
     "name": "Sentry",
-    "description": "Investigate Sentry issues in local chats on the model you pick and deliver verified, reviewed fixes as pull requests.",
+    "description": "Inspect Sentry issues, launch fresh Solve chats on every click, or pair with the configurable Sentry Auto-Solve State Machine.",
     "branding": {
       "icon": "Bug"
     },

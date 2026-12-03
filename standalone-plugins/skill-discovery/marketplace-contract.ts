@@ -64,6 +64,7 @@ export const marketplaceItemSchema = z
         kind: z.literal("workflow"),
         sha256,
         requirements: z.string().min(1).max(2000),
+        stateMachineTemplate: slug.optional(),
       })
       .strict(),
     z
@@ -160,6 +161,10 @@ export function filterMarketplace(items: MarketplaceItem[], filters: Marketplace
 }
 
 export function workflowImportPath(item: Extract<MarketplaceItem, { kind: "workflow" }>) {
+  if (item.stateMachineTemplate) {
+    return `/plugins/state-machines/machines/new/${item.stateMachineTemplate}`;
+  }
+
   return `/plugins/automations/automations/import/${item.sha256.slice(0, 32)}`;
 }
 

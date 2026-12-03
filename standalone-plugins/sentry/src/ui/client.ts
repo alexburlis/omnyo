@@ -5,6 +5,7 @@ import {
   statusSchema,
   rpcContract,
   type badgeSchema,
+  type FreshChat,
   type Route,
   type Run,
   type ProjectPolicy,
@@ -14,6 +15,7 @@ import {
   type InboxStatus,
   type InboxQuery,
 } from "../../contract";
+import type { AutoSolveMachineSummary } from "../workflow-contract";
 import { assertNever } from "../state-machine";
 import { operationKey } from "./operations";
 import type { InboxTargets } from "./projection";
@@ -713,14 +715,14 @@ export class InboxClient {
       });
   }
 
-  private async action<T>(
+  private async actionWithResult<T>(
     key: string,
     optimistic: Update,
     work: () => Promise<T>,
     commit: (value: T, status: Status) => Status,
     failure: string,
-  ) {
-    if (this.state.optimistic.has(key)) return false;
+  ): Promise<T | null> {
+    if (this.state.optimistic.has(key)) return null;
     this.dispatch({ type: "action.started", key, optimistic });
 
     try {
@@ -732,13 +734,23 @@ export class InboxClient {
       });
       void this.refresh();
 
-      return true;
+      return result;
     } catch {
       this.dispatch({ type: "action.failed", key, failure });
       void this.refresh();
 
-      return false;
+      return null;
     }
+  }
+
+  private async action<T>(
+    key: string,
+    optimistic: Update,
+    work: () => Promise<T>,
+    commit: (value: T, status: Status) => Status,
+    failure: string,
+  ) {
+    return (await this.actionWithResult(key, optimistic, work, commit, failure)) !== null;
   }
 
   sync = () =>
@@ -895,6 +907,53 @@ export class InboxClient {
       this.updateRun,
       "The solver could not start. Existing source and runs are retained.",
     );
+
+  solveIssueFresh = (routeId: string, issueUrl: string) =>
+    this.actionWithResult(
+      operationKey.issue(issueUrl),
+      keep,
+      () =>
+        this.rpc.call("chat.solveIssue", {
+          routeId,
+          issueUrl,
+          model: this.models().solver,
+        }),
+      this.prependFreshChat,
+      "Could not start a fresh Sentry chat. Existing chats and sources are preserved.",
+    );
+
+  solveProjectFresh = (query: {
+    projectId: string;
+    routeId: string | null;
+    search: string;
+    severity: "" | "error" | "fatal";
+  }) =>
+    this.actionWithResult(
+      operationKey.batch(query.projectId),
+      keep,
+      () =>
+        this.rpc.call("chat.solveProject", {
+          ...query,
+          model: this.models().coordinator,
+        }),
+      this.prependFreshChat,
+      "Could not start a fresh project chat. Existing chats and sources are preserved.",
+    );
+
+  listAutoSolveMachines = (
+    projectId: string | null,
+  ): Promise<{ available: boolean; machines: AutoSolveMachineSummary[] }> =>
+    this.rpc.call("autoSolve.machines", { projectId });
+
+  checkNowAutoSolve = (instanceId: string) => this.rpc.call("autoSolve.checkNow", { instanceId });
+
+  private prependFreshChat = (chat: FreshChat, status: Status): Status => ({
+    ...status,
+    recentChats: [chat, ...(status.recentChats ?? []).filter((item) => item.id !== chat.id)].slice(
+      0,
+      30,
+    ),
+  });
 
   private statusModelRoute(routeId: string) {
     return this.state.status?.routes.find((route) => route.id === routeId);

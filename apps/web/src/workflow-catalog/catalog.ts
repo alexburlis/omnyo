@@ -22,11 +22,16 @@ interface WorkflowListingFields {
   category: string;
   cadence: string;
   outputSummary: string;
+  workflowKind?: "automation" | "state-machine";
+  stateMachineTemplate?: string;
   compatibility: { platform: string; minimumVersion?: string };
 }
 
 export interface WorkflowListingSummary extends WorkflowListingFields {
-  week: Pick<WorkflowPreview, "company" | "days">;
+  week: Pick<
+    WorkflowPreview,
+    "company" | "days" | "sheetTitle" | "sheetCountLabel"
+  >;
 }
 
 export interface PublicWorkflowListing extends WorkflowListingFields {

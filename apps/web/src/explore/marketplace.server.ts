@@ -29,12 +29,12 @@ const connectorDefinitions = [
     pluginId: "sentry",
     title: "Sentry",
     summary:
-      "Review errors from your Sentry projects and start an investigation in Omnyo.",
+      "Inspect rich Sentry issues, launch fresh Solve chats immediately, or run the configurable Sentry Auto-Solve state machine on a 10-minute timer and webhook callbacks.",
     category: "Testing & security",
-    keywords: ["errors", "monitoring", "triage", "incidents"],
+    keywords: ["errors", "monitoring", "triage", "incidents", "state-machine"],
     service: "Sentry",
     requirements:
-      "In Sentry’s plugin settings, select your data region and enter an existing token with org:read, project:read, and event:read access. Then choose the projects you want to watch.",
+      "In Sentry’s plugin settings, select your data region and enter an existing token with org:read, project:read, and event:read access. Choose watched projects and routes, then optionally enable Sentry Auto-Solve in State Machines.",
     availability: "Available through the Sentry plugin.",
   },
 ] satisfies Omit<
@@ -60,7 +60,7 @@ const workflows: MarketplaceWorkflow[] = workflowCatalog.listings.map(
     if (!detail) throw new Error(`Missing Marketplace workflow: ${slug}`);
     const { listing, release } = detail;
 
-    return {
+    const workflowItem: MarketplaceWorkflow = {
       kind: "workflow",
       slug,
       title: listing.title,
@@ -77,6 +77,12 @@ const workflows: MarketplaceWorkflow[] = workflowCatalog.listings.map(
       sha256: release.sha256,
       requirements: workflowCompatibilityLine(listing.compatibility),
     };
+
+    if (listing.stateMachineTemplate) {
+      workflowItem.stateMachineTemplate = listing.stateMachineTemplate;
+    }
+
+    return workflowItem;
   },
 );
 
@@ -93,9 +99,15 @@ const payload = JSON.stringify({ schemaVersion: 1, items: marketplaceItems });
 
 const legacyPayload = JSON.stringify({
   schemaVersion: 1,
-  items: marketplaceItems.filter(
-    (item) => item.kind !== "skill" || item.setupUrl === undefined,
-  ),
+  items: marketplaceItems
+    .filter((item) => item.kind !== "skill" || item.setupUrl === undefined)
+    .map((item) => {
+      if (item.kind !== "workflow") return item;
+
+      const { stateMachineTemplate: _ignored, ...legacyWorkflow } = item;
+
+      return legacyWorkflow;
+    }),
 });
 
 if (

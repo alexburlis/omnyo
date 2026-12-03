@@ -7,6 +7,7 @@ export function IssueCard({
   incident,
   mappedRoutes,
   existing,
+  latestChatThreadId,
   connected,
   models,
   pending,
@@ -16,6 +17,7 @@ export function IssueCard({
   incident: Incident;
   mappedRoutes: Route[];
   existing: Run | undefined;
+  latestChatThreadId?: string | null;
   connected: boolean;
   models: ModelDefaults;
   pending: (key: string) => boolean;
@@ -23,6 +25,8 @@ export function IssueCard({
   onInvestigate: (routeId: string, url: string) => void;
 }) {
   const route = mappedRoutes[0];
+  const recentThreadId = latestChatThreadId ?? existing?.threadId ?? null;
+  const headline = incident.title ?? incident.exceptionType;
 
   return (
     <article className="sentry-issue">
@@ -35,7 +39,10 @@ export function IssueCard({
       <details className="sentry-issue-body">
         <summary>
           <span className="sentry-issue-title">
-            <strong>{incident.exceptionType}</strong>
+            <strong>{headline}</strong>
+            {incident.title && incident.title !== incident.exceptionType && (
+              <span className="sentry-state">{incident.exceptionType}</span>
+            )}
             <span className="sentry-issue-id">
               <bdi>{incident.shortId}</bdi>
             </span>
@@ -55,12 +62,29 @@ export function IssueCard({
               </svg>
             </span>
           </span>
+          {incident.culprit && (
+            <span className="sentry-path">
+              <bdi>{incident.culprit}</bdi>
+            </span>
+          )}
           <span className="sentry-issue-meta">
             {route?.name ?? "Unmapped"}
             {route?.name.toLowerCase().includes(incident.environment.toLowerCase()) ? null : (
               <>
                 <span aria-hidden="true">·</span>
                 {incident.environment === "*" ? "All environments" : incident.environment}
+              </>
+            )}
+            {incident.count !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{incident.count} events</span>
+              </>
+            )}
+            {incident.userCount !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{incident.userCount} users</span>
               </>
             )}
             <span aria-hidden="true">·</span>
@@ -76,6 +100,14 @@ export function IssueCard({
             <div>
               <dt>Last seen</dt>
               <dd>{dateLabel(incident.lastSeen)}</dd>
+            </div>
+            <div>
+              <dt>Events</dt>
+              <dd>{incident.count !== null ? String(incident.count) : "Not reported"}</dd>
+            </div>
+            <div>
+              <dt>Users affected</dt>
+              <dd>{incident.userCount !== null ? String(incident.userCount) : "Not reported"}</dd>
             </div>
             <div>
               <dt>Release</dt>
@@ -114,29 +146,31 @@ export function IssueCard({
           </a>
         </div>
       </details>
-      {existing?.threadId ? (
-        <button onClick={() => onOpenThread(existing.threadId!)}>Open solver</button>
-      ) : (
-        route && (
+      <div className="sentry-issue-actions">
+        {recentThreadId && (
           <button
+            type="button"
+            className="sentry-secondary-action"
+            onClick={() => onOpenThread(recentThreadId)}
+          >
+            Last chat ↗
+          </button>
+        )}
+        {route && (
+          <button
+            type="button"
             className="sentry-solve"
-            disabled={pending(operationKey.issue(incident.url)) || !connected || Boolean(existing)}
+            disabled={pending(operationKey.issue(incident.url)) || !connected}
             aria-busy={pending(operationKey.issue(incident.url))}
             aria-label={"Start solver for " + incident.shortId}
-            title={"Solve with " + modelLabel(models.solver)}
+            title={"Solve in a fresh chat with " + modelLabel(models.solver)}
             onClick={() => onInvestigate(route.id, incident.url)}
           >
-            {pending(operationKey.issue(incident.url))
-              ? "Starting…"
-              : existing
-                ? existing.state === "preparing"
-                  ? "Starting…"
-                  : "Queued"
-                : "Start solver"}
+            {pending(operationKey.issue(incident.url)) ? "Starting…" : "Solve"}
             <span aria-hidden="true"> ↗</span>
           </button>
-        )
-      )}
+        )}
+      </div>
     </article>
   );
 }

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type Database from "better-sqlite3";
-import { createLocalCheckLoop, createReleaseLoopDraft } from "../templates/index.js";
+import {
+  createLocalCheckLoop,
+  createReleaseLoopDraft,
+  createSentryAutoSolveDraft,
+} from "../templates/index.js";
 import {
   machineSchema,
   draftViewSchema,
@@ -437,8 +441,16 @@ export class StateMachineService {
       description?: string;
       requestId: string;
       document?: unknown;
-      template?: "blank" | "release-loop" | "local-check-loop";
+      template?: "blank" | "release-loop" | "local-check-loop" | "sentry-auto-solve";
       environmentId?: string;
+      defaultExecution?: {
+        providerId: string;
+        model: string;
+        reasoningLevel: string;
+        serviceTier?: string;
+      };
+      checkEveryMs?: number;
+      initialContext?: JsonObject;
     },
     _actor?: Actor,
   ): Machine {
@@ -453,29 +465,66 @@ export class StateMachineService {
           needString(input.environmentId ?? "", "environmentId");
 
         const document =
-          input.template === "release-loop"
-            ? createReleaseLoopDraft({
+          input.template === "sentry-auto-solve"
+            ? createSentryAutoSolveDraft({
                 machineId,
                 name: input.name,
+                description:
+                  input.description && input.description.length > 0 ? input.description : undefined,
                 environmentId: input.environmentId,
+                defaultExecution: input.defaultExecution,
+                checkEveryMs: input.checkEveryMs,
+                initialContext: input.initialContext,
               })
-            : input.template === "local-check-loop"
-              ? createLocalCheckLoop({
+            : input.template === "release-loop"
+              ? createReleaseLoopDraft({
                   machineId,
                   name: input.name,
-                  environmentId: input.environmentId ?? "",
+                  environmentId: input.environmentId,
                 })
-              : createEmptyDraft({ machineId, name: input.name, description: input.description });
+              : input.template === "local-check-loop"
+                ? createLocalCheckLoop({
+                    machineId,
+                    name: input.name,
+                    environmentId: input.environmentId ?? "",
+                  })
+                : createEmptyDraft({
+                    machineId,
+                    name: input.name,
+                    description: input.description,
+                  });
 
-        if (input.description !== undefined) document.description = input.description;
+        if (input.description !== undefined && input.description.length > 0)
+          document.description = input.description;
+
+        let importedDocument = document;
+
+        if (input.document !== undefined) {
+          const rawJson = jsonValueSchema.parse(input.document);
+
+          if (isJsonObject(rawJson)) {
+            const patched: JsonObject = {
+              ...rawJson,
+              machineId,
+              name: input.name,
+            };
+
+            if (input.description !== undefined && input.description.length > 0)
+              patched.description = input.description;
+
+            importedDocument = parseDraft(patched);
+          } else {
+            importedDocument = parseDraft(input.document);
+          }
+        }
 
         const machine: Machine = {
           machineId,
           projectId: input.projectId,
           name: input.name,
-          description: input.description ?? document.description,
+          description: importedDocument.description,
           draftRevision: 0,
-          document: input.document ? parseDraft(input.document) : document,
+          document: importedDocument,
           publishedVersionId: null,
           updatedAt: this.clock(),
         };

@@ -10,6 +10,7 @@ import type {
   StateMachineAdapter,
 } from "../runtime/adapter.js";
 import {
+  sentryAutoSolveRequest,
   sentryWorkflowAuthorizationSchema,
   sentryWorkflowLogSchema,
   sentryWorkflowObservationSchema,
@@ -115,10 +116,30 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     );
   }
 
+  function autoSolve(invocation: ActionInvocation) {
+    if (invocation.state.kind !== "command") return null;
+
+    return sentryAutoSolveRequest(
+      invocation,
+      invocation.state.action.argv.map((part) =>
+        "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
+      ),
+    );
+  }
+
   function authorizeWorkflow(input: NonNullable<ReturnType<typeof workflow>>) {
     return api.sdk.plugins.callRpc({
       pluginId: "sentry",
       method: "workflow.authorize",
+      input,
+      outputSchema: sentryWorkflowAuthorizationSchema,
+    });
+  }
+
+  function authorizeAutoSolve(input: NonNullable<ReturnType<typeof autoSolve>>) {
+    return api.sdk.plugins.callRpc({
+      pluginId: "sentry",
+      method: "autoSolve.authorize",
       input,
       outputSchema: sentryWorkflowAuthorizationSchema,
     });
@@ -334,6 +355,10 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
 
       if (request) return authorizeWorkflow(request);
 
+      const autoRequest = autoSolve(input);
+
+      if (autoRequest) return authorizeAutoSolve(autoRequest);
+
       return { allowed: input.state.effect !== "external-write" };
     },
     async start(invocation) {
@@ -354,6 +379,26 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           pluginId: "sentry",
           method: "workflow.start",
           input: request,
+          outputSchema: sentryWorkflowObservationSchema,
+        });
+      }
+
+      const autoRequest = autoSolve(invocation);
+
+      if (autoRequest) {
+        const authority = await authorizeAutoSolve(autoRequest);
+
+        if (
+          !authority.allowed ||
+          (invocation.state.effect === "external-write" &&
+            (!authority.reference || !authority.scope))
+        )
+          throw new Error("AUTHORITY_REQUIRED: Sentry auto-solve authority is unavailable");
+
+        return api.sdk.plugins.callRpc({
+          pluginId: "sentry",
+          method: "autoSolve.start",
+          input: autoRequest,
           outputSchema: sentryWorkflowObservationSchema,
         });
       }
@@ -470,6 +515,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           outputSchema: sentryWorkflowObservationSchema,
         });
 
+      const autoRequest = autoSolve(invocation);
+
+      if (autoRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "sentry",
+          method: "autoSolve.inspect",
+          input: autoRequest,
+          outputSchema: sentryWorkflowObservationSchema,
+        });
+
       if (invocation.state.kind === "agent") return inspectAgent(invocation);
       const target = binding(invocation);
 
@@ -482,7 +537,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return commandObservation(receipt, invocation);
     },
     async retire(invocation) {
-      if (workflow(invocation)) return;
+      if (workflow(invocation) || autoSolve(invocation)) return;
 
       if (invocation.state.kind === "agent") {
         const threadId = await discover(invocation);
@@ -524,6 +579,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           pluginId: "sentry",
           method: "workflow.cancel",
           input: request,
+          outputSchema: sentryWorkflowObservationSchema,
+        });
+
+      const autoRequest = autoSolve(invocation);
+
+      if (autoRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "sentry",
+          method: "autoSolve.cancel",
+          input: autoRequest,
           outputSchema: sentryWorkflowObservationSchema,
         });
 
@@ -569,6 +634,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           pluginId: "sentry",
           method: "workflow.log",
           input: { ...request, cursor: input.cursor, limit: input.limit },
+          outputSchema: sentryWorkflowLogSchema,
+        });
+
+      const autoRequest = autoSolve(input.invocation);
+
+      if (autoRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "sentry",
+          method: "autoSolve.log",
+          input: { ...autoRequest, cursor: input.cursor, limit: input.limit },
           outputSchema: sentryWorkflowLogSchema,
         });
 

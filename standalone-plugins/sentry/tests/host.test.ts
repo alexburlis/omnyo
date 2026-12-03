@@ -118,4 +118,49 @@ describe("repository resource and verification boundary", () => {
       info.baseSha,
     );
   });
+
+  it("autoSolveCleanupWorktree removes dirty failed worktrees when forceDiscard is true and rejects sensitive diffs in autoSolvePublish", async () => {
+    const f = await fixture();
+    const host = new GitHost();
+    git(f.source, "remote", "add", "origin", "https://github.com/acme/custom-app.git");
+    const info = await host.inspectRepository(f.source, "main", "acme/custom-app");
+    const path = join(f.root, "auto-worktree");
+    await host.createWorktree(f.source, path, "sentry/auto-fix", info.baseSha);
+
+    await writeFile(join(path, ".env"), "SECRET=value\n");
+    git(path, "add", ".env");
+    git(
+      path,
+      "-c",
+      "user.name=Sentry Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-m",
+      "bad secret",
+    );
+    const badHead = git(path, "rev-parse", "HEAD");
+
+    await expect(
+      host.autoSolvePublish({
+        path,
+        repository: "acme/custom-app",
+        baseSha: info.baseSha,
+        head: badHead,
+        branch: "sentry/auto-fix",
+        baseBranch: "main",
+        runId: "asrun_1",
+        title: "fix: test",
+        body: "Body [omnyo-sentry-run:asrun_1]",
+        draft: false,
+        checks: [],
+      }),
+    ).rejects.toThrow("Sensitive file");
+
+    await writeFile(join(path, "dirty.txt"), "leftover debug\n");
+    await expect(
+      host.autoSolveCleanupWorktree(f.source, path, "sentry/auto-fix", true),
+    ).resolves.toEqual({ removed: true, preservedSha: null });
+    await expect(readFile(join(path, "dirty.txt"), "utf8")).rejects.toThrow();
+  });
 });

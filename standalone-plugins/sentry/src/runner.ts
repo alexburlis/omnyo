@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -5,6 +6,7 @@ import {
   hostContract,
   routeSchema,
   type Completion,
+  type FreshChat,
   type Incident,
   type Route,
   type Run,
@@ -12,7 +14,13 @@ import {
   type ModelRole,
   type ModelSelection,
 } from "../contract";
-import { executionOf, workerPrompt, type SolvePolicy } from "./prompts";
+import {
+  executionOf,
+  freshIssuePrompt,
+  freshProjectPrompt,
+  workerPrompt,
+  type SolvePolicy,
+} from "./prompts";
 import { SentryClient, SentryFailure } from "./intake";
 import { SentryStore } from "./store";
 import { isActiveRun } from "./run-state";
@@ -23,6 +31,7 @@ import { assertNever } from "./state-machine";
 export type Connection = {
   apiOrigin: string;
   apiToken?: string;
+  webhookSecret?: string;
   resolveFixedIssues?: boolean;
   mergeReviewedPullRequests?: boolean;
 };
@@ -308,8 +317,11 @@ export class SentryRunner {
       projectPolicies: this.store.projectPolicies(),
       projectIssueCounts: this.store.projectIssueCounts(),
       batches: this.store.batchSummaries(),
+      recentChats: this.store.listFreshChats(30),
       models: this.store.modelDefaults(),
       mergeReviewedPullRequests: config.mergeReviewedPullRequests === true,
+      webhookPath: "/plugins/sentry/webhook",
+      webhookConfigured: Boolean(config.webhookSecret && config.webhookSecret.trim().length > 0),
       incidents: this.store.listIncidents(),
       runs: this.store.listRuns(),
       syncs: routes.map((route) => ({ routeId: route.id, state: this.store.sync(route.id) })),
@@ -684,6 +696,215 @@ export class SentryRunner {
     this.queueDispatch();
 
     return run;
+  }
+
+  private async resolveFreshChatEnvironment(
+    projectId: string,
+    hostId: string,
+    repositoryPath: string,
+  ): Promise<{ type: "reuse"; environmentId: string } | { type: "project-default" }> {
+    try {
+      const envs = await this.api.sdk.environments.list({ projectId });
+
+      const exact = envs.find(
+        (env) =>
+          !env.managed &&
+          env.status === "ready" &&
+          env.lifecycle.phase === "active" &&
+          env.hostId === hostId &&
+          env.path === repositoryPath,
+      );
+
+      if (exact) return { type: "reuse", environmentId: exact.id };
+
+      const fallback = envs.find(
+        (env) => !env.managed && env.status === "ready" && env.lifecycle.phase === "active",
+      );
+
+      if (fallback) return { type: "reuse", environmentId: fallback.id };
+    } catch {
+      // Fall back cleanly to project-default when listing environments is unavailable
+    }
+
+    return { type: "project-default" };
+  }
+
+  private async resolveFreshChatModel(
+    preferred: ModelSelection | null,
+    hostId: string,
+  ): Promise<ModelSelection | null> {
+    const candidate = preferred ?? this.store.modelDefaults().solver;
+
+    try {
+      if ((await this.modelAvailable(candidate, hostId)) === "ready") return candidate;
+    } catch {
+      // Omit unavailable explicit selection so Omnyo selects the active project default
+    }
+
+    return null;
+  }
+
+  async solveIssueFresh(
+    routeId: string,
+    issueUrl: string,
+    model: ModelSelection | null = null,
+  ): Promise<FreshChat> {
+    const route = this.store.getRoute(routeId);
+    const config = await this.connection();
+
+    if (!config.apiToken) throw new Error("Connect Sentry in plugin settings");
+
+    const client = new SentryClient(config.apiOrigin, config.apiToken, this.transport);
+    const incident = await client.issue(route, issueUrl);
+    this.store.remember(incident);
+
+    const eventSummary = await client.latestEventSummary(route, incident.id);
+
+    const [environment, selectedModel] = await Promise.all([
+      this.resolveFreshChatEnvironment(route.projectId, route.hostId, route.repositoryPath),
+      this.resolveFreshChatModel(model, route.hostId),
+    ]);
+
+    const chatId = "fchat_" + randomUUID().replaceAll("-", "");
+
+    const title = `Solve ${incident.shortId}: ${incident.culprit ?? incident.exceptionType}`.slice(
+      0,
+      120,
+    );
+
+    const spawnArgs: Parameters<PluginApi["sdk"]["threads"]["spawn"]>[0] = {
+      projectId: route.projectId,
+      environment,
+      visibility: "visible",
+      permissionMode: "auto",
+      title,
+      prompt: freshIssuePrompt(route, incident, eventSummary),
+      pluginMetadata: {
+        sentryFreshChat: 1,
+        kind: "issue",
+        routeId: route.id,
+        issueKey: incident.key,
+      },
+    };
+
+    if (selectedModel) {
+      spawnArgs.providerId = selectedModel.providerId;
+      spawnArgs.model = selectedModel.model;
+      spawnArgs.reasoningLevel = selectedModel.reasoningLevel;
+
+      if (selectedModel.serviceTier) spawnArgs.serviceTier = selectedModel.serviceTier;
+    }
+
+    const spawned = await this.api.sdk.threads.spawn(spawnArgs);
+
+    const recorded = this.store.recordFreshChat({
+      id: chatId,
+      kind: "issue",
+      projectId: route.projectId,
+      routeId: route.id,
+      issueKey: incident.key,
+      shortId: incident.shortId,
+      title,
+      threadId: spawned.id,
+      createdAt: new Date().toISOString(),
+    });
+
+    this.changed();
+
+    return recorded;
+  }
+
+  async solveProjectFresh(input: {
+    projectId: string;
+    routeId: string | null;
+    search: string;
+    severity: "" | "error" | "fatal";
+    model: ModelSelection | null;
+  }): Promise<FreshChat & { issueCount: number }> {
+    const allProjectRoutes = this.store
+      .listRoutes()
+      .filter((route) => route.projectId === input.projectId);
+
+    const watchedRoutes = allProjectRoutes.filter((route) => route.enabled);
+    const activeRoutes = watchedRoutes.length > 0 ? watchedRoutes : allProjectRoutes;
+
+    if (!activeRoutes.length) throw new Error("Add a Sentry route in Projects first");
+
+    const scopedRoutes = input.routeId
+      ? activeRoutes.filter((route) => route.id === input.routeId)
+      : activeRoutes;
+
+    const primaryRoute = scopedRoutes[0] ?? activeRoutes[0]!;
+
+    const page = this.store.listInbox({
+      projectId: input.projectId,
+      routeId: input.routeId,
+      search: input.search,
+      severity: input.severity,
+      sort: "recent",
+      offset: 0,
+    });
+
+    const [environment, selectedModel] = await Promise.all([
+      this.resolveFreshChatEnvironment(
+        input.projectId,
+        primaryRoute.hostId,
+        primaryRoute.repositoryPath,
+      ),
+      this.resolveFreshChatModel(
+        input.model ?? this.store.modelDefaults().coordinator,
+        primaryRoute.hostId,
+      ),
+    ]);
+
+    const chatId = "fchat_" + randomUUID().replaceAll("-", "");
+
+    const filterNote =
+      input.search || input.severity || input.routeId
+        ? `filtered Sentry issues (${page.total})`
+        : `Sentry issues (${page.total})`;
+
+    const title = `Solve ${filterNote}`.slice(0, 120);
+
+    const spawnArgs: Parameters<PluginApi["sdk"]["threads"]["spawn"]>[0] = {
+      projectId: input.projectId,
+      environment,
+      visibility: "visible",
+      permissionMode: "auto",
+      title,
+      prompt: freshProjectPrompt(scopedRoutes, page.incidents.slice(0, 50), page.total),
+      pluginMetadata: {
+        sentryFreshChat: 1,
+        kind: "project",
+        projectId: input.projectId,
+      },
+    };
+
+    if (selectedModel) {
+      spawnArgs.providerId = selectedModel.providerId;
+      spawnArgs.model = selectedModel.model;
+      spawnArgs.reasoningLevel = selectedModel.reasoningLevel;
+
+      if (selectedModel.serviceTier) spawnArgs.serviceTier = selectedModel.serviceTier;
+    }
+
+    const spawned = await this.api.sdk.threads.spawn(spawnArgs);
+
+    const recorded = this.store.recordFreshChat({
+      id: chatId,
+      kind: "project",
+      projectId: input.projectId,
+      routeId: input.routeId,
+      issueKey: null,
+      shortId: null,
+      title,
+      threadId: spawned.id,
+      createdAt: new Date().toISOString(),
+    });
+
+    this.changed();
+
+    return { ...recorded, issueCount: page.total };
   }
 
   async dispatch() {

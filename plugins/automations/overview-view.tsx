@@ -103,6 +103,15 @@ const WORKFLOW_DISCOVERY = [
     subPath: "import",
   },
   {
+    id: "sentry-auto-solve",
+    label: "Sentry Auto-Solve",
+    icon: "Workflow",
+    description:
+      "Poll Sentry every 10 minutes or on signed webhooks, reproduce bugs, solve and independently review fixes, open/auto-merge PRs, and triage Sentry.",
+    byline: "State Machine template · Configurable",
+    subPath: "graphs/new/sentry-auto-solve",
+  },
+  {
     id: "import",
     label: "Import a workflow",
     icon: "PackageReceive",

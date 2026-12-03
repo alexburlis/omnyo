@@ -66,6 +66,8 @@ export function projectInbox({
         [
           incident.shortId,
           incident.exceptionType,
+          incident.title ?? "",
+          incident.culprit ?? "",
           incident.environment,
           incident.release ?? "",
           ...incident.matchedRouteIds.map((id) => routesById.get(id)?.name ?? ""),
@@ -80,7 +82,9 @@ export function projectInbox({
         : sort === "severity"
           ? Number(b.level === "fatal") - Number(a.level === "fatal") ||
             b.lastSeen.localeCompare(a.lastSeen)
-          : b.lastSeen.localeCompare(a.lastSeen),
+          : sort === "events"
+            ? (b.count ?? 0) - (a.count ?? 0) || b.lastSeen.localeCompare(a.lastSeen)
+            : b.lastSeen.localeCompare(a.lastSeen),
     );
 
   const missingProject = (id: string) => targetsLoaded && !projectsById.has(id);

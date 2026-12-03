@@ -61,8 +61,51 @@ const outcomes = {
   defer: ["recorded"],
 } satisfies Record<z.infer<typeof sentryWorkflowOperationSchema>, string[]>;
 
+export const sentryAutoSolveOperationSchema = z.enum([
+  "check-issues",
+  "create-pr",
+  "merge-pr",
+  "triage-sentry",
+  "cleanup",
+]);
+
+export const sentryAutoSolveEffects = {
+  "check-issues": "external-read",
+  "create-pr": "external-write",
+  "merge-pr": "external-write",
+  "triage-sentry": "external-write",
+  cleanup: "local-edit",
+} satisfies Record<z.infer<typeof sentryAutoSolveOperationSchema>, Effect>;
+
+export const sentryAutoSolveCommandSchema = z.tuple([
+  z.literal("omnyo"),
+  z.literal("sentry"),
+  z.literal("auto-solve"),
+  sentryAutoSolveOperationSchema,
+]);
+
+const autoSolveOutcomes = {
+  "check-issues": ["issue-found", "no-issues"],
+  "create-pr": ["pr-created"],
+  "merge-pr": ["merged", "pending", "checks-failed"],
+  "triage-sentry": ["triaged"],
+  cleanup: ["cleaned"],
+} satisfies Record<z.infer<typeof sentryAutoSolveOperationSchema>, string[]>;
+
 export function sentryWorkflowOutcomes(state: StateDefinition): readonly string[] | null {
   if (state.kind !== "command" || state.action.shell !== false) return null;
+
+  const autoSolveParsed =
+    state.action.argv.every((part) => "literal" in part) &&
+    sentryAutoSolveCommandSchema.safeParse(
+      state.action.argv.map((part) => ("literal" in part ? part.literal : "")),
+    );
+
+  if (autoSolveParsed && autoSolveParsed.success) {
+    if (state.effect !== sentryAutoSolveEffects[autoSolveParsed.data[3]]) return null;
+
+    return autoSolveOutcomes[autoSolveParsed.data[3]];
+  }
 
   const argv = state.action.argv.map((part, index) =>
     "literal" in part ? part.literal : index === 5 ? "run_validation" : null,

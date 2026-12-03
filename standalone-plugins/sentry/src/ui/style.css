@@ -761,7 +761,8 @@
     gap: 10px;
     padding: 14px;
   }
-  :where(.sentry-panel) .sentry-issue > button {
+  :where(.sentry-panel) .sentry-issue > button,
+  :where(.sentry-panel) .sentry-issue > .sentry-issue-actions {
     grid-column: 2;
     justify-self: start;
   }
@@ -883,4 +884,46 @@
 :where(.sentry-panel.sentry-settings) .sentry-models {
   flex-basis: 100%;
   margin: 0;
+}
+:where(.sentry-panel) .sentry-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  align-self: start;
+}
+:where(.sentry-panel) .sentry-secondary-action {
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--sentry-muted);
+}
+:where(.sentry-panel) .sentry-autosolve-card,
+:where(.sentry-panel) .sentry-webhook-card {
+  margin-block-start: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--sentry-line);
+  border-radius: 10px;
+  background: var(--sentry-soft);
+  display: grid;
+  gap: 10px;
+}
+:where(.sentry-panel) .sentry-autosolve-list,
+:where(.sentry-panel) .sentry-fresh-chats {
+  display: grid;
+  gap: 10px;
+}
+:where(.sentry-panel) .sentry-autosolve-item {
+  padding-top: 10px;
+  border-top: 1px solid var(--sentry-line);
+  display: grid;
+  gap: 6px;
+}
+:where(.sentry-panel) .sentry-legacy-policy {
+  margin-block-start: 14px;
+}
+:where(.sentry-panel) .sentry-legacy-policy > summary,
+:where(.sentry-panel) .sentry-webhook-card > summary {
+  cursor: pointer;
+  color: var(--sentry-muted);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 500;
 }

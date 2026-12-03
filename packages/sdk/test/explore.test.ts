@@ -1061,6 +1061,27 @@ describe("Explore marketplace", () => {
     ).toEqual([]);
   });
 
+  it("accepts optional stateMachineTemplate on workflow listings and rejects unsafe slugs", () => {
+    const [, workflow] = marketplaceItems();
+
+    const parsed = parseExploreMarketplace({
+      schemaVersion: 1,
+      items: [{ ...workflow, stateMachineTemplate: "sentry-auto-solve" }],
+    });
+
+    expect(parsed.items[0]).toMatchObject({
+      kind: "workflow",
+      stateMachineTemplate: "sentry-auto-solve",
+    });
+
+    expect(() =>
+      parseExploreMarketplace({
+        schemaVersion: 1,
+        items: [{ ...workflow, stateMachineTemplate: "../escape" }],
+      }),
+    ).toThrow(ExploreFormatError);
+  });
+
   it("reads the separate endpoint without credentials and preserves custom origins", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       jsonResponse({ schemaVersion: 1, items: marketplaceItems() }),

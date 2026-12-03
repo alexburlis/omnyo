@@ -121,6 +121,7 @@ describe("web emitter and SDK reader", () => {
       normalized: "",
       keys: [
         "workflow/weekly-content-feed",
+        "workflow/sentry-auto-solve",
         "prompt/review-a-product-update",
         "skill/product-update-review",
         "skill/customer-lab",

@@ -86,8 +86,21 @@ export function createWorkflowCatalog(entries: readonly CatalogEntry[]) {
       category: listing.category,
       cadence: listing.cadence,
       outputSummary: listing.outputSummary,
+      ...(listing.workflowKind ? { workflowKind: listing.workflowKind } : {}),
+      ...(listing.stateMachineTemplate
+        ? { stateMachineTemplate: listing.stateMachineTemplate }
+        : {}),
       compatibility: listing.compatibility,
-      week: { company: listing.preview.company, days: listing.preview.days },
+      week: {
+        company: listing.preview.company,
+        days: listing.preview.days,
+        ...(listing.preview.sheetTitle
+          ? { sheetTitle: listing.preview.sheetTitle }
+          : {}),
+        ...(listing.preview.sheetCountLabel
+          ? { sheetCountLabel: listing.preview.sheetCountLabel }
+          : {}),
+      },
     }),
   );
 
@@ -111,11 +124,13 @@ export function createWorkflowCatalog(entries: readonly CatalogEntry[]) {
         : undefined;
     },
     async attachment(slug: string, sha256: string) {
-      const release = SHA256.test(sha256)
-        ? find(slug)?.releases.find(({ summary }) => summary.sha256 === sha256)
-        : undefined;
+      const entry = SHA256.test(sha256) ? find(slug) : undefined;
 
-      if (!release) return undiscoverable(404);
+      const release = entry?.releases.find(
+        ({ summary }) => summary.sha256 === sha256,
+      );
+
+      if (!entry || !release) return undiscoverable(404);
 
       if (release.state === "withdrawn") return undiscoverable(410);
 
@@ -125,10 +140,15 @@ export function createWorkflowCatalog(entries: readonly CatalogEntry[]) {
       if (Buffer.from(digest).toString("hex") !== sha256)
         return undiscoverable(500);
 
+      const extension =
+        entry.listing.workflowKind === "state-machine"
+          ? "state-machine.json"
+          : "omnyoworkflow";
+
       return new Response(bytes, {
         headers: {
           "content-type": "application/octet-stream",
-          "content-disposition": `attachment; filename="${slug}.omnyoworkflow"`,
+          "content-disposition": `attachment; filename="${slug}.${extension}"`,
           "x-content-type-options": "nosniff",
           "x-robots-tag": "noindex",
           "cache-control": "no-store",

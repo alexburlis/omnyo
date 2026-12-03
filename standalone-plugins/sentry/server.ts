@@ -5,6 +5,7 @@ import { coordinatorInterrupted, ProjectBatches } from "./src/batches";
 import { rateLimited, SentryClient } from "./src/intake";
 import { SentryRunner } from "./src/runner";
 import { isActiveRun } from "./src/run-state";
+import { SentryAutoSolve } from "./src/auto-solve";
 import { SentryWorkflow } from "./src/workflow";
 import { WorkflowWebhook } from "./src/workflow-webhook";
 import { workflowWorkerResultSchema } from "./src/workflow-contract";
@@ -62,8 +63,10 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
     const diagnostics = new DiagnosticsReleaseFlow(runner, () => settings.get(), transport);
     runner.registerEnvironment();
     const workflow = new SentryWorkflow(api, runner, () => settings.get(), transport);
+    const autoSolve = new SentryAutoSolve(api, runner, () => settings.get(), transport);
 
     const scanWorkflow = async (projectIds?: string[]) => {
+      if (projectIds?.length) await autoSolve.signalWebhook(projectIds);
       const routeIds = workflow.watchedRoutes(projectIds);
 
       if (!routeIds.length) return;
@@ -158,6 +161,42 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
 
           return workflow.log(input);
         },
+        "autoSolve.authorize": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return autoSolve.authorize(input);
+        },
+        "autoSolve.start": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return autoSolve.start(input);
+        },
+        "autoSolve.inspect": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return autoSolve.inspect(input);
+        },
+        "autoSolve.cancel": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return autoSolve.cancel(input);
+        },
+        "autoSolve.log": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return autoSolve.log(input, input.cursor, input.limit);
+        },
+        "autoSolve.machines": ({ projectId }) => autoSolve.machines(projectId),
+        "autoSolve.setup": (input, context) => {
+          requireClientCaller(context);
+
+          return autoSolve.setup(input);
+        },
+        "autoSolve.checkNow": ({ instanceId }, context) => {
+          requireClientCaller(context);
+
+          return autoSolve.checkNow(instanceId);
+        },
         status: () => runner.status(),
         "inbox.list": (input) => runner.store.listInbox(input),
         badge: () => runner.store.badge(),
@@ -227,6 +266,16 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
           requireClientCaller(context);
 
           return batches.start(projectId, model);
+        },
+        "chat.solveIssue": ({ routeId, issueUrl, model }, context) => {
+          requireClientCaller(context);
+
+          return runner.solveIssueFresh(routeId, issueUrl, model);
+        },
+        "chat.solveProject": (input, context) => {
+          requireClientCaller(context);
+
+          return runner.solveProjectFresh(input);
         },
         "models.save": ({ role, selection }, context) => {
           requireClientCaller(context);

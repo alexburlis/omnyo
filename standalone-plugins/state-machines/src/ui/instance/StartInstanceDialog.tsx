@@ -1,11 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
-import type { JsonObject, JsonValue } from "../data/contract.js";
+import type { JsonObject, JsonValue, StateDefinition, ValueSchema } from "../data/contract.js";
 import { useEnvironments, useVersion, useVersions } from "../data/hooks.js";
 import { useQueryStore } from "../data/query.js";
 import { Button, Dialog, ErrorAlert, Field, Skeleton } from "../primitives.js";
 import { useGo } from "../shell.js";
+
+const CONFIG_META: Record<
+  string,
+  { label: string; hint: string; options?: Record<string, string> }
+> = SENTRY_AUTO_SOLVE_CONFIG_META;
 
 function valueText(value: JsonValue | undefined): string {
   if (value === undefined || value === null) return "";
@@ -13,6 +19,23 @@ function valueText(value: JsonValue | undefined): string {
   if (Array.isArray(value) || value instanceof Object) return JSON.stringify(value);
 
   return String(value);
+}
+
+function isSentryDelegatedCommand(state: StateDefinition): boolean {
+  if (state.kind !== "command") return false;
+  const [a, b, c] = state.action.argv;
+
+  return (
+    a !== undefined &&
+    "literal" in a &&
+    a.literal === "omnyo" &&
+    b !== undefined &&
+    "literal" in b &&
+    b.literal === "sentry" &&
+    c !== undefined &&
+    "literal" in c &&
+    (c.literal === "auto-solve" || c.literal === "workflow-step")
+  );
 }
 
 type StartSubmitState =
@@ -64,6 +87,13 @@ export function StartInstanceDialog({
   const version = useVersion(machineId, chosenVersion);
   const definition = version.data?.definition;
 
+  useEffect(() => {
+    if (environmentId !== null || !environments.data?.length) return;
+    const preferred = environments.data.find((item) => item.available && item.persistent);
+
+    if (preferred) setEnvironmentId(preferred.environmentId);
+  }, [environmentId, environments.data]);
+
   const rotateRequestOnEdit = () => {
     setSubmitState((previous) =>
       previous.kind === "idle" && previous.error !== null
@@ -78,6 +108,9 @@ export function StartInstanceDialog({
     () => Object.entries(definition?.contextSchema.properties ?? {}),
     [definition],
   );
+
+  const configProperties = properties.filter(([, schema]) => schema.readOnly === true);
+  const runtimeProperties = properties.filter(([, schema]) => schema.readOnly !== true);
 
   const externalWrite = (definition?.states ?? []).filter(
     (state) =>
@@ -143,6 +176,59 @@ export function StartInstanceDialog({
         error: errorFromCatch(caught instanceof Error ? caught : null),
       });
     }
+  };
+
+  const renderField = ([key, schema]: [string, ValueSchema]) => {
+    const meta = CONFIG_META[key];
+    const currentText = overrides[key] ?? valueText(definition?.initialContext[key]);
+
+    return (
+      <label key={key} className="grid grid-cols-[minmax(96px,38%)_1fr] items-center gap-2">
+        <span className="text-sm m-0" title={meta?.hint ?? key}>
+          {meta?.label ?? <span className="font-mono">{key}</span>}
+        </span>
+        {schema.type === "boolean" ? (
+          <input
+            type="checkbox"
+            checked={currentText === "true"}
+            onChange={(event) => {
+              setOverrides((current) => ({ ...current, [key]: String(event.target.checked) }));
+              rotateRequestOnEdit();
+            }}
+          />
+        ) : schema.type === "string" && schema.enum && schema.enum.length > 0 ? (
+          <select
+            className="stm-input"
+            value={currentText}
+            onChange={(event) => {
+              const next = event.target.value;
+              setOverrides((current) => ({ ...current, [key]: next }));
+              rotateRequestOnEdit();
+            }}
+          >
+            {schema.enum.map((option) => (
+              <option key={option} value={option}>
+                {meta?.options?.[option] ?? option}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type={schema.type === "number" || schema.type === "integer" ? "number" : "text"}
+            className="stm-input"
+            value={currentText}
+            min={schema.type === "number" || schema.type === "integer" ? schema.minimum : undefined}
+            max={schema.type === "number" || schema.type === "integer" ? schema.maximum : undefined}
+            onChange={(event) => {
+              const next = event.target.value;
+              setOverrides((current) => ({ ...current, [key]: next }));
+              rotateRequestOnEdit();
+            }}
+            disabled={schema.type === "object" || schema.type === "array"}
+          />
+        )}
+      </label>
+    );
   };
 
   const error = submitState.kind === "idle" ? submitState.error : null;
@@ -227,25 +313,28 @@ export function StartInstanceDialog({
           ))}
         </select>
       </Field>
-      {properties.length > 0 ? (
+      {configProperties.length > 0 ? (
         <fieldset className="stm-field">
-          <legend className="text-xs font-medium text-muted-foreground p-0">Initial context</legend>
-          {properties.map(([key, schema]) => (
-            <label key={key} className="grid grid-cols-[minmax(96px,30%)_1fr] items-center gap-2">
-              <span className="font-mono m-0 text-sm">{key}</span>
-              <input
-                className="stm-input"
-                value={overrides[key] ?? valueText(definition?.initialContext[key])}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setOverrides((current) => ({ ...current, [key]: next }));
-                  rotateRequestOnEdit();
-                }}
-                disabled={schema.type === "object" || schema.type === "array"}
-              />
-            </label>
-          ))}
+          <legend className="text-xs font-medium text-muted-foreground p-0">Configuration</legend>
+          {configProperties.map(renderField)}
         </fieldset>
+      ) : null}
+      {runtimeProperties.length > 0 ? (
+        configProperties.length > 0 ? (
+          <details>
+            <summary className="text-xs font-medium text-muted-foreground cursor-pointer">
+              Runtime state ({runtimeProperties.length})
+            </summary>
+            <div className="stm-field mt-2">{runtimeProperties.map(renderField)}</div>
+          </details>
+        ) : (
+          <fieldset className="stm-field">
+            <legend className="text-xs font-medium text-muted-foreground p-0">
+              Initial context
+            </legend>
+            {runtimeProperties.map(renderField)}
+          </fieldset>
+        )
       ) : null}
       <p className="m-0 text-sm text-muted-foreground">
         Starting creates a chat for this run in the machine's project. Step chats nest under it, and
@@ -257,7 +346,10 @@ export function StartInstanceDialog({
           <ul className="m-0 pl-4 flex flex-col gap-1">
             {externalWrite.map((state) => (
               <li key={state.id} className="m-0 text-sm">
-                {state.title}: will stop and ask. Verifiable approval isn't available yet.
+                {state.title}:{" "}
+                {isSentryDelegatedCommand(state)
+                  ? "Authorized through your Sentry plugin route & repository config."
+                  : "will stop and ask. Verifiable approval isn't available yet."}
               </li>
             ))}
           </ul>

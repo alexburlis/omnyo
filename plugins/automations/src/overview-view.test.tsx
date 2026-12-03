@@ -729,6 +729,9 @@ describe("AutomationOverviewView", () => {
       screen.getByRole("button", { name: "Open Weekly Content Feed" }),
     );
     fireEvent.click(
+      screen.getByRole("button", { name: "Open Sentry Auto-Solve" }),
+    );
+    fireEvent.click(
       screen.getByRole("button", { name: "Open Import a workflow" }),
     );
 
@@ -742,6 +745,11 @@ describe("AutomationOverviewView", () => {
         method: "toPluginPanel",
         path: "automations",
         options: { subPath: "import" },
+      },
+      {
+        method: "toPluginPanel",
+        path: "automations",
+        options: { subPath: "graphs/new/sentry-auto-solve" },
       },
       {
         method: "toPluginPanel",

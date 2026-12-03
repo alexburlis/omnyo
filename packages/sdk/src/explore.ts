@@ -203,6 +203,12 @@ const marketplaceItemSchema = z
       kind: z.literal("workflow"),
       sha256: exploreSkillSchema.shape.sha256,
       requirements: z.string().min(1).max(2000),
+      stateMachineTemplate: z
+        .string()
+        .min(1)
+        .max(SLUG_MAX_LENGTH)
+        .regex(SLUG_PATTERN)
+        .optional(),
     }),
     z.object({
       ...marketplaceFields,

@@ -56,7 +56,7 @@
   },
   "omnyo": {
     "name": "State Machines",
-    "description": "Create durable cyclic workflows with finite actions, explicit transitions and human decisions.",
+    "description": "Create configurable cyclic workflows with built-in templates like Sentry Auto-Solve, timers, webhook signals, and explicit gates.",
     "branding": {
       "icon": "Workflow"
     },

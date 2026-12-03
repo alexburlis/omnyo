@@ -4,9 +4,11 @@ export type Selection = { kind: "state"; id: string } | { kind: "transition"; id
 
 export type InstanceTab = "graph" | "outline" | "log";
 
+export type MachineTemplate = "blank" | "release-loop" | "local-check-loop" | "sentry-auto-solve";
+
 export type Route =
   | { screen: "list" }
-  | { screen: "new" }
+  | { screen: "new"; template?: MachineTemplate }
   | { screen: "attention" }
   | { screen: "machine"; machineId: string }
   | {
@@ -58,6 +60,18 @@ function decodeSegment(segment: string): string {
   }
 }
 
+function parseTemplateRoute(segment: string | undefined): MachineTemplate | undefined {
+  switch (segment) {
+    case "blank":
+    case "release-loop":
+    case "local-check-loop":
+    case "sentry-auto-solve":
+      return segment;
+    default:
+      return undefined;
+  }
+}
+
 export function parseRoute(subPath: string): Route {
   const all = subPath
     .split("/")
@@ -71,6 +85,11 @@ export function parseRoute(subPath: string): Route {
   if (parts.length === 0) return { screen: "list" };
 
   if (parts.length === 1 && parts[0] === "new") return { screen: "new" };
+
+  const routeTemplate = parseTemplateRoute(parts[1]);
+
+  if (parts.length === 2 && parts[0] === "new" && routeTemplate !== undefined)
+    return { screen: "new", template: routeTemplate };
 
   if (parts.length === 1 && parts[0] === "attention") return { screen: "attention" };
 
@@ -115,7 +134,7 @@ export function formatRoute(route: Route): string {
     case "list":
       return "";
     case "new":
-      return "new";
+      return route.template ? `new/${route.template}` : "new";
     case "attention":
       return "attention";
     case "machine":

@@ -87,7 +87,7 @@ describe("Marketplace storefront", () => {
     );
     expect(first.map((row) => row[2]?.kind)).toEqual([
       "workflow",
-      "connector",
+      "workflow",
       "connector",
     ]);
 

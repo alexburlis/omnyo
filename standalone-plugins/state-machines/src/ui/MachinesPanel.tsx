@@ -34,7 +34,7 @@ function PanelRoute({ subPath }: { subPath: string }) {
     case "list":
       return <MachineList />;
     case "new":
-      return <NewMachine />;
+      return <NewMachine initialTemplate={route.template} />;
     case "attention":
       return <AttentionInbox />;
     case "machine":

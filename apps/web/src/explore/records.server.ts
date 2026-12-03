@@ -10,6 +10,14 @@ export const exploreRecords: readonly ExploreRecord[] = [
     related: [{ kind: "guide", slug: "run-an-agent-on-a-schedule" }],
   },
   {
+    kind: "workflow",
+    slug: "sentry-auto-solve",
+    state: "published",
+    position: 5,
+    tags: ["sentry", "state-machine", "auto-solve", "pull-requests", "triage"],
+    related: [{ kind: "guide", slug: "run-an-agent-on-a-schedule" }],
+  },
+  {
     kind: "prompt",
     slug: "review-a-product-update",
     state: "published",

@@ -57,6 +57,31 @@ describe("Marketplace catalog", () => {
         /^https:\/\/github\.com\/cursor\/plugins\/blob\/.+\/pstack\/README\.md#install$/u,
       ),
     });
+    expect(
+      marketplaceItems.find(
+        (item) => item.kind === "workflow" && item.slug === "sentry-auto-solve",
+      ),
+    ).toMatchObject({
+      stateMachineTemplate: "sentry-auto-solve",
+    });
+
+    const legacyJson: unknown = await marketplaceResponse(false).json();
+
+    expect(legacyJson).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "workflow",
+          slug: "sentry-auto-solve",
+        }),
+      ]),
+    });
+
+    expect(
+      (legacyJson as { items: Array<Record<string, unknown>> }).items.find(
+        (item) => item.kind === "workflow" && item.slug === "sentry-auto-solve",
+      ),
+    ).not.toHaveProperty("stateMachineTemplate");
+
     await expect(marketplaceResponse().json()).resolves.toMatchObject({
       items: expect.not.arrayContaining([
         expect.objectContaining({ slug: "poteto-mode" }),

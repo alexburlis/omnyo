@@ -2,7 +2,7 @@ import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { relativePath, sha, text } from "./src/contract-fields";
 import { completionSchema, verificationSchema } from "./src/repair-result-contract";
-import { workflowRpc } from "./src/workflow-contract";
+import { autoSolveRpc, workflowRpc } from "./src/workflow-contract";
 
 export {
   completionSchema,
@@ -136,6 +136,10 @@ export const incidentSchema = z
     substatus: z.string().max(80),
     release: z.string().max(200).nullable(),
     environment: z.string().max(80),
+    title: z.string().max(400).nullable().default(null),
+    culprit: z.string().max(400).nullable().default(null),
+    count: z.number().int().nonnegative().nullable().default(null),
+    userCount: z.number().int().nonnegative().nullable().default(null),
     matchedRouteIds: z.array(id).max(50),
   })
   .strict();
@@ -300,6 +304,8 @@ export const batchSummarySchema = batchSchema
   .omit({ routes: true, incidents: true, blocked: true })
   .extend({ issueCount: z.number().int().nonnegative() });
 
+const githubRepoSchema = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u);
+
 const workflowRepositorySchema = z
   .string()
   .regex(/^[A-Za-z0-9_.-]+\/omnyo(?:-plugins|-private)?$/u);
@@ -401,6 +407,67 @@ export const hostContract = defineRpcContract({
       })
       .strict(),
     output: publicationSchema,
+  },
+  autoSolvePublish: {
+    input: z
+      .object({
+        path: z.string().min(1),
+        repository: githubRepoSchema,
+        baseSha: sha,
+        head: sha,
+        branch: z.string().min(1),
+        baseBranch: z.string().min(1),
+        runId: id,
+        title: text.max(200),
+        body: z.string().min(1).max(20000),
+        draft: z.boolean(),
+        checks: z.array(checkSchema).max(10),
+      })
+      .strict(),
+    output: z
+      .object({
+        url: z.url(),
+        number: z.number().int().positive(),
+        head: sha,
+        branch: z.string(),
+        baseBranch: z.string(),
+        draft: z.boolean(),
+      })
+      .strict(),
+  },
+  autoSolveMerge: {
+    input: z
+      .object({
+        runId: id,
+        path: z.string().min(1),
+        repository: githubRepoSchema,
+        prNumber: z.number().int().positive(),
+        head: sha,
+        branch: z.string().min(1),
+        baseBranch: z.string().min(1),
+        mergeMethod: z.enum(["squash", "merge", "rebase"]),
+      })
+      .strict(),
+    output: z
+      .object({
+        status: z.enum(["pending", "merged", "checks-failed", "blocked"]),
+        head: sha,
+        mergeCommit: sha.nullable(),
+        prUrl: z.url(),
+        reason: z.string().nullable(),
+      })
+      .strict(),
+  },
+  autoSolveCleanupWorktree: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        path: z.string().min(1),
+        branch: z.string().min(1),
+        forceDiscard: z.boolean().default(false),
+      })
+      .strict(),
+    output: z.object({ removed: z.literal(true), preservedSha: sha.nullable() }).strict(),
   },
   workflowWorktreePath: {
     input: z
@@ -516,6 +583,22 @@ export const badgeSchema = z.object({
   lastSyncedAt: z.string().nullable(),
 });
 
+export const freshChatSchema = z
+  .object({
+    id,
+    kind: z.enum(["issue", "project"]),
+    projectId: id,
+    routeId: id.nullable().default(null),
+    issueKey: z.string().min(1).nullable().default(null),
+    shortId: z.string().max(100).nullable().default(null),
+    title: z.string().max(240),
+    threadId: z.string().min(1),
+    createdAt: z.string(),
+  })
+  .strict();
+
+export type FreshChat = z.infer<typeof freshChatSchema>;
+
 export const statusSchema = z.object({
   connected: z.boolean(),
   syncing: z.boolean().optional(),
@@ -528,12 +611,15 @@ export const statusSchema = z.object({
   notificationLimit: z.string(),
   projectPolicies: z.array(policyUsageSchema),
   batches: z.array(batchSummarySchema).default([]),
+  recentChats: z.array(freshChatSchema).default([]),
   projectIssueCounts: z
     .array(z.object({ projectId: id, count: z.number().int().nonnegative() }))
     .default([]),
   badge: badgeSchema,
   models: modelDefaultsSchema.default(builtinModelDefaults),
   mergeReviewedPullRequests: z.boolean().default(false),
+  webhookPath: z.string().default("/plugins/sentry/webhook"),
+  webhookConfigured: z.boolean().default(false),
 });
 
 export type InboxStatus = z.infer<typeof statusSchema>;
@@ -546,7 +632,7 @@ const inboxQuerySchema = z
     routeId: id.nullable().default(null),
     search: z.string().max(1000).default(""),
     severity: z.enum(["", "error", "fatal"]).default(""),
-    sort: z.enum(["recent", "oldest", "severity"]).default("recent"),
+    sort: z.enum(["recent", "oldest", "severity", "events"]).default("recent"),
     offset: z.number().int().nonnegative().max(1_000_000).default(0),
   })
   .strict();
@@ -580,6 +666,7 @@ export const callbackStatusSchema = z
 
 export const rpcContract = defineRpcContract({
   ...workflowRpc,
+  ...autoSolveRpc,
   status: { input: z.null(), output: statusSchema },
   "inbox.list": { input: inboxQuerySchema, output: inboxPageSchema },
   badge: { input: z.null(), output: badgeSchema },
@@ -603,6 +690,28 @@ export const rpcContract = defineRpcContract({
       .object({ projectId: id, model: modelSelectionSchema.nullable().default(null) })
       .strict(),
     output: batchSchema,
+  },
+  "chat.solveIssue": {
+    input: z
+      .object({
+        routeId: id,
+        issueUrl: z.url(),
+        model: modelSelectionSchema.nullable().default(null),
+      })
+      .strict(),
+    output: freshChatSchema,
+  },
+  "chat.solveProject": {
+    input: z
+      .object({
+        projectId: id,
+        routeId: id.nullable().default(null),
+        search: z.string().max(1000).default(""),
+        severity: z.enum(["", "error", "fatal"]).default(""),
+        model: modelSelectionSchema.nullable().default(null),
+      })
+      .strict(),
+    output: freshChatSchema.extend({ issueCount: z.number().int().nonnegative() }),
   },
   "models.save": {
     input: z.object({ role: modelRoleSchema, selection: modelSelectionSchema }).strict(),

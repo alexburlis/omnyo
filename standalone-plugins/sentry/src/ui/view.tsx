@@ -18,6 +18,20 @@ type SentryTab = "Inbox" | "Investigations" | "Projects";
 
 const sentryTabs: readonly SentryTab[] = ["Inbox", "Investigations", "Projects"];
 
+const deliveryModeLabels = {
+  local: "Local commit",
+  "draft-pr": "Draft PR",
+  pr: "Ready PR",
+  "pr-auto-merge": "PR + Auto-merge",
+} as const;
+
+const triageLabels = {
+  none: "Sentry unchanged",
+  comment: "Comment on Sentry",
+  "resolve-next-release": "Resolve in next release",
+  resolve: "Resolve Sentry issue",
+} as const;
+
 type ViewProps = {
   snapshot: ReturnType<InboxClient["getSnapshot"]>;
   client: Pick<
@@ -28,8 +42,8 @@ type ViewProps = {
     | "listInbox"
     | "loadTargets"
     | "repositories"
-    | "resourceId"
     | "resumeBatch"
+    | "resourceId"
     | "retry"
     | "saveModel"
     | "savePolicy"
@@ -39,12 +53,25 @@ type ViewProps = {
     | "stopBatch"
     | "sync"
     | "toggleRoute"
-  >;
+  > &
+    Partial<
+      Pick<
+        InboxClient,
+        "solveIssueFresh" | "solveProjectFresh" | "listAutoSolveMachines" | "checkNowAutoSolve"
+      >
+    >;
   onOpenThread: (id: string) => void;
+  onOpenPluginPanel?: (pluginId: string, subPath?: string) => void;
   ModelPicker: ModelPickerComponent;
 };
 
-export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: ViewProps) {
+export function SentryView({
+  snapshot,
+  client,
+  onOpenThread,
+  onOpenPluginPanel,
+  ModelPicker,
+}: ViewProps) {
   const { status, targets, targetsLoaded, targetsError, error, refreshing } = snapshot;
 
   const pending = (key: string) => snapshot.pending.includes(key);
@@ -150,6 +177,23 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
 
   const previousPreview = useRef(preview);
 
+  const listAutoSolveMachines = client.listAutoSolveMachines;
+
+  const machinesResource = usePluginResource({
+    key: ["sentry", "auto-solve-machines", client.resourceId],
+    enabled: Boolean(listAutoSolveMachines && status?.connected),
+    staleTime: 5000,
+    load: () =>
+      listAutoSolveMachines
+        ? listAutoSolveMachines(null).catch(() => ({ available: false, machines: [] }))
+        : Promise.resolve({ available: false, machines: [] }),
+  });
+
+  const autoSolveMachines = machinesResource.data?.machines ?? [];
+  const autoSolveAvailable = machinesResource.data?.available ?? true;
+  const [checkingInstanceId, setCheckingInstanceId] = useState<string | null>(null);
+  const [checkNotice, setCheckNotice] = useState<string | null>(null);
+
   useEffect(() => {
     if (previousPreview.current === preview) return;
     previousPreview.current = preview;
@@ -178,6 +222,55 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
     setOffset(0);
   };
 
+  const solveSingleIssue = async (targetRouteId: string, url: string) => {
+    if (client.solveIssueFresh) {
+      const created = await client.solveIssueFresh(targetRouteId, url);
+
+      if (created) onOpenThread(created.threadId);
+
+      return;
+    }
+
+    await client.investigate(targetRouteId, url);
+  };
+
+  const solveWholeProject = async (targetProjectId: string) => {
+    if (client.solveProjectFresh) {
+      const created = await client.solveProjectFresh({
+        projectId: targetProjectId,
+        routeId: selected || null,
+        search,
+        severity,
+      });
+
+      if (created) onOpenThread(created.threadId);
+
+      return;
+    }
+
+    await client.solveAll(targetProjectId);
+  };
+
+  const triggerCheckNow = async (instanceId: string) => {
+    if (!client.checkNowAutoSolve || checkingInstanceId) return;
+    setCheckingInstanceId(instanceId);
+    setCheckNotice(null);
+
+    try {
+      const res = await client.checkNowAutoSolve(instanceId);
+      setCheckNotice(
+        res.signaled
+          ? "Triggered Sentry Auto-Solve check now."
+          : (res.reason ?? "Instance is currently busy."),
+      );
+      machinesResource.invalidate();
+    } catch {
+      setCheckNotice("Could not signal State Machine.");
+    } finally {
+      setCheckingInstanceId(null);
+    }
+  };
+
   const projectAction = (projectId: string) => {
     const batch = status?.batches?.find(
       (batch) => batch.projectId === projectId && !["complete", "cancelled"].includes(batch.state),
@@ -187,52 +280,61 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
     const watching = routes.some((route) => route.projectId === projectId && route.enabled);
     const projectMissing = missingProject(projectId);
 
-    return batch ? (
-      <div className="sentry-batch-actions">
-        <span className="sentry-state">
-          {batch.state === "stopping"
-            ? "Stopping…"
-            : batch.state === "preparing"
-              ? "Reading issues…"
-              : batch.state === "planning"
-                ? "Grouping issues"
-                : batch.state === "waiting"
-                  ? "Solving packages"
-                  : batch.state === "summarizing"
-                    ? "Writing summary"
-                    : "Needs attention"}
-        </span>
-        {batch.threadId && (
-          <button onClick={() => onOpenThread(batch.threadId!)}>Open project solver ↗</button>
-        )}
-        {(batch.reason || batch.state === "failed") && (
-          <button
-            disabled={pending(operationKey.batchRun(batch.id))}
-            onClick={() => client.resumeBatch(batch.id)}
-          >
-            Resume
-          </button>
-        )}
-        <button
-          disabled={pending(operationKey.batchRun(batch.id))}
-          onClick={() => client.stopBatch(batch.id)}
-        >
-          Stop
-        </button>
-      </div>
-    ) : (
+    const solveFiltered =
+      projectId === focusedProject && (Boolean(search) || Boolean(selected) || Boolean(severity));
+
+    return (
       <div className="sentry-project-action">
-        <button
-          className="sentry-solve"
-          disabled={starting || projectMissing || !status?.connected || !watching}
-          aria-busy={starting}
-          aria-label={"Solve all for " + projectName(projectId)}
-          title={"Solve all with " + modelLabel(models.coordinator)}
-          onClick={() => client.solveAll(projectId)}
-        >
-          {starting ? "Starting…" : "Solve all"}
-          <span className="sentry-effort">{models.coordinator.reasoningLevel} effort</span>
-        </button>
+        <div className="sentry-actions">
+          <button
+            type="button"
+            className="sentry-solve"
+            disabled={starting || projectMissing || !status?.connected || !watching}
+            aria-busy={starting}
+            aria-label={"Solve all for " + projectName(projectId)}
+            title={
+              "Start a fresh chat for all matching issues with " + modelLabel(models.coordinator)
+            }
+            onClick={() => void solveWholeProject(projectId)}
+          >
+            {starting ? "Starting…" : solveFiltered ? "Solve filtered ↗" : "Solve all"}
+            <span className="sentry-effort">{models.coordinator.reasoningLevel} effort</span>
+          </button>
+          {batch && (
+            <div className="sentry-batch-actions">
+              <span className="sentry-state">
+                {batch.state === "stopping"
+                  ? "Stopping…"
+                  : batch.state === "preparing"
+                    ? "Reading issues…"
+                    : batch.state === "planning"
+                      ? "Grouping issues"
+                      : batch.state === "waiting"
+                        ? "Solving packages"
+                        : batch.state === "summarizing"
+                          ? "Writing summary"
+                          : "Needs attention"}
+              </span>
+              {batch.threadId && (
+                <button onClick={() => onOpenThread(batch.threadId!)}>Open project solver ↗</button>
+              )}
+              {(batch.reason || batch.state === "failed") && (
+                <button
+                  disabled={pending(operationKey.batchRun(batch.id))}
+                  onClick={() => client.resumeBatch(batch.id)}
+                >
+                  Resume
+                </button>
+              )}
+              <button
+                disabled={pending(operationKey.batchRun(batch.id))}
+                onClick={() => client.stopBatch(batch.id)}
+              >
+                Stop
+              </button>
+            </div>
+          )}
+        </div>
         {status?.connected && !projectMissing && !watching && (
           <p className="sentry-muted">Watch a repository in Projects to use Solve all.</p>
         )}
@@ -498,13 +600,18 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
                         value={sort}
                         onChange={(event) => {
                           const value = event.target.value;
-                          setSort(value === "oldest" || value === "severity" ? value : "recent");
+                          setSort(
+                            value === "oldest" || value === "severity" || value === "events"
+                              ? value
+                              : "recent",
+                          );
                           setOffset(0);
                         }}
                       >
                         <option value="recent">Last seen</option>
                         <option value="oldest">First seen</option>
                         <option value="severity">Severity</option>
+                        <option value="events">Most events</option>
                       </select>
                     </label>
                   </>
@@ -530,117 +637,275 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
               )}
               {status?.projectPolicies
                 .filter((policy) => !selectedProject || policy.projectId === selectedProject)
-                .map((policy) => (
-                  <section
-                    className="sentry-project"
-                    key={policy.projectId}
-                    aria-label={projectName(policy.projectId)}
-                  >
-                    <div className="sentry-heading">
-                      <div>
-                        <span className="sentry-eyebrow">Omnyo project</span>
-                        <h2>{projectName(policy.projectId)}</h2>
-                      </div>
-                      <span className="sentry-state">
-                        {policy.autoSolve ? "Auto solve on" : "Manual solving"}
-                      </span>
-                    </div>
-                    {missingProject(policy.projectId) && (
-                      <p role="alert" className="sentry-error">
-                        This Omnyo project no longer exists. Pause each repository below, then
-                        choose Edit to move it to a project.
-                      </p>
-                    )}
-                    <div className="sentry-project-controls">{projectAction(policy.projectId)}</div>
-                    <div className="sentry-route-list">
-                      {routes
-                        .filter((route) => route.projectId === policy.projectId)
-                        .map((route) => (
-                          <article className="sentry-route" key={route.id}>
-                            <div className="sentry-heading">
-                              <h3>{route.name}</h3>
-                              <span
-                                className={
-                                  "sentry-health " + (route.enabled ? "sentry-health-live" : "")
-                                }
-                              >
-                                {route.enabled ? "Watching" : "Paused"}
-                              </span>
-                            </div>
-                            <p>
-                              {route.organization} · {route.environment} ·{" "}
-                              {route.delivery === "pr" ? "Draft PR" : "Local commit"}
-                            </p>
-                            <div className="sentry-route-controls">
-                              <details className="sentry-route-details">
-                                <summary>Repository details</summary>
-                                <p className="sentry-path">{route.repositoryPath}</p>
-                                <p>
-                                  Base <code>{route.baseRef}</code>
-                                </p>
-                                <p>
-                                  Last sync{" "}
-                                  {dateLabel(
-                                    status.syncs.find((value) => value.routeId === route.id)?.state
-                                      .completedAt,
-                                  )}
-                                </p>
-                                <p>
-                                  {route.checks.length} required{" "}
-                                  {route.checks.length === 1 ? "check" : "checks"}
-                                </p>
-                                <p>
-                                  Query <code>{route.query}</code>
-                                </p>
-                                {route.service && (
-                                  <p>
-                                    Service <bdi>{route.service}</bdi>
-                                  </p>
-                                )}
-                                {route.channel && (
-                                  <p>
-                                    Channel <bdi>{route.channel}</bdi>
-                                  </p>
-                                )}
-                                {route.releases.length > 0 && (
-                                  <p>
-                                    Releases <bdi>{route.releases.join(", ")}</bdi>
-                                  </p>
-                                )}
-                              </details>
-                              <div className="sentry-actions">
-                                <button
-                                  disabled={pending(operationKey.route(route.id))}
-                                  aria-busy={pending(operationKey.route(route.id))}
-                                  aria-label={(route.enabled ? "Pause " : "Watch ") + route.name}
-                                  onClick={() => client.toggleRoute(route.id, !route.enabled)}
-                                >
-                                  {pending(operationKey.route(route.id))
-                                    ? "Saving…"
-                                    : route.enabled
-                                      ? "Pause watching"
-                                      : "Watch issues"}
-                                </button>
-                                <button
-                                  disabled={route.enabled || pending(operationKey.route(route.id))}
-                                  onClick={() => openEditor(route)}
-                                >
-                                  Edit
-                                </button>
-                              </div>
-                            </div>
-                          </article>
-                        ))}
-                    </div>
-                    <PolicyControl
+                .map((policy) => {
+                  const linkedMachines = autoSolveMachines.filter(
+                    (machine) => machine.projectId === policy.projectId,
+                  );
+
+                  const activeMachine = linkedMachines[0];
+
+                  return (
+                    <section
+                      className="sentry-project"
                       key={policy.projectId}
-                      policy={policy}
-                      name={projectName(policy.projectId)}
-                      busy={pending(operationKey.policy(policy.projectId))}
-                      onSave={client.savePolicy}
-                    />
-                  </section>
-                ))}
+                      aria-label={projectName(policy.projectId)}
+                    >
+                      <div className="sentry-heading">
+                        <div>
+                          <span className="sentry-eyebrow">Omnyo project</span>
+                          <h2>{projectName(policy.projectId)}</h2>
+                        </div>
+                        <span className="sentry-state">
+                          {activeMachine?.instance?.status === "running"
+                            ? "Auto-Solve Machine active"
+                            : linkedMachines.length > 0
+                              ? "Auto-Solve configured"
+                              : policy.autoSolve
+                                ? "Auto solve on"
+                                : "Manual solving"}
+                        </span>
+                      </div>
+                      {missingProject(policy.projectId) && (
+                        <p role="alert" className="sentry-error">
+                          This Omnyo project no longer exists. Pause each repository below, then
+                          choose Edit to move it to a project.
+                        </p>
+                      )}
+                      <div className="sentry-project-controls">
+                        {projectAction(policy.projectId)}
+                      </div>
+                      <article className="sentry-autosolve-card">
+                        <div className="sentry-heading">
+                          <div>
+                            <span className="sentry-eyebrow">Background automation</span>
+                            <h3>Sentry Auto-Solve State Machine</h3>
+                          </div>
+                          {onOpenPluginPanel && (
+                            <button
+                              type="button"
+                              className={linkedMachines.length > 0 ? "" : "sentry-primary"}
+                              disabled={!autoSolveAvailable}
+                              onClick={() =>
+                                onOpenPluginPanel(
+                                  "state-machines",
+                                  linkedMachines.length > 0
+                                    ? `machines/m/${linkedMachines[0]!.machineId}`
+                                    : "machines/new/sentry-auto-solve",
+                                )
+                              }
+                            >
+                              {linkedMachines.length > 0
+                                ? "Edit in State Machines ↗"
+                                : "Set up Auto-Solve State Machine ↗"}
+                            </button>
+                          )}
+                        </div>
+                        {linkedMachines.length === 0 ? (
+                          <p className="sentry-muted">
+                            Configure schedule (10 min default + Sentry webhook wake),
+                            replicate-first solver, review gate, PR delivery or auto-merge, and
+                            Sentry triage inside State Machines.
+                          </p>
+                        ) : (
+                          <div className="sentry-autosolve-list">
+                            {linkedMachines.map((machine) => (
+                              <div className="sentry-autosolve-item" key={machine.machineId}>
+                                <div className="sentry-heading">
+                                  <strong>{machine.name}</strong>
+                                  <span
+                                    className={
+                                      "sentry-health " +
+                                      (machine.instance?.status === "running"
+                                        ? "sentry-health-live"
+                                        : "")
+                                    }
+                                  >
+                                    {machine.instance
+                                      ? `${machine.instance.status} · ${machine.instance.stateTitle || machine.instance.stateId}`
+                                      : "Not started"}
+                                  </span>
+                                </div>
+                                <p className="sentry-muted">
+                                  {deliveryModeLabels[machine.config.deliveryMode] ??
+                                    machine.config.deliveryMode}
+                                  {" · "}
+                                  {machine.config.requireReproduction
+                                    ? "Replicate first"
+                                    : "Direct solve"}
+                                  {" · "}
+                                  {triageLabels[machine.config.sentryTriage] ??
+                                    machine.config.sentryTriage}
+                                </p>
+                                {machine.instance?.shortId && (
+                                  <p className="sentry-muted">
+                                    Last issue: {machine.instance.shortId} (
+                                    {machine.instance.lastOutcome || "in progress"})
+                                    {machine.instance.prUrl && (
+                                      <>
+                                        {" · "}
+                                        <a
+                                          href={machine.instance.prUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                        >
+                                          PR ↗
+                                        </a>
+                                      </>
+                                    )}
+                                  </p>
+                                )}
+                                <div className="sentry-actions">
+                                  {machine.instance?.status === "running" &&
+                                    client.checkNowAutoSolve && (
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          checkingInstanceId === machine.instance.instanceId
+                                        }
+                                        onClick={() =>
+                                          void triggerCheckNow(machine.instance!.instanceId)
+                                        }
+                                      >
+                                        {checkingInstanceId === machine.instance.instanceId
+                                          ? "Checking…"
+                                          : "Check now"}
+                                      </button>
+                                    )}
+                                  {onOpenPluginPanel && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenPluginPanel(
+                                          "state-machines",
+                                          machine.instance
+                                            ? `m/${machine.machineId}/i/${machine.instance.instanceId}`
+                                            : `m/${machine.machineId}/draft`,
+                                        )
+                                      }
+                                    >
+                                      {machine.instance ? "Open run ↗" : "Edit workflow ↗"}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                            {checkNotice && <p className="sentry-muted">{checkNotice}</p>}
+                          </div>
+                        )}
+                      </article>
+                      <div className="sentry-route-list">
+                        {routes
+                          .filter((route) => route.projectId === policy.projectId)
+                          .map((route) => (
+                            <article className="sentry-route" key={route.id}>
+                              <div className="sentry-heading">
+                                <h3>{route.name}</h3>
+                                <span
+                                  className={
+                                    "sentry-health " + (route.enabled ? "sentry-health-live" : "")
+                                  }
+                                >
+                                  {route.enabled ? "Watching" : "Paused"}
+                                </span>
+                              </div>
+                              <p>
+                                {route.organization} · {route.environment} ·{" "}
+                                {route.delivery === "pr" ? "Draft PR" : "Local commit"}
+                              </p>
+                              <div className="sentry-route-controls">
+                                <details className="sentry-route-details">
+                                  <summary>Repository details</summary>
+                                  <p className="sentry-path">{route.repositoryPath}</p>
+                                  <p>
+                                    Base <code>{route.baseRef}</code>
+                                  </p>
+                                  <p>
+                                    Last sync{" "}
+                                    {dateLabel(
+                                      status.syncs.find((value) => value.routeId === route.id)
+                                        ?.state.completedAt,
+                                    )}
+                                  </p>
+                                  <p>
+                                    {route.checks.length} required{" "}
+                                    {route.checks.length === 1 ? "check" : "checks"}
+                                  </p>
+                                  <p>
+                                    Query <code>{route.query}</code>
+                                  </p>
+                                  {route.service && (
+                                    <p>
+                                      Service <bdi>{route.service}</bdi>
+                                    </p>
+                                  )}
+                                  {route.channel && (
+                                    <p>
+                                      Channel <bdi>{route.channel}</bdi>
+                                    </p>
+                                  )}
+                                  {route.releases.length > 0 && (
+                                    <p>
+                                      Releases <bdi>{route.releases.join(", ")}</bdi>
+                                    </p>
+                                  )}
+                                </details>
+                                <div className="sentry-actions">
+                                  <button
+                                    disabled={pending(operationKey.route(route.id))}
+                                    aria-busy={pending(operationKey.route(route.id))}
+                                    aria-label={(route.enabled ? "Pause " : "Watch ") + route.name}
+                                    onClick={() => client.toggleRoute(route.id, !route.enabled)}
+                                  >
+                                    {pending(operationKey.route(route.id))
+                                      ? "Saving…"
+                                      : route.enabled
+                                        ? "Pause watching"
+                                        : "Watch issues"}
+                                  </button>
+                                  <button
+                                    disabled={
+                                      route.enabled || pending(operationKey.route(route.id))
+                                    }
+                                    onClick={() => openEditor(route)}
+                                  >
+                                    Edit
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          ))}
+                      </div>
+                      <details className="sentry-legacy-policy" open={linkedMachines.length === 0}>
+                        <summary>Legacy plugin auto-solve</summary>
+                        <PolicyControl
+                          key={policy.projectId}
+                          policy={policy}
+                          name={projectName(policy.projectId)}
+                          busy={pending(operationKey.policy(policy.projectId))}
+                          onSave={client.savePolicy}
+                        />
+                      </details>
+                    </section>
+                  );
+                })}
+              {status && (
+                <details className="sentry-webhook-card">
+                  <summary>
+                    Webhook callback (optional){" "}
+                    <span className="sentry-state">
+                      {status.webhookConfigured ? "Configured" : "Not configured"}
+                    </span>
+                  </summary>
+                  <p className="sentry-muted">
+                    Endpoint: <code>{status.webhookPath ?? "/plugins/sentry/webhook"}</code>
+                  </p>
+                  <p className="sentry-muted">
+                    Point a Sentry Internal Integration issue webhook to this path and save its
+                    signing secret in Sentry plugin settings. New Sentry issues will wake your
+                    Auto-Solve State Machine immediately instead of waiting for the 10-minute poll.
+                  </p>
+                </details>
+              )}
             </>
           )}
           {(tab === "Investigations" || tab === "Projects") &&
@@ -712,17 +977,22 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
                       isActiveRun(run.state),
                   );
 
+                  const recentChat = status.recentChats?.find(
+                    (chat) => chat.issueKey === incident.key,
+                  );
+
                   return (
                     <IssueCard
                       key={incident.key}
                       incident={incident}
                       mappedRoutes={mappedRoutes}
                       existing={existing}
+                      latestChatThreadId={recentChat?.threadId ?? null}
                       connected={status.connected}
                       models={models}
                       pending={pending}
                       onOpenThread={onOpenThread}
-                      onInvestigate={client.investigate}
+                      onInvestigate={solveSingleIssue}
                     />
                   );
                 })}
@@ -750,7 +1020,8 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
                     onSubmit={(event) => {
                       event.preventDefault();
 
-                      if (selectedRoute && issueUrl) client.investigate(selectedRoute.id, issueUrl);
+                      if (selectedRoute && issueUrl)
+                        void solveSingleIssue(selectedRoute.id, issueUrl);
                     }}
                   >
                     <label>
@@ -785,16 +1056,48 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
             </section>
           )}
           {tab === "Investigations" && status && (
-            <Investigations
-              runs={runs}
-              selectedProject={selectedProject}
-              selected={selected}
-              onShowInbox={() => setTab("Inbox")}
-              pending={pending}
-              onOpenThread={onOpenThread}
-              onStop={client.stop}
-              onRetry={client.retry}
-            />
+            <>
+              {(status.recentChats ?? []).filter(
+                (chat) =>
+                  (!selectedProject || chat.projectId === selectedProject) &&
+                  (!selected || !chat.routeId || chat.routeId === selected),
+              ).length > 0 && (
+                <section className="sentry-fresh-chats" aria-label="Fresh solver chats">
+                  {(status.recentChats ?? [])
+                    .filter(
+                      (chat) =>
+                        (!selectedProject || chat.projectId === selectedProject) &&
+                        (!selected || !chat.routeId || chat.routeId === selected),
+                    )
+                    .map((chat) => (
+                      <article className="sentry-batch-report" key={chat.id}>
+                        <div className="sentry-heading">
+                          <div>
+                            <strong>{chat.title}</strong>
+                            <p className="sentry-muted">
+                              {chat.shortId ? `${chat.shortId} · ` : ""}
+                              {dateLabel(chat.createdAt)}
+                            </p>
+                          </div>
+                          <button type="button" onClick={() => onOpenThread(chat.threadId)}>
+                            Open chat ↗
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                </section>
+              )}
+              <Investigations
+                runs={runs}
+                selectedProject={selectedProject}
+                selected={selected}
+                onShowInbox={() => setTab("Inbox")}
+                pending={pending}
+                onOpenThread={onOpenThread}
+                onStop={client.stop}
+                onRetry={client.retry}
+              />
+            </>
           )}
         </div>
       </div>

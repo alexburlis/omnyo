@@ -53,6 +53,7 @@ it("waits for complete discovery, responds per action, rolls back failures and i
       status: () => statusResult,
       targets: () => targets.promise,
       investigate: () => start.promise,
+      "chat.solveIssue": () => start.promise,
       "routes.enable": () => watch.promise,
     },
   };
@@ -78,7 +79,9 @@ it("waits for complete discovery, responds per action, rolls back failures and i
   ).toBe(false);
   expect(screen.getByRole("button", { name: "Sync now" }).hasAttribute("disabled")).toBe(false);
   fireEvent.click(button);
-  expect(slot.inspection.rpcCalls.filter(({ method }) => method === "investigate")).toHaveLength(1);
+  expect(
+    slot.inspection.rpcCalls.filter(({ method }) => method === "chat.solveIssue"),
+  ).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Projects" }));
   fireEvent.click(screen.getByRole("button", { name: "Watch Client" }));
   expect(screen.getByRole("button", { name: "Pause Client" })).toBeTruthy();

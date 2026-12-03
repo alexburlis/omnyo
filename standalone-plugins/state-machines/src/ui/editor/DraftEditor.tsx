@@ -426,7 +426,9 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
               aria-pressed={panelOpen}
               onClick={() => (panelOpen ? closePanel() : setInfoOpen(true))}
             >
-              Draft details
+              {Object.values(draft.contextSchema.properties).some((prop) => prop.readOnly === true)
+                ? "Configure & details"
+                : "Draft details"}
             </button>
           </div>
           {view === "graph" ? (

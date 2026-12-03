@@ -11,7 +11,12 @@ import {
   createWorkflowCatalog,
   type CatalogEntry,
 } from "./workflow-catalog/catalog.server";
-import { workflowEntries } from "./workflow-catalog/entries.server";
+import {
+  workflowEntries,
+  workflowCatalog,
+} from "./workflow-catalog/entries.server";
+import sentryAutoSolveBytes from "./workflow-catalog/sentry-auto-solve.state-machine.json?raw";
+import sentryAutoSolveRelease from "./workflow-catalog/sentry-auto-solve.release.json";
 import weeklyBytes from "./workflow-catalog/weekly-content-feed.omnyoworkflow?raw";
 import weeklyRelease from "./workflow-catalog/weekly-content-feed.release.json";
 
@@ -240,5 +245,48 @@ describe("public workflow catalog", () => {
         },
       ]),
     ).toThrow(/one current/u);
+  });
+
+  it("publishes Sentry Auto-Solve as a state-machine workflow with verified download and 1200x630 PNG preview", async () => {
+    const autoSolveSlug = "sentry-auto-solve";
+    const detail = workflowCatalog.detail(autoSolveSlug);
+
+    expect(detail?.listing.workflowKind).toBe("state-machine");
+    expect(detail?.listing.stateMachineTemplate).toBe(autoSolveSlug);
+    expect(detail?.release.sha256).toBe(sentryAutoSolveRelease.sha256);
+    expect(sha256(encode(sentryAutoSolveBytes))).toBe(
+      sentryAutoSolveRelease.sha256,
+    );
+
+    const filePath = workflowAttachmentPath(
+      autoSolveSlug,
+      sentryAutoSolveRelease.sha256,
+    );
+
+    const file = await workflowCatalog.attachment(
+      autoSolveSlug,
+      filePath.split("/").at(-1) ?? "",
+    );
+
+    expect(file.status).toBe(200);
+    expect(Object.fromEntries(file.headers)).toMatchObject({
+      "content-type": "application/octet-stream",
+      "content-disposition":
+        'attachment; filename="sentry-auto-solve.state-machine.json"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-robots-tag": "noindex",
+    });
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(
+      encode(sentryAutoSolveBytes),
+    );
+
+    const image = workflowCatalog.previewImage(autoSolveSlug);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/png");
+    const imageBytes = Buffer.from(await image.arrayBuffer());
+    expect(imageBytes.subarray(1, 4).toString()).toBe("PNG");
+    expect(imageBytes.readUInt32BE(16)).toBe(1200);
+    expect(imageBytes.readUInt32BE(20)).toBe(630);
   });
 });

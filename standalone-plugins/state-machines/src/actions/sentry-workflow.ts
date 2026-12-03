@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  sentryAutoSolveCommandSchema,
+  sentryAutoSolveEffects,
   sentryWorkflowCommandSchema,
   sentryWorkflowEffects,
 } from "../contracts/sentry-workflow.js";
@@ -56,6 +58,37 @@ export function sentryWorkflowRequest(invocation: ActionInvocation, argv: readon
     stateId: invocation.state.id,
     operation,
     runId,
+    deadlineAt: invocation.deadlineAt,
+  };
+}
+
+export function sentryAutoSolveRequest(invocation: ActionInvocation, argv: readonly string[]) {
+  if (argv[0] !== "omnyo" || argv[1] !== "sentry" || argv[2] !== "auto-solve") return null;
+  const parsed = sentryAutoSolveCommandSchema.safeParse(argv);
+
+  if (!parsed.success || invocation.state.kind !== "command")
+    throw new Error("SCOPE_MISMATCH: invalid Sentry auto-solve command");
+  const [, , , operation] = parsed.data;
+
+  if (
+    invocation.state.effect !== sentryAutoSolveEffects[operation] ||
+    invocation.state.action.shell !== false ||
+    invocation.state.action.argv.some((part) => !("literal" in part))
+  )
+    throw new Error("SCOPE_MISMATCH: Sentry auto-solve effect or command differs");
+
+  return {
+    instanceId: invocation.instanceId,
+    entryId: invocation.entryId,
+    invocationId: invocation.invocationId,
+    attemptId: invocation.attemptId,
+    generation: invocation.generation,
+    specHash: invocation.specHash,
+    projectId: invocation.projectId,
+    environmentId: invocation.environmentId,
+    stateId: invocation.state.id,
+    operation,
+    context: invocation.context,
     deadlineAt: invocation.deadlineAt,
   };
 }

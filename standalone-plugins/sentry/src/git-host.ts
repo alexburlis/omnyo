@@ -22,6 +22,39 @@ const pullRequests = z.array(
   }),
 );
 
+const statusRollupItemSchema = z.object({
+  conclusion: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
+  context: z.string().nullable().optional(),
+});
+
+const mergePullSchema = z.object({
+  number: z.number().int(),
+  url: z.url(),
+  headRefOid: shaSchema,
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  body: z.string(),
+  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+  isDraft: z.boolean(),
+  mergeCommit: z.object({ oid: shaSchema }).nullable(),
+  createdAt: z.string(),
+  statusCheckRollup: z.array(statusRollupItemSchema).default([]),
+});
+
+function assertSafeChangedFiles(files: readonly string[]) {
+  for (const name of files) {
+    if (
+      (/^\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
+      /(?:^|\/)(?:id_rsa|id_ed25519)$|\.(?:p12|pfx|key)$/u.test(name)
+    ) {
+      throw new Error("Sensitive file cannot be included in an automatic repair");
+    }
+  }
+}
+
 const packageManagers = ["pnpm", "yarn", "bun", "npm"] as const;
 
 const lockfiles = [
@@ -346,13 +379,7 @@ export class GitHost {
     if (!actual.length || [...actual].sort().join("\n") !== [...changedFiles].sort().join("\n"))
       throw new Error("The committed change differs from the completion proposal");
 
-    for (const name of actual) {
-      if (
-        (/^\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
-        /(?:^|\/)(?:id_rsa|id_ed25519)$|\.(?:p12|pfx|key)$/u.test(name)
-      )
-        throw new Error("Sensitive file cannot be included in an automatic repair");
-    }
+    assertSafeChangedFiles(actual);
 
     safeDiff(await this.git(path, "diff", "--no-ext-diff", "--no-color", baseSha, head));
     const tree = shaSchema.parse(await this.git(path, "rev-parse", head + "^{tree}"));
@@ -389,16 +416,18 @@ export class GitHost {
     return { head, tree, changedFiles: actual, checks: receipts };
   }
 
-  async publish(
-    path: string,
-    repository: string,
-    head: string,
-    branch: string,
-    baseBranch: string,
-    runId: string,
-    title: string,
-    body: string,
-  ) {
+  private async publishPullRequest(input: {
+    path: string;
+    repository: string;
+    head: string;
+    branch: string;
+    baseBranch: string;
+    runId: string;
+    title: string;
+    body: string;
+    draft: boolean;
+  }) {
+    const { path, repository, head, branch, baseBranch, runId, title, body, draft } = input;
     const remote = githubName(await this.git(path, "remote", "get-url", "origin"));
 
     if (remote?.toLowerCase() !== repository.toLowerCase())
@@ -459,34 +488,34 @@ export class GitHost {
         const file = join(scratch, "body.md");
         await writeFile(file, body, { mode: 0o600 });
 
-        const created = await execute(
-          "gh",
-          [
-            "pr",
-            "create",
-            "--repo",
-            repository,
-            "--head",
-            branch,
-            "--base",
-            baseBranch,
-            "--draft",
-            "--title",
-            title.slice(0, 200),
-            "--body-file",
-            file,
-          ],
-          path,
-          60000,
-          true,
-          this.signal,
-        );
+        const createArgs = [
+          "pr",
+          "create",
+          "--repo",
+          repository,
+          "--head",
+          branch,
+          "--base",
+          baseBranch,
+          "--title",
+          title.slice(0, 200),
+          "--body-file",
+          file,
+        ];
+
+        if (draft) createArgs.push("--draft");
+
+        const created = await execute("gh", createArgs, path, 60000, true, this.signal);
 
         if (created.exitCode !== 0) {
           const recovered = await read();
 
           if (!recovered.length)
-            throw new Error("Fix branch pushed; draft PR creation needs a targeted retry");
+            throw new Error(
+              draft
+                ? "Fix branch pushed; draft PR creation needs a targeted retry"
+                : "Fix branch pushed; PR creation needs a targeted retry",
+            );
         }
       } finally {
         await rm(scratch, { recursive: true, force: true });
@@ -501,19 +530,323 @@ export class GitHost {
       pr.headRefOid !== head ||
       pr.headRefName !== branch ||
       pr.baseRefName !== baseBranch ||
-      !pr.isDraft ||
+      pr.isDraft !== draft ||
       pr.state !== "OPEN"
     )
-      throw new Error("Draft PR readback did not match the verified target");
+      throw new Error("Pull request readback did not match the verified target");
 
-    return publicationSchema.parse({
+    return {
       url: pr.url,
       number: pr.number,
       head,
       branch,
       baseBranch,
+      draft,
+    };
+  }
+
+  async publish(
+    path: string,
+    repository: string,
+    head: string,
+    branch: string,
+    baseBranch: string,
+    runId: string,
+    title: string,
+    body: string,
+  ) {
+    const result = await this.publishPullRequest({
+      path,
+      repository,
+      head,
+      branch,
+      baseBranch,
+      runId,
+      title,
+      body,
       draft: true,
     });
+
+    return publicationSchema.parse(result);
+  }
+
+  async autoSolvePublish(input: {
+    path: string;
+    repository: string;
+    baseSha: string;
+    head: string;
+    branch: string;
+    baseBranch: string;
+    runId: string;
+    title: string;
+    body: string;
+    draft: boolean;
+    checks: Route["checks"];
+  }) {
+    shaSchema.parse(input.baseSha);
+    shaSchema.parse(input.head);
+    await this.git(input.path, "merge-base", "--is-ancestor", input.baseSha, input.head);
+
+    const actual = (await this.git(input.path, "diff", "--name-only", input.baseSha, input.head))
+      .split("\n")
+      .filter(Boolean);
+
+    if (!actual.length) throw new Error("No committed changes found for pull request");
+    assertSafeChangedFiles(actual);
+    safeDiff(
+      await this.git(input.path, "diff", "--no-ext-diff", "--no-color", input.baseSha, input.head),
+    );
+
+    for (const check of input.checks) {
+      const result = await execute(
+        check.command,
+        check.args,
+        input.path,
+        check.timeoutMs,
+        false,
+        this.signal,
+      );
+
+      if (!checkPassed(result)) {
+        throw new Error(
+          `Verification check "${check.name}" failed (exit ${result.exitCode ?? "none"})`,
+        );
+      }
+    }
+
+    return this.publishPullRequest(input);
+  }
+
+  async autoSolveMerge(input: {
+    runId: string;
+    path: string;
+    repository: string;
+    prNumber: number;
+    head: string;
+    branch: string;
+    baseBranch: string;
+    mergeMethod: "squash" | "merge" | "rebase";
+  }) {
+    const remote = githubName(await this.git(input.path, "remote", "get-url", "origin"));
+
+    if (remote?.toLowerCase() !== input.repository.toLowerCase())
+      throw new Error("Merge repository does not match configuration");
+
+    if (!input.branch.startsWith("sentry/") || input.branch === input.baseBranch)
+      throw new Error("Invalid Sentry repair branch for auto-merge");
+
+    const viewArgs = [
+      "pr",
+      "view",
+      String(input.prNumber),
+      "--repo",
+      input.repository,
+      "--json",
+      "number,url,headRefOid,headRefName,baseRefName,body,state,isDraft,mergeCommit,createdAt,statusCheckRollup",
+    ];
+
+    const read = async () => {
+      const res = await execute("gh", viewArgs, input.path, 60000, true, this.signal);
+
+      if (res.exitCode !== 0) throw new Error("Cannot inspect pull request for merge");
+
+      return mergePullSchema.parse(JSON.parse(res.output));
+    };
+
+    let pull = await read();
+
+    if (
+      pull.number !== input.prNumber ||
+      pull.headRefOid !== input.head ||
+      pull.headRefName !== input.branch ||
+      pull.baseRefName !== input.baseBranch ||
+      !hasRunMarker(pull.body, input.runId)
+    )
+      throw new Error("Pull request identity does not match the owned auto-solve repair");
+
+    if (pull.state === "MERGED") {
+      if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
+
+      return {
+        status: "merged" as const,
+        head: input.head,
+        mergeCommit: pull.mergeCommit.oid,
+        prUrl: pull.url,
+        reason: null,
+      };
+    }
+
+    if (pull.state === "CLOSED") {
+      return {
+        status: "blocked" as const,
+        head: input.head,
+        mergeCommit: null,
+        prUrl: pull.url,
+        reason: "Pull request was closed externally",
+      };
+    }
+
+    if (pull.isDraft) {
+      const ready = await execute(
+        "gh",
+        ["pr", "ready", String(input.prNumber), "--repo", input.repository],
+        input.path,
+        60000,
+        true,
+        this.signal,
+      );
+
+      if (ready.exitCode !== 0)
+        throw new Error("Could not mark draft pull request ready for review");
+      pull = await read();
+    }
+
+    const failedCheck = pull.statusCheckRollup.find((item) => {
+      const conclusion = (item.conclusion ?? "").toUpperCase();
+      const state = (item.state ?? "").toUpperCase();
+
+      return (
+        ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(
+          conclusion,
+        ) || ["FAILURE", "ERROR"].includes(state)
+      );
+    });
+
+    if (failedCheck) {
+      const label = failedCheck.name ?? failedCheck.context ?? "CI check";
+
+      return {
+        status: "checks-failed" as const,
+        head: input.head,
+        mergeCommit: null,
+        prUrl: pull.url,
+        reason: `Pull request check failed: ${label}`,
+      };
+    }
+
+    const pendingCheck = pull.statusCheckRollup.find((item) => {
+      const status = (item.status ?? "").toUpperCase();
+      const conclusion = (item.conclusion ?? "").toUpperCase();
+      const state = (item.state ?? "").toUpperCase();
+
+      return (
+        ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"].includes(status) ||
+        state === "PENDING" ||
+        (status === "" && conclusion === "" && state === "")
+      );
+    });
+
+    const createdMs = Date.parse(pull.createdAt);
+
+    if (
+      pendingCheck ||
+      (pull.statusCheckRollup.length === 0 &&
+        Number.isFinite(createdMs) &&
+        Date.now() - createdMs < 180_000)
+    ) {
+      return {
+        status: "pending" as const,
+        head: input.head,
+        mergeCommit: null,
+        prUrl: pull.url,
+        reason: "Waiting for CI checks to finish",
+      };
+    }
+
+    const mergeRes = await execute(
+      "gh",
+      [
+        "pr",
+        "merge",
+        String(input.prNumber),
+        "--repo",
+        input.repository,
+        `--${input.mergeMethod}`,
+        "--match-head-commit",
+        input.head,
+      ],
+      input.path,
+      60000,
+      true,
+      this.signal,
+    );
+
+    pull = await read();
+
+    if (pull.state === "MERGED") {
+      if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
+
+      return {
+        status: "merged" as const,
+        head: input.head,
+        mergeCommit: pull.mergeCommit.oid,
+        prUrl: pull.url,
+        reason: null,
+      };
+    }
+
+    const detail = (mergeRes.output || "").trim();
+
+    if (/(?:pending|in progress|checks|review|not mergeable)/iu.test(detail)) {
+      return {
+        status: "pending" as const,
+        head: input.head,
+        mergeCommit: null,
+        prUrl: pull.url,
+        reason: detail.slice(0, 400) || "Waiting for branch protection requirements",
+      };
+    }
+
+    return {
+      status: "blocked" as const,
+      head: input.head,
+      mergeCommit: null,
+      prUrl: pull.url,
+      reason: detail.slice(0, 400) || "Pull request could not be merged",
+    };
+  }
+
+  async autoSolveCleanupWorktree(
+    sourcePath: string,
+    path: string,
+    branch: string,
+    forceDiscard = false,
+  ) {
+    if (!forceDiscard) return this.removeWorktree(sourcePath, path, branch);
+
+    const exists = await lstat(path).then(
+      () => true,
+      () => false,
+    );
+
+    if (!exists) return { removed: true as const, preservedSha: null };
+
+    const sourceCommon = await realpath(
+      resolve(sourcePath, await this.git(sourcePath, "rev-parse", "--git-common-dir")),
+    );
+
+    const worktreeCommon = await realpath(
+      resolve(path, await this.git(path, "rev-parse", "--git-common-dir")),
+    );
+
+    if (
+      sourceCommon !== worktreeCommon ||
+      (await this.git(path, "branch", "--show-current")) !== branch
+    )
+      throw new Error("Worktree ownership differs");
+
+    await experimental_killProcessesWithCwdUnder({ directories: [path] });
+    await this.git(sourcePath, "worktree", "remove", "--force", path);
+
+    if (
+      await lstat(path).then(
+        () => true,
+        () => false,
+      )
+    )
+      throw new Error("Worktree cleanup was not confirmed");
+
+    return { removed: true as const, preservedSha: null };
   }
 
   async removeWorktree(sourcePath: string, path: string, branch: string) {

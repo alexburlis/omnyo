@@ -104,6 +104,18 @@ export default experimental_defineHostEntry({
           input.body,
         ),
       ),
+    autoSolvePublish: (input, context) =>
+      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+        new GitHost(signal).autoSolvePublish(input),
+      ),
+    autoSolveMerge: (input, context) =>
+      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+        new GitHost(signal).autoSolveMerge(input),
+      ),
+    autoSolveCleanupWorktree: (input, context) =>
+      new GitHost(
+        AbortSignal.any([context.signal, context.lifecycle.signal]),
+      ).autoSolveCleanupWorktree(input.sourcePath, input.path, input.branch, input.forceDiscard),
     workflowWorktreePath: (input, context) =>
       new WorkflowHost(
         join(context.experimental_paths.dataDir, "workflows"),

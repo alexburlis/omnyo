@@ -1,6 +1,11 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { jsonObjectSchema, jsonValueSchema, machineDefinitionSchema } from "./definition.js";
+import {
+  executionSchema,
+  jsonObjectSchema,
+  jsonValueSchema,
+  machineDefinitionSchema,
+} from "./definition.js";
 import { attemptStatusSchema, lifecycleSchema, phaseSchema } from "./events.js";
 import { editorDraftInputSchema, editorDraftSchema } from "../definition/draft.js";
 
@@ -306,8 +311,12 @@ export const stateMachinesRpc = defineRpcContract({
       projectId: id,
       name: z.string().min(1).max(160),
       description: z.string().max(8192),
-      template: z.enum(["blank", "release-loop", "local-check-loop"]),
+      template: z.enum(["blank", "release-loop", "local-check-loop", "sentry-auto-solve"]),
       environmentId: id.optional(),
+      defaultExecution: executionSchema.optional(),
+      checkEveryMs: z.int().min(30000).max(86400000).optional(),
+      initialContext: jsonObjectSchema.optional(),
+      document: editorDraftInputSchema.optional(),
       requestId: id,
     }),
     output: envelope(z.strictObject({ machineId: id })),

@@ -1,4 +1,30 @@
-export const weeklyContentFeedPreview = {
+export interface WorkflowPreviewDay {
+  day: string;
+  topic: string;
+  format: string;
+  angle: string;
+}
+
+export interface WorkflowPreview {
+  company: string;
+  sheetTitle?: string;
+  sheetCountLabel?: string;
+  context: string;
+  evidence: string[];
+  days: WorkflowPreviewDay[];
+  draft: {
+    title: string;
+    paragraphs: string[];
+  };
+  review: {
+    originalClaim: string;
+    evidence: string;
+    decision: string;
+    revision: string;
+  };
+}
+
+export const weeklyContentFeedPreview: WorkflowPreview = {
   company: "Mosslight Workshop",
   context:
     "An illustrative week for a fictional startup helping neighborhood seed-swap organizers record seed names and planned swap dates.",
@@ -73,5 +99,3 @@ export const weeklyContentFeedPreview = {
       "Once the neighbors settle on a Saturday, record it as the planned swap date.",
   },
 };
-
-export type WorkflowPreview = typeof weeklyContentFeedPreview;

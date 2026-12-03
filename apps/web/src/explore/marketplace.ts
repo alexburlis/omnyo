@@ -33,6 +33,7 @@ export interface MarketplaceWorkflow extends MarketplaceListing {
   kind: "workflow";
   sha256: string;
   requirements: string;
+  stateMachineTemplate?: string;
 }
 
 export interface MarketplaceConnector extends MarketplaceListing {

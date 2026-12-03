@@ -85,6 +85,7 @@ describe("curated Explore seed", () => {
     expect(catalog.unresolved).toEqual([]);
     expect(catalog.items.map(exploreKey)).toEqual([
       "workflow/weekly-content-feed",
+      "workflow/sentry-auto-solve",
       "prompt/review-a-product-update",
       "skill/product-update-review",
       "skill/customer-lab",
@@ -108,6 +109,18 @@ describe("curated Explore seed", () => {
       cta: {
         kind: "get-workflow",
         path: "/workflows/weekly-content-feed#get-workflow",
+      },
+    });
+    const sentryAutoSolve = workflowCatalog.detail("sentry-auto-solve");
+
+    expect(byKey.get("workflow/sentry-auto-solve")).toMatchObject({
+      title: sentryAutoSolve?.listing.title,
+      summary: sentryAutoSolve?.listing.description,
+      path: "/workflows/sentry-auto-solve",
+      preview: { path: "/workflows/sentry-auto-solve/preview.png" },
+      cta: {
+        kind: "get-workflow",
+        path: "/workflows/sentry-auto-solve#get-workflow",
       },
     });
     expect(byKey.get("guide/run-an-agent-on-a-schedule")).toMatchObject({
@@ -138,6 +151,13 @@ describe("curated Explore seed", () => {
 
   it("offers the guide as the workflow's next step only while active", () => {
     expect(active().relatedFor("workflow", "weekly-content-feed")).toEqual([
+      {
+        kind: "guide",
+        title: "Run an agent on a schedule",
+        path: "/guides/run-an-agent-on-a-schedule",
+      },
+    ]);
+    expect(active().relatedFor("workflow", "sentry-auto-solve")).toEqual([
       {
         kind: "guide",
         title: "Run an agent on a schedule",
@@ -263,7 +283,7 @@ describe("activation", () => {
       expect(exploreCatalog.sitemapPaths).toEqual([]);
       expect(exploreCatalog.catalogResponse().status).toBe(404);
     } else {
-      expect(exploreCatalog.items.length).toBe(6);
+      expect(exploreCatalog.items.length).toBe(7);
       expect(exploreCatalog.catalogResponse().status).toBe(200);
     }
   });
@@ -319,6 +339,7 @@ describe("published projection", () => {
 
     expect(catalog.unresolved).toEqual([
       { kind: "workflow", slug: "weekly-content-feed" },
+      { kind: "workflow", slug: "sentry-auto-solve" },
     ]);
     expect(catalog.items.map(exploreKey)).not.toContain(
       "workflow/weekly-content-feed",

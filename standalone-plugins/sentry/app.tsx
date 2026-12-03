@@ -80,6 +80,9 @@ function SentryPage() {
       onOpenThread={(id) => {
         navigate.toThread(id);
       }}
+      onOpenPluginPanel={(pluginId, subPath) => {
+        navigate.openUrl(subPath ? `/plugins/${pluginId}/${subPath}` : `/plugins/${pluginId}`);
+      }}
       ModelPicker={ProviderModelPicker}
     />
   );

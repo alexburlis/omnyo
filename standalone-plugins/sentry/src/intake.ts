@@ -24,7 +24,16 @@ const issueSchema = z.object({
     .passthrough()
     .nullish(),
   substatus: z.string().max(80).default("ongoing"),
-  metadata: z.object({ type: z.string().max(100).optional() }).default({}),
+  title: z.string().max(400).nullable().optional(),
+  culprit: z.string().max(400).nullable().optional(),
+  count: z
+    .union([z.number().int().nonnegative(), z.string().regex(/^\d+$/u).transform(Number)])
+    .nullable()
+    .optional(),
+  userCount: z.number().int().nonnegative().nullable().optional(),
+  metadata: z
+    .object({ type: z.string().max(100).optional(), value: z.string().max(1000).optional() })
+    .default({}),
   firstSeen: z.iso.datetime({ offset: true }),
   lastSeen: z.iso.datetime({ offset: true }),
   lastRelease: z
@@ -78,6 +87,68 @@ function issueLink(organization: string, id: string): string {
   return "https://" + organization + ".sentry.io/issues/" + id + "/";
 }
 
+function safeExceptionType(issue: SentryIssue): string {
+  return issue.metadata.type && /^[A-Za-z_][A-Za-z0-9_.:]{0,99}$/u.test(issue.metadata.type)
+    ? issue.metadata.type
+    : "Error";
+}
+
+function scrubCredentials(value: string): string {
+  return value
+    .replace(/\bBearer\s+[A-Za-z0-9._~-]{12,}/giu, "Bearer [REDACTED]")
+    .replace(/\b(?:sk|ghp|gho|ghs)[_-][A-Za-z0-9]{16,}/giu, "[REDACTED_TOKEN]")
+    .replace(
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu,
+      "[REDACTED_KEY]",
+    );
+}
+
+const latestEventSchema = z.object({
+  title: z.string().optional(),
+  culprit: z.string().optional(),
+  message: z.string().optional(),
+  release: z.object({ version: z.string() }).nullable().optional(),
+  tags: z
+    .array(z.object({ key: z.string(), value: z.string().nullable().optional() }))
+    .max(60)
+    .optional(),
+  entries: z
+    .array(
+      z.object({
+        type: z.string(),
+        data: z
+          .object({
+            values: z
+              .array(
+                z.object({
+                  type: z.string().optional(),
+                  value: z.string().optional(),
+                  stacktrace: z
+                    .object({
+                      frames: z
+                        .array(
+                          z.object({
+                            filename: z.string().nullable().optional(),
+                            function: z.string().nullable().optional(),
+                            lineNo: z.number().nullable().optional(),
+                            inApp: z.boolean().optional(),
+                          }),
+                        )
+                        .max(100)
+                        .optional(),
+                    })
+                    .nullable()
+                    .optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+});
+
 function incidentFromIssue(route: Route, issue: SentryIssue, exceptionType: string): Incident {
   return incidentSchema.parse({
     key: route.organization + ":" + issue.id,
@@ -94,6 +165,10 @@ function incidentFromIssue(route: Route, issue: SentryIssue, exceptionType: stri
     substatus: issue.substatus,
     release: issue.lastRelease?.version ?? null,
     environment: route.environment,
+    title: null,
+    culprit: issue.culprit ?? null,
+    count: issue.count ?? null,
+    userCount: issue.userCount ?? null,
     matchedRouteIds: [route.id],
   });
 }
@@ -186,7 +261,11 @@ export class SentryClient {
     );
   }
 
-  async resolve(route: Route, id: string): Promise<void> {
+  private async updateResolution(
+    route: Route,
+    id: string,
+    payload: { status: "resolved"; statusDetails?: { inNextRelease: true } },
+  ): Promise<void> {
     const url = this.issueAddress(route, id);
     const before = await this.readIssue(route, id);
 
@@ -194,7 +273,7 @@ export class SentryClient {
     let failure: SentryFailure | null = null;
 
     try {
-      await this.request(url, { method: "PUT", body: JSON.stringify({ status: "resolved" }) });
+      await this.request(url, { method: "PUT", body: JSON.stringify(payload) });
     } catch (error) {
       if (!(error instanceof SentryFailure)) throw error;
       failure = error;
@@ -203,6 +282,86 @@ export class SentryClient {
     const after = await this.readIssue(route, id);
 
     if (after.status !== "resolved") throw failure ?? new SentryFailure("resolution-not-confirmed");
+  }
+
+  async resolve(route: Route, id: string): Promise<void> {
+    return this.updateResolution(route, id, { status: "resolved" });
+  }
+
+  async resolveInNextRelease(route: Route, id: string): Promise<void> {
+    return this.updateResolution(route, id, {
+      status: "resolved",
+      statusDetails: { inNextRelease: true },
+    });
+  }
+
+  async latestEventSummary(route: Route, id: string): Promise<string> {
+    try {
+      const issueUrl = this.issueAddress(route, id);
+      const response = await this.request(new URL("events/latest/", issueUrl), undefined, true);
+
+      if (!response.ok) {
+        return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
+      }
+
+      const parsed = latestEventSchema.safeParse(await response.json().catch(() => null));
+
+      if (!parsed.success) {
+        return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
+      }
+
+      const event = parsed.data;
+      const lines: string[] = [];
+
+      if (event.title) lines.push(`Title: ${event.title}`);
+
+      if (event.culprit) lines.push(`Culprit: ${event.culprit}`);
+
+      if (event.message && event.message !== event.title) lines.push(`Message: ${event.message}`);
+
+      if (event.release?.version) lines.push(`Release: ${event.release.version}`);
+
+      const safeTags = (event.tags ?? [])
+        .filter((tag) =>
+          ["environment", "release", "runtime", "os", "url", "transaction", "mechanism"].includes(
+            tag.key,
+          ),
+        )
+        .map((tag) => `${tag.key}=${tag.value ?? ""}`);
+
+      if (safeTags.length > 0) lines.push(`Tags: ${safeTags.join(", ")}`);
+
+      const excEntry = event.entries?.find((entry) => entry.type === "exception");
+      const excValue = excEntry?.data?.values?.[0];
+
+      if (excValue) {
+        if (excValue.type || excValue.value) {
+          lines.push(`Exception: ${excValue.type ?? "Error"}: ${excValue.value ?? ""}`);
+        }
+
+        const frames = excValue.stacktrace?.frames ?? [];
+        const inAppFrames = frames.filter((frame) => frame.inApp !== false);
+        const picked = (inAppFrames.length > 0 ? inAppFrames : frames).slice(-12).reverse();
+
+        if (picked.length > 0) {
+          lines.push("Top frames:");
+
+          for (const frame of picked) {
+            lines.push(
+              `  - ${frame.filename ?? "<unknown>"}:${frame.lineNo ?? "?"} (${frame.function ?? "<anonymous>"})`,
+            );
+          }
+        }
+      }
+
+      const summary = scrubCredentials(lines.join("\n")).trim();
+
+      return summary.length > 0
+        ? summary.slice(0, 7500)
+        : "No detailed event frames returned; inspect the repository and Sentry issue URL.";
+    } catch {
+      return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
+    }
   }
 
   async diagnosticReleaseState(
@@ -515,12 +674,7 @@ export class SentryClient {
       )
         continue;
 
-      const exceptionType =
-        issue.metadata.type && /^[A-Za-z_][A-Za-z0-9_.:]{0,99}$/u.test(issue.metadata.type)
-          ? issue.metadata.type
-          : "Error";
-
-      incidents.push(incidentFromIssue(route, issue, exceptionType));
+      incidents.push(incidentFromIssue(route, issue, safeExceptionType(issue)));
     }
 
     const nextCursor = this.nextCursor(response, url);
@@ -541,7 +695,9 @@ export class SentryClient {
     )
       throw new SentryFailure("invalid-issue-url");
 
-    return incidentFromIssue(route, await this.readIssue(route, match[1]), "Error");
+    const loaded = await this.readIssue(route, match[1]);
+
+    return incidentFromIssue(route, loaded, safeExceptionType(loaded));
   }
 
   private async readIssue(route: Route, id: string): Promise<SentryIssue> {

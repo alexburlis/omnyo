@@ -177,6 +177,135 @@ export const workflowRpc = {
   },
 };
 
+export const autoSolveOperationSchema = z.enum([
+  "check-issues",
+  "create-pr",
+  "merge-pr",
+  "triage-sentry",
+  "cleanup",
+]);
+
+export const autoSolveInvocationSchema = z
+  .object({
+    instanceId: id,
+    entryId: id,
+    invocationId: id,
+    attemptId: id,
+    generation: z.number().int().nonnegative(),
+    specHash: id,
+    projectId: id,
+    environmentId: id,
+    stateId: id,
+    operation: autoSolveOperationSchema,
+    context: z.record(z.string(), z.json()),
+    deadlineAt: z.number().nonnegative(),
+  })
+  .strict();
+
+export const autoSolveDeliveryModeSchema = z.enum(["local", "draft-pr", "pr", "pr-auto-merge"]);
+
+export const autoSolveMergeMethodSchema = z.enum(["squash", "merge", "rebase"]);
+
+export const autoSolveTriageSchema = z.enum(["none", "comment", "resolve-next-release", "resolve"]);
+
+export const autoSolveSeverityFilterSchema = z.enum(["all", "error", "fatal"]);
+
+export const autoSolveOnFailureSchema = z.enum(["skip-and-continue", "pause-for-review"]);
+
+export const autoSolveMachineSummarySchema = z
+  .object({
+    machineId: id,
+    projectId: id,
+    name: z.string(),
+    publishedVersionId: id.nullable(),
+    config: z.object({
+      deliveryMode: autoSolveDeliveryModeSchema,
+      targetBranch: z.string(),
+      mergeMethod: autoSolveMergeMethodSchema,
+      requireReproduction: z.boolean(),
+      requireReview: z.boolean(),
+      sentryTriage: autoSolveTriageSchema,
+      severityFilter: autoSolveSeverityFilterSchema,
+      onFailure: autoSolveOnFailureSchema,
+      dailyLimit: z.number().int().min(1).max(100),
+      routeId: z.string(),
+    }),
+    instance: z
+      .object({
+        instanceId: id,
+        status: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+        stateId: z.string(),
+        stateTitle: z.string().default(""),
+        updatedAt: z.number().nonnegative(),
+        lastOutcome: z.string(),
+        shortId: z.string(),
+        prUrl: z.string(),
+      })
+      .nullable(),
+  })
+  .strict();
+
+export const autoSolveSetupInputSchema = z
+  .object({
+    projectId: id,
+    name: z.string().min(1).max(60).optional(),
+    deliveryMode: autoSolveDeliveryModeSchema.default("draft-pr"),
+    targetBranch: z.string().max(200).default(""),
+    mergeMethod: autoSolveMergeMethodSchema.default("squash"),
+    requireReproduction: z.boolean().default(true),
+    requireReview: z.boolean().default(true),
+    sentryTriage: autoSolveTriageSchema.default("comment"),
+    severityFilter: autoSolveSeverityFilterSchema.default("error"),
+    onFailure: autoSolveOnFailureSchema.default("skip-and-continue"),
+    dailyLimit: z.number().int().min(1).max(100).default(5),
+    routeId: z.string().max(120).default(""),
+    checkEveryMs: z.number().int().min(30_000).max(86_400_000).default(600_000),
+    startNow: z.boolean().default(false),
+  })
+  .strict();
+
+export const autoSolveRpc = {
+  "autoSolve.authorize": {
+    input: autoSolveInvocationSchema,
+    output: z.object({
+      allowed: z.boolean(),
+      reference: z.string().optional(),
+      scope: z.string().optional(),
+    }),
+  },
+  "autoSolve.start": { input: autoSolveInvocationSchema, output: workflowObservationSchema },
+  "autoSolve.inspect": { input: autoSolveInvocationSchema, output: workflowObservationSchema },
+  "autoSolve.cancel": { input: autoSolveInvocationSchema, output: workflowObservationSchema },
+  "autoSolve.log": {
+    input: autoSolveInvocationSchema.extend({
+      cursor: z.number().int().nonnegative(),
+      limit: z.number().int().min(1).max(32768),
+    }),
+    output: z.object({ text: z.string(), nextCursor: z.number(), truncated: z.boolean() }),
+  },
+  "autoSolve.machines": {
+    input: z.object({ projectId: id.nullable().default(null) }).strict(),
+    output: z
+      .object({
+        available: z.boolean(),
+        machines: z.array(autoSolveMachineSummarySchema),
+      })
+      .strict(),
+  },
+  "autoSolve.setup": {
+    input: autoSolveSetupInputSchema,
+    output: z.object({ machineId: id, projectId: id, instanceId: id.nullable() }).strict(),
+  },
+  "autoSolve.checkNow": {
+    input: z.object({ instanceId: id }).strict(),
+    output: z.object({ signaled: z.boolean(), reason: z.string().nullable() }).strict(),
+  },
+};
+
+export type AutoSolveInvocation = z.infer<typeof autoSolveInvocationSchema>;
+
+export type AutoSolveMachineSummary = z.infer<typeof autoSolveMachineSummarySchema>;
+
 export type WorkflowInvocation = z.infer<typeof workflowInvocationSchema>;
 
 export type WorkflowPolicy = z.infer<typeof workflowPolicySchema>;

@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { z } from "zod";
 
+import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
 import type { ContextSchema, EditorDraft, JsonValue, ValueSchema } from "../data/contract.js";
 import { type EditOperation, updateMachineOperation } from "../graph/edit-model.js";
 import { Section } from "../inspector/fields.js";
@@ -7,7 +9,14 @@ import { Button } from "../primitives.js";
 
 type VarType = "string" | "number" | "boolean";
 
+const CONFIG_META: Record<
+  string,
+  { label: string; hint: string; options?: Record<string, string> }
+> = SENTRY_AUTO_SOLVE_CONFIG_META;
+
 function typeOf(schema: ValueSchema): string {
+  if (schema.type === "string" && schema.enum) return "choice";
+
   return schema.type;
 }
 
@@ -18,6 +27,109 @@ function initialFor(type: VarType, text: string): JsonValue {
   if (type === "boolean") return text.trim() === "true";
 
   return text;
+}
+
+function ValueControl({
+  fieldKey,
+  schema,
+  value,
+  editable,
+  onChange,
+}: {
+  fieldKey: string;
+  schema: ValueSchema;
+  value: JsonValue | undefined;
+  editable: boolean;
+  onChange(next: JsonValue): void;
+}) {
+  const meta = CONFIG_META[fieldKey];
+  const label = meta?.label ?? fieldKey;
+
+  if (schema.type === "boolean") {
+    return (
+      <label className="stm-check">
+        <input
+          type="checkbox"
+          aria-label={label}
+          checked={value === true}
+          disabled={!editable}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span>{value === true ? "Enabled" : "Disabled"}</span>
+      </label>
+    );
+  }
+
+  if (schema.type === "string" && schema.enum && schema.enum.length > 0) {
+    const parsedString = z.string().safeParse(value);
+    const current = parsedString.success ? parsedString.data : (schema.enum[0] ?? "");
+
+    return (
+      <select
+        className="stm-input"
+        aria-label={label}
+        value={current}
+        disabled={!editable}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {schema.enum.map((option) => (
+          <option key={option} value={option}>
+            {meta?.options?.[option] ?? option}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  if (schema.type === "number" || schema.type === "integer") {
+    const parsedNum = z.number().safeParse(value);
+    const numeric = parsedNum.success ? parsedNum.data : 0;
+
+    return (
+      <input
+        type="number"
+        className="stm-input"
+        aria-label={label}
+        min={schema.minimum}
+        max={schema.maximum}
+        step={schema.type === "integer" ? 1 : "any"}
+        value={String(numeric)}
+        disabled={!editable}
+        onChange={(event) => {
+          const parsed = Number(event.target.value);
+
+          if (!Number.isFinite(parsed)) return;
+
+          if (schema.type === "integer" && !Number.isInteger(parsed)) return;
+
+          if (schema.minimum !== undefined && parsed < schema.minimum) return;
+
+          if (schema.maximum !== undefined && parsed > schema.maximum) return;
+
+          onChange(parsed);
+        }}
+      />
+    );
+  }
+
+  if (schema.type === "string") {
+    const parsedText = z.string().safeParse(value);
+
+    return (
+      <input
+        type="text"
+        className="stm-input"
+        aria-label={label}
+        value={parsedText.success ? parsedText.data : ""}
+        maxLength={schema.maxLength}
+        disabled={!editable}
+        placeholder={meta ? "Optional" : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+
+  return <code className="font-mono text-xs">{JSON.stringify(value ?? null)}</code>;
 }
 
 export function ContextEditor({
@@ -36,9 +148,19 @@ export function ContextEditor({
   const [adding, setAdding] = useState(false);
   const schema: ContextSchema = draft.contextSchema;
   const entries = Object.entries(schema.properties);
+  const configEntries = entries.filter(([, value]) => value.readOnly === true);
+  const runtimeEntries = entries.filter(([, value]) => value.readOnly !== true);
 
   const validName =
     /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(name) && !Object.hasOwn(schema.properties, name);
+
+  const setDefault = (key: string, value: JsonValue) =>
+    dispatch(
+      updateMachineOperation(`Update ${key} default`, (current) => ({
+        ...current,
+        initialContext: { ...current.initialContext, [key]: value },
+      })),
+    );
 
   const add = () => {
     const property: ValueSchema =
@@ -89,31 +211,71 @@ export function ContextEditor({
   return (
     <Section title={`Context values (${entries.length})`} defaultOpen={entries.length > 0}>
       <p className="m-0 text-xs text-muted-foreground">
-        Used by conditions, prompts and command arguments. Budgets and counters are runtime-owned.
+        Configure defaults here before publishing, or override per run when starting an instance.
       </p>
       {entries.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">None declared.</p>
       ) : null}
-      <ul className="m-0 pl-4 flex flex-col gap-1">
-        {entries.map(([key, value]) => (
-          <li key={key} className="flex flex-wrap items-center gap-1">
-            <code className="font-mono">{key}</code>
-            <span className="text-xs text-muted-foreground">
-              {typeOf(value)}
-              {value.readOnly === true ? " · read only" : " · writable"} · initial{" "}
-              {JSON.stringify(draft.initialContext[key] ?? null)}
-            </span>
-            {editable ? (
-              <Button
-                variant="ghost"
-                icon="CircleX"
-                ariaLabel={`Remove ${key}`}
-                onClick={() => remove(key)}
-              />
-            ) : null}
-          </li>
-        ))}
-      </ul>
+      {configEntries.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Configuration defaults</span>
+          {configEntries.map(([key, propSchema]) => {
+            const meta = CONFIG_META[key];
+
+            return (
+              <div key={key} className="stm-field">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium">{meta?.label ?? key}</span>
+                  {editable ? (
+                    <Button
+                      variant="ghost"
+                      icon="CircleX"
+                      ariaLabel={`Remove ${key}`}
+                      onClick={() => remove(key)}
+                    />
+                  ) : null}
+                </div>
+                <ValueControl
+                  fieldKey={key}
+                  schema={propSchema}
+                  value={draft.initialContext[key]}
+                  editable={editable}
+                  onChange={(next) => setDefault(key, next)}
+                />
+                {meta?.hint ? (
+                  <p className="m-0 text-xs text-muted-foreground">{meta.hint}</p>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {runtimeEntries.length > 0 ? (
+        <details open={configEntries.length === 0}>
+          <summary className="text-xs font-medium text-muted-foreground cursor-pointer">
+            Runtime state ({runtimeEntries.length})
+          </summary>
+          <ul className="m-0 mt-1.5 pl-4 flex flex-col gap-1">
+            {runtimeEntries.map(([key, value]) => (
+              <li key={key} className="flex flex-wrap items-center gap-1">
+                <code className="font-mono">{key}</code>
+                <span className="text-xs text-muted-foreground">
+                  {typeOf(value)} · writable · initial{" "}
+                  {JSON.stringify(draft.initialContext[key] ?? null)}
+                </span>
+                {editable ? (
+                  <Button
+                    variant="ghost"
+                    icon="CircleX"
+                    ariaLabel={`Remove ${key}`}
+                    onClick={() => remove(key)}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {editable && !adding ? (
         <Button icon="Plus" onClick={() => setAdding(true)}>
           Add context value
