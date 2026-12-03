@@ -26,6 +26,7 @@ const { ThreadTimelinePane } = await import("./ThreadTimelinePane");
 afterEach(() => {
   cleanup();
   localStorage.removeItem("omnyo.chat.width");
+  document.documentElement.style.removeProperty("--omnyo-chat-max-width");
 });
 
 function renderPane() {
@@ -80,16 +81,26 @@ it("applies chat width to the conversation and composer and remembers it on reop
 
   const composer = () => screen.getByText("Chat composer").parentElement;
 
-  const expectWidth = (widthClass: string) => {
+  const pixelWidthClass = "max-w-[var(--omnyo-chat-max-width,836px)]";
+
+  const expectWidth = (widthClass: string, px?: string) => {
     expect(transcript()?.classList.contains(widthClass)).toBe(true);
     expect(composer()?.classList.contains(widthClass)).toBe(true);
+
+    if (px !== undefined) {
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--omnyo-chat-max-width",
+        ),
+      ).toBe(px);
+    }
   };
 
-  expectWidth("max-w-[760px]");
+  expectWidth(pixelWidthClass, "836px");
 
-  for (const [label, widthClass] of [
-    ["Wide", "max-w-[1120px]"],
-    ["Full width", "max-w-none"],
+  for (const [label, widthClass, px] of [
+    ["Wide", pixelWidthClass, "1120px"],
+    ["Full width", "max-w-none", undefined],
   ] as const) {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Chat width" }), {
       button: 0,
@@ -97,10 +108,26 @@ it("applies chat width to the conversation and composer and remembers it on reop
     fireEvent.click(
       await screen.findByRole("menuitem", { name: new RegExp(label) }),
     );
-    expectWidth(widthClass);
+    expectWidth(widthClass, px);
   }
 
   view.unmount();
   renderPane();
   expectWidth("max-w-none");
+
+  fireEvent.keyDown(
+    screen.getByRole("slider", { name: "Chat width in pixels" }),
+    { key: "Home" },
+  );
+  expectWidth(pixelWidthClass, "600px");
+  expect(localStorage.getItem("omnyo.chat.width")).toBe("600");
+});
+
+it("reads legacy preset names as their current widths", () => {
+  localStorage.setItem("omnyo.chat.width", "wide");
+  renderPane();
+
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-chat-max-width"),
+  ).toBe("1120px");
 });
