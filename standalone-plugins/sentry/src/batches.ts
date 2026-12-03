@@ -23,6 +23,30 @@ const finished = new Set(["complete", "cancelled"]);
 
 const completionBlocked = "Project completion is blocked";
 
+const interactiveOnlyCoordinator =
+  "The selected provider is interactive-only and cannot run Solve all. Choose another model and resume this batch.";
+
+function safeLaunchFailure(cause: unknown) {
+  const failure = z
+    .object({
+      status: z.number().int().min(400).max(599),
+      code: z
+        .enum([
+          "interactive_only_provider",
+          "invalid_request",
+          "host_not_connected",
+          "model_unavailable",
+        ])
+        .nullable()
+        .optional(),
+    })
+    .safeParse(cause);
+
+  return failure.success
+    ? ` Native request failed (HTTP ${failure.data.status}${failure.data.code ? "; " + failure.data.code : ""}).`
+    : "";
+}
+
 function issueDisposition(owner: Run, issueKey: string) {
   const result = owner.result;
   const finding = result?.issueFindings?.find((item) => item.key === issueKey);
@@ -84,6 +108,14 @@ export class ProjectBatches {
         reasoningLevel: "ultra",
         serviceTier: "default",
       }
+    );
+  }
+  private async isInteractiveOnly(batch: ProjectBatch) {
+    const providers = await this.runner.api.sdk.providers.list({ hostId: batch.hostId! });
+
+    return (
+      providers.find((provider) => provider.id === this.model(batch).providerId)?.capabilities
+        .interactiveOnly === true
     );
   }
   private execution(batch: ProjectBatch) {
@@ -287,7 +319,14 @@ export class ProjectBatches {
 
       const selection = this.model(batch);
 
-      if ((await this.runner.modelAvailable(selection, batch.hostId!)) !== "ready")
+      const [interactiveOnly, availability] = await Promise.all([
+        this.isInteractiveOnly(batch),
+        this.runner.modelAvailable(selection, batch.hostId!),
+      ]);
+
+      if (interactiveOnly) throw new Error(interactiveOnlyCoordinator);
+
+      if (availability !== "ready")
         throw new Error(
           selection.model +
             " · " +
@@ -335,7 +374,8 @@ export class ProjectBatches {
         type: "batch.prepareFailed",
         message,
         uncertainReason:
-          "Coordinator launch is uncertain; reconcile the existing launch before resuming.",
+          "Coordinator launch is uncertain; reconcile the existing launch before resuming." +
+          safeLaunchFailure(cause),
       });
     } finally {
       this.runner.changed();
@@ -648,6 +688,8 @@ export class ProjectBatches {
   }
   private async adopt(batch: ProjectBatch) {
     const matches = [];
+    let complete = false;
+    let unbound = false;
 
     for (let offset = 0; offset < 1000; offset += 100) {
       const threads = await this.runner.api.sdk.threads.list({
@@ -659,7 +701,10 @@ export class ProjectBatches {
       });
 
       for (const thread of threads) {
-        if (!thread.environmentId) continue;
+        if (!thread.environmentId) {
+          unbound = true;
+          continue;
+        }
 
         const environment = await this.runner.api.sdk.environments.get({
           environmentId: thread.environmentId,
@@ -676,14 +721,32 @@ export class ProjectBatches {
           matches.push(thread);
       }
 
-      if (threads.length < 100) break;
+      if (threads.length < 100) {
+        complete = true;
+        break;
+      }
     }
 
     if (matches.length === 1) return this.runner.store.bindBatchThread(batch.id, matches[0]!.id);
+
+    if (
+      complete &&
+      !matches.length &&
+      !unbound &&
+      !batch.runIds.length &&
+      (await this.isInteractiveOnly(batch))
+    ) {
+      return this.runner.store.transitionBatch(batch.id, {
+        type: "batch.launchRejected",
+        reason: interactiveOnlyCoordinator,
+      });
+    }
+
     this.runner.store.transitionBatch(batch.id, {
       type: "batch.noteReason",
-      reason:
-        "Coordinator launch is uncertain; inspect the existing native launch before resuming.",
+      reason: batch.reason?.startsWith("Coordinator launch is uncertain;")
+        ? batch.reason
+        : "Coordinator launch is uncertain; inspect the existing native launch before resuming.",
     });
 
     return null;
@@ -973,12 +1036,15 @@ export class ProjectBatches {
         lastTurnSeq: turn.seq,
       });
   }
-  async resume(id: string) {
+  async resume(id: string, model: ModelSelection | null = null) {
     const batch = this.runner.store.getBatch(id);
 
     if (finished.has(batch.state)) return batch;
 
     if (batch.state === "stopping") return this.stop(id);
+
+    if (model && (batch.threadId || batch.spawnRequestedAt))
+      throw new Error("Reconcile the existing launch before changing its model");
 
     if (!batch.threadId) {
       if (batch.spawnRequestedAt) {
@@ -987,7 +1053,7 @@ export class ProjectBatches {
         return this.runner.store.getBatch(id);
       }
 
-      this.runner.store.transitionBatch(id, { type: "batch.resumedPreparation" });
+      this.runner.store.transitionBatch(id, { type: "batch.resumedPreparation", model });
       this.queue(id);
 
       return this.runner.store.getBatch(id);
@@ -1028,7 +1094,7 @@ export class ProjectBatches {
     if (batch.spawnRequestedAt && !batch.threadId) {
       const adopted = await this.adopt(batch);
 
-      if (!adopted?.threadId)
+      if (!adopted?.threadId && this.runner.store.getBatch(id).spawnRequestedAt)
         throw new Error(
           "Coordinator launch is uncertain; identify the existing launch before stopping",
         );

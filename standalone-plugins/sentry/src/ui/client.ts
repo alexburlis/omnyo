@@ -856,7 +856,15 @@ export class InboxClient {
     this.action(
       operationKey.batchRun(id),
       keep,
-      () => this.rpc.call("batches.resume", { id }),
+      () =>
+        this.rpc.call("batches.resume", {
+          id,
+          model:
+            this.snapshot.status?.batches.find((batch) => batch.id === id)?.threadId ||
+            this.snapshot.status?.batches.find((batch) => batch.id === id)?.spawnRequestedAt
+              ? null
+              : this.models().coordinator,
+        }),
       this.updateBatch,
       "Project investigation could not resume. Open its existing chat.",
     );

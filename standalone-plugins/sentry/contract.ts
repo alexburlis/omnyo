@@ -609,7 +609,10 @@ export const rpcContract = defineRpcContract({
     output: modelDefaultsSchema,
   },
   "batches.stop": { input: z.object({ id }).strict(), output: batchSchema },
-  "batches.resume": { input: z.object({ id }).strict(), output: batchSchema },
+  "batches.resume": {
+    input: z.object({ id, model: modelSelectionSchema.nullable().default(null) }).strict(),
+    output: batchSchema,
+  },
   targets: {
     input: z.null(),
     output: z.object({

@@ -7,6 +7,7 @@ export type ModelPickerComponent = ComponentType<{
   value: ModelSelection;
   onChange: (value: ModelSelection) => void;
   disabled?: boolean;
+  excludeInteractiveOnly?: boolean;
   align?: "center" | "end" | "start";
 }>;
 
@@ -52,6 +53,7 @@ export function ModelDefaultsBar({
             </span>
             <Picker
               value={models[role]}
+              excludeInteractiveOnly
               disabled={saving}
               onChange={(selection) => {
                 const previous = models[role];

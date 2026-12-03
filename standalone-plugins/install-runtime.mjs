@@ -21,6 +21,7 @@ const { values } = parseArgs({
     "recover-provisioning": { type: "string" },
     "recover-stalled-run": { type: "string" },
     "recover-stranded-run": { type: "string" },
+    "recover-interactive-batch": { type: "string" },
   },
 });
 
@@ -71,6 +72,15 @@ const preserveState = Boolean(values["preserve-state"]);
 const recoveryThread = values["recover-provisioning"] ?? null;
 const stalledRunId = values["recover-stalled-run"] ?? null;
 const strandedRunId = values["recover-stranded-run"] ?? null;
+const interactiveBatchId = values["recover-interactive-batch"] ?? null;
+
+if (
+  interactiveBatchId !== null &&
+  (!isSentry || !preserveState || !/^batch_[a-z0-9_]+$/u.test(interactiveBatchId) ||
+    recoveryThread !== null || stalledRunId !== null || strandedRunId !== null)
+) {
+  throw new Error("Interactive batch recovery requires --preserve-state and one exact Sentry batch ID");
+}
 
 if (isSentry) {
   if (
@@ -267,6 +277,131 @@ function validateStrandedRecovery(existing) {
   return true;
 }
 
+function validateInteractiveBatchRecovery(existing) {
+  const refuse = () => {
+    throw new Error(
+      "Interactive batch recovery needs a complete native inventory, an interactive-only provider rejected before creation, and no active or uncertain execution",
+    );
+  };
+  if (
+    !Array.isArray(existing.runs) ||
+    existing.runs.length >= 100 ||
+    !Array.isArray(existing.batches) ||
+    existing.batches.length >= 50
+  )
+    refuse();
+
+  const batch = existing.batches.find((value) => value.id === interactiveBatchId);
+  if (
+    !batch ||
+    batch.state !== "planning" ||
+    batch.threadId !== null ||
+    batch.hostId !== hostId ||
+    batch.projectId !== status.project?.id ||
+    typeof batch.spawnRequestedAt !== "string" ||
+    !Number.isFinite(Date.parse(batch.spawnRequestedAt)) ||
+    !Array.isArray(batch.runIds) ||
+    batch.runIds.length !== 0 ||
+    typeof batch.model?.providerId !== "string" ||
+    existing.batches.some(
+      (value) =>
+        value.id !== batch.id && !["complete", "failed", "cancelled"].includes(value.state),
+    ) ||
+    existing.runs.some(
+      (run) =>
+        !["local-ready", "pr-open", "no-fix", "needs-evidence", "cancelled", "failed"].includes(
+          run.state,
+        ),
+    )
+  )
+    refuse();
+
+  const providers = JSON.parse(api(["provider", "list", "--machine", hostId, "--json"]));
+  if (
+    !Array.isArray(providers) ||
+    !providers.some(
+      (provider) =>
+        provider.id === batch.model.providerId &&
+        provider.available === true &&
+        provider.capabilities?.interactiveOnly === true,
+    )
+  )
+    refuse();
+
+  const threads = JSON.parse(
+    api(["thread", "list", "--project", batch.projectId, "--include-hidden", "--json"]),
+  );
+  const environments = JSON.parse(
+    api([
+      "environment",
+      "list",
+      "--project",
+      batch.projectId,
+      "--host",
+      hostId,
+      "--provider",
+      "sentry-project",
+      "--limit",
+      "1000",
+      "--json",
+    ]),
+  );
+  if (
+    !Array.isArray(threads) ||
+    threads.length >= 1000 ||
+    !Array.isArray(environments) ||
+    environments.length >= 1000
+  )
+    refuse();
+
+  const knownThreads = new Set(
+    [
+      ...existing.runs.map((run) => run.threadId),
+      ...existing.batches.map((value) => value.threadId),
+    ].filter(Boolean),
+  );
+  for (const thread of threads) {
+    if (
+      thread.projectId !== batch.projectId ||
+      !(thread.originPluginId === null || typeof thread.originPluginId === "string")
+    )
+      refuse();
+    if (thread.originPluginId !== "sentry") continue;
+    // Even a retained unbound thread could own a launch outside the plugin's recorded intent.
+    if (!thread.environmentId || !knownThreads.has(thread.id)) refuse();
+    const native = JSON.parse(api(["thread", "show", thread.id, "--json"])).thread;
+    if (
+      native?.id !== thread.id ||
+      native.projectId !== batch.projectId ||
+      native.originPluginId !== "sentry" ||
+      !["idle", "error"].includes(native.status) ||
+      native.queuedMessageCount !== 0 ||
+      native.activeBackgroundAgentCount !== 0
+    )
+      refuse();
+  }
+  for (const environment of environments) {
+    const owner = existing.batches.find(
+      (value) => value.id === environment.environmentProviderSelection?.inputs?.batchId,
+    );
+    if (
+      environment.hostId !== hostId ||
+      environment.projectId !== batch.projectId ||
+      environment.environmentProviderId !== "sentry-project" ||
+      !["ready", "error", "destroyed"].includes(environment.status) ||
+      !owner ||
+      owner.id === batch.id ||
+      !["complete", "failed", "cancelled"].includes(owner.state)
+    )
+      refuse();
+  }
+  return batch.id;
+}
+
+if (interactiveBatchId && !previous) {
+  throw new Error("Interactive batch recovery requires an existing Sentry installation");
+}
+
 let previousSentryStatus = null;
 if (isSentry && previous) {
   const existing = JSON.parse(api(["plugin", "run", "sentry", "status", "--json"]));
@@ -274,6 +409,7 @@ if (isSentry && previous) {
   let recoverableQueue = false;
   if (stalledRunId) recoverableQueue = validateStalledRecovery(existing);
   if (strandedRunId) recoverableQueue = validateStrandedRecovery(existing);
+  if (interactiveBatchId) recoverableBatchId = validateInteractiveBatchRecovery(existing);
   if (recoveryThread) {
     const batch = existing.batches?.find((value) => value.threadId === recoveryThread);
     const native = JSON.parse(api(["thread", "show", recoveryThread, "--json"]));
@@ -450,6 +586,9 @@ if (isSentry) {
   if (strandedRunId) {
     validateStrandedRecovery(JSON.parse(api(["plugin", "run", "sentry", "status", "--json"])));
   }
+  if (interactiveBatchId) {
+    validateInteractiveBatchRecovery(JSON.parse(api(["plugin", "run", "sentry", "status", "--json"])));
+  }
 }
 
 const installed = JSON.parse(api(["plugin", "install", "path:" + destination, "--yes", "--json"]));
@@ -507,6 +646,7 @@ if (isSentry) {
     allRoutesDisabled: configured.routes.every((route) => !route.enabled),
     preservedState: preserveState,
     recoveredStalledRun: stalledRunId,
+    interactiveBatchRecovery: interactiveBatchId,
   };
 }
 

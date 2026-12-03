@@ -238,10 +238,10 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
 
           return batches.stop(id);
         },
-        "batches.resume": ({ id }, context) => {
+        "batches.resume": ({ id, model }, context) => {
           requireClientCaller(context);
 
-          return batches.resume(id);
+          return batches.resume(id, model);
         },
         doctor: ({ routeId }) => runner.doctor(routeId),
         "routes.save": (input, context) => {

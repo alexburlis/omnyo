@@ -626,7 +626,8 @@ export type BatchEvent =
   | { type: "batch.turnWaiting"; lastTurnSeq: number | null }
   | { type: "batch.planReminded"; lastTurnSeq: number | null; reason: string }
   | { type: "batch.turnFailed"; reason: string; lastTurnSeq: number | null }
-  | { type: "batch.resumedPreparation" }
+  | { type: "batch.resumedPreparation"; model: ModelSelection | null }
+  | { type: "batch.launchRejected"; reason: string }
   | { type: "batch.resumedThread"; lastTurnSeq: number | null }
   | { type: "batch.stopping"; reason: string }
   | { type: "batch.stopped"; reason: string }
@@ -667,6 +668,10 @@ export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): Project
         return { ...batch, state: "planning", reason: event.uncertainReason };
 
       return { ...batch, state: "failed", reason: event.message.slice(0, 500) };
+    case "batch.launchRejected":
+      if (phase.kind !== "planning-uncertain" || batch.threadId || batch.runIds.length) return null;
+
+      return { ...batch, state: "failed", spawnRequestedAt: null, reason: event.reason };
     case "batch.packageAdded":
       if (phase.kind !== "planning" && phase.kind !== "summarizing") return null;
 
@@ -807,7 +812,7 @@ export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): Project
       )
         return null;
 
-      return { ...batch, state: "preparing", reason: null };
+      return { ...batch, state: "preparing", reason: null, model: event.model ?? batch.model };
     case "batch.resumedThread":
       if (
         phase.kind === "cancelled" ||

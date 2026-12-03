@@ -54,6 +54,7 @@ function setup(transport: typeof fetch) {
         ],
       },
       providers: {
+        list: () => [{ id: "codex", capabilities: {} }],
         models: () => ({
           models: [
             {
@@ -181,6 +182,191 @@ it("accepts instantly, coalesces clicks and inventories every issue across the O
     ),
   );
   expect(saved.rootPath).toBe("/projects/umbrella");
+});
+
+const interactiveModel = {
+  providerId: "acp-antigravity",
+  model: "gemini-pro-orchestrator-neon",
+  reasoningLevel: "high",
+};
+
+it("rejects interactive-only coordinators before recording a native launch intent", async () => {
+  const f = setup(async (input) => pages(input));
+  f.harness.inspection.sdk.stub("providers.list", () => [
+    { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
+  ]);
+  f.harness.inspection.sdk.stub("providers.models", () => ({
+    models: [{ id: interactiveModel.model }],
+  }));
+  const batch = f.batches.start("proj_app", interactiveModel);
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    state: "failed",
+    threadId: null,
+    spawnRequestedAt: null,
+    reason: expect.stringMatching(/interactive-only/u),
+  });
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+});
+
+it("recovers only a reconciled empty interactive-only launch and retries with an explicit batch model", async () => {
+  const f = setup(async (input) => pages(input));
+  const batch = f.batches.start("proj_app");
+  await launch(f);
+  f.runner.store.updateBatch(batch.id, {
+    model: interactiveModel,
+    threadId: null,
+    state: "planning",
+    spawnRequestedAt: "2026-12-03T00:00:00Z",
+  });
+  const defaults = f.runner.store.modelDefaults();
+  f.harness.inspection.sdk.stub("threads.list", () => []);
+  f.harness.inspection.sdk.stub("providers.list", () => [
+    { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
+    { id: "codex", capabilities: {} },
+  ]);
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    state: "failed",
+    threadId: null,
+    spawnRequestedAt: null,
+    model: interactiveModel,
+    reason: expect.stringMatching(/interactive-only/u),
+  });
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+  await f.batches.resume(batch.id, defaults.coordinator);
+  await launch(f);
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    model: defaults.coordinator,
+    threadId: "thr_worker",
+  });
+  expect(f.runner.store.modelDefaults()).toEqual(defaults);
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
+});
+
+it("keeps ordinary empty launch reconciliation uncertain without replaying or changing its model", async () => {
+  const f = setup(async (input) => pages(input));
+  f.harness.inspection.sdk.stub("providers.list", () => [{ id: "codex", capabilities: {} }]);
+  f.harness.inspection.sdk.stub("threads.spawn", () => {
+    throw new Error("lost accepted response");
+  });
+  f.harness.inspection.sdk.stub("threads.list", () => []);
+  const batch = f.batches.start("proj_app");
+  await f.batches.reconcile();
+  await f.batches.resume(batch.id);
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    state: "planning",
+    threadId: null,
+    spawnRequestedAt: expect.any(String),
+    reason: expect.stringMatching(/uncertain/u),
+  });
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+  await expect(f.batches.resume(batch.id, interactiveModel)).rejects.toThrow(/existing launch/u);
+});
+
+it("does not release uncertain launches when native or provider discovery is incomplete", async () => {
+  const f = setup(async (input) => pages(input));
+  const batch = f.batches.start("proj_app");
+  await launch(f);
+  f.runner.store.updateBatch(batch.id, {
+    model: interactiveModel,
+    threadId: null,
+    state: "planning",
+    spawnRequestedAt: "2026-12-03T00:00:00Z",
+  });
+  f.harness.inspection.sdk.stub("threads.list", () => []);
+  f.harness.inspection.sdk.stub("providers.list", () => {
+    throw new Error("catalog unavailable");
+  });
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id).spawnRequestedAt).not.toBeNull();
+  f.harness.inspection.sdk.stub("providers.list", () => [
+    { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
+  ]);
+  f.harness.inspection.sdk.stub("threads.list", () => [{ id: "thr_unbound", environmentId: null }]);
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id).spawnRequestedAt).not.toBeNull();
+  f.harness.inspection.sdk.stub("threads.list", () =>
+    Array.from({ length: 100 }, (_, index) => ({
+      id: "thr_other_" + index,
+      environmentId: null,
+    })),
+  );
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    state: "planning",
+    threadId: null,
+    spawnRequestedAt: expect.any(String),
+  });
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+});
+
+it("adopts an already created coordinator instead of releasing its interactive-only launch", async () => {
+  const f = setup(async (input) => pages(input));
+  const batch = f.batches.start("proj_app");
+  await launch(f);
+  f.runner.store.updateBatch(batch.id, {
+    model: interactiveModel,
+    threadId: null,
+    state: "planning",
+    spawnRequestedAt: "2026-12-03T00:00:00Z",
+  });
+  f.harness.inspection.sdk.stub("threads.get", threadState("active"));
+  f.harness.inspection.sdk.stub("threads.list", () => [
+    { id: "thr_accepted", environmentId: "env_accepted" },
+  ]);
+  f.harness.inspection.sdk.stub("environments.get", () => ({
+    environmentProviderId: "sentry-project",
+    hostId: "host_mac",
+    environmentProviderSelection: { inputs: { batchId: batch.id } },
+  }));
+  f.harness.inspection.sdk.stub("providers.list", () => [
+    { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
+  ]);
+  await f.batches.reconcile();
+  expect(f.runner.store.getBatch(batch.id)).toMatchObject({
+    state: "planning",
+    threadId: "thr_accepted",
+    spawnRequestedAt: expect.any(String),
+  });
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+});
+
+it("can stop a reconciled rejected launch without requiring a nonexistent coordinator", async () => {
+  const f = setup(async (input) => pages(input));
+  const batch = f.batches.start("proj_app");
+  await launch(f);
+  f.runner.store.updateBatch(batch.id, {
+    model: interactiveModel,
+    threadId: null,
+    state: "planning",
+    spawnRequestedAt: "2026-12-03T00:00:00Z",
+  });
+  f.harness.inspection.sdk.stub("threads.list", () => []);
+  f.harness.inspection.sdk.stub("providers.list", () => [
+    { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
+  ]);
+  expect((await f.batches.stop(batch.id)).state).toBe("cancelled");
+  expect(f.harness.inspection.sdk.callsTo("threads.stop")).toHaveLength(0);
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+});
+
+it("retains safe native rejection details while omitting raw launch payloads", async () => {
+  const f = setup(async (input) => pages(input));
+  f.harness.inspection.sdk.stub("threads.spawn", () => {
+    throw Object.assign(new Error("FAKE_SECRET_RESPONSE"), {
+      status: 403,
+      code: "interactive_only_provider",
+      body: { token: "FAKE_SECRET_TOKEN" },
+    });
+  });
+  f.harness.inspection.sdk.stub("threads.list", () => []);
+  const batch = f.batches.start("proj_app");
+  await f.batches.reconcile();
+  const reason = f.runner.store.getBatch(batch.id).reason;
+  expect(reason).toContain("HTTP 403; interactive_only_provider");
+  expect(reason).not.toContain("FAKE_SECRET");
+  expect(f.runner.store.getBatch(batch.id).spawnRequestedAt).not.toBeNull();
 });
 
 it("groups issues in one isolated worker, deduplicates secondary issues and refuses foreign membership and missing per-issue findings", async () => {
