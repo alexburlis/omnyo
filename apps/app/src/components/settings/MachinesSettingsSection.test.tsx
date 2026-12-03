@@ -477,7 +477,11 @@ describe("MachinesSettingsSection", () => {
     expect(screen.getByText(/^Offline · last seen/u)).toBeDefined();
     expect(await screen.findByText("2 projects")).toBeDefined();
     expect(screen.getByText("1 project")).toBeDefined();
-    expect(screen.getAllByText("Full Access")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", {
+        name: /^Permission limit for .*: Full Access$/u,
+      }),
+    ).toHaveLength(2);
     expect(screen.getByText("macOS")).toBeDefined();
     expect(
       screen

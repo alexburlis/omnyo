@@ -280,7 +280,7 @@ function MachinePermissionPicker({
           aria-label={`Permission limit for ${hostName}: ${permission.label}`}
           disabled={disabled || onChange === undefined}
           className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-full px-1.5 text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
             CONTROL_HOVER_TRANSITION,
             permission.tone === "warning"
               ? "bg-warning/15 text-warning-text hover:bg-warning/25"
@@ -292,7 +292,6 @@ function MachinePermissionPicker({
             aria-hidden
             className="size-3 shrink-0"
           />
-          <span>{permission.label}</span>
           <Icon name="ChevronDown" aria-hidden className="size-3 shrink-0" />
         </button>
       }
