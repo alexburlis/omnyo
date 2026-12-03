@@ -40,6 +40,8 @@ const actor: Actor = { kind: "client" };
 
 const SENTRY_WORKFLOW_PLUGINS = ["sentry"] as const;
 
+const MACHINE_LIST_PLUGINS = ["sentry", "automations"] as const;
+
 type OptionalRpcHandlers<Contract extends typeof stateMachinesRpc> = {
   [Method in keyof Contract]: (
     input: Parameters<ExperimentalPluginRpcHandlersWithContext<Contract>[Method]>[0],
@@ -500,10 +502,12 @@ export function createStateMachineRpcHandlers(
     items.length === limit ? nextCursor : null;
 
   return {
-    sm_machine_list: handleWorkflow((input) =>
-      service
-        .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
-        .map((machine) => machineSummary(service, machine)),
+    sm_machine_list: handle(
+      (input) =>
+        service
+          .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
+          .map((machine) => machineSummary(service, machine)),
+      MACHINE_LIST_PLUGINS,
     ),
     sm_machine_create: handleWorkflow((input) => ({
       machineId: service.createMachine(input, actor).machineId,
@@ -713,14 +717,20 @@ export function createStateMachineRpcHandlers(
   };
 }
 
+export type StateMachineRpcHandlers = ReturnType<typeof createStateMachineRpcHandlers>;
+
 export function registerStateMachineRpc(
   api: PluginApi,
   service: StateMachineService,
   options: RpcOptions,
-): void {
-  api.rpc.register(stateMachinesRpc, createStateMachineRpcHandlers(service, options), {
+): StateMachineRpcHandlers {
+  const handlers = createStateMachineRpcHandlers(service, options);
+
+  api.rpc.register(stateMachinesRpc, handlers, {
     experimental_discoverable: true,
     experimental_description:
       "Durable State Machines definitions, instances, decisions and execution history.",
   });
+
+  return handlers;
 }

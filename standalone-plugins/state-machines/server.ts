@@ -38,7 +38,7 @@ export default async function plugin(api: PluginApi) {
   const questions = new HomeQuestions(api.ui, api.log, service);
   changed = () => questions.schedule();
 
-  registerStateMachineRpc(api, service, {
+  const rpcHandlers = registerStateMachineRpc(api, service, {
     async listEnvironments(projectId) {
       const environments = await api.sdk.environments.list({ projectId });
 
@@ -52,7 +52,8 @@ export default async function plugin(api: PluginApi) {
       }));
     },
   });
-  registerStateMachineCli(api);
+
+  registerStateMachineCli(api, rpcHandlers);
 
   api.agents.registerTool({
     name: "omnyo_state_machine_result",

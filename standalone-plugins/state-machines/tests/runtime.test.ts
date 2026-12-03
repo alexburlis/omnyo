@@ -223,6 +223,36 @@ describe("durable execution boundary", () => {
     expect(f.adapter.starts).toHaveLength(0);
   });
 
+  test("stopping an instance clears open authority-required attention items", async () => {
+    const f = fixture();
+    f.adapter.authorization = { allowed: false, reference: "", scope: "" };
+
+    const { instance } = await publish(f, (definition) => ({
+      ...definition,
+      states: definition.states.map((state) =>
+        state.kind === "command" ? { ...state, effect: "external-write" } : state,
+      ),
+    }));
+
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    expect(f.service.listAttention({ instanceId: instance.instanceId })).toMatchObject([
+      { kind: "authority-required", title: "AUTHORITY_REQUIRED" },
+    ]);
+
+    const view = f.service.inspectInstance({ instanceId: instance.instanceId });
+
+    const stopped = f.service.controlInstance({
+      instanceId: instance.instanceId,
+      expectedControlRevision: view.controlRevision,
+      operation: "stop",
+      requestId: "stop-authority",
+    });
+
+    expect(stopped.lifecycle).toBe("stopped");
+    expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
+  });
+
   test("expired inputs, conflicting events and pending backpressure fail before acceptance", async () => {
     const f = fixture();
     const { instance } = await publish(f);

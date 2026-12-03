@@ -103,6 +103,32 @@ function edgeVisual(
   return "dim";
 }
 
+const SECONDARY_TRIGGER_KINDS = new Set([
+  "failed",
+  "timed-out",
+  "no-result",
+  "cancelled",
+  "budget-exhausted",
+]);
+
+function highFanoutChoiceStates(definition: GraphDefinition): ReadonlySet<string> {
+  const choiceIds = new Set(
+    definition.states.flatMap((state) => (state.kind === "choice" ? [state.id] : [])),
+  );
+
+  const counts = new Map<string, number>();
+
+  for (const edge of definition.transitions) {
+    if (edge.to === null || edge.trigger.kind !== "always" || !choiceIds.has(edge.from)) continue;
+
+    counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1);
+  }
+
+  return new Set(
+    [...counts.entries()].flatMap(([stateId, count]) => (count >= 4 ? [stateId] : [])),
+  );
+}
+
 function nodeAccessibleName(
   state: DraftState,
   status: NodeStatus | null,
@@ -129,6 +155,7 @@ export function Canvas(props: CanvasProps) {
   const [focus, setFocus] = useState<FocusTarget>(null);
   const [addMenu, setAddMenu] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showAllEdges, setShowAllEdges] = useState(false);
   const lastUserPan = useRef(0);
   const userAdjusted = useRef(false);
   const interactive = mode !== "preview";
@@ -159,9 +186,64 @@ export function Canvas(props: CanvasProps) {
     return moved;
   }, [baseRects, drag]);
 
+  const secondaryEdgeIds = useMemo(() => {
+    const highFanout = highFanoutChoiceStates(definition);
+
+    return new Set(
+      definition.transitions.flatMap((edge) =>
+        SECONDARY_TRIGGER_KINDS.has(edge.trigger.kind) ||
+        (edge.trigger.kind === "always" && highFanout.has(edge.from))
+          ? [edge.id]
+          : [],
+      ),
+    );
+  }, [definition]);
+
+  const dense = definition.transitions.length > 20;
+
+  const visibleTransitions = useMemo(() => {
+    if (!dense || showAllEdges) return definition.transitions;
+
+    return definition.transitions.filter((edge) => {
+      if (!secondaryEdgeIds.has(edge.id)) return true;
+
+      if (selection?.kind === "transition" && selection.id === edge.id) return true;
+
+      if (selection?.kind === "state" && (edge.from === selection.id || edge.to === selection.id))
+        return true;
+
+      if (
+        live !== undefined &&
+        (live.instance.lastTransition?.transitionId === edge.id ||
+          edge.from === live.instance.stateId)
+      )
+        return true;
+
+      if (props.diff?.has(`tr:${edge.id}`) === true) return true;
+
+      return props.problems?.has(`tr:${edge.id}`) === true;
+    });
+  }, [
+    definition.transitions,
+    dense,
+    live,
+    props.diff,
+    props.problems,
+    secondaryEdgeIds,
+    selection,
+    showAllEdges,
+  ]);
+
+  const hiddenSecondaryCount = useMemo(() => {
+    const total = definition.transitions.filter((edge) => edge.to !== null).length;
+    const shown = visibleTransitions.filter((edge) => edge.to !== null).length;
+
+    return Math.max(0, total - shown);
+  }, [definition.transitions, visibleTransitions]);
+
   const edges = useMemo(
     () =>
-      definition.transitions.flatMap((edge) =>
+      visibleTransitions.flatMap((edge) =>
         edge.to === null
           ? []
           : [
@@ -177,7 +259,7 @@ export function Canvas(props: CanvasProps) {
               },
             ],
       ),
-    [definition.layout.edgeLabels, definition.layout.edges, definition.transitions],
+    [definition.layout.edgeLabels, definition.layout.edges, visibleTransitions],
   );
 
   const dragging = drag !== null;
@@ -191,14 +273,14 @@ export function Canvas(props: CanvasProps) {
     const weight = (edge: RoutedEdge): number => {
       if (selection?.kind === "transition" && selection.id === edge.id) return 4;
 
-      const source = definition.transitions.find((candidate) => candidate.id === edge.id);
+      const source = visibleTransitions.find((candidate) => candidate.id === edge.id);
       const visual = edgeVisual(edge.id, source?.from ?? "", live);
 
       return visual === "last" ? 3 : visual === "candidate" ? 2 : visual === "dim" ? 0 : 1;
     };
 
     return [...routed].sort((a, b) => weight(a) - weight(b));
-  }, [definition.transitions, live, routed, selection]);
+  }, [live, routed, selection, visibleTransitions]);
 
   const initial = initialPoint(definition, rects);
 
@@ -714,7 +796,7 @@ export function Canvas(props: CanvasProps) {
     if ((key === "e" || key === "E") && nodeId !== null && !meta) {
       event.preventDefault();
 
-      const list = definition.transitions
+      const list = visibleTransitions
         .filter((edge) => (event.shiftKey ? edge.to === nodeId : edge.from === nodeId))
         .sort((a, b) => a.priority - b.priority);
 
@@ -1147,6 +1229,26 @@ export function Canvas(props: CanvasProps) {
           >
             <Icon name="Keyboard" aria-hidden />
           </button>
+          {dense && secondaryEdgeIds.size > 0 ? (
+            <button
+              type="button"
+              className="stm-tool"
+              aria-pressed={showAllEdges}
+              title={
+                showAllEdges
+                  ? "Hide error and retry transitions"
+                  : `Show ${hiddenSecondaryCount} hidden error and retry transitions`
+              }
+              onClick={() => setShowAllEdges((value) => !value)}
+            >
+              <Icon name="GitBranch" aria-hidden />
+              <span className="whitespace-nowrap">
+                {showAllEdges
+                  ? "Hide error paths"
+                  : `Error & retry paths (${hiddenSecondaryCount})`}
+              </span>
+            </button>
+          ) : null}
           <span className="stm-canvas-gesture-hint" aria-hidden="true">
             Scroll to zoom · drag to pan
           </span>

@@ -1352,9 +1352,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     });
 
     try {
+      const value = await Promise.race([execution, callerReleased]);
+
+      if (
+        loaded.get(id) === instance &&
+        baseStatuses.get(id)?.status === "running" &&
+        baseStatuses.get(id)?.detail?.startsWith(`${label} failed: `) === true
+      ) {
+        setStatus(id, "running", null);
+      }
+
       return {
         ok: true,
-        value: await Promise.race([execution, callerReleased]),
+        value,
       };
     } catch (error) {
       const message = getErrorMessage(error);

@@ -472,4 +472,83 @@ describe("public RPC boundary", () => {
       error: expect.objectContaining({ code: "FORBIDDEN" }),
     });
   });
+
+  test("allows automations read-only machine listing while rejecting untrusted reads and automation mutations", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+
+    const automationsCaller = {
+      experimental_caller: { kind: "plugin" as const, pluginId: "automations" },
+      experimental_signal: signal,
+    };
+
+    const untrustedCaller = {
+      experimental_caller: { kind: "plugin" as const, pluginId: "untrusted-plugin" },
+      experimental_signal: signal,
+    };
+
+    const created = await f.handlers.sm_machine_create({
+      projectId: "project",
+      name: "Visible machine",
+      description: "",
+      template: "blank",
+      requestId: "create-visible",
+    });
+
+    expect(created.ok).toBe(true);
+
+    const allowedList = await f.handlers.sm_machine_list(
+      { projectId: null, limit: 100 },
+      automationsCaller,
+    );
+
+    expect(allowedList).toEqual({
+      ok: true,
+      value: [expect.objectContaining({ name: "Visible machine" })],
+    });
+
+    const deniedUntrustedList = await f.handlers.sm_machine_list(
+      { projectId: null, limit: 100 },
+      untrustedCaller,
+    );
+
+    expect(deniedUntrustedList).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+
+    const deniedCreate = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Automations mutation",
+        description: "",
+        template: "blank",
+        requestId: "create-automations",
+      },
+      automationsCaller,
+    );
+
+    expect(deniedCreate).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+
+    const deniedResolve = await f.handlers.sm_attention_resolve(
+      {
+        instanceId: "ins_1",
+        attentionId: "att_1",
+        entryId: "ent_1",
+        expectedRevision: 0,
+        decision: "approve",
+        evidence: "forged",
+        requestId: "res-automations",
+      },
+      automationsCaller,
+    );
+
+    expect(deniedResolve).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+  });
 });

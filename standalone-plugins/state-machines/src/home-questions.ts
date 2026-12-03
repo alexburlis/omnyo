@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { z } from "zod";
 import { assertNever } from "./assert-never.js";
 import {
   RUN_DECISION_RENDERER_ID,
@@ -15,6 +16,12 @@ const formLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const syncEveryMs = 60_000;
 
 const failureBackoffMs = 5 * 60_000;
+
+const missingThreadErrorSchema = z.object({
+  status: z.number().optional(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
 
 type HomeQuestionUi = Pick<PluginApi["ui"], "requestInput">;
 
@@ -228,6 +235,23 @@ export class HomeQuestions {
       );
     } catch (error) {
       if (signal.aborted) return { kind: "aborted" };
+
+      const parsed = missingThreadErrorSchema.safeParse(error);
+
+      if (
+        (error instanceof Error && /thread does not exist/i.test(error.message)) ||
+        (parsed.success &&
+          (parsed.data.status === 404 ||
+            parsed.data.code === "NOT_FOUND" ||
+            (parsed.data.message !== undefined &&
+              /thread does not exist/i.test(parsed.data.message))))
+      ) {
+        this.log.warn(
+          `State Machines dismissed the question for ${item.attentionId} because chat ${homeThreadId} no longer exists.`,
+        );
+
+        return { kind: "dismissed" };
+      }
 
       this.log.warn(
         `State Machines couldn't open the question for ${item.attentionId} in chat ${homeThreadId}: ${error instanceof Error ? error.message : "unknown error"}`,

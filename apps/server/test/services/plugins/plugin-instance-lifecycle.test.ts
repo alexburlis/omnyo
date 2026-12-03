@@ -57,6 +57,7 @@ interface LifecycleControl {
   }) => void;
   coreWork: () => void;
   hangingUrl: string;
+  flakyError: string | null;
 }
 
 declare global {
@@ -80,6 +81,7 @@ const fixture = `
       defineRpcContract({
         wait: { input: z.null(), output: z.number() },
         ping: { input: z.null(), output: z.number() },
+        flaky: { input: z.null(), output: z.number() },
         bootstrap: {
           experimental_threadBootstrap: true,
           input: z.object({ threadId: z.string() }),
@@ -96,6 +98,10 @@ const fixture = `
           return generation;
         },
         ping: () => generation,
+        flaky: () => {
+          if (control.flakyError !== null) throw new Error(control.flakyError);
+          return generation;
+        },
         bootstrap: (_input: unknown, context: any) => ({
           generation,
           aborted: context.experimental_signal.aborted,
@@ -217,6 +223,7 @@ function newControl(): { control: LifecycleControl; release: () => void } {
     afterRelease: () => {},
     coreWork: () => {},
     hangingUrl: "",
+    flakyError: null,
   };
 
   return { control, release };
@@ -945,5 +952,60 @@ describe("plugin instance lifecycle without cooperation", () => {
     } finally {
       uncaught.restore();
     }
+  });
+
+  it("clears a running handler failure statusDetail only when the same handler succeeds", async () => {
+    const flaky = service.getRpcHandler("lifecycle", "flaky");
+    const ping = service.getRpcHandler("lifecycle", "ping");
+
+    if (flaky.outcome !== "found" || ping.outcome !== "found") {
+      throw new Error("Expected fixture RPC handlers");
+    }
+
+    control().flakyError = "upstream unavailable";
+
+    const failed = await service.invokeRpcHandler(
+      flaky.owner,
+      "flaky",
+      flaky.value,
+      null,
+      { kind: "client" },
+      null,
+    );
+
+    expect(failed).toMatchObject({ ok: false });
+    expect(status()).toMatchObject({
+      status: "running",
+      statusDetail: "rpc flaky failed: upstream unavailable",
+    });
+
+    const otherSucceeded = await service.invokeRpcHandler(
+      ping.owner,
+      "ping",
+      ping.value,
+      null,
+      { kind: "client" },
+      null,
+    );
+
+    expect(otherSucceeded).toEqual({ ok: true, result: 1 });
+    expect(status()).toMatchObject({
+      status: "running",
+      statusDetail: "rpc flaky failed: upstream unavailable",
+    });
+
+    control().flakyError = null;
+
+    const recovered = await service.invokeRpcHandler(
+      flaky.owner,
+      "flaky",
+      flaky.value,
+      null,
+      { kind: "client" },
+      null,
+    );
+
+    expect(recovered).toEqual({ ok: true, result: 1 });
+    expect(status()).toMatchObject({ status: "running", statusDetail: null });
   });
 });

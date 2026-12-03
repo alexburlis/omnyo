@@ -207,7 +207,7 @@ export class StateMachineService {
 
     return (
       this.query(
-        "UPDATE sm_attention SET resolved_at=?,document=json_set(document,'$.resolvedAt',?) WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL AND json_extract(document,'$.kind')='gate'",
+        "UPDATE sm_attention SET resolved_at=?,document=json_set(document,'$.resolvedAt',?) WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL AND json_extract(document,'$.kind') IN ('gate','authority-required','agent-input')",
       ).run(now, now, instance.instanceId, instance.entryId).changes > 0
     );
   }
@@ -215,7 +215,7 @@ export class StateMachineService {
     const instances = this.activeRows(
       instanceSchema,
       this.query(
-        "SELECT i.id AS instance_id,i.document FROM sm_instances i WHERE i.lifecycle='stopped' AND EXISTS(SELECT 1 FROM sm_attention a WHERE a.instance_id=i.id AND a.entry_id=json_extract(i.document,'$.entryId') AND a.resolved_at IS NULL AND json_extract(a.document,'$.kind')='gate')",
+        "SELECT i.id AS instance_id,i.document FROM sm_instances i WHERE i.lifecycle='stopped' AND EXISTS(SELECT 1 FROM sm_attention a WHERE a.instance_id=i.id AND a.entry_id=json_extract(i.document,'$.entryId') AND a.resolved_at IS NULL AND json_extract(a.document,'$.kind') IN ('gate','authority-required','agent-input'))",
       ).all(),
     );
 

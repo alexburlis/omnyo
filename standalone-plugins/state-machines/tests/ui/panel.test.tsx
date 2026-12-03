@@ -654,6 +654,184 @@ describe("grouped transitions", () => {
       `m/${machine.machineId}/i/${instance.instanceId}/@tr:tr_check_timeout`,
     );
   });
+
+  test("dense graphs hide error and retry boilerplate until a state or the toolbar toggle reveals it", async () => {
+    const f = fixture();
+
+    const machine = f.service.createMachine({
+      projectId: "project",
+      name: "Dense pipeline",
+      requestId: "create-dense",
+    });
+
+    const base = createLocalCheckLoop({
+      machineId: machine.machineId,
+      environmentId: "environment",
+      name: "Dense pipeline",
+    });
+
+    const commandTemplate = base.states.find((state) => state.kind === "command");
+
+    if (commandTemplate === undefined) throw new Error("missing command template");
+
+    const steps = [1, 2, 3, 4, 5].map((index) => ({
+      ...commandTemplate,
+      id: `step-${index}`,
+      title: `Step ${index}`,
+      subtitle: `run step ${index}`,
+    }));
+
+    const blocked = {
+      ...base.states.find((state) => state.kind === "manual")!,
+      id: "blocked",
+      title: "Blocked",
+      decisions: [],
+    };
+
+    const retryRoute = {
+      id: "retry-route",
+      kind: "choice" as const,
+      title: "Retry route",
+      subtitle: "choose retry target",
+    };
+
+    const done = {
+      id: "done",
+      kind: "end" as const,
+      title: "Done",
+      outcome: "success" as const,
+      reason: "complete",
+    };
+
+    const transitions = [
+      ...[1, 2, 3, 4].map((index) => ({
+        id: `tr_fwd_${index}`,
+        from: `step-${index}`,
+        to: index === 4 ? "step-5" : `step-${index + 1}`,
+        trigger: { kind: "succeeded" as const },
+        guard: null,
+        contextPatch: [],
+        priority: 0,
+      })),
+      {
+        id: "tr_fwd_5",
+        from: "step-5",
+        to: "done",
+        trigger: { kind: "succeeded" as const },
+        guard: null,
+        contextPatch: [],
+        priority: 0,
+      },
+      ...[1, 2, 3, 4].flatMap((index) => [
+        {
+          id: `tr_fail_${index}`,
+          from: `step-${index}`,
+          to: "blocked",
+          trigger: { kind: "failed" as const },
+          guard: null,
+          contextPatch: [],
+          priority: 1,
+        },
+        {
+          id: `tr_timeout_${index}`,
+          from: `step-${index}`,
+          to: "blocked",
+          trigger: { kind: "timed-out" as const },
+          guard: null,
+          contextPatch: [],
+          priority: 2,
+        },
+        {
+          id: `tr_cancel_${index}`,
+          from: `step-${index}`,
+          to: "blocked",
+          trigger: { kind: "cancelled" as const },
+          guard: null,
+          contextPatch: [],
+          priority: 3,
+        },
+        {
+          id: `tr_nores_${index}`,
+          from: `step-${index}`,
+          to: "blocked",
+          trigger: { kind: "no-result" as const },
+          guard: null,
+          contextPatch: [],
+          priority: 4,
+        },
+      ]),
+      ...[1, 2, 3, 4, 5].map((index) => ({
+        id: `tr_retry_${index}`,
+        from: "retry-route",
+        to: `step-${index}`,
+        trigger: { kind: "always" as const },
+        guard: null,
+        contextPatch: [],
+        priority: index,
+      })),
+    ];
+
+    f.service.saveDraft({
+      machineId: machine.machineId,
+      expectedRevision: 0,
+      document: {
+        ...base,
+        initialStateId: "step-1",
+        states: [...steps, retryRoute, blocked, done],
+        transitions,
+      },
+      requestId: "save-dense",
+    });
+
+    const slot = await mount(`m/${machine.machineId}/draft`, f);
+    const user = userEvent.setup();
+    const group = await slot.findByRole("group", { name: /graph, 8 states/ });
+
+    expect(
+      within(group).getByRole("button", { name: /^From Step 1 to Step 2 on succeeded\./ }),
+    ).toBeTruthy();
+    expect(
+      within(group).queryByRole("button", { name: /^From Step 1 to Blocked on failed\./ }),
+    ).toBeNull();
+    expect(
+      within(group).queryByRole("button", { name: /^From Retry route to Step 1 on always\./ }),
+    ).toBeNull();
+
+    const toggle = slot.getByRole("button", { name: "Error & retry paths (21)" });
+
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(toggle);
+    expect(
+      within(group).getByRole("button", { name: /^From Step 2 to Blocked on failed\./ }),
+    ).toBeTruthy();
+    expect(
+      slot.getByRole("button", { name: "Hide error paths" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    await user.click(slot.getByRole("button", { name: "Hide error paths" }));
+    expect(
+      within(group).queryByRole("button", { name: /^From Step 2 to Blocked on failed\./ }),
+    ).toBeNull();
+
+    cleanup();
+
+    const selected = await mount(`m/${machine.machineId}/draft/@state:step-1`, f);
+
+    const selectedGroup = await selected.findByRole("group", { name: /graph, 8 states/ });
+
+    expect(
+      within(selectedGroup).getByRole("button", { name: /^From Step 1 to Blocked on failed\./ }),
+    ).toBeTruthy();
+    expect(
+      within(selectedGroup).getByRole("button", {
+        name: /^From Retry route to Step 1 on always\./,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(selectedGroup).queryByRole("button", { name: /^From Step 2 to Blocked on failed\./ }),
+    ).toBeNull();
+  });
 });
 
 describe("compact instance", () => {
@@ -788,5 +966,36 @@ describe("attention", () => {
     });
     expect(JSON.stringify(resolve)).toMatch(/"entryId":"ent_/);
     expect(view.stateId).not.toBe("needs-person");
+  });
+
+  test("renders plain-English title and a working Stop run button on authority-required cards", async () => {
+    const f = fixture();
+    f.adapter.authorization = { allowed: false, reference: "", scope: "" };
+
+    const { instance } = await publish(f, (definition) => ({
+      ...definition,
+      states: definition.states.map((state) =>
+        state.kind === "command" ? { ...state, effect: "external-write" } : state,
+      ),
+    }));
+
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+
+    const slot = await mount("attention", f);
+    const user = userEvent.setup();
+
+    expect(await slot.findByText("Standing approval required")).toBeTruthy();
+    expect(slot.queryByText("AUTHORITY_REQUIRED")).toBeNull();
+
+    const stop = await slot.findByRole("button", { name: "Stop run" });
+
+    await user.click(stop);
+    await waitFor(() => expect(rpcInputs(slot, "sm_instance_control")).toHaveLength(1));
+    expect(rpcInputs(slot, "sm_instance_control")[0]).toMatchObject({
+      instanceId: instance.instanceId,
+      operation: { kind: "stop" },
+    });
+    expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
   });
 });

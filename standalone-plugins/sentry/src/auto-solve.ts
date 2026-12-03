@@ -942,9 +942,28 @@ export class SentryAutoSolve {
 
     const environments = await this.api.sdk.environments.list({ projectId: input.projectId });
 
-    const preferredEnv = environments.find(
+    const readyEnvs = environments.filter(
       (item) => item.status === "ready" && !item.managed && item.lifecycle.phase === "active",
     );
+
+    const targetRoute =
+      this.enabledRoutes(input.projectId, input.routeId)[0] ??
+      (input.routeId
+        ? this.runner.store
+            .listRoutes()
+            .find(
+              (routeItem) =>
+                routeItem.id === input.routeId && routeItem.projectId === input.projectId,
+            )
+        : undefined);
+
+    const preferredEnv =
+      (targetRoute
+        ? (readyEnvs.find(
+            (item) =>
+              item.hostId === targetRoute.hostId && item.path === targetRoute.repositoryPath,
+          ) ?? readyEnvs.find((item) => item.hostId === targetRoute.hostId))
+        : undefined) ?? readyEnvs[0];
 
     let defaultExecution:
       | {

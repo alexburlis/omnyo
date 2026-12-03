@@ -5,9 +5,10 @@ import { formatRelativeDuration } from "../data/projection.js";
 import { useId, useState } from "react";
 
 import { errorFromCatch, newRequestId, useSmClient } from "../data/client.js";
-import type { AttentionDecision, AttentionItem } from "../data/contract.js";
+import type { AttentionDecision, AttentionItem, InstanceView } from "../data/contract.js";
 import { useQueryStore } from "../data/query.js";
 import { Button, Pill, useNow } from "../primitives.js";
+import { useControl } from "../run/useControl.js";
 import { useAnnounce, useGo } from "../shell.js";
 import { AttentionContext, HomeChatButton } from "./CauseSummary.js";
 import { DecisionActions } from "./DecisionActions.js";
@@ -82,7 +83,9 @@ export function AttentionCard({
         </span>
       </header>
       <h3 id={titleId} className="m-0 text-sm font-medium">
-        {item.title}
+        {item.kind === "authority-required" && item.title === "AUTHORITY_REQUIRED"
+          ? "Standing approval required"
+          : item.title}
       </h3>
       <AttentionContext item={item} />
       {item.evidenceSummary === null ? null : (
@@ -101,6 +104,13 @@ export function AttentionCard({
           <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
         ) : (
           <>
+            {item.kind === "authority-required" && item.decisions.length === 0 ? (
+              <StopRunButton
+                instanceId={item.instanceId}
+                machineName={item.machineName}
+                onStopped={onResolved}
+              />
+            ) : null}
             <Button
               variant="ghost"
               onClick={() =>
@@ -123,6 +133,65 @@ export function AttentionCard({
         ) : null}
       </footer>
     </article>
+  );
+}
+
+function StopRunButton({
+  instanceId,
+  machineName,
+  onStopped,
+}: {
+  instanceId: string;
+  machineName: string;
+  onStopped?: () => void;
+}) {
+  const instance = useInstance(instanceId);
+
+  if (
+    instance.data === undefined ||
+    ["completed", "failed", "stopped"].includes(instance.data.lifecycle)
+  ) {
+    return null;
+  }
+
+  return <StopRunAction instance={instance.data} machineName={machineName} onStopped={onStopped} />;
+}
+
+function StopRunAction({
+  instance,
+  machineName,
+  onStopped,
+}: {
+  instance: InstanceView;
+  machineName: string;
+  onStopped?: () => void;
+}) {
+  const announce = useAnnounce();
+  const control = useControl(instance);
+
+  async function stopRun() {
+    if (!(await control.run({ kind: "stop" }))) return;
+
+    announce(`${machineName}: run stopped.`);
+    onStopped?.();
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {control.error === null ? null : (
+        <span className="text-xs text-destructive" role="status">
+          {control.error.message}
+        </span>
+      )}
+      <Button
+        variant="destructive"
+        icon="Square"
+        pending={control.pending === "stop"}
+        onClick={() => void stopRun()}
+      >
+        Stop run
+      </Button>
+    </div>
   );
 }
 

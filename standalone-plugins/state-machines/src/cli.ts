@@ -2,12 +2,13 @@ import {
   cliCommand,
   defineCli,
   PluginCliError,
+  type ExperimentalPluginRpcHandlerContext,
   type PluginApi,
   type PluginCliContext,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-
+import { assertNever } from "./assert-never.js";
 import {
   isJsonObject,
   jsonValueSchema,
@@ -16,6 +17,7 @@ import {
 } from "./contracts/definition.js";
 import { stateMachinesRpc } from "./contracts/rpc.js";
 import { canonicalJson } from "./definition/canonical.js";
+import type { StateMachineRpcHandlers } from "./rpc.js";
 
 const jsonOption = { type: "boolean", description: "Print machine-readable JSON." } as const;
 
@@ -92,12 +94,136 @@ function contextJson(source: string): JsonObject {
   return value;
 }
 
+type StateMachineRpcResponse = Awaited<
+  ReturnType<StateMachineRpcHandlers[keyof StateMachineRpcHandlers]>
+>;
+
+async function callLocalHandler(
+  handlers: StateMachineRpcHandlers,
+  method: keyof typeof stateMachinesRpc,
+  input: JsonObject,
+  signal: AbortSignal | undefined,
+): Promise<StateMachineRpcResponse> {
+  const rpcContext: ExperimentalPluginRpcHandlerContext = {
+    experimental_caller: { kind: "client" },
+    experimental_signal: signal ?? new AbortController().signal,
+  };
+
+  switch (method) {
+    case "sm_machine_list":
+      return handlers.sm_machine_list(
+        stateMachinesRpc.sm_machine_list.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_create":
+      return handlers.sm_machine_create(
+        stateMachinesRpc.sm_machine_create.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_draft_get":
+      return handlers.sm_machine_draft_get(
+        stateMachinesRpc.sm_machine_draft_get.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_draft_save":
+      return handlers.sm_machine_draft_save(
+        stateMachinesRpc.sm_machine_draft_save.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_validate":
+      return handlers.sm_machine_validate(
+        stateMachinesRpc.sm_machine_validate.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_publish":
+      return handlers.sm_machine_publish(
+        stateMachinesRpc.sm_machine_publish.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_versions":
+      return handlers.sm_machine_versions(
+        stateMachinesRpc.sm_machine_versions.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_version_get":
+      return handlers.sm_machine_version_get(
+        stateMachinesRpc.sm_machine_version_get.input.parse(input),
+        rpcContext,
+      );
+    case "sm_machine_export":
+      return handlers.sm_machine_export(
+        stateMachinesRpc.sm_machine_export.input.parse(input),
+        rpcContext,
+      );
+    case "sm_instance_list":
+      return handlers.sm_instance_list(
+        stateMachinesRpc.sm_instance_list.input.parse(input),
+        rpcContext,
+      );
+    case "sm_instance_start":
+      return handlers.sm_instance_start(
+        stateMachinesRpc.sm_instance_start.input.parse(input),
+        rpcContext,
+      );
+    case "sm_instance_inspect":
+      return handlers.sm_instance_inspect(
+        stateMachinesRpc.sm_instance_inspect.input.parse(input),
+        rpcContext,
+      );
+    case "sm_instance_control":
+      return handlers.sm_instance_control(
+        stateMachinesRpc.sm_instance_control.input.parse(input),
+        rpcContext,
+      );
+    case "sm_instance_signal":
+      return handlers.sm_instance_signal(
+        stateMachinesRpc.sm_instance_signal.input.parse(input),
+        rpcContext,
+      );
+    case "sm_attention_list":
+      return handlers.sm_attention_list(
+        stateMachinesRpc.sm_attention_list.input.parse(input),
+        rpcContext,
+      );
+    case "sm_attention_resolve":
+      return handlers.sm_attention_resolve(
+        stateMachinesRpc.sm_attention_resolve.input.parse(input),
+        rpcContext,
+      );
+    case "sm_history_list":
+      return handlers.sm_history_list(
+        stateMachinesRpc.sm_history_list.input.parse(input),
+        rpcContext,
+      );
+    case "sm_state_history":
+      return handlers.sm_state_history(
+        stateMachinesRpc.sm_state_history.input.parse(input),
+        rpcContext,
+      );
+    case "sm_events_catalog":
+      return handlers.sm_events_catalog(
+        stateMachinesRpc.sm_events_catalog.input.parse(input),
+        rpcContext,
+      );
+    case "sm_log_read":
+      return handlers.sm_log_read(stateMachinesRpc.sm_log_read.input.parse(input), rpcContext);
+    case "sm_environment_list":
+      return handlers.sm_environment_list(
+        stateMachinesRpc.sm_environment_list.input.parse(input),
+        rpcContext,
+      );
+    default:
+      return assertNever(method);
+  }
+}
+
 async function invoke(
   api: PluginApi,
   method: keyof typeof stateMachinesRpc,
   input: JsonObject,
   context: PluginCliContext,
   exportDocument = false,
+  handlers?: StateMachineRpcHandlers,
 ): Promise<PluginCliResult> {
   const validated = stateMachinesRpc[method].input.safeParse(input);
 
@@ -122,13 +248,16 @@ async function invoke(
   let response: unknown;
 
   try {
-    response = await api.sdk.plugins.callRpc({
-      pluginId: api.pluginId,
-      method,
-      input,
-      outputSchema: z.unknown(),
-      signal: context.signal,
-    });
+    response =
+      handlers === undefined
+        ? await api.sdk.plugins.callRpc({
+            pluginId: api.pluginId,
+            method,
+            input,
+            outputSchema: z.unknown(),
+            signal: context.signal,
+          })
+        : await callLocalHandler(handlers, method, input, context.signal);
   } catch {
     throw new PluginCliError(
       "State Machines RPC is unavailable. Inspect plugin status before retrying.",
@@ -183,7 +312,11 @@ async function invoke(
   return { exitCode: 0, stdout };
 }
 
-function controlCommand(api: PluginApi, kind: "pause" | "pause-after-step" | "resume" | "stop") {
+function controlCommand(
+  api: PluginApi,
+  kind: "pause" | "pause-after-step" | "resume" | "stop",
+  handlers?: StateMachineRpcHandlers,
+) {
   return cliCommand({
     summary: `${kind === "pause-after-step" ? "Pause after the current step in" : kind[0]!.toUpperCase() + kind.slice(1)} an instance.`,
     options: {
@@ -203,12 +336,21 @@ function controlCommand(api: PluginApi, kind: "pause" | "pause-after-step" | "re
           requestId: options["request-id"],
         },
         context,
+        false,
+        handlers,
       );
     },
   });
 }
 
-export function registerStateMachineCli(api: PluginApi): void {
+export function registerStateMachineCli(api: PluginApi, handlers?: StateMachineRpcHandlers): void {
+  const runRpc = (
+    method: keyof typeof stateMachinesRpc,
+    input: JsonObject,
+    context: PluginCliContext,
+    exportDocument = false,
+  ) => invoke(api, method, input, context, exportDocument, handlers);
+
   api.cli.register(
     defineCli({
       name: "state-machines",
@@ -226,7 +368,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(api, "sm_machine_list", { projectId: options.project ?? null }, context);
+            return runRpc("sm_machine_list", { projectId: options.project ?? null }, context);
           },
         }),
         create: cliCommand({
@@ -259,14 +401,14 @@ export function registerStateMachineCli(api: PluginApi): void {
 
             if (options.environment !== undefined) input.environmentId = options.environment;
 
-            return invoke(api, "sm_machine_create", input, context);
+            return runRpc("sm_machine_create", input, context);
           },
         }),
         draft: cliCommand({
           summary: "Read the current draft and its revision.",
           options: { machine: machineOption, json: jsonOption },
           run({ options }, context) {
-            return invoke(api, "sm_machine_draft_get", { machineId: options.machine }, context);
+            return runRpc("sm_machine_draft_get", { machineId: options.machine }, context);
           },
         }),
         import: cliCommand({
@@ -286,8 +428,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_machine_draft_save",
               {
                 machineId: options.machine,
@@ -303,8 +444,7 @@ export function registerStateMachineCli(api: PluginApi): void {
           summary: "Validate one exact draft revision without publishing.",
           options: { machine: machineOption, revision: revisionOption, json: jsonOption },
           run({ options }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_machine_validate",
               { machineId: options.machine, revision: options.revision },
               context,
@@ -322,8 +462,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_machine_publish",
               {
                 machineId: options.machine,
@@ -339,7 +478,7 @@ export function registerStateMachineCli(api: PluginApi): void {
           summary: "List published versions of a machine.",
           options: { machine: machineOption, json: jsonOption },
           run({ options }, context) {
-            return invoke(api, "sm_machine_versions", { machineId: options.machine }, context);
+            return runRpc("sm_machine_versions", { machineId: options.machine }, context);
           },
         }),
         version: cliCommand({
@@ -350,8 +489,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_machine_version_get",
               { machineId: options.machine, versionId: options.version },
               context,
@@ -375,7 +513,7 @@ export function registerStateMachineCli(api: PluginApi): void {
 
             if (options.version !== undefined) input.versionId = options.version;
 
-            return invoke(api, "sm_machine_export", input, context, true);
+            return runRpc("sm_machine_export", input, context, true);
           },
         }),
         start: cliCommand({
@@ -415,7 +553,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             if (options["home-thread"] !== undefined)
               input.home = { kind: "thread", threadId: options["home-thread"] };
 
-            return invoke(api, "sm_instance_start", input, context);
+            return runRpc("sm_instance_start", input, context);
           },
         }),
         instances: cliCommand({
@@ -439,7 +577,7 @@ export function registerStateMachineCli(api: PluginApi): void {
 
             if (options.cursor !== undefined) input.cursor = options.cursor;
 
-            return invoke(api, "sm_instance_list", input, context);
+            return runRpc("sm_instance_list", input, context);
           },
         }),
         status: cliCommand({
@@ -447,12 +585,7 @@ export function registerStateMachineCli(api: PluginApi): void {
           options: { json: jsonOption },
           positionals: instancePositionals,
           run({ positionals }, context) {
-            return invoke(
-              api,
-              "sm_instance_inspect",
-              { instanceId: positionals.instance },
-              context,
-            );
+            return runRpc("sm_instance_inspect", { instanceId: positionals.instance }, context);
           },
         }),
         signal: cliCommand({
@@ -494,8 +627,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_instance_signal",
               {
                 instanceId: positionals.instance,
@@ -513,10 +645,10 @@ export function registerStateMachineCli(api: PluginApi): void {
             );
           },
         }),
-        pause: controlCommand(api, "pause"),
-        "pause-after-step": controlCommand(api, "pause-after-step"),
-        resume: controlCommand(api, "resume"),
-        stop: controlCommand(api, "stop"),
+        pause: controlCommand(api, "pause", handlers),
+        "pause-after-step": controlCommand(api, "pause-after-step", handlers),
+        resume: controlCommand(api, "resume", handlers),
+        stop: controlCommand(api, "stop", handlers),
         "cancel-step": cliCommand({
           summary: "Request cancellation of one exact current step.",
           positionals: instancePositionals,
@@ -528,8 +660,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_instance_control",
               {
                 instanceId: positionals.instance,
@@ -566,8 +697,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_instance_control",
               {
                 instanceId: positionals.instance,
@@ -595,8 +725,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_attention_list",
               { machineId: options.machine ?? null, instanceId: options.instance ?? null },
               context,
@@ -625,8 +754,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_attention_resolve",
               {
                 instanceId: positionals.instance,
@@ -646,8 +774,7 @@ export function registerStateMachineCli(api: PluginApi): void {
           positionals: instancePositionals,
           options: { ...pagingOptions, json: jsonOption },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_history_list",
               {
                 instanceId: positionals.instance,
@@ -669,8 +796,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_state_history",
               {
                 instanceId: positionals.instance,
@@ -688,7 +814,7 @@ export function registerStateMachineCli(api: PluginApi): void {
           positionals: instancePositionals,
           options: { json: jsonOption },
           run({ positionals }, context) {
-            return invoke(api, "sm_events_catalog", { instanceId: positionals.instance }, context);
+            return runRpc("sm_events_catalog", { instanceId: positionals.instance }, context);
           },
         }),
         logs: cliCommand({
@@ -714,8 +840,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options, positionals }, context) {
-            return invoke(
-              api,
+            return runRpc(
               "sm_log_read",
               {
                 invocationId: positionals.invocation,
@@ -733,7 +858,7 @@ export function registerStateMachineCli(api: PluginApi): void {
             json: jsonOption,
           },
           run({ options }, context) {
-            return invoke(api, "sm_environment_list", { projectId: options.project }, context);
+            return runRpc("sm_environment_list", { projectId: options.project }, context);
           },
         }),
       },

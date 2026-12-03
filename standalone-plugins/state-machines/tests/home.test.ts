@@ -270,4 +270,48 @@ describe("home chat questions", () => {
     expect(requests).toEqual([]);
     expect(await attention(f, instance.instanceId)).toHaveLength(1);
   });
+
+  test("dismisses questions permanently when the home chat no longer exists", async () => {
+    const f = fixture();
+
+    const { instance } = await publish(f, undefined, { kind: "new", title: null });
+
+    await failCheck(f, instance.instanceId, "ls exited with code 2");
+
+    let calls = 0;
+
+    let now = 1_000_000;
+
+    const warnings: string[] = [];
+
+    const ui: Pick<PluginApi["ui"], "requestInput"> = {
+      requestInput: async () => {
+        calls += 1;
+        throw new Error("Thread does not exist: home-1");
+      },
+    };
+
+    const stop = new AbortController();
+    stops.push(stop);
+
+    const questions = new HomeQuestions(
+      ui,
+      { warn: (message) => warnings.push(message) },
+      f.service,
+      () => now,
+    );
+
+    void questions.run(stop.signal);
+    await settled();
+
+    expect(calls).toBe(1);
+    expect(warnings).toHaveLength(1);
+
+    now += 10 * 60_000;
+    questions.sync();
+    await settled();
+
+    expect(calls).toBe(1);
+    expect(warnings).toHaveLength(1);
+  });
 });

@@ -148,3 +148,21 @@ it("scopes omnyo_state_machines tool strictly to context.projectId and rejects c
     ),
   ).rejects.toThrow(/SCOPE_MISMATCH/u);
 });
+
+it("runs CLI commands locally with client authority instead of self-RPC rejection", async () => {
+  const host = createFakePluginHost({
+    pluginId: "state-machines",
+    agentSkillIds: ["state-machines"],
+  });
+
+  hosts.push(host);
+  await plugin(host.api);
+
+  const listed = await host.harness.behavior.runCli(["list", "--json"]);
+  expect(listed.exitCode).toBe(0);
+  expect(JSON.parse(listed.stdout)).toEqual({ ok: true, value: [] });
+
+  const attention = await host.harness.behavior.runCli(["attention", "--json"]);
+  expect(attention.exitCode).toBe(0);
+  expect(JSON.parse(attention.stdout)).toEqual({ ok: true, value: [] });
+});

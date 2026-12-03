@@ -534,4 +534,85 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     expect(statusRes.webhookConfigured).toBe(true);
     expect(statusRes.webhookPath).toBe("/plugins/sentry/webhook");
   });
+
+  it("selects the active environment matching the target route repository path in autoSolve.setup", async () => {
+    const createdPayloads: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        environments: {
+          list: () => [
+            {
+              id: "env_scratch",
+              name: "Scratch",
+              projectId: baseRoute.projectId,
+              hostId: baseRoute.hostId,
+              path: "/tmp/scratch",
+              status: "ready",
+              managed: false,
+              lifecycle: { phase: "active", retireAt: null },
+            },
+            {
+              id: "env_repo",
+              name: "Repo",
+              projectId: baseRoute.projectId,
+              hostId: baseRoute.hostId,
+              path: baseRoute.repositoryPath,
+              status: "ready",
+              managed: false,
+              lifecycle: { phase: "active", retireAt: null },
+            },
+          ],
+        },
+        providers: {
+          list: () => [{ id: "codex", available: true }],
+          models: () => ({
+            models: [{ id: "gpt-5.4", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }],
+          }),
+        },
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
+
+            if (request.method === "sm_machine_create") {
+              createdPayloads.push(request.input);
+
+              return { ok: true, value: { machineId: "mch_setup_1" } };
+            }
+
+            throw new Error(`Unexpected sm method: ${request.method}`);
+          },
+        },
+      },
+    });
+
+    hosts.push(host);
+
+    await createSentryPlugin()(host.api);
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    const setupRes = rpcContract["autoSolve.setup"].output.parse(
+      await host.harness.behavior.callRpc("autoSolve.setup", {
+        projectId: baseRoute.projectId,
+        deliveryMode: "draft-pr",
+        routeId: baseRoute.id,
+        startNow: false,
+      }),
+    );
+
+    expect(setupRes.machineId).toBe("mch_setup_1");
+    expect(createdPayloads).toHaveLength(1);
+    expect(createdPayloads[0]).toMatchObject({
+      projectId: baseRoute.projectId,
+      environmentId: "env_repo",
+      template: "sentry-auto-solve",
+      initialContext: expect.objectContaining({
+        deliveryMode: "draft-pr",
+        routeId: baseRoute.id,
+      }),
+    });
+  });
 });
