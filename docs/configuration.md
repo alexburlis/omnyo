@@ -1065,13 +1065,16 @@ character input. A configured app shortcut takes precedence in editable
 controls; when no matching command handles a chord, the control retains its
 native behavior.
 
-A chat message that starts with `!` runs as a shell command instead of being
-sent: Enter runs it in the chat's composer terminal, which opens in place of
-the message box in the chat's workspace. The send button reads Run; its menu
-and `Mod+Enter` send the text to the chat unchanged. `composer.terminal.toggle`
+Typing `!` first into an empty chat message box switches it to terminal mode
+without inserting the `!`; Backspace in the empty box switches back to chat.
+In terminal mode, Enter runs the text as a shell command in the chat's composer
+terminal, which opens in place of the message box in the chat's workspace. The
+send button reads Run; its menu and `Mod+Enter` send the text to the chat as a
+message instead. A message that starts with `!` any other way, such as a paste,
+stays a chat message. `composer.terminal.toggle`
 (`Mod+J`) switches the composer between the message box and that terminal,
 starting a shell when none is running. Each chat has one composer terminal:
-hiding it keeps the shell running, and the next `!` command reuses it. Press
+hiding it keeps the shell running, and the next command reuses it. Press
 Ctrl+C twice at an empty prompt with nothing running to close it. Closing a
 terminal that still runs a command, here or in the terminal panel, asks first.
 The terminal is an ordinary chat terminal, so `omnyo terminal` lists and drives
