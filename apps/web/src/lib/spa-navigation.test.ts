@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { isSpaPath, resolveSpaTarget } from "./spa-navigation";
+import {
+  installSpaNavigation,
+  isSpaPath,
+  resolveSpaTarget,
+} from "./spa-navigation";
 
 function fakeAnchor({
   href,
@@ -137,5 +141,152 @@ describe("resolveSpaTarget", () => {
         current,
       ),
     ).toBeNull();
+  });
+});
+
+class FakeDetails extends EventTarget {
+  open = false;
+  classes: Set<string>;
+  guideAnchor: HTMLAnchorElement | null = null;
+
+  constructor(classes: string[]) {
+    super();
+    this.classes = new Set(classes);
+  }
+
+  get classList() {
+    return {
+      contains: (name: string) => this.classes.has(name),
+    };
+  }
+
+  querySelector(selector: string) {
+    return selector === 'a[href^="/guides/"]' ? this.guideAnchor : null;
+  }
+}
+
+describe("installSpaNavigation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function setupDom({
+    readyState,
+    pathname = "/features",
+    navAnchors = [],
+  }: {
+    readyState: DocumentReadyState;
+    pathname?: string;
+    navAnchors?: Array<HTMLAnchorElement & { hiddenDetails?: boolean }>;
+  }) {
+    const winTarget = new EventTarget();
+    const docTarget = new EventTarget();
+
+    const head = {
+      querySelectorAll: () => [],
+      append: vi.fn(),
+    };
+
+    const windowMock = Object.assign(winTarget, {
+      location: new URL(`https://omnyohq.com${pathname}`),
+    });
+
+    const documentMock = Object.assign(docTarget, {
+      readyState,
+      head,
+      querySelectorAll: (selector: string) =>
+        selector === "header.site-nav a[href]" ? navAnchors : [],
+    });
+
+    vi.stubGlobal("window", windowMock);
+    vi.stubGlobal("document", documentMock);
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("Element", EventTarget);
+    vi.stubGlobal("HTMLDetailsElement", FakeDetails);
+
+    return { windowMock, documentMock };
+  }
+
+  it("defers idle preloading until load + settle and skips closed dropdown links", async () => {
+    vi.useFakeTimers();
+
+    const preloadRoute = vi.fn<
+      (target: { to: string; href: string }) => Promise<never[]>
+    >(async () => []);
+
+    const makeNavAnchor = (href: string, hiddenDetails: boolean) =>
+      Object.assign(fakeAnchor({ href }), {
+        closest: (selector: string) =>
+          selector === "details:not([open])" && hiddenDetails ? {} : null,
+      });
+
+    const { windowMock } = setupDom({
+      readyState: "loading",
+      pathname: "/features",
+      navAnchors: [
+        makeNavAnchor("/", false),
+        makeNavAnchor("/guides/hidden-item", true),
+        makeNavAnchor("/workflows", false),
+      ],
+    });
+
+    const cleanup = installSpaNavigation({
+      preloadRoute,
+      navigate: vi.fn(async () => {}),
+    } as never);
+
+    vi.advanceTimersByTime(3000);
+    expect(preloadRoute).not.toHaveBeenCalled();
+
+    windowMock.dispatchEvent(new Event("load"));
+    vi.advanceTimersByTime(1100);
+    expect(preloadRoute).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(600);
+    await Promise.resolve();
+
+    expect(preloadRoute.mock.calls.map(([arg]) => arg)).toEqual([
+      { to: "/features/inbox", href: "/features/inbox" },
+      { to: "/", href: "/" },
+      { to: "/workflows", href: "/workflows" },
+    ]);
+
+    cleanup();
+  });
+
+  it("preloads guides when opening header.site-nav details.site-nav-menu", async () => {
+    const preloadRoute = vi.fn<
+      (target: { to: string; href: string }) => Promise<never[]>
+    >(async () => []);
+
+    const { documentMock } = setupDom({
+      readyState: "complete",
+      pathname: "/",
+    });
+
+    const cleanup = installSpaNavigation({
+      preloadRoute,
+      navigate: vi.fn(async () => {}),
+    } as never);
+
+    const details = new FakeDetails(["site-nav-menu"]);
+    details.open = true;
+    details.guideAnchor = fakeAnchor({
+      href: "/guides/run-an-agent-on-a-schedule",
+      currentHref: "https://omnyohq.com/",
+    });
+
+    const event = new Event("toggle");
+    Object.defineProperty(event, "target", { value: details });
+    documentMock.dispatchEvent(event);
+
+    await Promise.resolve();
+    expect(preloadRoute).toHaveBeenCalledWith({
+      to: "/guides/run-an-agent-on-a-schedule",
+      href: "/guides/run-an-agent-on-a-schedule",
+    });
+
+    cleanup();
   });
 });

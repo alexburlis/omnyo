@@ -4,18 +4,12 @@ import {
   FEATURE_GROUPS,
   type FeatureGroup,
   type FeatureMeta,
-  type FeaturePageBody,
 } from "./feature-types";
 
 const META_MODULES = import.meta.glob<{ meta: FeatureMeta }>(
   "./pages/*.meta.ts",
   { eager: true },
 );
-
-const BODY_MODULES = import.meta.glob<{ page: FeaturePageBody }>([
-  "./pages/*.ts",
-  "!./pages/*.meta.ts",
-]);
 
 const METAS: readonly FeatureMeta[] = Object.values(META_MODULES)
   .map((module) => module.meta)
@@ -52,10 +46,19 @@ export const featureGroups = (): readonly {
     features: METAS.filter((meta) => meta.group === group),
   })).filter((entry) => entry.features.length > 0);
 
+let pendingBodies: Promise<{
+  getFeatureBody: (slug: string) => ReturnType<
+    typeof import("./feature-bodies").getFeatureBody
+  >;
+}> | null = null;
+
 export async function loadFeatureBody(slug: string) {
-  const load = BODY_MODULES[`./pages/${slug}.ts`];
+  pendingBodies ??= loadChunkWithRetry(() => import("./feature-bodies")).catch(
+    (error) => {
+      pendingBodies = null;
+      throw error;
+    },
+  );
 
-  if (!load) return undefined;
-
-  return (await loadChunkWithRetry(load)).page;
+  return (await pendingBodies).getFeatureBody(slug);
 }

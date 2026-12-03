@@ -1,7 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
 import exploreCss from "../explore/explore.css?url";
-import { getExploreRelated } from "../explore/loaders";
+import { getStaticExploreRelated } from "../explore/related-links";
 import { siteHeadLinks } from "../landing/page-head";
 import { unfurlMeta } from "../landing/site";
 import { WorkflowListing } from "../workflow-catalog/WorkflowListing";
@@ -15,14 +15,14 @@ import workflowCss from "../workflow-catalog/workflow-pages.css?url";
 export const Route = createFileRoute("/workflows/$slug")({
   headers: () => ({ "cache-control": "no-store" }),
   loader: async ({ params }) => {
-    const [detail, related] = await Promise.all([
-      getPublishedWorkflow({ data: params.slug }),
-      getExploreRelated({ data: { kind: "workflow", slug: params.slug } }),
-    ]);
+    const detail = await getPublishedWorkflow({ data: params.slug });
 
     if (!detail) throw notFound();
 
-    return { ...detail, related };
+    return {
+      ...detail,
+      related: getStaticExploreRelated("workflow", params.slug),
+    };
   },
   head: ({ loaderData }) => {
     if (!loaderData) return {};

@@ -28,14 +28,6 @@ import { getSiteNavigation } from "../explore/loaders";
 import { ExploreNavigation } from "../explore/navigation";
 import { WorkflowNavigation } from "../workflow-catalog/navigation";
 
-const fontPreload = (href: string) => ({
-  rel: "preload",
-  href,
-  as: "font",
-  type: "font/woff2",
-  crossOrigin: "anonymous" as const,
-});
-
 export const Route = createRootRoute({
   staleTime: Infinity,
   loader: () => getSiteNavigation(),
@@ -44,43 +36,6 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Omnyo" },
-    ],
-    links: [
-      fontPreload(bricolageWoff2),
-      fontPreload(geistWoff2),
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "32x32",
-        href: "/favicon-32x32.png",
-        media: "(prefers-color-scheme: light)",
-      },
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "32x32",
-        href: "/favicon-32x32-dark.png",
-        media: "(prefers-color-scheme: dark)",
-      },
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "16x16",
-        href: "/favicon-16x16.png",
-        media: "(prefers-color-scheme: light)",
-      },
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "16x16",
-        href: "/favicon-16x16-dark.png",
-        media: "(prefers-color-scheme: dark)",
-      },
-      {
-        rel: "apple-touch-icon",
-        sizes: "180x180",
-        href: "/apple-touch-icon.png",
-      },
     ],
   }),
   shellComponent: RootDocument,
@@ -213,6 +168,53 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         {}
         {canonical === null ? null : <link rel="canonical" href={canonical} />}
         <HeadContent />
+        <link
+          rel="preload"
+          href={bricolageWoff2}
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preload"
+          href={geistWoff2}
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="32x32"
+          href="/favicon-32x32.png"
+          media="(prefers-color-scheme: light)"
+        />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="32x32"
+          href="/favicon-32x32-dark.png"
+          media="(prefers-color-scheme: dark)"
+        />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="16x16"
+          href="/favicon-16x16.png"
+          media="(prefers-color-scheme: light)"
+        />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="16x16"
+          href="/favicon-16x16-dark.png"
+          media="(prefers-color-scheme: dark)"
+        />
+        <link
+          rel="apple-touch-icon"
+          sizes="180x180"
+          href="/apple-touch-icon.png"
+        />
         <link rel="stylesheet" href={consentCss} />
       </head>
       <body>

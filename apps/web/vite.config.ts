@@ -40,6 +40,10 @@ export default defineConfig(({ command }) => ({
                   name: "guide-meta",
                   test: /\/guides\/pages\/[^/]+\.meta\.ts$/,
                 },
+                {
+                  name: "shell-loaders",
+                  test: /\/src\/(?:explore\/loaders|explore\/catalog|explore\/marketplace-loaders|explore\/marketplace|explore\/public-skill-loaders|explore\/public-skills|workflow-catalog\/loaders|workflow-catalog\/catalog|features\/feature-head|features\/features|landing\/page-head|lib\/copy-plain-text|lib\/chunk-recovery)\.ts$/,
+                },
               ],
             },
           },

@@ -60,6 +60,10 @@ const MAX_HTML_CACHE_ENTRIES = 250;
 
 const HOME_HTML_CACHE_TTL_MS = 60_000;
 
+const MAX_SERVER_FN_CACHE_ENTRIES = 200;
+
+const SERVER_FN_CACHE_TTL_MS = 60_000;
+
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -94,6 +98,8 @@ const compressedFiles = new Map();
 const staticFileCache = new Map();
 
 const htmlPageCache = new Map();
+
+const serverFnCache = new Map();
 
 function setBounded(map, key, value, maxEntries) {
   if (!map.has(key) && map.size >= maxEntries) {
@@ -308,6 +314,13 @@ function isExploreOrWorkflowPath(pathname) {
   );
 }
 
+function isCacheableServerFn(request, url) {
+  return (
+    (request.method === "GET" || request.method === "HEAD") &&
+    url.pathname.startsWith("/_serverFn/")
+  );
+}
+
 function isDynamicPrivatePath(pathname) {
   return (
     pathname.startsWith("/api/") ||
@@ -318,8 +331,30 @@ function isDynamicPrivatePath(pathname) {
   );
 }
 
-function applyResponseCachingHeaders(headers, result, url) {
+function applyResponseCachingHeaders(headers, result, url, request) {
   if (result.status !== 200) return;
+
+  if (request && isCacheableServerFn(request, url)) {
+    if (
+      Array.isArray(headers["set-cookie"]) &&
+      headers["set-cookie"].length > 0
+    ) {
+      return;
+    }
+
+    if (
+      !/\b(?:private|no-store)\b/i.test(headers["cache-control"] ?? "")
+    ) {
+      headers["cache-control"] =
+        "public, max-age=60, stale-while-revalidate=300";
+      headers["cdn-cache-control"] =
+        "public, max-age=300, stale-while-revalidate=60";
+      headers["cloudflare-cdn-cache-control"] =
+        "public, max-age=300, stale-while-revalidate=60";
+    }
+
+    return;
+  }
 
   if (isDynamicPrivatePath(url.pathname)) return;
 
@@ -360,6 +395,7 @@ function extractEarlyHintLinks(html) {
   const head = headEnd === -1 ? html.slice(0, 8192) : html.slice(0, headEnd);
   const hints = [];
   const seen = new Set();
+  let mainScriptHint = null;
 
   for (const match of head.matchAll(/<link\b([^>]*)>/gi)) {
     const attrs = match[1] ?? "";
@@ -380,9 +416,19 @@ function extractEarlyHintLinks(html) {
     } else if (rel === "stylesheet" && !seen.has(`style:${href}`)) {
       seen.add(`style:${href}`);
       hints.push(`<${href}>; rel=preload; as=style`);
+    } else if (
+      rel === "modulepreload" &&
+      mainScriptHint === null &&
+      /^\/assets\/index-[^/]+\.js$/i.test(href)
+    ) {
+      mainScriptHint = `<${href}>; rel=preload; as=script; crossorigin`;
     }
 
-    if (hints.length >= 6) break;
+    if (hints.length >= 7) break;
+  }
+
+  if (mainScriptHint !== null && hints.length < 8) {
+    hints.push(mainScriptHint);
   }
 
   return hints;
@@ -468,18 +514,72 @@ function canCacheHtmlPage(request, url, result, headers, cookies) {
   );
 }
 
-function getCachedHtml(pathname) {
-  const entry = htmlPageCache.get(pathname);
+function canCacheServerFnResponse(request, url, result, headers, cookies) {
+  return (
+    request.method === "GET" &&
+    url.pathname.startsWith("/_serverFn/") &&
+    result.status === 200 &&
+    result.body !== null &&
+    cookies.length === 0 &&
+    !result.headers.has("content-encoding") &&
+    !/\b(?:private|no-store)\b/i.test(headers["cache-control"] ?? "")
+  );
+}
+
+function getTimedCacheEntry(cache, key) {
+  const entry = cache.get(key);
 
   if (entry === undefined) return null;
 
   if (entry.expiresAt <= Date.now()) {
-    htmlPageCache.delete(pathname);
+    cache.delete(key);
 
     return null;
   }
 
   return entry;
+}
+
+async function cacheAndSendEntry(
+  request,
+  response,
+  result,
+  headers,
+  cache,
+  key,
+  maxEntries,
+  expiresAt,
+  includeEarlyHints,
+) {
+  const raw = Buffer.from(await result.arrayBuffer());
+  const etag = `W/"${createHash("sha256").update(raw).digest("hex").slice(0, 24)}"`;
+
+  if (includeEarlyHints) {
+    const hints = extractEarlyHintLinks(raw.toString("utf8"));
+
+    if (hints.length > 0) {
+      headers.link = hints.join(", ");
+    }
+  }
+
+  delete headers["content-length"];
+  delete headers["content-encoding"];
+  headers.etag = etag;
+  appendVaryAcceptEncoding(headers);
+
+  const entry = {
+    status: result.status,
+    statusText: result.statusText,
+    headers,
+    raw,
+    etag,
+    br: null,
+    gzip: null,
+    expiresAt,
+  };
+
+  setBounded(cache, key, entry, maxEntries);
+  await sendCachedHtml(request, response, entry);
 }
 
 async function sendWeb(request, response, result, url) {
@@ -497,38 +597,38 @@ async function sendWeb(request, response, result, url) {
     headers[name] ??= value;
   }
 
-  applyResponseCachingHeaders(headers, result, url);
+  applyResponseCachingHeaders(headers, result, url, request);
 
   if (canCacheHtmlPage(request, url, result, headers, cookies)) {
-    const raw = Buffer.from(await result.arrayBuffer());
-    const etag = `W/"${createHash("sha256").update(raw).digest("hex").slice(0, 24)}"`;
-    const hints = extractEarlyHintLinks(raw.toString("utf8"));
-
-    if (hints.length > 0) {
-      headers.link = hints.join(", ");
-    }
-
-    delete headers["content-length"];
-    delete headers["content-encoding"];
-    headers.etag = etag;
-    appendVaryAcceptEncoding(headers);
-
-    const entry = {
-      status: result.status,
-      statusText: result.statusText,
+    await cacheAndSendEntry(
+      request,
+      response,
+      result,
       headers,
-      raw,
-      etag,
-      br: null,
-      gzip: null,
-      expiresAt:
-        url.pathname === "/"
-          ? Date.now() + HOME_HTML_CACHE_TTL_MS
-          : Number.POSITIVE_INFINITY,
-    };
+      htmlPageCache,
+      url.pathname,
+      MAX_HTML_CACHE_ENTRIES,
+      url.pathname === "/"
+        ? Date.now() + HOME_HTML_CACHE_TTL_MS
+        : Number.POSITIVE_INFINITY,
+      true,
+    );
 
-    setBounded(htmlPageCache, url.pathname, entry, MAX_HTML_CACHE_ENTRIES);
-    await sendCachedHtml(request, response, entry);
+    return;
+  }
+
+  if (canCacheServerFnResponse(request, url, result, headers, cookies)) {
+    await cacheAndSendEntry(
+      request,
+      response,
+      result,
+      headers,
+      serverFnCache,
+      `${url.pathname}${url.search}`,
+      MAX_SERVER_FN_CACHE_ENTRIES,
+      Date.now() + SERVER_FN_CACHE_TTL_MS,
+      false,
+    );
 
     return;
   }
@@ -624,8 +724,21 @@ async function handle(request, response) {
       return;
     }
 
+    if (url.pathname.startsWith("/_serverFn/")) {
+      const cached = getTimedCacheEntry(
+        serverFnCache,
+        `${url.pathname}${url.search}`,
+      );
+
+      if (cached !== null) {
+        await sendCachedHtml(request, response, cached);
+
+        return;
+      }
+    }
+
     if (url.search === "" && !isDynamicPrivatePath(url.pathname)) {
-      const cached = getCachedHtml(url.pathname);
+      const cached = getTimedCacheEntry(htmlPageCache, url.pathname);
 
       if (cached !== null) {
         await sendCachedHtml(request, response, cached);

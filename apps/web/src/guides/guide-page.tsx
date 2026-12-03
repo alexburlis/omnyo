@@ -3,15 +3,11 @@ import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Link01Icon from "@hugeicons/core-free-icons/Link01Icon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useNavigate } from "@tanstack/react-router";
 import { useContext, useState } from "react";
 
-import blogCss from "../blog/blog.css?url";
-import compareCss from "../compare/compare.css?url";
 import type { ExploreLink } from "../explore/catalog";
 import { RelatedLinks } from "../explore/ExploreParts";
 import { ExploreNavigation } from "../explore/navigation";
-import { pageMeta, siteHeadLinks } from "../landing/page-head";
 import { canonicalPath } from "../landing/content-links";
 import { GitHubGlyph } from "../landing/github";
 import { DownloadButton } from "../landing/download";
@@ -24,32 +20,10 @@ import {
   PROMPT_COPIED,
   useCopy,
 } from "./guide-blocks";
-import { brandProse, faqJsonLd } from "./guide-prose";
+import { brandProse } from "./guide-prose";
 import type { Guide, GuideFaq, GuideStep } from "./guide-types";
-import guidesCss from "./guides.css?url";
 
-export function guideHead(guide: Guide) {
-  return {
-    meta: pageMeta(
-      `${guide.title} — Omnyo`,
-      guide.description,
-      `/guides/${guide.slug}`,
-    ),
-    links: [
-      {
-        rel: "canonical",
-        href: `${SITE_URL}${canonicalPath(`/guides/${guide.slug}`)}`,
-      },
-      ...siteHeadLinks(blogCss, compareCss, guidesCss),
-    ],
-    scripts: [
-      {
-        type: "application/ld+json",
-        children: faqJsonLd([...guide.troubleshooting, ...guide.faq]),
-      },
-    ],
-  };
-}
+export { guideHead } from "./guide-head";
 
 function CopyForAgent({
   prompt,
@@ -175,7 +149,7 @@ function StepSection({ step, number }: { step: GuideStep; number: number }) {
       </div>
       {step.lead ? <p className="gd-lead">{brandProse(step.lead)}</p> : null}
       {brandProse(step.body)}
-      <ProductShot shot={step.shot} />
+      <ProductShot shot={step.shot} priority={number === 1} />
       {step.options.map((option) => (
         <div key={option.title} className="gd-option">
           <h3 className="gd-h3">{brandProse(option.title)}</h3>

@@ -1,43 +1,22 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { Suspense, use } from "react";
 
 import exploreCss from "../explore/explore.css?url";
-import { getExploreRelated } from "../explore/loaders";
-import { GuidePage, guideHead } from "../guides/guide-page";
-import type { Guide } from "../guides/guide-types";
-import { loadChunkWithRetry } from "../lib/chunk-recovery";
-
-const guideModules = import.meta.glob<Guide>("../guides/pages/*.tsx", {
-  import: "guide",
-});
-
-const pendingGuides = new Map<string, Promise<Guide>>();
-
-function loadGuide(slug: string) {
-  const load = guideModules[`../guides/pages/${slug}.tsx`];
-
-  if (!load) throw notFound();
-
-  let pending = pendingGuides.get(slug);
-
-  if (!pending) {
-    pending = loadChunkWithRetry(load);
-    pendingGuides.set(slug, pending);
-    void pending.catch(() => pendingGuides.delete(slug));
-  }
-
-  return pending;
-}
+import { getStaticExploreRelated } from "../explore/related-links";
+import { getBundledGuide } from "../guides/guide-bundle";
+import { GuidePage } from "../guides/guide-page";
+import { loadGuideBundle } from "../guides/load-guide-bundle";
 
 export const Route = createFileRoute("/guides/$slug")({
   staticData: { ownsCanonical: true },
   loader: async ({ params }) => {
-    const [guide, related] = await Promise.all([
-      loadGuide(params.slug),
-      getExploreRelated({ data: { kind: "guide", slug: params.slug } }),
-    ]);
+    const bundle = await loadGuideBundle();
+    const guide = bundle.getBundledGuide(params.slug);
 
-    return { slug: guide.slug, head: guideHead(guide), related };
+    if (!guide) throw notFound();
+
+    const related = getStaticExploreRelated("guide", guide.slug);
+
+    return { slug: guide.slug, head: bundle.guideHead(guide), related };
   },
   head: ({ loaderData }) =>
     loaderData
@@ -55,15 +34,10 @@ export const Route = createFileRoute("/guides/$slug")({
 });
 
 function GuidesRoute() {
-  return (
-    <Suspense>
-      <GuideBody />
-    </Suspense>
-  );
-}
-
-function GuideBody() {
   const { slug, related } = Route.useLoaderData();
+  const guide = getBundledGuide(slug);
 
-  return <GuidePage guide={use(loadGuide(slug))} related={related} />;
+  if (!guide) throw notFound();
+
+  return <GuidePage guide={guide} related={related} />;
 }

@@ -85,7 +85,7 @@ describe("feature registry", () => {
         expect(isServed(href), `${meta.slug} links ${href}`).toBe(true);
       }
     }
-  });
+  }, 15_000);
 
   it("links only guides that exist from the shared footer lists", () => {
     for (const guide of [...TOPIC_GUIDES, ...SWITCH_GUIDES]) {

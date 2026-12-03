@@ -35,9 +35,11 @@ const SPA_EXACT = new Set([
 
 const FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,8}$/iu;
 
-const MAX_IDLE_WARM = 5;
+const MAX_IDLE_WARM = 4;
 
-const IDLE_STAGGER_MS = 120;
+const IDLE_SETTLE_MS = 1200;
+
+const IDLE_STAGGER_MS = 180;
 
 export function isSpaPath(pathname: string): boolean {
   if (EXCLUDED_EXACT.has(pathname)) return false;
@@ -243,6 +245,28 @@ export function installSpaNavigation(router: AnyRouter): () => void {
     if (target !== null) preloadTarget(target);
   };
 
+  const onToggle = (event: Event) => {
+    const details = event.target;
+
+    if (
+      !(details instanceof HTMLDetailsElement) ||
+      !details.open ||
+      !details.classList.contains("site-nav-menu")
+    ) {
+      return;
+    }
+
+    const guideAnchor = details.querySelector<HTMLAnchorElement>(
+      'a[href^="/guides/"]',
+    );
+
+    if (!guideAnchor) return;
+
+    const target = resolveSpaTarget(guideAnchor, window.location.href);
+
+    if (target !== null) preloadTarget(target);
+  };
+
   const onClick = (event: MouseEvent) => {
     if (
       event.defaultPrevented ||
@@ -289,16 +313,19 @@ export function installSpaNavigation(router: AnyRouter): () => void {
   document.addEventListener("pointerdown", onTouchOrPointerDown, {
     passive: true,
   });
+  document.addEventListener("toggle", onToggle, true);
   document.addEventListener("click", onClick);
 
   let idleId: number | null = null;
-  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
 
   const scheduleIdleWarm = () => {
-    if (shouldSkipIdleWarm()) return;
+    if (disposed || shouldSkipIdleWarm()) return;
 
     const targets: string[] = [];
     const seenTargets = new Set<string>();
+    const currentKey = `${window.location.pathname}${window.location.search}`;
 
     const addCandidate = (candidate: string | null) => {
       if (!candidate) return;
@@ -306,23 +333,21 @@ export function installSpaNavigation(router: AnyRouter): () => void {
       const parsed = new URL(candidate, window.location.origin);
       const key = `${parsed.pathname}${parsed.search}`;
 
-      if (key === `${window.location.pathname}${window.location.search}`) {
-        return;
-      }
-
-      if (seenTargets.has(key)) return;
+      if (key === currentKey || seenTargets.has(key)) return;
       seenTargets.add(key);
       targets.push(key);
     };
 
-    if (window.location.pathname !== "/") {
-      addCandidate("/");
+    if (window.location.pathname === "/features") {
+      addCandidate("/features/inbox");
     }
 
     for (const anchor of document.querySelectorAll<HTMLAnchorElement>(
       "header.site-nav a[href]",
     )) {
       if (targets.length >= MAX_IDLE_WARM) break;
+
+      if (anchor.closest("details:not([open])") !== null) continue;
 
       addCandidate(resolveSpaTarget(anchor, window.location.href));
     }
@@ -337,25 +362,46 @@ export function installSpaNavigation(router: AnyRouter): () => void {
     });
   };
 
-  if (typeof window.requestIdleCallback === "function") {
-    idleId = window.requestIdleCallback(scheduleIdleWarm, { timeout: 2500 });
+  const queueAfterSettle = () => {
+    if (disposed) return;
+
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+
+      if (disposed) return;
+
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(scheduleIdleWarm, {
+          timeout: 2500,
+        });
+      } else {
+        scheduleIdleWarm();
+      }
+    }, IDLE_SETTLE_MS);
+  };
+
+  if (document.readyState === "complete") {
+    queueAfterSettle();
   } else {
-    fallbackTimer = setTimeout(scheduleIdleWarm, 1500);
+    window.addEventListener("load", queueAfterSettle, { once: true });
   }
 
   return () => {
+    disposed = true;
     document.removeEventListener("pointerover", onPointerOver);
     document.removeEventListener("focusin", onFocusIn);
     document.removeEventListener("touchstart", onTouchOrPointerDown);
     document.removeEventListener("pointerdown", onTouchOrPointerDown);
+    document.removeEventListener("toggle", onToggle, true);
     document.removeEventListener("click", onClick);
+    window.removeEventListener("load", queueAfterSettle);
 
     if (idleId !== null && typeof window.cancelIdleCallback === "function") {
       window.cancelIdleCallback(idleId);
     }
 
-    if (fallbackTimer !== null) {
-      clearTimeout(fallbackTimer);
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer);
     }
 
     for (const timer of timers) {

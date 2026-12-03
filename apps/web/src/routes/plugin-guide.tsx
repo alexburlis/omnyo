@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import blogCss from "../blog/blog.css?url";
 import { pageMeta, siteHeadLinks } from "../landing/page-head";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
-import { LazyPluginGuide } from "../plugin-guide/lazy-plugin-guide";
+import { LazyPluginGuide, preloadPluginGuide } from "../plugin-guide/lazy-plugin-guide";
 import pluginGuideCss from "../plugin-guide/plugin-guide.css?url";
 import { PluginSurfaceIndex } from "../plugin-guide/plugin-surface-index";
 import surfaceIndexCss from "../plugin-guide/surface-index.css?url";
@@ -23,6 +23,13 @@ export const Route = createFileRoute("/plugin-guide")({
     typeof search.slide === "string" && search.slide !== ""
       ? { slide: search.slide }
       : {},
+  loader: () => {
+    if (typeof window !== "undefined") {
+      void preloadPluginGuide();
+    }
+
+    return null;
+  },
   head: () => ({
     meta: pageMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/plugin-guide"),
     links: [

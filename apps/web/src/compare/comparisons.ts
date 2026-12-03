@@ -1,15 +1,10 @@
 import { loadChunkWithRetry } from "../lib/chunk-recovery";
-import type { ComparisonBody, ComparisonMeta } from "./comparison-types";
+import type { ComparisonMeta } from "./comparison-types";
 
 const META_MODULES = import.meta.glob<{ meta: ComparisonMeta }>(
   "./pages/*.meta.ts",
   { eager: true },
 );
-
-const BODY_MODULES = import.meta.glob<{ page: ComparisonBody }>([
-  "./pages/*.ts",
-  "!./pages/*.meta.ts",
-]);
 
 const METAS: readonly ComparisonMeta[] = Object.values(META_MODULES)
   .map((module) => module.meta)
@@ -26,10 +21,19 @@ export const comparisonPath = (slug: string) => `/compare/${slug}`;
 export const comparisonPaths = () =>
   METAS.map((meta) => comparisonPath(meta.slug));
 
+let pendingBodies: Promise<{
+  getComparisonBody: (
+    slug: string,
+  ) => ReturnType<typeof import("./comparison-bodies").getComparisonBody>;
+}> | null = null;
+
 export async function loadComparisonBody(slug: string) {
-  const load = BODY_MODULES[`./pages/${slug}.ts`];
+  pendingBodies ??= loadChunkWithRetry(() => import("./comparison-bodies")).catch(
+    (error) => {
+      pendingBodies = null;
+      throw error;
+    },
+  );
 
-  if (!load) return undefined;
-
-  return (await loadChunkWithRetry(load)).page;
+  return (await pendingBodies).getComparisonBody(slug);
 }

@@ -8,12 +8,14 @@ export function LightboxImage({
   alt,
   className,
   loading = "lazy",
+  priority = false,
   size,
 }: {
   src: string;
   alt: string;
   className?: string;
   loading?: "eager" | "lazy";
+  priority?: boolean;
   size: { width: number; height: number };
 }) {
   const [open, setOpen] = useState(false);
@@ -99,7 +101,8 @@ export function LightboxImage({
         <img
           src={src}
           alt={alt}
-          loading={loading}
+          loading={priority ? "eager" : loading}
+          fetchPriority={priority ? "high" : undefined}
           decoding="async"
           width={size.width}
           height={size.height}

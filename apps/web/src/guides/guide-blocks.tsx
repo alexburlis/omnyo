@@ -225,11 +225,18 @@ export function Substeps({ children }: { children: ReactNode }) {
   return <ol className="gd-substeps">{brandProse(children)}</ol>;
 }
 
-export function ProductShot({ shot }: { shot: GuideShot }) {
+export function ProductShot({
+  shot,
+  priority = false,
+}: {
+  shot: GuideShot;
+  priority?: boolean;
+}) {
   const image = (
     <LightboxImage
       src={shot.src}
       alt={shot.alt}
+      priority={priority}
       size={{ width: shot.width, height: shot.height }}
     />
   );

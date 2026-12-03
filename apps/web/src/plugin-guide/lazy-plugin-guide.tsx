@@ -3,9 +3,23 @@ import { lazy, Suspense } from "react";
 
 import { loadChunkWithRetry } from "../lib/chunk-recovery";
 
-const PluginGuide = lazy(() =>
-  loadChunkWithRetry(() => import("./plugin-guide")),
-);
+type PluginGuideModule = typeof import("./plugin-guide");
+
+let pendingModule: Promise<PluginGuideModule> | null = null;
+
+/** Preload the client-only plugin guide chunk once and cache the inflight promise. */
+export function preloadPluginGuide(): Promise<PluginGuideModule> {
+  pendingModule ??= loadChunkWithRetry(() => import("./plugin-guide")).catch(
+    (error) => {
+      pendingModule = null;
+      throw error;
+    },
+  );
+
+  return pendingModule;
+}
+
+const PluginGuide = lazy(preloadPluginGuide);
 
 export function LazyPluginGuide({
   initialSlideId,

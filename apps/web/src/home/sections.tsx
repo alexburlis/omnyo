@@ -4,8 +4,10 @@ import { useEffect, useRef, type CSSProperties } from "react";
 
 import { featureMetas } from "../features/features";
 import { meta as terminal } from "../features/pages/terminal.meta";
-import { FeatureVisual } from "../features/visuals";
-import { Demo as TerminalDemo } from "../features/visuals/terminal.visual";
+import {
+  HomeFeatureVisual,
+  HomeTerminalDemo,
+} from "../features/visuals/home-visuals";
 import { BENTO_ORDER, QUESTIONS, SPEED, SPEED_NOTE } from "./content";
 
 const TILE_STAGGER_MS = 40;
@@ -88,7 +90,7 @@ function Bento() {
               Explore the terminal <span aria-hidden="true">→</span>
             </a>
           </div>
-          <TerminalDemo />
+          <HomeTerminalDemo />
         </article>
         {tiles.map((meta) => (
           <a
@@ -97,7 +99,7 @@ function Bento() {
             key={meta.slug}
           >
             <span className="tile-visual">
-              <FeatureVisual id={meta.visual} />
+              <HomeFeatureVisual id={meta.visual} />
             </span>
             <span className="tile-name">
               {meta.name}
