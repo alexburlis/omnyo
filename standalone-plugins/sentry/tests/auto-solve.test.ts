@@ -615,4 +615,100 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       }),
     });
   });
+
+  it("autoSolve.setup skips interactive-only providers when falling back from preferredSolver", async () => {
+    const createdPayloads: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        environments: {
+          list: () => [
+            {
+              id: "env_repo",
+              name: "Repo",
+              projectId: baseRoute.projectId,
+              hostId: baseRoute.hostId,
+              path: baseRoute.repositoryPath,
+              status: "ready",
+              managed: false,
+              lifecycle: { phase: "active", retireAt: null },
+            },
+          ],
+        },
+        providers: {
+          list: () => [
+            {
+              id: "acp-antigravity",
+              available: true,
+              capabilities: { interactiveOnly: true },
+            },
+            {
+              id: "codex",
+              available: true,
+              capabilities: { interactiveOnly: false },
+            },
+          ],
+          models: (input) =>
+            input?.providerId === "codex"
+              ? {
+                  models: [
+                    {
+                      id: "fallback-codex",
+                      supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+                    },
+                  ],
+                }
+              : {
+                  models: [
+                    {
+                      id: "gemini-3.1-pro",
+                      supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+                    },
+                  ],
+                },
+        },
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
+
+            if (request.method === "sm_machine_create") {
+              createdPayloads.push(request.input);
+
+              return { ok: true, value: { machineId: "mch_setup_fallback" } };
+            }
+
+            throw new Error(`Unexpected sm method: ${request.method}`);
+          },
+        },
+      },
+    });
+
+    hosts.push(host);
+
+    await createSentryPlugin()(host.api);
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    const setupRes = rpcContract["autoSolve.setup"].output.parse(
+      await host.harness.behavior.callRpc("autoSolve.setup", {
+        projectId: baseRoute.projectId,
+        deliveryMode: "draft-pr",
+        routeId: baseRoute.id,
+        startNow: false,
+      }),
+    );
+
+    expect(setupRes.machineId).toBe("mch_setup_fallback");
+    expect(createdPayloads).toHaveLength(1);
+    expect(createdPayloads[0]).toMatchObject({
+      environmentId: "env_repo",
+      defaultExecution: {
+        providerId: "codex",
+        model: "fallback-codex",
+        reasoningLevel: "high",
+      },
+    });
+  });
 });

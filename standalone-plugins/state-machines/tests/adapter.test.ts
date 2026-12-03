@@ -243,6 +243,83 @@ describe("Omnyo action adapter boundaries", () => {
     ).toMatch(/isn't archived/);
   });
 
+  it("forwards non-interactive execution options when creating a home chat", async () => {
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        spawn: () => makeThreadResponse({ id: "thr_home", projectId: "proj_test" }),
+      },
+    });
+
+    await adapter.createHomeThread({
+      instanceId: "ins_test",
+      projectId: "proj_test",
+      environmentId: "env_test",
+      machineName: "Sentry Auto-Solve",
+      requestId: "start-exec",
+      execution: {
+        providerId: "codex",
+        model: "model",
+        reasoningLevel: "high",
+      },
+    });
+
+    expect(host.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
+      providerId: "codex",
+      model: "model",
+      reasoningLevel: "high",
+      serviceTier: "default",
+    });
+  });
+
+  it("falls back to the first non-interactive provider when home chat execution is omitted or interactive-only", async () => {
+    const { host, adapter } = makeAdapter({
+      providers: {
+        list: () => [
+          {
+            id: "acp-antigravity",
+            available: true,
+            capabilities: { interactiveOnly: true },
+          },
+          {
+            id: "codex",
+            available: true,
+            capabilities: { interactiveOnly: false },
+          },
+        ],
+      },
+      threads: {
+        spawn: () => makeThreadResponse({ id: "thr_home", projectId: "proj_test" }),
+      },
+    });
+
+    await adapter.createHomeThread({
+      instanceId: "ins_test",
+      projectId: "proj_test",
+      environmentId: "env_test",
+      machineName: "Sentry Auto-Solve",
+      requestId: "start-omit",
+    });
+
+    await adapter.createHomeThread({
+      instanceId: "ins_test",
+      projectId: "proj_test",
+      environmentId: "env_test",
+      machineName: "Sentry Auto-Solve",
+      requestId: "start-interactive",
+      execution: {
+        providerId: "acp-antigravity",
+        model: "gemini-3.1-pro-high",
+        reasoningLevel: "high",
+      },
+    });
+
+    const calls = host.harness.sdk.callsTo("threads.spawn");
+    expect(calls[0]?.[0]).toMatchObject({ providerId: "codex" });
+    expect(calls[1]?.[0]).toMatchObject({ providerId: "codex" });
+    expect(calls[1]?.[0]).not.toHaveProperty("model");
+  });
+
   it("adopts an exact archived worker after a lost spawn response without spawning again", async () => {
     const request = agentInvocation();
     request.threadId = null;

@@ -985,7 +985,9 @@ export class SentryAutoSolve {
             environmentId: preferredEnv.id,
           });
 
-          const firstProvider = providers.find((item) => item.available);
+          const firstProvider = providers.find(
+            (item) => item.available && !item.capabilities.interactiveOnly,
+          );
 
           if (firstProvider) {
             const catalog = await this.api.sdk.providers.models({

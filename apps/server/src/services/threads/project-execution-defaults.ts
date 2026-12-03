@@ -19,6 +19,7 @@ interface RememberProjectExecutionDefaultsForCreateArgs {
 }
 
 interface ResolveProjectExecutionDefaultsForCreateArgs {
+  excludeInteractiveOnly?: boolean;
   executionInputSources?: ThreadCreateServiceRequestInput["executionInputSources"];
   model?: ThreadCreateServiceRequestInput["model"];
   projectId: string;
@@ -94,6 +95,7 @@ export function resolveProjectExecutionDefaultsForCreate(
   const resolution = resolveCreateThreadExecutionDefaults(
     deps.providerRegistry,
     {
+      excludeInteractiveOnly: args.excludeInteractiveOnly,
       requestedProviderId,
       storedDefaults,
     },

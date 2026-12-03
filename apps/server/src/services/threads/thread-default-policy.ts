@@ -54,6 +54,7 @@ const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 
 function listDefaultProviderIdCandidates(
   registry: ProviderRegistryService,
+  options?: { excludeInteractiveOnly?: boolean },
 ): string[] {
   const disabled = registry.disabledProviderIds();
 
@@ -61,7 +62,10 @@ function listDefaultProviderIdCandidates(
     .list()
     .filter(
       (registration) =>
-        registration.info.available && !disabled.has(registration.info.id),
+        registration.info.available &&
+        !disabled.has(registration.info.id) &&
+        (!options?.excludeInteractiveOnly ||
+          !registry.isInteractiveOnly(registration.info.id)),
     )
     .map((registration) => registration.info.id);
 
@@ -74,8 +78,15 @@ function listDefaultProviderIdCandidates(
   return available;
 }
 
-function requireDefaultProviderId(registry: ProviderRegistryService): string {
-  const providerId = listDefaultProviderIdCandidates(registry)[0];
+function requireDefaultProviderId(
+  registry: ProviderRegistryService,
+  options?: { excludeInteractiveOnly?: boolean },
+): string {
+  const providerId =
+    listDefaultProviderIdCandidates(registry, options)[0] ??
+    (options?.excludeInteractiveOnly
+      ? listDefaultProviderIdCandidates(registry)[0]
+      : undefined);
 
   if (providerId === undefined) {
     throw new ApiError(
@@ -89,6 +100,7 @@ function requireDefaultProviderId(registry: ProviderRegistryService): string {
 }
 
 interface ResolveCreateThreadExecutionDefaultsArgs {
+  excludeInteractiveOnly?: boolean;
   requestedProviderId?: string;
   storedDefaults: ProjectExecutionDefaults | null;
 }
@@ -223,7 +235,9 @@ export function resolveCreateThreadExecutionDefaults(
 
   const storedProviderId =
     args.storedDefaults !== null &&
-    !disabled.has(args.storedDefaults.providerId)
+    !disabled.has(args.storedDefaults.providerId) &&
+    (!args.excludeInteractiveOnly ||
+      !registry.isInteractiveOnly(args.storedDefaults.providerId))
       ? args.storedDefaults.providerId
       : undefined;
 
@@ -231,13 +245,17 @@ export function resolveCreateThreadExecutionDefaults(
     args.requestedProviderId === undefined && storedProviderId === undefined;
 
   const defaultCandidates = isProductDefault
-    ? listDefaultProviderIdCandidates(registry)
+    ? listDefaultProviderIdCandidates(registry, {
+        excludeInteractiveOnly: args.excludeInteractiveOnly,
+      })
     : [];
 
   const providerId =
     args.requestedProviderId ??
     storedProviderId ??
-    requireDefaultProviderId(registry);
+    requireDefaultProviderId(registry, {
+      excludeInteractiveOnly: args.excludeInteractiveOnly,
+    });
 
   if (disabled.has(providerId)) {
     throw new ApiError(

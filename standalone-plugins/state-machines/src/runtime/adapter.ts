@@ -20,12 +20,20 @@ export interface ActionInvocation {
   homeThreadId: string | null;
 }
 
+export interface HomeThreadExecution {
+  providerId: string;
+  model: string;
+  reasoningLevel: string;
+  serviceTier?: string;
+}
+
 export interface HomeThreadRequest {
   instanceId: string;
   projectId: string;
   environmentId: string;
   machineName: string;
   requestId: string;
+  execution?: HomeThreadExecution;
 }
 
 export interface InvocationResult {

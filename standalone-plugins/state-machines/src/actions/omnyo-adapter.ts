@@ -318,6 +318,42 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return { persistent: true };
     },
     async createHomeThread(input) {
+      let providers: Awaited<ReturnType<typeof api.sdk.providers.list>> = [];
+
+      try {
+        providers = await api.sdk.providers.list({ environmentId: input.environmentId });
+      } catch {
+        providers = [];
+      }
+
+      const nonInteractiveProviders = providers.filter(
+        (item) => item.available && !item.capabilities.interactiveOnly,
+      );
+
+      let executionFields: {
+        providerId: string;
+        model?: string;
+        reasoningLevel?: string;
+        serviceTier?: string;
+      } | null = null;
+
+      if (input.execution) {
+        const matched = providers.find((item) => item.id === input.execution!.providerId);
+
+        if (!matched || (matched.available && !matched.capabilities.interactiveOnly)) {
+          executionFields = {
+            providerId: input.execution.providerId,
+            model: input.execution.model,
+            reasoningLevel: input.execution.reasoningLevel,
+            serviceTier: "default",
+          };
+        } else if (nonInteractiveProviders[0]) {
+          executionFields = { providerId: nonInteractiveProviders[0].id };
+        }
+      } else if (nonInteractiveProviders[0]) {
+        executionFields = { providerId: nonInteractiveProviders[0].id };
+      }
+
       const home = await api.sdk.threads.spawn({
         projectId: input.projectId,
         environment: { type: "reuse", environmentId: input.environmentId },
@@ -330,6 +366,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
         },
         experimental_idle: true,
         experimental_quiet: true,
+        ...executionFields,
       });
 
       return { threadId: home.id };

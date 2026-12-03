@@ -735,13 +735,21 @@ export class StateMachineService {
 
     const instanceId = id("ins");
 
-    const homeThreadId = await this.prepareHome(input.home, {
+    const firstAgentState = version.document.states.find((state) => state.kind === "agent");
+
+    const homeRequest: HomeThreadRequest = {
       instanceId,
       projectId: machine.projectId,
       environmentId: input.environmentId,
       machineName: machine.name,
       requestId: input.requestId,
-    });
+    };
+
+    if (firstAgentState) {
+      homeRequest.execution = firstAgentState.action.execution;
+    }
+
+    const homeThreadId = await this.prepareHome(input.home, homeRequest);
 
     const result = this.tx(() =>
       this.request(`start:${input.machineId}`, input.requestId, input, instanceViewSchema, () => {

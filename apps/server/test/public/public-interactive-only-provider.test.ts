@@ -1,10 +1,16 @@
-import { listQueuedThreadMessages } from "@omnyo/db";
+import {
+  listQueuedThreadMessages,
+  upsertProjectExecutionDefaults,
+} from "@omnyo/db";
 import {
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_PLUGIN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { PLUGIN_RPC_CALLER_HEADER } from "../../src/services/plugins/plugin-rpc-caller.js";
+import { availableModelFixture } from "../helpers/available-models.js";
+import { registerProviderHostRpcResponder } from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEnvironment,
@@ -21,7 +27,7 @@ async function seedWorkspace(harness: TestAppHarness) {
   expect(
     harness.deps.providerRegistry.isInteractiveOnly("acp-antigravity"),
   ).toBe(true);
-  const { host } = seedHostSession(harness.deps);
+  const { host, session } = seedHostSession(harness.deps);
   const { project } = seedProjectWithSource(harness.deps, { hostId: host.id });
 
   const environment = seedEnvironment(harness.deps, {
@@ -44,7 +50,7 @@ async function seedWorkspace(harness: TestAppHarness) {
     status: "idle",
   });
 
-  return { host, project, environment, parentThread, agyThread };
+  return { host, session, project, environment, parentThread, agyThread };
 }
 
 describe("public interactive-only provider enforcement", () => {
@@ -369,6 +375,97 @@ describe("public interactive-only provider enforcement", () => {
 
       expect(ownerManualRetryRes.status).toBe(409);
       expect(ownerManualRetryRes.status).not.toBe(403);
+    });
+  });
+
+  it("falls back from interactive-only project defaults when plugin callers omit providerId while still rejecting explicit interactive-only requests", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session, environment, project } =
+        await seedWorkspace(harness);
+
+      vi.spyOn(harness.pluginService, "resolveRpcCaller").mockImplementation(
+        (token) =>
+          token === "verified-sm-token"
+            ? {
+                ok: true,
+                caller: { kind: "plugin", pluginId: "state-machines" },
+              }
+            : { ok: false },
+      );
+
+      registerProviderHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        restoreCommandCaptureAfterResponse: true,
+        modelsByProviderId: {
+          codex: {
+            models: [
+              availableModelFixture({
+                model: "gpt-5",
+                isDefault: true,
+              }),
+            ],
+            selectedOnlyModels: [],
+          },
+        },
+      });
+
+      upsertProjectExecutionDefaults(harness.db, {
+        projectId: project.id,
+        providerId: "acp-antigravity",
+        model: "gemini-3.1-pro-high",
+        reasoningLevel: "high",
+        permissionMode: "full",
+        serviceTier: "default",
+      });
+
+      const pluginDefaultRes = await harness.app.request("/api/v1/threads", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [PLUGIN_RPC_CALLER_HEADER]: "verified-sm-token",
+          [INBOX_CALLER_PLUGIN_HEADER]: "state-machines",
+        },
+        body: JSON.stringify({
+          origin: "app",
+          projectId: project.id,
+          environment: { type: "reuse", environmentId: environment.id },
+          input: [{ type: "text", text: "home" }],
+        }),
+      });
+
+      const created = (await readJson(pluginDefaultRes)) as {
+        providerId?: string;
+        code?: string;
+        message?: string;
+      };
+
+      expect({ status: pluginDefaultRes.status, body: created }).toMatchObject({
+        status: 201,
+        body: { providerId: "codex" },
+      });
+
+      const explicitPluginRes = await harness.app.request("/api/v1/threads", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [PLUGIN_RPC_CALLER_HEADER]: "verified-sm-token",
+          [INBOX_CALLER_PLUGIN_HEADER]: "state-machines",
+        },
+        body: JSON.stringify({
+          origin: "app",
+          projectId: project.id,
+          environment: { type: "reuse", environmentId: environment.id },
+          providerId: "acp-antigravity",
+          model: "gemini-3.1-pro-high",
+          input: [{ type: "text", text: "home" }],
+        }),
+      });
+
+      expect(explicitPluginRes.status).toBe(403);
+      expect(await readJson(explicitPluginRes)).toMatchObject({
+        code: "interactive_only_provider",
+      });
     });
   });
 });

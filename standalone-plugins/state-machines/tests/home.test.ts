@@ -4,7 +4,7 @@ import { stateMachinesRpc } from "../src/contracts/rpc.js";
 import { runDecisionPayloadSchema } from "../src/contracts/run-decision.js";
 import { HomeQuestions } from "../src/home-questions.js";
 import { createStateMachineRpcHandlers } from "../src/rpc.js";
-import { publish, setup, signal } from "./runtime-fixtures.js";
+import { publish, setup, signal, agentGraph } from "./runtime-fixtures.js";
 
 type RequestInput = PluginApi["ui"]["requestInput"];
 
@@ -313,5 +313,17 @@ describe("home chat questions", () => {
 
     expect(calls).toBe(1);
     expect(warnings).toHaveLength(1);
+  });
+
+  test("start passes the first agent state execution to createHomeThread", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, agentGraph, { kind: "new", title: null });
+
+    expect(instance.homeThreadId).toBe("home-1");
+    expect(f.adapter.homes[0]?.execution).toEqual({
+      providerId: "subscription",
+      model: "existing",
+      reasoningLevel: "high",
+    });
   });
 });

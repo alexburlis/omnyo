@@ -36,6 +36,7 @@ import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 import {
   assertInteractiveOnlyProviderAllowed,
   interactiveOnlyProviderError,
+  isInteractiveOnlyProviderRestrictedContext,
 } from "./interactive-only-provider.js";
 import {
   buildExecutionOptions,
@@ -1046,6 +1047,15 @@ export async function createThreadFromRequest(
     providerFallbackCandidates,
     requestedModel,
   } = resolveProjectExecutionDefaultsForCreate(deps, {
+    excludeInteractiveOnly: isInteractiveOnlyProviderRestrictedContext({
+      actor: requestInput.actor ?? OWNER_ACTOR,
+      callerPluginId: requestInput.callerPluginId,
+      parentThreadId: requestInput.parentThreadId ?? hierarchyParentThreadId,
+      launchedByThreadId: requestInput.launchedByThreadId,
+      startedOnBehalfOf: requestInput.startedOnBehalfOf,
+      originKind,
+      sendAt: requestInput.sendAt,
+    }),
     executionInputSources: requestInput.executionInputSources,
     model: requestInput.model,
     projectId: requestInput.projectId,

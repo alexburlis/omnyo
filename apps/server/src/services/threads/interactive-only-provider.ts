@@ -35,6 +35,24 @@ export function interactiveOnlyProviderError(
   );
 }
 
+export function isInteractiveOnlyProviderRestrictedContext(
+  args: Omit<
+    InteractiveOnlyProviderCheckArgs,
+    "providerId" | "actionDescription"
+  >,
+): boolean {
+  return (
+    args.actor.kind !== "owner" ||
+    args.callerPluginId != null ||
+    args.parentThreadId != null ||
+    args.launchedByThreadId != null ||
+    args.startedOnBehalfOf != null ||
+    args.senderThreadId != null ||
+    args.originKind === "fork" ||
+    args.sendAt != null
+  );
+}
+
 export function assertInteractiveOnlyProviderAllowed(
   deps: Pick<LoggedPendingInteractionWorkSessionDeps, "providerRegistry">,
   args: InteractiveOnlyProviderCheckArgs,

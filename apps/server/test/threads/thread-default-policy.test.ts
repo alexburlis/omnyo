@@ -340,6 +340,41 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       }),
     ).toThrow(/Codex is unavailable because its provider plugin failed/u);
   });
+
+  it("skips interactive-only stored and user defaults when excludeInteractiveOnly is enabled while keeping explicit requests", async () => {
+    const preferences = {
+      providerOrder: ["acp-antigravity", "codex", "claude-code"],
+      defaultProviderId: "acp-antigravity" as string | null,
+    };
+
+    const userRegistry = createProviderRegistryService({
+      readUserProviderPreferences: () => preferences,
+    });
+
+    await registerFirstPartyProviders(userRegistry);
+
+    const resolved = resolveCreateThreadExecutionDefaults(userRegistry, {
+      excludeInteractiveOnly: true,
+      storedDefaults: makeDefaults({
+        providerId: "acp-antigravity",
+        model: "gemini-3.1-pro-high",
+      }),
+    });
+
+    expect(resolved.providerId).toBe("codex");
+    expect(resolved.executionDefaults).toBeNull();
+    expect(resolved.providerFallbackCandidates).not.toContain(
+      "acp-antigravity",
+    );
+
+    expect(
+      resolveCreateThreadExecutionDefaults(userRegistry, {
+        excludeInteractiveOnly: true,
+        requestedProviderId: "acp-antigravity",
+        storedDefaults: null,
+      }).providerId,
+    ).toBe("acp-antigravity");
+  });
 });
 
 describe("resolveCreateThreadEnvironment", () => {
