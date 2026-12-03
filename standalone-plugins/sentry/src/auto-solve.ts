@@ -3,7 +3,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import type { Route } from "../contract";
 import { SentryClient } from "./intake";
-import { hasRunMarker } from "./publication-identity";
+import { hasRunMarker, runMarker } from "./publication-identity";
 import type { SentryRunner } from "./runner";
 import {
   autoSolveDeliveryModeSchema,
@@ -614,22 +614,26 @@ export class SentryAutoSolve {
 
     const title = `fix(${shortId}): ${issueTitle || "Resolve Sentry issue"}`.slice(0, 190);
 
+    const reproSection = reproCommand
+      ? reproCommand.includes("\n") || reproCommand.includes("`")
+        ? `### Reproduction\n${reproCommand}`
+        : `### Reproduction\n\`${reproCommand}\``
+      : "";
+
     const rawBody = [
       `Automated fix for Sentry issue [${shortId}](${issueUrl}).`,
       reproEnvironment ? `### Reproduction environment\n${reproEnvironment}` : "",
-      reproCommand ? `### Reproduction\n\`${reproCommand}\`` : "",
+      reproSection,
       rootCause ? `### Root cause\n${rootCause}` : "",
       fixSummary ? `### Fix summary\n${fixSummary}` : "",
       verificationReport ? `### Before / after verification\n${verificationReport}` : "",
       reviewSummary ? `### Independent review\n${reviewSummary}` : "",
-      `[omnyo-sentry-run:${runId}]`,
+      runMarker(runId),
     ]
       .filter(Boolean)
       .join("\n\n");
 
-    const body = hasRunMarker(rawBody, runId)
-      ? rawBody
-      : `${rawBody}\n\n[omnyo-sentry-run:${runId}]`;
+    const body = hasRunMarker(rawBody, runId) ? rawBody : `${rawBody}\n\n${runMarker(runId)}`;
 
     const draft = config.deliveryMode === "draft-pr";
 

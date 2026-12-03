@@ -4,6 +4,7 @@ import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/tes
 import { z } from "zod";
 import { rpcContract } from "../contract";
 import { createSentryPlugin } from "../server";
+import { hasRunMarker } from "../src/publication-identity";
 import { route, sentryIssue } from "./fixtures";
 
 const hosts: FakePluginHost[] = [];
@@ -866,6 +867,9 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     );
 
     expect(publishInputs).toHaveLength(1);
+    const publishedBody = z.object({ body: z.string() }).parse(publishInputs[0]).body;
+    expect(hasRunMarker(publishedBody, found.runId)).toBe(true);
+    expect(publishedBody.split("\n")).toContain(`sentry-run:${found.runId}`);
     expect(publishInputs[0]).toMatchObject({
       draft: true,
       baseBranch: "sentry-e2e/controlled-test",
