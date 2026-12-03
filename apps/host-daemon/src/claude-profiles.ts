@@ -4,7 +4,10 @@ import fs from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { withFileLock } from "@omnyo/config/file-lock";
-import { resolveExecutable } from "@omnyo/process-utils";
+import {
+  resolveExecutable,
+  resolveWorkloadQosLaunch,
+} from "@omnyo/process-utils";
 import type {
   ClaudeProfile,
   ClaudeProfileLoginState,
@@ -218,9 +221,16 @@ function execute(
   cwd?: string,
 ): Promise<string> {
   return new Promise((done, fail) => {
-    execFile(
-      executable,
+    const launch = resolveWorkloadQosLaunch({
+      command: executable,
       args,
+      ...(cwd === undefined ? {} : { cwd }),
+      env,
+    });
+
+    execFile(
+      launch.command,
+      launch.args,
       { env, cwd, timeout: checkTimeoutMs, maxBuffer: 32_768 },
       (error, stdout) => {
         if (
@@ -862,7 +872,14 @@ export async function manageClaudeProfiles(
           "Wait for the device's chats to finish before signing in again.",
         );
 
-      const child = spawn(config.executable, ["auth", "login", "--claudeai"], {
+      const launch = resolveWorkloadQosLaunch({
+        command: config.executable,
+        args: ["auth", "login", "--claudeai"],
+        cwd: config.profilePath,
+        env: config.env,
+      });
+
+      const child = spawn(launch.command, launch.args, {
         cwd: config.profilePath,
         env: config.env,
         stdio: "ignore",

@@ -490,12 +490,196 @@ export async function readRootRelativeFileForTransport(
   });
 }
 
+const MAX_CACHED_CHUNK_HANDLES = 8;
+
+const CHUNK_HANDLE_IDLE_TTL_MS = 2_000;
+
+interface CachedChunkHandle {
+  key: string;
+  handle: fs.FileHandle;
+  inFlight: number;
+  closing: boolean;
+  closed: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const cachedChunkHandles = new Map<string, CachedChunkHandle>();
+
+function chunkHandleCacheKey(
+  args: Pick<ReadFileForTransportArgs, "resolvedPath" | "rootPath">,
+  revision: string,
+): string {
+  return `${args.rootPath ?? ""}\u0000${args.resolvedPath}\u0000${revision}`;
+}
+
+function clearChunkHandleTimer(entry: CachedChunkHandle): void {
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+}
+
+function scheduleChunkHandleEviction(entry: CachedChunkHandle): void {
+  clearChunkHandleTimer(entry);
+
+  if (entry.closing || entry.inFlight > 0) return;
+
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+
+    if (entry.inFlight > 0 || entry.closed) return;
+
+    if (cachedChunkHandles.get(entry.key) === entry) {
+      cachedChunkHandles.delete(entry.key);
+    }
+
+    entry.closing = true;
+    entry.closed = true;
+    void entry.handle.close().catch(() => undefined);
+  }, CHUNK_HANDLE_IDLE_TTL_MS);
+
+  entry.timer.unref();
+}
+
+function evictChunkHandle(entry: CachedChunkHandle): Promise<void> | null {
+  clearChunkHandleTimer(entry);
+
+  if (cachedChunkHandles.get(entry.key) === entry) {
+    cachedChunkHandles.delete(entry.key);
+  }
+
+  entry.closing = true;
+
+  if (entry.inFlight === 0 && !entry.closed) {
+    entry.closed = true;
+
+    return entry.handle.close().catch(() => undefined);
+  }
+
+  return null;
+}
+
+function storeChunkHandle(entry: CachedChunkHandle): void {
+  const existing = cachedChunkHandles.get(entry.key);
+
+  if (existing !== undefined && existing !== entry) {
+    void evictChunkHandle(existing);
+  }
+
+  cachedChunkHandles.delete(entry.key);
+  cachedChunkHandles.set(entry.key, entry);
+
+  while (cachedChunkHandles.size > MAX_CACHED_CHUNK_HANDLES) {
+    let candidate: CachedChunkHandle | undefined;
+
+    for (const current of cachedChunkHandles.values()) {
+      if (current.inFlight === 0) {
+        candidate = current;
+        break;
+      }
+
+      candidate ??= current;
+    }
+
+    if (candidate === undefined) break;
+    void evictChunkHandle(candidate);
+  }
+}
+
+export async function closeCachedChunkHandles(): Promise<void> {
+  const entries = [...cachedChunkHandles.values()];
+  cachedChunkHandles.clear();
+
+  await Promise.all(
+    entries.map((entry) => evictChunkHandle(entry) ?? Promise.resolve()),
+  );
+}
+
 function fileRevision(stat: BigIntStats): string {
   return sha256Hex(
     Buffer.from(
       [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"),
     ),
   );
+}
+
+async function readChunkFromHandle(
+  file: fs.FileHandle,
+  args: ReadFileForTransportArgs & {
+    offset: number;
+    length: number;
+    revision: string | null;
+  },
+): Promise<{
+  path: string;
+  sizeBytes: number;
+  modifiedAtMs: number;
+  mimeType: string | null;
+  revision: string;
+  offset: number;
+  content: Buffer<ArrayBuffer>;
+}> {
+  const stat = await file.stat({ bigint: true });
+
+  if (!stat.isFile()) {
+    throw new CommandDispatchError(
+      "invalid_path",
+      "Path is not a regular file",
+    );
+  }
+
+  if (stat.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new CommandDispatchError(
+      "file_too_large",
+      "File size exceeds supported byte offsets",
+    );
+  }
+
+  const revision = fileRevision(stat);
+
+  if (args.revision !== null && args.revision !== revision) {
+    throw new ExpectedCommandDispatchError(
+      "file_changed",
+      "File changed during read",
+    );
+  }
+
+  const sizeBytes = Number(stat.size);
+  const length = Math.min(args.length, Math.max(0, sizeBytes - args.offset));
+  const bytes = Buffer.alloc(length);
+  let offset = 0;
+
+  while (offset < length) {
+    const { bytesRead } = await file.read(
+      bytes,
+      offset,
+      length - offset,
+      args.offset + offset,
+    );
+
+    if (bytesRead === 0) break;
+    offset += bytesRead;
+  }
+
+  if (
+    offset !== length ||
+    fileRevision(await file.stat({ bigint: true })) !== revision
+  ) {
+    throw new ExpectedCommandDispatchError(
+      "file_changed",
+      "File changed during read",
+    );
+  }
+
+  return {
+    path: args.resultPath,
+    sizeBytes,
+    modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+    mimeType: mimeTypes.lookup(args.resultPath) || null,
+    revision,
+    offset: args.offset,
+    content: bytes,
+  };
 }
 
 export async function readFileChunkForTransport(
@@ -505,6 +689,39 @@ export async function readFileChunkForTransport(
     revision: string | null;
   },
 ) {
+  if (args.revision !== null) {
+    const cacheKey = chunkHandleCacheKey(args, args.revision);
+    const cached = cachedChunkHandles.get(cacheKey);
+
+    if (cached !== undefined && !cached.closing) {
+      cached.inFlight += 1;
+      clearChunkHandleTimer(cached);
+      let reachedEofOrChanged = false;
+
+      try {
+        const result = await readChunkFromHandle(cached.handle, args);
+        reachedEofOrChanged = args.offset + result.content.length >= result.sizeBytes;
+
+        return result;
+      } catch (error) {
+        reachedEofOrChanged = true;
+        throw error;
+      } finally {
+        cached.inFlight -= 1;
+
+        if (reachedEofOrChanged || cached.closing) {
+          const closing = evictChunkHandle(cached);
+
+          if (closing !== null) await closing;
+        } else {
+          cachedChunkHandles.delete(cached.key);
+          cachedChunkHandles.set(cached.key, cached);
+          scheduleChunkHandleEviction(cached);
+        }
+      }
+    }
+  }
+
   const readablePath = await resolveReadablePath(args);
 
   const file = await fs
@@ -514,69 +731,30 @@ export async function readFileChunkForTransport(
     )
     .catch((error: unknown) => throwMissingTargetOrRethrow(args, error));
 
+  let keptOpen = false;
+
   try {
-    const stat = await file.stat({ bigint: true });
+    const result = await readChunkFromHandle(file, args);
 
-    if (!stat.isFile()) {
-      throw new CommandDispatchError(
-        "invalid_path",
-        "Path is not a regular file",
-      );
+    if (args.offset + result.content.length < result.sizeBytes) {
+      const entry: CachedChunkHandle = {
+        key: chunkHandleCacheKey(args, result.revision),
+        handle: file,
+        inFlight: 0,
+        closing: false,
+        closed: false,
+        timer: null,
+      };
+
+      storeChunkHandle(entry);
+      scheduleChunkHandleEviction(entry);
+      keptOpen = true;
     }
 
-    if (stat.size > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new CommandDispatchError(
-        "file_too_large",
-        "File size exceeds supported byte offsets",
-      );
-    }
-
-    const revision = fileRevision(stat);
-
-    if (args.revision !== null && args.revision !== revision) {
-      throw new ExpectedCommandDispatchError(
-        "file_changed",
-        "File changed during read",
-      );
-    }
-
-    const sizeBytes = Number(stat.size);
-    const length = Math.min(args.length, Math.max(0, sizeBytes - args.offset));
-    const bytes = Buffer.alloc(length);
-    let offset = 0;
-
-    while (offset < length) {
-      const { bytesRead } = await file.read(
-        bytes,
-        offset,
-        length - offset,
-        args.offset + offset,
-      );
-
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-
-    if (
-      offset !== length ||
-      fileRevision(await file.stat({ bigint: true })) !== revision
-    ) {
-      throw new ExpectedCommandDispatchError(
-        "file_changed",
-        "File changed during read",
-      );
-    }
-
-    return {
-      path: args.resultPath,
-      sizeBytes,
-      modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
-      mimeType: mimeTypes.lookup(args.resultPath) || null,
-      revision,
-      offset: args.offset,
-      content: bytes,
-    };
+    return result;
   } finally {
-    await file.close();
+    if (!keptOpen) {
+      await file.close();
+    }
   }
 }

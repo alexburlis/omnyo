@@ -10,6 +10,17 @@ import {
   frameWheelMessage,
 } from "../lib/frame-document";
 
+function buildFrameSource(
+  html: string,
+  accent: IslandAccent | undefined,
+  canvasNavigation: boolean,
+  data: string | null,
+): string {
+  const theme = themeFrameVariables(accent);
+
+  return frameDocument(html, theme.variables, theme.colorScheme, canvasNavigation, data);
+}
+
 export const HtmlFrame = memo(function HtmlFrame({
   html,
   title,
@@ -17,6 +28,7 @@ export const HtmlFrame = memo(function HtmlFrame({
   canvasNavigation,
   active = true,
   data = null,
+  initialHeight,
   onHeight,
   onDocument,
 }: {
@@ -26,6 +38,7 @@ export const HtmlFrame = memo(function HtmlFrame({
   canvasNavigation: boolean;
   active?: boolean;
   data?: string | null;
+  initialHeight?: number;
   onHeight?(): void;
   onDocument?(): void;
 }) {
@@ -42,24 +55,25 @@ export const HtmlFrame = memo(function HtmlFrame({
     clientY: number;
   } | null>(null);
 
-  const [height, setHeight] = useState(160);
-  const [loaded, setLoaded] = useState<{ source: string; generation: number } | null>(null);
-  const source = loaded?.source ?? null;
+  const [height, setHeight] = useState(() => Math.max(40, Math.round(initialHeight ?? 160)));
+
+  const [loaded, setLoaded] = useState<{ source: string; generation: number }>(() => ({
+    source: buildFrameSource(html, accent, canvasNavigation, data),
+    generation: 1,
+  }));
+
+  const source = loaded.source;
 
   useEffect(() => {
-    const theme = themeFrameVariables(accent);
-
-    const next = frameDocument(html, theme.variables, theme.colorScheme, canvasNavigation, data);
+    const next = buildFrameSource(html, accent, canvasNavigation, data);
 
     setLoaded((current) =>
-      current?.source === next
-        ? current
-        : { source: next, generation: (current?.generation ?? 0) + 1 },
+      current.source === next ? current : { source: next, generation: current.generation + 1 },
     );
   }, [html, accent, canvasNavigation, data]);
 
   useEffect(() => {
-    if (loaded !== null) documentListener.current?.();
+    documentListener.current?.();
   }, [loaded]);
 
   const receiveRef = useRef<(event: MessageEvent) => void>(() => {});
@@ -79,42 +93,106 @@ export const HtmlFrame = memo(function HtmlFrame({
 
     receiveRef.current = (event: MessageEvent) => {
       const targetFrame = frame.current;
+      const payload = event.data;
 
-      if (targetFrame === null) return;
+      if (targetFrame === null || payload === null || !(payload instanceof Object)) return;
 
-      const navigation = frameNavigationMessage.safeParse(event.data);
+      if ("canvasFrameWheel" in payload) {
+        if (!canvasNavigation || targetFrame.clientWidth === 0 || targetFrame.clientHeight === 0)
+          return;
+        const wheel = frameWheelMessage.safeParse(payload);
 
-      if (navigation.success) {
+        if (!wheel.success) return;
+
+        const input = wheel.data.canvasFrameWheel;
+        let anchor = wheelAnchor.current;
+
+        const winGeometry = [
+          window.screenX,
+          window.screenY,
+          window.innerWidth,
+          window.innerHeight,
+          window.outerWidth,
+          window.outerHeight,
+          window.devicePixelRatio,
+        ];
+
+        const windowUnchanged =
+          anchor !== null &&
+          anchor.pointerRevision === input.pointerRevision &&
+          winGeometry.every((value, index) => value === anchor?.geometry[index]);
+
+        if (!windowUnchanged || anchor === null) {
+          const rect = targetFrame.getBoundingClientRect();
+          const board = targetFrame.closest(".cnv-board")?.getBoundingClientRect();
+
+          const fullGeometry = [...winGeometry, board?.left ?? 0, board?.top ?? 0];
+
+          anchor = {
+            geometry: fullGeometry,
+            pointerRevision: input.pointerRevision,
+            clientX: rect.left + (input.clientX * rect.width) / targetFrame.clientWidth,
+            clientY: rect.top + (input.clientY * rect.height) / targetFrame.clientHeight,
+          };
+          wheelAnchor.current = anchor;
+        }
+
         targetFrame.dispatchEvent(
-          new CustomEvent("canvas-navigate", {
+          new WheelEvent("wheel", {
+            ...input,
             bubbles: true,
-            detail: navigation.data.canvasFrameNavigate,
+            cancelable: true,
+            clientX: anchor.clientX,
+            clientY: anchor.clientY,
           }),
         );
 
         return;
       }
 
-      const render = frameRenderMessage.safeParse(event.data);
+      if ("canvasFrameHeight" in payload || "canvasFrameReport" in payload) {
+        if ("canvasFrameReport" in payload) {
+          const render = frameRenderMessage.safeParse(payload);
 
-      if (render.success) {
-        targetFrame.dataset.frameReport = JSON.stringify(render.data.canvasFrameReport);
-        targetFrame.dispatchEvent(new CustomEvent("canvas-frame-report", { bubbles: true }));
-      }
+          if (render.success) {
+            targetFrame.dataset.frameReport = JSON.stringify(render.data.canvasFrameReport);
+            targetFrame.dispatchEvent(new CustomEvent("canvas-frame-report", { bubbles: true }));
+          }
+        }
 
-      const result = frameHeightMessage.safeParse(event.data);
+        if ("canvasFrameHeight" in payload) {
+          const result = frameHeightMessage.safeParse(payload);
 
-      if (result.success) {
-        setHeight(Math.max(40, Math.ceil(result.data.canvasFrameHeight)));
-        heightListener.current?.();
+          if (result.success) {
+            const nextHeight = Math.max(40, Math.ceil(result.data.canvasFrameHeight));
+            setHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+            heightListener.current?.();
+          }
+        }
 
         return;
       }
 
-      if (!canvasNavigation) return;
-      const pan = framePanMessage.safeParse(event.data);
+      if ("canvasFrameNavigate" in payload) {
+        const navigation = frameNavigationMessage.safeParse(payload);
 
-      if (pan.success) {
+        if (navigation.success) {
+          targetFrame.dispatchEvent(
+            new CustomEvent("canvas-navigate", {
+              bubbles: true,
+              detail: navigation.data.canvasFrameNavigate,
+            }),
+          );
+        }
+
+        return;
+      }
+
+      if (canvasNavigation && "canvasFramePan" in payload) {
+        const pan = framePanMessage.safeParse(payload);
+
+        if (!pan.success) return;
+
         stopPanRef.current();
         const target = targetFrame;
         const rect = target.getBoundingClientRect();
@@ -156,55 +234,7 @@ export const HtmlFrame = memo(function HtmlFrame({
         overlay.addEventListener("auxclick", (auxEvent) => auxEvent.preventDefault());
         window.addEventListener("blur", cleanupPan);
         document.body.append(overlay);
-
-        return;
       }
-
-      const wheel = frameWheelMessage.safeParse(event.data);
-
-      if (!wheel.success || targetFrame.clientWidth === 0 || targetFrame.clientHeight === 0) return;
-
-      const rect = targetFrame.getBoundingClientRect();
-      const input = wheel.data.canvasFrameWheel;
-      const board = targetFrame.closest(".cnv-board")?.getBoundingClientRect();
-
-      const geometry = [
-        window.screenX,
-        window.screenY,
-        window.innerWidth,
-        window.innerHeight,
-        window.outerWidth,
-        window.outerHeight,
-        window.devicePixelRatio,
-        board?.left ?? 0,
-        board?.top ?? 0,
-      ];
-
-      let anchor = wheelAnchor.current;
-
-      if (
-        anchor === null ||
-        anchor.pointerRevision !== input.pointerRevision ||
-        geometry.some((value, index) => value !== anchor?.geometry[index])
-      ) {
-        anchor = {
-          geometry,
-          pointerRevision: input.pointerRevision,
-          clientX: rect.left + (input.clientX * rect.width) / targetFrame.clientWidth,
-          clientY: rect.top + (input.clientY * rect.height) / targetFrame.clientHeight,
-        };
-        wheelAnchor.current = anchor;
-      }
-
-      targetFrame.dispatchEvent(
-        new WheelEvent("wheel", {
-          ...input,
-          bubbles: true,
-          cancelable: true,
-          clientX: anchor.clientX,
-          clientY: anchor.clientY,
-        }),
-      );
     };
 
     syncWindowListener();
@@ -214,16 +244,16 @@ export const HtmlFrame = memo(function HtmlFrame({
       unregisterRef.current();
       unregisterRef.current = () => {};
     };
-  }, [canvasNavigation, loaded?.generation, source, syncWindowListener]);
+  }, [canvasNavigation, loaded.generation, source, syncWindowListener]);
 
-  if (source === null)
+  if (!active && !loaded.source)
     return (
       <div className="cnv-frame-placeholder" aria-busy={active || undefined} style={{ height }} />
     );
 
   return (
     <iframe
-      key={loaded?.generation}
+      key={loaded.generation}
       ref={frame}
       className="cnv-frame"
       title={title}

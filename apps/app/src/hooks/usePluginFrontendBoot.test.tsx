@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mocks.systemConfigData = { generalSettings: {} };
   resetRouteContentPaintForTest();
-  window.history.replaceState(null, "", "/");
+  window.history.replaceState(null, "", "/settings");
 });
 
 afterEach(() => {
@@ -70,6 +70,13 @@ describe("usePluginFrontendBoot", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
+    expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
+  });
+
+  it("boots immediately on the root compose route", async () => {
+    window.history.replaceState(null, "", "/");
+    renderHook(() => usePluginFrontendBoot());
+    await flushMicrotasks();
     expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
   });
 

@@ -24,4 +24,65 @@ describe("GET /api/v1/system/config runtime identity", () => {
       },
     );
   });
+
+  it("omits default and resolved keybindings for compact or mobile boot while preserving overrides", async () => {
+    await withTestHarness(async (harness) => {
+      const save = await harness.app.request("/api/v1/settings/keyboard", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify([
+          {
+            command: "palette.open",
+            shortcut: {
+              key: "k",
+              mod: true,
+              meta: false,
+              control: false,
+              alt: false,
+              shift: true,
+            },
+          },
+        ]),
+      });
+
+      expect(save.status).toBe(200);
+
+      const compact = await harness.app.request("/api/v1/system/config", {
+        headers: { "x-omnyo-boot-compact": "1" },
+      });
+
+      expect(compact.status).toBe(200);
+      expect(await readJson(compact)).toMatchObject({
+        defaultKeybindings: [],
+        keybindings: [],
+        keybindingOverrides: [
+          expect.objectContaining({ command: "palette.open" }),
+        ],
+      });
+
+      const mobile = await harness.app.request("/api/v1/system/config", {
+        headers: { "x-omnyo-app-surface": "mobile" },
+      });
+
+      expect(mobile.status).toBe(200);
+      expect(await readJson(mobile)).toMatchObject({
+        defaultKeybindings: [],
+        keybindings: [],
+        keybindingOverrides: [
+          expect.objectContaining({ command: "palette.open" }),
+        ],
+      });
+
+      const legacy = await harness.app.request("/api/v1/system/config");
+      expect(legacy.status).toBe(200);
+
+      const legacyBody = (await readJson(legacy)) as {
+        defaultKeybindings: unknown[];
+        keybindings: unknown[];
+      };
+
+      expect(legacyBody.defaultKeybindings.length).toBeGreaterThan(0);
+      expect(legacyBody.keybindings.length).toBeGreaterThan(0);
+    });
+  });
 });

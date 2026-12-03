@@ -175,7 +175,11 @@ export function BrowserTabDeck({
   ]);
 
   const placement = resolveBrowserTabPlacement(target, windowTarget);
-  const savedWindowKey = placement === "check-saved-window" ? checkKey : null;
+
+  const savedWindowKey =
+    placement === "check-saved-window" && checkKey !== null
+      ? `${activeBrowserTab?.id ?? ""}:${checkKey}`
+      : null;
 
   const [savedWindowCheck, setSavedWindowCheck] =
     useState<SavedWindowCheck | null>(null);

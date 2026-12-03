@@ -52,6 +52,10 @@ export function frameData(
     .replaceAll(String.fromCharCode(0x2029), "\\u2029");
 }
 
+const frameDocCache = new Map<string, string>();
+
+const maxFrameDocCache = 128;
+
 export function frameDocument(
   html: string,
   variables: ReadonlyMap<string, string>,
@@ -63,10 +67,23 @@ export function frameDocument(
     .map(([name, value]) => `${name}:${value.replace(/[<>;{}]/gu, "")};`)
     .join("");
 
+  const scheme = /^(?:light|dark)(?: (?:light|dark))?$/u.test(colorScheme) ? colorScheme : "normal";
+  const cacheKey = `${scheme}\0${canvasNavigation ? "1" : "0"}\0${declarations}\0${html}\0${data ?? ""}`;
+  const cached = frameDocCache.get(cacheKey);
+
+  if (cached !== undefined) {
+    frameDocCache.delete(cacheKey);
+    frameDocCache.set(cacheKey, cached);
+
+    return cached;
+  }
+
   const aliases =
     "--brand:var(--canvas-accent,var(--primary));--chart-1:var(--canvas-accent,var(--primary));--chart-2:var(--success);--chart-3:var(--warning);--chart-4:var(--destructive);--chart-5:var(--attention);--chart-6:var(--muted-foreground);";
 
-  const scheme = /^(?:light|dark)(?: (?:light|dark))?$/u.test(colorScheme) ? colorScheme : "normal";
+  const navigationCss = canvasNavigation
+    ? "html,body{touch-action:pan-x pan-y;overscroll-behavior:none;}"
+    : "";
 
   const navigation = canvasNavigation
     ? `addEventListener("pointerdown",function(event){if(event.button!==1)return;event.preventDefault();event.stopImmediatePropagation();parent.postMessage({canvasFramePan:{clientX:event.clientX,clientY:event.clientY}},"*");},true);addEventListener("auxclick",function(event){if(event.button===1){event.preventDefault();event.stopImmediatePropagation();}},true);let pointerRevision=0;addEventListener("pointermove",function(event){if(event.movementX!==0||event.movementY!==0)pointerRevision+=1;});addEventListener("wheel",function(event){const control=event.target instanceof Element?event.target.closest("select,textarea,[contenteditable]:not([contenteditable='false'])"):null;if(event.defaultPrevented||(control&&(control.scrollHeight>control.clientHeight+1||control.scrollWidth>control.clientWidth+1))||(event.target instanceof Element&&event.target.closest("input[type='number']:focus")))return;event.preventDefault();parent.postMessage({canvasFrameWheel:{deltaX:event.deltaX,deltaY:event.deltaY,deltaMode:event.deltaMode,clientX:event.clientX,clientY:event.clientY,pointerRevision:pointerRevision,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey}},"*")},{passive:false});`
@@ -77,7 +94,17 @@ export function frameDocument(
       ? ""
       : `<script>(function(bound){window.canvasData=bound.data;window.canvasSources=bound.sources;})(${data});</script>`;
 
-  return `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme};${declarations}${aliases}}${canvasFrameStyles}</style>${dataScript}</head><body>${html}<script>(function(){let layoutRetries=0;function post(){const body=document.body;const box=body.getBoundingClientRect();if(innerWidth===0||box.width===0){if(layoutRetries<50){layoutRetries+=1;setTimeout(post,40);}return;}const styles=getComputedStyle(body);const height=Math.max(body.scrollHeight,box.height)+parseFloat(styles.marginTop)+parseFloat(styles.marginBottom);parent.postMessage({canvasFrameHeight:Math.max(1,Math.ceil(height)),canvasFrameReport:{text:body.innerText.slice(0,3500),overflowX:document.documentElement.scrollWidth>innerWidth+1,overflowY:document.documentElement.scrollHeight>innerHeight+1}},"*")}new ResizeObserver(post).observe(document.body);addEventListener("load",post);addEventListener("resize",post);post();addEventListener("click",function(event){const anchor=event.target instanceof Element?event.target.closest("a[href]"):null;const href=anchor&&anchor.getAttribute("href");if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!href||!href.startsWith("#canvas-node-"))return;event.preventDefault();parent.postMessage({canvasFrameNavigate:href.slice(13)},"*");});${navigation}})()</script></body></html>`;
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme};${declarations}${aliases}}${canvasFrameStyles}${navigationCss}</style>${dataScript}</head><body>${html}<script>(function(){let layoutRetries=0;let lastH=-1;let lastOx=false;let lastOy=false;let lastText="";function post(){const body=document.body;const box=body.getBoundingClientRect();if(innerWidth===0||box.width===0){if(layoutRetries<50){layoutRetries+=1;setTimeout(post,40);}return;}const styles=getComputedStyle(body);const height=Math.max(1,Math.ceil(Math.max(body.scrollHeight,box.height)+parseFloat(styles.marginTop)+parseFloat(styles.marginBottom)));const ox=document.documentElement.scrollWidth>innerWidth+1;const oy=document.documentElement.scrollHeight>innerHeight+1;const text=body.innerText.slice(0,3500);if(height===lastH&&ox===lastOx&&oy===lastOy&&text===lastText)return;lastH=height;lastOx=ox;lastOy=oy;lastText=text;parent.postMessage({canvasFrameHeight:height,canvasFrameReport:{text:text,overflowX:ox,overflowY:oy}},"*")}new ResizeObserver(post).observe(document.body);addEventListener("load",post);addEventListener("resize",post);post();addEventListener("click",function(event){const anchor=event.target instanceof Element?event.target.closest("a[href]"):null;const href=anchor&&anchor.getAttribute("href");if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!href||!href.startsWith("#canvas-node-"))return;event.preventDefault();parent.postMessage({canvasFrameNavigate:href.slice(13)},"*");});${navigation}})()</script></body></html>`;
+
+  frameDocCache.set(cacheKey, doc);
+
+  if (frameDocCache.size > maxFrameDocCache) {
+    const oldest = frameDocCache.keys().next().value;
+
+    if (oldest !== undefined) frameDocCache.delete(oldest);
+  }
+
+  return doc;
 }
 
 export const frameReportSchema = z.object({

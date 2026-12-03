@@ -180,7 +180,11 @@ const noPhasesWorkflow: TimelineRow = workflowRow({
   workflow: {
     phases: [],
     agents: runningSnapshot.agents.map((agent) => {
-      const { phaseIndex, phaseTitle, ...rest } = agent;
+      const {
+        phaseIndex: _phaseIndex,
+        phaseTitle: _phaseTitle,
+        ...rest
+      } = agent;
 
       return rest;
     }),

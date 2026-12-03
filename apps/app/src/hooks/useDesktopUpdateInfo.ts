@@ -11,7 +11,7 @@ interface DesktopUpdateInfo {
   isDesktop: boolean;
 }
 
-let cachedDesktopInfo: OmnyoDesktopInfo | null = null;
+const cachedDesktopInfoByApi = new WeakMap<OmnyoDesktopApi, OmnyoDesktopInfo>();
 
 export function useDesktopUpdateInfo(): DesktopUpdateInfo {
   const [desktopApi] = useState<OmnyoDesktopApi | null>(() =>
@@ -19,7 +19,9 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
   );
 
   const [desktopInfo, setDesktopInfo] = useState<OmnyoDesktopInfo | null>(() =>
-    desktopApi === null ? null : cachedDesktopInfo,
+    desktopApi === null
+      ? null
+      : (cachedDesktopInfoByApi.get(desktopApi) ?? null),
   );
 
   useEffect(() => {
@@ -33,7 +35,7 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
     void api
       .getInfo()
       .then((info) => {
-        cachedDesktopInfo = info;
+        cachedDesktopInfoByApi.set(api, info);
 
         if (mounted) {
           setDesktopInfo(info);
@@ -42,7 +44,7 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
       .catch(() => undefined);
 
     const unsubscribe = api.onChange((info) => {
-      cachedDesktopInfo = info;
+      cachedDesktopInfoByApi.set(api, info);
       setDesktopInfo(info);
     });
 

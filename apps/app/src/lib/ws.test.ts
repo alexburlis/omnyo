@@ -67,6 +67,7 @@ import {
   REALTIME_PONG_TIMEOUT_MS,
   REALTIME_RESUME_HIDDEN_THRESHOLD_MS,
   REALTIME_RESUME_PONG_TIMEOUT_MS,
+  REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS,
   WebSocketManager,
   type WebSocketConnectedEvent,
   type WebSocketManagerBrowserEvents,
@@ -488,6 +489,9 @@ describe("WebSocketManager liveness", () => {
 
     expect(pingCount(socket)).toBe(1);
     vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
     expect(fakeSocketState.instances).toHaveLength(2);
   });
 
@@ -506,11 +510,14 @@ describe("WebSocketManager liveness", () => {
       changes: ["events-appended"],
     });
     vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
 
     expect(fakeSocketState.instances).toHaveLength(2);
   });
 
-  it("reconnects a silent socket 1.5 s after a resume probe, not after 5 s", () => {
+  it("reconnects a silent socket after two missed resume probes (1.5 s + 2.5 s)", () => {
     const { browserEvents, socket } = createLiveManager();
 
     browserEvents.setVisible(false);
@@ -521,7 +528,81 @@ describe("WebSocketManager liveness", () => {
     vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS - 100);
     expect(fakeSocketState.instances).toHaveLength(1);
     vi.advanceTimersByTime(100);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS - 100);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    vi.advanceTimersByTime(100);
     expect(fakeSocketState.instances).toHaveLength(2);
+  });
+
+  it("keeps the socket open when a delayed pong answers the second wake probe and resets strikes", () => {
+    const { browserEvents, socket } = createLiveManager();
+
+    browserEvents.setVisible(false);
+    vi.advanceTimersByTime(REALTIME_PING_INTERVAL_MS * 4);
+    browserEvents.setVisible(true);
+    expect(pingCount(socket)).toBe(1);
+
+    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS - 200);
+    receive(socket, { type: "pong" });
+    vi.advanceTimersByTime(1_000);
+    expect(fakeSocketState.instances).toHaveLength(1);
+
+    browserEvents.goOnline();
+    expect(pingCount(socket)).toBe(3);
+    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(4);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(2);
+  });
+
+  it("deduplicates online and visibility resume probes while one is in flight", () => {
+    const { browserEvents, socket } = createLiveManager();
+
+    browserEvents.setVisible(false);
+    vi.advanceTimersByTime(REALTIME_PING_INTERVAL_MS * 4);
+    browserEvents.setVisible(true);
+    expect(pingCount(socket)).toBe(1);
+
+    browserEvents.goOnline();
+    expect(pingCount(socket)).toBe(1);
+
+    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+
+    browserEvents.goOnline();
+    expect(pingCount(socket)).toBe(2);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(2);
+  });
+
+  it("resets wake probe strikes if the tab becomes hidden before retry expiry", () => {
+    const { browserEvents, socket } = createLiveManager();
+
+    browserEvents.setVisible(false);
+    vi.advanceTimersByTime(REALTIME_PING_INTERVAL_MS * 4);
+    browserEvents.setVisible(true);
+    expect(pingCount(socket)).toBe(1);
+
+    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(pingCount(socket)).toBe(2);
+
+    browserEvents.setVisible(false);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS * 2);
+    expect(fakeSocketState.instances).toHaveLength(1);
+
+    browserEvents.setVisible(true);
+    expect(pingCount(socket)).toBe(3);
+    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(4);
   });
 
   it("shortens a pending interval pong timer when a resume probe fires", () => {
@@ -533,6 +614,9 @@ describe("WebSocketManager liveness", () => {
     expect(pingCount(socket)).toBe(2);
 
     vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(3);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
     expect(fakeSocketState.instances).toHaveLength(2);
   });
 
@@ -542,9 +626,12 @@ describe("WebSocketManager liveness", () => {
     vi.advanceTimersByTime(REALTIME_PING_INTERVAL_MS - 100);
     browserEvents.goOnline();
     vi.advanceTimersByTime(100);
-    expect(pingCount(socket)).toBe(2);
+    expect(pingCount(socket)).toBe(1);
 
     vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS - 100);
+    expect(fakeSocketState.instances).toHaveLength(1);
+    expect(pingCount(socket)).toBe(2);
+    vi.advanceTimersByTime(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
     expect(fakeSocketState.instances).toHaveLength(2);
   });
 
@@ -743,7 +830,9 @@ describe("WebSocketManager connection status", () => {
     browserEvents.setVisible(false);
     vi.advanceTimersByTime(3 * 60 * 60 * 1_000);
     browserEvents.setVisible(true);
-    vi.advanceTimersByTime(REALTIME_RESUME_PONG_TIMEOUT_MS);
+    vi.advanceTimersByTime(
+      REALTIME_RESUME_PONG_TIMEOUT_MS + REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS,
+    );
 
     expect(manager.getConnectionStatus()).toEqual({
       state: "reconnecting",

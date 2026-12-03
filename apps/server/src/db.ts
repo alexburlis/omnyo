@@ -10,10 +10,16 @@ import type {
   DbConnection,
   MigrationWarningLogger,
   SlowDbQueryLogger,
+  WalCheckpointWarning,
 } from "@omnyo/db";
 import type { Logger } from "@omnyo/logger";
 
+interface WalCheckpointWarningLogger {
+  warn(fields: WalCheckpointWarning, message: string): void;
+}
+
 type InitDbLogger = MigrationWarningLogger &
+  WalCheckpointWarningLogger &
   SlowDbQueryLogger &
   Pick<Logger, "error" | "info">;
 
@@ -41,6 +47,11 @@ export function initDb(
         options.logger?.error(
           { err: error },
           "Database checkpoint worker failed",
+        ),
+      onWarn: (warning) =>
+        options.logger?.warn(
+          warning,
+          `SQLite WAL checkpoint stalled (${warning.uncheckpointedPages} uncheckpointed pages for ${warning.stalledMs}ms)`,
         ),
     },
     slowQueryLogger: options.logger,

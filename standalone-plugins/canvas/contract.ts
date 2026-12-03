@@ -1,9 +1,10 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { projectRpc } from "./project-contract";
-import { boardAddressSchema } from "./board-contract";
+import { boardKeySchema, projectRpc } from "./project-contract";
+import { boardAddressSchema, boardReferenceSchema } from "./board-contract";
 import { workspaceRpc } from "./workspace-contract";
-import { nodeBindingSchema, sourceIdSchema } from "./source-contract.ts";
+import { nodeBindingSchema, sourceIdSchema, sourceStateSchema } from "./source-contract.ts";
+import { mediaManifestSchema } from "./media-contract";
 
 const singleLineControls = /\p{Cc}/u;
 
@@ -532,6 +533,28 @@ export const modeSchema = z.object({
 
 export type CanvasMode = z.infer<typeof modeSchema>;
 
+export const boardBatchInputSchema = z.object({
+  boards: z.array(boardReferenceSchema).min(1).max(64),
+  includeSources: z.boolean().optional(),
+  includeMedia: z.boolean().optional(),
+});
+
+export const boardBatchEntrySchema = z.object({
+  key: boardKeySchema,
+  board: boardSchema.nullable(),
+  sources: z.array(sourceStateSchema).optional(),
+});
+
+export const boardBatchMediaSchema = z.object({
+  assetId: z.string(),
+  manifest: mediaManifestSchema,
+});
+
+export const boardBatchOutputSchema = z.object({
+  entries: z.array(boardBatchEntrySchema),
+  media: z.array(boardBatchMediaSchema),
+});
+
 export const rpcContract = defineRpcContract({
   ...workspaceRpc,
   ...projectRpc,
@@ -592,6 +615,10 @@ export const rpcContract = defineRpcContract({
   "board.get": {
     input: threadInput,
     output: z.object({ board: boardSchema.nullable() }),
+  },
+  "board.batch": {
+    input: boardBatchInputSchema,
+    output: boardBatchOutputSchema,
   },
   "board.compose": {
     input: threadInput.safeExtend(composeInputSchema.shape),

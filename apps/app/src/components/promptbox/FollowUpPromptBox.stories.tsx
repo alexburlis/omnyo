@@ -372,7 +372,7 @@ function PromptStage({ children }: { children: ReactNode }) {
   return (
     <div className="w-full min-w-0 bg-background">
       <PageShell
-        shellClassName="!mx-0 !mt-0 !h-auto !min-h-0 !flex-none md:!mx-0 md:!mt-0"
+        shellClassName="!mx-0 !mb-0 !mt-0 !h-auto !min-h-0 !flex-none md:!mx-0 md:!mb-0 md:!mt-0"
         scrollAreaClassName="hidden"
         footerClassName="chat-prompt-box"
         footer={children}

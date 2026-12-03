@@ -1,44 +1,10 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { MAX_IMPORT_ATTACHMENT_BYTES } from "./contract-shared";
 
-export const TEAM_CHAT_PLUGIN_ID = "team-chat";
-
-export const GENERAL_CHANNEL_ID = "ch_general";
-
-export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-
-export const MAX_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
-
-export const MAX_IMPORT_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
-
-export const DEFAULT_IMPORT_ATTACHMENT_BYTES = 100 * 1024 * 1024;
-
-export const DEFAULT_IMPORT_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
-
-export const MIN_IMPORT_DISK_RESERVE_BYTES = 10 * 1024 * 1024 * 1024;
-
-export const MAX_IMPORT_ZIP_BYTES = 4 * 1024 * 1024 * 1024;
-
-export const INLINE_RASTER_MIMES = new Map<string, string>([
-  ["png", "image/png"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["webp", "image/webp"],
-  ["gif", "image/gif"],
-]);
-
-export const QUICK_REACTION_EMOJIS = [
-  "👍",
-  "❤️",
-  "😂",
-  "🚀",
-  "👀",
-  "✅",
-] as const;
+export * from "./contract-shared";
 
 export const channelKindSchema = z.enum(["public", "private", "dm"]);
-
-export type ChannelKind = z.infer<typeof channelKindSchema>;
 
 export const teamProfileInputSchema = z.object({
   userId: z.string().min(1),
@@ -48,8 +14,6 @@ export const teamProfileInputSchema = z.object({
   role: z.enum(["owner", "member"]).optional(),
 });
 
-export type TeamProfileInput = z.infer<typeof teamProfileInputSchema>;
-
 export const teamProfileSourceSchema = z.enum([
   "omnyo",
   "slack_import",
@@ -57,15 +21,11 @@ export const teamProfileSourceSchema = z.enum([
   "slack_external",
 ]);
 
-export type TeamProfileSource = z.infer<typeof teamProfileSourceSchema>;
-
 export const slackClaimStateSchema = z.enum([
   "unclaimed",
   "public_only",
   "verified",
 ]);
-
-export type SlackClaimState = z.infer<typeof slackClaimStateSchema>;
 
 export const teamProfileSchema = z.object({
   userId: z.string().min(1),
@@ -84,8 +44,6 @@ export const teamProfileSchema = z.object({
   timezone: z.string().nullable().optional(),
 });
 
-export type TeamProfile = z.infer<typeof teamProfileSchema>;
-
 export const attachmentSummarySchema = z.object({
   id: z.string(),
   channelId: z.string(),
@@ -101,16 +59,12 @@ export const attachmentSummarySchema = z.object({
   downloadUrl: z.string(),
 });
 
-export type AttachmentSummary = z.infer<typeof attachmentSummarySchema>;
-
 export const reactionSummarySchema = z.object({
   emoji: z.string(),
   count: z.number().int(),
   userIds: z.array(z.string()),
   reactedByMe: z.boolean(),
 });
-
-export type ReactionSummary = z.infer<typeof reactionSummarySchema>;
 
 export const channelBookmarkSchema = z.object({
   id: z.string(),
@@ -123,8 +77,6 @@ export const channelBookmarkSchema = z.object({
   createdAt: z.number().int(),
 });
 
-export type ChannelBookmark = z.infer<typeof channelBookmarkSchema>;
-
 export const userGroupSchema = z.object({
   id: z.string(),
   handle: z.string(),
@@ -135,8 +87,6 @@ export const userGroupSchema = z.object({
   createdAt: z.number().int(),
 });
 
-export type UserGroupSummary = z.infer<typeof userGroupSchema>;
-
 export const customEmojiSchema = z.object({
   name: z.string(),
   imageUrl: z.string(),
@@ -144,8 +94,6 @@ export const customEmojiSchema = z.object({
   createdBy: z.string(),
   createdAt: z.number().int(),
 });
-
-export type CustomEmojiSummary = z.infer<typeof customEmojiSchema>;
 
 export const messageSummarySchema = z.object({
   id: z.string(),
@@ -169,8 +117,6 @@ export const messageSummarySchema = z.object({
   pinnedBy: z.string().nullable().optional(),
   pinnedAt: z.number().int().nullable().optional(),
 });
-
-export type MessageSummary = z.infer<typeof messageSummarySchema>;
 
 export const channelSummarySchema = z.object({
   id: z.string(),
@@ -197,8 +143,6 @@ export const channelSummarySchema = z.object({
   bookmarks: z.array(channelBookmarkSchema).optional(),
 });
 
-export type ChannelSummary = z.infer<typeof channelSummarySchema>;
-
 export const threadEntrySchema = z.object({
   rootMessage: messageSummarySchema,
   channelId: z.string(),
@@ -210,13 +154,12 @@ export const threadEntrySchema = z.object({
   replies: z.array(messageSummarySchema),
 });
 
-export type ThreadEntry = z.infer<typeof threadEntrySchema>;
-
 export const bootstrapInputSchema = z
   .object({
     profiles: z.array(teamProfileInputSchema).optional(),
     displayName: z.string().optional(),
     handle: z.string().optional(),
+    initialChannelId: z.string().min(1).optional(),
   })
   .nullable()
   .optional();
@@ -226,8 +169,6 @@ export const slackImportScopeSchema = z.enum([
   "full_with_private_and_dms",
 ]);
 
-export type SlackImportScope = z.infer<typeof slackImportScopeSchema>;
-
 export const slackImportStatusSchema = z.enum([
   "uploaded",
   "scanned",
@@ -236,8 +177,6 @@ export const slackImportStatusSchema = z.enum([
   "failed",
   "cancelled",
 ]);
-
-export type SlackImportJobStatus = z.infer<typeof slackImportStatusSchema>;
 
 export const slackPrescanChannelSchema = z.object({
   slackChannelId: z.string(),
@@ -253,8 +192,6 @@ export const slackPrescanChannelSchema = z.object({
   pinCount: z.number().int().optional(),
   bookmarkCount: z.number().int().optional(),
 });
-
-export type SlackPrescanChannel = z.infer<typeof slackPrescanChannelSchema>;
 
 export const slackPrescanSummarySchema = z.object({
   slackTeamId: z.string(),
@@ -289,8 +226,6 @@ export const slackPrescanSummarySchema = z.object({
   channels: z.array(slackPrescanChannelSchema),
 });
 
-export type SlackPrescanSummary = z.infer<typeof slackPrescanSummarySchema>;
-
 export const slackImportProgressSchema = z.object({
   phase: z.string(),
   processedChannels: z.number().int(),
@@ -302,8 +237,6 @@ export const slackImportProgressSchema = z.object({
   skippedFiles: z.number().int(),
   currentChannelName: z.string().nullable(),
 });
-
-export type SlackImportProgress = z.infer<typeof slackImportProgressSchema>;
 
 export const slackImportJobSchema = z.object({
   id: z.string(),
@@ -321,8 +254,6 @@ export const slackImportJobSchema = z.object({
   updatedAt: z.number().int(),
   completedAt: z.number().int().nullable(),
 });
-
-export type SlackImportJob = z.infer<typeof slackImportJobSchema>;
 
 export const slackIdentitySummarySchema = z.object({
   slackTeamId: z.string(),
@@ -344,8 +275,6 @@ export const slackIdentitySummarySchema = z.object({
   dmCount: z.number().int(),
 });
 
-export type SlackIdentitySummary = z.infer<typeof slackIdentitySummarySchema>;
-
 export const bootstrapOutputSchema = z.object({
   currentUserId: z.string(),
   currentUserRole: z.enum(["owner", "member"]),
@@ -362,9 +291,14 @@ export const bootstrapOutputSchema = z.object({
   slackImportStatus: z
     .enum(["idle", "scanned", "running", "completed", "failed", "cancelled"])
     .optional(),
+  initialChannelMessages: z
+    .object({
+      channelId: z.string(),
+      messages: z.array(messageSummarySchema),
+      hasMore: z.boolean(),
+    })
+    .optional(),
 });
-
-export type TeamChatBootstrap = z.infer<typeof bootstrapOutputSchema>;
 
 export const searchResultItemSchema = z.object({
   message: messageSummarySchema,
@@ -372,8 +306,6 @@ export const searchResultItemSchema = z.object({
   channelKind: channelKindSchema,
   snippet: z.string(),
 });
-
-export type SearchResultItem = z.infer<typeof searchResultItemSchema>;
 
 export const teamChatRpcContract = defineRpcContract({
   bootstrap: {

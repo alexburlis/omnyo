@@ -287,3 +287,27 @@ it("keeps image panning out of the containing panel's dismiss gesture", () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
   vi.unstubAllGlobals();
 });
+
+it("renders placeholderSrc immediately behind the original until onLoad fires", () => {
+  render(
+    <ImageLightbox
+      imageSrc="/full.png"
+      placeholderSrc="/thumb-640.webp"
+      imageAlt="Full image"
+      title="Image preview"
+      onClose={() => {}}
+    />,
+  );
+
+  const dialog = screen.getByRole("dialog", { name: "Image preview" });
+  const placeholder = dialog.querySelector('img[aria-hidden="true"]');
+  expect(placeholder?.getAttribute("src")).toBe("/thumb-640.webp");
+
+  const fullImage = screen.getByRole("img", { name: "Full image" });
+  expect(fullImage.getAttribute("src")).toBe("/full.png");
+  expect(fullImage.className).toContain("opacity-0");
+
+  fireEvent.load(fullImage);
+  expect(dialog.querySelector('img[aria-hidden="true"]')).toBeNull();
+  expect(fullImage.className).not.toContain("opacity-0");
+});

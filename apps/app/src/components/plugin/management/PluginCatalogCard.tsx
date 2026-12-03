@@ -102,6 +102,7 @@ export function PluginCatalogCard({
 
   const installedPlugin = usePluginList({
     enabled: entry.installed,
+    full: true,
   }).data?.plugins.find((plugin) => plugin.id === entry.pluginId);
 
   return (

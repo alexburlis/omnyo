@@ -7,10 +7,12 @@ import {
 } from "react";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { InlineImageGalleryContext } from "@/components/ui/inline-image-gallery-context";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
 
 interface GalleryImage {
   key: string;
   src: string;
+  placeholderSrc?: string;
   alt: string;
 }
 
@@ -92,12 +94,16 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
     for (const image of timelineRef.current?.querySelectorAll<HTMLImageElement>(
       "img[data-markdown-image]",
     ) ?? []) {
+      const originalAttr =
+        image.getAttribute("data-markdown-image-original-src") ??
+        image.getAttribute("src");
+
       const identity = JSON.stringify([
         image
           .closest("[data-timeline-row-id]")
           ?.getAttribute("data-timeline-row-id"),
         image.getAttribute("data-markdown-image-offset") ?? [
-          image.getAttribute("src"),
+          originalAttr,
           image.alt,
         ],
       ]);
@@ -106,9 +112,19 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
       occurrences.set(identity, occurrence + 1);
 
       if (isEligible(image)) {
+        const previewSrc =
+          image.currentSrc || image.getAttribute("src") || image.src;
+
+        const originalSrc =
+          image.getAttribute("data-markdown-image-original-src") ||
+          previewSrc;
+
         images.set(image, {
           key: `${identity}:${occurrence}`,
-          src: image.currentSrc || image.src,
+          src: originalSrc,
+          ...(previewSrc && previewSrc !== originalSrc
+            ? { placeholderSrc: previewSrc }
+            : {}),
           alt: image.alt,
         });
       }
@@ -203,6 +219,12 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
 
   const selected = gallery?.images[gallery.index];
 
+  useEffect(() => {
+    if (!gallery) return;
+    prefetchImageUrl(gallery.images[gallery.index - 1]?.src);
+    prefetchImageUrl(gallery.images[gallery.index + 1]?.src);
+  }, [gallery]);
+
   return (
     <InlineImageGalleryContext.Provider value={openImage}>
       <div ref={timelineRef} className="contents">
@@ -210,6 +232,7 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
       </div>
       <ImageLightbox
         imageSrc={selected?.src ?? null}
+        placeholderSrc={selected?.placeholderSrc ?? null}
         imageAlt={selected?.alt ?? "Image"}
         title="Timeline image preview"
         hasMultipleImages={gallery !== null && gallery.images.length > 1}

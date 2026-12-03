@@ -5,6 +5,10 @@ import {
   shouldCreateProcessGroup,
   type ProcessStopResult,
 } from "./process-group.js";
+import {
+  resolveWorkloadQosLaunch,
+  type WorkloadQosClamp,
+} from "./workload-qos.js";
 
 export interface PortableFileRunOptions {
   cwd: string;
@@ -13,6 +17,7 @@ export interface PortableFileRunOptions {
   timeout?: number;
   signal?: AbortSignal;
   input?: string;
+  qosClamp?: WorkloadQosClamp | null;
   onStderr?: (chunk: string) => void;
 }
 
@@ -40,22 +45,28 @@ export async function execPortableFileInThread(
     });
   }
 
-  const subprocess = execa(
-    process.platform === "win32" ? command : executable,
+  const baseCommand = process.platform === "win32" ? command : executable;
+
+  const launch = resolveWorkloadQosLaunch({
+    command: baseCommand,
     args,
-    {
-      cwd: options.cwd,
-      env: options.env,
-      extendEnv: false,
-      encoding: "buffer",
-      stripFinalNewline: false,
-      maxBuffer: options.maxBuffer,
-      input: options.input ?? "",
-      detached: shouldCreateProcessGroup(),
-      forceKillAfterDelay: 1_000,
-      reject: false,
-    },
-  );
+    cwd: options.cwd,
+    env: options.env,
+    ...(options.qosClamp === undefined ? {} : { qosClamp: options.qosClamp }),
+  });
+
+  const subprocess = execa(launch.command, launch.args, {
+    cwd: options.cwd,
+    env: options.env,
+    extendEnv: false,
+    encoding: "buffer",
+    stripFinalNewline: false,
+    maxBuffer: options.maxBuffer,
+    input: options.input ?? "",
+    detached: shouldCreateProcessGroup(),
+    forceKillAfterDelay: 1_000,
+    reject: false,
+  });
 
   const stopProcess = createProcessStop(subprocess);
   let stopPromise: Promise<ProcessStopResult> | undefined;

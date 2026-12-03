@@ -1181,4 +1181,70 @@ describe("thread host-file thumbnails", () => {
       expect(response.headers.get("etag")).toBe(THUMBNAIL_TAG);
     });
   });
+
+  it("serves fast WebP thumbnails with cache-control and coalesces remote reads across widths", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session, thread, environment } = seedThreadFixture(harness);
+      const path = "/tmp/thumbnails/coalesced.png";
+      const storageRoot = `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`;
+      const workspacePath = `${environment.path}/diagram.png`;
+      const storageFilePath = `${storageRoot}/preview.png`;
+
+      const bytes = await imagePattern(1400, 700);
+      expect(bytes.length).toBeGreaterThan(HOST_FILE_CHUNK_MAX_BYTES);
+
+      const commands = serveFiles(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        files: new Map([
+          [path, { bytes, mimeType: "image/png" }],
+          [workspacePath, { bytes, mimeType: "image/png" }],
+          [storageFilePath, { bytes, mimeType: "image/png" }],
+        ]),
+      });
+
+      const hostUrl = `/api/v1/threads/${thread.id}/host-files${path}`;
+
+      const [fast320, fast640] = await Promise.all([
+        harness.app.request(`${hostUrl}?thumbnailWidth=320&thumbnailMode=fast`),
+        harness.app.request(`${hostUrl}?thumbnailWidth=640&thumbnailMode=fast`),
+      ]);
+
+      expect(fast320.status).toBe(200);
+      expect(fast640.status).toBe(200);
+      expect(fast320.headers.get("content-type")).toBe("image/webp");
+      expect(fast640.headers.get("cache-control")).toBe(
+        "private, max-age=60, stale-while-revalidate=86400",
+      );
+      expect(fast640.headers.get("etag")).toBe(`W/"file-${REVISION}-w640-f1"`);
+
+      expect(
+        chunkLengths(commands, path).filter((length) => length > 0),
+      ).toHaveLength(Math.ceil(bytes.length / HOST_FILE_CHUNK_MAX_BYTES));
+
+      const fast640Bytes = Buffer.from(await fast640.arrayBuffer());
+
+      const lossless640 = await harness.app.request(
+        `${hostUrl}?thumbnailWidth=640&thumbnailMode=lossless`,
+      );
+
+      const losslessBytes = Buffer.from(await lossless640.arrayBuffer());
+
+      expect(fast640Bytes.length).toBeLessThan(losslessBytes.length);
+
+      const envThumb = await harness.app.request(
+        `/api/v1/environments/${environment.id}/files/diagram.png?thumbnailWidth=320&thumbnailMode=fast`,
+      );
+
+      expect(envThumb.status).toBe(200);
+      expect(envThumb.headers.get("content-type")).toBe("image/webp");
+
+      const storageThumb = await harness.app.request(
+        `/api/v1/threads/${thread.id}/thread-storage/files/preview.png?thumbnailWidth=320&thumbnailMode=fast`,
+      );
+
+      expect(storageThumb.status).toBe(200);
+      expect(storageThumb.headers.get("content-type")).toBe("image/webp");
+    });
+  });
 });

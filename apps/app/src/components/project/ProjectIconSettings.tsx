@@ -131,7 +131,7 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
         >
           {preparing ? "Preparing…" : "Change icon"}
         </Button>
-        {project.customIcon ? (
+        {project.customIcon || project.customIconUrl ? (
           <Button
             variant="ghost"
             size="sm"

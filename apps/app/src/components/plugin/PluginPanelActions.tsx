@@ -1,12 +1,9 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import type { PluginPanelActionOpenOptions } from "@omnyo/plugin-sdk";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
-import {
-  usePluginSlots,
-  type PluginNewThreadPanelActionSlot,
-  type PluginThreadPanelActionSlot,
-} from "@/lib/plugin-slots";
+import { usePluginSlots, type PluginNewThreadPanelActionSlot, type PluginThreadPanelActionSlot } from "@/lib/plugin-slots";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import type { PluginPanelFixedPanelTab } from "@/lib/fixed-panel-tabs-state";
 import {
   parsePersistedPluginPanelParams,
@@ -367,6 +364,9 @@ function FileOpenerTabContent({
   tab: PluginPanelFixedPanelTab;
 }) {
   const { fileOpeners } = usePluginSlots();
+  useEffect(() => {
+    activatePluginDeferredSurface("file-opener");
+  }, []);
 
   const replacement = resolveReplacement(
     fileOpeners,

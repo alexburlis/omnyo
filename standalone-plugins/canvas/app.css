@@ -288,6 +288,34 @@
   contain: strict;
 }
 
+.cnv-board[data-canvas-grid="true"] .cnv-grid {
+  display: none;
+}
+
+.cnv-grid-canvas,
+.cnv-edges-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  contain: strict;
+}
+
+.cnv-board:is([data-dragging="true"], [data-interacting="true"]) .cnv-frame {
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .cnv-board .cnv-node:not([data-selected="true"]) .cnv-frame {
+    pointer-events: none;
+  }
+}
+
+.cnv-board[data-interacting="true"] .cnv-island {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+
 .cnv-world {
   position: absolute;
   left: 0;

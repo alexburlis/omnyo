@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Worker } from "node:worker_threads";
+import type { WalCheckpointWarning } from "../src/background-checkpoint.js";
 import { createConnection } from "../src/connection.js";
 import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
@@ -401,6 +402,66 @@ it("terminates the checkpoint worker if disabling wal_autocheckpoint fails on re
     vi.restoreAllMocks();
 
     if (sqlite.open) sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("emits throttled passive WAL stall warnings without truncating while a reader holds a snapshot", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+  const warnings: WalCheckpointWarning[] = [];
+
+  const db = createConnection(path, {
+    backgroundCheckpoint: {
+      onError: (error) => errors.push(error),
+      onWarn: (warning) => warnings.push(warning),
+      intervalMs: 40,
+      warnThresholdPages: 16,
+      warnStallMs: 120,
+      warnThrottleMs: 10_000,
+    },
+  }).$client;
+
+  const reader = createConnection(path).$client;
+
+  try {
+    await until(() => db.pragma("wal_autocheckpoint", { simple: true }) === 0);
+    db.exec("CREATE TABLE stall_warn_test (value BLOB)");
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM stall_warn_test").get();
+    db.transaction(() => {
+      db.prepare("INSERT INTO stall_warn_test VALUES (?)").run(
+        Buffer.alloc(1024 * 1024, 3),
+      );
+    }).immediate();
+
+    await until(() => warnings.length > 0);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.uncheckpointedPages).toBeGreaterThan(16);
+    expect(warnings[0]?.stalledMs).toBeGreaterThanOrEqual(100);
+
+    await setTimeout(200);
+    expect(warnings).toHaveLength(1);
+
+    reader.exec("ROLLBACK");
+    await until(() => {
+      const rows = db.pragma("wal_checkpoint(PASSIVE)") as Array<{
+        log: number;
+        checkpointed: number;
+      }>;
+
+      const row = rows[0];
+
+      return (
+        row !== undefined && (row.log <= 0 || row.log - row.checkpointed <= 16)
+      );
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    reader.close();
+
+    if (db.open) db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

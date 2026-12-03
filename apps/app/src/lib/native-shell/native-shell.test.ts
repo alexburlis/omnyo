@@ -266,6 +266,29 @@ describe("shellOpenExternal", () => {
   });
 });
 
+it("sets data-native-platform on the document root and clears it on unmount", () => {
+  installShell({ platform: "ios" });
+
+  const { unmount } = render(
+    createElement(MemoryRouter, null, createElement(NativeShellReporter)),
+  );
+
+  expect(document.documentElement.dataset.nativePlatform).toBe("ios");
+  unmount();
+  expect(document.documentElement.dataset.nativePlatform).toBeUndefined();
+
+  removeNativeShellForTest();
+  installShell({ platform: "android" });
+
+  const androidView = render(
+    createElement(MemoryRouter, null, createElement(NativeShellReporter)),
+  );
+
+  expect(document.documentElement.dataset.nativePlatform).toBe("android");
+  androidView.unmount();
+  expect(document.documentElement.dataset.nativePlatform).toBeUndefined();
+});
+
 it("applies native bottom insets to portaled UI and updates them when the safe area changes", () => {
   installShell({
     platform: "android",

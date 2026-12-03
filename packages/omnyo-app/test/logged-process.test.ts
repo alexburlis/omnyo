@@ -187,8 +187,8 @@ describe("spawnLoggedProcess", () => {
 });
 
 describe("macOS QoS clamp", () => {
-  it("clamps only the host daemon, which owns chat and tool processes", () => {
-    expect(managedProcessQosClamp("daemon")).toBe("utility");
+  it("leaves both server and host daemon unclamped at Interactive priority", () => {
+    expect(managedProcessQosClamp("daemon")).toBeUndefined();
     expect(managedProcessQosClamp("server")).toBeUndefined();
   });
 

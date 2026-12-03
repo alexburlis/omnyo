@@ -45,6 +45,7 @@ export const REDACTED_NAMES = [
   "ASC_PRIVATE_KEY_BASE64",
   "ASC_KEY_ID",
   "ASC_ISSUER_ID",
+  "PUBLIC_ASSET_UPLOAD_TOKEN",
 ];
 
 const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [--credential-overlay PATH] [--output-dir PATH]
@@ -428,7 +429,13 @@ async function verifyPrepared(effects, outputDirectory, identity, repository) {
     );
 }
 
-export function buildSteps({ root, outputDirectory, identity, repository }) {
+export function buildSteps({
+  root,
+  outputDirectory,
+  identity,
+  repository,
+  env = process.env,
+}) {
   const desktop = join(root, "apps/desktop");
   const app = join(desktop, "release/mac-arm64/Omnyo.app");
   const zipName = archiveName(identity);
@@ -747,6 +754,24 @@ export function buildSteps({ root, outputDirectory, identity, repository }) {
           { cwd: root, timeoutMs: 20 * MINUTE },
         ),
         verifyDownload(ALIAS_ASSET_NAME, preparedZip),
+        ...(typeof env.PUBLIC_ASSET_UPLOAD_TOKEN === "string" &&
+        env.PUBLIC_ASSET_UPLOAD_TOKEN.trim().length > 0
+          ? [
+              exec(
+                [
+                  process.execPath,
+                  join(root, "scripts/upload-relay-public-assets.mjs"),
+                  "--dist",
+                  join(outputDirectory, "runtime/app/dist"),
+                  "--relay-url",
+                  (
+                    env.OMNYO_RELAY_ASSET_UPLOAD_URL || "https://omnyo.link"
+                  ).trim(),
+                ],
+                { cwd: root, redact: true, timeoutMs: 5 * MINUTE },
+              ),
+            ]
+          : []),
         recheckSourceAndFeed(
           "recheck the release source and feed before updating the feed",
         ),
@@ -858,6 +883,7 @@ export async function runRelease({
       outputDirectory,
       identity,
       repository: destination,
+      env,
     }),
     options.mode,
   );

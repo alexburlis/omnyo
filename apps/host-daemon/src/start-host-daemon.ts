@@ -3,7 +3,10 @@ import { dirname } from "node:path";
 import { loadHostDaemonStartConfig } from "@omnyo/config/host-daemon";
 import { admitConfiguredOmnyoStateWrites } from "@omnyo/config/omnyo-state-startup";
 import { createLogger } from "@omnyo/logger";
-import { enableProcessLauncherWorker } from "@omnyo/process-utils";
+import {
+  enableProcessLauncherWorker,
+  setDefaultWorkloadQosClamp,
+} from "@omnyo/process-utils";
 import type { ProcessErrorReportingStatus } from "@omnyo/process-utils/error-reporting";
 import { createHostDaemonApp } from "./app.js";
 import {
@@ -44,6 +47,7 @@ interface StartHostDaemonOptions {
 export async function startHostDaemon(
   options: StartHostDaemonOptions,
 ): Promise<HostDaemon> {
+  setDefaultWorkloadQosClamp("utility");
   const resolvedConfig = loadHostDaemonStartConfig({});
   const dataDir = resolvedConfig.dataDir;
   await admitConfiguredOmnyoStateWrites(dataDir);

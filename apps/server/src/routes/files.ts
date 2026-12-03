@@ -4,8 +4,10 @@ import type { Hono } from "hono";
 import {
   publicApiRoutes,
   typedRoutes,
+  type FileThumbnailQuery,
   type PublicApiSchema,
 } from "@omnyo/server-contract";
+import type { ThumbnailMode } from "../services/lib/lossless-thumbnails.js";
 import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
@@ -138,12 +140,28 @@ function parseRevisionRef(ref: string): string {
   return ref;
 }
 
+interface ThumbnailRequest {
+  width: number;
+  mode: ThumbnailMode;
+}
+
+function parseThumbnailRequest(
+  query: FileThumbnailQuery | undefined,
+): ThumbnailRequest | null {
+  if (query?.thumbnailWidth === undefined) return null;
+
+  return {
+    width: Number(query.thumbnailWidth),
+    mode: query.thumbnailMode ?? "lossless",
+  };
+}
+
 async function serveRootedFile(
   deps: AppDeps,
   request: Request,
   root: FileRoot,
   segments: string[],
-  thumbnailWidth: number | null,
+  thumbnail: ThumbnailRequest | null,
 ): Promise<Response> {
   const filePath = joinHostPath(root.rootPath, segments);
 
@@ -153,7 +171,7 @@ async function serveRootedFile(
       { hostId: root.hostId, path: filePath, rootPath: root.rootPath },
       request,
       createRawFileHeaders,
-      thumbnailWidth,
+      thumbnail,
     );
   }
 
@@ -456,7 +474,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     });
   });
 
-  get(previewRoutes.content, async (context) => {
+  get(previewRoutes.content, async (context, query) => {
     const id = context.req.param("id");
     const lease = previewLeases.get(id);
     const ownerUserId = getRequestPrincipal(context).userId;
@@ -475,11 +493,11 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.raw,
       { hostId: lease.hostId, rootPath: lease.rootPath, ref: null },
       parseRelativeFileSegments(context.req.param("filePath")),
-      null,
+      parseThumbnailRequest(query),
     );
   });
 
-  get(threadRoutes.storageFile, async (context) => {
+  get(threadRoutes.storageFile, async (context, query) => {
     const target = await requireThreadStorageTarget(
       deps,
       context.req.param("id"),
@@ -491,7 +509,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.raw,
       { hostId: target.hostId, rootPath: target.storagePath, ref: null },
       parseRelativeFileSegments(context.req.param("filePath")),
-      null,
+      parseThumbnailRequest(query),
     );
   });
 
@@ -509,11 +527,11 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.raw,
       { hostId, rootPath: file.rootPath, ref: null },
       file.segments,
-      query.thumbnailWidth === undefined ? null : Number(query.thumbnailWidth),
+      parseThumbnailRequest(query),
     );
   });
 
-  get(publicApiRoutes.hosts.file, async (context) => {
+  get(publicApiRoutes.hosts.file, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
     assertUsableHostId(deps, { hostId, ownerUserId });
@@ -524,11 +542,11 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.raw,
       { hostId, rootPath: file.rootPath, ref: null },
       file.segments,
-      null,
+      parseThumbnailRequest(query),
     );
   });
 
-  get(environmentRoutes.file, async (context) => {
+  get(environmentRoutes.file, async (context, query) => {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
@@ -540,7 +558,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.raw,
       { hostId: environment.hostId, rootPath: environment.path, ref: null },
       parseRelativeFileSegments(context.req.param("filePath")),
-      null,
+      parseThumbnailRequest(query),
     );
   });
 
@@ -570,6 +588,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     hostId: string | undefined,
     filePath: string,
     ownerUserId: string,
+    thumbnail: ThumbnailRequest | null,
   ): Promise<Response> => {
     requirePublicProject(deps.db, projectId, ownerUserId);
 
@@ -584,27 +603,29 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       request,
       { hostId: target.hostId, rootPath: target.path, ref: null },
       parseRelativeFileSegments(filePath),
-      null,
+      thumbnail,
     );
   };
 
-  get(projectRoutes.file, async (context) =>
+  get(projectRoutes.file, async (context, query) =>
     serveProjectFile(
       context.req.raw,
       context.req.param("id"),
       undefined,
       context.req.param("filePath"),
       getRequestPrincipal(context).userId,
+      parseThumbnailRequest(query),
     ),
   );
 
-  get(projectRoutes.hostFile, async (context) =>
+  get(projectRoutes.hostFile, async (context, query) =>
     serveProjectFile(
       context.req.raw,
       context.req.param("id"),
       context.req.param("hostId"),
       context.req.param("filePath"),
       getRequestPrincipal(context).userId,
+      parseThumbnailRequest(query),
     ),
   );
 }

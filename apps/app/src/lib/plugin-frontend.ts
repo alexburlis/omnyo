@@ -32,10 +32,14 @@ import * as clsx from "clsx";
 import * as tailwindMerge from "tailwind-merge";
 import * as classVarianceAuthority from "class-variance-authority";
 import * as sharedUiIcon from "@omnyo/shared-ui/icon";
+import * as zod from "zod";
 import { createDebouncedCallbackScheduler } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { isCancelledError, type QueryClient } from "@tanstack/react-query";
-import type { ThreadWithIncludesResponse } from "@omnyo/server-contract";
+import type {
+  PluginDeferredSurface,
+  ThreadWithIncludesResponse,
+} from "@omnyo/server-contract";
 import { matchPath } from "react-router-dom";
 import { threadPluginBootstrapQueryKey } from "@/hooks/queries/query-keys";
 import { markEnabledPluginListStale } from "@/hooks/cache-owners/plugin-cache-owner";
@@ -97,6 +101,7 @@ interface PluginFrontendBundle {
   sdkMajor: number;
   sdkVersion: string;
   compatible: boolean;
+  deferredSurfaces?: PluginDeferredSurface[];
 }
 
 export interface PluginFrontendCandidate {
@@ -240,6 +245,7 @@ interface OmnyoPluginRuntime {
   sharedUiIcon: unknown;
   questionFormHost: typeof questionFormHost;
   voiceInputTextarea: typeof voiceInputTextarea;
+  zod: unknown;
 }
 
 type RuntimeHost = typeof globalThis & {
@@ -286,6 +292,7 @@ export function installPluginRuntime(): void {
     sharedUiIcon,
     questionFormHost,
     voiceInputTextarea,
+    zod,
   };
 }
 
@@ -436,6 +443,8 @@ interface PluginFrontendReconcileState {
   pendingControllers: Map<string, AbortController>;
   pendingStatusOwners: Map<string, symbol>;
   diagnostics: Map<string, PluginFrontendDiagnostic>;
+  allCandidates: PluginFrontendCandidate[];
+  activatedDeferredSurfaces: Set<PluginDeferredSurface>;
   tornDown: boolean;
 }
 
@@ -449,8 +458,30 @@ export function createPluginFrontendReconcileState(): PluginFrontendReconcileSta
     pendingControllers: new Map(),
     pendingStatusOwners: new Map(),
     diagnostics: new Map(),
+    allCandidates: [],
+    activatedDeferredSurfaces: new Set(),
     tornDown: false,
   };
+}
+
+export function isCandidateEligibleForActiveSurfaces(
+  candidate: PluginFrontendCandidate,
+  activatedDeferredSurfaces: ReadonlySet<PluginDeferredSurface>,
+  routePluginId: string | null,
+): boolean {
+  const deferredSurfaces = candidate.bundle.deferredSurfaces;
+
+  if (deferredSurfaces === undefined || deferredSurfaces.length === 0) {
+    return true;
+  }
+
+  if (candidate.pluginId === routePluginId) {
+    return true;
+  }
+
+  return deferredSurfaces.some((surface) =>
+    activatedDeferredSurfaces.has(surface),
+  );
 }
 
 export interface PluginFrontendReconcileDeps {
@@ -806,14 +837,69 @@ export async function reconcilePluginFrontends(
     deps.diagnosticsChanged?.();
   }
 
+  const loadableCandidates = inventory.filter(isLoadableCandidate);
+  state.allCandidates = loadableCandidates;
+  const routePluginId = deps.routePluginId();
+
+  const eligibleCandidates = loadableCandidates.filter((candidate) =>
+    isCandidateEligibleForActiveSurfaces(
+      candidate,
+      state.activatedDeferredSurfaces,
+      routePluginId,
+    ),
+  );
+
   const closeSlotBatch = deps.beginSlotBatch();
 
   try {
-    await reconcileCandidates(
-      inventory.filter(isLoadableCandidate),
-      state,
-      deps,
+    await reconcileCandidates(eligibleCandidates, state, deps);
+  } finally {
+    closeSlotBatch();
+  }
+}
+
+export async function reconcileDeferredSurface(
+  surface: PluginDeferredSurface,
+  reconcileState: PluginFrontendReconcileState,
+  deps: PluginFrontendReconcileDeps,
+): Promise<void> {
+  reconcileState.activatedDeferredSurfaces.add(surface);
+
+  if (reconcileState.tornDown || reconcileState.allCandidates.length === 0) {
+    return;
+  }
+
+  const routePluginId = deps.routePluginId();
+
+  const toLoad = reconcileState.allCandidates.filter((candidate) => {
+    if (
+      !isCandidateEligibleForActiveSurfaces(
+        candidate,
+        reconcileState.activatedDeferredSurfaces,
+        routePluginId,
+      )
+    ) {
+      return false;
+    }
+
+    const previous = reconcileState.records.get(candidate.pluginId);
+
+    return !(
+      previous !== undefined &&
+      previous.status !== "failed" &&
+      reconcileState.appliedHashes.get(candidate.pluginId) ===
+        candidate.bundle.hash
     );
+  });
+
+  if (toLoad.length === 0) {
+    return;
+  }
+
+  const closeSlotBatch = deps.beginSlotBatch();
+
+  try {
+    await reconcileCandidates(toLoad, reconcileState, deps);
   } finally {
     closeSlotBatch();
   }
@@ -1114,6 +1200,7 @@ export async function disposePluginFrontends(
   state.failedImportAttempts.clear();
   state.activeGenerations.clear();
   state.diagnostics.clear();
+  state.allCandidates = [];
   deps.diagnosticsChanged?.();
 }
 
@@ -1275,6 +1362,13 @@ function installPluginFrontendPageLifecycle(): void {
 }
 
 export function bootPluginFrontends(): Promise<void> {
+  if (
+    typeof window !== "undefined" &&
+    window.location.pathname.startsWith("/settings")
+  ) {
+    state.activatedDeferredSurfaces.add("settings");
+  }
+
   bootPromise ??= (async () => {
     installPluginRuntime();
     installPluginFrontendPageLifecycle();
@@ -1287,6 +1381,25 @@ export function bootPluginFrontends(): Promise<void> {
   });
 
   return bootPromise;
+}
+
+export function activatePluginDeferredSurface(
+  surface: PluginDeferredSurface,
+): void {
+  const added = !state.activatedDeferredSurfaces.has(surface);
+  state.activatedDeferredSurfaces.add(surface);
+
+  if (!added || bootPromise === null) return;
+
+  void bootPromise
+    .then(() =>
+      reconcileDeferredSurface(surface, state, browserReconcileDeps),
+    )
+    .catch((error: unknown) => {
+      console.warn(
+        `plugin deferred surface load failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
 }
 
 async function runLiveReconcile(): Promise<void> {

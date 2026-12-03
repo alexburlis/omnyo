@@ -66,6 +66,29 @@ function failureClass(
   }
 }
 
+function commandFailureClass(
+  commandCode: string | undefined,
+  category: string | undefined,
+): ErrorDiagnosticContext["failureClass"] {
+  switch (commandCode) {
+    case "command_timeout":
+      return "timeout";
+    case "host_unavailable":
+    case "provider_bridge_unavailable":
+      return "connection";
+    case "credential_rejected":
+      return "upstream-rejected";
+    case "command_failed":
+    case "missing_executable":
+    case "provider_cli_unsupported_version":
+    case "turn_start_unconfirmed":
+    case "steer_unconfirmed":
+      return "internal";
+    default:
+      return failureClass(category);
+  }
+}
+
 function modelConfirmationFailureClass(
   code: string | null | undefined,
 ): ErrorDiagnosticContext["failureClass"] | undefined {
@@ -173,13 +196,6 @@ export function captureActionableProviderFailures(
 
     error.stack = undefined;
 
-    const commandFailureClass =
-      commandCode === "command_timeout"
-        ? "timeout"
-        : commandCode === "host_unavailable"
-          ? "connection"
-          : failureClass(category);
-
     captureProcessError(error, {
       level: "error",
       stage: "request",
@@ -192,7 +208,8 @@ export function captureActionableProviderFailures(
               ? "provider-request"
               : "thread-startup",
         stage: "complete",
-        failureClass: modelConfirmationClass ?? commandFailureClass,
+        failureClass:
+          modelConfirmationClass ?? commandFailureClass(commandCode, category),
         outcome: "terminal",
         retryable: false,
         dependency:

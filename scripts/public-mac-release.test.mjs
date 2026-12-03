@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import {
+  buildSteps,
   createRealEffects,
   defaultOutputDirectory,
   feedRuntimeVersion,
@@ -771,4 +772,67 @@ test("a failing child reports its log path without its output", async () => {
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test("buildSteps includes redacted relay public asset sync before uploading feed when PUBLIC_ASSET_UPLOAD_TOKEN is set", () => {
+  const identity = {
+    version: "1.0.240",
+    sourceCommit: "a".repeat(40),
+    tools: { op: "op" },
+  };
+
+  const withoutToken = buildSteps({
+    root: "/repo",
+    outputDirectory: "/out/1.0.240",
+    identity,
+    repository: "alexburlis/omnyo",
+    env: {},
+  });
+
+  const publishWithout = withoutToken.find((step) => step.id === "publish");
+
+  const hasUploadWithout = publishWithout.actions.some(
+    (action) =>
+      action.kind === "exec" &&
+      action.argv.some((arg) => arg.includes("upload-relay-public-assets.mjs")),
+  );
+
+  assert.equal(hasUploadWithout, false);
+
+  const withToken = buildSteps({
+    root: "/repo",
+    outputDirectory: "/out/1.0.240",
+    identity,
+    repository: "alexburlis/omnyo",
+    env: {
+      PUBLIC_ASSET_UPLOAD_TOKEN: "secret-upload-token",
+      OMNYO_RELAY_ASSET_UPLOAD_URL: "https://stg.omnyo.link",
+    },
+  });
+
+  const publishWith = withToken.find((step) => step.id === "publish");
+
+  const uploadIndex = publishWith.actions.findIndex(
+    (action) =>
+      action.kind === "exec" &&
+      action.argv.some((arg) => arg.includes("upload-relay-public-assets.mjs")),
+  );
+
+  const feedUploadIndex = publishWith.actions.findIndex(
+    (action) =>
+      action.kind === "exec" &&
+      action.argv[0] === "gh" &&
+      action.argv.some((arg) => arg.endsWith("public-beta-mac.yml")),
+  );
+
+  assert.ok(uploadIndex >= 0);
+  assert.ok(feedUploadIndex > uploadIndex);
+  assert.equal(publishWith.actions[uploadIndex].redact, true);
+  assert.deepEqual(publishWith.actions[uploadIndex].argv.slice(1), [
+    "/repo/scripts/upload-relay-public-assets.mjs",
+    "--dist",
+    "/out/1.0.240/runtime/app/dist",
+    "--relay-url",
+    "https://stg.omnyo.link",
+  ]);
 });

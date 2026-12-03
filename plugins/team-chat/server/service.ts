@@ -10,16 +10,13 @@ import {
   GENERAL_CHANNEL_ID,
   teamChatRpcContract,
   type AttachmentSummary,
-  type ChannelBookmark,
   type ChannelSummary,
-  type CustomEmojiSummary,
   type MessageSummary,
   type ReactionSummary,
   type SearchResultItem,
   type TeamChatBootstrap,
   type TeamProfileInput,
   type ThreadEntry,
-  type UserGroupSummary,
 } from "../contract";
 import {
   attachmentDownloadUrl,
@@ -27,14 +24,10 @@ import {
   pathInside,
   removeAttachmentBlob,
 } from "./attachments";
-import {
-  buildCustomEmojiUrl,
-  computeShowSlackImportOffer,
-  getLatestSlackImportStatus,
-  isChannelAudienceLocked,
-  listVisibleProfiles,
-} from "./slack/helpers";
+import { TeamChatServerCache } from "./cache";
+import { isChannelAudienceLocked } from "./slack/helpers";
 import { createSlackImportModule } from "./slack/routes";
+import { prepareCached } from "./stmt-cache";
 
 interface ChannelRow {
   id: string;
@@ -115,81 +108,6 @@ function slugifyChannelName(name: string): string {
   return slug.length > 0 ? slug : "channel";
 }
 
-function extractMentions(
-  db: Database.Database,
-  body: string,
-): {
-  mentionUserIds: string[];
-  mentionsChannel: boolean;
-} {
-  const handles = new Set<string>();
-  let mentionsChannel = false;
-
-  const pattern = /(?:^|[\s(])@([a-zA-Z0-9._-]{1,48})/gu;
-
-  for (const match of body.matchAll(pattern)) {
-    const token = match[1]!.toLowerCase();
-
-    if (token === "channel" || token === "here" || token === "everyone") {
-      mentionsChannel = true;
-    } else {
-      handles.add(token);
-    }
-  }
-
-  if (handles.size === 0) {
-    return { mentionUserIds: [], mentionsChannel };
-  }
-
-  const profiles = db
-    .prepare<[], { user_id: string; handle: string }>(
-      `SELECT user_id, LOWER(handle) AS handle FROM team_profiles WHERE source = 'omnyo'`,
-    )
-    .all();
-
-  const byHandle = new Map(profiles.map((p) => [p.handle, p.user_id]));
-  const mentionUserIds: string[] = [];
-
-  for (const handle of handles) {
-    const uid = byHandle.get(handle);
-
-    if (uid && !mentionUserIds.includes(uid)) {
-      mentionUserIds.push(uid);
-    }
-  }
-
-  const groupRows = db
-    .prepare<[], { id: string; handle: string }>(
-      `SELECT id, LOWER(handle) AS handle FROM user_groups`,
-    )
-    .all();
-
-  const groupByHandle = new Map(groupRows.map((g) => [g.handle, g.id]));
-
-  for (const handle of handles) {
-    const gid = groupByHandle.get(handle);
-
-    if (!gid) continue;
-
-    const members = db
-      .prepare<[string], { user_id: string }>(
-        `SELECT ugm.user_id
-         FROM user_group_members ugm
-         JOIN team_profiles tp ON tp.user_id = ugm.user_id
-         WHERE ugm.group_id = ? AND tp.source = 'omnyo' AND tp.revoked_at IS NULL`,
-      )
-      .all(gid);
-
-    for (const m of members) {
-      if (!mentionUserIds.includes(m.user_id)) {
-        mentionUserIds.push(m.user_id);
-      }
-    }
-  }
-
-  return { mentionUserIds, mentionsChannel };
-}
-
 function buildFtsQuery(raw: string): string | null {
   const tokens = raw
     .trim()
@@ -216,6 +134,51 @@ function buildSnippet(body: string, query: string): string {
   return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
 }
 
+function buildReactionsFromRows(
+  rows: readonly { user_id: string; emoji: string }[],
+  viewerUserId: string,
+): ReactionSummary[] {
+  if (rows.length === 0) return [];
+  const list: ReactionSummary[] = [];
+  const byEmoji = new Map<string, ReactionSummary>();
+
+  for (const r of rows) {
+    let group = byEmoji.get(r.emoji);
+
+    if (group === undefined) {
+      group = { emoji: r.emoji, count: 0, userIds: [], reactedByMe: false };
+      byEmoji.set(r.emoji, group);
+      list.push(group);
+    }
+
+    group.count += 1;
+    group.userIds.push(r.user_id);
+
+    if (r.user_id === viewerUserId) {
+      group.reactedByMe = true;
+    }
+  }
+
+  return list;
+}
+
+function toAttachmentSummary(row: AttachmentRow): AttachmentSummary {
+  return {
+    id: row.id,
+    channelId: row.channel_id,
+    messageId: row.message_id,
+    uploaderUserId: row.uploader_user_id,
+    status: row.status,
+    fileName: row.file_name,
+    mime: row.mime,
+    sizeBytes: row.size_bytes,
+    width: row.width,
+    height: row.height,
+    isImage: isInlineRasterMime(row.mime),
+    downloadUrl: attachmentDownloadUrl(row.id),
+  };
+}
+
 export function registerTeamChatService(args: {
   api: PluginApi;
   db: Database.Database;
@@ -223,8 +186,10 @@ export function registerTeamChatService(args: {
   presence: TeamChatPresenceRegistry;
 }): void {
   const { api, db, dataDir, presence } = args;
+  const cache = new TeamChatServerCache(db);
   let lastSyncedRosterFingerprint: string | null = null;
   const ensuredUserIds = new Set<string>();
+  const ensuredLocalUserIds = new Set<string>();
 
   function buildRosterFingerprint(
     teamMembers: NonNullable<
@@ -256,7 +221,8 @@ export function registerTeamChatService(args: {
     const now = Date.now();
     const activeIds = new Set(teamMembers.map((member) => member.userId));
 
-    const upsertStmt = db.prepare(
+    const upsertStmt = prepareCached(
+      db,
       `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
        ON CONFLICT(user_id) DO UPDATE SET
@@ -269,7 +235,8 @@ export function registerTeamChatService(args: {
          source = 'omnyo'`,
     );
 
-    const joinGeneralStmt = db.prepare(
+    const joinGeneralStmt = prepareCached(
+      db,
       `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
        VALUES (?, ?, 0, 0, ?)`,
     );
@@ -288,25 +255,33 @@ export function registerTeamChatService(args: {
         joinGeneralStmt.run(GENERAL_CHANNEL_ID, member.userId, now);
       }
 
-      const existingRows = db
-        .prepare<[], { user_id: string; revoked_at: number | null }>(
-          `SELECT user_id, revoked_at FROM team_profiles WHERE source = 'omnyo'`,
-        )
-        .all();
+      const existingRows = prepareCached<
+        [],
+        { user_id: string; revoked_at: number | null }
+      >(
+        db,
+        `SELECT user_id, revoked_at FROM team_profiles WHERE source = 'omnyo'`,
+      ).all();
+
+      const revokeStmt = prepareCached(
+        db,
+        `UPDATE team_profiles SET revoked_at = ?, updated_at = ? WHERE user_id = ?`,
+      );
+
+      const deleteMemberStmt = prepareCached(
+        db,
+        `DELETE FROM channel_members
+         WHERE user_id = ?
+           AND channel_id IN (SELECT id FROM channels WHERE kind != 'dm')`,
+      );
 
       for (const row of existingRows) {
         if (row.user_id !== "local-owner" && !activeIds.has(row.user_id)) {
           if (row.revoked_at === null) {
-            db.prepare(
-              `UPDATE team_profiles SET revoked_at = ?, updated_at = ? WHERE user_id = ?`,
-            ).run(now, now, row.user_id);
+            revokeStmt.run(now, now, row.user_id);
           }
 
-          db.prepare(
-            `DELETE FROM channel_members
-             WHERE user_id = ?
-               AND channel_id IN (SELECT id FROM channels WHERE kind != 'dm')`,
-          ).run(row.user_id);
+          deleteMemberStmt.run(row.user_id);
         }
       }
     });
@@ -314,6 +289,7 @@ export function registerTeamChatService(args: {
     tx();
     lastSyncedRosterFingerprint = fingerprint;
     ensuredUserIds.clear();
+    ensuredLocalUserIds.clear();
 
     for (const member of teamMembers) {
       ensuredUserIds.add(member.userId);
@@ -337,13 +313,21 @@ export function registerTeamChatService(args: {
       return;
     }
 
+    if (
+      !authoritative &&
+      !override?.displayName &&
+      !override?.handle &&
+      ensuredLocalUserIds.has(caller.userId)
+    ) {
+      return;
+    }
+
     const now = Date.now();
 
-    const existing = db
-      .prepare<[string], ProfileRow>(
-        `SELECT * FROM team_profiles WHERE user_id = ? LIMIT 1`,
-      )
-      .get(caller.userId);
+    const existing = prepareCached<[string], ProfileRow>(
+      db,
+      `SELECT * FROM team_profiles WHERE user_id = ? LIMIT 1`,
+    ).get(caller.userId);
 
     if (!existing) {
       const displayName =
@@ -356,13 +340,15 @@ export function registerTeamChatService(args: {
           : undefined) ||
         (caller.role === "owner" ? "owner" : caller.userId.slice(0, 20));
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT OR IGNORE INTO team_profiles (
           user_id, handle, display_name, avatar_url, role, updated_at
         ) VALUES (?, ?, ?, NULL, ?, ?)`,
       ).run(caller.userId, handle, displayName, caller.role, now);
     } else if (!authoritative && (override?.displayName || override?.handle)) {
-      db.prepare(
+      prepareCached(
+        db,
         `UPDATE team_profiles
          SET display_name = COALESCE(?, display_name),
              handle = COALESCE(?, handle),
@@ -376,7 +362,8 @@ export function registerTeamChatService(args: {
       );
     }
 
-    db.prepare(
+    prepareCached(
+      db,
       `INSERT OR IGNORE INTO channel_members (
         channel_id, user_id, muted, last_read_seq, joined_at
       ) VALUES (?, ?, 0, 0, ?)`,
@@ -384,15 +371,19 @@ export function registerTeamChatService(args: {
 
     if (authoritative) {
       ensuredUserIds.add(caller.userId);
+    } else {
+      ensuredLocalUserIds.add(caller.userId);
     }
   }
 
   function upsertProfiles(profiles: readonly TeamProfileInput[]): void {
     lastSyncedRosterFingerprint = null;
     ensuredUserIds.clear();
+    ensuredLocalUserIds.clear();
     const now = Date.now();
 
-    const upsertProfileStmt = db.prepare(
+    const upsertProfileStmt = prepareCached(
+      db,
       `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
        ON CONFLICT(user_id) DO UPDATE SET
@@ -405,7 +396,8 @@ export function registerTeamChatService(args: {
          source = 'omnyo'`,
     );
 
-    const joinGeneralStmt = db.prepare(
+    const joinGeneralStmt = prepareCached(
+      db,
       `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
        VALUES (?, ?, 0, 0, ?)`,
     );
@@ -428,30 +420,76 @@ export function registerTeamChatService(args: {
     tx();
   }
 
+  function extractMentions(body: string): {
+    mentionUserIds: string[];
+    mentionsChannel: boolean;
+  } {
+    const handles = new Set<string>();
+    let mentionsChannel = false;
+
+    const pattern = /(?:^|[\s(])@([a-zA-Z0-9._-]{1,48})/gu;
+
+    for (const match of body.matchAll(pattern)) {
+      const token = match[1]!.toLowerCase();
+
+      if (token === "channel" || token === "here" || token === "everyone") {
+        mentionsChannel = true;
+      } else {
+        handles.add(token);
+      }
+    }
+
+    if (handles.size === 0) {
+      return { mentionUserIds: [], mentionsChannel };
+    }
+
+    const lookup = cache.getMentionLookup();
+    const mentionUserIds: string[] = [];
+    const seen = new Set<string>();
+
+    for (const handle of handles) {
+      const uid = lookup.userByHandle.get(handle);
+
+      if (uid && !seen.has(uid)) {
+        seen.add(uid);
+        mentionUserIds.push(uid);
+      }
+    }
+
+    for (const handle of handles) {
+      const members = lookup.groupMembersByHandle.get(handle);
+
+      if (!members) continue;
+
+      for (const uid of members) {
+        if (!seen.has(uid)) {
+          seen.add(uid);
+          mentionUserIds.push(uid);
+        }
+      }
+    }
+
+    return { mentionUserIds, mentionsChannel };
+  }
+
   function getChannelMemberIds(channelId: string): string[] {
-    return db
-      .prepare<[string], { user_id: string }>(
-        `SELECT user_id FROM channel_members WHERE channel_id = ?`,
-      )
+    return prepareCached<[string], { user_id: string }>(
+      db,
+      `SELECT user_id FROM channel_members WHERE channel_id = ?`,
+    )
       .all(channelId)
       .map((r) => r.user_id);
   }
 
   function getAllProfileUserIds(): string[] {
-    return db
-      .prepare<[], { user_id: string }>(
-        `SELECT user_id FROM team_profiles WHERE source = 'omnyo' AND revoked_at IS NULL`,
-      )
-      .all()
-      .map((r) => r.user_id);
+    return cache.getOmnyoActiveUserIds();
   }
 
   function requireChannel(channelId: string): ChannelRow {
-    const channel = db
-      .prepare<[string], ChannelRow>(
-        `SELECT * FROM channels WHERE id = ? LIMIT 1`,
-      )
-      .get(channelId);
+    const channel = prepareCached<[string], ChannelRow>(
+      db,
+      `SELECT * FROM channels WHERE id = ? LIMIT 1`,
+    ).get(channelId);
 
     if (!channel) {
       throw new Error(`Channel "${channelId}" not found`);
@@ -462,11 +500,10 @@ export function registerTeamChatService(args: {
 
   function isChannelMember(channelId: string, userId: string): boolean {
     return (
-      db
-        .prepare<[string, string], { ok: number }>(
-          `SELECT 1 AS ok FROM channel_members WHERE channel_id = ? AND user_id = ? LIMIT 1`,
-        )
-        .get(channelId, userId) !== undefined
+      prepareCached<[string, string], { ok: number }>(
+        db,
+        `SELECT 1 AS ok FROM channel_members WHERE channel_id = ? AND user_id = ? LIMIT 1`,
+      ).get(channelId, userId) !== undefined
     );
   }
 
@@ -480,138 +517,161 @@ export function registerTeamChatService(args: {
     return channel;
   }
 
+  function hydrateChannelsBatch(
+    channels: readonly ChannelRow[],
+    viewerUserId: string,
+  ): ChannelSummary[] {
+    if (channels.length === 0) return [];
+
+    const membersByChannel = new Map<
+      string,
+      Array<{ user_id: string; muted: number; last_read_seq: number }>
+    >();
+
+    if (channels.length === 1) {
+      const ch = channels[0]!;
+      membersByChannel.set(
+        ch.id,
+        prepareCached<
+          [string],
+          { user_id: string; muted: number; last_read_seq: number }
+        >(
+          db,
+          `SELECT user_id, muted, last_read_seq FROM channel_members WHERE channel_id = ?`,
+        ).all(ch.id),
+      );
+    } else {
+      const channelIdsJson = JSON.stringify(channels.map((c) => c.id));
+
+      const allMemberRows = prepareCached<
+        [string],
+        {
+          channel_id: string;
+          user_id: string;
+          muted: number;
+          last_read_seq: number;
+        }
+      >(
+        db,
+        `SELECT channel_id, user_id, muted, last_read_seq
+         FROM channel_members
+         WHERE channel_id IN (SELECT value FROM json_each(?))`,
+      ).all(channelIdsJson);
+
+      for (const row of allMemberRows) {
+        let list = membersByChannel.get(row.channel_id);
+
+        if (list === undefined) {
+          list = [];
+          membersByChannel.set(row.channel_id, list);
+        }
+
+        list.push(row);
+      }
+    }
+
+    const latestSeqStmt = prepareCached<[string], { seq: number }>(
+      db,
+      `SELECT seq FROM messages
+       WHERE channel_id = ?
+         AND (parent_message_id IS NULL OR broadcast_to_channel = 1)
+       ORDER BY seq DESC
+       LIMIT 1`,
+    );
+
+    const unreadStmt = prepareCached<[string, number, string], { cnt: number }>(
+      db,
+      `SELECT COUNT(*) AS cnt FROM messages
+       WHERE channel_id = ?
+         AND seq > ?
+         AND author_user_id != ?
+         AND deleted_at IS NULL
+         AND (parent_message_id IS NULL OR broadcast_to_channel = 1)`,
+    );
+
+    const mentionStmt = prepareCached<
+      [string, number, string, string],
+      { cnt: number }
+    >(
+      db,
+      `SELECT COUNT(DISTINCT m.id) AS cnt
+       FROM messages m
+       JOIN message_mentions mm ON mm.message_id = m.id
+       WHERE m.channel_id = ?
+         AND m.seq > ?
+         AND m.author_user_id != ?
+         AND m.deleted_at IS NULL
+         AND (
+           (mm.target_kind = 'user' AND mm.target_id = ?)
+           OR mm.target_kind = 'channel'
+         )`,
+    );
+
+    const lockedChannelIds = cache.getLockedChannelIds();
+    const pinCountsByChannel = cache.getPinCountsByChannel();
+    const bookmarksByChannel = cache.getBookmarksByChannel();
+    const hasMentions = cache.getTableFlags().hasMentions;
+
+    return channels.map((channel) => {
+      const members = membersByChannel.get(channel.id) ?? [];
+      const viewerMember = members.find((m) => m.user_id === viewerUserId);
+      const lastReadSeq = viewerMember?.last_read_seq ?? 0;
+      const latestSeq = latestSeqStmt.get(channel.id)?.seq ?? 0;
+
+      let unreadCount = 0;
+      let mentionUnreadCount = 0;
+
+      if (viewerMember !== undefined && latestSeq > lastReadSeq) {
+        unreadCount =
+          unreadStmt.get(channel.id, lastReadSeq, viewerUserId)?.cnt ?? 0;
+
+        if (channel.kind === "dm") {
+          mentionUnreadCount = unreadCount;
+        } else if (unreadCount > 0 && hasMentions) {
+          mentionUnreadCount =
+            mentionStmt.get(channel.id, lastReadSeq, viewerUserId, viewerUserId)
+              ?.cnt ?? 0;
+        }
+      }
+
+      const dmPeerUserId =
+        channel.kind === "dm" && channel.is_group_dm !== 1
+          ? (members.find((m) => m.user_id !== viewerUserId)?.user_id ??
+            viewerUserId)
+          : null;
+
+      return {
+        id: channel.id,
+        kind: channel.kind,
+        slug: channel.slug,
+        name: channel.name,
+        topic: channel.topic,
+        description: channel.description ?? null,
+        createdBy: channel.created_by,
+        createdAt: channel.created_at,
+        updatedAt: channel.updated_at,
+        archivedAt: channel.archived_at,
+        isMember: viewerMember !== undefined,
+        muted: viewerMember?.muted === 1,
+        lastReadSeq,
+        latestSeq,
+        unreadCount,
+        mentionUnreadCount,
+        dmPeerUserId,
+        memberUserIds: members.map((m) => m.user_id),
+        audienceLocked: lockedChannelIds.has(channel.id),
+        isGroupDm: channel.is_group_dm === 1,
+        pinnedCount: pinCountsByChannel.get(channel.id) ?? 0,
+        bookmarks: bookmarksByChannel.get(channel.id) ?? [],
+      };
+    });
+  }
+
   function hydrateChannel(
     channel: ChannelRow,
     viewerUserId: string,
   ): ChannelSummary {
-    const members = db
-      .prepare<
-        [string],
-        { user_id: string; muted: number; last_read_seq: number }
-      >(
-        `SELECT user_id, muted, last_read_seq FROM channel_members WHERE channel_id = ?`,
-      )
-      .all(channel.id);
-
-    const viewerMember = members.find((m) => m.user_id === viewerUserId);
-    const lastReadSeq = viewerMember?.last_read_seq ?? 0;
-
-    const latestRow = db
-      .prepare<[string], { max_seq: number | null }>(
-        `SELECT MAX(seq) AS max_seq FROM messages WHERE channel_id = ? AND (parent_message_id IS NULL OR broadcast_to_channel = 1)`,
-      )
-      .get(channel.id);
-
-    const latestSeq = latestRow?.max_seq ?? 0;
-
-    let unreadCount = 0;
-    let mentionUnreadCount = 0;
-
-    if (viewerMember) {
-      const unreadRow = db
-        .prepare<[string, number, string], { cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM messages
-           WHERE channel_id = ?
-             AND seq > ?
-             AND author_user_id != ?
-             AND deleted_at IS NULL
-             AND (parent_message_id IS NULL OR broadcast_to_channel = 1)`,
-        )
-        .get(channel.id, lastReadSeq, viewerUserId);
-
-      unreadCount = unreadRow?.cnt ?? 0;
-
-      if (channel.kind === "dm") {
-        mentionUnreadCount = unreadCount;
-      } else {
-        const mentionRow = db
-          .prepare<[string, number, string, string], { cnt: number }>(
-            `SELECT COUNT(DISTINCT m.id) AS cnt
-             FROM messages m
-             JOIN message_mentions mm ON mm.message_id = m.id
-             WHERE m.channel_id = ?
-               AND m.seq > ?
-               AND m.author_user_id != ?
-               AND m.deleted_at IS NULL
-               AND (
-                 (mm.target_kind = 'user' AND mm.target_id = ?)
-                 OR mm.target_kind = 'channel'
-               )`,
-          )
-          .get(channel.id, lastReadSeq, viewerUserId, viewerUserId);
-
-        mentionUnreadCount = mentionRow?.cnt ?? 0;
-      }
-    }
-
-    const dmPeerUserId =
-      channel.kind === "dm" && channel.is_group_dm !== 1
-        ? (members.find((m) => m.user_id !== viewerUserId)?.user_id ??
-          viewerUserId)
-        : null;
-
-    const pinCountRow = db
-      .prepare<[string], { cnt: number }>(
-        `SELECT COUNT(*) AS cnt FROM channel_pins WHERE channel_id = ?`,
-      )
-      .get(channel.id);
-
-    const bookmarkRows = db
-      .prepare<
-        [string],
-        {
-          id: string;
-          channel_id: string;
-          title: string;
-          url: string;
-          emoji: string | null;
-          kind: "link" | "canvas" | "list";
-          created_by: string;
-          created_at: number;
-        }
-      >(
-        `SELECT id, channel_id, title, url, emoji, kind, created_by, created_at
-         FROM channel_bookmarks
-         WHERE channel_id = ?
-         ORDER BY sort_order ASC, created_at ASC`,
-      )
-      .all(channel.id);
-
-    const bookmarks: ChannelBookmark[] = bookmarkRows.map((bm) => ({
-      id: bm.id,
-      channelId: bm.channel_id,
-      title: bm.title,
-      url: bm.url,
-      emoji: bm.emoji,
-      kind: bm.kind,
-      createdBy: bm.created_by,
-      createdAt: bm.created_at,
-    }));
-
-    return {
-      id: channel.id,
-      kind: channel.kind,
-      slug: channel.slug,
-      name: channel.name,
-      topic: channel.topic,
-      description: channel.description ?? null,
-      createdBy: channel.created_by,
-      createdAt: channel.created_at,
-      updatedAt: channel.updated_at,
-      archivedAt: channel.archived_at,
-      isMember: viewerMember !== undefined,
-      muted: viewerMember?.muted === 1,
-      lastReadSeq,
-      latestSeq,
-      unreadCount,
-      mentionUnreadCount,
-      dmPeerUserId,
-      memberUserIds: members.map((m) => m.user_id),
-      audienceLocked: isChannelAudienceLocked(db, channel.id),
-      isGroupDm: channel.is_group_dm === 1,
-      pinnedCount: pinCountRow?.cnt ?? 0,
-      bookmarks,
-    };
+    return hydrateChannelsBatch([channel], viewerUserId)[0]!;
   }
 
   function hydrateMessages(
@@ -619,119 +679,86 @@ export function registerTeamChatService(args: {
     viewerUserId: string,
   ): MessageSummary[] {
     if (rows.length === 0) return [];
-    const ids = rows.map((r) => r.id);
-    const placeholders = ids.map(() => "?").join(",");
 
-    const reactionRows = db
-      .prepare<
-        string[],
-        { message_id: string; user_id: string; emoji: string }
-      >(
-        `SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (${placeholders}) ORDER BY created_at ASC`,
-      )
-      .all(...ids);
-
-    const attachmentRows = db
-      .prepare<string[], AttachmentRow>(
-        `SELECT * FROM attachments WHERE message_id IN (${placeholders}) AND status = 'attached' ORDER BY created_at ASC`,
-      )
-      .all(...ids);
-
-    const mentionRows = db
-      .prepare<
-        string[],
-        { message_id: string; target_kind: string; target_id: string }
-      >(
-        `SELECT message_id, target_kind, target_id FROM message_mentions WHERE message_id IN (${placeholders})`,
-      )
-      .all(...ids);
-
-    const replyStatsRows = db
-      .prepare<
-        string[],
-        {
-          parent_message_id: string;
-          reply_count: number;
-          latest_reply_at: number | null;
-        }
-      >(
-        `SELECT parent_message_id, COUNT(*) AS reply_count, MAX(created_at) AS latest_reply_at
-         FROM messages
-         WHERE parent_message_id IN (${placeholders}) AND deleted_at IS NULL
-         GROUP BY parent_message_id`,
-      )
-      .all(...ids);
-
-    const replyParticipantRows = db
-      .prepare<string[], { parent_message_id: string; author_user_id: string }>(
-        `SELECT DISTINCT parent_message_id, author_user_id
-         FROM messages
-         WHERE parent_message_id IN (${placeholders}) AND deleted_at IS NULL
-         ORDER BY created_at DESC`,
-      )
-      .all(...ids);
-
-    const pinRows = db
-      .prepare<
-        string[],
-        { message_id: string; pinned_by: string; pinned_at: number }
-      >(
-        `SELECT message_id, pinned_by, pinned_at FROM channel_pins WHERE message_id IN (${placeholders})`,
-      )
-      .all(...ids);
-
-    const pinByMsgId = new Map(pinRows.map((p) => [p.message_id, p]));
+    const flags = cache.getTableFlags();
+    const isSingle = rows.length === 1;
+    const singleId = isSingle ? rows[0]!.id : "";
+    const idsJson = isSingle ? "" : JSON.stringify(rows.map((r) => r.id));
 
     const reactionsByMsg = new Map<string, ReactionSummary[]>();
 
-    for (const r of reactionRows) {
-      let list = reactionsByMsg.get(r.message_id);
+    if (flags.hasReactions) {
+      const reactionRows = isSingle
+        ? prepareCached<
+            [string],
+            { message_id: string; user_id: string; emoji: string }
+          >(
+            db,
+            `SELECT message_id, user_id, emoji
+             FROM message_reactions
+             WHERE message_id = ?
+             ORDER BY created_at ASC`,
+          ).all(singleId)
+        : prepareCached<
+            [string],
+            { message_id: string; user_id: string; emoji: string }
+          >(
+            db,
+            `SELECT message_id, user_id, emoji
+             FROM message_reactions
+             WHERE message_id IN (SELECT value FROM json_each(?))
+             ORDER BY created_at ASC`,
+          ).all(idsJson);
 
-      if (!list) {
-        list = [];
-        reactionsByMsg.set(r.message_id, list);
+      const reactionRowsByMsg = new Map<
+        string,
+        Array<{ user_id: string; emoji: string }>
+      >();
+
+      for (const r of reactionRows) {
+        let list = reactionRowsByMsg.get(r.message_id);
+
+        if (list === undefined) {
+          list = [];
+          reactionRowsByMsg.set(r.message_id, list);
+        }
+
+        list.push(r);
       }
 
-      let group = list.find((item) => item.emoji === r.emoji);
-
-      if (!group) {
-        group = { emoji: r.emoji, count: 0, userIds: [], reactedByMe: false };
-        list.push(group);
-      }
-
-      group.count += 1;
-      group.userIds.push(r.user_id);
-
-      if (r.user_id === viewerUserId) {
-        group.reactedByMe = true;
+      for (const [msgId, list] of reactionRowsByMsg) {
+        reactionsByMsg.set(msgId, buildReactionsFromRows(list, viewerUserId));
       }
     }
 
     const attachmentsByMsg = new Map<string, AttachmentSummary[]>();
 
-    for (const a of attachmentRows) {
-      if (!a.message_id) continue;
-      let list = attachmentsByMsg.get(a.message_id);
+    if (flags.hasAttachments) {
+      const attachmentRows = isSingle
+        ? prepareCached<[string], AttachmentRow>(
+            db,
+            `SELECT * FROM attachments
+             WHERE message_id = ? AND status = 'attached'
+             ORDER BY created_at ASC`,
+          ).all(singleId)
+        : prepareCached<[string], AttachmentRow>(
+            db,
+            `SELECT * FROM attachments
+             WHERE message_id IN (SELECT value FROM json_each(?)) AND status = 'attached'
+             ORDER BY created_at ASC`,
+          ).all(idsJson);
 
-      if (!list) {
-        list = [];
-        attachmentsByMsg.set(a.message_id, list);
+      for (const a of attachmentRows) {
+        if (!a.message_id) continue;
+        let list = attachmentsByMsg.get(a.message_id);
+
+        if (list === undefined) {
+          list = [];
+          attachmentsByMsg.set(a.message_id, list);
+        }
+
+        list.push(toAttachmentSummary(a));
       }
-
-      list.push({
-        id: a.id,
-        channelId: a.channel_id,
-        messageId: a.message_id,
-        uploaderUserId: a.uploader_user_id,
-        status: a.status,
-        fileName: a.file_name,
-        mime: a.mime,
-        sizeBytes: a.size_bytes,
-        width: a.width,
-        height: a.height,
-        isImage: isInlineRasterMime(a.mime),
-        downloadUrl: attachmentDownloadUrl(a.id),
-      });
     }
 
     const mentionsByMsg = new Map<
@@ -739,37 +766,170 @@ export function registerTeamChatService(args: {
       { userIds: string[]; mentionsChannel: boolean }
     >();
 
-    for (const m of mentionRows) {
-      let entry = mentionsByMsg.get(m.message_id);
+    if (flags.hasMentions) {
+      const mentionRows = isSingle
+        ? prepareCached<
+            [string],
+            { message_id: string; target_kind: string; target_id: string }
+          >(
+            db,
+            `SELECT message_id, target_kind, target_id
+             FROM message_mentions
+             WHERE message_id = ?`,
+          ).all(singleId)
+        : prepareCached<
+            [string],
+            { message_id: string; target_kind: string; target_id: string }
+          >(
+            db,
+            `SELECT message_id, target_kind, target_id
+             FROM message_mentions
+             WHERE message_id IN (SELECT value FROM json_each(?))`,
+          ).all(idsJson);
 
-      if (!entry) {
-        entry = { userIds: [], mentionsChannel: false };
-        mentionsByMsg.set(m.message_id, entry);
-      }
+      for (const m of mentionRows) {
+        let entry = mentionsByMsg.get(m.message_id);
 
-      if (m.target_kind === "channel") {
-        entry.mentionsChannel = true;
-      } else if (!entry.userIds.includes(m.target_id)) {
-        entry.userIds.push(m.target_id);
+        if (entry === undefined) {
+          entry = { userIds: [], mentionsChannel: false };
+          mentionsByMsg.set(m.message_id, entry);
+        }
+
+        if (m.target_kind === "channel") {
+          entry.mentionsChannel = true;
+        } else if (!entry.userIds.includes(m.target_id)) {
+          entry.userIds.push(m.target_id);
+        }
       }
     }
 
-    const replyStatsByRoot = new Map(
-      replyStatsRows.map((row) => [row.parent_message_id, row]),
-    );
+    const pinByMsgId = new Map<
+      string,
+      { message_id: string; pinned_by: string; pinned_at: number }
+    >();
+
+    if (flags.hasPins) {
+      const pinRows = isSingle
+        ? prepareCached<
+            [string],
+            { message_id: string; pinned_by: string; pinned_at: number }
+          >(
+            db,
+            `SELECT message_id, pinned_by, pinned_at
+             FROM channel_pins
+             WHERE message_id = ?`,
+          ).all(singleId)
+        : prepareCached<
+            [string],
+            { message_id: string; pinned_by: string; pinned_at: number }
+          >(
+            db,
+            `SELECT message_id, pinned_by, pinned_at
+             FROM channel_pins
+             WHERE message_id IN (SELECT value FROM json_each(?))`,
+          ).all(idsJson);
+
+      for (const p of pinRows) {
+        pinByMsgId.set(p.message_id, p);
+      }
+    }
+
+    const rootIds: string[] = [];
+
+    for (const r of rows) {
+      if (r.parent_message_id === null) {
+        rootIds.push(r.id);
+      }
+    }
+
+    const replyStatsByRoot = new Map<
+      string,
+      { reply_count: number; latest_reply_at: number | null }
+    >();
 
     const replyParticipantsByRoot = new Map<string, string[]>();
 
-    for (const row of replyParticipantRows) {
-      let list = replyParticipantsByRoot.get(row.parent_message_id);
+    if (rootIds.length === 1) {
+      const rootId = rootIds[0]!;
 
-      if (!list) {
-        list = [];
-        replyParticipantsByRoot.set(row.parent_message_id, list);
+      const statsRow = prepareCached<
+        [string],
+        { reply_count: number; latest_reply_at: number | null }
+      >(
+        db,
+        `SELECT COUNT(*) AS reply_count, MAX(created_at) AS latest_reply_at
+         FROM messages
+         WHERE parent_message_id = ? AND deleted_at IS NULL`,
+      ).get(rootId);
+
+      if (statsRow && statsRow.reply_count > 0) {
+        replyStatsByRoot.set(rootId, statsRow);
+
+        const participantRows = prepareCached<
+          [string],
+          { author_user_id: string }
+        >(
+          db,
+          `SELECT author_user_id
+           FROM messages
+           WHERE parent_message_id = ? AND deleted_at IS NULL
+           GROUP BY author_user_id
+           ORDER BY MAX(created_at) DESC
+           LIMIT 4`,
+        ).all(rootId);
+
+        replyParticipantsByRoot.set(
+          rootId,
+          participantRows.map((p) => p.author_user_id),
+        );
+      }
+    } else if (rootIds.length > 1) {
+      const rootIdsJson = JSON.stringify(rootIds);
+
+      const replyStatsRows = prepareCached<
+        [string],
+        {
+          parent_message_id: string;
+          reply_count: number;
+          latest_reply_at: number | null;
+        }
+      >(
+        db,
+        `SELECT parent_message_id, COUNT(*) AS reply_count, MAX(created_at) AS latest_reply_at
+         FROM messages
+         WHERE parent_message_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+         GROUP BY parent_message_id`,
+      ).all(rootIdsJson);
+
+      for (const row of replyStatsRows) {
+        replyStatsByRoot.set(row.parent_message_id, row);
       }
 
-      if (list.length < 4 && !list.includes(row.author_user_id)) {
-        list.push(row.author_user_id);
+      if (replyStatsRows.length > 0) {
+        const replyParticipantRows = prepareCached<
+          [string],
+          { parent_message_id: string; author_user_id: string }
+        >(
+          db,
+          `SELECT parent_message_id, author_user_id
+           FROM messages
+           WHERE parent_message_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+           GROUP BY parent_message_id, author_user_id
+           ORDER BY MAX(created_at) DESC`,
+        ).all(rootIdsJson);
+
+        for (const row of replyParticipantRows) {
+          let list = replyParticipantsByRoot.get(row.parent_message_id);
+
+          if (list === undefined) {
+            list = [];
+            replyParticipantsByRoot.set(row.parent_message_id, list);
+          }
+
+          if (list.length < 4) {
+            list.push(row.author_user_id);
+          }
+        }
       }
     }
 
@@ -803,130 +963,119 @@ export function registerTeamChatService(args: {
     });
   }
 
-  function listUserGroups(): UserGroupSummary[] {
-    const groups = db
-      .prepare<
-        [],
-        {
-          id: string;
-          handle: string;
-          name: string;
-          description: string | null;
-          created_by: string;
-          created_at: number;
-        }
-      >(
-        `SELECT id, handle, name, description, created_by, created_at
-         FROM user_groups ORDER BY LOWER(handle) ASC`,
-      )
-      .all();
-
-    return groups.map((g) => {
-      const members = db
-        .prepare<[string], { user_id: string }>(
-          `SELECT user_id FROM user_group_members WHERE group_id = ?`,
-        )
-        .all(g.id)
-        .map((m) => m.user_id);
-
-      return {
-        id: g.id,
-        handle: g.handle,
-        name: g.name,
-        description: g.description,
-        memberUserIds: members,
-        createdBy: g.created_by,
-        createdAt: g.created_at,
-      };
-    });
-  }
-
-  function listCustomEmojis(): CustomEmojiSummary[] {
-    return db
-      .prepare<
-        [],
-        {
-          name: string;
-          mime: string;
-          created_by: string;
-          created_at: number;
-        }
-      >(
-        `SELECT name, mime, created_by, created_at FROM custom_emojis ORDER BY name ASC`,
-      )
-      .all()
-      .map((row) => ({
-        name: row.name,
-        imageUrl: buildCustomEmojiUrl(row.name),
-        mime: row.mime,
-        createdBy: row.created_by,
-        createdAt: row.created_at,
-      }));
-  }
-
   function listVisibleChannels(
     viewerUserId: string,
     includeArchived = false,
   ): ChannelSummary[] {
-    const archiveClause = includeArchived ? "" : "AND c.archived_at IS NULL";
+    return cache.getChannelsList(viewerUserId, includeArchived, () => {
+      const sql = includeArchived
+        ? `SELECT c.*
+           FROM channels c
+           LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+           WHERE (c.kind = 'public' OR cm.user_id IS NOT NULL)
+           ORDER BY
+             CASE c.kind WHEN 'public' THEN 0 WHEN 'private' THEN 1 ELSE 2 END,
+             CASE WHEN c.id = '${GENERAL_CHANNEL_ID}' THEN 0 ELSE 1 END,
+             LOWER(COALESCE(c.name, c.id)) ASC`
+        : `SELECT c.*
+           FROM channels c
+           LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+           WHERE (c.kind = 'public' OR cm.user_id IS NOT NULL)
+             AND c.archived_at IS NULL
+           ORDER BY
+             CASE c.kind WHEN 'public' THEN 0 WHEN 'private' THEN 1 ELSE 2 END,
+             CASE WHEN c.id = '${GENERAL_CHANNEL_ID}' THEN 0 ELSE 1 END,
+             LOWER(COALESCE(c.name, c.id)) ASC`;
 
-    const rows = db
-      .prepare<[string], ChannelRow>(
-        `SELECT c.*
-         FROM channels c
-         LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
-         WHERE (c.kind = 'public' OR cm.user_id IS NOT NULL)
-           ${archiveClause}
-         ORDER BY
-           CASE c.kind WHEN 'public' THEN 0 WHEN 'private' THEN 1 ELSE 2 END,
-           CASE WHEN c.id = '${GENERAL_CHANNEL_ID}' THEN 0 ELSE 1 END,
-           LOWER(COALESCE(c.name, c.id)) ASC`,
-      )
-      .all(viewerUserId);
-
-    return rows.map((row) => hydrateChannel(row, viewerUserId));
-  }
-
-  function computeThreadUnreadTotal(viewerUserId: string): number {
-    const rows = db
-      .prepare<
-        [string, string, string, string, string, string],
-        { unread_count: number }
-      >(
-        `SELECT COUNT(*) AS unread_count
-         FROM messages r
-         JOIN channel_members cm ON cm.channel_id = r.channel_id AND cm.user_id = ?
-         JOIN messages root ON root.id = r.parent_message_id
-         LEFT JOIN thread_reads tr ON tr.root_message_id = root.id AND tr.user_id = ?
-         WHERE r.parent_message_id IS NOT NULL
-           AND r.deleted_at IS NULL
-           AND r.author_user_id != ?
-           AND r.seq > COALESCE(tr.last_read_seq, 0)
-           AND (
-             root.author_user_id = ?
-             OR EXISTS (
-               SELECT 1 FROM messages myr
-               WHERE myr.parent_message_id = root.id AND myr.author_user_id = ? AND myr.deleted_at IS NULL
-             )
-             OR EXISTS (
-               SELECT 1 FROM message_mentions mm
-               JOIN messages rm ON rm.id = mm.message_id
-               WHERE (rm.id = root.id OR rm.parent_message_id = root.id)
-                 AND mm.target_kind = 'user'
-                 AND mm.target_id = ?
-             )
-           )`,
-      )
-      .get(
-        viewerUserId,
-        viewerUserId,
-        viewerUserId,
-        viewerUserId,
-        viewerUserId,
+      const rows = prepareCached<[string], ChannelRow>(db, sql).all(
         viewerUserId,
       );
 
-    return rows?.unread_count ?? 0;
+      return hydrateChannelsBatch(rows, viewerUserId);
+    });
+  }
+
+  function hasAnyLiveThreadReplies(): boolean {
+    return (
+      prepareCached<[], { ok: number }>(
+        db,
+        `SELECT 1 AS ok FROM messages WHERE parent_message_id IS NOT NULL AND deleted_at IS NULL LIMIT 1`,
+      ).get() !== undefined
+    );
+  }
+
+  function computeThreadUnreadTotal(viewerUserId: string): number {
+    if (!hasAnyLiveThreadReplies()) return 0;
+
+    const row = prepareCached<
+      [string, string, string, string, string, string],
+      { unread_count: number }
+    >(
+      db,
+      `WITH my_threads(root_id) AS (
+         SELECT id
+         FROM messages
+         WHERE author_user_id = ?
+           AND parent_message_id IS NULL
+           AND EXISTS (
+             SELECT 1
+             FROM messages r0
+             WHERE r0.parent_message_id = messages.id AND r0.deleted_at IS NULL
+           )
+         UNION
+         SELECT parent_message_id
+         FROM messages
+         WHERE author_user_id = ? AND parent_message_id IS NOT NULL AND deleted_at IS NULL
+         UNION
+         SELECT COALESCE(rm.parent_message_id, rm.id)
+         FROM message_mentions mm
+         JOIN messages rm ON rm.id = mm.message_id
+         WHERE mm.target_kind = 'user' AND mm.target_id = ?
+       )
+       SELECT COUNT(*) AS unread_count
+       FROM my_threads mt
+       JOIN messages root ON root.id = mt.root_id AND root.parent_message_id IS NULL
+       JOIN channel_members cm ON cm.channel_id = root.channel_id AND cm.user_id = ?
+       JOIN messages r ON r.parent_message_id = root.id AND r.deleted_at IS NULL
+       LEFT JOIN thread_reads tr ON tr.root_message_id = root.id AND tr.user_id = ?
+       WHERE r.author_user_id != ?
+         AND r.seq > COALESCE(tr.last_read_seq, 0)`,
+    ).get(
+      viewerUserId,
+      viewerUserId,
+      viewerUserId,
+      viewerUserId,
+      viewerUserId,
+      viewerUserId,
+    );
+
+    return row?.unread_count ?? 0;
+  }
+
+  function getLatestChannelPage(
+    channel: ChannelRow,
+    viewerUserId: string,
+    limit: number,
+  ): { channel: ChannelSummary; messages: MessageSummary[]; hasMore: boolean } {
+    return cache.getChannelLatestPage(viewerUserId, channel.id, limit, () => {
+      const rows = prepareCached<[string, number], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages
+         WHERE channel_id = ?
+           AND (parent_message_id IS NULL OR broadcast_to_channel = 1)
+         ORDER BY seq DESC
+         LIMIT ?`,
+      ).all(channel.id, limit + 1);
+
+      const hasMore = rows.length > limit;
+      const sliced = rows.slice(0, limit).reverse();
+
+      return {
+        channel: hydrateChannel(channel, viewerUserId),
+        messages: hydrateMessages(sliced, viewerUserId),
+        hasMore,
+      };
+    });
   }
 
   async function notifyChatPush(args: {
@@ -938,13 +1087,7 @@ export function registerTeamChatService(args: {
   }): Promise<void> {
     const recipientSet = new Set<string>();
 
-    if (args.channel.kind === "dm") {
-      for (const uid of getChannelMemberIds(args.channel.id)) {
-        if (uid !== args.senderId) recipientSet.add(uid);
-      }
-    }
-
-    if (args.mentionsChannel) {
+    if (args.channel.kind === "dm" || args.mentionsChannel) {
       for (const uid of getChannelMemberIds(args.channel.id)) {
         if (uid !== args.senderId) recipientSet.add(uid);
       }
@@ -957,21 +1100,19 @@ export function registerTeamChatService(args: {
     }
 
     if (args.message.parentMessageId) {
-      const root = db
-        .prepare<[string], { author_user_id: string }>(
-          `SELECT author_user_id FROM messages WHERE id = ? LIMIT 1`,
-        )
-        .get(args.message.parentMessageId);
+      const root = prepareCached<[string], { author_user_id: string }>(
+        db,
+        `SELECT author_user_id FROM messages WHERE id = ? LIMIT 1`,
+      ).get(args.message.parentMessageId);
 
       if (root && root.author_user_id !== args.senderId) {
         recipientSet.add(root.author_user_id);
       }
 
-      const repliers = db
-        .prepare<[string], { author_user_id: string }>(
-          `SELECT DISTINCT author_user_id FROM messages WHERE parent_message_id = ? AND deleted_at IS NULL`,
-        )
-        .all(args.message.parentMessageId);
+      const repliers = prepareCached<[string], { author_user_id: string }>(
+        db,
+        `SELECT DISTINCT author_user_id FROM messages WHERE parent_message_id = ? AND deleted_at IS NULL`,
+      ).all(args.message.parentMessageId);
 
       for (const replier of repliers) {
         if (replier.author_user_id !== args.senderId) {
@@ -982,11 +1123,10 @@ export function registerTeamChatService(args: {
 
     if (recipientSet.size === 0) return;
 
-    const unmutedRows = db
-      .prepare<[string], { user_id: string }>(
-        `SELECT user_id FROM channel_members WHERE channel_id = ? AND muted = 0`,
-      )
-      .all(args.channel.id);
+    const unmutedRows = prepareCached<[string], { user_id: string }>(
+      db,
+      `SELECT user_id FROM channel_members WHERE channel_id = ? AND muted = 0`,
+    ).all(args.channel.id);
 
     const unmutedSet = new Set(unmutedRows.map((r) => r.user_id));
 
@@ -996,11 +1136,10 @@ export function registerTeamChatService(args: {
 
     if (recipientUserIds.length === 0) return;
 
-    const senderProfile = db
-      .prepare<[string], { display_name: string }>(
-        `SELECT display_name FROM team_profiles WHERE user_id = ? LIMIT 1`,
-      )
-      .get(args.senderId);
+    const senderProfile = prepareCached<[string], { display_name: string }>(
+      db,
+      `SELECT display_name FROM team_profiles WHERE user_id = ? LIMIT 1`,
+    ).get(args.senderId);
 
     const senderName = senderProfile?.display_name ?? args.senderId;
 
@@ -1041,6 +1180,8 @@ export function registerTeamChatService(args: {
     invalidateProfileCache: () => {
       lastSyncedRosterFingerprint = null;
       ensuredUserIds.clear();
+      ensuredLocalUserIds.clear();
+      cache.invalidate();
     },
   });
 
@@ -1061,39 +1202,80 @@ export function registerTeamChatService(args: {
         upsertProfiles(input.profiles);
       }
 
-      const allChannels = listVisibleChannels(caller.userId, true);
-      const channels = allChannels.filter((c) => c.archivedAt === null);
-      const archivedChannels = allChannels.filter((c) => c.archivedAt !== null);
-      const profiles = listVisibleProfiles(db, caller.userId, caller.role);
-      const onlineUserIds = presence.listOnlineUserIds();
+      const cached = cache.getBootstrap(caller.userId, caller.role, () => {
+        const allChannels = listVisibleChannels(caller.userId, true);
+        const channels = allChannels.filter((c) => c.archivedAt === null);
 
-      const totalUnreadCount = channels.reduce(
-        (sum, c) => sum + (c.muted ? 0 : c.unreadCount),
-        0,
-      );
+        const archivedChannels = allChannels.filter(
+          (c) => c.archivedAt !== null,
+        );
 
-      const mentionOrDmUnreadCount = channels.reduce(
-        (sum, c) => sum + (c.muted ? 0 : c.mentionUnreadCount),
-        0,
-      );
+        const profiles = cache.getVisibleProfiles(caller.userId, caller.role);
 
-      const totalThreadUnreadCount = computeThreadUnreadTotal(caller.userId);
+        const totalUnreadCount = channels.reduce(
+          (sum, c) => sum + (c.muted ? 0 : c.unreadCount),
+          0,
+        );
+
+        const mentionOrDmUnreadCount = channels.reduce(
+          (sum, c) => sum + (c.muted ? 0 : c.mentionUnreadCount),
+          0,
+        );
+
+        const totalThreadUnreadCount = computeThreadUnreadTotal(caller.userId);
+
+        return {
+          currentUserId: caller.userId,
+          currentUserRole: caller.role,
+          channels,
+          archivedChannels,
+          profiles,
+          totalUnreadCount,
+          mentionOrDmUnreadCount,
+          totalThreadUnreadCount,
+          userGroups: cache.getUserGroups(),
+          customEmojis: cache.getCustomEmojis(),
+          showSlackImportOffer: cache.getShowSlackImportOffer(caller.role),
+          slackImportStatus: cache.getLatestSlackImportStatus(caller.role),
+        };
+      });
+
+      let initialChannelMessages: TeamChatBootstrap["initialChannelMessages"];
+      const requestedInitialChannelId = input?.initialChannelId;
+
+      if (
+        requestedInitialChannelId &&
+        !requestedInitialChannelId.startsWith("optimistic_")
+      ) {
+        const target =
+          cached.channels.find((c) => c.id === requestedInitialChannelId) ??
+          cached.archivedChannels?.find(
+            (c) => c.id === requestedInitialChannelId,
+          );
+
+        if (target && target.isMember) {
+          const channelRow = prepareCached<[string], ChannelRow>(
+            db,
+            `SELECT * FROM channels WHERE id = ? LIMIT 1`,
+          ).get(target.id);
+
+          if (channelRow) {
+            const page = getLatestChannelPage(channelRow, caller.userId, 50);
+            initialChannelMessages = {
+              channelId: target.id,
+              messages: page.messages,
+              hasMore: page.hasMore,
+            };
+          }
+        }
+      }
 
       return {
-        currentUserId: caller.userId,
-        currentUserRole: caller.role,
-        channels,
-        archivedChannels,
-        profiles,
-        onlineUserIds,
-        totalUnreadCount,
-        mentionOrDmUnreadCount,
-        totalThreadUnreadCount,
-        userGroups: listUserGroups(),
-        customEmojis: listCustomEmojis(),
-        showSlackImportOffer: computeShowSlackImportOffer(db, caller.role),
-        slackImportStatus:
-          caller.role === "owner" ? getLatestSlackImportStatus(db) : "idle",
+        ...cached,
+        onlineUserIds: presence.listOnlineUserIds(),
+        ...(initialChannelMessages !== undefined
+          ? { initialChannelMessages }
+          : {}),
       };
     },
 
@@ -1117,34 +1299,35 @@ export function registerTeamChatService(args: {
       const id = `ch_${randomUUID().replace(/-/gu, "")}`;
       const baseSlug = slugifyChannelName(input.name);
 
-      const conflict = db
-        .prepare<[string], { id: string }>(
-          `SELECT id FROM channels WHERE kind != 'dm' AND archived_at IS NULL AND slug = ? LIMIT 1`,
-        )
-        .get(baseSlug);
+      const conflict = prepareCached<[string], { id: string }>(
+        db,
+        `SELECT id FROM channels WHERE kind != 'dm' AND archived_at IS NULL AND slug = ? LIMIT 1`,
+      ).get(baseSlug);
 
       const slug = conflict ? `${baseSlug}-${id.slice(3, 7)}` : baseSlug;
 
       const requestedMembers = input.memberUserIds ?? [];
 
-      for (const uid of requestedMembers) {
-        const valid = db
-          .prepare<[string], { user_id: string }>(
-            `SELECT user_id FROM team_profiles
-             WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL
-             LIMIT 1`,
-          )
-          .get(uid);
+      if (requestedMembers.length > 0) {
+        const validMemberStmt = prepareCached<[string], { user_id: string }>(
+          db,
+          `SELECT user_id FROM team_profiles
+           WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL
+           LIMIT 1`,
+        );
 
-        if (!valid) {
-          throw new Error("Channels can only include active Omnyo teammates");
+        for (const uid of requestedMembers) {
+          if (!validMemberStmt.get(uid)) {
+            throw new Error("Channels can only include active Omnyo teammates");
+          }
         }
       }
 
       const memberIds = new Set<string>([caller.userId, ...requestedMembers]);
 
       const tx = db.transaction(() => {
-        db.prepare(
+        prepareCached(
+          db,
           `INSERT INTO channels (
             id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
           ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL)`,
@@ -1160,7 +1343,8 @@ export function registerTeamChatService(args: {
           now,
         );
 
-        const joinStmt = db.prepare(
+        const joinStmt = prepareCached(
+          db,
           `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
            VALUES (?, ?, 0, 0, ?)`,
         );
@@ -1179,7 +1363,7 @@ export function registerTeamChatService(args: {
 
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: id },
+        { type: "channel.updated", channelId: id, channel },
         { userIds: audience },
       );
 
@@ -1214,7 +1398,8 @@ export function registerTeamChatService(args: {
           throw new Error("Cannot rename an imported Slack group DM");
         }
 
-        db.prepare(
+        prepareCached(
+          db,
           `UPDATE channels
            SET name = COALESCE(?, name),
                slug = COALESCE(?, slug),
@@ -1235,7 +1420,8 @@ export function registerTeamChatService(args: {
       }
 
       if (input.muted !== undefined) {
-        db.prepare(
+        prepareCached(
+          db,
           `UPDATE channel_members SET muted = ? WHERE channel_id = ? AND user_id = ?`,
         ).run(input.muted ? 1 : 0, existing.id, caller.userId);
       }
@@ -1246,13 +1432,18 @@ export function registerTeamChatService(args: {
       );
 
       const audience =
-        existing.kind === "public"
-          ? getAllProfileUserIds()
-          : getChannelMemberIds(existing.id);
+        input.muted !== undefined &&
+        input.name === undefined &&
+        input.topic === undefined &&
+        input.description === undefined
+          ? [caller.userId]
+          : existing.kind === "public"
+            ? getAllProfileUserIds()
+            : getChannelMemberIds(existing.id);
 
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: existing.id },
+        { type: "channel.updated", channelId: existing.id, channel },
         { userIds: audience },
       );
 
@@ -1277,7 +1468,8 @@ export function registerTeamChatService(args: {
         );
       }
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
          VALUES (?, ?, 0, 0, ?)`,
       ).run(channel.id, caller.userId, Date.now());
@@ -1285,7 +1477,7 @@ export function registerTeamChatService(args: {
       const updated = hydrateChannel(channel, caller.userId);
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: channel.id },
+        { type: "channel.updated", channelId: channel.id, channel: updated },
         { userIds: getChannelMemberIds(channel.id) },
       );
 
@@ -1305,7 +1497,8 @@ export function registerTeamChatService(args: {
         throw new Error("Cannot leave a direct message");
       }
 
-      db.prepare(
+      prepareCached(
+        db,
         `DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?`,
       ).run(channel.id, caller.userId);
 
@@ -1333,13 +1526,19 @@ export function registerTeamChatService(args: {
         );
       }
 
-      db.prepare(
+      const now = Date.now();
+      prepareCached(
+        db,
         `UPDATE channels SET archived_at = ?, updated_at = ? WHERE id = ?`,
-      ).run(Date.now(), Date.now(), channel.id);
+      ).run(now, now, channel.id);
 
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: channel.id },
+        {
+          type: "channel.updated",
+          channelId: channel.id,
+          archivedAt: now,
+        },
         {
           userIds:
             channel.kind === "public"
@@ -1366,7 +1565,8 @@ export function registerTeamChatService(args: {
         );
       }
 
-      db.prepare(
+      prepareCached(
+        db,
         `UPDATE channels SET archived_at = NULL, updated_at = ? WHERE id = ?`,
       ).run(Date.now(), channel.id);
 
@@ -1374,7 +1574,12 @@ export function registerTeamChatService(args: {
 
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: channel.id },
+        {
+          type: "channel.updated",
+          channelId: channel.id,
+          channel: updated,
+          archivedAt: null,
+        },
         {
           userIds:
             channel.kind === "public"
@@ -1398,11 +1603,13 @@ export function registerTeamChatService(args: {
         upsertProfiles([input.peerProfile]);
       }
 
-      const peerProfile = db
-        .prepare<[string], { revoked_at: number | null; source: string }>(
-          `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
-        )
-        .get(input.peerUserId);
+      const peerProfile = prepareCached<
+        [string],
+        { revoked_at: number | null; source: string }
+      >(
+        db,
+        `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
+      ).get(input.peerUserId);
 
       if (peerProfile && peerProfile.source !== "omnyo") {
         throw new Error(
@@ -1421,11 +1628,10 @@ export function registerTeamChatService(args: {
       const dmKey = pair.join("::");
       const now = Date.now();
 
-      const existing = db
-        .prepare<[string], ChannelRow>(
-          `SELECT * FROM channels WHERE dm_key = ? LIMIT 1`,
-        )
-        .get(dmKey);
+      const existing = prepareCached<[string], ChannelRow>(
+        db,
+        `SELECT * FROM channels WHERE dm_key = ? LIMIT 1`,
+      ).get(dmKey);
 
       let channelId: string;
 
@@ -1435,13 +1641,15 @@ export function registerTeamChatService(args: {
         channelId = `dm_${randomUUID().replace(/-/gu, "")}`;
 
         const tx = db.transaction(() => {
-          db.prepare(
+          prepareCached(
+            db,
             `INSERT INTO channels (
               id, kind, slug, name, topic, dm_key, created_by, created_at, updated_at, archived_at
             ) VALUES (?, 'dm', NULL, NULL, NULL, ?, ?, ?, ?, NULL)`,
           ).run(channelId, dmKey, caller.userId, now, now);
 
-          const joinStmt = db.prepare(
+          const joinStmt = prepareCached(
+            db,
             `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
              VALUES (?, ?, 0, 0, ?)`,
           );
@@ -1473,18 +1681,28 @@ export function registerTeamChatService(args: {
         ...input.memberUserIds,
       ]);
 
-      for (const uid of uniqueMembers) {
-        const profile = db
-          .prepare<[string], { revoked_at: number | null; source: string }>(
-            `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
-          )
-          .get(uid);
+      const profileStmt = prepareCached<
+        [string],
+        { revoked_at: number | null; source: string; display_name: string }
+      >(
+        db,
+        `SELECT revoked_at, source, display_name FROM team_profiles WHERE user_id = ? LIMIT 1`,
+      );
 
-        if (!profile || profile.source !== "omnyo" || profile.revoked_at !== null) {
-          throw new Error(
-            "Group DMs can only include active Omnyo teammates",
-          );
+      const nameByUserId = new Map<string, string>();
+
+      for (const uid of uniqueMembers) {
+        const profile = profileStmt.get(uid);
+
+        if (
+          !profile ||
+          profile.source !== "omnyo" ||
+          profile.revoked_at !== null
+        ) {
+          throw new Error("Group DMs can only include active Omnyo teammates");
         }
+
+        nameByUserId.set(uid, profile.display_name);
       }
 
       if (uniqueMembers.size < 3) {
@@ -1495,11 +1713,10 @@ export function registerTeamChatService(args: {
       const dmKey = `gdm::${sorted.join("::")}`;
       const now = Date.now();
 
-      const existing = db
-        .prepare<[string], ChannelRow>(
-          `SELECT * FROM channels WHERE dm_key = ? LIMIT 1`,
-        )
-        .get(dmKey);
+      const existing = prepareCached<[string], ChannelRow>(
+        db,
+        `SELECT * FROM channels WHERE dm_key = ? LIMIT 1`,
+      ).get(dmKey);
 
       let channelId: string;
 
@@ -1509,27 +1726,21 @@ export function registerTeamChatService(args: {
         channelId = `dm_${randomUUID().replace(/-/gu, "")}`;
 
         const displayNames = sorted
-          .map((uid) => {
-            const p = db
-              .prepare<[string], { display_name: string }>(
-                `SELECT display_name FROM team_profiles WHERE user_id = ? LIMIT 1`,
-              )
-              .get(uid);
-
-            return p?.display_name ?? uid;
-          })
+          .map((uid) => nameByUserId.get(uid) ?? uid)
           .sort((a, b) => a.localeCompare(b));
 
         const groupName = displayNames.join(", ").slice(0, 64);
 
         const tx = db.transaction(() => {
-          db.prepare(
+          prepareCached(
+            db,
             `INSERT INTO channels (
               id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
             ) VALUES (?, 'dm', NULL, ?, NULL, NULL, ?, 1, ?, ?, ?, NULL)`,
           ).run(channelId, groupName, dmKey, caller.userId, now, now);
 
-          const joinStmt = db.prepare(
+          const joinStmt = prepareCached(
+            db,
             `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
              VALUES (?, ?, 0, 0, ?)`,
           );
@@ -1541,11 +1752,18 @@ export function registerTeamChatService(args: {
 
         tx();
 
+        const created = hydrateChannel(
+          requireChannel(channelId),
+          caller.userId,
+        );
+
         api.realtime.publish(
           "chat",
-          { type: "channel.updated", channelId },
+          { type: "channel.updated", channelId, channel: created },
           { userIds: sorted },
         );
+
+        return { channel: created };
       }
 
       return {
@@ -1565,11 +1783,13 @@ export function registerTeamChatService(args: {
         upsertProfiles([input.profile]);
       }
 
-      const targetProfile = db
-        .prepare<[string], { revoked_at: number | null; source: string }>(
-          `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
-        )
-        .get(input.userId);
+      const targetProfile = prepareCached<
+        [string],
+        { revoked_at: number | null; source: string }
+      >(
+        db,
+        `SELECT revoked_at, source FROM team_profiles WHERE user_id = ? LIMIT 1`,
+      ).get(input.userId);
 
       if (targetProfile && targetProfile.source !== "omnyo") {
         throw new Error(
@@ -1601,18 +1821,21 @@ export function registerTeamChatService(args: {
         throw new Error("Only channel members or owner can invite teammates");
       }
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
          VALUES (?, ?, 0, 0, ?)`,
       ).run(channel.id, input.userId, Date.now());
 
+      const updated = hydrateChannel(channel, caller.userId);
+
       api.realtime.publish(
         "chat",
-        { type: "channel.updated", channelId: channel.id },
+        { type: "channel.updated", channelId: channel.id, channel: updated },
         { userIds: getChannelMemberIds(channel.id) },
       );
 
-      return { channel: hydrateChannel(channel, caller.userId) };
+      return { channel: updated };
     },
 
     "messages.list": async (input, context) => {
@@ -1621,26 +1844,19 @@ export function registerTeamChatService(args: {
       const channel = requireChannelMember(input.channelId, caller.userId);
       const limit = input.limit ?? 50;
 
-      const rows = input.beforeSeq
-        ? db
-            .prepare<[string, number, number], MessageRow>(
-              `SELECT rowid, * FROM messages
-               WHERE channel_id = ?
-                 AND (parent_message_id IS NULL OR broadcast_to_channel = 1)
-                 AND seq < ?
-               ORDER BY seq DESC
-               LIMIT ?`,
-            )
-            .all(channel.id, input.beforeSeq, limit + 1)
-        : db
-            .prepare<[string, number], MessageRow>(
-              `SELECT rowid, * FROM messages
-               WHERE channel_id = ?
-                 AND (parent_message_id IS NULL OR broadcast_to_channel = 1)
-               ORDER BY seq DESC
-               LIMIT ?`,
-            )
-            .all(channel.id, limit + 1);
+      if (input.beforeSeq === undefined) {
+        return getLatestChannelPage(channel, caller.userId, limit);
+      }
+
+      const rows = prepareCached<[string, number, number], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages
+         WHERE channel_id = ?
+           AND (parent_message_id IS NULL OR broadcast_to_channel = 1)
+           AND seq < ?
+         ORDER BY seq DESC
+         LIMIT ?`,
+      ).all(channel.id, input.beforeSeq, limit + 1);
 
       const hasMore = rows.length > limit;
       const sliced = rows.slice(0, limit).reverse();
@@ -1662,9 +1878,12 @@ export function registerTeamChatService(args: {
         throw new Error("Message cannot be empty");
       }
 
-      let createdRow!: MessageRow;
       let channelRow!: ChannelRow;
-      let extracted!: ReturnType<typeof extractMentions>;
+      let extracted!: { mentionUserIds: string[]; mentionsChannel: boolean };
+      let messageId = "";
+      let seq = 1;
+      let now = 0;
+      let broadcastToChannel = 0;
 
       const tx = db.transaction(() => {
         channelRow = requireChannelMember(input.channelId, caller.userId);
@@ -1674,11 +1893,17 @@ export function registerTeamChatService(args: {
         }
 
         if (input.parentMessageId) {
-          const root = db
-            .prepare<[string], MessageRow>(
-              `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
-            )
-            .get(input.parentMessageId);
+          const root = prepareCached<
+            [string],
+            {
+              channel_id: string;
+              parent_message_id: string | null;
+              deleted_at: number | null;
+            }
+          >(
+            db,
+            `SELECT channel_id, parent_message_id, deleted_at FROM messages WHERE id = ? LIMIT 1`,
+          ).get(input.parentMessageId);
 
           if (
             !root ||
@@ -1692,78 +1917,82 @@ export function registerTeamChatService(args: {
           }
         }
 
-        const maxSeqRow = db
-          .prepare<[string], { next_seq: number }>(
-            `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE channel_id = ?`,
-          )
-          .get(channelRow.id);
+        const maxSeqRow = prepareCached<[string], { next_seq: number }>(
+          db,
+          `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE channel_id = ?`,
+        ).get(channelRow.id);
 
-        const seq = maxSeqRow?.next_seq ?? 1;
-        const messageId = `msg_${randomUUID().replace(/-/gu, "")}`;
-        const now = Date.now();
-
-        const broadcastToChannel =
+        seq = maxSeqRow?.next_seq ?? 1;
+        messageId = `msg_${randomUUID().replace(/-/gu, "")}`;
+        now = Date.now();
+        broadcastToChannel =
           input.parentMessageId && input.broadcastToChannel ? 1 : 0;
 
-        const info = db
-          .prepare(
-            `INSERT INTO messages (
-              id, channel_id, seq, parent_message_id, broadcast_to_channel, author_user_id, body, created_at, edited_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
-          )
-          .run(
-            messageId,
-            channelRow.id,
-            seq,
-            input.parentMessageId ?? null,
-            broadcastToChannel,
-            caller.userId,
-            input.body,
-            now,
-          );
-
-        db.prepare(`INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`).run(
-          info.lastInsertRowid,
+        const info = prepareCached(
+          db,
+          `INSERT INTO messages (
+            id, channel_id, seq, parent_message_id, broadcast_to_channel, author_user_id, body, created_at, edited_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+        ).run(
+          messageId,
+          channelRow.id,
+          seq,
+          input.parentMessageId ?? null,
+          broadcastToChannel,
+          caller.userId,
           input.body,
+          now,
         );
 
-        const claimStmt = db.prepare(
-          `UPDATE attachments
-           SET status = 'attached', message_id = ?
-           WHERE id = ? AND uploader_user_id = ? AND channel_id = ? AND status = 'staged'`,
-        );
+        prepareCached(
+          db,
+          `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
+        ).run(info.lastInsertRowid, input.body);
 
-        for (const attId of attachmentIds) {
-          const claimed = claimStmt.run(
-            messageId,
-            attId,
-            caller.userId,
-            channelRow.id,
+        if (attachmentIds.length > 0) {
+          const claimStmt = prepareCached(
+            db,
+            `UPDATE attachments
+             SET status = 'attached', message_id = ?
+             WHERE id = ? AND uploader_user_id = ? AND channel_id = ? AND status = 'staged'`,
           );
 
-          if (claimed.changes !== 1) {
-            throw new Error(
-              `Attachment "${attId}" is not staged for this user/channel`,
+          for (const attId of attachmentIds) {
+            const claimed = claimStmt.run(
+              messageId,
+              attId,
+              caller.userId,
+              channelRow.id,
             );
+
+            if (claimed.changes !== 1) {
+              throw new Error(
+                `Attachment "${attId}" is not staged for this user/channel`,
+              );
+            }
           }
         }
 
-        extracted = extractMentions(db, input.body);
+        extracted = extractMentions(input.body);
 
-        const mentionStmt = db.prepare(
-          `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
-        );
+        if (extracted.mentionsChannel || extracted.mentionUserIds.length > 0) {
+          const mentionStmt = prepareCached(
+            db,
+            `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
+          );
 
-        if (extracted.mentionsChannel) {
-          mentionStmt.run(messageId, "channel", channelRow.id);
-        }
+          if (extracted.mentionsChannel) {
+            mentionStmt.run(messageId, "channel", channelRow.id);
+          }
 
-        for (const targetUserId of extracted.mentionUserIds) {
-          mentionStmt.run(messageId, "user", targetUserId);
+          for (const targetUserId of extracted.mentionUserIds) {
+            mentionStmt.run(messageId, "user", targetUserId);
+          }
         }
 
         if (!input.parentMessageId || broadcastToChannel === 1) {
-          db.prepare(
+          prepareCached(
+            db,
             `UPDATE channel_members
              SET last_read_seq = MAX(last_read_seq, ?)
              WHERE channel_id = ? AND user_id = ?`,
@@ -1771,7 +2000,8 @@ export function registerTeamChatService(args: {
         }
 
         if (input.parentMessageId) {
-          db.prepare(
+          prepareCached(
+            db,
             `INSERT INTO thread_reads (user_id, root_message_id, last_read_seq, updated_at)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(user_id, root_message_id) DO UPDATE SET
@@ -1779,21 +2009,42 @@ export function registerTeamChatService(args: {
                updated_at = excluded.updated_at`,
           ).run(caller.userId, input.parentMessageId, seq, now);
         }
-
-        createdRow = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE id = ?`,
-          )
-          .get(messageId)!;
       });
 
       tx.immediate();
 
-      const [hydrated] = hydrateMessages([createdRow], caller.userId);
+      const attachments: AttachmentSummary[] =
+        attachmentIds.length > 0
+          ? prepareCached<[string], AttachmentRow>(
+              db,
+              `SELECT * FROM attachments WHERE message_id = ? AND status = 'attached' ORDER BY created_at ASC`,
+            )
+              .all(messageId)
+              .map(toAttachmentSummary)
+          : [];
 
-      if (!hydrated) {
-        throw new Error("Failed to load sent message");
-      }
+      const hydrated: MessageSummary = {
+        id: messageId,
+        channelId: channelRow.id,
+        seq,
+        parentMessageId: input.parentMessageId ?? null,
+        broadcastToChannel: broadcastToChannel === 1,
+        authorUserId: caller.userId,
+        body: input.body,
+        createdAt: now,
+        editedAt: null,
+        deletedAt: null,
+        reactions: [],
+        attachments,
+        replyCount: 0,
+        latestReplyAt: null,
+        replyParticipantUserIds: [],
+        mentionUserIds: extracted.mentionUserIds,
+        mentionsChannel: extracted.mentionsChannel,
+        pinned: false,
+        pinnedBy: null,
+        pinnedAt: null,
+      };
 
       const memberIds = getChannelMemberIds(channelRow.id);
       api.realtime.publish(
@@ -1804,6 +2055,7 @@ export function registerTeamChatService(args: {
           parentMessageId: hydrated.parentMessageId,
           messageId: hydrated.id,
           seq: hydrated.seq,
+          message: hydrated,
         },
         { userIds: memberIds },
       );
@@ -1826,11 +2078,10 @@ export function registerTeamChatService(args: {
       let updatedRow!: MessageRow;
 
       const tx = db.transaction(() => {
-        const existing = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
-          )
-          .get(input.messageId);
+        const existing = prepareCached<[string], MessageRow>(
+          db,
+          `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
+        ).get(input.messageId);
 
         if (!existing || existing.deleted_at !== null) {
           throw new Error("Message not found");
@@ -1843,41 +2094,45 @@ export function registerTeamChatService(args: {
         }
 
         const now = Date.now();
-        db.prepare(
+        prepareCached(
+          db,
           `INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', ?, ?)`,
         ).run(existing.rowid, existing.body);
 
-        db.prepare(
+        prepareCached(
+          db,
           `UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND deleted_at IS NULL`,
         ).run(input.body, now, existing.id);
 
-        db.prepare(`INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`).run(
-          existing.rowid,
-          input.body,
-        );
+        prepareCached(
+          db,
+          `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
+        ).run(existing.rowid, input.body);
 
-        db.prepare(`DELETE FROM message_mentions WHERE message_id = ?`).run(
+        prepareCached(db, `DELETE FROM message_mentions WHERE message_id = ?`).run(
           existing.id,
         );
-        const extracted = extractMentions(db, input.body);
+        const extracted = extractMentions(input.body);
 
-        const mentionStmt = db.prepare(
-          `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
-        );
+        if (extracted.mentionsChannel || extracted.mentionUserIds.length > 0) {
+          const mentionStmt = prepareCached(
+            db,
+            `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
+          );
 
-        if (extracted.mentionsChannel) {
-          mentionStmt.run(existing.id, "channel", existing.channel_id);
+          if (extracted.mentionsChannel) {
+            mentionStmt.run(existing.id, "channel", existing.channel_id);
+          }
+
+          for (const uid of extracted.mentionUserIds) {
+            mentionStmt.run(existing.id, "user", uid);
+          }
         }
 
-        for (const uid of extracted.mentionUserIds) {
-          mentionStmt.run(existing.id, "user", uid);
-        }
-
-        updatedRow = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE id = ?`,
-          )
-          .get(existing.id)!;
+        updatedRow = prepareCached<[string], MessageRow>(
+          db,
+          `SELECT rowid, * FROM messages WHERE id = ?`,
+        ).get(existing.id)!;
       });
 
       tx.immediate();
@@ -1891,6 +2146,7 @@ export function registerTeamChatService(args: {
           channelId: updatedRow.channel_id,
           parentMessageId: updatedRow.parent_message_id,
           messageId: updatedRow.id,
+          message: hydrated,
         },
         { userIds: getChannelMemberIds(updatedRow.channel_id) },
       );
@@ -1906,11 +2162,10 @@ export function registerTeamChatService(args: {
       let attachmentsToDelete: AttachmentRow[] = [];
 
       const tx = db.transaction(() => {
-        const existing = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
-          )
-          .get(input.messageId);
+        const existing = prepareCached<[string], MessageRow>(
+          db,
+          `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
+        ).get(input.messageId);
 
         if (!existing) {
           throw new Error("Message not found");
@@ -1925,34 +2180,36 @@ export function registerTeamChatService(args: {
           throw new Error("Only the author or workspace owner can delete");
         }
 
-        attachmentsToDelete = db
-          .prepare<[string], AttachmentRow>(
-            `SELECT * FROM attachments WHERE message_id = ? AND status != 'deleted'`,
-          )
-          .all(existing.id);
+        attachmentsToDelete = prepareCached<[string], AttachmentRow>(
+          db,
+          `SELECT * FROM attachments WHERE message_id = ? AND status != 'deleted'`,
+        ).all(existing.id);
 
         if (existing.deleted_at === null) {
-          db.prepare(
+          prepareCached(
+            db,
             `INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', ?, ?)`,
           ).run(existing.rowid, existing.body);
 
-          db.prepare(
+          prepareCached(
+            db,
             `UPDATE messages SET deleted_at = ?, body = '' WHERE id = ?`,
           ).run(Date.now(), existing.id);
 
-          db.prepare(`DELETE FROM message_mentions WHERE message_id = ?`).run(
-            existing.id,
-          );
-          db.prepare(
+          prepareCached(
+            db,
+            `DELETE FROM message_mentions WHERE message_id = ?`,
+          ).run(existing.id);
+          prepareCached(
+            db,
             `UPDATE attachments SET status = 'deleted' WHERE message_id = ?`,
           ).run(existing.id);
         }
 
-        tombstonedRow = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE id = ?`,
-          )
-          .get(existing.id)!;
+        tombstonedRow = prepareCached<[string], MessageRow>(
+          db,
+          `SELECT rowid, * FROM messages WHERE id = ?`,
+        ).get(existing.id)!;
       });
 
       tx.immediate();
@@ -1974,6 +2231,7 @@ export function registerTeamChatService(args: {
           channelId: tombstonedRow.channel_id,
           parentMessageId: tombstonedRow.parent_message_id,
           messageId: tombstonedRow.id,
+          message: hydrated,
         },
         { userIds: getChannelMemberIds(tombstonedRow.channel_id) },
       );
@@ -1985,11 +2243,10 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const rootRow = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
-        )
-        .get(input.rootMessageId);
+      const rootRow = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
+      ).get(input.rootMessageId);
 
       if (!rootRow || rootRow.parent_message_id !== null) {
         throw new Error("Thread root not found");
@@ -1997,18 +2254,18 @@ export function registerTeamChatService(args: {
 
       const channel = requireChannelMember(rootRow.channel_id, caller.userId);
 
-      const replyRows = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE parent_message_id = ? ORDER BY seq ASC`,
-        )
-        .all(rootRow.id);
+      const replyRows = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages WHERE parent_message_id = ? ORDER BY seq ASC`,
+      ).all(rootRow.id);
 
       const maxSeq = replyRows.reduce(
         (max, item) => Math.max(max, item.seq),
         rootRow.seq,
       );
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT INTO thread_reads (user_id, root_message_id, last_read_seq, updated_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(user_id, root_message_id) DO UPDATE SET
@@ -2022,6 +2279,7 @@ export function registerTeamChatService(args: {
           type: "read.updated",
           channelId: rootRow.channel_id,
           userId: caller.userId,
+          rootMessageId: rootRow.id,
         },
         { userIds: [caller.userId] },
       );
@@ -2041,11 +2299,13 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const message = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
-        )
-        .get(input.messageId);
+      const message = prepareCached<
+        [string],
+        { id: string; channel_id: string; parent_message_id: string | null }
+      >(
+        db,
+        `SELECT id, channel_id, parent_message_id FROM messages WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+      ).get(input.messageId);
 
       if (!message) {
         throw new Error("Message not found");
@@ -2053,23 +2313,27 @@ export function registerTeamChatService(args: {
 
       requireChannelMember(message.channel_id, caller.userId);
 
-      const existing = db
-        .prepare<[string, string, string], { ok: number }>(
-          `SELECT 1 AS ok FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ? LIMIT 1`,
-        )
-        .get(message.id, caller.userId, input.emoji);
+      const deleted = prepareCached(
+        db,
+        `DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?`,
+      ).run(message.id, caller.userId, input.emoji);
 
-      if (existing) {
-        db.prepare(
-          `DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?`,
-        ).run(message.id, caller.userId, input.emoji);
-      } else {
-        db.prepare(
+      if (deleted.changes === 0) {
+        prepareCached(
+          db,
           `INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)`,
         ).run(message.id, caller.userId, input.emoji, Date.now());
       }
 
-      const [hydrated] = hydrateMessages([message], caller.userId);
+      const reactionRows = prepareCached<
+        [string],
+        { user_id: string; emoji: string }
+      >(
+        db,
+        `SELECT user_id, emoji FROM message_reactions WHERE message_id = ? ORDER BY created_at ASC`,
+      ).all(message.id);
+
+      const reactions = buildReactionsFromRows(reactionRows, caller.userId);
 
       api.realtime.publish(
         "chat",
@@ -2078,6 +2342,7 @@ export function registerTeamChatService(args: {
           channelId: message.channel_id,
           parentMessageId: message.parent_message_id,
           messageId: message.id,
+          reactions,
         },
         { userIds: getChannelMemberIds(message.channel_id) },
       );
@@ -2086,7 +2351,7 @@ export function registerTeamChatService(args: {
         messageId: message.id,
         channelId: message.channel_id,
         parentMessageId: message.parent_message_id,
-        reactions: hydrated!.reactions,
+        reactions,
       };
     },
 
@@ -2095,17 +2360,18 @@ export function registerTeamChatService(args: {
       ensureProfile(caller);
       requireChannelMember(input.channelId, caller.userId);
 
-      db.prepare(
+      const row = prepareCached<
+        [number, string, string],
+        { last_read_seq: number }
+      >(
+        db,
         `UPDATE channel_members
          SET last_read_seq = MAX(last_read_seq, ?)
-         WHERE channel_id = ? AND user_id = ?`,
-      ).run(input.seq, input.channelId, caller.userId);
+         WHERE channel_id = ? AND user_id = ?
+         RETURNING last_read_seq`,
+      ).get(input.seq, input.channelId, caller.userId);
 
-      const row = db
-        .prepare<[string, string], { last_read_seq: number }>(
-          `SELECT last_read_seq FROM channel_members WHERE channel_id = ? AND user_id = ?`,
-        )
-        .get(input.channelId, caller.userId);
+      const lastReadSeq = row?.last_read_seq ?? input.seq;
 
       api.realtime.publish(
         "chat",
@@ -2113,13 +2379,14 @@ export function registerTeamChatService(args: {
           type: "read.updated",
           channelId: input.channelId,
           userId: caller.userId,
+          lastReadSeq,
         },
         { userIds: [caller.userId] },
       );
 
       return {
         channelId: input.channelId,
-        lastReadSeq: row?.last_read_seq ?? input.seq,
+        lastReadSeq,
       };
     },
 
@@ -2128,101 +2395,148 @@ export function registerTeamChatService(args: {
       ensureProfile(caller);
       const limit = input?.limit ?? 40;
 
-      const rootRows = db
-        .prepare<
-          [string, string, string, string, string, number],
+      if (!hasAnyLiveThreadReplies()) {
+        return { threads: [], totalThreadUnreadCount: 0 };
+      }
+
+      return cache.getMyThreads(caller.userId, limit, () => {
+        const rootRows = prepareCached<
+          [string, string, string, string, number, string],
           MessageRow & {
             channel_name: string | null;
             channel_kind: "public" | "private" | "dm";
             last_read_seq: number | null;
           }
         >(
-          `SELECT root.rowid, root.*, c.name AS channel_name, c.kind AS channel_kind,
+          db,
+          `WITH my_threads(root_id) AS (
+             SELECT id
+             FROM messages
+             WHERE author_user_id = ?
+               AND parent_message_id IS NULL
+               AND EXISTS (
+                 SELECT 1
+                 FROM messages r0
+                 WHERE r0.parent_message_id = messages.id AND r0.deleted_at IS NULL
+               )
+             UNION
+             SELECT parent_message_id
+             FROM messages
+             WHERE author_user_id = ? AND parent_message_id IS NOT NULL AND deleted_at IS NULL
+             UNION
+             SELECT COALESCE(rm.parent_message_id, rm.id)
+             FROM message_mentions mm
+             JOIN messages rm ON rm.id = mm.message_id
+             WHERE mm.target_kind = 'user' AND mm.target_id = ?
+           ),
+           ranked_roots AS (
+             SELECT root.id AS root_id, MAX(r.created_at) AS latest_reply_at
+             FROM my_threads mt
+             JOIN messages root ON root.id = mt.root_id AND root.parent_message_id IS NULL
+             JOIN channel_members cm ON cm.channel_id = root.channel_id AND cm.user_id = ?
+             JOIN messages r ON r.parent_message_id = root.id AND r.deleted_at IS NULL
+             GROUP BY root.id
+             ORDER BY latest_reply_at DESC
+             LIMIT ?
+           )
+           SELECT root.rowid, root.*, c.name AS channel_name, c.kind AS channel_kind,
                   COALESCE(tr.last_read_seq, 0) AS last_read_seq
-           FROM messages root
+           FROM ranked_roots rr
+           JOIN messages root ON root.id = rr.root_id
            JOIN channels c ON c.id = root.channel_id
-           JOIN channel_members cm ON cm.channel_id = root.channel_id AND cm.user_id = ?
            LEFT JOIN thread_reads tr ON tr.root_message_id = root.id AND tr.user_id = ?
-           WHERE root.parent_message_id IS NULL
-             AND EXISTS (
-               SELECT 1 FROM messages r WHERE r.parent_message_id = root.id AND r.deleted_at IS NULL
-             )
-             AND (
-               root.author_user_id = ?
-               OR EXISTS (
-                 SELECT 1 FROM messages r2 WHERE r2.parent_message_id = root.id AND r2.author_user_id = ? AND r2.deleted_at IS NULL
-               )
-               OR EXISTS (
-                 SELECT 1 FROM message_mentions mm
-                 JOIN messages rm ON rm.id = mm.message_id
-                 WHERE (rm.id = root.id OR rm.parent_message_id = root.id)
-                   AND mm.target_kind = 'user' AND mm.target_id = ?
-               )
-             )
-           ORDER BY (
-             SELECT MAX(r3.created_at) FROM messages r3 WHERE r3.parent_message_id = root.id AND r3.deleted_at IS NULL
-           ) DESC
-           LIMIT ?`,
-        )
-        .all(
-          caller.userId,
+           ORDER BY rr.latest_reply_at DESC`,
+        ).all(
           caller.userId,
           caller.userId,
           caller.userId,
           caller.userId,
           limit,
+          caller.userId,
         );
 
-      const hydratedRoots = hydrateMessages(rootRows, caller.userId);
+        if (rootRows.length === 0) {
+          return { threads: [], totalThreadUnreadCount: 0 };
+        }
 
-      const threads: ThreadEntry[] = rootRows.map((rootRow, index) => {
-        const replyRows = db
-          .prepare<[string], MessageRow>(
-            `SELECT rowid, * FROM messages WHERE parent_message_id = ? ORDER BY seq ASC`,
-          )
-          .all(rootRow.id);
+        const rootIdsJson = JSON.stringify(rootRows.map((r) => r.id));
 
-        const replies = hydrateMessages(replyRows, caller.userId);
-        const readSeq = rootRow.last_read_seq ?? 0;
+        const allReplyRows = prepareCached<[string], MessageRow>(
+          db,
+          `SELECT rowid, * FROM messages
+           WHERE parent_message_id IN (SELECT value FROM json_each(?))
+           ORDER BY parent_message_id ASC, seq ASC`,
+        ).all(rootIdsJson);
 
-        const latestReplySeq = replies.reduce(
-          (max, item) => Math.max(max, item.seq),
-          0,
+        const allHydrated = hydrateMessages(
+          [...rootRows, ...allReplyRows],
+          caller.userId,
         );
 
-        const unreadCount = replies.filter(
-          (reply) =>
-            reply.deletedAt === null &&
-            reply.seq > readSeq &&
-            reply.authorUserId !== caller.userId,
-        ).length;
+        const hydratedRoots = allHydrated.slice(0, rootRows.length);
+        const hydratedReplies = allHydrated.slice(rootRows.length);
 
-        return {
-          rootMessage: hydratedRoots[index]!,
-          channelId: rootRow.channel_id,
-          channelName: rootRow.channel_name ?? "Direct message",
-          channelKind: rootRow.channel_kind,
-          lastReadSeq: readSeq,
-          latestReplySeq,
-          unreadCount,
-          replies,
-        };
+        const repliesByRoot = new Map<string, MessageSummary[]>();
+
+        for (const reply of hydratedReplies) {
+          if (!reply.parentMessageId) continue;
+          let list = repliesByRoot.get(reply.parentMessageId);
+
+          if (list === undefined) {
+            list = [];
+            repliesByRoot.set(reply.parentMessageId, list);
+          }
+
+          list.push(reply);
+        }
+
+        const threads: ThreadEntry[] = rootRows.map((rootRow, index) => {
+          const replies = repliesByRoot.get(rootRow.id) ?? [];
+          const readSeq = rootRow.last_read_seq ?? 0;
+
+          let latestReplySeq = 0;
+          let unreadCount = 0;
+
+          for (const reply of replies) {
+            if (reply.seq > latestReplySeq) {
+              latestReplySeq = reply.seq;
+            }
+
+            if (
+              reply.deletedAt === null &&
+              reply.seq > readSeq &&
+              reply.authorUserId !== caller.userId
+            ) {
+              unreadCount += 1;
+            }
+          }
+
+          return {
+            rootMessage: hydratedRoots[index]!,
+            channelId: rootRow.channel_id,
+            channelName: rootRow.channel_name ?? "Direct message",
+            channelKind: rootRow.channel_kind,
+            lastReadSeq: readSeq,
+            latestReplySeq,
+            unreadCount,
+            replies,
+          };
+        });
+
+        const totalThreadUnreadCount = computeThreadUnreadTotal(caller.userId);
+
+        return { threads, totalThreadUnreadCount };
       });
-
-      const totalThreadUnreadCount = computeThreadUnreadTotal(caller.userId);
-
-      return { threads, totalThreadUnreadCount };
     },
 
     "threads.markRead": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const root = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE id = ? AND parent_message_id IS NULL LIMIT 1`,
-        )
-        .get(input.rootMessageId);
+      const root = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages WHERE id = ? AND parent_message_id IS NULL LIMIT 1`,
+      ).get(input.rootMessageId);
 
       if (!root) {
         throw new Error("Thread root not found");
@@ -2230,19 +2544,20 @@ export function registerTeamChatService(args: {
 
       requireChannelMember(root.channel_id, caller.userId);
 
-      db.prepare(
+      const row = prepareCached<
+        [string, string, number, number],
+        { last_read_seq: number }
+      >(
+        db,
         `INSERT INTO thread_reads (user_id, root_message_id, last_read_seq, updated_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(user_id, root_message_id) DO UPDATE SET
            last_read_seq = MAX(thread_reads.last_read_seq, excluded.last_read_seq),
-           updated_at = excluded.updated_at`,
-      ).run(caller.userId, root.id, input.lastReadSeq, Date.now());
+           updated_at = excluded.updated_at
+         RETURNING last_read_seq`,
+      ).get(caller.userId, root.id, input.lastReadSeq, Date.now());
 
-      const row = db
-        .prepare<[string, string], { last_read_seq: number }>(
-          `SELECT last_read_seq FROM thread_reads WHERE user_id = ? AND root_message_id = ?`,
-        )
-        .get(caller.userId, root.id);
+      const lastReadSeq = row?.last_read_seq ?? input.lastReadSeq;
 
       api.realtime.publish(
         "chat",
@@ -2250,13 +2565,15 @@ export function registerTeamChatService(args: {
           type: "read.updated",
           channelId: root.channel_id,
           userId: caller.userId,
+          rootMessageId: root.id,
+          lastReadSeq,
         },
         { userIds: [caller.userId] },
       );
 
       return {
         rootMessageId: root.id,
-        lastReadSeq: row?.last_read_seq ?? input.lastReadSeq,
+        lastReadSeq,
       };
     },
 
@@ -2273,6 +2590,12 @@ export function registerTeamChatService(args: {
         requireChannelMember(input.channelId, caller.userId);
       }
 
+      const flags = cache.getTableFlags();
+
+      if (matchQuery === null && !flags.hasAttachments) {
+        return { results: [] };
+      }
+
       const limit = input.limit ?? 25;
       const likePattern = `%${trimmed.toLowerCase().replace(/[\\%_]/gu, "\\$&")}%`;
       const archiveClause = input.includeArchived ? "" : "AND c.archived_at IS NULL";
@@ -2287,43 +2610,64 @@ export function registerTeamChatService(args: {
         ? "AND EXISTS (SELECT 1 FROM channel_pins cp WHERE cp.message_id = m.id)"
         : "";
 
-      const queryClause = matchQuery
-        ? `(m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) OR EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\'))`
-        : `EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\')`;
+      let candidateCte: string;
+      const params: Array<string | number> = [];
 
-      const params: Array<string | number> = [caller.userId];
+      if (matchQuery && flags.hasAttachments) {
+        candidateCte = `WITH candidate_rowids(rid) AS (
+          SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?
+          UNION
+          SELECT m.rowid
+          FROM attachments a
+          JOIN messages m ON m.id = a.message_id
+          WHERE a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\'
+        )`;
+        params.push(matchQuery, likePattern);
+      } else if (matchQuery) {
+        candidateCte = `WITH candidate_rowids(rid) AS (
+          SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?
+        )`;
+        params.push(matchQuery);
+      } else {
+        candidateCte = `WITH candidate_rowids(rid) AS (
+          SELECT m.rowid
+          FROM attachments a
+          JOIN messages m ON m.id = a.message_id
+          WHERE a.status = 'attached' AND LOWER(a.file_name) LIKE ? ESCAPE '\\'
+        )`;
+        params.push(likePattern);
+      }
 
-      if (matchQuery) params.push(matchQuery);
-      params.push(likePattern);
+      params.push(caller.userId);
 
       if (input.channelId) params.push(input.channelId);
 
       if (input.authorUserId) params.push(input.authorUserId);
       params.push(limit);
 
-      const rows = db
-        .prepare<
-          Array<string | number>,
-          MessageRow & {
-            channel_name: string | null;
-            channel_kind: "public" | "private" | "dm";
-          }
-        >(
-          `SELECT m.rowid, m.*, c.name AS channel_name, c.kind AS channel_kind
-           FROM messages m
-           JOIN channels c ON c.id = m.channel_id
-           JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = ?
-           WHERE ${queryClause}
-             AND m.deleted_at IS NULL
-             ${archiveClause}
-             ${channelClause}
-             ${authorClause}
-             ${hasFileClause}
-             ${onlyPinnedClause}
-           ORDER BY m.created_at DESC
-           LIMIT ?`,
-        )
-        .all(...params);
+      const rows = prepareCached<
+        Array<string | number>,
+        MessageRow & {
+          channel_name: string | null;
+          channel_kind: "public" | "private" | "dm";
+        }
+      >(
+        db,
+        `${candidateCte}
+         SELECT m.rowid, m.*, c.name AS channel_name, c.kind AS channel_kind
+         FROM candidate_rowids cr
+         JOIN messages m ON m.rowid = cr.rid
+         JOIN channels c ON c.id = m.channel_id
+         JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = ?
+         WHERE m.deleted_at IS NULL
+           ${archiveClause}
+           ${channelClause}
+           ${authorClause}
+           ${hasFileClause}
+           ${onlyPinnedClause}
+         ORDER BY m.created_at DESC
+         LIMIT ?`,
+      ).all(...params);
 
       const hydrated = hydrateMessages(rows, caller.userId);
 
@@ -2341,11 +2685,10 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const msg = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
-        )
-        .get(input.messageId);
+      const msg = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+      ).get(input.messageId);
 
       if (!msg) {
         throw new Error("Message not found");
@@ -2353,7 +2696,8 @@ export function registerTeamChatService(args: {
 
       requireChannelMember(msg.channel_id, caller.userId);
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT OR IGNORE INTO channel_pins (channel_id, message_id, pinned_by, pinned_at)
          VALUES (?, ?, ?, ?)`,
       ).run(msg.channel_id, msg.id, caller.userId, Date.now());
@@ -2366,6 +2710,8 @@ export function registerTeamChatService(args: {
           type: "pin.updated",
           channelId: msg.channel_id,
           messageId: msg.id,
+          pinned: true,
+          message: hydrated,
         },
         { userIds: getChannelMemberIds(msg.channel_id) },
       );
@@ -2377,11 +2723,10 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const msg = db
-        .prepare<[string], MessageRow>(
-          `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
-        )
-        .get(input.messageId);
+      const msg = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT rowid, * FROM messages WHERE id = ? LIMIT 1`,
+      ).get(input.messageId);
 
       if (!msg) {
         throw new Error("Message not found");
@@ -2389,7 +2734,8 @@ export function registerTeamChatService(args: {
 
       requireChannelMember(msg.channel_id, caller.userId);
 
-      db.prepare(
+      prepareCached(
+        db,
         `DELETE FROM channel_pins WHERE channel_id = ? AND message_id = ?`,
       ).run(msg.channel_id, msg.id);
 
@@ -2401,6 +2747,8 @@ export function registerTeamChatService(args: {
           type: "pin.updated",
           channelId: msg.channel_id,
           messageId: msg.id,
+          pinned: false,
+          message: hydrated,
         },
         { userIds: getChannelMemberIds(msg.channel_id) },
       );
@@ -2413,15 +2761,14 @@ export function registerTeamChatService(args: {
       ensureProfile(caller);
       requireChannelMember(input.channelId, caller.userId);
 
-      const rows = db
-        .prepare<[string], MessageRow>(
-          `SELECT m.rowid, m.*
-           FROM channel_pins cp
-           JOIN messages m ON m.id = cp.message_id
-           WHERE cp.channel_id = ? AND m.deleted_at IS NULL
-           ORDER BY cp.pinned_at DESC`,
-        )
-        .all(input.channelId);
+      const rows = prepareCached<[string], MessageRow>(
+        db,
+        `SELECT m.rowid, m.*
+         FROM channel_pins cp
+         JOIN messages m ON m.id = cp.message_id
+         WHERE cp.channel_id = ? AND m.deleted_at IS NULL
+         ORDER BY cp.pinned_at DESC`,
+      ).all(input.channelId);
 
       return { messages: hydrateMessages(rows, caller.userId) };
     },
@@ -2438,7 +2785,9 @@ export function registerTeamChatService(args: {
         !trimmedUrl.startsWith("http://") &&
         !trimmedUrl.startsWith("/api/v1/plugins/team-chat/http/")
       ) {
-        throw new Error("Bookmarks must use an https://, http://, or team-chat attachment URL");
+        throw new Error(
+          "Bookmarks must use an https://, http://, or team-chat attachment URL",
+        );
       }
 
       const id = `bm_${randomUUID().replace(/-/gu, "")}`;
@@ -2446,7 +2795,8 @@ export function registerTeamChatService(args: {
       const kind = input.kind ?? "link";
       const emoji = input.emoji?.trim() || null;
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT INTO channel_bookmarks (
           id, channel_id, title, url, emoji, kind, created_by, created_at, sort_order
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
@@ -2490,11 +2840,13 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const existing = db
-        .prepare<[string], { id: string; channel_id: string; created_by: string }>(
-          `SELECT id, channel_id, created_by FROM channel_bookmarks WHERE id = ? LIMIT 1`,
-        )
-        .get(input.bookmarkId);
+      const existing = prepareCached<
+        [string],
+        { id: string; channel_id: string; created_by: string }
+      >(
+        db,
+        `SELECT id, channel_id, created_by FROM channel_bookmarks WHERE id = ? LIMIT 1`,
+      ).get(input.bookmarkId);
 
       if (!existing) {
         throw new Error("Bookmark not found");
@@ -2502,7 +2854,9 @@ export function registerTeamChatService(args: {
 
       const channel = requireChannelMember(existing.channel_id, caller.userId);
 
-      db.prepare(`DELETE FROM channel_bookmarks WHERE id = ?`).run(existing.id);
+      prepareCached(db, `DELETE FROM channel_bookmarks WHERE id = ?`).run(
+        existing.id,
+      );
 
       api.realtime.publish(
         "chat",
@@ -2522,7 +2876,7 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      return { groups: listUserGroups() };
+      return { groups: cache.getUserGroups() };
     },
 
     "userGroups.create": async (input, context) => {
@@ -2531,11 +2885,10 @@ export function registerTeamChatService(args: {
 
       const handle = slugifyChannelName(input.handle);
 
-      const conflict = db
-        .prepare<[string], { id: string }>(
-          `SELECT id FROM user_groups WHERE handle = ? LIMIT 1`,
-        )
-        .get(handle);
+      const conflict = prepareCached<[string], { id: string }>(
+        db,
+        `SELECT id FROM user_groups WHERE handle = ? LIMIT 1`,
+      ).get(handle);
 
       if (conflict) {
         throw new Error(`User group @${handle} already exists`);
@@ -2543,16 +2896,19 @@ export function registerTeamChatService(args: {
 
       const requestedMembers = input.memberUserIds ?? [];
 
-      for (const uid of requestedMembers) {
-        const valid = db
-          .prepare<[string], { user_id: string }>(
-            `SELECT user_id FROM team_profiles
-             WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
-          )
-          .get(uid);
+      if (requestedMembers.length > 0) {
+        const validStmt = prepareCached<[string], { user_id: string }>(
+          db,
+          `SELECT user_id FROM team_profiles
+           WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
+        );
 
-        if (!valid) {
-          throw new Error("User groups can only include active Omnyo teammates");
+        for (const uid of requestedMembers) {
+          if (!validStmt.get(uid)) {
+            throw new Error(
+              "User groups can only include active Omnyo teammates",
+            );
+          }
         }
       }
 
@@ -2561,7 +2917,8 @@ export function registerTeamChatService(args: {
       const memberIds = [...new Set(requestedMembers)];
 
       const tx = db.transaction(() => {
-        db.prepare(
+        prepareCached(
+          db,
           `INSERT INTO user_groups (id, handle, name, description, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         ).run(
@@ -2574,7 +2931,8 @@ export function registerTeamChatService(args: {
           now,
         );
 
-        const stmt = db.prepare(
+        const stmt = prepareCached(
+          db,
           `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at) VALUES (?, ?, ?)`,
         );
 
@@ -2585,7 +2943,7 @@ export function registerTeamChatService(args: {
 
       tx();
 
-      const group = listUserGroups().find((g) => g.id === id)!;
+      const group = cache.getUserGroups().find((g) => g.id === id)!;
 
       api.realtime.publish(
         "chat",
@@ -2600,25 +2958,25 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const existing = db
-        .prepare<[string], { id: string; handle: string }>(
-          `SELECT id, handle FROM user_groups WHERE id = ? LIMIT 1`,
-        )
-        .get(input.groupId);
+      const existing = prepareCached<[string], { id: string; handle: string }>(
+        db,
+        `SELECT id, handle FROM user_groups WHERE id = ? LIMIT 1`,
+      ).get(input.groupId);
 
       if (!existing) {
         throw new Error("User group not found");
       }
 
       const nextHandle =
-        input.handle !== undefined ? slugifyChannelName(input.handle) : existing.handle;
+        input.handle !== undefined
+          ? slugifyChannelName(input.handle)
+          : existing.handle;
 
       if (nextHandle !== existing.handle) {
-        const conflict = db
-          .prepare<[string, string], { id: string }>(
-            `SELECT id FROM user_groups WHERE handle = ? AND id != ? LIMIT 1`,
-          )
-          .get(nextHandle, existing.id);
+        const conflict = prepareCached<[string, string], { id: string }>(
+          db,
+          `SELECT id FROM user_groups WHERE handle = ? AND id != ? LIMIT 1`,
+        ).get(nextHandle, existing.id);
 
         if (conflict) {
           throw new Error(`User group @${nextHandle} already exists`);
@@ -2626,15 +2984,14 @@ export function registerTeamChatService(args: {
       }
 
       if (input.memberUserIds !== undefined) {
-        for (const uid of input.memberUserIds) {
-          const valid = db
-            .prepare<[string], { user_id: string }>(
-              `SELECT user_id FROM team_profiles
-               WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
-            )
-            .get(uid);
+        const validStmt = prepareCached<[string], { user_id: string }>(
+          db,
+          `SELECT user_id FROM team_profiles
+           WHERE user_id = ? AND source = 'omnyo' AND revoked_at IS NULL LIMIT 1`,
+        );
 
-          if (!valid) {
+        for (const uid of input.memberUserIds) {
+          if (!validStmt.get(uid)) {
             throw new Error(
               "User groups can only include active Omnyo teammates",
             );
@@ -2645,7 +3002,8 @@ export function registerTeamChatService(args: {
       const now = Date.now();
 
       const tx = db.transaction(() => {
-        db.prepare(
+        prepareCached(
+          db,
           `UPDATE user_groups
            SET handle = ?,
                name = COALESCE(?, name),
@@ -2662,11 +3020,13 @@ export function registerTeamChatService(args: {
         );
 
         if (input.memberUserIds !== undefined) {
-          db.prepare(`DELETE FROM user_group_members WHERE group_id = ?`).run(
-            existing.id,
-          );
+          prepareCached(
+            db,
+            `DELETE FROM user_group_members WHERE group_id = ?`,
+          ).run(existing.id);
 
-          const stmt = db.prepare(
+          const stmt = prepareCached(
+            db,
             `INSERT OR IGNORE INTO user_group_members (group_id, user_id, added_at) VALUES (?, ?, ?)`,
           );
 
@@ -2678,7 +3038,7 @@ export function registerTeamChatService(args: {
 
       tx();
 
-      const group = listUserGroups().find((g) => g.id === existing.id)!;
+      const group = cache.getUserGroups().find((g) => g.id === existing.id)!;
 
       api.realtime.publish(
         "chat",
@@ -2697,7 +3057,9 @@ export function registerTeamChatService(args: {
         throw new Error("Only the workspace owner can delete user groups");
       }
 
-      db.prepare(`DELETE FROM user_groups WHERE id = ?`).run(input.groupId);
+      prepareCached(db, `DELETE FROM user_groups WHERE id = ?`).run(
+        input.groupId,
+      );
 
       api.realtime.publish(
         "chat",
@@ -2712,7 +3074,7 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      return { emojis: listCustomEmojis() };
+      return { emojis: cache.getCustomEmojis() };
     },
 
     "emojis.delete": async (input, context) => {
@@ -2723,14 +3085,15 @@ export function registerTeamChatService(args: {
         throw new Error("Only the workspace owner can delete custom emojis");
       }
 
-      const row = db
-        .prepare<[string], { blob_path: string }>(
-          `SELECT blob_path FROM custom_emojis WHERE name = ? LIMIT 1`,
-        )
-        .get(input.name);
+      const row = prepareCached<[string], { blob_path: string }>(
+        db,
+        `SELECT blob_path FROM custom_emojis WHERE name = ? LIMIT 1`,
+      ).get(input.name);
 
       if (row) {
-        db.prepare(`DELETE FROM custom_emojis WHERE name = ?`).run(input.name);
+        prepareCached(db, `DELETE FROM custom_emojis WHERE name = ?`).run(
+          input.name,
+        );
 
         try {
           const full = pathInside(dataDir, row.blob_path);
@@ -2745,7 +3108,8 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      db.prepare(
+      prepareCached(
+        db,
         `UPDATE team_profiles
          SET title = CASE WHEN ? THEN ? ELSE title END,
              status_text = CASE WHEN ? THEN ? ELSE status_text END,
@@ -2768,9 +3132,9 @@ export function registerTeamChatService(args: {
 
       lastSyncedRosterFingerprint = null;
 
-      const updated = listVisibleProfiles(db, caller.userId, caller.role).find(
-        (p) => p.userId === caller.userId,
-      )!;
+      const updated = cache
+        .getVisibleProfiles(caller.userId, caller.role)
+        .find((p) => p.userId === caller.userId)!;
 
       api.realtime.publish(
         "chat",
@@ -2785,11 +3149,10 @@ export function registerTeamChatService(args: {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
 
-      const att = db
-        .prepare<[string], AttachmentRow>(
-          `SELECT * FROM attachments WHERE id = ? AND status != 'deleted' LIMIT 1`,
-        )
-        .get(input.attachmentId);
+      const att = prepareCached<[string], AttachmentRow>(
+        db,
+        `SELECT * FROM attachments WHERE id = ? AND status != 'deleted' LIMIT 1`,
+      ).get(input.attachmentId);
 
       if (!att) {
         throw new Error("Attachment not found");
@@ -2799,9 +3162,10 @@ export function registerTeamChatService(args: {
         throw new Error("Forbidden");
       }
 
-      db.prepare(`UPDATE attachments SET status = 'deleted' WHERE id = ?`).run(
-        att.id,
-      );
+      prepareCached(
+        db,
+        `UPDATE attachments SET status = 'deleted' WHERE id = ?`,
+      ).run(att.id);
       await removeAttachmentBlob({
         dataDir,
         blobPath: att.blob_path,
@@ -2822,11 +3186,13 @@ export function registerTeamChatService(args: {
       const now = Date.now();
 
       const tx = db.transaction(() => {
-        db.prepare(
+        prepareCached(
+          db,
           `UPDATE team_profiles SET revoked_at = COALESCE(revoked_at, ?), updated_at = ? WHERE user_id = ?`,
         ).run(now, now, input.userId);
 
-        db.prepare(
+        prepareCached(
+          db,
           `DELETE FROM channel_members
            WHERE user_id = ?
              AND channel_id IN (SELECT id FROM channels WHERE kind != 'dm')`,
@@ -2836,6 +3202,7 @@ export function registerTeamChatService(args: {
       tx();
       lastSyncedRosterFingerprint = null;
       ensuredUserIds.delete(input.userId);
+      ensuredLocalUserIds.delete(input.userId);
 
       api.realtime.publish(
         "chat",

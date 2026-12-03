@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_VoiceInputTextarea as VoiceInputTextarea,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import {
-  teamChatRpcContract,
-  type AttachmentSummary,
-  type ChannelSummary,
-  type TeamProfile,
-  type UserGroupSummary,
-} from "../contract";
+import type { teamChatRpcContract } from "../contract";
+import type {
+  AttachmentSummary,
+  ChannelSummary,
+  TeamProfile,
+  UserGroupSummary,
+} from "../contract-shared";
 import { formatBytes } from "./types";
+import { teamChatImageThumbUrl } from "./image-urls";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
 
 interface MessageComposerProps {
@@ -32,6 +33,7 @@ interface MessageComposerProps {
     body: string;
     attachmentIds: string[];
     attachments: AttachmentSummary[];
+    resolveAttachments?: () => Promise<AttachmentSummary[]>;
     broadcastToChannel?: boolean;
   }) => Promise<void>;
 }
@@ -63,7 +65,7 @@ function writeDraft(key: string, value: string): void {
   } catch {}
 }
 
-export function MessageComposer({
+export const MessageComposer = memo(function MessageComposer({
   channelId,
   rootMessageId = null,
   placeholder,
@@ -86,6 +88,13 @@ export function MessageComposer({
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const retryFilesRef = useRef<Map<string, File>>(new Map());
+  const localPreviewUrlsRef = useRef<Map<string, string>>(new Map());
+
+  const uploadPromisesRef = useRef<Map<string, Promise<AttachmentSummary>>>(
+    new Map(),
+  );
+
+  const submittedLocalIdsRef = useRef<Set<string>>(new Set());
   const dragCounterRef = useRef(0);
   const stagedToCleanRef = useRef<Set<string>>(new Set());
   const storageKeyRef = useRef(storageKey);
@@ -99,6 +108,7 @@ export function MessageComposer({
     body: string;
     attachmentIds: string[];
     attachments: AttachmentSummary[];
+    resolveAttachments?: () => Promise<AttachmentSummary[]>;
     broadcastToChannel?: boolean;
   } | null>(null);
 
@@ -111,6 +121,16 @@ export function MessageComposer({
     setUploads([]);
     retryFilesRef.current.clear();
 
+    const localPreviewUrls = localPreviewUrlsRef.current;
+    const submittedLocalIds = submittedLocalIdsRef.current;
+
+    for (const [localId, url] of localPreviewUrls.entries()) {
+      if (!submittedLocalIds.has(localId)) {
+        URL.revokeObjectURL(url);
+        localPreviewUrls.delete(localId);
+      }
+    }
+
     const stagedToClean = stagedToCleanRef.current;
     const toDelete = [...stagedToClean];
     stagedToClean.clear();
@@ -122,6 +142,13 @@ export function MessageComposer({
     }
 
     return () => {
+      for (const [localId, url] of localPreviewUrls.entries()) {
+        if (!submittedLocalIds.has(localId)) {
+          URL.revokeObjectURL(url);
+          localPreviewUrls.delete(localId);
+        }
+      }
+
       const orphaned = [...stagedToClean];
       stagedToClean.clear();
 
@@ -142,6 +169,39 @@ export function MessageComposer({
       setSelectedMentionIndex(0);
     },
     [storageKey],
+  );
+
+  const indexedUserGroups = useMemo(
+    () =>
+      userGroups.map((g) => ({
+        group: g,
+        handleLower: g.handle.toLowerCase(),
+        nameLower: g.name.toLowerCase(),
+      })),
+    [userGroups],
+  );
+
+  const indexedProfiles = useMemo(
+    () =>
+      profiles
+        .filter((p) => (p.source ?? "omnyo") === "omnyo" && !p.revokedAt)
+        .map((p) => ({
+          profile: p,
+          handleLower: p.handle.toLowerCase(),
+          nameLower: p.displayName.toLowerCase(),
+        })),
+    [profiles],
+  );
+
+  const indexedChannels = useMemo(
+    () =>
+      channels
+        .filter((c) => c.kind !== "dm")
+        .map((c) => ({
+          channel: c,
+          nameLower: (c.name ?? "").toLowerCase(),
+        })),
+    [channels],
   );
 
   const autocomplete = useMemo(() => {
@@ -181,29 +241,19 @@ export function MessageComposer({
               },
             ]
           : []),
-        ...userGroups
-          .filter(
-            (g) =>
-              g.handle.toLowerCase().includes(q) ||
-              g.name.toLowerCase().includes(q),
-          )
+        ...indexedUserGroups
+          .filter((g) => g.handleLower.includes(q) || g.nameLower.includes(q))
           .slice(0, 4)
-          .map((g) => ({
+          .map(({ group: g }) => ({
             kind: "mention" as const,
             token: `@${g.handle}`,
             label: `${g.name}`,
             hint: `@${g.handle} (${g.memberUserIds.length})`,
           })),
-        ...profiles
-          .filter(
-            (p) =>
-              (p.source ?? "omnyo") === "omnyo" &&
-              !p.revokedAt &&
-              (p.handle.toLowerCase().includes(q) ||
-                p.displayName.toLowerCase().includes(q)),
-          )
+        ...indexedProfiles
+          .filter((p) => p.handleLower.includes(q) || p.nameLower.includes(q))
           .slice(0, 6)
-          .map((p) => ({
+          .map(({ profile: p }) => ({
             kind: "mention" as const,
             token: `@${p.handle}`,
             label: `${p.displayName}`,
@@ -219,12 +269,10 @@ export function MessageComposer({
     if (channelMatch) {
       const q = channelMatch[1]!.toLowerCase();
 
-      const items = channels
-        .filter(
-          (c) => c.kind !== "dm" && (c.name ?? "").toLowerCase().includes(q),
-        )
+      const items = indexedChannels
+        .filter((c) => c.nameLower.includes(q))
         .slice(0, 6)
-        .map((c) => ({
+        .map(({ channel: c }) => ({
           kind: "channel" as const,
           token: `#${c.slug ?? c.name ?? c.id}`,
           label: `#${c.name ?? c.id}`,
@@ -235,7 +283,7 @@ export function MessageComposer({
     }
 
     return null;
-  }, [body, channels, profiles, userGroups]);
+  }, [body, indexedChannels, indexedProfiles, indexedUserGroups]);
 
   const applyAutocomplete = (token: string, prefix: string) => {
     const pattern =
@@ -252,6 +300,18 @@ export function MessageComposer({
 
       retryFilesRef.current.set(localId, file);
 
+      let localPreviewUrl = localPreviewUrlsRef.current.get(localId);
+
+      if (
+        localPreviewUrl === undefined &&
+        file.type.startsWith("image/") &&
+        typeof URL !== "undefined" &&
+        typeof URL.createObjectURL === "function"
+      ) {
+        localPreviewUrl = URL.createObjectURL(file);
+        localPreviewUrlsRef.current.set(localId, localPreviewUrl);
+      }
+
       setUploads((prev) => {
         const entry: UploadProgress = {
           localId,
@@ -261,6 +321,7 @@ export function MessageComposer({
           status: "uploading",
           errorMessage: null,
           attachment: null,
+          ...(localPreviewUrl ? { localPreviewUrl } : {}),
         };
 
         const exists = prev.some((u) => u.localId === localId);
@@ -270,20 +331,27 @@ export function MessageComposer({
           : [...prev, entry];
       });
 
-      try {
-        const attachment = await uploadAttachmentChunked({
-          channelId,
-          file,
-          onProgress: (uploadedBytes) => {
-            setUploads((prev) =>
-              prev.map((u) =>
-                u.localId === localId ? { ...u, uploadedBytes } : u,
-              ),
-            );
-          },
-        });
+      const uploadPromise = uploadAttachmentChunked({
+        channelId,
+        file,
+        onProgress: (uploadedBytes) => {
+          setUploads((prev) =>
+            prev.map((u) =>
+              u.localId === localId ? { ...u, uploadedBytes } : u,
+            ),
+          );
+        },
+      });
 
-        stagedToCleanRef.current.add(attachment.id);
+      uploadPromisesRef.current.set(localId, uploadPromise);
+
+      try {
+        const attachment = await uploadPromise;
+
+        if (!submittedLocalIdsRef.current.has(localId)) {
+          stagedToCleanRef.current.add(attachment.id);
+        }
+
         setUploads((prev) =>
           prev.map((u) =>
             u.localId === localId
@@ -325,6 +393,14 @@ export function MessageComposer({
     attachment: AttachmentSummary | null,
   ) => {
     retryFilesRef.current.delete(localId);
+    uploadPromisesRef.current.delete(localId);
+    const localPreviewUrl = localPreviewUrlsRef.current.get(localId);
+
+    if (localPreviewUrl !== undefined) {
+      URL.revokeObjectURL(localPreviewUrl);
+      localPreviewUrlsRef.current.delete(localId);
+    }
+
     setUploads((prev) => prev.filter((u) => u.localId !== localId));
 
     if (attachment) {
@@ -340,16 +416,21 @@ export function MessageComposer({
     .map((u) => u.attachment!);
 
   const hasUploading = uploads.some((u) => u.status === "uploading");
+  const hasErrorUpload = uploads.some((u) => u.status === "error");
 
   const canSend =
-    !hasUploading &&
     !voiceActive &&
-    (body.trim().length > 0 || stagedAttachments.length > 0);
+    !hasErrorUpload &&
+    (onSendWithAttachments !== undefined
+      ? body.trim().length > 0 || uploads.length > 0
+      : !hasUploading &&
+        (body.trim().length > 0 || stagedAttachments.length > 0));
 
   const dispatchSend = (payload: {
     body: string;
     attachmentIds: string[];
     attachments: AttachmentSummary[];
+    resolveAttachments?: () => Promise<AttachmentSummary[]>;
     uploadsSnapshot: UploadProgress[];
     broadcastToChannel?: boolean;
     submittedAtKey: string;
@@ -359,6 +440,9 @@ export function MessageComposer({
           body: payload.body,
           attachmentIds: payload.attachmentIds,
           attachments: payload.attachments,
+          ...(payload.resolveAttachments
+            ? { resolveAttachments: payload.resolveAttachments }
+            : {}),
           broadcastToChannel: payload.broadcastToChannel,
         })
       : onSend({
@@ -367,40 +451,60 @@ export function MessageComposer({
           broadcastToChannel: payload.broadcastToChannel,
         });
 
-    void request.catch((err) => {
-      for (const id of payload.attachmentIds) {
-        stagedToCleanRef.current.add(id);
-      }
+    void request.then(
+      () => {
+        for (const item of payload.uploadsSnapshot) {
+          submittedLocalIdsRef.current.delete(item.localId);
+          uploadPromisesRef.current.delete(item.localId);
+          retryFilesRef.current.delete(item.localId);
+          const url = localPreviewUrlsRef.current.get(item.localId);
 
-      if (storageKeyRef.current === payload.submittedAtKey) {
-        failedSendRef.current = {
-          body: payload.body,
-          attachmentIds: payload.attachmentIds,
-          attachments: payload.attachments,
-          broadcastToChannel: payload.broadcastToChannel,
-        };
+          if (url !== undefined) {
+            URL.revokeObjectURL(url);
+            localPreviewUrlsRef.current.delete(item.localId);
+          }
+        }
+      },
+      (err) => {
+        for (const id of payload.attachmentIds) {
+          if (!id.startsWith("up_")) {
+            stagedToCleanRef.current.add(id);
+          }
+        }
 
-        if (bodyRef.current === "") {
+        if (storageKeyRef.current === payload.submittedAtKey) {
+          failedSendRef.current = {
+            body: payload.body,
+            attachmentIds: payload.attachmentIds,
+            attachments: payload.attachments,
+            ...(payload.resolveAttachments
+              ? { resolveAttachments: payload.resolveAttachments }
+              : {}),
+            broadcastToChannel: payload.broadcastToChannel,
+          };
+
+          if (bodyRef.current === "") {
+            writeDraft(payload.submittedAtKey, payload.body);
+            setBody(payload.body);
+          }
+
+          if (
+            uploadsRef.current.length === 0 &&
+            payload.uploadsSnapshot.length > 0
+          ) {
+            setUploads(payload.uploadsSnapshot);
+          }
+
+          if (payload.broadcastToChannel) {
+            setBroadcastToChannel(true);
+          }
+
+          setSendError(err instanceof Error ? err.message : "Failed to send");
+        } else {
           writeDraft(payload.submittedAtKey, payload.body);
-          setBody(payload.body);
         }
-
-        if (
-          uploadsRef.current.length === 0 &&
-          payload.uploadsSnapshot.length > 0
-        ) {
-          setUploads(payload.uploadsSnapshot);
-        }
-
-        if (payload.broadcastToChannel) {
-          setBroadcastToChannel(true);
-        }
-
-        setSendError(err instanceof Error ? err.message : "Failed to send");
-      } else {
-        writeDraft(payload.submittedAtKey, payload.body);
-      }
-    });
+      },
+    );
   };
 
   const handleSubmit = () => {
@@ -409,8 +513,36 @@ export function MessageComposer({
     failedSendRef.current = null;
     const trimmed = body;
     const uploadsSnapshot = uploads;
-    const attachments = stagedAttachments;
-    const attachmentIds = attachments.map((a) => a.id);
+    const hasPendingUploads = uploadsSnapshot.some((u) => u.attachment === null);
+
+    const provisionalAttachments: AttachmentSummary[] = uploadsSnapshot.map(
+      (up) => {
+        if (up.attachment) {
+          return up.attachment;
+        }
+
+        const file = retryFilesRef.current.get(up.localId);
+
+        return {
+          id: up.localId,
+          channelId,
+          messageId: null,
+          uploaderUserId: "",
+          status: "staged",
+          fileName: up.fileName,
+          mime: file?.type || "application/octet-stream",
+          sizeBytes: up.sizeBytes,
+          width: null,
+          height: null,
+          isImage: Boolean(
+            up.localPreviewUrl || file?.type.startsWith("image/"),
+          ),
+          downloadUrl: up.localPreviewUrl ?? "",
+        };
+      },
+    );
+
+    const attachmentIds = stagedAttachments.map((a) => a.id);
 
     const submittedBroadcast = showAlsoSendToChannel
       ? broadcastToChannel
@@ -418,9 +550,37 @@ export function MessageComposer({
 
     const submittedAtKey = storageKey;
 
-    for (const id of attachmentIds) {
-      stagedToCleanRef.current.delete(id);
+    for (const item of uploadsSnapshot) {
+      submittedLocalIdsRef.current.add(item.localId);
+
+      if (item.attachment) {
+        stagedToCleanRef.current.delete(item.attachment.id);
+      }
     }
+
+    const resolveAttachments = hasPendingUploads
+      ? async (): Promise<AttachmentSummary[]> => {
+          const resolved: AttachmentSummary[] = [];
+
+          for (const item of uploadsSnapshot) {
+            if (item.attachment) {
+              stagedToCleanRef.current.delete(item.attachment.id);
+              resolved.push(item.attachment);
+              continue;
+            }
+
+            const promise = uploadPromisesRef.current.get(item.localId);
+
+            if (promise) {
+              const att = await promise;
+              stagedToCleanRef.current.delete(att.id);
+              resolved.push(att);
+            }
+          }
+
+          return resolved;
+        }
+      : undefined;
 
     writeDraft(storageKey, "");
     setBody("");
@@ -430,7 +590,8 @@ export function MessageComposer({
     dispatchSend({
       body: trimmed,
       attachmentIds,
-      attachments,
+      attachments: provisionalAttachments,
+      ...(resolveAttachments ? { resolveAttachments } : {}),
       uploadsSnapshot,
       broadcastToChannel: submittedBroadcast,
       submittedAtKey,
@@ -482,6 +643,11 @@ export function MessageComposer({
         draggingOver ? "border-foreground/50 bg-state-hover" : "border-border"
       }`}
     >
+      {draggingOver ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-foreground/40 bg-card/90 text-xs font-medium text-foreground">
+          Drop files to attach
+        </div>
+      ) : null}
       {visibleAutocomplete ? (
         <div
           role="listbox"
@@ -557,10 +723,18 @@ export function MessageComposer({
               key={up.localId}
               className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed px-2 py-1 text-xs"
             >
-              {up.attachment?.isImage ? (
+              {up.localPreviewUrl || up.attachment?.isImage ? (
                 <img
-                  src={up.attachment.downloadUrl}
+                  src={
+                    up.localPreviewUrl ??
+                    teamChatImageThumbUrl(
+                      up.attachment!.downloadUrl,
+                      up.attachment!.mime,
+                      320,
+                    )
+                  }
                   alt={up.fileName}
+                  decoding="async"
                   className="size-8 rounded object-cover"
                 />
               ) : (
@@ -712,15 +886,23 @@ export function MessageComposer({
             </label>
           ) : null}
         </div>
-        <Button
-          type="button"
-          size="sm"
-          disabled={!canSend}
-          onClick={handleSubmit}
-        >
-          Send
-        </Button>
+        <div className="flex items-center gap-2">
+          {!showAlsoSendToChannel ? (
+            <span className="hidden text-[11px] text-muted-foreground sm:inline">
+              Enter to send · Shift+Enter for new line
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            disabled={!canSend}
+            onClick={handleSubmit}
+          >
+            <Icon name="Sent" className="size-3.5" />
+            <span>Send</span>
+          </Button>
+        </div>
       </div>
     </div>
   );
-}
+});

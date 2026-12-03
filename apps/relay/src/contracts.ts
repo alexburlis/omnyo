@@ -16,7 +16,7 @@ export const INBOUND_CLIENT_IP_HEADERS = [
 
 export const RETURN_GRACE_MS = 15_000;
 
-export const TUNNEL_SILENCE_LIMIT_MS = 60_000;
+export const TUNNEL_SILENCE_LIMIT_MS = 35_000;
 
 export const STREAM_BUFFER_LIMIT_BYTES = 8 * 1024 * 1024;
 

@@ -1540,7 +1540,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       emitThreadEvents(threadId, batch) {
         emitThreadEvent(
           "experimental_thread.events",
-          () => {
+          (effectiveBatch) => {
             const thread = getThread(deps.db, threadId);
 
             return thread === null
@@ -1548,11 +1548,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
               : {
                   thread: buildThreadDto(thread),
                   sequence: getLatestThreadSequence(deps.db, { threadId }),
-                  ...(batch === undefined
+                  ...(effectiveBatch === undefined
                     ? {}
                     : {
-                        experimental_eventTypes: batch.eventTypes,
-                        experimental_coveredSequence: batch.coveredSequence,
+                        experimental_eventTypes: effectiveBatch.eventTypes,
+                        experimental_coveredSequence:
+                          effectiveBatch.coveredSequence,
                       }),
                 };
           },

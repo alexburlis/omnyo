@@ -19,6 +19,7 @@ import { projectPath } from "./project-route";
 import { ModelCache } from "./model-cache";
 import { ReturnBoard } from "./project-return";
 import { useProjectHistory } from "./project-history";
+import { useCanvasCacheAnchor } from "./canvas-cache";
 
 type ActionRow = PluginRpcResult<CanvasRpcContract["project.actions"]>[number];
 
@@ -276,6 +277,7 @@ export const projectThreadAction: PluginThreadActionRegistration<
 };
 
 export function ProjectEntryPoints() {
+  useCanvasCacheAnchor();
   const navigate = experimental_useAppNavigate();
   const context = experimental_useAppContext();
   const rpc = useRpc<CanvasRpcContract>();

@@ -1,5 +1,7 @@
 import { and, eq } from "drizzle-orm";
+import { createPublicAssetUploadApp } from "./public-asset-routes.js";
 import { createWorkflowShareApp } from "./workflow-routes.js";
+import type { PublicAssetStore } from "../gate/public-asset-store.js";
 import type { RevocationJournalInput } from "../gate/revocation.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -132,7 +134,12 @@ const SIGN_IN_FAILED = "sign-in-failed";
 
 export interface AccountAppDeps {
   config: Pick<RelayConfig, "appUrl" | "baseDomain" | "securityContact"> &
-    Partial<Pick<RelayConfig, "betterAuthSecret" | "github">>;
+    Partial<
+      Pick<
+        RelayConfig,
+        "betterAuthSecret" | "github" | "publicAssetUploadToken"
+      >
+    >;
   database: Pick<RelayDatabase, "db">;
   tunnels: AccountTunnels;
   revocations: AccountRevocations;
@@ -143,6 +150,7 @@ export interface AccountAppDeps {
   auth: RelayAuthService;
   log: RelayLogger;
   now: () => number;
+  publicAssets?: PublicAssetStore;
   recordShareRevocation?: (
     entry: RevocationJournalInput,
   ) => void | Promise<void>;
@@ -326,6 +334,22 @@ export function createAccountApp(input: AccountAppDeps): Hono {
         record: input.recordShareRevocation,
       }),
     );
+
+  if (
+    input.publicAssets !== undefined &&
+    typeof input.config.publicAssetUploadToken === "string" &&
+    input.config.publicAssetUploadToken.length > 0
+  ) {
+    app.route(
+      "/",
+      createPublicAssetUploadApp({
+        store: input.publicAssets,
+        uploadToken: input.config.publicAssetUploadToken,
+        now,
+        log,
+      }),
+    );
+  }
 
   app.use(
     "*",

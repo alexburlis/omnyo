@@ -9,6 +9,7 @@ import { collectLocalSkillSource } from "./injected-skills.js";
 import { executeReadonlyFilesystemCommand } from "./workspace-read-rpc.js";
 import { executeFilesystemMutation } from "./workspace-mutation-rpc.js";
 import { drainHostBranchRefreshes } from "./command-handlers/host-branches.js";
+import { closeCachedChunkHandles } from "./command-handlers/file-read.js";
 import { ExpectedCommandDispatchError } from "./command-errors.js";
 import {
   workspaceReadRequestSchema,
@@ -84,6 +85,7 @@ function finishShutdown(): void {
   releaseMutationOwnership?.();
   void Promise.all([
     catalog.dispose(),
+    closeCachedChunkHandles(),
     drainHostBranchRefreshes(),
     mutationOwnershipFinished,
   ]).finally(() => process.exit(0));

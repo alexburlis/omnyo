@@ -1,3 +1,4 @@
+import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { useWaitingToSendEntries } from "@/components/promptbox/banner/WaitingToSendCard";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
@@ -65,6 +66,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const reservesHeaderRow = usePageTitleBarSlots() === null;
   const request = pending?.request;
+  const chatWidthClassName = useChatWidthClassName();
 
   useLayoutEffect(() => {
     arriveFromHomeSend(
@@ -89,6 +91,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
       ) : null}
       <PageShell
         {...THREAD_TIMELINE_SHELL_PROPS}
+        maxWidthClassName={chatWidthClassName}
         scrollBehavior="bottom-anchor"
         animateFollowLatest
         footer={

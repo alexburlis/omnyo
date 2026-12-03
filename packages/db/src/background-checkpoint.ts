@@ -17,6 +17,46 @@ const WAL_INDEX_VERSION = 3007000;
 
 const WAL_INDEX_BYTES_THROUGH_BACKFILL = 100;
 
+const DEFAULT_CHECKPOINT_INTERVAL_MS = 1_000;
+
+const DEFAULT_WARN_THRESHOLD_PAGES = 8_192;
+
+const DEFAULT_WARN_STALL_MS = 60_000;
+
+const DEFAULT_WARN_THROTTLE_MS = 300_000;
+
+export interface WalCheckpointWarning {
+  busy: number;
+  log: number;
+  checkpointed: number;
+  uncheckpointedPages: number;
+  stalledMs: number;
+}
+
+export interface BackgroundCheckpointOptions {
+  onWarn?: (warning: WalCheckpointWarning) => void;
+  intervalMs?: number;
+  warnThresholdPages?: number;
+  warnStallMs?: number;
+  warnThrottleMs?: number;
+}
+
+function isWalCheckpointWarningMessage(
+  value: unknown,
+): value is WalCheckpointWarning & { type: "wal-warning" } {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+
+  return (
+    candidate.type === "wal-warning" &&
+    typeof candidate.busy === "number" &&
+    typeof candidate.log === "number" &&
+    typeof candidate.checkpointed === "number" &&
+    typeof candidate.uncheckpointedPages === "number" &&
+    typeof candidate.stalledMs === "number"
+  );
+}
+
 const workerSource = `
 const { closeSync, openSync, readSync } = require("node:fs");
 const { parentPort, workerData } = require("node:worker_threads");
@@ -60,18 +100,56 @@ if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}
     db = new Database(workerData.databasePath, { fileMustExist: true, timeout: 0 });
     db.pragma("synchronous = NORMAL");
     db.pragma("wal_autocheckpoint = 0");
+    let stalledSince = null;
+    let lastWarnAt = null;
     timer = setInterval(() => {
       try {
+        const minPendingFrames = Math.min(
+          ${WAL_CHECKPOINT_PENDING_FRAMES},
+          workerData.warnThresholdPages,
+        );
         const pending = pendingFrames();
-        if (pending !== null && pending < ${WAL_CHECKPOINT_PENDING_FRAMES}) {
+        if (pending !== null && pending < minPendingFrames) {
+          stalledSince = null;
           return;
         }
-        db.pragma("wal_checkpoint(PASSIVE)");
+        const rows = db.pragma("wal_checkpoint(PASSIVE)");
+        const row = Array.isArray(rows) ? rows[0] : undefined;
+        if (row && typeof row.log === "number" && typeof row.checkpointed === "number") {
+          const busy = typeof row.busy === "number" ? row.busy : 0;
+          const uncheckpointedPages =
+            row.log >= 0 && row.checkpointed >= 0
+              ? Math.max(0, row.log - row.checkpointed)
+              : 0;
+          if (uncheckpointedPages > workerData.warnThresholdPages) {
+            const now = Date.now();
+            if (stalledSince === null) {
+              stalledSince = now;
+            }
+            const stalledMs = now - stalledSince;
+            if (
+              stalledMs >= workerData.warnStallMs &&
+              (lastWarnAt === null || now - lastWarnAt >= workerData.warnThrottleMs)
+            ) {
+              lastWarnAt = now;
+              parentPort.postMessage({
+                type: "wal-warning",
+                busy,
+                log: row.log,
+                checkpointed: row.checkpointed,
+                uncheckpointedPages,
+                stalledMs,
+              });
+            }
+          } else {
+            stalledSince = null;
+          }
+        }
       } catch (error) {
         close();
         throw error;
       }
-    }, 1000);
+    }, workerData.intervalMs);
     parentPort.once("message", close);
     parentPort.postMessage("ready");
   } catch (error) {
@@ -86,6 +164,7 @@ if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}
 export function startBackgroundCheckpoint(
   sqlite: Database.Database,
   onError: (error: Error) => void,
+  options?: BackgroundCheckpointOptions,
 ): () => void {
   if (sqlite.memory || sqlite.name === "") return () => {};
 
@@ -143,6 +222,11 @@ export function startBackgroundCheckpoint(
         lifecycle: lifecycle.buffer,
         modulePath: createRequire(import.meta.url).resolve("better-sqlite3"),
         databasePath: resolve(sqlite.name),
+        intervalMs: options?.intervalMs ?? DEFAULT_CHECKPOINT_INTERVAL_MS,
+        warnThresholdPages:
+          options?.warnThresholdPages ?? DEFAULT_WARN_THRESHOLD_PAGES,
+        warnStallMs: options?.warnStallMs ?? DEFAULT_WARN_STALL_MS,
+        warnThrottleMs: options?.warnThrottleMs ?? DEFAULT_WARN_THROTTLE_MS,
       },
     });
   } catch (error) {
@@ -151,17 +235,31 @@ export function startBackgroundCheckpoint(
     return () => {};
   }
 
-  worker.once("message", (message: unknown) => {
-    if (message !== "ready" || state.kind !== "starting" || !sqlite.open) {
+  worker.on("message", (message: unknown) => {
+    if (message === "ready") {
+      if (state.kind !== "starting" || !sqlite.open) {
+        return;
+      }
+
+      try {
+        sqlite.pragma("wal_autocheckpoint = 0");
+        state = { kind: "running" };
+      } catch (error) {
+        requestWorkerClose();
+        fail(error instanceof Error ? error : new Error(String(error)));
+      }
+
       return;
     }
 
-    try {
-      sqlite.pragma("wal_autocheckpoint = 0");
-      state = { kind: "running" };
-    } catch (error) {
-      requestWorkerClose();
-      fail(error instanceof Error ? error : new Error(String(error)));
+    if (state.kind === "running" && isWalCheckpointWarningMessage(message)) {
+      options?.onWarn?.({
+        busy: message.busy,
+        log: message.log,
+        checkpointed: message.checkpointed,
+        uncheckpointedPages: message.uncheckpointedPages,
+        stalledMs: message.stalledMs,
+      });
     }
   });
   worker.once("error", fail);

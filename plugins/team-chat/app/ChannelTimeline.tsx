@@ -1,5 +1,13 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { experimental_Icon as Icon, Markdown } from "@omnyo/plugin-sdk/app";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -8,8 +16,15 @@ import {
   type CustomEmojiSummary,
   type MessageSummary,
   type TeamProfile,
-} from "../contract";
-import { COMMON_PICKER_EMOJIS } from "../server/slack/emoji-map";
+} from "../contract-shared";
+import { ChatMarkdown } from "./ChatMarkdown";
+import {
+  prefetchTeamChatImage,
+  teamChatImageSrcSet,
+  teamChatImageThumbUrl,
+} from "./image-urls";
+import { LightboxImage } from "./LightboxImage";
+import { COMMON_PICKER_EMOJIS } from "./picker-emojis";
 import {
   formatBytes,
   formatClockTime,
@@ -21,16 +36,21 @@ import {
 interface ChannelTimelineProps {
   messages: readonly MessageSummary[];
   profilesById: ReadonlyMap<string, TeamProfile>;
+  mentionHandles?: ReadonlySet<string>;
   customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
   currentUserRole: "owner" | "member";
+  channelName?: string;
+  channelTopic?: string | null;
+  isDm?: boolean;
   lastReadSeq: number;
   highlightMessageId: string | null;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
   onReplyThread: (rootMessageId: string) => void;
+  onPrefetchThread?: (rootMessageId: string) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onEditMessage: (messageId: string, body: string) => Promise<void>;
@@ -40,7 +60,13 @@ interface ChannelTimelineProps {
 
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
-function ProfileAvatar({
+const VIRTUALIZE_THRESHOLD = 120;
+
+const ESTIMATED_ROW_HEIGHT = 84;
+
+const OVERSCAN_ROWS = 15;
+
+export const ProfileAvatar = memo(function ProfileAvatar({
   profile,
   size = "md",
 }: {
@@ -69,81 +95,20 @@ function ProfileAvatar({
       {label}
     </span>
   );
-}
+});
 
-function highlightMentionsPlainText(
-  segment: string,
-  handles: ReadonlySet<string>,
-  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>,
-): string {
-  const withMentions = segment.replace(
-    /(^|[\s(])@([a-zA-Z0-9._-]{1,48})/gu,
-    (full, prefix: string, token: string) => {
-      const lower = token.toLowerCase();
-
-      if (
-        lower === "channel" ||
-        lower === "here" ||
-        lower === "everyone" ||
-        handles.has(lower)
-      ) {
-        return `${prefix}**\`@${token}\`**`;
-      }
-
-      return full;
-    },
-  );
-
-  if (!customEmojisByName || customEmojisByName.size === 0) {
-    return withMentions;
-  }
-
-  return withMentions.replace(
-    /:([a-zA-Z0-9_+-]+):/gu,
-    (full, name: string) => {
-      const custom = customEmojisByName.get(name.toLowerCase());
-
-      return custom ? `![:${custom.name}:](${custom.imageUrl})` : full;
-    },
-  );
-}
-
-function highlightMentionsForMarkdown(
-  body: string,
-  profilesById: ReadonlyMap<string, TeamProfile>,
-  userGroupHandles?: ReadonlySet<string>,
-  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>,
-): string {
-  const handles = new Set<string>(
-    [...profilesById.values()].map((p) => p.handle.toLowerCase()),
-  );
-
-  if (userGroupHandles) {
-    for (const h of userGroupHandles) {
-      handles.add(h.toLowerCase());
-    }
-  }
-
-  return body
-    .split(/(```[\s\S]*?```|`[^`\n]+`)/gu)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : highlightMentionsPlainText(part, handles, customEmojisByName),
-    )
-    .join("");
-}
-
-export function MessageRow({
+export const MessageRow = memo(function MessageRow({
   message,
   grouped,
   profilesById,
+  mentionHandles,
   customEmojisByName,
   userGroupHandles,
   currentUserId,
   currentUserRole,
   highlighted,
   onReplyThread,
+  onPrefetchThread,
   onToggleReaction,
   onTogglePin,
   onEditMessage,
@@ -155,12 +120,14 @@ export function MessageRow({
   message: MessageSummary;
   grouped: boolean;
   profilesById: ReadonlyMap<string, TeamProfile>;
+  mentionHandles?: ReadonlySet<string>;
   customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
   currentUserRole: "owner" | "member";
   highlighted: boolean;
   onReplyThread?: (rootMessageId: string) => void;
+  onPrefetchThread?: (rootMessageId: string) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onEditMessage: (messageId: string, body: string) => Promise<void>;
@@ -176,6 +143,62 @@ export function MessageRow({
   const [actionError, setActionError] = useState<string | null>(null);
   const [customEmojiOpen, setCustomEmojiOpen] = useState(false);
   const [customEmoji, setCustomEmoji] = useState("");
+  const [copiedLink, setCopiedLink] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const emojiPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!customEmojiOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCustomEmojiOpen(false);
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        emojiPickerRef.current &&
+        event.target instanceof Node &&
+        !emojiPickerRef.current.contains(event.target)
+      ) {
+        setCustomEmojiOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [customEmojiOpen]);
+
+  const resolvedMentionHandles = useMemo(() => {
+    if (mentionHandles) return mentionHandles;
+    const handles = new Set<string>();
+
+    for (const p of profilesById.values()) {
+      handles.add(p.handle.toLowerCase());
+    }
+
+    if (userGroupHandles) {
+      for (const h of userGroupHandles) {
+        handles.add(h.toLowerCase());
+      }
+    }
+
+    return handles;
+  }, [mentionHandles, profilesById, userGroupHandles]);
 
   const isDeleted = message.deletedAt !== null;
   const canEdit = !isDeleted && message.authorUserId === currentUserId;
@@ -184,20 +207,36 @@ export function MessageRow({
     !isDeleted &&
     (message.authorUserId === currentUserId || currentUserRole === "owner");
 
-  const images = message.attachments.filter((a) => a.isImage);
-  const files = message.attachments.filter((a) => !a.isImage);
+  const images = useMemo(
+    () => message.attachments.filter((a) => a.isImage),
+    [message.attachments],
+  );
+
+  const files = useMemo(
+    () => message.attachments.filter((a) => !a.isImage),
+    [message.attachments],
+  );
 
   return (
     <div
       id={`team-chat-msg-${message.id}`}
       data-testid={`message-row-${message.id}`}
-      className={`group relative flex gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-state-hover/50 ${
+      tabIndex={-1}
+      style={
+        !customEmojiOpen
+          ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
+          : undefined
+      }
+      className={`group relative flex gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-state-hover/50 focus:outline-none ${
         highlighted ? "bg-surface-recessed ring-1 ring-foreground/40" : ""
       } ${grouped ? "pt-0.5" : "mt-2 pt-1.5"}`}
     >
-      <div className="w-8 shrink-0">
+      <div className="flex w-11 shrink-0 justify-end pt-0.5">
         {grouped ? (
-          <span className="hidden text-[10px] text-muted-foreground group-hover:inline">
+          <span
+            title={new Date(message.createdAt).toLocaleString()}
+            className="hidden whitespace-nowrap text-[10px] leading-none text-muted-foreground tabular-nums group-hover:inline group-focus-within:inline"
+          >
             {formatClockTime(message.createdAt)}
           </span>
         ) : (
@@ -248,7 +287,10 @@ export function MessageRow({
                 (former member)
               </span>
             ) : null}
-            <span className="text-xs text-muted-foreground">
+            <span
+              title={new Date(message.createdAt).toLocaleString()}
+              className="text-xs text-muted-foreground"
+            >
               {formatClockTime(message.createdAt)}
             </span>
             {message.editedAt ? (
@@ -269,6 +311,7 @@ export function MessageRow({
         onReplyThread ? (
           <button
             type="button"
+            onPointerDown={() => onPrefetchThread?.(message.parentMessageId!)}
             onClick={() => onReplyThread(message.parentMessageId!)}
             className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
@@ -285,26 +328,17 @@ export function MessageRow({
             <textarea
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
-              rows={2}
-              className="w-full resize-none bg-transparent text-sm focus:outline-none"
-            />
-            <div className="flex justify-end gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
                   setEditing(false);
                   setEditDraft(message.body);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={editDraft.trim().length === 0}
-                onClick={() => {
+                } else if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  editDraft.trim().length > 0
+                ) {
+                  e.preventDefault();
                   const nextBody = editDraft.trim();
                   setActionError(null);
                   setEditing(false);
@@ -315,21 +349,56 @@ export function MessageRow({
                         : "Could not save message edit",
                     );
                   });
-                }}
-              >
-                Save
-              </Button>
+                }
+              }}
+              rows={2}
+              autoFocus
+              className="w-full resize-none bg-transparent text-sm focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                Enter to save · Esc to cancel
+              </span>
+              <div className="flex gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEditing(false);
+                    setEditDraft(message.body);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={editDraft.trim().length === 0}
+                  onClick={() => {
+                    const nextBody = editDraft.trim();
+                    setActionError(null);
+                    setEditing(false);
+                    void onEditMessage(message.id, nextBody).catch((err) => {
+                      setActionError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not save message edit",
+                      );
+                    });
+                  }}
+                >
+                  Save
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
           <div className="prose-sm max-w-none text-sm text-foreground">
-            <Markdown
-              content={highlightMentionsForMarkdown(
-                message.body,
-                profilesById,
-                userGroupHandles,
-                customEmojisByName,
-              )}
+            <ChatMarkdown
+              content={message.body}
+              mentionHandles={resolvedMentionHandles}
+              customEmojisByName={customEmojisByName}
             />
           </div>
         )}
@@ -372,26 +441,56 @@ export function MessageRow({
           </div>
         ) : null}
 
-        {images.length > 0 ? (
+        {!isDeleted && images.length > 0 ? (
           <div className="flex flex-wrap gap-2 pt-1">
-            {images.map((img) => (
-              <button
-                key={img.id}
-                type="button"
-                onClick={() => onOpenLightbox(img)}
-                className="overflow-hidden rounded-lg border border-border bg-surface-recessed transition-opacity hover:opacity-90"
-              >
-                <img
-                  src={img.downloadUrl}
-                  alt={img.fileName}
-                  className="max-h-60 max-w-xs object-contain"
-                />
-              </button>
-            ))}
+            {images.map((img) => {
+              const isTinyBitmap =
+                img.width !== null &&
+                img.height !== null &&
+                Math.max(img.width, img.height) <= 32;
+
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => onOpenLightbox(img)}
+                  onPointerEnter={() => prefetchTeamChatImage(img.downloadUrl)}
+                  onPointerDown={() => prefetchTeamChatImage(img.downloadUrl)}
+                  className="flex min-w-28 max-w-xs flex-col items-start gap-1.5 overflow-hidden rounded-lg border border-border bg-surface-recessed p-1.5 text-left transition-colors hover:border-foreground/30"
+                >
+                  <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded bg-background/60">
+                    <img
+                      src={teamChatImageThumbUrl(img.downloadUrl, img.mime, 640)}
+                      srcSet={teamChatImageSrcSet(img.downloadUrl, img.mime)}
+                      alt={img.fileName}
+                      width={img.width && img.width >= 96 ? img.width : undefined}
+                      height={
+                        img.height && img.height >= 96 ? img.height : undefined
+                      }
+                      style={{
+                        ...(img.width && img.height
+                          ? { aspectRatio: `${img.width} / ${img.height}` }
+                          : {}),
+                        ...(isTinyBitmap
+                          ? { imageRendering: "pixelated" }
+                          : {}),
+                      }}
+                      loading="lazy"
+                      decoding="async"
+                      className="min-h-14 min-w-14 max-h-60 max-w-xs object-contain"
+                    />
+                  </div>
+                  <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                    {img.fileName}
+                    {img.sizeBytes > 0 ? ` · ${formatBytes(img.sizeBytes)}` : ""}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
 
-        {files.length > 0 ? (
+        {!isDeleted && files.length > 0 ? (
           <div className="flex flex-wrap gap-2 pt-1">
             {files.map((file) => (
               <a
@@ -415,7 +514,7 @@ export function MessageRow({
           </div>
         ) : null}
 
-        {message.reactions.length > 0 ? (
+        {!isDeleted && message.reactions.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1 pt-0.5">
             {message.reactions.map((reaction) => {
               const customName =
@@ -427,10 +526,21 @@ export function MessageRow({
                 ? customEmojisByName?.get(customName)
                 : undefined;
 
+              const reactorNames = reaction.userIds
+                .slice(0, 6)
+                .map((uid) => profilesById.get(uid)?.displayName ?? uid)
+                .join(", ");
+
+              const reactorTitle =
+                reaction.count > 6
+                  ? `${reactorNames}, +${reaction.count - 6} more`
+                  : reactorNames;
+
               return (
                 <button
                   key={reaction.emoji}
                   type="button"
+                  title={reactorTitle || reaction.emoji}
                   onClick={() => onToggleReaction(message.id, reaction.emoji)}
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
                     reaction.reactedByMe
@@ -460,6 +570,8 @@ export function MessageRow({
         onReplyThread ? (
           <button
             type="button"
+            onMouseEnter={() => onPrefetchThread?.(message.id)}
+            onPointerDown={() => onPrefetchThread?.(message.id)}
             onClick={() => onReplyThread(message.id)}
             className="mt-1 inline-flex items-center gap-2 rounded-md border border-border-hairline bg-card/60 px-2.5 py-1 text-xs hover:border-border hover:bg-state-hover"
           >
@@ -486,7 +598,7 @@ export function MessageRow({
       </div>
 
       {!isDeleted && !editing ? (
-        <div className="absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 opacity-100 shadow-sm transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+        <div className="pointer-events-none absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 opacity-0 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
           {QUICK_REACTION_EMOJIS.map((emoji) => (
             <button
               key={emoji}
@@ -501,67 +613,97 @@ export function MessageRow({
           <button
             type="button"
             aria-label="Pick emoji"
+            title="Pick emoji"
             onClick={() => setCustomEmojiOpen((open) => !open)}
-            className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
-            +
+            <Icon name="Plus" className="size-3.5" />
           </button>
+          <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
           {message.parentMessageId === null && onReplyThread ? (
             <button
               type="button"
               aria-label="Reply in thread"
+              title="Reply in thread"
+              onMouseEnter={() => onPrefetchThread?.(message.id)}
+              onPointerDown={() => onPrefetchThread?.(message.id)}
               onClick={() => onReplyThread(message.id)}
-              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              Reply
+              <Icon name="MessageSquare" className="size-3.5" />
             </button>
           ) : null}
           <button
             type="button"
             aria-label="Copy link"
-            onClick={() => onCopyLink(message.id)}
-            className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            title={copiedLink ? "Copied link" : "Copy link"}
+            onClick={() => {
+              onCopyLink(message.id);
+              setCopiedLink(true);
+
+              if (copyTimerRef.current !== null) {
+                clearTimeout(copyTimerRef.current);
+              }
+
+              copyTimerRef.current = setTimeout(() => {
+                setCopiedLink(false);
+                copyTimerRef.current = null;
+              }, 1500);
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
-            Link
+            <Icon
+              name={copiedLink ? "Check" : "Link"}
+              className={`size-3.5 ${copiedLink ? "text-success" : ""}`}
+            />
           </button>
           {onTogglePin ? (
             <button
               type="button"
               aria-label={message.pinned ? "Unpin message" : "Pin message"}
+              title={message.pinned ? "Unpin" : "Pin"}
               onClick={() => onTogglePin(message.id, !message.pinned)}
-              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              {message.pinned ? "Unpin" : "Pin"}
+              <Icon
+                name={message.pinned ? "PinOff" : "Pin"}
+                className="size-3.5"
+              />
             </button>
           ) : null}
           {canEdit ? (
             <button
               type="button"
               aria-label="Edit message"
+              title="Edit"
               onClick={() => {
                 setEditDraft(message.body);
                 setEditing(true);
               }}
-              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              Edit
+              <Icon name="Edit" className="size-3.5" />
             </button>
           ) : null}
           {canDelete ? (
             <button
               type="button"
               aria-label="Delete message"
+              title="Delete"
               onClick={() => setConfirmingDelete(true)}
-              className="rounded px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10"
+              className="rounded p-1 text-destructive hover:bg-destructive/10"
             >
-              Delete
+              <Icon name="Trash2" className="size-3.5" />
             </button>
           ) : null}
         </div>
       ) : null}
 
       {customEmojiOpen ? (
-        <div className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-md border border-border bg-card p-2 shadow-md">
+        <div
+          ref={emojiPickerRef}
+          className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-md border border-border bg-card p-2 shadow-md"
+        >
           <div className="grid grid-cols-8 gap-1">
             {COMMON_PICKER_EMOJIS.map((item) => (
               <button
@@ -626,21 +768,26 @@ export function MessageRow({
       ) : null}
     </div>
   );
-}
+});
 
-export function ChannelTimeline({
+export const ChannelTimeline = memo(function ChannelTimeline({
   messages,
   profilesById,
+  mentionHandles,
   customEmojisByName,
   userGroupHandles,
   currentUserId,
   currentUserRole,
+  channelName,
+  channelTopic,
+  isDm,
   lastReadSeq,
   highlightMessageId,
   hasMore,
   loadingMore,
   onLoadMore,
   onReplyThread,
+  onPrefetchThread,
   onToggleReaction,
   onTogglePin,
   onEditMessage,
@@ -651,10 +798,52 @@ export function ChannelTimeline({
     null,
   );
 
+  const [scrollState, setScrollState] = useState({
+    scrollTop: 0,
+    viewportHeight: 0,
+  });
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const prevLastMsgIdRef = useRef<string | null>(null);
+  const prevFirstMsgIdRef = useRef<string | null>(null);
   const prevChannelIdRef = useRef<string | null>(null);
+  const prevCountRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const lastScrollTopRef = useRef(0);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const updateHeight = () => {
+      const nextHeight = el.clientHeight;
+
+      setScrollState((prev) =>
+        prev.viewportHeight === nextHeight
+          ? prev
+          : { ...prev, viewportHeight: nextHeight },
+      );
+    };
+
+    updateHeight();
+
+    const observer = new ResizeObserver(() => {
+      updateHeight();
+    });
+
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!highlightMessageId) return;
@@ -662,47 +851,123 @@ export function ChannelTimeline({
     el?.scrollIntoView?.({ block: "center", behavior: "smooth" });
   }, [highlightMessageId, messages.length]);
 
-  useEffect(() => {
-    if (highlightMessageId) return;
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const firstMsg = messages[0];
     const lastMsg = messages.at(-1);
 
-    if (!lastMsg) {
+    if (!lastMsg || !firstMsg) {
       prevLastMsgIdRef.current = null;
+      prevFirstMsgIdRef.current = null;
       prevChannelIdRef.current = null;
+      prevCountRef.current = 0;
+      lastScrollHeightRef.current = 0;
 
       return;
     }
 
     const channelChanged = prevChannelIdRef.current !== lastMsg.channelId;
+
+    const prepended =
+      !channelChanged &&
+      prevFirstMsgIdRef.current !== null &&
+      firstMsg.id !== prevFirstMsgIdRef.current &&
+      messages.length > prevCountRef.current;
+
     const wasEmpty = prevLastMsgIdRef.current === null || channelChanged;
     const appended = prevLastMsgIdRef.current !== lastMsg.id;
+
     prevChannelIdRef.current = lastMsg.channelId;
+    prevFirstMsgIdRef.current = firstMsg.id;
     prevLastMsgIdRef.current = lastMsg.id;
+    prevCountRef.current = messages.length;
 
-    if (
-      wasEmpty ||
-      (appended &&
-        (nearBottomRef.current || lastMsg.authorUserId === currentUserId))
-    ) {
-      const container = scrollContainerRef.current;
+    if (container) {
+      if (prepended) {
+        const delta = container.scrollHeight - lastScrollHeightRef.current;
 
-      if (container) {
+        if (delta > 0) {
+          container.scrollTop = lastScrollTopRef.current + delta;
+        }
+      } else if (
+        !highlightMessageId &&
+        (wasEmpty ||
+          (appended &&
+            (nearBottomRef.current || lastMsg.authorUserId === currentUserId)))
+      ) {
         container.scrollTop = container.scrollHeight;
       }
+
+      lastScrollHeightRef.current = container.scrollHeight;
+      lastScrollTopRef.current = container.scrollTop;
     }
   }, [currentUserId, highlightMessageId, messages]);
 
-  const firstUnreadId = messages.find(
-    (m) => m.seq > lastReadSeq && m.authorUserId !== currentUserId,
-  )?.id;
+  const firstUnreadId = useMemo(
+    () =>
+      messages.find(
+        (m) => m.seq > lastReadSeq && m.authorUserId !== currentUserId,
+      )?.id,
+    [messages, lastReadSeq, currentUserId],
+  );
+
+  const shouldVirtualize =
+    messages.length > VIRTUALIZE_THRESHOLD &&
+    scrollState.viewportHeight > 0 &&
+    !highlightMessageId;
+
+  const startIdx = shouldVirtualize
+    ? Math.max(
+        0,
+        Math.floor(scrollState.scrollTop / ESTIMATED_ROW_HEIGHT) -
+          OVERSCAN_ROWS,
+      )
+    : 0;
+
+  const endIdx = shouldVirtualize
+    ? Math.min(
+        messages.length,
+        startIdx +
+          Math.ceil(scrollState.viewportHeight / ESTIMATED_ROW_HEIGHT) +
+          OVERSCAN_ROWS * 2,
+      )
+    : messages.length;
+
+  const visibleMessages = shouldVirtualize
+    ? messages.slice(startIdx, endIdx)
+    : messages;
+
+  const topSpacerHeight = shouldVirtualize ? startIdx * ESTIMATED_ROW_HEIGHT : 0;
+
+  const bottomSpacerHeight = shouldVirtualize
+    ? (messages.length - endIdx) * ESTIMATED_ROW_HEIGHT
+    : 0;
 
   return (
     <div
       ref={scrollContainerRef}
       onScroll={(event) => {
         const el = event.currentTarget;
+        lastScrollHeightRef.current = el.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
         nearBottomRef.current =
           el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+
+        if (
+          messages.length > VIRTUALIZE_THRESHOLD &&
+          scrollRafRef.current === null
+        ) {
+          scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            const currentEl = scrollContainerRef.current;
+
+            if (!currentEl) return;
+            setScrollState({
+              scrollTop: currentEl.scrollTop,
+              viewportHeight: currentEl.clientHeight,
+            });
+          });
+        }
       }}
       className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
     >
@@ -721,64 +986,95 @@ export function ChannelTimeline({
       ) : null}
 
       {messages.length === 0 ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">
-          No messages yet. Say hello to start the conversation.
+        <div className="mx-auto my-8 max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-xs">
+          <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-full border border-border bg-surface-recessed text-muted-foreground">
+            <Icon
+              name={isDm ? "UserRound" : "MessageSquare"}
+              className="size-4"
+            />
+          </div>
+          <p className="text-sm font-semibold text-foreground">
+            {channelName
+              ? isDm
+                ? `Start of your conversation with ${channelName}`
+                : `Welcome to #${channelName}`
+              : "No messages yet"}
+          </p>
+          {channelTopic ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {channelTopic}
+            </p>
+          ) : null}
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            No messages yet. Say hello to start the conversation.
+          </p>
         </div>
       ) : (
-        messages.map((message, index) => {
-          const previous = index > 0 ? messages[index - 1] : null;
+        <>
+          {topSpacerHeight > 0 ? (
+            <div style={{ height: topSpacerHeight }} aria-hidden="true" />
+          ) : null}
+          {visibleMessages.map((message, offset) => {
+            const index = startIdx + offset;
+            const previous = index > 0 ? messages[index - 1]! : null;
 
-          const showDayDivider =
-            previous === null ||
-            !isSameDay(previous.createdAt, message.createdAt);
+            const showDayDivider =
+              previous === null ||
+              !isSameDay(previous.createdAt, message.createdAt);
 
-          const showNewDivider = firstUnreadId === message.id;
+            const showNewDivider = firstUnreadId === message.id;
 
-          const grouped =
-            !showDayDivider &&
-            !showNewDivider &&
-            previous !== null &&
-            previous.deletedAt === null &&
-            message.deletedAt === null &&
-            previous.authorUserId === message.authorUserId &&
-            message.createdAt - previous.createdAt <= FIVE_MIN_MS;
+            const grouped =
+              !showDayDivider &&
+              !showNewDivider &&
+              previous !== null &&
+              previous.deletedAt === null &&
+              message.deletedAt === null &&
+              previous.authorUserId === message.authorUserId &&
+              message.createdAt - previous.createdAt <= FIVE_MIN_MS;
 
-          return (
-            <Fragment key={message.id}>
-              {showDayDivider ? (
-                <div className="my-3 flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
-                  <div className="h-px flex-1 bg-border-hairline" />
-                  <span>{formatDayDivider(message.createdAt)}</span>
-                  <div className="h-px flex-1 bg-border-hairline" />
-                </div>
-              ) : null}
-              {showNewDivider ? (
-                <div className="my-2 flex items-center gap-3 text-[11px] font-semibold text-destructive">
-                  <div className="h-px flex-1 bg-destructive/40" />
-                  <span>New messages</span>
-                  <div className="h-px flex-1 bg-destructive/40" />
-                </div>
-              ) : null}
-              <MessageRow
-                message={message}
-                grouped={grouped}
-                profilesById={profilesById}
-                customEmojisByName={customEmojisByName}
-                userGroupHandles={userGroupHandles}
-                currentUserId={currentUserId}
-                currentUserRole={currentUserRole}
-                highlighted={highlightMessageId === message.id}
-                onReplyThread={onReplyThread}
-                onToggleReaction={onToggleReaction}
-                onTogglePin={onTogglePin}
-                onEditMessage={onEditMessage}
-                onDeleteMessage={onDeleteMessage}
-                onCopyLink={onCopyLink}
-                onOpenLightbox={setLightboxImage}
-              />
-            </Fragment>
-          );
-        })
+            return (
+              <Fragment key={message.id}>
+                {showDayDivider ? (
+                  <div className="my-3 flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
+                    <div className="h-px flex-1 bg-border-hairline" />
+                    <span>{formatDayDivider(message.createdAt)}</span>
+                    <div className="h-px flex-1 bg-border-hairline" />
+                  </div>
+                ) : null}
+                {showNewDivider ? (
+                  <div className="my-2 flex items-center gap-3 text-[11px] font-semibold text-destructive">
+                    <div className="h-px flex-1 bg-destructive/40" />
+                    <span>New messages</span>
+                    <div className="h-px flex-1 bg-destructive/40" />
+                  </div>
+                ) : null}
+                <MessageRow
+                  message={message}
+                  grouped={grouped}
+                  profilesById={profilesById}
+                  mentionHandles={mentionHandles}
+                  customEmojisByName={customEmojisByName}
+                  userGroupHandles={userGroupHandles}
+                  currentUserId={currentUserId}
+                  currentUserRole={currentUserRole}
+                  highlighted={highlightMessageId === message.id}
+                  onReplyThread={onReplyThread}
+                  onPrefetchThread={onPrefetchThread}
+                  onToggleReaction={onToggleReaction}
+                  onTogglePin={onTogglePin}
+                  onEditMessage={onEditMessage}
+                  onDeleteMessage={onDeleteMessage}
+                  onCopyLink={onCopyLink}
+                  onOpenLightbox={setLightboxImage}
+                />
+              </Fragment>
+            );
+          })}
+          {bottomSpacerHeight > 0 ? (
+            <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />
+          ) : null}
+        </>
       )}
 
       <Dialog
@@ -787,28 +1083,15 @@ export function ChannelTimeline({
           if (!open) setLightboxImage(null);
         }}
       >
-        <DialogContent className="max-w-4xl p-4">
+        <DialogContent className="max-w-4xl p-4 duration-(--motion-duration-fast)">
           <DialogTitle className="truncate text-sm font-medium">
             {lightboxImage?.fileName ?? "Image preview"}
           </DialogTitle>
           {lightboxImage ? (
-            <div className="flex flex-col items-center gap-3">
-              <img
-                src={lightboxImage.downloadUrl}
-                alt={lightboxImage.fileName}
-                className="max-h-[75dvh] max-w-full rounded object-contain"
-              />
-              <a
-                href={lightboxImage.downloadUrl}
-                download={lightboxImage.fileName}
-                className="text-xs font-medium text-muted-foreground underline hover:text-foreground"
-              >
-                Download {lightboxImage.fileName}
-              </a>
-            </div>
+            <LightboxImage key={lightboxImage.id} attachment={lightboxImage} />
           ) : null}
         </DialogContent>
       </Dialog>
     </div>
   );
-}
+});

@@ -211,6 +211,15 @@ export const pluginScheduleEntrySchema = z.object({
   lastError: z.string().nullable(),
 });
 
+export const pluginDeferredSurfaceSchema = z.enum([
+  "settings",
+  "file-opener",
+  "browser",
+  "environment-inputs",
+]);
+
+export type PluginDeferredSurface = z.infer<typeof pluginDeferredSurfaceSchema>;
+
 export const pluginAppStateSchema = z.object({
   hasApp: z.boolean(),
   bundle: z
@@ -222,6 +231,7 @@ export const pluginAppStateSchema = z.object({
       sdkMajor: z.number(),
       sdkVersion: z.string(),
       compatible: z.boolean(),
+      deferredSurfaces: z.array(pluginDeferredSurfaceSchema).optional(),
     })
     .nullable(),
 });
@@ -298,6 +308,7 @@ export type InstalledPlugin = z.infer<typeof installedPluginSchema>;
 
 export const pluginListResponseSchema = z.object({
   plugins: z.array(installedPluginSchema),
+  compact: z.literal(true).optional(),
 });
 
 export type PluginListResponse = z.infer<typeof pluginListResponseSchema>;

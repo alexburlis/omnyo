@@ -887,7 +887,11 @@ describe("split failure capture ownership", () => {
           onCaughtError: createRootErrorHandler(() => {}),
         });
         await act(async () => vi.advanceTimersByTimeAsync(32_000));
-        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(
+          screen.getByRole("button", {
+            name: kind === "http" ? "Reload Omnyo" : "Try again",
+          }),
+        ).toBeTruthy();
         expect(load).not.toHaveBeenCalled();
 
         const attemptIds = fetch.mock.calls.map(([, options]) =>

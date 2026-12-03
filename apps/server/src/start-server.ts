@@ -588,6 +588,14 @@ async function runServerWithDataDirLock(
 
   let pluginServiceRef: PluginService | null = null;
 
+  let readProcessQos:
+    | (() => ReturnType<
+        typeof startEventLoopStallMonitor
+      >["getProcessQosState"] extends () => infer R
+        ? R
+        : never)
+    | null = null;
+
   const idleMemoryMaintenance = createIdleMemoryMaintenance({
     db,
     countRunningThreads: () => countRunningThreadsForAppUpdate({ db, hub }),
@@ -618,6 +626,7 @@ async function runServerWithDataDirLock(
       },
       staticDir,
       retainedStaticDirs,
+      readProcessQos: () => readProcessQos?.() ?? null,
       performanceDiagnosticsEnabled: () => diagnosticsEnabled(),
     },
   );
@@ -650,6 +659,8 @@ async function runServerWithDataDirLock(
     ),
     thresholdMs: () => (diagnosticsEnabled() ? 100 : 500),
   });
+
+  readProcessQos = () => eventLoopStallMonitor.getProcessQosState();
 
   const stopDaemonLivenessChecks = startDaemonLivenessChecks({
     ...workSessionDeps,

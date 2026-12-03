@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { usePluginSlots, type PluginFileOpenerSlot } from "@/lib/plugin-slots";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { isMemberAllowedSettingsSection, useTeamMe } from "@/lib/team";
@@ -50,6 +51,10 @@ export function useSettingsNavSections(
 
 export function useSettingsNavState(): SettingsNavState {
   const location = useLocation();
+  useEffect(() => {
+    activatePluginDeferredSurface("settings");
+    activatePluginDeferredSurface("file-opener");
+  }, []);
   const { fileOpeners, settingsSections } = usePluginSlots();
   const sections = useSettingsNavSections(fileOpeners);
   const teamMe = useTeamMe().data;

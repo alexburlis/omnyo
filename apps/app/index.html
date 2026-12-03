@@ -17,11 +17,17 @@
           settled: false,
           result: null,
         };
-        boot.promise = fetch("/api/v1/boot", {
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { "x-omnyo-app-surface": surface },
-        })
+        boot.promise = fetch(
+          "/api/v1/boot?parts=systemConfig,uiPreferences,serverMove,appUpdate,pluginInstallJobs,pluginUpdateJobs,hosts,sidebarBootstrap,plugins,systemVersion,systemProviders,pluginSafeMode,threadAttention",
+          {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: {
+              "x-omnyo-app-surface": surface,
+              "x-omnyo-boot-compact": "1",
+            },
+          },
+        )
           .then(function (response) {
             return response.text().then(function (text) {
               return {

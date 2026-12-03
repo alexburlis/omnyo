@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HOST_ID_FILE_NAME } from "@omnyo/host-daemon-contract";
-import { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
+import {
+  resolveWorkloadQosLaunch,
+  sanitizeInheritedChildProcessEnv,
+} from "@omnyo/process-utils";
 
 const execFileAsync = promisify(execFileCallback);
 
@@ -48,8 +51,16 @@ async function resolveHostId(options: ResolveHostIdOptions): Promise<string> {
 }
 
 const defaultExecFile: ExecFileFn = async (file, args = []) => {
-  const result = await execFileAsync(file, [...args], {
-    env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+  const env = sanitizeInheritedChildProcessEnv({ env: process.env });
+
+  const launch = resolveWorkloadQosLaunch({
+    command: file,
+    args,
+    env,
+  });
+
+  const result = await execFileAsync(launch.command, launch.args, {
+    env,
   });
 
   return {

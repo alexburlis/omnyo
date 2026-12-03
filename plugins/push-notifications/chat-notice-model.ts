@@ -165,6 +165,10 @@ export function liveChatNotice(
   return chatNoticeTone(thread) ?? "silent";
 }
 
+const COMPACT_CHOICE_MAX_CHARS = 20;
+
+const COMPACT_CHOICES_MAX_TOTAL_CHARS = 36;
+
 export function quickAnswers(
   question: NativeQuestion,
 ): readonly NativeQuestionOption[] | null {
@@ -173,6 +177,23 @@ export function quickAnswers(
   return !multiSelect && options.length >= 2 && options.length <= 4
     ? options
     : null;
+}
+
+export function stackQuickAnswers(
+  options: readonly NativeQuestionOption[],
+): boolean {
+  let totalChars = 0;
+
+  for (const option of options) {
+    const length = option.label.length + (option.recommended ? 2 : 0);
+
+    if (length > COMPACT_CHOICE_MAX_CHARS) return true;
+    totalChars += length;
+
+    if (totalChars > COMPACT_CHOICES_MAX_TOTAL_CHARS) return true;
+  }
+
+  return false;
 }
 
 export function countdownElapsed(

@@ -11,7 +11,6 @@ import {
   HEARTBEAT_RESPONSE,
   InvalidFrameError,
   MAX_WS_DATA_BYTES,
-  chunkBody,
   decodeFrame,
   encodeFrame,
   type Frame,
@@ -23,13 +22,23 @@ import { headersForLoopbackRequest } from "./headers.js";
 import type { TunnelClientLogger } from "./logger.js";
 import { getTunnelProof } from "./proof.js";
 
-const HEARTBEAT_INTERVAL_MS = 20_000;
+export const HEARTBEAT_INTERVAL_MS = 10_000;
 
-const HEARTBEAT_DEADLINE_MS = 60_000;
+export const HEARTBEAT_DEADLINE_MS = 25_000;
 
 const HEARTBEAT_LATE_TICK_MS = HEARTBEAT_INTERVAL_MS + 5_000;
 
-const SEND_BUFFER_HIGH_WATER_BYTES = 1024 * 1024;
+export const PROBE_ACK_TIMEOUT_MS = 5_000;
+
+export const SEND_BUFFER_HIGH_WATER_BYTES = 128 * 1024;
+
+export const WS_SEND_BUFFER_HIGH_WATER_BYTES = 2 * 1024 * 1024;
+
+export const MAX_HIGH_QUEUE_BYTES = 4 * 1024 * 1024;
+
+export const MAX_BODY_CHUNK_BYTES = 32 * 1024;
+
+export const SMALL_RESPONSE_PRIORITY_BYTES = 32 * 1024;
 
 const SEND_BUFFER_POLL_MS = 10;
 
@@ -52,6 +61,29 @@ const POLICY_VIOLATION_CODE = 1008;
 const MESSAGE_TOO_BIG_CODE = 1009;
 
 const INVALID_FRAME_REASON = "invalid frame";
+
+function* sliceBodyChunks(
+  streamId: number,
+  data: Uint8Array,
+): Generator<Extract<Frame, { type: "body-chunk" }>> {
+  for (let offset = 0; offset < data.length; offset += MAX_BODY_CHUNK_BYTES) {
+    yield {
+      type: "body-chunk",
+      streamId,
+      data: data.subarray(
+        offset,
+        Math.min(offset + MAX_BODY_CHUNK_BYTES, data.length),
+      ),
+    };
+  }
+}
+
+interface QueuedSend {
+  streamId: number | null;
+  data: string | Uint8Array;
+  byteLength: number;
+  compress: boolean;
+}
 
 const textEncoder = new TextEncoder();
 
@@ -298,6 +330,15 @@ export class TunnelSession {
   private lastHeartbeatTickAt = 0;
   private stallGraceSinceAck = false;
   private lifecycle: TunnelSessionLifecycle = { kind: "idle" };
+  private probeTimer: ReturnType<typeof setTimeout> | undefined;
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly controlQueue: QueuedSend[] = [];
+  private readonly highQueue: QueuedSend[] = [];
+  private highQueuedBytes = 0;
+  private readonly bulkQueue: QueuedSend[] = [];
+  private bulkQueuedBytes = 0;
+  private readonly bulkStreamIds = new Set<number>();
+  private readonly responseBodyBytesSent = new Map<number, number>();
   private remoteClientCount = 0;
   private bytesReceived = 0;
   private bytesSent = 0;
@@ -316,6 +357,7 @@ export class TunnelSession {
         this.lastAck = Date.now();
         this.lastReceivedAckAt = this.lastAck;
         this.stallGraceSinceAck = false;
+        this.clearProbeTimer();
       }
 
       return;
@@ -399,10 +441,10 @@ export class TunnelSession {
       }
 
       if (tunnel.readyState === NodeWebSocket.OPEN) {
-        this.sendRaw(
+        this.enqueueControl(
+          null,
           HEARTBEAT_REQUEST,
           Buffer.byteLength(HEARTBEAT_REQUEST),
-          true,
         );
       }
     }, HEARTBEAT_INTERVAL_MS);
@@ -412,6 +454,44 @@ export class TunnelSession {
     tunnel.on("close", this.onClose);
   }
 
+  probeNow(): void {
+    if (this.lifecycle.kind === "disposed") return;
+    const { tunnel } = this.options;
+
+    if (tunnel.readyState !== NodeWebSocket.OPEN) return;
+
+    this.enqueueControl(
+      null,
+      HEARTBEAT_REQUEST,
+      Buffer.byteLength(HEARTBEAT_REQUEST),
+    );
+
+    if (this.probeTimer === undefined) {
+      this.probeTimer = setTimeout(() => {
+        this.probeTimer = undefined;
+
+        if (this.lifecycle.kind !== "disposed") {
+          this.options.log.warn("tunnel probe timed out; reconnecting");
+          tunnel.terminate();
+        }
+      }, PROBE_ACK_TIMEOUT_MS);
+    }
+  }
+
+  private clearProbeTimer(): void {
+    if (this.probeTimer !== undefined) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = undefined;
+    }
+  }
+
+  private clearFlushTimer(): void {
+    if (this.flushTimer !== undefined) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = undefined;
+    }
+  }
+
   dispose(): void {
     if (this.lifecycle.kind === "disposed") return;
 
@@ -419,6 +499,15 @@ export class TunnelSession {
     this.lifecycle = { kind: "disposed" };
     this.options.tunnel.off("message", this.onMessage);
     this.options.tunnel.off("close", this.onClose);
+    this.clearProbeTimer();
+    this.clearFlushTimer();
+    this.controlQueue.length = 0;
+    this.highQueue.length = 0;
+    this.highQueuedBytes = 0;
+    this.bulkQueue.length = 0;
+    this.bulkQueuedBytes = 0;
+    this.bulkStreamIds.clear();
+    this.responseBodyBytesSent.clear();
 
     if (previousLifecycle.kind === "started") {
       clearInterval(previousLifecycle.heartbeat);
@@ -503,7 +592,8 @@ export class TunnelSession {
 
       if (
         tunnel.readyState !== NodeWebSocket.OPEN ||
-        tunnel.bufferedAmount <= this.sendBufferHighWaterBytes
+        (tunnel.bufferedAmount ?? 0) + this.highQueuedBytes <
+          WS_SEND_BUFFER_HIGH_WATER_BYTES / 2
       ) {
         if (stream.phase.kind === "paused") {
           stream.phase = { kind: "open" };
@@ -565,6 +655,204 @@ export class TunnelSession {
     this.send(close);
   }
 
+  private purgeBulkStream(streamId: number): void {
+    this.bulkStreamIds.delete(streamId);
+    this.responseBodyBytesSent.delete(streamId);
+
+    if (this.bulkQueue.length === 0) return;
+
+    let writeIndex = 0;
+    let removedBytes = 0;
+
+    for (let index = 0; index < this.bulkQueue.length; index += 1) {
+      const entry = this.bulkQueue[index];
+
+      if (entry === undefined) continue;
+
+      if (entry.streamId === streamId) {
+        removedBytes += entry.byteLength;
+      } else {
+        this.bulkQueue[writeIndex] = entry;
+        writeIndex += 1;
+      }
+    }
+
+    this.bulkQueue.length = writeIndex;
+    this.bulkQueuedBytes = Math.max(0, this.bulkQueuedBytes - removedBytes);
+  }
+
+  private enqueueControl(
+    streamId: number | null,
+    data: string | Uint8Array,
+    byteLength: number,
+    compress = true,
+  ): void {
+    if (this.lifecycle.kind === "disposed") return;
+
+    if (this.options.tunnel.readyState !== NodeWebSocket.OPEN) return;
+    this.controlQueue.push({ streamId, data, byteLength, compress });
+    this.flushOutbound();
+  }
+
+  private abortOverflowStream(streamId: number, reason: string): void {
+    const ws = this.wsStreams.get(streamId);
+
+    if (ws !== undefined) {
+      this.forgetWsStream(streamId, ws);
+      safeCloseWs(ws.socket, INTERNAL_ERROR_CODE, reason);
+
+      const closeFrame = encodeFrame({
+        type: "close-stream",
+        streamId,
+        code: INTERNAL_ERROR_CODE,
+        reason: truncateWsCloseReason(reason),
+      });
+
+      this.highQueue.push({
+        streamId,
+        data: closeFrame,
+        byteLength: closeFrame.byteLength,
+        compress: true,
+      });
+      this.highQueuedBytes += closeFrame.byteLength;
+      this.flushOutbound();
+
+      return;
+    }
+
+    const http = this.httpStreams.get(streamId);
+
+    if (http !== undefined) {
+      this.releaseHttpBuffered(http);
+      http.abort.abort();
+      this.httpStreams.delete(streamId);
+      this.purgeBulkStream(streamId);
+
+      const closeFrame = encodeFrame({
+        type: "close-stream",
+        streamId,
+        code: INTERNAL_ERROR_CODE,
+        reason: truncateWsCloseReason(reason),
+      });
+
+      this.highQueue.push({
+        streamId,
+        data: closeFrame,
+        byteLength: closeFrame.byteLength,
+        compress: true,
+      });
+      this.highQueuedBytes += closeFrame.byteLength;
+      this.flushOutbound();
+    }
+  }
+
+  private enqueueHigh(
+    streamId: number | null,
+    data: string | Uint8Array,
+    byteLength: number,
+    options?: { isCloseStream?: boolean; compress?: boolean },
+  ): void {
+    if (this.lifecycle.kind === "disposed") return;
+
+    if (this.options.tunnel.readyState !== NodeWebSocket.OPEN) return;
+
+    if (
+      streamId !== null &&
+      options?.isCloseStream !== true &&
+      this.highQueuedBytes + byteLength > MAX_HIGH_QUEUE_BYTES
+    ) {
+      this.abortOverflowStream(streamId, "send queue overflow");
+
+      return;
+    }
+
+    this.highQueue.push({
+      streamId,
+      data,
+      byteLength,
+      compress: options?.compress ?? true,
+    });
+    this.highQueuedBytes += byteLength;
+    this.flushOutbound();
+  }
+
+  private scheduleBulkFlush(): void {
+    if (
+      this.lifecycle.kind === "disposed" ||
+      this.flushTimer !== undefined ||
+      (this.highQueue.length === 0 && this.bulkQueue.length === 0)
+    ) {
+      return;
+    }
+
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      this.flushOutbound();
+    }, SEND_BUFFER_POLL_MS);
+  }
+
+  private isDisposed(): boolean {
+    return this.lifecycle.kind === "disposed";
+  }
+
+  private flushOutbound(): void {
+    if (this.isDisposed()) return;
+    const { tunnel } = this.options;
+
+    if (tunnel.readyState !== NodeWebSocket.OPEN) return;
+
+    while (
+      this.controlQueue.length > 0 &&
+      !this.isDisposed() &&
+      tunnel.readyState === NodeWebSocket.OPEN
+    ) {
+      const next = this.controlQueue.shift();
+
+      if (next !== undefined) {
+        this.sendRaw(next.data, next.byteLength, next.compress);
+      }
+    }
+
+    while (
+      this.highQueue.length > 0 &&
+      !this.isDisposed() &&
+      tunnel.readyState === NodeWebSocket.OPEN &&
+      (tunnel.bufferedAmount ?? 0) < WS_SEND_BUFFER_HIGH_WATER_BYTES
+    ) {
+      const next = this.highQueue.shift();
+
+      if (next !== undefined) {
+        this.highQueuedBytes = Math.max(
+          0,
+          this.highQueuedBytes - next.byteLength,
+        );
+        this.sendRaw(next.data, next.byteLength, next.compress);
+      }
+    }
+
+    while (
+      this.bulkQueue.length > 0 &&
+      this.highQueue.length === 0 &&
+      !this.isDisposed() &&
+      tunnel.readyState === NodeWebSocket.OPEN &&
+      (tunnel.bufferedAmount ?? 0) < this.sendBufferHighWaterBytes
+    ) {
+      const next = this.bulkQueue.shift();
+
+      if (next !== undefined) {
+        this.bulkQueuedBytes = Math.max(
+          0,
+          this.bulkQueuedBytes - next.byteLength,
+        );
+        this.sendRaw(next.data, next.byteLength, next.compress);
+      }
+    }
+
+    if (this.highQueue.length > 0 || this.bulkQueue.length > 0) {
+      this.scheduleBulkFlush();
+    }
+  }
+
   private send(frame: Frame): void {
     this.sendFrame(frame, true);
   }
@@ -572,10 +860,85 @@ export class TunnelSession {
   private sendFrame(frame: Frame, compress: boolean): void {
     if (this.lifecycle.kind === "disposed") return;
 
-    if (this.options.tunnel.readyState === NodeWebSocket.OPEN) {
-      const encoded = encodeFrame(frame);
-      this.sendRaw(encoded, encoded.byteLength, compress);
+    if (this.options.tunnel.readyState !== NodeWebSocket.OPEN) return;
+
+    const encoded = encodeFrame(frame);
+
+    if (frame.type === "ws-open-ack") {
+      this.enqueueControl(frame.streamId, encoded, encoded.byteLength, compress);
+
+      return;
     }
+
+    if (frame.type === "close-stream") {
+      if (this.bulkStreamIds.has(frame.streamId)) {
+        this.purgeBulkStream(frame.streamId);
+      }
+
+      this.enqueueHigh(frame.streamId, encoded, encoded.byteLength, {
+        isCloseStream: true,
+        compress,
+      });
+
+      return;
+    }
+
+    if (frame.type === "body-chunk") {
+      const streamId = frame.streamId;
+      const chunkBytes = frame.data.byteLength;
+      const priorBytes = this.responseBodyBytesSent.get(streamId) ?? 0;
+
+      const isBulk =
+        this.bulkStreamIds.has(streamId) ||
+        priorBytes >= SMALL_RESPONSE_PRIORITY_BYTES;
+
+      if (isBulk) {
+        this.bulkStreamIds.add(streamId);
+        this.bulkQueue.push({
+          streamId,
+          data: encoded,
+          byteLength: encoded.byteLength,
+          compress,
+        });
+        this.bulkQueuedBytes += encoded.byteLength;
+        this.flushOutbound();
+      } else {
+        const nextBytes = priorBytes + chunkBytes;
+        this.responseBodyBytesSent.set(streamId, nextBytes);
+
+        if (nextBytes >= SMALL_RESPONSE_PRIORITY_BYTES) {
+          this.bulkStreamIds.add(streamId);
+        }
+
+        this.enqueueHigh(streamId, encoded, encoded.byteLength, { compress });
+      }
+
+      return;
+    }
+
+    if (frame.type === "body-end") {
+      const streamId = frame.streamId;
+      const isBulk = this.bulkStreamIds.has(streamId);
+      this.bulkStreamIds.delete(streamId);
+      this.responseBodyBytesSent.delete(streamId);
+
+      if (isBulk) {
+        this.bulkQueue.push({
+          streamId,
+          data: encoded,
+          byteLength: encoded.byteLength,
+          compress,
+        });
+        this.bulkQueuedBytes += encoded.byteLength;
+        this.flushOutbound();
+      } else {
+        this.enqueueHigh(streamId, encoded, encoded.byteLength, { compress });
+      }
+
+      return;
+    }
+
+    this.enqueueHigh(frame.streamId, encoded, encoded.byteLength, { compress });
   }
 
   private async waitForSendBuffer(signal: AbortSignal): Promise<void> {
@@ -585,8 +948,11 @@ export class TunnelSession {
       this.lifecycle.kind !== "disposed" &&
       !signal.aborted &&
       tunnel.readyState === NodeWebSocket.OPEN &&
-      tunnel.bufferedAmount > this.sendBufferHighWaterBytes
+      ((tunnel.bufferedAmount ?? 0) >= this.sendBufferHighWaterBytes ||
+        this.bulkQueuedBytes >= this.sendBufferHighWaterBytes ||
+        this.highQueuedBytes >= WS_SEND_BUFFER_HIGH_WATER_BYTES)
     ) {
+      this.flushOutbound();
       await new Promise((resolve) => setTimeout(resolve, SEND_BUFFER_POLL_MS));
     }
   }
@@ -758,6 +1124,7 @@ export class TunnelSession {
           this.releaseHttpBuffered(h);
           h.abort.abort();
           this.httpStreams.delete(frame.streamId);
+          this.purgeBulkStream(frame.streamId);
 
           return;
         }
@@ -795,7 +1162,7 @@ export class TunnelSession {
       headers: [["content-type", "text/plain; charset=utf-8"]],
     });
 
-    for (const c of chunkBody(streamId, body)) this.send(c);
+    for (const c of sliceBodyChunks(streamId, body)) this.send(c);
     this.send({ type: "body-end", streamId });
   }
 
@@ -878,6 +1245,13 @@ export class TunnelSession {
         headers: respHeaders,
       });
       const compressBody = isCompressibleBody(res);
+
+      if (stream.abort.signal.aborted) {
+        res.destroy();
+
+        return;
+      }
+
       let responseBytes = 0;
 
       for await (const chunk of res) {
@@ -892,11 +1266,19 @@ export class TunnelSession {
 
         responseBytes += value.byteLength;
 
-        for (const frame of chunkBody(streamId, value)) {
+        for (const frame of sliceBodyChunks(streamId, value)) {
+          if (stream.abort.signal.aborted) {
+            res.destroy();
+
+            return;
+          }
+
           this.sendFrame(frame, compressBody);
         }
 
-        await this.waitForSendBuffer(stream.abort.signal);
+        if (this.bulkStreamIds.has(streamId)) {
+          await this.waitForSendBuffer(stream.abort.signal);
+        }
       }
 
       if (!stream.abort.signal.aborted) {
@@ -1071,7 +1453,8 @@ export class TunnelSession {
       });
 
       if (
-        this.options.tunnel.bufferedAmount > this.sendBufferHighWaterBytes &&
+        (this.options.tunnel.bufferedAmount ?? 0) + this.highQueuedBytes >=
+          WS_SEND_BUFFER_HIGH_WATER_BYTES &&
         stream.phase.kind === "open" &&
         socket.readyState === NodeWebSocket.OPEN
       ) {

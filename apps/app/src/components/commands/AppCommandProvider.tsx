@@ -78,7 +78,7 @@ const AppCommandContextValue = createContext<AppCommandProviderValue | null>(
 
 const AppCommandModifierHeldContext = createContext(false);
 
-const SHORTCUT_HINT_HOLD_DELAY_MS = 700;
+const SHORTCUT_HINT_HOLD_DELAY_MS = 4_001;
 
 const EMPTY_CONTEXT: AppCommandContext = {
   mainSurface: false,
@@ -121,11 +121,6 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
   const [isShortcutHintModifierHeld, setIsShortcutHintModifierHeld] =
     useState(false);
 
-  const modifierHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-
-  const shortcutHintModifierHeldRef = useRef(false);
   const keybindingsRef = useRef(keybindings);
 
   const handlersRef = useRef(
@@ -143,69 +138,73 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!showKeyboardHints) return;
     const isMac = isMacKeyboardPlatform(browserPlatform());
-
-    const isShortcutHintModifier = (key: string) =>
-      key === "Control" || (isMac && key === "Meta");
+    const modifierKey = isMac ? "Meta" : "Control";
+    const pressedKeys = new Set<string>();
+    let hold: number | "revealed" | null = null;
 
     const clearModifierHold = () => {
-      if (modifierHoldTimerRef.current !== null) {
-        clearTimeout(modifierHoldTimerRef.current);
-        modifierHoldTimerRef.current = null;
-      }
-
-      shortcutHintModifierHeldRef.current = false;
-      setIsShortcutHintModifierHeld(false);
+      if (hold === "revealed") setIsShortcutHintModifierHeld(false);
+      else if (hold !== null) window.clearTimeout(hold);
+      hold = null;
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isShortcutHintModifier(event.key)) {
-        if (!shortcutHintModifierHeldRef.current) {
-          clearModifierHold();
-        }
+      const key = event.code || event.key;
+      const alreadyPressed = pressedKeys.has(key);
+      pressedKeys.add(key);
 
-        return;
-      }
+      const onlyHintModifierHeld =
+        event.key === modifierKey &&
+        pressedKeys.size === 1 &&
+        !event.shiftKey &&
+        !event.altKey &&
+        (isMac
+          ? event.metaKey && !event.ctrlKey
+          : event.ctrlKey && !event.metaKey);
 
-      if (
-        modifierHoldTimerRef.current !== null ||
-        shortcutHintModifierHeldRef.current
-      ) {
-        return;
-      }
-
-      const otherModifierHeld =
-        event.shiftKey ||
-        event.altKey ||
-        (event.key === "Meta" ? event.ctrlKey : event.metaKey);
-
-      if (otherModifierHeld) {
+      if (!onlyHintModifierHeld) {
         clearModifierHold();
 
         return;
       }
 
-      modifierHoldTimerRef.current = setTimeout(() => {
-        modifierHoldTimerRef.current = null;
-        shortcutHintModifierHeldRef.current = true;
+      if (alreadyPressed || event.repeat) return;
+
+      hold = window.setTimeout(() => {
+        hold = "revealed";
         setIsShortcutHintModifierHeld(true);
       }, SHORTCUT_HINT_HOLD_DELAY_MS);
     };
 
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (!event.ctrlKey && !(isMac && event.metaKey)) clearModifierHold();
+      pressedKeys.delete(event.code || event.key);
+      clearModifierHold();
     };
 
-    const handleBlur = () => clearModifierHold();
+    const resetPressedKeys = () => {
+      pressedKeys.clear();
+      clearModifierHold();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) resetPressedKeys();
+    };
 
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
-    window.addEventListener("blur", handleBlur);
+    window.addEventListener("blur", resetPressedKeys);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    const unsubscribeNativeInterruption =
+      getOmnyoDesktopInfo()?.onShortcutHintInterrupted?.(clearModifierHold);
 
     return () => {
-      clearModifierHold();
+      resetPressedKeys();
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("keyup", handleKeyUp, true);
-      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("blur", resetPressedKeys);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      unsubscribeNativeInterruption?.();
     };
   }, [showKeyboardHints]);
 

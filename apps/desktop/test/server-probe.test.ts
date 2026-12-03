@@ -167,6 +167,7 @@ describe("probeOmnyoServer", () => {
         timeoutMs: 500,
       }),
     ).resolves.toEqual({
+      connectServerUrl: null,
       dataDir: "/Users/example/.omnyo",
       kind: "compatible",
       serverUrl: testServer.url,
@@ -193,6 +194,7 @@ describe("probeOmnyoServer", () => {
         timeoutMs: 1_000,
       }),
     ).resolves.toEqual({
+      connectServerUrl: null,
       dataDir: "/Users/example/.omnyo",
       kind: "compatible",
       serverUrl: "https://studio.example",
@@ -259,11 +261,49 @@ describe("probeOmnyoServer", () => {
     await expect(
       probeOmnyoServer({ serverUrl: testServer.url, timeoutMs: 500 }),
     ).resolves.toEqual({
+      connectServerUrl: null,
       dataDir: null,
       kind: "compatible",
       serverUrl: testServer.url,
     });
     expect(versionRequestCount).toBe(0);
+  });
+
+  it("extracts the local Connect server URL when available", async () => {
+    const fetchImpl = vi
+      .fn<ServerProbeFetch>()
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(
+        Response.json({
+          dataDir: "/Users/example/.omnyo",
+          hostDaemonPort: 4_242,
+          voiceTranscriptionEnabled: false,
+          serverAccess: {
+            providers: [
+              {
+                id: "connect",
+                availability: {
+                  status: "available",
+                  serverUrl: "https://alexb.omnyo.link",
+                },
+              },
+            ],
+          },
+        }),
+      );
+
+    await expect(
+      probeOmnyoServer({
+        fetchImpl,
+        serverUrl: "http://127.0.0.1:38886",
+        timeoutMs: 1_000,
+      }),
+    ).resolves.toEqual({
+      connectServerUrl: "https://alexb.omnyo.link",
+      dataDir: "/Users/example/.omnyo",
+      kind: "compatible",
+      serverUrl: "http://127.0.0.1:38886",
+    });
   });
 
   it("reports unavailable when nothing is listening", async () => {
@@ -310,6 +350,7 @@ describe("waitForCompatibleServer", () => {
         timeoutMs: 100,
       }),
     ).resolves.toEqual({
+      connectServerUrl: null,
       dataDir: null,
       kind: "compatible",
       serverUrl: "http://127.0.0.1:65535",

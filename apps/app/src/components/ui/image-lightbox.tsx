@@ -51,6 +51,7 @@ interface ImageLightboxProps {
   navigationStatus?: string;
   imageAlt: string;
   imageSrc: string | null;
+  placeholderSrc?: string | null;
   isOpen?: boolean;
   onClose: () => void;
   onNext?: () => void;
@@ -113,6 +114,7 @@ export function ImageLightbox({
   navigationStatus,
   imageAlt,
   imageSrc,
+  placeholderSrc,
   isOpen,
   onClose,
   onNext,
@@ -283,6 +285,7 @@ export function ImageLightbox({
               : "animate-in fade-in-0 zoom-in-97"
           }
           checkerStyle={IMAGE_TRANSPARENCY_CHECKER_STYLE}
+          placeholderSrc={placeholderSrc}
           src={imageSrc}
           alt={imageAlt}
           onClose={onClose}

@@ -1,4 +1,10 @@
 import { usageRequestEligible } from "@omnyo/domain/usage-telemetry";
+import { promisify } from "node:util";
+import {
+  brotliCompress,
+  constants as zlibConstants,
+  gzip as gzipCompress,
+} from "node:zlib";
 import { ALL_USERS_AUDIENCE, OWNER_AUDIENCE } from "./ws/audience.js";
 import { registerPreviewTransport } from "./services/previews/preview-transport.js";
 import {
@@ -153,6 +159,7 @@ import {
   validateDaemonWebSocket,
 } from "./ws/daemon-protocol.js";
 import { roundDurationMs } from "@omnyo/process-utils";
+import type { ProcessQosState } from "./services/system/stall-resource-trace.js";
 import {
   onTerminalSocketClose,
   onTerminalSocketMessage,
@@ -268,6 +275,7 @@ export interface ServerMoveAppOptions {
 interface CreateAppOptions {
   appArtifactService?: OmnyoAppArtifactService;
   onActivity?: () => void;
+  readProcessQos?: () => ProcessQosState | null;
   serverMove?: ServerMoveAppOptions;
   slowApiRequestLogThresholdMs?: number;
   performanceDiagnosticsEnabled?: () => boolean;
@@ -536,9 +544,31 @@ export function registerStaticAppRoutes(
       });
     });
 
+  const compressHtmlBrotliAsync = promisify(brotliCompress);
+
+  const compressHtmlGzipAsync = promisify(gzipCompress);
+
+  const LEASED_HTML_ENCODINGS = [
+    {
+      encoding: "br",
+      compress: (bytes: Buffer) =>
+        compressHtmlBrotliAsync(bytes, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+          },
+        }),
+    },
+    {
+      encoding: "gzip",
+      compress: (bytes: Buffer) => compressHtmlGzipAsync(bytes),
+    },
+  ] as const;
+
   const bindClient = async (
     response: Response,
     lease: string | null | undefined,
+    acceptEncodingHeader: string | undefined,
   ): Promise<Response> => {
     if (!lease) return response;
 
@@ -550,13 +580,35 @@ export function registerStaticAppRoutes(
 
     const content = await response.text();
     const script = `<script>addEventListener("pagehide",function(e){if(!e.persisted)navigator.sendBeacon("/_omnyo/web-client/${lease}/release","")})</script>`;
+    const rawBytes = Buffer.from(content + script, "utf8");
     const headers = new Headers(response.headers);
     headers.delete("content-encoding");
     headers.delete("etag");
-    headers.set("content-length", String(Buffer.byteLength(content + script)));
     headers.set("cache-control", "private, no-store");
+    headers.append("vary", "Accept-Encoding");
 
-    return new Response(content + script, { status: response.status, headers });
+    const encoding = rankAcceptedAssetEncodings(
+      acceptEncodingHeader,
+      LEASED_HTML_ENCODINGS,
+    )[0];
+
+    if (encoding !== undefined) {
+      const compressed = await encoding.compress(rawBytes);
+      headers.set("content-encoding", encoding.encoding);
+      headers.set("content-length", String(compressed.byteLength));
+
+      return new Response(new Uint8Array(compressed), {
+        status: response.status,
+        headers,
+      });
+    }
+
+    headers.set("content-length", String(rawBytes.byteLength));
+
+    return new Response(new Uint8Array(rawBytes), {
+      status: response.status,
+      headers,
+    });
   };
 
   app.get("*", async (context) => {
@@ -604,7 +656,11 @@ export function registerStaticAppRoutes(
           if (web?.sourceCommit && extname(filePath) === ".html")
             response.headers.set("x-omnyo-web-source", web.sourceCommit);
 
-          return bindClient(response, web?.clientLease);
+          return bindClient(
+            response,
+            web?.clientLease,
+            context.req.header("accept-encoding"),
+          );
         }
       } catch (cause) {
         if (
@@ -643,7 +699,11 @@ export function registerStaticAppRoutes(
       }
     }
 
-    return bindClient(response, web?.clientLease);
+    return bindClient(
+      response,
+      web?.clientLease,
+      context.req.header("accept-encoding"),
+    );
   });
 }
 
@@ -1023,12 +1083,15 @@ export function createApp(
       pending: pendingServerMove,
     });
 
+    const processQos = options?.readProcessQos?.() ?? null;
+
     return context.json({
       ok: true,
       ...(deps.config.launchId === undefined
         ? {}
         : { launchId: deps.config.launchId }),
       ...(serverMove === null ? {} : { serverMove }),
+      ...(processQos === null ? {} : { processQos }),
     });
   });
   app.get("/install.sh", async (context) => {

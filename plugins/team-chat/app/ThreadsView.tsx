@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import type { teamChatRpcContract } from "../contract";
+import type { ChannelSummary, TeamProfile } from "../contract-shared";
+import { ProfileAvatar } from "./ChannelTimeline";
 import {
-  teamChatRpcContract,
-  type ChannelSummary,
-  type TeamProfile,
-  type ThreadEntry,
-} from "../contract";
-import { subscribeChatRealtimeEvent } from "./state";
+  getChatStore,
+  subscribeChatRealtimeEvent,
+  useMyThreads,
+} from "./state";
 import { channelDisplayName, formatRelativeReply } from "./types";
 
-export function ThreadsView({
+export const ThreadsView = memo(function ThreadsView({
   profilesById,
   channelsById,
   onOpenThread,
@@ -20,56 +21,41 @@ export function ThreadsView({
   onOpenThread: (channelId: string, rootMessageId: string) => void;
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
-  const [threads, setThreads] = useState<ThreadEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const inFlightRef = useRef(false);
-  const reloadQueuedRef = useRef(false);
-
-  const load = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (inFlightRef.current) {
-        reloadQueuedRef.current = true;
-
-        return;
-      }
-
-      inFlightRef.current = true;
-
-      if (!options?.silent) {
-        setLoading(true);
-      }
-
-      try {
-        const res = await rpc.call("threads.listMine", { limit: 40 });
-        setThreads(res.threads);
-      } finally {
-        inFlightRef.current = false;
-        setLoading(false);
-
-        if (reloadQueuedRef.current) {
-          reloadQueuedRef.current = false;
-          void load({ silent: true });
-        }
-      }
-    },
-    [rpc],
-  );
+  const store = getChatStore(rpc);
+  const myThreads = useMyThreads(rpc);
+  const threads = myThreads.threads;
+  const [showSkeleton, setShowSkeleton] = useState(false);
 
   useEffect(() => {
-    reloadQueuedRef.current = false;
-    void load();
-  }, [load]);
+    void store.loadMyThreads(rpc);
+  }, [rpc, store]);
+
+  useEffect(() => {
+    if (!myThreads.loading || threads.length > 0) {
+      setShowSkeleton(false);
+
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setShowSkeleton(true);
+    }, 120);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [myThreads.loading, threads.length]);
 
   useEffect(
     () =>
       subscribeChatRealtimeEvent((event) => {
-        if (event.type === "read.updated") {
+        if (event.type === "read.updated" || event.__handledByStore) {
           return;
         }
 
-        void load({ silent: true });
+        void store.loadMyThreads(rpc, { silent: true, force: true });
       }),
-    [load],
+    [rpc, store],
   );
 
   return (
@@ -82,8 +68,13 @@ export function ThreadsView({
           </p>
         </div>
 
-        {loading && threads.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Loading threads…</p>
+        {myThreads.loading && threads.length === 0 ? (
+          showSkeleton ? (
+            <div className="space-y-3">
+              <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
+              <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
+            </div>
+          ) : null
         ) : threads.length === 0 ? (
           <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             No active threads yet. Reply to any message to start a thread.
@@ -98,20 +89,41 @@ export function ThreadsView({
               const channel = channelsById?.get(entry.channelId);
 
               const latestReply = entry.replies.at(-1);
+              const replyCount = entry.replies.length;
 
               return (
                 <div
                   key={entry.rootMessage.id}
-                  className="rounded-xl border border-border bg-card p-3.5 shadow-xs"
+                  role="button"
+                  tabIndex={0}
+                  onMouseEnter={() =>
+                    store.prefetchThread(rpc, entry.rootMessage.id)
+                  }
+                  onPointerDown={() =>
+                    store.prefetchThread(rpc, entry.rootMessage.id)
+                  }
+                  onClick={() =>
+                    onOpenThread(entry.channelId, entry.rootMessage.id)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenThread(entry.channelId, entry.rootMessage.id);
+                    }
+                  }}
+                  className="cursor-pointer rounded-xl border border-border bg-card p-3.5 shadow-xs transition-colors hover:border-foreground/30 hover:bg-state-hover/40"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span className="rounded border border-border bg-surface-recessed px-1.5 py-0.5 font-medium text-foreground">
                         {channel
                           ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
                           : entry.channelKind === "dm"
                             ? "Direct message"
                             : `#${entry.channelName}`}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {replyCount} {replyCount === 1 ? "reply" : "replies"}
                       </span>
                       {entry.unreadCount > 0 ? (
                         <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold text-destructive-foreground">
@@ -123,32 +135,39 @@ export function ThreadsView({
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() =>
-                        onOpenThread(entry.channelId, entry.rootMessage.id)
+                      onPointerDown={() =>
+                        store.prefetchThread(rpc, entry.rootMessage.id)
                       }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenThread(entry.channelId, entry.rootMessage.id);
+                      }}
                     >
                       Open thread
                     </Button>
                   </div>
-                  <div className="mt-2 space-y-1">
-                    <p className="text-xs font-medium text-foreground">
-                      {rootAuthor?.displayName ??
-                        entry.rootMessage.authorUserId}
-                    </p>
-                    <p className="line-clamp-2 text-sm text-foreground">
-                      {entry.rootMessage.deletedAt
-                        ? "This message was deleted."
-                        : entry.rootMessage.body}
-                    </p>
-                    {latestReply ? (
-                      <p className="text-xs text-muted-foreground">
-                        Latest reply (
-                        {formatRelativeReply(latestReply.createdAt)}):{" "}
-                        {latestReply.deletedAt
-                          ? "deleted"
-                          : latestReply.body.slice(0, 100)}
+                  <div className="mt-2.5 flex items-start gap-2.5">
+                    <ProfileAvatar profile={rootAuthor} size="sm" />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-xs font-medium text-foreground">
+                        {rootAuthor?.displayName ??
+                          entry.rootMessage.authorUserId}
                       </p>
-                    ) : null}
+                      <p className="line-clamp-2 text-sm text-foreground">
+                        {entry.rootMessage.deletedAt
+                          ? "This message was deleted."
+                          : entry.rootMessage.body}
+                      </p>
+                      {latestReply ? (
+                        <p className="text-xs text-muted-foreground">
+                          Latest reply (
+                          {formatRelativeReply(latestReply.createdAt)}):{" "}
+                          {latestReply.deletedAt
+                            ? "deleted"
+                            : latestReply.body.slice(0, 100)}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               );
@@ -158,4 +177,4 @@ export function ThreadsView({
       </div>
     </div>
   );
-}
+});

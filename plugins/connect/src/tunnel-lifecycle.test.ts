@@ -12,6 +12,7 @@ interface FakeWebSocketOptions {
 
 interface FakeTunnelSocket {
   readyState: number;
+  sent: unknown[];
   emit(eventName: string, ...args: unknown[]): boolean;
   close(code?: number, reason?: string): void;
   terminate(): void;
@@ -30,6 +31,7 @@ vi.mock("ws", async (importOriginal) => {
   class FakeWebSocket extends EventEmitter {
     static readonly OPEN = 1;
     readyState = 0;
+    sent: unknown[] = [];
 
     constructor(url: string, options: FakeWebSocketOptions) {
       super();
@@ -46,13 +48,15 @@ vi.mock("ws", async (importOriginal) => {
       this.readyState = 3;
     }
 
-    send(): void {}
+    send(data: unknown): void {
+      this.sent.push(data);
+    }
   }
 
   return { ...actual, WebSocket: FakeWebSocket };
 });
 
-import { ConnectTunnel } from "./tunnel.js";
+import { computeNetworkFingerprint, ConnectTunnel } from "./tunnel.js";
 import type { SharedCredential } from "./account-client.js";
 import { DEFAULT_CONNECT_BASE_URL } from "@omnyo/connect-client";
 
@@ -66,6 +70,10 @@ const SERVER_CREDENTIAL: SharedCredential = {
 function createTunnelFixture(
   readCredential: () => Promise<SharedCredential | null> = async () =>
     SERVER_CREDENTIAL,
+  extraOptions: {
+    getNetworkFingerprint?: () => string;
+    networkCheckIntervalMs?: number;
+  } = {},
 ) {
   const fakeHost = createFakePluginHost({
     pluginId: "connect",
@@ -103,6 +111,7 @@ function createTunnelFixture(
     getLoopbackBaseUrl: () => "http://127.0.0.1:38886",
     log: pluginOmnyo.log,
     onStatusChange,
+    ...extraOptions,
   });
 
   tunnel.setAccount(TEST_ACCOUNT);
@@ -635,6 +644,89 @@ describe("ConnectTunnel socket lifecycle", () => {
       });
     } finally {
       tunnel.stop();
+      await fakeHost.harness.dispose();
+    }
+  });
+
+  it("computes deterministic non-internal network fingerprints", () => {
+    const fingerprint = computeNetworkFingerprint({
+      lo0: [
+        {
+          address: "127.0.0.1",
+          netmask: "255.0.0.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:00",
+          internal: true,
+          cidr: "127.0.0.1/8",
+        },
+      ],
+      en0: [
+        {
+          address: "192.168.1.50",
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "192.168.1.50/24",
+        },
+      ],
+    });
+
+    expect(fingerprint).toBe("en0:IPv4:192.168.1.50");
+  });
+
+  it("probes immediately when network interfaces change while connected", async () => {
+    vi.useFakeTimers();
+    let fingerprint = "en0:IPv4:192.168.1.10";
+
+    const { fakeHost, tunnel } = createTunnelFixture(async () => SERVER_CREDENTIAL, {
+      getNetworkFingerprint: () => fingerprint,
+      networkCheckIntervalMs: 1_000,
+    });
+
+    try {
+      await tunnel.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const socket = fakeWebSockets.instances[0]!;
+      socket.readyState = 1;
+      socket.emit("open");
+      const terminateSpy = vi.spyOn(socket, "terminate");
+
+      fingerprint = "en0:IPv4:10.0.0.25";
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(socket.sent.length).toBeGreaterThanOrEqual(1);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      tunnel.stop();
+      vi.useRealTimers();
+      await fakeHost.harness.dispose();
+    }
+  });
+
+  it("cancels backoff and dials immediately when network interfaces change", async () => {
+    vi.useFakeTimers();
+    let fingerprint = "en0:IPv4:192.168.1.10";
+
+    const { fakeHost, tunnel } = createTunnelFixture(async () => SERVER_CREDENTIAL, {
+      getNetworkFingerprint: () => fingerprint,
+      networkCheckIntervalMs: 1_000,
+    });
+
+    try {
+      await tunnel.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const first = fakeWebSockets.instances[0]!;
+      first.emit("close", 1006, Buffer.from(""));
+      expect(tunnel.status().nextRetryAt).not.toBeNull();
+
+      fingerprint = "en0:IPv4:172.20.10.3";
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fakeWebSockets.instances).toHaveLength(2);
+    } finally {
+      tunnel.stop();
+      vi.useRealTimers();
       await fakeHost.harness.dispose();
     }
   });

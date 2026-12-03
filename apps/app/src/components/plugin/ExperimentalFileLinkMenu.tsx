@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { ExperimentalFileOpenOptions } from "@omnyo/plugin-sdk";
 import {
   ContextMenuItem,
@@ -15,6 +16,7 @@ import {
   getExperimentalFileLocationStart,
 } from "@/lib/live-file-navigation";
 import { usePluginSlots } from "@/lib/plugin-slots";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 
 function getFileExtension(path: string): string | null {
   const name = getFileBasename(path);
@@ -41,6 +43,9 @@ export function ExperimentalFileLinkMenu({
   });
 
   const { fileOpeners } = usePluginSlots();
+  useEffect(() => {
+    activatePluginDeferredSurface("file-opener");
+  }, []);
   const extension = getFileExtension(intent.target.path);
 
   const matchingOpeners =

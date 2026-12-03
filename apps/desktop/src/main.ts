@@ -21,6 +21,10 @@ import {
 } from "../scripts/desktop-release-channel.mjs";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
 import { registerServerChoiceIpc } from "./server-choice-ipc.js";
+import {
+  countElectronLoopbackOutboxEntries,
+  recoverPendingLoopbackOutbox,
+} from "./loopback-outbox-recovery.js";
 import { randomUUID } from "node:crypto";
 import { prepareDesktopProfilePathV1 } from "./desktop-profile-v1.js";
 import { arch, homedir, release, type as osType } from "node:os";
@@ -63,6 +67,7 @@ import {
 } from "./private-windows-update-artifact.js";
 import {
   createPrivateDesktopUpdateInstaller,
+  resolvePrivateDesktopUpdateRuntime,
   type PrivateDesktopUpdateRuntime,
   type PrivateUpdateArtifact,
 } from "./private-update-install.js";
@@ -251,6 +256,7 @@ import {
 import {
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+  OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
@@ -801,6 +807,7 @@ function registerApplicationRendererReloadShortcut(
     }
 
     event.preventDefault();
+    webContents.send(OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL);
     const browserWindow = resolveApplicationWindow(webContents);
 
     if (
@@ -2181,17 +2188,87 @@ async function applyServerTarget(): Promise<void> {
 
     if (!loaded) {
       connectSessionRenewal?.stop();
+    } else {
+      void checkLoopbackOutboxOnRemoteLoad(target.server.url, isCurrent);
     }
   } else {
     serverMoveCoordinator.stopWatcher();
-    await loadRemoteServerTarget(target.url, isCurrent);
+    const loaded = await loadRemoteServerTarget(target.url, isCurrent);
 
     if (!isCurrent()) {
       return;
     }
+
+    if (loaded) {
+      void checkLoopbackOutboxOnRemoteLoad(target.url, isCurrent);
+    }
   }
 
   refreshApplicationMenu();
+}
+
+let loopbackOutboxCheckCompleted = false;
+
+async function checkLoopbackOutboxOnRemoteLoad(
+  remoteServerUrl: string,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (loopbackOutboxCheckCompleted) {
+    return;
+  }
+
+  loopbackOutboxCheckCompleted = true;
+
+  await recoverPendingLoopbackOutbox({
+    builtinServerUrl,
+    remoteServerUrl,
+    userDataPath: app.getPath("userData"),
+    countPendingEntries: (builtinOrigin) =>
+      countElectronLoopbackOutboxEntries({
+        builtinOrigin,
+        createWindow: () =>
+          new BrowserWindow({
+            show: false,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          }),
+        protocol: session.defaultSession.protocol,
+        bypassFetch: (request) =>
+          net.fetch(request, { bypassCustomProtocolHandlers: true }),
+      }),
+    promptUser: async (waitingCount) => {
+      const noun =
+        waitingCount === 1
+          ? "1 message is still waiting to send"
+          : `${waitingCount} messages are still waiting to send`;
+
+      const messageBoxOptions: MessageBoxOptions = {
+        type: "info",
+        buttons: ["Switch to Built-in Local Server", "Keep Remote Server"],
+        defaultId: 0,
+        cancelId: 1,
+        title: "Pending messages in local session",
+        message: `${noun} from your previous local Omnyo session.`,
+        detail:
+          "For security, pending local messages are never replayed under a remote Connect account. Switch to the built-in local server to finish sending them under your local owner identity, or keep the remote server with those drafts preserved.",
+      };
+
+      const parentWindow = getFocusedApplicationWindow();
+
+      const result =
+        parentWindow === null
+          ? await dialog.showMessageBox(messageBoxOptions)
+          : await dialog.showMessageBox(parentWindow, messageBoxOptions);
+
+      return result.response === 0 ? "switch-builtin" : "keep-remote";
+    },
+    switchToBuiltin: selectBuiltinServer,
+    logInfo: (message) => desktopLogger.info(message),
+    isCurrent,
+  });
 }
 
 async function loadRemoteServerTarget(
@@ -3657,22 +3734,18 @@ async function runDesktopApp(): Promise<void> {
       currentVersion: () => desktopVersion,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
       runtime(): PrivateDesktopUpdateRuntime {
-        if (currentRuntime === null)
-          return serverTargetStore?.getTarget().kind !== "builtin"
-            ? { kind: "remote-only" }
-            : { kind: "unknown" };
-
-        if (currentRuntime.ownership !== "spawned") return { kind: "attached" };
-
-        if (currentRuntime.appProcess === null || builtinDataDir === null)
-          return { kind: "unknown" };
-
-        return {
-          kind: "owned",
-          child: currentRuntime.appProcess.childProcess,
-          dataDir: builtinDataDir,
-          serverUrl: currentRuntime.serverUrl,
-        };
+        return resolvePrivateDesktopUpdateRuntime({
+          targetKind: serverTargetStore?.getTarget().kind,
+          currentRuntime:
+            currentRuntime === null
+              ? null
+              : {
+                  ownership: currentRuntime.ownership,
+                  child: currentRuntime.appProcess?.childProcess ?? null,
+                  serverUrl: currentRuntime.serverUrl,
+                },
+          builtinDataDir,
+        });
       },
       async inspectArtifact() {
         if (desktopAutoUpdateService === null)

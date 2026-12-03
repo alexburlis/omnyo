@@ -115,14 +115,8 @@ function getMobilePanel(): HTMLElement {
   return panel;
 }
 
-function getShelfRevealTranslate(): string {
-  const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
-
-  if (!(backdrop instanceof HTMLElement)) {
-    throw new Error("Expected the mobile sidebar backdrop");
-  }
-
-  return backdrop.style.translate;
+function getDrawerPanelTranslate(): string {
+  return getMobilePanel().style.translate;
 }
 
 function getAppSidebarBody(): HTMLElement {
@@ -207,7 +201,7 @@ describe("AppLayoutSidebar", () => {
     );
     expect(getAppSidebarBody().hidden).toBe(false);
     expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
-    expect(getShelfRevealTranslate()).toBe("0px");
+    expect(getDrawerPanelTranslate()).toBe("-360px");
 
     settleMobileToggle();
 
@@ -243,7 +237,7 @@ describe("AppLayoutSidebar", () => {
 
     expect(screen.getByTestId("plugins-sidebar-body")).toBeTruthy();
     expect(getAppSidebarBody().hidden).toBe(true);
-    expect(getShelfRevealTranslate()).toBe("0px");
+    expect(getDrawerPanelTranslate()).toBe("-360px");
 
     settleMobileToggle();
 

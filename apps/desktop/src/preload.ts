@@ -94,6 +94,7 @@ import {
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
   OMNYO_DESKTOP_SELECT_SERVER_CHANNEL,
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+  OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
@@ -546,6 +547,10 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   onAppCommand: subscribeChannel(
     OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
     appCommandIdSchema,
+  ),
+  onShortcutHintInterrupted: subscribeChannel(
+    OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
+    z.undefined(),
   ),
   onCloseWindowRequest(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(closeWindowRequestListeners, listener);

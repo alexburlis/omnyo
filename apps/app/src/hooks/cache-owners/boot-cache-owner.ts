@@ -17,9 +17,16 @@ import {
   systemVersionResponseSchema,
   threadListResponseSchema,
   type BootPartName,
+  type SystemConfigResponse,
   type ThreadListResponse,
   type UiPreferencesResponse,
 } from "@omnyo/server-contract";
+import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
+import {
+  clearPluginListCompact,
+  isCompactInstalledPluginList,
+  markPluginListCompact,
+} from "../queries/plugin-settings-queries";
 import {
   hostsQueryKey,
   pluginListQueryKey,
@@ -139,11 +146,17 @@ const installedPluginsSchema = pluginListResponseSchema.shape.plugins;
 const safeModeSchema = pluginSafeModeResponseSchema.shape.enabled;
 
 export const BOOT_DISPLAY_PARTS: readonly DisplayPart[] = [
-  schemaPart(
-    "systemConfig",
-    systemConfigQueryKey(),
-    systemConfigResponseSchema,
-  ),
+  displayPart<SystemConfigResponse, SystemConfigResponse>({
+    name: "systemConfig",
+    queryKey: systemConfigQueryKey(),
+    parse: (value) => {
+      const parsed = systemConfigResponseSchema.safeParse(value);
+
+      return parsed.success ? parsed.data : null;
+    },
+    toData: hydrateSystemConfigKeybindings,
+    toStored: (data) => data,
+  }),
   displayPart<UiPreferencesResponse, UiPreferencesResponse>({
     name: "uiPreferences",
     queryKey: uiPreferencesQueryKey(),
@@ -186,8 +199,19 @@ export function seedStoredBootDisplay(
   for (const part of BOOT_DISPLAY_PARTS) {
     if (!Object.hasOwn(record.parts, part.name)) continue;
 
-    if (part.seed(queryClient, record.parts[part.name], record.savedAt))
+    if (part.seed(queryClient, record.parts[part.name], record.savedAt)) {
       seeded.push(part.name);
+
+      if (part.name === "plugins") {
+        const parsed = installedPluginsSchema.safeParse(record.parts[part.name]);
+
+        if (parsed.success && isCompactInstalledPluginList(parsed.data)) {
+          markPluginListCompact(queryClient);
+        } else {
+          clearPluginListCompact(queryClient);
+        }
+      }
+    }
   }
 
   return seeded;

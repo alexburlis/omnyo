@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
@@ -14,9 +14,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { GENERAL_CHANNEL_ID, teamChatRpcContract } from "../contract";
+import type { teamChatRpcContract } from "../contract";
+import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
 import {
   beginBootstrapOptimistic,
+  getChatStore,
   recomputeBootstrapUnreadTotals,
   useOnlineUserIds,
   useTeamChatBootstrap,
@@ -28,12 +30,17 @@ import {
   parseTeamChatSubPath,
 } from "./types";
 
-export function ChatSidebar({
+function sortedMemberSignature(ids: readonly string[]): string {
+  return [...new Set(ids)].sort().join("|");
+}
+
+const ChatSidebarInner = memo(function ChatSidebarInner({
   subPath,
   onNavigate,
 }: ExperimentalPluginNavPanelSidebarProps) {
   const navigate = experimental_useAppNavigate();
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const store = getChatStore(rpc);
   const bootstrapState = useTeamChatBootstrap();
   const teamMeState = useTeamMeResource();
   const bootstrap = bootstrapState.data;
@@ -54,6 +61,8 @@ export function ChatSidebar({
   const [newName, setNewName] = useState("");
   const [newTopic, setNewTopic] = useState("");
   const [newKind, setNewKind] = useState<"public" | "private">("public");
+  const [memberFilter, setMemberFilter] = useState("");
+  const [dmFilter, setDmFilter] = useState("");
 
   const [selectedPrivateMembers, setSelectedPrivateMembers] = useState<
     string[]
@@ -71,60 +80,66 @@ export function ChatSidebar({
 
   const [sidebarError, setSidebarError] = useState<string | null>(null);
 
-  const profilesById = useMemo(
-    () => new Map((bootstrap?.profiles ?? []).map((p) => [p.userId, p])),
-    [bootstrap?.profiles],
-  );
+  const { profilesById, regularChannels, dmChannels, teammates } =
+    bootstrapState.derived;
 
   const currentUserId = bootstrap?.currentUserId;
-  const channels = bootstrap?.channels ?? [];
   const archivedChannels = bootstrap?.archivedChannels ?? [];
-  const regularChannels = channels.filter((c) => c.kind !== "dm");
-  const dmChannels = channels.filter((c) => c.kind === "dm");
 
-  const teammates = (bootstrap?.profiles ?? []).filter(
-    (p) =>
-      p.userId !== bootstrap?.currentUserId &&
-      !p.revokedAt &&
-      (p.source ?? "omnyo") === "omnyo",
+  const openRoute = useCallback(
+    (nextSubPath: string) => {
+      navigate.toPluginPanel("chat", { subPath: nextSubPath });
+      onNavigate();
+    },
+    [navigate, onNavigate],
   );
-
-  const openRoute = (nextSubPath: string) => {
-    navigate.toPluginPanel("chat", { subPath: nextSubPath });
-    onNavigate();
-  };
 
   const handleSelectChannel = (channelId: string, isMember: boolean) => {
     setSidebarError(null);
     openRoute(buildChannelSubPath(channelId));
 
     if (!isMember) {
-      const tx = beginBootstrapOptimistic(rpc, (current) => ({
-        ...current,
-        channels: current.channels.map((ch) =>
-          ch.id === channelId
-            ? {
-                ...ch,
-                isMember: true,
-                memberUserIds: ch.memberUserIds.includes(current.currentUserId)
-                  ? ch.memberUserIds
-                  : [...ch.memberUserIds, current.currentUserId],
-              }
-            : ch,
-        ),
-      }));
-
-      void rpc.call("channels.join", { channelId }).then(
-        () => tx.commit(bootstrapState.invalidate),
-        (err: unknown) => {
-          tx.rollback();
-          setSidebarError(
-            err instanceof Error ? err.message : "Failed to join channel",
-          );
-        },
-      );
+      void store.ensureJoined(rpc, channelId).catch((err: unknown) => {
+        setSidebarError(
+          err instanceof Error ? err.message : "Failed to join channel",
+        );
+      });
     }
   };
+
+  const filteredPrivateMembers = useMemo(() => {
+    const q = memberFilter.trim().toLowerCase();
+
+    if (!q) return teammates;
+
+    return teammates.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        m.handle.toLowerCase().includes(q),
+    );
+  }, [memberFilter, teammates]);
+
+  const filteredDmMembers = useMemo(() => {
+    const q = dmFilter.trim().toLowerCase();
+
+    if (!q) return teammates;
+
+    return teammates.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        m.handle.toLowerCase().includes(q),
+    );
+  }, [dmFilter, teammates]);
+
+  const channelSlugPreview = useMemo(
+    () =>
+      newName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/gu, "-")
+        .replace(/^-+|-+$/gu, ""),
+    [newName],
+  );
 
   const handleCreateChannel = (event: React.FormEvent) => {
     event.preventDefault();
@@ -134,47 +149,51 @@ export function ChatSidebar({
     const kind = newKind;
     const topic = newTopic.trim() || null;
     const members = [...selectedPrivateMembers];
-    const currentUserId = bootstrap?.currentUserId ?? "local-owner";
+    const resolvedUserId = bootstrap?.currentUserId ?? "local-owner";
     const tempId = `optimistic_ch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const now = Date.now();
+    const slug = trimmedName.toLowerCase().replace(/[^a-z0-9-]+/gu, "-");
+
+    const optimisticChannel: ChannelSummary = {
+      id: tempId,
+      kind,
+      slug,
+      name: trimmedName,
+      topic,
+      createdBy: resolvedUserId,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      isMember: true,
+      muted: false,
+      lastReadSeq: 0,
+      latestSeq: 0,
+      unreadCount: 0,
+      mentionUnreadCount: 0,
+      dmPeerUserId: null,
+      memberUserIds:
+        kind === "private"
+          ? [...new Set([resolvedUserId, ...members])]
+          : [resolvedUserId],
+    };
 
     setSidebarError(null);
     setCreateOpen(false);
     setNewName("");
     setNewTopic("");
     setNewKind("public");
+    setMemberFilter("");
     setSelectedPrivateMembers([]);
 
     const tx = beginBootstrapOptimistic(rpc, (current) => ({
       ...current,
-      channels: [
-        ...current.channels,
-        {
-          id: tempId,
-          kind,
-          slug: trimmedName.toLowerCase().replace(/[^a-z0-9-]+/gu, "-"),
-          name: trimmedName,
-          topic,
-          createdBy: current.currentUserId,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          isMember: true,
-          muted: false,
-          lastReadSeq: 0,
-          latestSeq: 0,
-          unreadCount: 0,
-          mentionUnreadCount: 0,
-          dmPeerUserId: null,
-          memberUserIds:
-            kind === "private"
-              ? [...new Set([current.currentUserId, ...members])]
-              : [currentUserId],
-        },
-      ],
+      channels: [...current.channels, optimisticChannel],
     }));
 
-    void rpc
+    store.seedOptimisticChannel(optimisticChannel);
+    openRoute(buildChannelSubPath(tempId));
+
+    const pendingCreate = rpc
       .call("channels.create", {
         kind,
         name: trimmedName,
@@ -184,31 +203,53 @@ export function ChatSidebar({
           : {}),
       })
       .then(
-        ({ channel }) => {
-          const replaceTx = beginBootstrapOptimistic(rpc, (current) => ({
-            ...current,
-            channels: current.channels.map((ch) =>
-              ch.id === tempId ? channel : ch,
-            ),
-          }));
-
+        (res) => {
+          const channel = res?.channel as ChannelSummary | undefined;
           tx.rollback();
-          replaceTx.commit(bootstrapState.invalidate);
-          openRoute(buildChannelSubPath(channel.id));
+
+          if (channel) {
+            const wasViewing = store.getActiveViewedChannelId() === tempId;
+            store.migrateOptimisticChannel(tempId, channel);
+
+            if (wasViewing) {
+              openRoute(buildChannelSubPath(channel.id));
+            }
+
+            return channel.id;
+          }
+
+          store.rollbackOptimisticChannel(tempId);
+          bootstrapState.invalidate();
+
+          return GENERAL_CHANNEL_ID;
         },
         (err: unknown) => {
           tx.rollback();
+          store.rollbackOptimisticChannel(tempId);
+
+          if (store.getActiveViewedChannelId() === tempId) {
+            openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+          }
+
           setSidebarError(
             err instanceof Error ? err.message : "Failed to create channel",
           );
+          throw err;
         },
       );
+
+    store.registerPendingChannel(tempId, pendingCreate);
+    void pendingCreate.catch(() => undefined);
   };
 
   const handleOpenDm = (peerUserId: string) => {
     setSidebarError(null);
     setDmOpen(false);
-    const existing = dmChannels.find((ch) => ch.dmPeerUserId === peerUserId);
+    setDmFilter("");
+
+    const existing = dmChannels.find(
+      (ch) => !ch.isGroupDm && ch.dmPeerUserId === peerUserId,
+    );
 
     if (existing) {
       openRoute(buildChannelSubPath(existing.id));
@@ -217,62 +258,83 @@ export function ChatSidebar({
     }
 
     const peer = profilesById.get(peerUserId);
+    const resolvedUserId = currentUserId ?? "local-owner";
     const tempId = `optimistic_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const now = Date.now();
 
+    const optimisticDm: ChannelSummary = {
+      id: tempId,
+      kind: "dm",
+      slug: null,
+      name: null,
+      topic: null,
+      createdBy: resolvedUserId,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      isMember: true,
+      muted: false,
+      lastReadSeq: 0,
+      latestSeq: 0,
+      unreadCount: 0,
+      mentionUnreadCount: 0,
+      dmPeerUserId: peerUserId,
+      memberUserIds: [resolvedUserId, peerUserId],
+    };
+
     const tx = beginBootstrapOptimistic(rpc, (current) => ({
       ...current,
-      channels: [
-        ...current.channels,
-        {
-          id: tempId,
-          kind: "dm",
-          slug: null,
-          name: null,
-          topic: null,
-          createdBy: current.currentUserId,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          isMember: true,
-          muted: false,
-          lastReadSeq: 0,
-          latestSeq: 0,
-          unreadCount: 0,
-          mentionUnreadCount: 0,
-          dmPeerUserId: peerUserId,
-          memberUserIds: [current.currentUserId, peerUserId],
-        },
-      ],
+      channels: [...current.channels, optimisticDm],
     }));
 
-    void rpc
+    store.seedOptimisticChannel(optimisticDm);
+    openRoute(buildChannelSubPath(tempId));
+
+    const pendingDm = rpc
       .call("channels.openDm", {
         peerUserId,
         ...(peer ? { peerProfile: peer } : {}),
       })
       .then(
-        ({ channel }) => {
-          const replaceTx = beginBootstrapOptimistic(rpc, (current) => ({
-            ...current,
-            channels: current.channels.map((ch) =>
-              ch.id === tempId ? channel : ch,
-            ),
-          }));
-
+        (res) => {
+          const channel = res?.channel as ChannelSummary | undefined;
           tx.rollback();
-          replaceTx.commit(bootstrapState.invalidate);
-          openRoute(buildChannelSubPath(channel.id));
+
+          if (channel) {
+            const wasViewing = store.getActiveViewedChannelId() === tempId;
+            store.migrateOptimisticChannel(tempId, channel);
+
+            if (wasViewing) {
+              openRoute(buildChannelSubPath(channel.id));
+            }
+
+            return channel.id;
+          }
+
+          store.rollbackOptimisticChannel(tempId);
+          bootstrapState.invalidate();
+
+          return GENERAL_CHANNEL_ID;
         },
         (err: unknown) => {
           tx.rollback();
+          store.rollbackOptimisticChannel(tempId);
+
+          if (store.getActiveViewedChannelId() === tempId) {
+            openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+          }
+
           setSidebarError(
             err instanceof Error
               ? err.message
               : "Failed to open direct message",
           );
+          throw err;
         },
       );
+
+    store.registerPendingChannel(tempId, pendingDm);
+    void pendingDm.catch(() => undefined);
   };
 
   const handleOpenGroupDm = () => {
@@ -285,26 +347,104 @@ export function ChatSidebar({
     }
 
     const memberIds = [...selectedGroupDmMembers];
+    const resolvedUserId = currentUserId ?? "local-owner";
+
+    const targetSignature = sortedMemberSignature([
+      resolvedUserId,
+      ...memberIds,
+    ]);
+
+    const existing = dmChannels.find(
+      (ch) =>
+        ch.isGroupDm === true &&
+        sortedMemberSignature(ch.memberUserIds) === targetSignature,
+    );
 
     setSidebarError(null);
     setDmOpen(false);
+    setDmFilter("");
     setSelectedGroupDmMembers([]);
 
-    void rpc
+    if (existing) {
+      openRoute(buildChannelSubPath(existing.id));
+
+      return;
+    }
+
+    const tempId = `optimistic_gdm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+
+    const optimisticGroupDm: ChannelSummary = {
+      id: tempId,
+      kind: "dm",
+      slug: null,
+      name: null,
+      topic: null,
+      createdBy: resolvedUserId,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      isMember: true,
+      muted: false,
+      lastReadSeq: 0,
+      latestSeq: 0,
+      unreadCount: 0,
+      mentionUnreadCount: 0,
+      dmPeerUserId: null,
+      isGroupDm: true,
+      memberUserIds: [...new Set([resolvedUserId, ...memberIds])],
+    };
+
+    const tx = beginBootstrapOptimistic(rpc, (current) => ({
+      ...current,
+      channels: [...current.channels, optimisticGroupDm],
+    }));
+
+    store.seedOptimisticChannel(optimisticGroupDm);
+    openRoute(buildChannelSubPath(tempId));
+
+    const pendingGroupDm = rpc
       .call("channels.openGroupDm", {
         memberUserIds: memberIds,
       })
       .then(
-        ({ channel }) => {
-          void bootstrapState.invalidate();
-          openRoute(buildChannelSubPath(channel.id));
+        (res) => {
+          const channel = res?.channel as ChannelSummary | undefined;
+          tx.rollback();
+
+          if (channel) {
+            const wasViewing = store.getActiveViewedChannelId() === tempId;
+            store.migrateOptimisticChannel(tempId, channel);
+
+            if (wasViewing) {
+              openRoute(buildChannelSubPath(channel.id));
+            }
+
+            return channel.id;
+          }
+
+          store.rollbackOptimisticChannel(tempId);
+          bootstrapState.invalidate();
+
+          return GENERAL_CHANNEL_ID;
         },
         (err: unknown) => {
+          tx.rollback();
+          store.rollbackOptimisticChannel(tempId);
+
+          if (store.getActiveViewedChannelId() === tempId) {
+            openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+          }
+
           setSidebarError(
             err instanceof Error ? err.message : "Failed to open group DM",
           );
+          throw err;
         },
       );
+
+    store.registerPendingChannel(tempId, pendingGroupDm);
+    void pendingGroupDm.catch(() => undefined);
   };
 
   const activeChannelId = route.kind === "channel" ? route.channelId : null;
@@ -332,6 +472,9 @@ export function ChatSidebar({
       ) : null}
       <button
         type="button"
+        onPointerDown={() => store.prefetchMyThreads(rpc)}
+        onMouseEnter={() => store.prefetchMyThreads(rpc)}
+        onFocus={() => store.prefetchMyThreads(rpc)}
         onClick={() => openRoute("threads")}
         className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
           route.kind === "threads"
@@ -350,9 +493,13 @@ export function ChatSidebar({
         ) : null}
       </button>
 
-      {bootstrap?.currentUserRole === "owner" ? (
+      {bootstrap?.currentUserRole === "owner" &&
+      bootstrap.slackImportStatus === "running" ? (
         <button
           type="button"
+          onPointerDown={() => store.prefetchSlackImportState(rpc)}
+          onMouseEnter={() => store.prefetchSlackImportState(rpc)}
+          onFocus={() => store.prefetchSlackImportState(rpc)}
           onClick={() => openRoute("import")}
           className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
             route.kind === "import"
@@ -364,11 +511,9 @@ export function ChatSidebar({
             <Icon name="ExternalLink" className="size-4 shrink-0" />
             <span>Import from Slack</span>
           </span>
-          {bootstrap.slackImportStatus === "running" ? (
-            <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary">
-              Running
-            </span>
-          ) : null}
+          <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary">
+            Running
+          </span>
         </button>
       ) : null}
 
@@ -395,6 +540,9 @@ export function ChatSidebar({
               <div key={channel.id} className="group flex items-center gap-1">
                 <button
                   type="button"
+                  onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                  onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
+                  onFocus={() => store.prefetchChannel(rpc, channel.id)}
                   onClick={() => {
                     handleSelectChannel(channel.id, channel.isMember);
                   }}
@@ -403,7 +551,9 @@ export function ChatSidebar({
                       ? "bg-state-active text-foreground"
                       : hasUnread
                         ? "font-semibold text-foreground hover:bg-state-hover"
-                        : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                        : channel.muted
+                          ? "text-muted-foreground opacity-60 hover:bg-state-hover hover:text-foreground hover:opacity-100"
+                          : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
@@ -418,8 +568,8 @@ export function ChatSidebar({
                       {channelDisplayName(channel, profilesById, currentUserId)}
                     </span>
                     {!channel.isMember ? (
-                      <span className="text-[10px] text-muted-foreground">
-                        (join)
+                      <span className="rounded bg-state-hover px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        Join
                       </span>
                     ) : null}
                   </span>
@@ -461,7 +611,27 @@ export function ChatSidebar({
                           muted: nextMuted,
                         })
                         .then(
-                          () => tx.commit(bootstrapState.invalidate),
+                          (res) => {
+                            const updated = res?.channel as
+                              | ChannelSummary
+                              | undefined;
+
+                            if (updated) {
+                              tx.rollback();
+                              store.patchBootstrap((current) =>
+                                recomputeBootstrapUnreadTotals({
+                                  ...current,
+                                  channels: current.channels.map((ch) =>
+                                    ch.id === channel.id
+                                      ? { ...ch, ...updated, muted: nextMuted }
+                                      : ch,
+                                  ),
+                                }),
+                              );
+                            } else {
+                              tx.commit();
+                            }
+                          },
                           (err: unknown) => {
                             tx.rollback();
                             setSidebarError(
@@ -475,7 +645,7 @@ export function ChatSidebar({
                     className={`rounded p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
                       channel.muted
                         ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                     }`}
                   >
                     <Icon
@@ -524,7 +694,7 @@ export function ChatSidebar({
                           channelId: channel.id,
                         })
                         .then(
-                          () => tx.commit(bootstrapState.invalidate),
+                          () => tx.commit(),
                           (err: unknown) => {
                             tx.rollback();
                             setSidebarError(
@@ -535,7 +705,7 @@ export function ChatSidebar({
                           },
                         );
                     }}
-                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100"
+                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100"
                   >
                     <Icon name="X" className="size-3" />
                   </button>
@@ -556,6 +726,11 @@ export function ChatSidebar({
                     <button
                       key={channel.id}
                       type="button"
+                      onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                      onMouseEnter={() =>
+                        store.prefetchChannel(rpc, channel.id)
+                      }
+                      onFocus={() => store.prefetchChannel(rpc, channel.id)}
                       onClick={() => openRoute(buildChannelSubPath(channel.id))}
                       className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
                         active
@@ -599,9 +774,13 @@ export function ChatSidebar({
         </div>
         <div className="space-y-0.5">
           {dmChannels.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">
-              Start a 1:1 conversation
-            </p>
+            <button
+              type="button"
+              onClick={() => setDmOpen(true)}
+              className="w-full rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+            >
+              + Start a 1:1 conversation
+            </button>
           ) : (
             dmChannels.map((channel) => {
               const active = activeChannelId === channel.id;
@@ -619,6 +798,9 @@ export function ChatSidebar({
                 <button
                   key={channel.id}
                   type="button"
+                  onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                  onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
+                  onFocus={() => store.prefetchChannel(rpc, channel.id)}
                   onClick={() => openRoute(buildChannelSubPath(channel.id))}
                   className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors ${
                     active
@@ -660,8 +842,17 @@ export function ChatSidebar({
         </div>
       </div>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+
+          if (!open) {
+            setMemberFilter("");
+          }
+        }}
+      >
+        <DialogContent className="duration-(--motion-duration-fast)">
           <DialogHeader>
             <DialogTitle>Create channel</DialogTitle>
           </DialogHeader>
@@ -670,23 +861,30 @@ export function ChatSidebar({
             onSubmit={handleCreateChannel}
             className="space-y-3"
           >
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={newKind === "public" ? "default" : "outline"}
-                onClick={() => setNewKind("public")}
-              >
-                # Public
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={newKind === "private" ? "default" : "outline"}
-                onClick={() => setNewKind("private")}
-              >
-                Private
-              </Button>
+            <div className="space-y-1.5">
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newKind === "public" ? "default" : "outline"}
+                  onClick={() => setNewKind("public")}
+                >
+                  # Public
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newKind === "private" ? "default" : "outline"}
+                  onClick={() => setNewKind("private")}
+                >
+                  Private
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {newKind === "public"
+                  ? "Anyone in the workspace can view and join this channel."
+                  : "Invite-only. Only selected members can view messages."}
+              </p>
             </div>
             <label className="block space-y-1">
               <span className="text-xs font-medium text-muted-foreground">
@@ -698,6 +896,11 @@ export function ChatSidebar({
                 placeholder="design-crit"
                 aria-label="Channel name"
               />
+              {channelSlugPreview ? (
+                <span className="block text-[11px] text-muted-foreground">
+                  Channel handle: #{channelSlugPreview}
+                </span>
+              ) : null}
             </label>
             <label className="block space-y-1">
               <span className="text-xs font-medium text-muted-foreground">
@@ -714,8 +917,16 @@ export function ChatSidebar({
                 <span className="block text-xs font-medium text-muted-foreground">
                   Members
                 </span>
+                {teammates.length > 6 ? (
+                  <Input
+                    value={memberFilter}
+                    onChange={(e) => setMemberFilter(e.target.value)}
+                    placeholder="Filter teammates..."
+                    className="h-8 text-xs"
+                  />
+                ) : null}
                 <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-                  {teammates.map((member) => {
+                  {filteredPrivateMembers.map((member) => {
                     const checked = selectedPrivateMembers.includes(
                       member.userId,
                     );
@@ -775,20 +986,38 @@ export function ChatSidebar({
 
           if (!open) {
             setSelectedGroupDmMembers([]);
+            setDmFilter("");
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="duration-(--motion-duration-fast)">
           <DialogHeader>
             <DialogTitle>Start a direct message</DialogTitle>
           </DialogHeader>
-          <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            Click a teammate to start a 1:1 chat, or check multiple people for a
+            group DM.
+          </p>
+          {teammates.length > 0 ? (
+            <Input
+              value={dmFilter}
+              onChange={(e) => setDmFilter(e.target.value)}
+              placeholder="Filter teammates..."
+              aria-label="Filter teammates"
+              className="h-8 text-xs"
+            />
+          ) : null}
+          <div className="max-h-64 space-y-1.5 overflow-y-auto">
             {teammates.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No teammates joined yet. Invite teammates in Settings → Team.
               </p>
+            ) : filteredDmMembers.length === 0 ? (
+              <p className="py-3 text-center text-xs text-muted-foreground">
+                No matching teammates found.
+              </p>
             ) : (
-              teammates.map((member) => {
+              filteredDmMembers.map((member) => {
                 const checked = selectedGroupDmMembers.includes(member.userId);
 
                 return (
@@ -837,15 +1066,40 @@ export function ChatSidebar({
               })
             )}
           </div>
-          {selectedGroupDmMembers.length >= 2 ? (
+          {selectedGroupDmMembers.length >= 1 ? (
             <DialogFooter>
               <Button type="button" onClick={handleOpenGroupDm}>
-                Start group DM ({selectedGroupDmMembers.length + 1})
+                {selectedGroupDmMembers.length === 1
+                  ? "Start DM"
+                  : `Start group DM (${selectedGroupDmMembers.length + 1})`}
               </Button>
             </DialogFooter>
           ) : null}
         </DialogContent>
       </Dialog>
+
+      {bootstrap?.currentUserRole === "owner" &&
+      bootstrap.slackImportStatus !== "running" ? (
+        <div className="border-t border-border/60 pt-2">
+          <button
+            type="button"
+            onPointerDown={() => store.prefetchSlackImportState(rpc)}
+            onMouseEnter={() => store.prefetchSlackImportState(rpc)}
+            onFocus={() => store.prefetchSlackImportState(rpc)}
+            onClick={() => openRoute("import")}
+            className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+              route.kind === "import"
+                ? "bg-state-active font-medium text-foreground"
+                : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Icon name="ExternalLink" className="size-3.5 shrink-0" />
+              <span>Import from Slack</span>
+            </span>
+          </button>
+        </div>
+      ) : null}
 
       {teamMe &&
       teamMe.role === "member" &&
@@ -897,4 +1151,8 @@ export function ChatSidebar({
       ) : null}
     </div>
   );
+});
+
+export function ChatSidebar(props: ExperimentalPluginNavPanelSidebarProps) {
+  return <ChatSidebarInner {...props} />;
 }

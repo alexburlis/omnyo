@@ -18,7 +18,7 @@ interface StartHttpListenerArgs {
 export function startHttpListener(args: StartHttpListenerArgs) {
   const admitSplitAssetAttempt = createSplitAssetAttemptAdmission(Date.now);
 
-  return serve({
+  const server = serve({
     hostname: args.serverConfig.OMNYO_SERVER_BIND_HOST,
     port: args.serverConfig.OMNYO_SERVER_PORT,
     fetch: (request, bindings) => {
@@ -35,4 +35,12 @@ export function startHttpListener(args: StartHttpListenerArgs) {
     },
     serverOptions: { keepAliveTimeout: 0 },
   });
+
+  server.prependListener("upgrade", (_request, socket) => {
+    socket.on("error", () => {
+      socket.destroy();
+    });
+  });
+
+  return server;
 }

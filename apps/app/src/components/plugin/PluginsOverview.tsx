@@ -73,7 +73,7 @@ export function PluginsOverview({
     changeSearchParams,
   } = usePluginCollectionParams();
 
-  const listQuery = usePluginList({ enabled: true });
+  const listQuery = usePluginList({ enabled: true, full: true });
 
   const plugins = useMemo(
     () => listQuery.data?.plugins ?? [],

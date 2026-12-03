@@ -132,7 +132,8 @@ vi.mock("@/hooks/mutations/thread-state-mutations", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/sdk", () => ({
+vi.mock("@/lib/sdk", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sdk")>()),
   sdk: {
     environments: { archiveThreads: vi.fn() },
     threads: {

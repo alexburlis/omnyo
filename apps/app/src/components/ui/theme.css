@@ -913,6 +913,21 @@
   --material-shadow: var(--shadow-color);
   --material-raised: var(--popover);
   --material-chrome-solid: var(--sidebar);
+  --material-drawer-surface: color-mix(
+    in oklab,
+    var(--sidebar) 74%,
+    transparent
+  );
+  --material-drawer-scrim: color-mix(in oklab, var(--ink) 16%, transparent);
+  --material-drawer-border: color-mix(in oklab, var(--ink) 12%, transparent);
+  --material-drawer-highlight: color-mix(
+    in oklab,
+    var(--canvas) 55%,
+    transparent
+  );
+  --material-drawer-shadow:
+    12px 0 36px -8px color-mix(in oklab, var(--ink) 18%, transparent),
+    2px 0 10px -2px color-mix(in oklab, var(--ink) 8%, transparent);
   --material-shadow-raised:
     inset 0 0 0 0.5px var(--material-line),
     inset 0 0.5px 0 var(--material-highlight),
@@ -1183,6 +1198,16 @@
     transparent
   );
   --material-chrome-solid: color-mix(in oklch, var(--ink) 1.4%, var(--canvas));
+  --material-drawer-surface: color-mix(
+    in oklab,
+    var(--sidebar) 72%,
+    transparent
+  );
+  --material-drawer-scrim: var(--shadow-color);
+  --material-drawer-border: color-mix(in oklab, var(--ink) 14%, transparent);
+  --material-drawer-highlight: color-mix(in oklab, var(--ink) 8%, transparent);
+  --material-drawer-shadow:
+    16px 0 44px -6px var(--shadow-color), 4px 0 14px -2px var(--shadow-color);
   --material-shadow-raised:
     inset 0 0 0 0.5px var(--material-line),
     inset 0 0.5px 0 var(--material-highlight),
@@ -1268,6 +1293,11 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  :root,
+  .light {
+    --material-drawer-surface: var(--sidebar);
+  }
+
   .dark {
     --ambient-1: transparent;
     --ambient-2: transparent;
@@ -1276,6 +1306,7 @@
     --material-smoke: var(--popover);
     --material-raised: color-mix(in oklch, var(--ink) 4%, var(--canvas));
     --material-chrome-solid: var(--sidebar);
+    --material-drawer-surface: var(--sidebar);
   }
 }
 

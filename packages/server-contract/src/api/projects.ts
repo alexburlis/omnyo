@@ -14,10 +14,12 @@ import {
   threadListEntrySchema,
 } from "@omnyo/domain";
 import {
-  rejectMultipleWorkspaceSelectors,
   branchListQuerySchema,
+  fileThumbnailModeSchema,
+  fileThumbnailWidthSchema,
   isCommaSeparatedIncludeQueryValue,
   pathListIncludeQueryValueSchema,
+  rejectMultipleWorkspaceSelectors,
 } from "./shared.js";
 
 const localProjectPathRequestSchema = z
@@ -223,7 +225,8 @@ export type ProjectBranchesResponse = z.infer<
 
 export const projectAttachmentContentQuerySchema = z.object({
   path: z.string().min(1),
-  thumbnailWidth: z.enum(["160", "320", "640"]).optional(),
+  thumbnailWidth: fileThumbnailWidthSchema.optional(),
+  thumbnailMode: fileThumbnailModeSchema.optional(),
 });
 
 export type ProjectAttachmentContentQuery = z.infer<

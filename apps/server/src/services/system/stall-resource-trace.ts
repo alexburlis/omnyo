@@ -7,6 +7,16 @@ const SAMPLE_LIMIT = 32;
 
 const MAX_BOUNDARY_OFFSET_MS = 500;
 
+const MIN_QOS_SAMPLE_US = 50_000;
+
+export type ProcessQosTier = "interactive" | "clamped" | "unknown";
+
+export interface ProcessQosState {
+  tier: ProcessQosTier;
+  interactiveQosMs: number;
+  clampedQosMs: number;
+}
+
 interface ProcessSample {
   atMs: number;
   runnableUs: number;
@@ -14,14 +24,27 @@ interface ProcessSample {
   diskReadBytes: number;
   diskWriteBytes: number;
   pageIns: number;
+  interactiveQosUs: number | null;
+  clampedQosUs: number | null;
 }
 
-function parseProcessSample(line: string): ProcessSample | null {
-  if (!/^\d{1,16}(?: \d{1,16}){5}$/.test(line)) return null;
+export function parseProcessSample(line: string): ProcessSample | null {
+  if (!/^\d{1,16}(?: \d{1,16}){5}(?: \d{1,16}){0,2}$/.test(line)) return null;
 
-  const [atMs, runnableUs, cpuUs, diskReadBytes, diskWriteBytes, pageIns] = line
-    .split(" ")
-    .map(Number);
+  const fields = line.split(" ").map(Number);
+
+  if (fields.length !== 6 && fields.length !== 8) return null;
+
+  const [
+    atMs,
+    runnableUs,
+    cpuUs,
+    diskReadBytes,
+    diskWriteBytes,
+    pageIns,
+    interactiveQosUs,
+    clampedQosUs,
+  ] = fields;
 
   if (
     atMs === undefined ||
@@ -30,20 +53,54 @@ function parseProcessSample(line: string): ProcessSample | null {
     diskReadBytes === undefined ||
     diskWriteBytes === undefined ||
     pageIns === undefined ||
-    ![atMs, runnableUs, cpuUs, diskReadBytes, diskWriteBytes, pageIns].every(
-      Number.isSafeInteger,
-    )
+    !fields.every(Number.isSafeInteger)
   )
     return null;
 
-  return { atMs, runnableUs, cpuUs, diskReadBytes, diskWriteBytes, pageIns };
+  return {
+    atMs,
+    runnableUs,
+    cpuUs,
+    diskReadBytes,
+    diskWriteBytes,
+    pageIns,
+    interactiveQosUs: interactiveQosUs ?? null,
+    clampedQosUs: clampedQosUs ?? null,
+  };
 }
 
-export function startStallResourceTrace(helperPath: string) {
+export function resolveProcessQosState(
+  interactiveQosUs: number | null,
+  clampedQosUs: number | null,
+): ProcessQosState {
+  if (interactiveQosUs === null || clampedQosUs === null) {
+    return { tier: "unknown", interactiveQosMs: 0, clampedQosMs: 0 };
+  }
+
+  const interactiveQosMs = roundDurationMs(interactiveQosUs / 1_000);
+  const clampedQosMs = roundDurationMs(clampedQosUs / 1_000);
+
+  if (interactiveQosUs + clampedQosUs < MIN_QOS_SAMPLE_US) {
+    return { tier: "unknown", interactiveQosMs, clampedQosMs };
+  }
+
+  const tier: ProcessQosTier =
+    clampedQosUs >= interactiveQosUs * 4 ? "clamped" : "interactive";
+
+  return { tier, interactiveQosMs, clampedQosMs };
+}
+
+export function startStallResourceTrace(
+  helperPath: string,
+  options?: { onClampedDetected?: (qos: ProcessQosState) => void },
+) {
   let status: "unsupported" | "starting" | "sampling" | "unavailable" =
     process.platform === "darwin" ? "starting" : "unsupported";
 
   const samples: ProcessSample[] = [];
+  let latestInteractiveQosUs: number | null = null;
+  let latestClampedQosUs: number | null = null;
+  let reportedClamped = false;
 
   const child =
     status === "starting"
@@ -61,6 +118,23 @@ export function startStallResourceTrace(helperPath: string) {
     status = "sampling";
     samples.push(sample);
 
+    if (sample.interactiveQosUs !== null && sample.clampedQosUs !== null) {
+      latestInteractiveQosUs = sample.interactiveQosUs;
+      latestClampedQosUs = sample.clampedQosUs;
+
+      if (!reportedClamped) {
+        const qos = resolveProcessQosState(
+          latestInteractiveQosUs,
+          latestClampedQosUs,
+        );
+
+        if (qos.tier === "clamped") {
+          reportedClamped = true;
+          options?.onClampedDetected?.(qos);
+        }
+      }
+    }
+
     if (samples.length > SAMPLE_LIMIT) samples.shift();
   });
   child?.once("error", () => {
@@ -74,6 +148,9 @@ export function startStallResourceTrace(helperPath: string) {
   let previousUsage = process.resourceUsage();
 
   return {
+    getProcessQosState(): ProcessQosState {
+      return resolveProcessQosState(latestInteractiveQosUs, latestClampedQosUs);
+    },
     sample(windowEndMs: number, sampleGapMs: number, stalled: boolean) {
       const threadCpu = process.threadCpuUsage();
       const usage = process.resourceUsage();

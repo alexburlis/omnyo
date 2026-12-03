@@ -5,10 +5,12 @@ import {
   isDrawnChatNotice,
   SENT_MS,
   shownChatNotices,
+  stackQuickAnswers,
   type ChatNoticeAction,
   type ChatNoticeContext,
   type ChatNoticeStack,
   type LiveChatNotice,
+  type NativeQuestionOption,
 } from "./chat-notice-model.js";
 
 function context(
@@ -171,5 +173,54 @@ describe("chat notice stack", () => {
     expect(shownChatNotices(visible).map(({ notice }) => notice.id)).toEqual([
       "n2",
     ]);
+  });
+
+  it("stacks quick answers when any label or total label length exceeds compact chip limits", () => {
+    const option = (
+      label: string,
+      recommended = false,
+    ): NativeQuestionOption => ({
+      value: label.toLowerCase().replace(/\s+/g, "-"),
+      label,
+      description: null,
+      preview: null,
+      recommended,
+    });
+
+    expect(
+      stackQuickAnswers([option("SQLite", true), option("Keep Postgres")]),
+    ).toBe(false);
+    expect(stackQuickAnswers([option("Yes"), option("No")])).toBe(false);
+    expect(
+      stackQuickAnswers([option("Patch"), option("Minor"), option("Major")]),
+    ).toBe(false);
+
+    expect(
+      stackQuickAnswers([
+        option("Yes"),
+        option("Keep Debian 13 & Play Store as standard"),
+      ]),
+    ).toBe(true);
+
+    expect(
+      stackQuickAnswers([
+        option("Option Alpha One"),
+        option("Option Beta Two"),
+        option("Option Gamma Three"),
+      ]),
+    ).toBe(true);
+
+    expect(
+      stackQuickAnswers([
+        option(
+          "(Recommended) Alpine ARM64 + Android aosp_atd default (keep Debian & Play Store via flags)",
+        ),
+        option(
+          "Keep Debian 13 & Play Store as standard; use Alpine & aosp_atd only for --profile lean",
+        ),
+        option("Alpine ARM64 default, keep Android Play Store default"),
+        option("Keep Debian 13 default, switch Android to aosp_atd default"),
+      ]),
+    ).toBe(true);
   });
 });

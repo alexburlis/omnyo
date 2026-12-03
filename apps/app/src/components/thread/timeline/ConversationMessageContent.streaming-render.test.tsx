@@ -234,9 +234,13 @@ describe("assistant streaming Markdown rendering", () => {
     expect(view.container.textContent).not.toContain("![preview]");
 
     view.rerender(assistant("Image ![preview](/workspace/preview.png)"));
-    expect(
-      screen.getByRole("img", { name: "preview" }).getAttribute("src"),
-    ).toBe("/api/v1/threads/thr_stream/host-files/workspace/preview.png");
+    const preview = screen.getByRole("img", { name: "preview" });
+    expect(preview.getAttribute("src")).toBe(
+      "/api/v1/threads/thr_stream/host-files/workspace/preview.png?thumbnailWidth=640&thumbnailMode=fast",
+    );
+    expect(preview.getAttribute("data-markdown-image-original-src")).toBe(
+      "/api/v1/threads/thr_stream/host-files/workspace/preview.png",
+    );
   });
 
   it.each([

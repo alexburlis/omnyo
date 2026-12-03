@@ -32,7 +32,7 @@ const OnboardingFlow = lazy(() =>
 const ONBOARDING_SEEN_STORAGE_KEY = "omnyo.onboarding.seen";
 
 const ONBOARDING_SCREEN_CLASS =
-  "flex h-dvh w-full flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)]";
+  "flex h-dvh w-full flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)]";
 
 function OnboardingLoading() {
   return (

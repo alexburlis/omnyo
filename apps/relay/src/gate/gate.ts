@@ -111,6 +111,15 @@ import {
 } from "./revocation.js";
 import { applyFramingHeaders, sameOriginViolation } from "./same-origin.js";
 import {
+  RELAY_ASSET_CACHE_HEADER,
+  createImmutableAssetCache,
+  etagMatchesIfNoneMatch,
+  extractCachedAssetHeaders,
+  isCacheableImmutableAssetResponse,
+  negotiateAssetEncoding,
+} from "./immutable-asset-cache.js";
+import type { PublicAssetStore } from "./public-asset-store.js";
+import {
   DESKTOP_KEY_LABEL,
   GATE_KEY_LABEL,
   derivePurposeKey,
@@ -217,9 +226,24 @@ export interface GateRequestMeta {
   splitAssetAttempt?: ReturnType<typeof prepareSplitAssetAttempt>;
 }
 
+const PLUGIN_APP_ASSET_PATH =
+  /^\/api\/v1\/plugin-app-assets\/[a-f0-9]{16}\/app\.(?:js|css)$/u;
+
+function isCacheableImmutableAssetPath(
+  pathname: string,
+  search: string,
+): boolean {
+  if (search !== "") return false;
+
+  return (
+    pathname.startsWith("/assets/") || PLUGIN_APP_ASSET_PATH.test(pathname)
+  );
+}
+
 export interface GateOptions {
   deps: RelayDeps;
   journal: RevocationJournal;
+  publicAssets?: PublicAssetStore;
   signInUrl(returnTo: string): string;
 }
 
@@ -758,6 +782,69 @@ export function createGate(options: GateOptions): Gate {
     skipped: 0,
     users: new Map<string, number>(),
   };
+
+  function teeCacheableAssetStream(args: {
+    body: ReadableStream<Uint8Array>;
+    maxEntryBytes: number;
+    signal: AbortSignal;
+    onComplete: (body: Uint8Array) => void;
+  }): ReadableStream<Uint8Array> {
+    const reader = args.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let cacheable = true;
+
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+          controller.close();
+
+          if (
+            cacheable &&
+            !args.signal.aborted &&
+            totalBytes <= args.maxEntryBytes
+          ) {
+            const combined = new Uint8Array(totalBytes);
+            let offset = 0;
+
+            for (const chunk of chunks) {
+              combined.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+
+            args.onComplete(combined);
+          }
+
+          chunks.length = 0;
+
+          return;
+        }
+
+        if (cacheable) {
+          totalBytes += value.byteLength;
+
+          if (totalBytes > args.maxEntryBytes || args.signal.aborted) {
+            cacheable = false;
+            chunks.length = 0;
+          } else {
+            chunks.push(value);
+          }
+        }
+
+        controller.enqueue(value);
+      },
+      cancel(reason) {
+        cacheable = false;
+        chunks.length = 0;
+
+        return reader.cancel(reason);
+      },
+    });
+  }
+
+  const assetCache = createImmutableAssetCache({ now: deps.now });
 
   function rollDialWindow(at: number): void {
     const start = auditWindowStart(at);
@@ -1784,12 +1871,70 @@ export function createGate(options: GateOptions): Gate {
       splitAssetAttempt.observe();
     }
 
+    const assetCacheKey =
+      (request.method === "GET" || request.method === "HEAD") &&
+      opts.route === "proxy" &&
+      target === null &&
+      isCacheableImmutableAssetPath(url.pathname, url.search) &&
+      !request.headers.has("range") &&
+      splitAssetAttempt === undefined
+        ? assetCache.key(
+            resolved.routingKey,
+            authResult?.role ?? "anon",
+            url.pathname,
+            negotiateAssetEncoding(request.headers.get("accept-encoding")),
+          )
+        : null;
+
+    if (assetCacheKey !== null) {
+      const cached = assetCache.get(assetCacheKey);
+
+      if (cached !== null) {
+        const hitHeaders = new Headers(cached.headers);
+        hitHeaders.set(RELAY_ASSET_CACHE_HEADER, "hit");
+
+        const cachedResponse = etagMatchesIfNoneMatch(
+          request.headers.get("if-none-match"),
+          cached.etag,
+        )
+          ? (() => {
+              hitHeaders.delete("content-length");
+              hitHeaders.delete("content-type");
+              hitHeaders.delete("content-encoding");
+
+              return new Response(null, { status: 304, headers: hitHeaders });
+            })()
+          : new Response(
+              request.method === "HEAD" ? null : new Uint8Array(cached.body),
+              { status: 200, headers: hitHeaders },
+            );
+
+        return visitorResponse(cachedResponse, {
+          route: opts.route,
+          method: request.method,
+          startedAt: opts.startedAt,
+          framing: authResult?.viaCookie === true,
+          ownerDocument: opts.ownerDocument,
+          installerPath: opts.installerPath,
+          setCookies: authResult?.setCookies ?? [],
+          onBytes:
+            meter.kind === "owner"
+              ? chargeOwner(resolved.userId)
+              : (bytes) => meter.budget.add(bytes),
+          meterHead: meter.kind !== "owner",
+          ceiling: meter.kind === "budget" && meter.ceiling ? meter.budget : null,
+          binding: opts.binding,
+          abort,
+        });
+      }
+    }
+
     const requestBody =
       opts.requestBodyOverride !== undefined
         ? opts.requestBodyOverride
         : meteredRequestBody(request, charged);
 
-    const response = tunnelMayAnswer(resolved)
+    const rawResponse = tunnelMayAnswer(resolved)
       ? await tunnels.openHttpStream({
           routingKey: resolved.routingKey,
           ownerUserId: resolved.userId,
@@ -1804,6 +1949,40 @@ export function createGate(options: GateOptions): Gate {
           body: requestBody,
         })
       : tunnelOfflineResponse(headers);
+
+    const response =
+      assetCacheKey !== null &&
+      request.method === "GET" &&
+      rawResponse.body !== null &&
+      isCacheableImmutableAssetResponse(rawResponse, assetCache.maxEntryBytes)
+        ? (() => {
+            const missHeaders = new Headers(rawResponse.headers);
+            missHeaders.set(RELAY_ASSET_CACHE_HEADER, "miss");
+            const etag = rawResponse.headers.get("etag");
+
+            const teed = teeCacheableAssetStream({
+              body: rawResponse.body,
+              maxEntryBytes: assetCache.maxEntryBytes,
+              signal: abort.signal,
+              onComplete(body) {
+                assetCache.set(assetCacheKey, {
+                  headers: extractCachedAssetHeaders(
+                    rawResponse.headers,
+                    body.byteLength,
+                  ),
+                  body,
+                  etag,
+                });
+              },
+            });
+
+            return new Response(teed, {
+              status: rawResponse.status,
+              statusText: rawResponse.statusText,
+              headers: missHeaders,
+            });
+          })()
+        : rawResponse;
 
     if (
       response.status === 503 &&
@@ -1839,7 +2018,18 @@ export function createGate(options: GateOptions): Gate {
       return budgetSpentResponse("preview_budget_reached");
     }
 
-    return visitorResponse(response, {
+    const cdnOrigin = config.publicAssetCdnOrigin ?? null;
+
+    const finalResponse =
+      options.publicAssets !== undefined &&
+      cdnOrigin !== null &&
+      opts.route === "proxy" &&
+      target === null &&
+      request.method === "GET"
+        ? await options.publicAssets.rewriteHtmlIfMatched(response, cdnOrigin)
+        : response;
+
+    return visitorResponse(finalResponse, {
       route: opts.route,
       method: request.method,
       startedAt: opts.startedAt,
@@ -2313,6 +2503,18 @@ export function createGate(options: GateOptions): Gate {
       case "healthcheck":
         return text("ok\n", 200);
       case "reserved":
+        if (
+          cls.label === "assets" &&
+          url.hostname === `assets.${config.baseDomain}` &&
+          options.publicAssets !== undefined
+        ) {
+          const response = options.publicAssets.serve(request, url);
+
+          logRoute("reserved", request.method, response.status, startedAt);
+
+          return response;
+        }
+
         logRoute("reserved", request.method, 301, startedAt);
 
         return new Response(null, {

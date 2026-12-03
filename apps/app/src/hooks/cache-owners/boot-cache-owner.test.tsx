@@ -27,7 +27,10 @@ import type {
   BootSnapshotStore,
 } from "@/lib/boot-snapshot-store";
 import { useHosts } from "../queries/host-queries";
-import { usePluginSafeMode } from "../queries/plugin-settings-queries";
+import {
+  usePluginList,
+  usePluginSafeMode,
+} from "../queries/plugin-settings-queries";
 import { useSystemVersion } from "../queries/system-queries";
 import {
   hostsQueryKey,
@@ -561,5 +564,94 @@ describe("boot cache", () => {
     const written = saved.current();
     expect(written?.serverIdentity).toBe(IDENTITY);
     expect(written?.parts).toEqual({ systemVersion: version("1.0.0") });
+  });
+
+  it("keeps compact plugins on boot reads and refreshes full metadata when a full caller mounts", async () => {
+    const { queryClient, wrapper } = harness();
+    const { page, settle } = deferredPage();
+
+    const compactRow = {
+      id: "demo",
+      source: "",
+      rootDir: "",
+      version: "1.0.0",
+      provenance: "builtin" as const,
+      isOrphanedBuiltin: false,
+      removable: false,
+      publisherLabel: null,
+      official: true,
+      author: null,
+      repositoryUrl: null,
+      sourceDisplay: "",
+      updateState: {},
+      enabled: true,
+      description: null,
+      name: "Demo",
+      shortName: null,
+      screenshots: [],
+      collections: [],
+      icon: null,
+      iconUrl: null,
+      status: "running" as const,
+      statusDetail: null,
+      handlerStats: { count: 0, totalMs: 0, maxMs: 0, errorCount: 0 },
+      services: [],
+      schedules: [],
+      cliCommand: null,
+      capabilities: [],
+      hasSettings: false,
+      app: { hasApp: false, bundle: null },
+      logoUrl: null,
+      logoDarkUrl: null,
+      providerIds: [],
+      icons: {},
+    };
+
+    const fullRow = {
+      ...compactRow,
+      source: "builtin:demo",
+      rootDir: "/plugins/demo",
+      description: "Full description",
+    };
+
+    fetchSpy.mockResolvedValueOnce(Response.json({ plugins: [fullRow] }));
+
+    const cache = await start({
+      queryClient,
+      page,
+      store: memoryStore(null).store,
+    });
+
+    const nonFull = renderHook(() => usePluginList({ enabled: true }), {
+      wrapper,
+    });
+
+    settle(
+      ok({
+        plugins: {
+          status: 200,
+          body: { plugins: [compactRow], compact: true },
+        },
+      }),
+    );
+    await cache.settled;
+
+    await waitFor(() => {
+      expect(nonFull.result.current.data?.plugins[0]?.id).toBe("demo");
+    });
+    expect(nonFull.result.current.data?.plugins[0]?.description).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const full = renderHook(
+      () => usePluginList({ enabled: true, full: true }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(full.result.current.data?.plugins[0]?.description).toBe(
+        "Full description",
+      );
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

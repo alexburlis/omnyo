@@ -97,6 +97,8 @@ export interface RelayConfig {
   previewBytesPerLabelPerDay: number;
   backupPushUrl: string | null;
   securityContact: string;
+  publicAssetCdnOrigin?: string | null;
+  publicAssetUploadToken?: string | null;
 }
 
 export class RelayConfigError extends Error {
@@ -326,6 +328,57 @@ const sharedSchema = z.object({
     }),
   RELAY_BACKUP_PUSH_URL: backupPushUrl,
   RELAY_SECURITY_CONTACT: securityContact,
+  PUBLIC_ASSET_CDN_ORIGIN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value, context) => {
+      if (value === undefined || value === "") return null;
+
+      let url: URL;
+
+      try {
+        url = new URL(value);
+      } catch {
+        context.addIssue({
+          code: "custom",
+          message: "must be an https origin without a path, query or fragment",
+        });
+
+        return z.NEVER;
+      }
+
+      if (
+        url.protocol !== "https:" ||
+        url.username !== "" ||
+        url.password !== "" ||
+        url.pathname !== "/" ||
+        url.search !== "" ||
+        url.hash !== ""
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "must be an https origin without a path, query or fragment",
+        });
+
+        return z.NEVER;
+      }
+
+      return url.origin;
+    }),
+  PUBLIC_ASSET_UPLOAD_TOKEN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value === undefined || value === "" ? null : value))
+    .pipe(
+      z
+        .string()
+        .min(MIN_AUTH_SECRET_LENGTH, {
+          error: `must be at least ${MIN_AUTH_SECRET_LENGTH} characters`,
+        })
+        .nullable(),
+    ),
 });
 
 const proxyProtocolSchema = z.object({
@@ -524,5 +577,7 @@ export function parseRelayConfig(
     backupPushUrl: values.RELAY_BACKUP_PUSH_URL,
     securityContact:
       values.RELAY_SECURITY_CONTACT ?? `abuse@${values.BASE_DOMAIN}`,
+    publicAssetCdnOrigin: values.PUBLIC_ASSET_CDN_ORIGIN,
+    publicAssetUploadToken: values.PUBLIC_ASSET_UPLOAD_TOKEN,
   };
 }

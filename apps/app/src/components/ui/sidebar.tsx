@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
+import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
 import { setCompactSidebarDrawerShowing } from "./sidebar-mobile-drawer-visibility.js";
 import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
 import {
@@ -56,22 +57,22 @@ const SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MAX_IDLE_MS = 100;
 
 const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 1000;
 
-const SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES = ["translate"] as const;
+const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = ["translate"] as const;
 
-const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = [
-  "opacity",
-  "translate",
-] as const;
+const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = ["opacity"] as const;
 
 const SIDEBAR_MOBILE_WHEEL_SWIPE_OPEN_DISTANCE_PX = 90;
 
 const SIDEBAR_MOBILE_WHEEL_SWIPE_RESET_MS = 250;
 
+const SIDEBAR_MOBILE_PANEL_TRANSITION_CLASS =
+  "[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
+
 const SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS =
   "max-md:[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
 
 const SIDEBAR_MOBILE_BACKDROP_TRANSITION_CLASS =
-  "[transition:opacity_var(--motion-duration-drawer)_var(--motion-ease-sheet),translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
+  "[transition:opacity_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
 
 const SIDEBAR_FRAME_CLASS =
   "bg-(--material-chrome) pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-title-bar-height)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(max(var(--omnyo-window-frame-lip),var(--omnyo-app-footer-height))_+_env(safe-area-inset-bottom))]";
@@ -112,10 +113,9 @@ function getSidebarMobileSettleMs(remainingFraction: number): number {
 function getSidebarMobileMotionNodes(): {
   panel: HTMLElement | null;
   backdrop: HTMLElement | null;
-  inset: HTMLElement | null;
 } {
   if (typeof document === "undefined") {
-    return { panel: null, backdrop: null, inset: null };
+    return { panel: null, backdrop: null };
   }
 
   const panel = document.querySelector(
@@ -123,12 +123,10 @@ function getSidebarMobileMotionNodes(): {
   );
 
   const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
-  const inset = document.querySelector('[data-sidebar="inset"]');
 
   return {
     panel: panel instanceof HTMLElement ? panel : null,
     backdrop: backdrop instanceof HTMLElement ? backdrop : null,
-    inset: inset instanceof HTMLElement ? inset : null,
   };
 }
 
@@ -139,38 +137,39 @@ function applySidebarMobileDragStyles({
   progress: number;
   settleMs: number;
 }) {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
-  const translate = `${getSidebarMobilePanelWidth() * progress}px`;
+  const { panel, backdrop } = getSidebarMobileMotionNodes();
+  const panelTranslate = `${-getSidebarMobilePanelWidth() * (1 - progress)}px`;
 
-  panel?.setAttribute("data-vaul-animate", "false");
-
-  if (inset !== null) {
-    inset.setAttribute("data-vaul-animate", "false");
-    inset.style.translate = translate;
-    inset.style.transition = dragSettleTransition(
-      SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES,
+  if (panel !== null) {
+    panel.setAttribute("data-vaul-animate", "false");
+    panel.style.translate = panelTranslate;
+    panel.style.transition = dragSettleTransition(
+      SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES,
       settleMs,
     );
+    panel.style.willChange = "translate";
   }
 
   if (backdrop !== null) {
     backdrop.setAttribute("data-vaul-animate", "false");
-    backdrop.style.translate = translate;
     backdrop.style.opacity = String(progress);
     backdrop.style.transition = dragSettleTransition(
       SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES,
       settleMs,
     );
-    backdrop.style.willChange = "opacity, translate";
+    backdrop.style.willChange = "opacity";
     backdrop.style.pointerEvents = progress > 0 ? "auto" : "";
   }
 }
 
 function clearSidebarMobileDragAttributes() {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, backdrop } = getSidebarMobileMotionNodes();
   panel?.removeAttribute("data-vaul-animate");
   backdrop?.removeAttribute("data-vaul-animate");
-  inset?.removeAttribute("data-vaul-animate");
+
+  if (panel !== null) {
+    panel.style.willChange = "";
+  }
 
   if (backdrop !== null) {
     backdrop.style.willChange = "";
@@ -178,19 +177,17 @@ function clearSidebarMobileDragAttributes() {
 }
 
 function clearSidebarMobileDragStyles() {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, backdrop } = getSidebarMobileMotionNodes();
 
-  panel?.removeAttribute("data-vaul-animate");
-
-  if (inset !== null) {
-    inset.removeAttribute("data-vaul-animate");
-    inset.style.translate = "";
-    inset.style.transition = "";
+  if (panel !== null) {
+    panel.removeAttribute("data-vaul-animate");
+    panel.style.translate = "";
+    panel.style.transition = "";
+    panel.style.willChange = "";
   }
 
   if (backdrop !== null) {
     backdrop.removeAttribute("data-vaul-animate");
-    backdrop.style.translate = "";
     backdrop.style.opacity = "";
     backdrop.style.transition = "";
     backdrop.style.willChange = "";
@@ -737,6 +734,7 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
           setSuppressMobileCloseAnimation(false);
         } else {
           setSuppressMobileOpenAnimation(false);
+          setSuppressMobileCloseAnimation(true);
         }
 
         setOpenMobile(nextOpen);
@@ -757,7 +755,6 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
       if (shouldSuppressMobileCloseAnimation) {
         return {
           opacity: 0,
-          translate: "0px",
           pointerEvents: "none",
           transition: "none",
         };
@@ -774,6 +771,7 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
           onOpenChange={handleOpenMobileChange}
           onDismiss={closeMobileSidebar}
           suppressOpenAnimation={suppressMobileOpenAnimation}
+          suppressCloseAnimation={shouldSuppressMobileCloseAnimation}
           backdropStyle={mobileBackdropStyle}
           className={className}
           style={style}
@@ -888,6 +886,7 @@ interface SidebarMobilePanelProps extends React.ComponentProps<"div"> {
   onOpenChange: (open: boolean) => void;
   onDismiss: () => void;
   suppressOpenAnimation: boolean;
+  suppressCloseAnimation: boolean;
   backdropStyle?: React.CSSProperties;
 }
 
@@ -931,6 +930,7 @@ const SidebarMobilePanel = React.forwardRef<
       onOpenChange,
       onDismiss,
       suppressOpenAnimation,
+      suppressCloseAnimation,
       backdropStyle,
       className,
       style,
@@ -1081,8 +1081,8 @@ const SidebarMobilePanel = React.forwardRef<
       beginTouchDrag(event);
     };
 
-    const suppressedOpenTransitionStyle =
-      open && suppressOpenAnimation
+    const suppressedTransitionStyle =
+      (open && suppressOpenAnimation) || (!open && suppressCloseAnimation)
         ? ({ transition: "none" } satisfies React.CSSProperties)
         : undefined;
 
@@ -1094,12 +1094,15 @@ const SidebarMobilePanel = React.forwardRef<
           data-testid="sidebar-mobile-backdrop"
           data-state={open ? "open" : "closed"}
           className={cn(
-            "fixed inset-0 z-40 bg-transparent data-[state=open]:will-change-[opacity,translate]",
-            "data-[state=open]:translate-x-(--sidebar-width-mobile)",
+            "fixed inset-0 bg-(--material-drawer-scrim) data-[state=open]:opacity-100 data-[state=open]:will-change-[opacity]",
             SIDEBAR_MOBILE_BACKDROP_TRANSITION_CLASS,
             "data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0",
           )}
-          style={{ ...suppressedOpenTransitionStyle, ...backdropStyle }}
+          style={{
+            zIndex: APP_OVERLAY_LAYER.mobileSidebarBackdrop,
+            ...suppressedTransitionStyle,
+            ...backdropStyle,
+          }}
           onClick={onDismiss}
           onPointerDown={beginPointerDrag}
           onTouchStart={beginTouchDrag}
@@ -1119,13 +1122,16 @@ const SidebarMobilePanel = React.forwardRef<
           data-side="left"
           data-vaul-drawer-direction="left"
           className={cn(
-            "group fixed inset-y-0 left-0 z-0 flex h-(--omnyo-shell-height) w-(--sidebar-width-mobile) touch-pan-y select-none flex-col bg-sidebar text-sidebar-foreground outline-none",
-            "border-border-seam data-[side=left]:border-r",
+            "group fixed inset-y-0 left-0 flex h-(--omnyo-shell-height) w-(--sidebar-width-mobile) touch-pan-y select-none flex-col overflow-hidden rounded-r-2xl bg-sidebar text-sidebar-foreground outline-none",
+            "-translate-x-full data-[state=open]:translate-x-0 data-[state=open]:will-change-[translate]",
+            SIDEBAR_MOBILE_PANEL_TRANSITION_CLASS,
             className,
           )}
           style={
             {
+              zIndex: APP_OVERLAY_LAYER.mobileSidebarPanel,
               ...sidebarMobileWidthStyle,
+              ...suppressedTransitionStyle,
               ...style,
             } as SidebarMobileWidthStyle
           }
@@ -1135,7 +1141,7 @@ const SidebarMobilePanel = React.forwardRef<
         >
           <div
             data-sidebar="sidebar"
-            className="flex h-full w-full flex-col bg-sidebar pt-[env(safe-area-inset-top)] pr-[max(0px,calc(env(safe-area-inset-right)_-_100vw_+_var(--sidebar-width-mobile)))] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+            className="flex h-full w-full flex-col pt-[env(safe-area-inset-top)] pr-[max(0px,calc(env(safe-area-inset-right)_-_100vw_+_var(--sidebar-width-mobile)))] pb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)]"
           >
             {children}
           </div>
@@ -1189,7 +1195,6 @@ const SidebarInset = React.forwardRef<
     openMobile,
     setOpenMobile,
     openMobileSidebar,
-    suppressMobileOpenAnimation,
     setSuppressMobileOpenAnimation,
     setSuppressMobileCloseAnimation,
   } = useSidebar();
@@ -1562,15 +1567,9 @@ const SidebarInset = React.forwardRef<
       data-sidebar="inset"
       data-sidebar-shelf={shelfState}
       data-panel-shelf={panelShelfState}
-      style={
-        openMobile && suppressMobileOpenAnimation
-          ? { transition: "none" }
-          : undefined
-      }
       className={cn(
         "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30",
         SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS,
-        "data-[sidebar-shelf=open]:translate-x-(--sidebar-width-mobile) data-[sidebar-shelf]:will-change-[translate]",
         "data-[panel-shelf=full]:-translate-x-full data-[panel-shelf]:will-change-[translate]",
         isFramed && [
           "overflow-clip rounded-tr-xl rounded-br-xl border-r-[0.5px]",

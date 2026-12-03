@@ -80,7 +80,6 @@
 }
 .cnv-overview-module {
   position: absolute;
-  content-visibility: auto;
   display: grid;
   place-items: center;
   overflow: hidden;

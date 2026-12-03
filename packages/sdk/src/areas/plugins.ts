@@ -83,6 +83,7 @@ const installedPluginResponseSchema = installedPluginSchema.extend({
 
 const pluginListResponseSchema = z.object({
   plugins: z.array(installedPluginResponseSchema),
+  compact: z.literal(true).optional(),
 });
 
 const pluginInstallResponseSchema = z.object({

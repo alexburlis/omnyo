@@ -43,6 +43,11 @@ export {
 
 export type { MigrationWarningLogger } from "./migrate.js";
 
+export type {
+  BackgroundCheckpointOptions,
+  WalCheckpointWarning,
+} from "./background-checkpoint.js";
+
 export { deriveStoredEventItemFields } from "./stored-event-item-fields.js";
 
 export { noopNotifier } from "./notifier.js";

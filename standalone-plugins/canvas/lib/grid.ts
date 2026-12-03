@@ -12,18 +12,33 @@ export interface ActiveGridState {
   period: number;
 }
 
+export interface GridOctave {
+  pitch: number;
+  opacity: number;
+}
+
+export function activeGridOctaves(zoom: number): GridOctave[] {
+  const octaves: GridOctave[] = [];
+
+  for (const step of gridSteps) {
+    const pitch = step * zoom;
+    const weight = Math.max(0, 1 - Math.abs(Math.log2(pitch / 24)));
+    const opacity = Math.round(14 * weight * weight * (3 - 2 * weight) * 1e6) / 1e6;
+
+    if (opacity <= 0) continue;
+    octaves.push({ pitch, opacity });
+  }
+
+  return octaves;
+}
+
 export function activeGridState(viewport: Viewport): ActiveGridState {
   const images: string[] = [];
   const sizes: string[] = [];
   const positions: string[] = [];
   let period = 24;
 
-  for (const step of gridSteps) {
-    const pitch = step * viewport.zoom;
-    const weight = Math.max(0, 1 - Math.abs(Math.log2(pitch / 24)));
-    const opacity = Math.round(14 * weight * weight * (3 - 2 * weight) * 1e6) / 1e6;
-
-    if (opacity <= 0) continue;
+  for (const { pitch, opacity } of activeGridOctaves(viewport.zoom)) {
     images.push(
       `radial-gradient(color-mix(in oklab, var(--foreground) ${opacity}%, transparent) 1px, transparent 1px)`,
     );

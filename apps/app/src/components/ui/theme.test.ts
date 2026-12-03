@@ -699,6 +699,21 @@ describe("theme.css shell material", () => {
 
     expect(css.indexOf(REDUCED_TRANSPARENCY)).toBeGreaterThan(darkBlockEnd);
   });
+
+  it("keeps the mobile drawer glass translucent with oklab mix and opaque under Reduce Transparency", () => {
+    for (const mode of MODES) {
+      const tokens = modeTokens(mode);
+      const reduced = reducedTransparencyTokens(mode);
+
+      expect(tokenValue(tokens, "material-drawer-surface")).toMatch(/in oklab/);
+      expect(
+        alphaOf(tokenValue(tokens, "material-drawer-surface"), tokens),
+      ).toBeLessThan(1);
+      expect(
+        alphaOf(tokenValue(reduced, "material-drawer-surface"), reduced),
+      ).toBe(1);
+    }
+  });
 });
 
 describe("theme.css terminal font token", () => {

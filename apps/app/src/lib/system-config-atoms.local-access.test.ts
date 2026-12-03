@@ -44,13 +44,20 @@ vi.mock("./api-host-daemon", () => ({
   fetchWorkspaceOpenTargets: vi.fn(async () => []),
 }));
 
-vi.mock("./sdk", () => ({
-  sdk: {
-    system: {
-      config: mocks.fetchSdkSystemConfig,
+vi.mock("./sdk", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./sdk")>();
+
+  return {
+    ...actual,
+    sdk: {
+      ...actual.sdk,
+      system: {
+        ...actual.sdk.system,
+        config: mocks.fetchSdkSystemConfig,
+      },
     },
-  },
-}));
+  };
+});
 
 vi.mock("./omnyo-desktop", () => ({
   getOmnyoDesktopInfo: () => null,

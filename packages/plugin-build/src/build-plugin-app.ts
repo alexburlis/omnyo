@@ -7,7 +7,8 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { derivePluginId } from "@omnyo/domain";
 import type { Metafile, Plugin } from "esbuild";
@@ -29,6 +30,7 @@ import {
 import {
   PLUGIN_SDK_APP_SPECIFIER,
   RUNTIME_SLOT_BY_SPECIFIER,
+  SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER,
   SHARED_UI_ICON_SPECIFIER,
   SHARED_UI_QUESTION_FORM_HOST_SPECIFIER,
   SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER,
@@ -44,6 +46,7 @@ import {
 
 export {
   RUNTIME_SLOT_BY_SPECIFIER,
+  SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER,
   SHIMMED_TYPE_PACKAGES,
 } from "./runtime-shims.mjs";
 
@@ -149,6 +152,8 @@ async function shimModuleSource(
   ].join("\n");
 }
 
+const HOST_ZOD_MAJOR = 4;
+
 const SHIM_NAMESPACE = "omnyo-plugin-runtime-shim";
 
 const SHIM_FILTER = new RegExp(
@@ -156,6 +161,24 @@ const SHIM_FILTER = new RegExp(
     .map((specifier) => specifier.replace(/[/@.-]/g, "\\$&"))
     .join("|")})$`,
 );
+
+function shouldShimBareZod(resolveDir: string): boolean {
+  try {
+    const req = createRequire(join(resolveDir, "package.json"));
+    const zodPkgPath = req.resolve("zod/package.json");
+
+    const parsed = JSON.parse(readFileSync(zodPkgPath, "utf8")) as {
+      version?: unknown;
+    };
+
+    if (typeof parsed.version !== "string") return false;
+    const match = /^(\d+)\./u.exec(parsed.version.trim());
+
+    return match !== null && Number(match[1]) === HOST_ZOD_MAJOR;
+  } catch {
+    return true;
+  }
+}
 
 export function runtimeShimPlugin(pluginSdkAppModuleUrl?: string): Plugin {
   return {
@@ -165,6 +188,11 @@ export function runtimeShimPlugin(pluginSdkAppModuleUrl?: string): Plugin {
         path: args.path,
         namespace: SHIM_NAMESPACE,
       }));
+      build.onResolve({ filter: /^zod$/ }, (args) =>
+        shouldShimBareZod(args.resolveDir)
+          ? { path: args.path, namespace: SHIM_NAMESPACE }
+          : undefined,
+      );
       build.onResolve(
         {
           filter:
@@ -187,7 +215,9 @@ export function runtimeShimPlugin(pluginSdkAppModuleUrl?: string): Plugin {
         async (args) => ({
           contents: await shimModuleSource(
             args.path,
-            RUNTIME_SLOT_BY_SPECIFIER[args.path] ?? args.path,
+            RUNTIME_SLOT_BY_SPECIFIER[args.path] ??
+              SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER[args.path] ??
+              args.path,
             pluginSdkAppModuleUrl,
           ),
           loader: "js",

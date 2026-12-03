@@ -140,7 +140,11 @@ describe("Markdown file preview image routing", () => {
     );
 
     for (const name of ["relative", "absolute"]) {
-      expect(screen.getByRole("img", { name }).getAttribute("src")).toBe(
+      const img = screen.getByRole("img", { name });
+      expect(img.getAttribute("src")).toBe(
+        "/api/v1/hosts/host_skill/files/skills/example/assets/chart.png?thumbnailWidth=640&thumbnailMode=fast",
+      );
+      expect(img.getAttribute("data-markdown-image-original-src")).toBe(
         "/api/v1/hosts/host_skill/files/skills/example/assets/chart.png",
       );
     }
@@ -164,12 +168,19 @@ describe("Markdown file preview image routing", () => {
     expect(
       screen.getByRole("img", { name: "absolute" }).getAttribute("src"),
     ).toBe(
+      "/api/v1/threads/thr_preview/host-files/Users/me/.omnyo/thread-storage/thr_preview/generated.png?thumbnailWidth=640&thumbnailMode=fast",
+    );
+    expect(
+      screen
+        .getByRole("img", { name: "absolute" })
+        .getAttribute("data-markdown-image-original-src"),
+    ).toBe(
       "/api/v1/threads/thr_preview/host-files/Users/me/.omnyo/thread-storage/thr_preview/generated.png",
     );
     expect(
       screen.getByRole("img", { name: "relative" }).getAttribute("src"),
     ).toBe(
-      "/api/v1/threads/thr_preview/thread-storage/files/reports/nested/screenshots/chart.png",
+      "/api/v1/threads/thr_preview/thread-storage/files/reports/nested/screenshots/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
   });
 
@@ -187,12 +198,12 @@ describe("Markdown file preview image routing", () => {
     expect(
       screen.getByRole("img", { name: "absolute" }).getAttribute("src"),
     ).toBe(
-      "/api/v1/threads/thr_preview/host-files/Users/me/project/generated.png",
+      "/api/v1/threads/thr_preview/host-files/Users/me/project/generated.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(
       screen.getByRole("img", { name: "relative" }).getAttribute("src"),
     ).toBe(
-      "/api/v1/threads/thr_preview/host-files/Users/me/project/docs/assets/chart.png",
+      "/api/v1/threads/thr_preview/host-files/Users/me/project/docs/assets/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
   });
 

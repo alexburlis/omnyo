@@ -20,7 +20,7 @@ any point, or hand off to another agent.
 
 ## Quick Start
 
-Omnyo uses its verified private publisher and orchestrates coding agents you already have installed.
+Omnyo orchestrates coding agents you already have installed.
 
 ### Prerequisites
 
@@ -37,8 +37,7 @@ credentials. If you use multiple providers, you can mix and match per task.
 - Native Windows workers and bundled CLI through the verified private PowerShell installer.
 
 On Windows, generate a PowerShell enrollment command in **Settings → Machines**
-on the private coordinator, then run that command in PowerShell. See the
-[private delivery guide](../../docs/private-ship.md) for the existing worker update route.
+on your coordinator, then run that command in PowerShell.
 
 <details>
 <summary>Linux environments inside WSL2</summary>
@@ -56,7 +55,7 @@ checkout, but it is slower and less reliable for file watching.
 
 ### Install and run
 
-Use the [verified private release installer](../../docs/private-ship.md), then
+Install Omnyo from the [project download](../../README.md#download), then
 run the installed launcher:
 
 ```bash
@@ -65,7 +64,7 @@ omnyo-app
 
 Then open: `http://localhost:38886`.
 
-The private publisher supplies the server, local host daemon, and web app.
+The package includes the server, local host daemon, and web app.
 Managed state lives under `~/.omnyo/` by default. If either managed child
 process exits unexpectedly, the launcher restarts that child without stopping
 the other one. Press `Ctrl+C` to stop both processes and exit with status `0`.

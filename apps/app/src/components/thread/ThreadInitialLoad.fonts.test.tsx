@@ -84,9 +84,6 @@ describe("ThreadInitialLoad fonts", () => {
         getComputedStyle(screen.getByText("Ready conversation")).visibility,
       ).toBe("hidden");
       view.rerender(content(false));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(16);
-      });
       expect(
         getComputedStyle(screen.getByText("Ready conversation")).visibility,
       ).toBe("hidden");

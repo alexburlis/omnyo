@@ -1,3 +1,4 @@
+import type { PluginDeferredSurface } from "@omnyo/server-contract";
 import {
   markPluginFrontendBootStarted,
   markPluginFrontendLoadingDeadlineReached,
@@ -29,6 +30,23 @@ const loadPluginFrontend = createRetryingModuleLoader<PluginFrontendModule>(
 );
 
 let bootRequested = false;
+
+const pendingDeferredSurfaces = new Set<PluginDeferredSurface>();
+
+export function activatePluginDeferredSurface(
+  surface: PluginDeferredSurface,
+): void {
+  if (pendingDeferredSurfaces.has(surface)) return;
+  pendingDeferredSurfaces.add(surface);
+
+  void loadPluginFrontend()
+    .then((pluginFrontend) => {
+      pluginFrontend.activatePluginDeferredSurface(surface);
+    })
+    .catch(() => {
+      pendingDeferredSurfaces.delete(surface);
+    });
+}
 
 export async function bootPluginFrontends(): Promise<void> {
   if (!bootRequested) {

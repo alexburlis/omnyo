@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   INBOX_SECTION_KEYS,
+  applySyncedInboxSections,
   isDefaultSections,
   moveInboxSection,
   moveSection,
   normalizeHidden,
+  normalizeInboxSectionsPayload,
   normalizeOrder,
+  readCurrentInboxSections,
   resetInboxSections,
+  setInboxSectionsPersister,
   setInboxShowEmpty,
   shownSections,
   stepSection,
@@ -124,6 +128,55 @@ describe("inbox section storage", () => {
       resetInboxSections();
       assert.deepEqual([...stored.keys()], []);
     } finally {
+      Reflect.deleteProperty(globalThis, "window");
+    }
+  });
+
+  it("normalizes and applies synced inbox sections without echoing to the persister", () => {
+    const stored = new Map<string, string>();
+    const persisted: string[][] = [];
+
+    Object.assign(globalThis, {
+      window: {
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+          removeItem: (key: string) => stored.delete(key),
+        },
+      },
+    });
+
+    setInboxSectionsPersister((next) => {
+      persisted.push([...next.order]);
+    });
+
+    try {
+      const normalized = normalizeInboxSectionsPayload({
+        order: ["run", "need"],
+        hidden: ["need", "shelf", "ready"],
+        showEmpty: true,
+      });
+
+      assert.deepEqual(normalized.hidden, ["ready", "shelf"]);
+
+      applySyncedInboxSections({
+        order: ["run", "need"],
+        hidden: ["shelf", "ready"],
+        showEmpty: true,
+      });
+
+      assert.equal(persisted.length, 0);
+      assert.deepEqual(readCurrentInboxSections().order.slice(0, 2), ["run", "need"]);
+      assert.equal(readCurrentInboxSections().showEmpty, true);
+      assert.equal(readCurrentInboxSections().hidden.has("need"), false);
+      assert.equal(readCurrentInboxSections().hidden.has("shelf"), true);
+
+      moveInboxSection("shelf", "run", "before");
+      assert.equal(persisted.length, 1);
+
+      resetInboxSections();
+    } finally {
+      setInboxSectionsPersister(null);
       Reflect.deleteProperty(globalThis, "window");
     }
   });

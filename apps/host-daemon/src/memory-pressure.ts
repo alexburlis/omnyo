@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { MemoryPressureSample } from "@omnyo/host-daemon-contract";
+import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
 
 const execFileAsync = promisify(execFile);
 
@@ -23,11 +24,16 @@ export async function readMemoryPressure(): Promise<MemoryPressureSample> {
   }
 
   try {
-    const { stdout } = await execFileAsync(
-      "/usr/sbin/sysctl",
-      ["-n", "kern.memorystatus_vm_pressure_level"],
-      { encoding: "utf8", timeout: 2_000, maxBuffer: 64 },
-    );
+    const launch = resolveWorkloadQosLaunch({
+      command: "/usr/sbin/sysctl",
+      args: ["-n", "kern.memorystatus_vm_pressure_level"],
+    });
+
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
+      encoding: "utf8",
+      timeout: 2_000,
+      maxBuffer: 64,
+    });
 
     return parseDarwinMemoryPressure(stdout);
   } catch {
@@ -62,15 +68,16 @@ export async function readProviderProcessMemory(
     return new Map();
 
   try {
-    const { stdout } = await execFileAsync(
-      "/bin/ps",
-      ["-p", selected.join(","), "-o", "pid=,rss="],
-      {
-        encoding: "utf8",
-        timeout: 2_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    const launch = resolveWorkloadQosLaunch({
+      command: "/bin/ps",
+      args: ["-p", selected.join(","), "-o", "pid=,rss="],
+    });
+
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
+      encoding: "utf8",
+      timeout: 2_000,
+      maxBuffer: 1024 * 1024,
+    });
 
     const memory = new Map<number, number>();
 

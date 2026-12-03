@@ -148,6 +148,19 @@ describe("useProjectIcon", () => {
     expect(mocks.list).not.toHaveBeenCalled();
   });
 
+  it("uses customIconUrl without searching the project and prefers inline customIcon when both exist", () => {
+    const customIconUrl = "/api/v1/projects/proj_app/custom-icon?v=abcdef123456";
+    const urlOnly = renderIcon(project({ customIconUrl }), CONNECTED);
+    expect(urlOnly.result.current.image).toBe(customIconUrl);
+    expect(urlOnly.result.current.url).toBeNull();
+    expect(mocks.list).not.toHaveBeenCalled();
+
+    const customIcon = "data:image/png;base64,inline";
+    const both = renderIcon(project({ customIcon, customIconUrl }), CONNECTED);
+    expect(both.result.current.image).toBe(customIcon);
+    expect(mocks.list).not.toHaveBeenCalled();
+  });
+
   it("resumes automatic discovery after removing a custom icon", async () => {
     mocks.list.mockResolvedValue(listing(["assets/icon.png"]));
 

@@ -1607,11 +1607,7 @@ describe("PluginNewThreadComposer seeding", () => {
 
     const seed = { ...STORED_REQUEST, projectId: "proj_new" };
 
-    const { rerender } = renderComposer(
-      seed,
-      onSubmit,
-      "replay-unknown-project",
-    );
+    renderComposer(seed, onSubmit, "replay-unknown-project");
 
     await waitFor(() => {
       expect(latestPromptBoxProps().project.value).toBe("proj_new");
@@ -1619,18 +1615,19 @@ describe("PluginNewThreadComposer seeding", () => {
     expect(latestPromptBoxProps().project.isLoading).toBe(true);
     expect(latestPromptBoxProps().disabled).toBe(true);
 
-    mocks.sidebarNavigationReplayed = false;
-    mocks.extraProjects = [
-      {
-        ...PROJECT,
-        id: "proj_new",
-        name: "Project New",
-        sources: [
-          { ...PROJECT.sources[0], id: "src_new", projectId: "proj_new" },
-        ],
-      },
-    ];
-    rerender(composerElement(seed, onSubmit, "replay-unknown-project"));
+    await publishServerData(() => {
+      mocks.sidebarNavigationReplayed = false;
+      mocks.extraProjects = [
+        {
+          ...PROJECT,
+          id: "proj_new",
+          name: "Project New",
+          sources: [
+            { ...PROJECT.sources[0], id: "src_new", projectId: "proj_new" },
+          ],
+        },
+      ];
+    });
 
     await waitFor(() => {
       expect(latestPromptBoxProps().project.isLoading).toBe(false);
@@ -2016,7 +2013,7 @@ describe("PluginNewThreadComposer seeding", () => {
     mocks.sidebarNavigationSettled = false;
     window.localStorage.setItem("omnyo.root-compose.project-id", "proj_1");
 
-    const { router, rerender } = mountPanedRoot([
+    const { router } = mountPanedRoot([
       {
         pathname: "/",
         state: { newEnvironmentHostId: "host_2", focusPrompt: true },
@@ -2027,8 +2024,9 @@ describe("PluginNewThreadComposer seeding", () => {
       newEnvironmentHostId: "host_2",
       focusPrompt: true,
     });
-    mocks.sidebarNavigationSettled = true;
-    rerender();
+    await publishServerData(() => {
+      mocks.sidebarNavigationSettled = true;
+    });
 
     await waitFor(() => {
       expect(
@@ -2156,7 +2154,7 @@ describe("PluginNewThreadComposer seeding", () => {
       </NewThreadComposer>
     );
 
-    const { rerender } = render(element(), { router: true });
+    render(element(), { router: true });
 
     await waitFor(() => {
       expect(latestPromptBoxProps().modeConfig.environment.value).toBe(
@@ -2165,20 +2163,21 @@ describe("PluginNewThreadComposer seeding", () => {
     });
     expect(latestPromptBoxProps().modeConfig.worktree.options).toEqual([]);
 
-    mocks.sidebarNavigationSettled = true;
-    mocks.projectThreads = [
-      makeThreadListEntry({
-        id: "thr_source",
-        projectId: "proj_1",
-        environmentId: "env-source",
-        environmentHostId: "host_1",
-        environmentName: "source",
-        environmentBranchName: "feature/source",
-        queuedWork: "none",
-        environmentProviderId: "git-worktree",
-      }),
-    ];
-    rerender(element());
+    await publishServerData(() => {
+      mocks.sidebarNavigationSettled = true;
+      mocks.projectThreads = [
+        makeThreadListEntry({
+          id: "thr_source",
+          projectId: "proj_1",
+          environmentId: "env-source",
+          environmentHostId: "host_1",
+          environmentName: "source",
+          environmentBranchName: "feature/source",
+          queuedWork: "none",
+          environmentProviderId: "git-worktree",
+        }),
+      ];
+    });
 
     await waitFor(() => {
       expect(latestPromptBoxProps().modeConfig.environment.value).toBe(

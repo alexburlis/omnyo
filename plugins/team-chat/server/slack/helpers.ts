@@ -5,6 +5,7 @@ import type {
   TeamProfile,
   TeamProfileSource,
 } from "../../contract";
+import { prepareCached } from "../stmt-cache";
 
 export interface ExtendedProfileRow {
   user_id: string;
@@ -29,11 +30,10 @@ export function isChannelAudienceLocked(
   db: Database.Database,
   channelId: string,
 ): boolean {
-  const row = db
-    .prepare<[string], { audience_locked: number }>(
-      `SELECT audience_locked FROM slack_channel_map WHERE channel_id = ? LIMIT 1`,
-    )
-    .get(channelId);
+  const row = prepareCached<[string], { audience_locked: number }>(
+    db,
+    `SELECT audience_locked FROM slack_channel_map WHERE channel_id = ? LIMIT 1`,
+  ).get(channelId);
 
   return row?.audience_locked === 1;
 }
@@ -44,11 +44,10 @@ export function canViewerSeeProfile(
   viewerRole: "owner" | "member",
   profileUserId: string,
 ): boolean {
-  const row = db
-    .prepare<[string], { source: string }>(
-      `SELECT source FROM team_profiles WHERE user_id = ? LIMIT 1`,
-    )
-    .get(profileUserId);
+  const row = prepareCached<[string], { source: string }>(
+    db,
+    `SELECT source FROM team_profiles WHERE user_id = ? LIMIT 1`,
+  ).get(profileUserId);
 
   if (!row) return false;
 
@@ -56,30 +55,28 @@ export function canViewerSeeProfile(
     return true;
   }
 
-  const shared = db
-    .prepare<[string, string, string, string], { ok: number }>(
-      `SELECT 1 AS ok
-       FROM channel_members cm_viewer
-       JOIN channels c ON c.id = cm_viewer.channel_id
-       WHERE cm_viewer.user_id = ?
-         AND (
-           EXISTS (
-             SELECT 1 FROM channel_members cm_target
-             WHERE cm_target.channel_id = c.id AND cm_target.user_id = ?
-           )
-           OR EXISTS (
-             SELECT 1 FROM messages m
-             WHERE m.channel_id = c.id AND m.author_user_id = ?
-           )
-           OR EXISTS (
-             SELECT 1 FROM message_mentions mm
-             JOIN messages m ON m.id = mm.message_id
-             WHERE m.channel_id = c.id AND mm.target_kind = 'user' AND mm.target_id = ?
-           )
+  const shared = prepareCached<[string, string, string, string], { ok: number }>(
+    db,
+    `SELECT 1 AS ok
+     FROM channel_members cm_viewer
+     WHERE cm_viewer.user_id = ?
+       AND (
+         EXISTS (
+           SELECT 1 FROM channel_members cm_target
+           WHERE cm_target.channel_id = cm_viewer.channel_id AND cm_target.user_id = ?
          )
-       LIMIT 1`,
-    )
-    .get(viewerUserId, profileUserId, profileUserId, profileUserId);
+         OR EXISTS (
+           SELECT 1 FROM messages m
+           WHERE m.channel_id = cm_viewer.channel_id AND m.author_user_id = ?
+         )
+         OR EXISTS (
+           SELECT 1 FROM message_mentions mm
+           JOIN messages m ON m.id = mm.message_id
+           WHERE m.channel_id = cm_viewer.channel_id AND mm.target_kind = 'user' AND mm.target_id = ?
+         )
+       )
+     LIMIT 1`,
+  ).get(viewerUserId, profileUserId, profileUserId, profileUserId);
 
   return shared !== undefined;
 }
@@ -89,29 +86,54 @@ export function listVisibleProfiles(
   viewerUserId: string,
   viewerRole: "owner" | "member",
 ): TeamProfile[] {
-  const rows = db
-    .prepare<[], ExtendedProfileRow>(
-      `SELECT tp.user_id, tp.handle, tp.display_name, tp.avatar_url, tp.role,
-              tp.updated_at, tp.revoked_at, tp.source,
-              tp.title, tp.status_text, tp.status_emoji, tp.timezone,
-              sim.claim_state, sim.claimed_user_id,
-              cp.display_name AS claimed_display_name,
-              cp.handle AS claimed_handle
-       FROM team_profiles tp
-       LEFT JOIN slack_identity_map sim ON sim.team_chat_user_id = tp.user_id
-       LEFT JOIN team_profiles cp ON cp.user_id = sim.claimed_user_id AND sim.claim_state = 'public_only'
-       ORDER BY
-         CASE WHEN tp.source = 'omnyo' AND tp.role = 'owner' THEN 0 WHEN tp.source = 'omnyo' THEN 1 ELSE 2 END,
-         LOWER(tp.display_name) ASC`,
-    )
-    .all();
+  const rows = prepareCached<[], ExtendedProfileRow>(
+    db,
+    `SELECT tp.user_id, tp.handle, tp.display_name, tp.avatar_url, tp.role,
+            tp.updated_at, tp.revoked_at, tp.source,
+            tp.title, tp.status_text, tp.status_emoji, tp.timezone,
+            sim.claim_state, sim.claimed_user_id,
+            cp.display_name AS claimed_display_name,
+            cp.handle AS claimed_handle
+     FROM team_profiles tp
+     LEFT JOIN slack_identity_map sim ON sim.team_chat_user_id = tp.user_id
+     LEFT JOIN team_profiles cp ON cp.user_id = sim.claimed_user_id AND sim.claim_state = 'public_only'
+     ORDER BY
+       CASE WHEN tp.source = 'omnyo' AND tp.role = 'owner' THEN 0 WHEN tp.source = 'omnyo' THEN 1 ELSE 2 END,
+       LOWER(tp.display_name) ASC`,
+  ).all();
+
+  let visibleExternalIds: Set<string> | null = null;
+
+  if (viewerRole !== "owner" && rows.some((row) => row.source !== "omnyo")) {
+    const visibleRows = prepareCached<[string, string, string], { uid: string }>(
+      db,
+      `SELECT cm_target.user_id AS uid
+       FROM channel_members cm_viewer
+       JOIN channel_members cm_target ON cm_target.channel_id = cm_viewer.channel_id
+       WHERE cm_viewer.user_id = ?
+       UNION
+       SELECT m.author_user_id AS uid
+       FROM channel_members cm_viewer
+       JOIN messages m ON m.channel_id = cm_viewer.channel_id
+       WHERE cm_viewer.user_id = ?
+       UNION
+       SELECT mm.target_id AS uid
+       FROM message_mentions mm
+       JOIN messages m ON m.id = mm.message_id
+       JOIN channel_members cm_viewer ON cm_viewer.channel_id = m.channel_id AND cm_viewer.user_id = ?
+       WHERE mm.target_kind = 'user'`,
+    ).all(viewerUserId, viewerUserId, viewerUserId);
+
+    visibleExternalIds = new Set(visibleRows.map((entry) => entry.uid));
+  }
 
   const visible: TeamProfile[] = [];
 
   for (const row of rows) {
     if (
       row.source !== "omnyo" &&
-      !canViewerSeeProfile(db, viewerUserId, viewerRole, row.user_id)
+      visibleExternalIds !== null &&
+      !visibleExternalIds.has(row.user_id)
     ) {
       continue;
     }
@@ -149,60 +171,56 @@ export function computeShowSlackImportOffer(
     return false;
   }
 
-  const dismissed = db
-    .prepare<[], { value: string }>(
-      `SELECT value FROM slack_import_prefs WHERE key = 'first_run_dismissed' LIMIT 1`,
-    )
-    .get();
+  const dismissed = prepareCached<[], { value: string }>(
+    db,
+    `SELECT value FROM slack_import_prefs WHERE key = 'first_run_dismissed' LIMIT 1`,
+  ).get();
 
   if (dismissed?.value === "1") {
     return false;
   }
 
-  const jobCount = db
-    .prepare<[], { cnt: number }>(
-      `SELECT COUNT(*) AS cnt FROM slack_import_jobs`,
-    )
-    .get();
+  const hasJob = prepareCached<[], { ok: number }>(
+    db,
+    `SELECT 1 AS ok FROM slack_import_jobs LIMIT 1`,
+  ).get();
 
-  if ((jobCount?.cnt ?? 0) > 0) {
+  if (hasJob !== undefined) {
     return false;
   }
 
-  const channelCount = db
-    .prepare<[], { cnt: number }>(
-      `SELECT COUNT(*) AS cnt FROM channels WHERE archived_at IS NULL`,
-    )
-    .get();
+  const channelCount = prepareCached<[], { cnt: number }>(
+    db,
+    `SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM channels WHERE archived_at IS NULL LIMIT 2)`,
+  ).get();
 
   if ((channelCount?.cnt ?? 0) > 1) {
     return false;
   }
 
-  const messageCount = db
-    .prepare<[], { cnt: number }>(`SELECT COUNT(*) AS cnt FROM messages`)
-    .get();
+  const hasMessage = prepareCached<[], { ok: number }>(
+    db,
+    `SELECT 1 AS ok FROM messages LIMIT 1`,
+  ).get();
 
-  return (messageCount?.cnt ?? 0) === 0;
+  return hasMessage === undefined;
 }
 
 export function getLatestSlackImportStatus(
   db: Database.Database,
 ): "idle" | "scanned" | "running" | "completed" | "failed" | "cancelled" {
-  const row = db
-    .prepare<
-      [],
-      {
-        status:
-          | "uploaded"
-          | "scanned"
-          | "running"
-          | "completed"
-          | "failed"
-          | "cancelled";
-      }
-    >(`SELECT status FROM slack_import_jobs ORDER BY created_at DESC LIMIT 1`)
-    .get();
+  const row = prepareCached<
+    [],
+    {
+      status:
+        | "uploaded"
+        | "scanned"
+        | "running"
+        | "completed"
+        | "failed"
+        | "cancelled";
+    }
+  >(db, `SELECT status FROM slack_import_jobs ORDER BY created_at DESC LIMIT 1`).get();
 
   if (!row || row.status === "uploaded") {
     return "idle";

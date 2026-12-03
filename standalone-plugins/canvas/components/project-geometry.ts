@@ -68,12 +68,18 @@ export function worldWindow(
   viewport: Viewport,
   size: { width: number; height: number },
   screens = 0,
+  minPadWorld = 0,
 ): Rect {
+  const width = size.width / viewport.zoom;
+  const height = size.height / viewport.zoom;
+  const padX = Math.max(width * screens, minPadWorld);
+  const padY = Math.max(height * screens, minPadWorld);
+
   return {
-    x: (-viewport.x - size.width * screens) / viewport.zoom,
-    y: (-viewport.y - size.height * screens) / viewport.zoom,
-    width: (size.width * (1 + screens * 2)) / viewport.zoom,
-    height: (size.height * (1 + screens * 2)) / viewport.zoom,
+    x: -viewport.x / viewport.zoom - padX,
+    y: -viewport.y / viewport.zoom - padY,
+    width: width + padX * 2,
+    height: height + padY * 2,
   };
 }
 
@@ -85,14 +91,31 @@ export function intersects(a: Rect, b: Rect): boolean {
 
 export function unionRects(rects: readonly Rect[]): Rect {
   if (rects.length === 0) return { x: 0, y: 0, width: 1200, height: 800 };
-  const x = Math.min(...rects.map((rect) => rect.x));
-  const y = Math.min(...rects.map((rect) => rect.y));
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const rect of rects) {
+    if (rect.x < minX) minX = rect.x;
+
+    if (rect.y < minY) minY = rect.y;
+
+    const right = rect.x + rect.width;
+
+    if (right > maxX) maxX = right;
+
+    const bottom = rect.y + rect.height;
+
+    if (bottom > maxY) maxY = bottom;
+  }
 
   return {
-    x,
-    y,
-    width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x,
-    height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y,
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY,
   };
 }
 

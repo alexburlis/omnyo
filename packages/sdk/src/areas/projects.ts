@@ -447,7 +447,13 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
         transport.api.v1.projects[":id"].attachments.content.$get(
           {
             param: { id: input.projectId },
-            query: { path: input.path, thumbnailWidth: input.thumbnailWidth },
+            query: {
+              path: input.path,
+              thumbnailWidth: input.thumbnailWidth,
+              ...(input.thumbnailMode === undefined
+                ? {}
+                : { thumbnailMode: input.thumbnailMode }),
+            },
           },
           ...signalRequestArgs(input.signal),
         ),

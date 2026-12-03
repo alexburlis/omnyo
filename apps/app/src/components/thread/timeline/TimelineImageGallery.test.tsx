@@ -417,3 +417,35 @@ it("excludes clipped user-message images until expanded", () => {
   fireEvent.click(screen.getByRole("img", { name: "Visible" }));
   expect(screen.queryByRole("button", { name: "Next image" })).toBeNull();
 });
+
+it("opens the exact original src while showing the inline thumbnail as placeholder", () => {
+  const original = "/api/v1/threads/thread-1/host-files/tmp/chart.png";
+  renderTimeline(
+    <ThreadTimelineRows
+      threadId="thread-1"
+      threadRuntimeDisplayStatus="idle"
+      workspaceRootPath={undefined}
+      timelineRows={[
+        conversationRow({
+          id: "row-1",
+          text: "![Chart](/tmp/chart.png)",
+          sourceSeqStart: 1,
+        }),
+      ]}
+    />,
+  );
+
+  const inline = screen.getByRole("img", { name: "Chart" });
+  expect(inline.getAttribute("src")).toBe(
+    `${original}?thumbnailWidth=640&thumbnailMode=fast`,
+  );
+
+  fireEvent.click(inline);
+
+  const dialog = screen.getByRole("dialog");
+  const placeholder = dialog.querySelector('img[aria-hidden="true"]');
+  expect(placeholder?.getAttribute("src")).toBe(
+    `${original}?thumbnailWidth=640&thumbnailMode=fast`,
+  );
+  expect(lightboxImage().getAttribute("src")).toBe(original);
+});

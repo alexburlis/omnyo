@@ -12,7 +12,10 @@ import {
   type HostArtifactSignatureSubject,
 } from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { resolveBundledNpmCli } from "@omnyo/plugin-build";
-import { omitNpmScriptPolicyEnv } from "@omnyo/process-utils";
+import {
+  omitNpmScriptPolicyEnv,
+  resolveWorkloadQosLaunch,
+} from "@omnyo/process-utils";
 
 const execFileAsync = promisify(execFile);
 
@@ -72,16 +75,21 @@ export async function defaultCommandRunner(
   cwd: string,
 ): Promise<string> {
   const npmCliPath = command === "npm" ? resolveBundledNpmCli() : null;
+  const env = omitNpmScriptPolicyEnv(process.env);
 
-  const result = await execFileAsync(
-    npmCliPath === null ? command : process.execPath,
-    npmCliPath === null ? [...args] : [npmCliPath, ...args],
-    {
-      cwd,
-      env: omitNpmScriptPolicyEnv(process.env),
-      maxBuffer: 10 * 1024 * 1024,
-    },
-  );
+  const launch = resolveWorkloadQosLaunch({
+    command: npmCliPath === null ? command : process.execPath,
+    args: npmCliPath === null ? [...args] : [npmCliPath, ...args],
+    cwd,
+    env,
+    qosClamp: "utility",
+  });
+
+  const result = await execFileAsync(launch.command, launch.args, {
+    cwd,
+    env,
+    maxBuffer: 10 * 1024 * 1024,
+  });
 
   return result.stdout;
 }

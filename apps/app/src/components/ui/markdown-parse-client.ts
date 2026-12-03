@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Root } from "mdast";
 import type { Processor } from "unified";
+import { sameOriginWorkerUrl } from "@/lib/same-origin-worker-url";
+import markdownParseWorkerUrl from "./markdown-parse.worker.ts?worker&url";
 
 import {
   markdownParseResponseSchema,
@@ -109,10 +111,9 @@ function receiveMessage(event: MessageEvent<unknown>): void {
 function ensureWorker(): Worker {
   if (slot.kind !== "stopped") return slot.worker;
 
-  const created = new Worker(
-    new URL("./markdown-parse.worker.ts", import.meta.url),
-    { type: "module" },
-  );
+  const created = new Worker(sameOriginWorkerUrl(markdownParseWorkerUrl), {
+    type: "module",
+  });
 
   created.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (slot.kind !== "stopped" && slot.worker === created) {

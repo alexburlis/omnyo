@@ -5,7 +5,10 @@ import { resourceUsage, threadCpuUsage } from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { registerHostPathSqlFunctions } from "./data/host-path-sql.js";
-import { startBackgroundCheckpoint } from "./background-checkpoint.js";
+import {
+  startBackgroundCheckpoint,
+  type BackgroundCheckpointOptions,
+} from "./background-checkpoint.js";
 import {
   finishQueryDiagnostics,
   type QueryDiagnosticsLogFields,
@@ -29,7 +32,9 @@ export interface SlowDbQueryLogger {
 }
 
 export interface CreateConnectionOptions {
-  backgroundCheckpoint?: { onError: (error: Error) => void };
+  backgroundCheckpoint?: {
+    onError: (error: Error) => void;
+  } & BackgroundCheckpointOptions;
   readonly?: boolean;
   cacheSizeKiB?: number;
   mmapSizeBytes?: number;
@@ -488,7 +493,11 @@ export function createConnection(
 
   const stopCheckpoint =
     options.backgroundCheckpoint !== undefined && !sqlite.readonly
-      ? startBackgroundCheckpoint(sqlite, options.backgroundCheckpoint.onError)
+      ? startBackgroundCheckpoint(
+          sqlite,
+          options.backgroundCheckpoint.onError,
+          options.backgroundCheckpoint,
+        )
       : () => {};
 
   const db = drizzle({ client: sqlite, schema });

@@ -210,6 +210,9 @@ export const NodeCard = memo(function NodeCard({
     cardStyle.pointerEvents = "none";
   }
 
+  const initialFrameHeight =
+    remembered && estimatedHeight !== undefined ? Math.max(40, estimatedHeight - 64) : undefined;
+
   return (
     <div
       ref={element}
@@ -302,6 +305,7 @@ export const NodeCard = memo(function NodeCard({
             detail={detail}
             compact={compact}
             sourceById={sourceById}
+            initialFrameHeight={initialFrameHeight}
             onFrameHeight={frameHeight}
             onFrameDocument={frameDocument}
             onMediaReady={mediaReady}
@@ -383,6 +387,7 @@ const NodeContent = memo(function NodeContent({
   detail,
   compact,
   sourceById,
+  initialFrameHeight,
   onFrameHeight,
   onFrameDocument,
   onMediaReady,
@@ -396,6 +401,7 @@ const NodeContent = memo(function NodeContent({
   detail: SemanticDetail;
   compact: boolean;
   sourceById: ReadonlyMap<string, SourceState>;
+  initialFrameHeight?: number;
   onFrameHeight(): void;
   onFrameDocument(): void;
   onMediaReady(assetId: string): void;
@@ -422,6 +428,7 @@ const NodeContent = memo(function NodeContent({
         compact={compact}
         canvasNavigation={canvasNavigation}
         data={data}
+        initialHeight={initialFrameHeight}
         onHeight={onFrameHeight}
         onDocument={onFrameDocument}
       >
@@ -434,6 +441,7 @@ const NodeContent = memo(function NodeContent({
               accent={accent}
               canvasNavigation={canvasNavigation}
               data={data}
+              initialHeight={initialFrameHeight}
               onHeight={onFrameHeight}
               onDocument={onFrameDocument}
             />
@@ -471,6 +479,7 @@ const NodeContent = memo(function NodeContent({
           detail={detail}
           compact={compact}
           canvasNavigation={canvasNavigation}
+          initialHeight={initialFrameHeight}
           onHeight={onFrameHeight}
           onDocument={onFrameDocument}
         />

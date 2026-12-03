@@ -1,7 +1,7 @@
 import semverGte from "semver/functions/gte.js";
 import semverValid from "semver/functions/valid.js";
 import { sdk } from "@/lib/sdk";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { ExperimentalPluginBrowserPage } from "@omnyo/plugin-sdk";
 import type { OmnyoDesktopBrowserApi } from "@omnyo/desktop-contract";
 import { getDesktopBrowserApi, getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
@@ -10,6 +10,7 @@ import {
   type PluginBrowserToolbarActionSlot,
 } from "@/lib/plugin-slots";
 import { PluginSlotMount } from "./PluginSlotMount";
+import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 
 interface CreatePluginBrowserPageArgs {
   desktopBrowser: OmnyoDesktopBrowserApi | null;
@@ -143,6 +144,9 @@ export function PluginBrowserToolbarActions({
   isCompactViewport: boolean;
 }) {
   const { browserToolbarActions } = usePluginSlots();
+  useEffect(() => {
+    activatePluginDeferredSurface("browser");
+  }, []);
 
   if (browserToolbarActions.length === 0) return null;
 

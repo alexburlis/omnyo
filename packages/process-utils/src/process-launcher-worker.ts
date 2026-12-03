@@ -93,6 +93,7 @@ port.on("message", (message: unknown) => {
     signal: controller.signal,
     ...(request.timeout === null ? {} : { timeout: request.timeout }),
     ...(request.input === null ? {} : { input: request.input }),
+    ...(request.qosClamp === undefined ? {} : { qosClamp: request.qosClamp }),
     ...(request.streamStderr
       ? {
           onStderr: (chunk: string) =>

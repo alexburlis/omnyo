@@ -3,6 +3,8 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +14,7 @@ import type { Board, CanvasNode } from "../contract";
 import type { SourceState } from "../source-contract";
 import { updateIsland } from "../lib/composition";
 import {
+  edgeGeometry,
   edgePath,
   islandHeaderKey,
   layoutBoard,
@@ -22,11 +25,16 @@ import {
   type IslandFrame,
   type Rect,
 } from "../lib/layout";
+import { mergeVisibleWithHysteresis } from "../lib/spatial";
 import type { SemanticDetail } from "../lib/semantic";
 import { rememberHeights, rememberedHeights, type MeasuredHeight } from "../lib/measured-heights";
 import { frameCount, measureKey } from "../lib/node-rendering";
+import { useEdgeLayerRegistrar } from "./edges-canvas";
+import { supportsCanvas2d } from "./grid-canvas";
 import { NodeCard, type NodeActions, type NodeWorkspace } from "./node";
 import { observeResize } from "./observer-pool";
+
+export const NO_CULL_NODE_THRESHOLD = 120;
 
 export const measurementBudget = { frames: 6, total: 16 };
 
@@ -287,6 +295,7 @@ export interface BoardLayerProps {
   showContentAtAnyZoom?: boolean;
   eager?: boolean;
   sourcesLoaded: boolean;
+  worldOffset?: { x: number; y: number };
   onNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string): void;
   onIslandPointerDown(event: ReactPointerEvent<HTMLElement>, frame: IslandFrame): void;
 }
@@ -313,9 +322,15 @@ export function BoardLayer({
   showContentAtAnyZoom,
   eager = false,
   sourcesLoaded,
+  worldOffset,
   onNodePointerDown,
   onIslandPointerDown,
 }: BoardLayerProps) {
+  const layerId = useId();
+  const edgeRegistrar = useEdgeLayerRegistrar();
+  const useCanvasEdges = supportsCanvas2d() && edgeRegistrar !== null;
+  const visibleCullRef = useRef<ReadonlySet<string>>(new Set());
+
   const { layout, ordered, emphases, nodeIslands } = layer;
   const loadedSources = sourcesLoaded ? sources : null;
   const keys = useMemo(() => measurementKeys(layer, loadedSources), [layer, loadedSources]);
@@ -337,13 +352,58 @@ export function BoardLayer({
     [eager, interacting, layer, keys, board.threadId],
   );
 
-  const edges = useMemo(
+  const edgeGeometries = useMemo(
     () =>
-      board.edges
-        .map((edge) => ({ edge, path: edgePath(edge, layout) }))
-        .filter((entry) => entry.path !== null),
+      board.edges.flatMap((edge) => {
+        const geom = edgeGeometry(edge, layout);
+
+        return geom === null ? [] : [geom];
+      }),
     [board.edges, layout],
   );
+
+  useLayoutEffect(() => {
+    if (!useCanvasEdges || edgeRegistrar === null) return;
+    edgeRegistrar.setLayer(layerId, board.edges, layout, edgeGeometries, worldOffset);
+
+    return () => edgeRegistrar.removeLayer(layerId);
+  }, [useCanvasEdges, edgeRegistrar, layerId, board.edges, layout, edgeGeometries, worldOffset]);
+
+  const edges = useMemo(
+    () =>
+      useCanvasEdges
+        ? []
+        : board.edges.flatMap((edge) => {
+            const path = edgePath(edge, layout);
+
+            return path === null ? [] : [{ edge, path }];
+          }),
+    [useCanvasEdges, board.edges, layout],
+  );
+
+  const visibleNodeIds = useMemo(() => {
+    if (cullWindow === null || ordered.length <= NO_CULL_NODE_THRESHOLD) return null;
+
+    const exitWindow: Rect = {
+      x: cullWindow.x - cullWindow.width * 0.25,
+      y: cullWindow.y - cullWindow.height * 0.25,
+      width: cullWindow.width * 1.5,
+      height: cullWindow.height * 1.5,
+    };
+
+    const next = mergeVisibleWithHysteresis(
+      layout.nodes,
+      cullWindow,
+      exitWindow,
+      visibleCullRef.current,
+    );
+
+    visibleCullRef.current = next;
+
+    return next;
+  }, [cullWindow, ordered.length, layout.nodes]);
+
+  const imageZoomTier = zoom <= 0.65 ? 0.5 : zoom <= 1.35 ? 1 : 2;
 
   const noopSelect = useCallback(() => {}, []);
 
@@ -375,9 +435,9 @@ export function BoardLayer({
           onActivate={(entry) => onSelectIsland?.(entry.id)}
         />
       ))}
-      <svg className="cnv-edges" width={1} height={1} aria-hidden="true">
-        {edges.map(({ edge, path }) =>
-          path === null ? null : (
+      {useCanvasEdges ? null : (
+        <svg className="cnv-edges" width={1} height={1} aria-hidden="true">
+          {edges.map(({ edge, path }) => (
             <g key={`${edge.from}-${edge.to}`} data-edge-from={edge.from} data-edge-to={edge.to}>
               <path d={path.d} />
               {edge.label === null ? null : (
@@ -386,9 +446,9 @@ export function BoardLayer({
                 </text>
               )}
             </g>
-          ),
-        )}
-      </svg>
+          ))}
+        </svg>
+      )}
       {ordered.map((node) => {
         const rect = layout.nodes.get(node.id);
         const frame = nodeIslands.get(node.id);
@@ -399,11 +459,11 @@ export function BoardLayer({
         const isPending = pending.has(node.id);
 
         const inCull =
-          cullWindow === null ||
+          visibleNodeIds === null ||
           selected === node.id ||
           Boolean(node.conversation) ||
           isPending ||
-          rectsIntersect(rect, cullWindow);
+          visibleNodeIds.has(node.id);
 
         if (!inCull) return null;
 
@@ -422,7 +482,7 @@ export function BoardLayer({
             trackUnit={trackUnit}
             emphasis={emphasis}
             canvasNavigation
-            zoom={zoom}
+            zoom={node.kind === "image" ? imageZoomTier : zoom}
             detail={detail}
             sourceById={sourceById}
             change={change}
@@ -458,12 +518,11 @@ export function BoardLayer({
               emphasis={emphasis}
               canvasNavigation
               zoom={
-                detail === undefined ||
-                node.kind === "image" ||
-                node.kind === "video" ||
-                selected === node.id
-                  ? zoom
-                  : 1
+                node.kind === "image"
+                  ? imageZoomTier
+                  : detail === undefined || node.kind === "video" || selected === node.id
+                    ? zoom
+                    : 1
               }
               detail={detail}
               showContentAtAnyZoom={showContentAtAnyZoom}

@@ -498,6 +498,9 @@ export function ProfileWebViewScreen() {
         hideKeyboardAccessoryView
         allowsBackForwardNavigationGestures={false}
         bounces={false}
+        overScrollMode="never"
+        setBuiltInZoomControls={false}
+        setDisplayZoomControls={false}
         pullToRefreshEnabled={false}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveDataDirSkillsRootPath } from "@omnyo/config/skill-storage-paths";
 import { resolveBundledNpxCli } from "@omnyo/plugin-build";
+import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
 import type { RegistrySkillStage } from "@omnyo/server-contract";
 import matter from "gray-matter";
 import { ApiError } from "../../errors.js";
@@ -109,11 +110,15 @@ async function runRegistrySkillsCli(args: {
   });
 
   return new Promise((resolve) => {
-    const child = spawn(
-      invocation.command,
-      invocation.args,
-      invocation.options,
-    );
+    const launch = resolveWorkloadQosLaunch({
+      command: invocation.command,
+      args: invocation.args,
+      cwd: invocation.options.cwd,
+      env: invocation.options.env,
+      qosClamp: "utility",
+    });
+
+    const child = spawn(launch.command, launch.args, invocation.options);
 
     let stdout = "";
     let stderr = "";

@@ -53,6 +53,9 @@ const testState = vi.hoisted(() => {
   return {
     defaultKeybindings,
     keybindingOverrides: [] as AppKeybindingOverrides,
+    desktop: null as {
+      onShortcutHintInterrupted(listener: () => void): () => void;
+    } | null,
     mutate:
       vi.fn<
         (
@@ -83,7 +86,7 @@ vi.mock("@/hooks/mutations/settings-mutations", () => ({
 }));
 
 vi.mock("@/lib/omnyo-desktop", () => ({
-  getOmnyoDesktopInfo: () => null,
+  getOmnyoDesktopInfo: () => testState.desktop,
 }));
 
 vi.mock("@/components/ui/app-toast", () => ({
@@ -112,15 +115,21 @@ function Harness() {
   );
 }
 
-function holdCommand() {
-  fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+const commandKey = { key: "Meta", code: "MetaLeft", metaKey: true };
+
+function advanceTime(ms: number) {
   act(() => {
-    vi.advanceTimersByTime(800);
+    vi.advanceTimersByTime(ms);
   });
 }
 
+function holdCommand() {
+  fireEvent.keyDown(window, commandKey);
+  advanceTime(4001);
+}
+
 function releaseCommand() {
-  fireEvent.keyUp(window, { key: "Meta", metaKey: false });
+  fireEvent.keyUp(window, { ...commandKey, metaKey: false });
 }
 
 beforeEach(() => {
@@ -149,6 +158,7 @@ afterEach(() => {
   testState.mutate.mockReset();
   testState.toastSuccess.mockReset();
   testState.keybindingOverrides = [];
+  testState.desktop = null;
   onNewThread.mockReset();
   onSearch.mockClear();
 });
@@ -158,7 +168,11 @@ describe("AppCommandShortcutOverlay", () => {
     render(<Harness />);
     expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
 
-    holdCommand();
+    fireEvent.keyDown(window, commandKey);
+    advanceTime(4000);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
+    advanceTime(1);
 
     const sheet = screen.getByTestId("app-shortcut-sheet");
     expect(sheet.textContent).toContain("New thread");
@@ -171,6 +185,79 @@ describe("AppCommandShortcutOverlay", () => {
 
     releaseCommand();
     expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+  });
+
+  it("does not show hints after a Cmd tap or Cmd+R", () => {
+    render(<Harness />);
+
+    fireEvent.keyDown(window, commandKey);
+    releaseCommand();
+    advanceTime(4001);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+
+    const reloadKey = { key: "r", code: "KeyR", metaKey: true };
+    fireEvent.keyDown(window, commandKey);
+    fireEvent.keyDown(window, reloadKey);
+    fireEvent.keyUp(window, reloadKey);
+    fireEvent.keyDown(window, { ...commandKey, repeat: true });
+    advanceTime(4001);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    releaseCommand();
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+  });
+
+  it("rejects Cmd pressed while a letter is already held", () => {
+    render(<Harness />);
+
+    const letterKey = { key: "r", code: "KeyR" };
+    fireEvent.keyDown(window, letterKey);
+    fireEvent.keyDown(window, commandKey);
+    fireEvent.keyUp(window, { ...letterKey, metaKey: true });
+    advanceTime(4001);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    releaseCommand();
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+  });
+
+  it("cancels a Cmd hold when Electron handles reload before the page sees R", () => {
+    const subscription = vi.fn<(listener: () => void) => () => void>();
+    const unsubscribe = vi.fn();
+    subscription.mockReturnValue(unsubscribe);
+    testState.desktop = { onShortcutHintInterrupted: subscription };
+    const { unmount } = render(<Harness />);
+
+    fireEvent.keyDown(window, commandKey);
+    advanceTime(3999);
+
+    for (const [interrupt] of subscription.mock.calls) act(interrupt);
+    advanceTime(4001);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    releaseCommand();
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the hold when the other Cmd key is pressed", () => {
+    render(<Harness />);
+
+    fireEvent.keyDown(window, commandKey);
+    advanceTime(3999);
+    const rightCommandKey = { ...commandKey, code: "MetaRight" };
+    fireEvent.keyDown(window, rightCommandKey);
+    fireEvent.keyUp(window, rightCommandKey);
+    advanceTime(4001);
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    releaseCommand();
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
   });
 
   it("⌘-clicking a marked control rebinds it in place instead of running it", () => {

@@ -37,7 +37,7 @@ import { Outline } from "./outline";
 import { EditorWorkbench, type WorkbenchMode } from "./editor";
 import { useWorkspaceEditor } from "./workspace-data";
 import { readRenderReports } from "./render-report";
-import { useRenderReporting } from "./render-reporting";
+import { useInteractionPause, useRenderReporting } from "./render-reporting";
 import { resizeFlow } from "../lib/resize";
 import { useUndoable } from "./undo";
 
@@ -312,6 +312,7 @@ export function BoardView({
   const [linkState, setLinkState] = useState<ProjectLinkState>({ kind: "unlinked" });
   const linkRequestRef = useRef(0);
   const mountedRef = useRef(true);
+  const pauseController = useInteractionPause();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -619,6 +620,7 @@ export function BoardView({
     root: body,
     report: reportRender,
     enabled: board !== null,
+    pauseController,
     onError: () => setActionError("Render verification could not report. Try Verify again."),
   });
 
@@ -1013,6 +1015,7 @@ export function BoardView({
               onWidthChange={resize}
               onCommands={setCommands}
               onCreatePrompt={createPrompt}
+              onInteractingChange={pauseController.setPaused}
               topInset={topInset}
             />
           )}

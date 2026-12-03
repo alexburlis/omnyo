@@ -39,6 +39,39 @@ export type PrivateDesktopUpdateRuntime =
   | { kind: "owned"; child: ChildProcess; dataDir: string; serverUrl: string }
   | { kind: "remote-only" | "attached" | "unknown" };
 
+export function resolvePrivateDesktopUpdateRuntime(args: {
+  targetKind: "builtin" | "connect" | "custom" | undefined;
+  currentRuntime: {
+    ownership: "spawned" | "attached";
+    child: ChildProcess | null;
+    serverUrl: string;
+  } | null;
+  builtinDataDir: string | null;
+}): PrivateDesktopUpdateRuntime {
+  if (args.currentRuntime === null) {
+    return args.targetKind !== "builtin"
+      ? { kind: "remote-only" }
+      : { kind: "unknown" };
+  }
+
+  if (args.currentRuntime.ownership !== "spawned") {
+    return args.targetKind !== "builtin"
+      ? { kind: "remote-only" }
+      : { kind: "attached" };
+  }
+
+  if (args.currentRuntime.child === null || args.builtinDataDir === null) {
+    return { kind: "unknown" };
+  }
+
+  return {
+    kind: "owned",
+    child: args.currentRuntime.child,
+    dataDir: args.builtinDataDir,
+    serverUrl: args.currentRuntime.serverUrl,
+  };
+}
+
 const journalSchema = z
   .object({
     schema: z.literal(1),

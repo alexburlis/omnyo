@@ -17,6 +17,7 @@ import {
   installNativeShellForTest,
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
+import { APP_OVERLAY_LAYER } from "./app-overlay-layers";
 import {
   Sidebar,
   SidebarCollapsibleBody,
@@ -564,20 +565,12 @@ function getMobilePanel(): HTMLElement | null {
   return panel instanceof HTMLElement ? panel : null;
 }
 
-const SHELF_OPEN_TRANSLATE = "360px";
+const DRAWER_OPEN_TRANSLATE = "0px";
 
-const SHELF_CLOSED_TRANSLATE = "0px";
+const DRAWER_CLOSED_TRANSLATE = "-360px";
 
-function getShelfRevealTranslate(): string {
-  const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
-
-  return backdrop instanceof HTMLElement ? backdrop.style.translate : "";
-}
-
-function getShelfInsetTranslate(): string {
-  const inset = document.querySelector('[data-sidebar="inset"]');
-
-  return inset instanceof HTMLElement ? inset.style.translate : "";
+function getDrawerPanelTranslate(): string {
+  return getMobilePanel()?.style.translate ?? "";
 }
 
 const MOBILE_REALIZE_TIMEOUT_MS = 1000;
@@ -694,7 +687,7 @@ describe("mobile sidebar deferred realization", () => {
       });
       const panel = getMobilePanel();
       panelStyledForSlideInTap =
-        getShelfRevealTranslate() === SHELF_OPEN_TRANSLATE;
+        getDrawerPanelTranslate() === DRAWER_OPEN_TRANSLATE;
       realizedInTapFlush =
         panel?.textContent?.includes("Sidebar content") ?? false;
     });
@@ -742,33 +735,54 @@ describe("mobile sidebar deferred realization", () => {
   });
 });
 
-describe("mobile sidebar shelf stacking", () => {
-  it("keeps the panel beneath the page and moves the page to reveal it", () => {
+describe("mobile sidebar glass overlay stacking", () => {
+  it("slides the translucent glass panel over the stationary page", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
     settleMobileRealization();
 
     const panel = getMobilePanel();
+    const sidebar = panel?.querySelector('[data-sidebar="sidebar"]');
+    const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
     const inset = document.querySelector('[data-sidebar="inset"]');
 
-    if (!(inset instanceof HTMLElement) || panel === null) {
-      throw new Error("Expected a compact panel and page inset");
+    if (
+      !(inset instanceof HTMLElement) ||
+      !(sidebar instanceof HTMLElement) ||
+      panel === null
+    ) {
+      throw new Error(
+        "Expected a compact panel, inner sidebar, and page inset",
+      );
     }
 
-    expect(panel.className).toContain("z-0");
-    expect(panel.className).toContain("data-[side=left]:border-r");
-    expect(inset.className).toContain("max-md:z-30");
-    expect(inset.className).toContain("motion-reduce:transition-none!");
+    expect(panel.style.zIndex).toBe(
+      String(APP_OVERLAY_LAYER.mobileSidebarPanel),
+    );
+    expect(backdrop.style.zIndex).toBe(
+      String(APP_OVERLAY_LAYER.mobileSidebarBackdrop),
+    );
+    expect(backdrop.className).toContain("bg-(--material-drawer-scrim)");
+    expect(panel.className).toContain("-translate-x-full");
+    expect(panel.className).toContain("data-[state=open]:translate-x-0");
+    expect(panel.className).toContain("rounded-r-2xl");
+    expect(panel.className).toContain("bg-sidebar");
+    expect(sidebar.className).not.toContain("bg-sidebar");
+    expect(inset.className).not.toContain(
+      "data-[sidebar-shelf=open]:translate-x-",
+    );
     expect(inset.dataset.sidebarShelf).toBe("closed");
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     settleMobileToggle();
 
     expect(inset.dataset.sidebarShelf).toBe("open");
-    expect(getMobilePanel()?.style.translate).toBe("");
+    expect(inset.style.translate).toBe("");
+    expect(backdrop.style.translate).toBe("");
+    expect(panel.style.translate).toBe("");
   });
 
-  it("keeps the center pane square for both shelves", () => {
+  it("keeps the center pane square for both panels", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
     settleMobileRealization();
@@ -824,35 +838,34 @@ describe("mobile sidebar persistence", () => {
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
     const inset = document.querySelector('[data-sidebar="inset"]');
 
-    if (!(inset instanceof HTMLElement)) {
-      throw new Error("Expected a page inset");
+    if (!(inset instanceof HTMLElement) || panel === null) {
+      throw new Error("Expected a compact panel and page inset");
     }
 
-    const shelfStatesAtDragStyleClear: string[] = [];
-    const removeInsetAttribute = inset.removeAttribute.bind(inset);
-    vi.spyOn(inset, "removeAttribute").mockImplementation((name) => {
+    const panelStatesAtDragStyleClear: string[] = [];
+    const removePanelAttribute = panel.removeAttribute.bind(panel);
+    vi.spyOn(panel, "removeAttribute").mockImplementation((name) => {
       if (name === "data-vaul-animate") {
-        shelfStatesAtDragStyleClear.push(
-          inset.dataset.sidebarShelf ?? "missing",
-        );
+        panelStatesAtDragStyleClear.push(panel.dataset.state ?? "missing");
       }
 
-      removeInsetAttribute(name);
+      removePanelAttribute(name);
     });
-    expect(panel?.dataset.state).toBe("open");
+    expect(panel.dataset.state).toBe("open");
 
     fireTouch(backdrop, "touchstart", createTouch(360, 160));
     fireTouch(window, "touchmove", createTouch(180, 164));
     fireTouchEnd(window, createTouch(180, 164));
-    expect(inset.getAttribute("data-vaul-animate")).toBe("false");
+    expect(panel.getAttribute("data-vaul-animate")).toBe("false");
+    expect(inset.style.translate).toBe("");
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
     ]);
     settleMobileToggle();
 
-    expect(panel?.dataset.state).toBe("closed");
+    expect(panel.dataset.state).toBe("closed");
     expect(shell.messages()).toHaveLength(1);
-    expect(shelfStatesAtDragStyleClear).toEqual(["closed"]);
+    expect(panelStatesAtDragStyleClear).toEqual(["closed"]);
     act(() => {
       vi.advanceTimersByTime(400);
     });
@@ -922,13 +935,19 @@ describe("mobile sidebar persistence", () => {
     expect(closedPanel?.className).not.toContain("invisible");
 
     const inset = document.querySelector('[data-sidebar="inset"]');
-    expect(inset?.hasAttribute("inert")).toBe(false);
+
+    if (!(inset instanceof HTMLElement)) {
+      throw new Error("Expected a page inset");
+    }
+
+    expect(inset.hasAttribute("inert")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     const openingPanel = getMobilePanel();
     expect(openingPanel?.dataset.state).toBe("closed");
-    expect(getShelfInsetTranslate()).toBe(SHELF_OPEN_TRANSLATE);
+    expect(getDrawerPanelTranslate()).toBe(DRAWER_OPEN_TRANSLATE);
+    expect(inset.style.translate).toBe("");
     settleMobileToggle();
 
     const openPanel = getMobilePanel();
@@ -942,12 +961,13 @@ describe("mobile sidebar persistence", () => {
       expect(sibling.hasAttribute("inert")).toBe(false);
     }
 
-    expect(inset?.hasAttribute("inert")).toBe(false);
+    expect(inset.hasAttribute("inert")).toBe(false);
 
     fireEvent.click(backdrop);
     const closingPanel = getMobilePanel();
     expect(closingPanel?.dataset.state).toBe("open");
-    expect(getShelfInsetTranslate()).toBe(SHELF_CLOSED_TRANSLATE);
+    expect(getDrawerPanelTranslate()).toBe(DRAWER_CLOSED_TRANSLATE);
+    expect(inset.style.translate).toBe("");
 
     settleMobileToggle();
 
@@ -1053,7 +1073,7 @@ describe("mobile sidebar persistence", () => {
 
     fireEvent.click(trigger);
     expect(getMobilePanel()?.dataset.state).toBe("open");
-    expect(getShelfRevealTranslate()).toBe(SHELF_CLOSED_TRANSLATE);
+    expect(getDrawerPanelTranslate()).toBe(DRAWER_CLOSED_TRANSLATE);
 
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("closed");

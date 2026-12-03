@@ -1,16 +1,20 @@
 import { startEventLoopDelaySampler } from "@omnyo/process-utils";
 import type { ServerLogger } from "../../types.js";
 import { takeEventLoopWorkWindowSnapshot } from "./event-loop-work.js";
-import { startStallResourceTrace } from "./stall-resource-trace.js";
+import {
+  startStallResourceTrace,
+  type ProcessQosState,
+} from "./stall-resource-trace.js";
 
 export interface EventLoopStallMonitorOptions {
-  logger: Pick<ServerLogger, "info">;
+  logger: Pick<ServerLogger, "info"> & Partial<Pick<ServerLogger, "error">>;
   now?: () => number;
   thresholdMs?: number | (() => number);
   resourceSamplerPath?: string;
 }
 
 export interface EventLoopStallMonitor {
+  getProcessQosState: () => ProcessQosState | null;
   stop: () => void;
 }
 
@@ -20,7 +24,14 @@ export function startEventLoopStallMonitor(
   const resourceTrace =
     options.resourceSamplerPath === undefined
       ? undefined
-      : startStallResourceTrace(options.resourceSamplerPath);
+      : startStallResourceTrace(options.resourceSamplerPath, {
+          onClampedDetected: (qos) => {
+            options.logger.error?.(
+              { processQos: qos },
+              "Omnyo server is clamped to macOS Utility/Background QoS (launchd spawn type=daemon). Reload the LaunchAgent or re-enroll with ProcessType=Interactive so control-plane requests run at Interactive priority.",
+            );
+          },
+        });
 
   const now = options.now ?? Date.now;
 
@@ -59,6 +70,9 @@ export function startEventLoopStallMonitor(
   });
 
   return {
+    getProcessQosState() {
+      return resourceTrace?.getProcessQosState() ?? null;
+    },
     stop() {
       monitor.stop();
       resourceTrace?.stop();

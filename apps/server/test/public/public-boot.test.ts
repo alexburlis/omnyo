@@ -3,6 +3,7 @@ import {
   BOOT_PART_NAMES,
   BOOT_PART_PATHS,
   bootResponseSchema,
+  pluginListResponseSchema,
   type BootPartName,
 } from "@omnyo/server-contract";
 import {
@@ -170,5 +171,54 @@ describe("/api/v1/boot", () => {
       const second = await readBoot(harness, "/api/v1/boot?parts=hosts");
 
       expect(second.serverIdentity).toBe(first.serverIdentity);
+    }));
+
+  it("forwards compact boot headers to strip default keybindings", () =>
+    withTestHarness(async (harness) => {
+      const boot = await readBoot(
+        harness,
+        "/api/v1/boot?parts=systemConfig,hosts",
+        { "x-omnyo-boot-compact": "1" },
+      );
+
+      expect(boot.parts.systemConfig?.status).toBe(200);
+      expect(boot.parts.systemConfig?.body).toMatchObject({
+        defaultKeybindings: [],
+        keybindings: [],
+      });
+    }));
+
+  it("compacts plugins in compact boot while keeping full metadata on plain GET /api/v1/plugins", () =>
+    withTestHarness(async (harness) => {
+      const compactBoot = await readBoot(
+        harness,
+        "/api/v1/boot?parts=plugins",
+        { "x-omnyo-boot-compact": "1" },
+      );
+
+      expect(compactBoot.parts.plugins?.status).toBe(200);
+
+      const compactBody = pluginListResponseSchema.parse(
+        compactBoot.parts.plugins?.body,
+      );
+
+      expect(compactBody.compact).toBe(true);
+      expect(compactBody.plugins.length).toBeGreaterThan(0);
+
+      for (const plugin of compactBody.plugins) {
+        expect(plugin.source).toBe("");
+        expect(plugin.rootDir).toBe("");
+        expect(plugin.capabilities).toEqual([]);
+        expect(plugin.schedules).toEqual([]);
+      }
+
+      const full = await readIndividually(harness, "plugins");
+      expect(full.status).toBe(200);
+
+      const fullBody = pluginListResponseSchema.parse(full.body);
+
+      expect(fullBody.compact).toBeUndefined();
+      expect(fullBody.plugins[0]?.source).not.toBe("");
+      expect(fullBody.plugins[0]?.rootDir).not.toBe("");
     }));
 });

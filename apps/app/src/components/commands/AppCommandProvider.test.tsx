@@ -305,63 +305,59 @@ function dispatchShortcut(): KeyboardEvent {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   testState.calls.length = 0;
   testState.showKeyboardHints = true;
 });
 
 describe("AppCommandProvider", () => {
-  it("shares shortcut-hint modifier state after 700ms and clears it on release or blur", () => {
+  it("shares shortcut-hint modifier state after four seconds and clears it on release or blur", () => {
     vi.useFakeTimers();
     renderProvider(<ModifierState />);
 
     expect(screen.getByText("released")).toBeDefined();
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(699));
+    act(() => vi.advanceTimersByTime(4000));
     expect(screen.getByText("released")).toBeDefined();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.getByText("held")).toBeDefined();
     fireEvent.keyUp(window, { key: "Control" });
     expect(screen.getByText("released")).toBeDefined();
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("held")).toBeDefined();
     fireEvent.blur(window);
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
-  it("shows keyboard hints for either Command or Control on macOS", () => {
+  it("uses Command as the keyboard hint trigger on macOS", () => {
     vi.useFakeTimers();
     vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     renderProvider(<ModifierState />);
 
     fireEvent.keyDown(window, { key: "Meta", metaKey: true });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("held")).toBeDefined();
     fireEvent.keyUp(window, { key: "Meta" });
     expect(screen.getByText("released")).toBeDefined();
 
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(700));
-    expect(screen.getByText("held")).toBeDefined();
-    fireEvent.keyUp(window, { key: "Control" });
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
-  it("cancels pending hints but preserves revealed hints through shortcut dispatch", () => {
+  it("cancels pending and revealed hints while still dispatching shortcuts", () => {
     vi.useFakeTimers();
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     renderProvider(
       <>
         <ModifierState />
-        <Handler command="thread.jump.1" name="thread" result={true} />
+        <Handler command="thread.search" name="search" result={true} />
       </>,
     );
 
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(699));
+    act(() => vi.advanceTimersByTime(4000));
     fireEvent.keyDown(window, {
       key: "Shift",
       ctrlKey: true,
@@ -370,18 +366,14 @@ describe("AppCommandProvider", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(screen.getByText("released")).toBeDefined();
 
+    fireEvent.keyUp(window, { key: "Shift", ctrlKey: true });
     fireEvent.keyUp(window, { key: "Control" });
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("held")).toBeDefined();
-    fireEvent.keyDown(window, { key: "1", ctrlKey: true });
-    expect(testState.calls).toEqual(["thread"]);
-    expect(screen.getByText("held")).toBeDefined();
-    fireEvent.keyUp(window, { key: "1", ctrlKey: true });
-    expect(screen.getByText("held")).toBeDefined();
-    fireEvent.keyUp(window, { key: "Control" });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(testState.calls).toEqual(["search"]);
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
   it("tracks modifier holds and releases from controls that stop propagation", () => {
@@ -400,11 +392,10 @@ describe("AppCommandProvider", () => {
     const button = screen.getByRole("button", { name: "Collapse section" });
     button.focus();
     fireEvent.keyDown(button, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("held")).toBeDefined();
     fireEvent.keyUp(button, { key: "Control" });
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
   it("does not show keyboard hints when another modifier was held first", () => {
@@ -417,10 +408,9 @@ describe("AppCommandProvider", () => {
       ctrlKey: true,
       shiftKey: true,
     });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
 
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
   it("does not share shortcut-hint modifier state when keyboard hints are disabled", () => {
@@ -429,9 +419,8 @@ describe("AppCommandProvider", () => {
     renderProvider(<ModifierState />);
 
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(4001));
     expect(screen.getByText("released")).toBeDefined();
-    vi.useRealTimers();
   });
 
   it("presents the web-capable alias when the primary binding is desktop-only", () => {
