@@ -865,7 +865,12 @@ export class TunnelSession {
     const encoded = encodeFrame(frame);
 
     if (frame.type === "ws-open-ack") {
-      this.enqueueControl(frame.streamId, encoded, encoded.byteLength, compress);
+      this.enqueueControl(
+        frame.streamId,
+        encoded,
+        encoded.byteLength,
+        compress,
+      );
 
       return;
     }
