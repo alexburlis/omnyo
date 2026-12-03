@@ -453,7 +453,7 @@ try {
   assert.equal(state.acts[0].action, "archive", "Enter takes the card's primary action");
   assert.equal(state.acts[0].threadId, ready.id, "The action targets the focused card");
   assert.equal(state.acts[0].latch, entries[ready.id].latch, "The action carries the shown latch");
-  await feed.getByRole("button", { name: "Undo" }).waitFor();
+  await page.locator("[data-sonner-toaster]").getByRole("button", { name: "Undo" }).waitFor();
   result.checks.push("Enter archives a ready card at once and offers Undo");
 
   await page.keyboard.press("z");

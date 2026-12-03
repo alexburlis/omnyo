@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
+import { toast as sonnerToast } from "sonner";
 import {
   experimental_Icon as Icon,
   experimental_ProjectIcon as ProjectIcon,
@@ -145,6 +146,10 @@ import { useScrolledPast } from "../lib/scrolled-past.ts";
 import { useSubchatExpansion } from "../lib/subchat-expansion.ts";
 
 const COMPOSER_WAIT_MS = 3000;
+
+const MOVE_TOAST_ID = "chat-topics-inbox-move";
+
+const INSTANT_TOAST_CLASS = "omnyo-instant-toast";
 
 const EMPTY_SECTION: Readonly<Record<InboxSectionKey, string>> = {
   need: "Nothing needs you right now",
@@ -1471,11 +1476,32 @@ export function InboxFeed({
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (toast.kind === "none") return;
-    const timer = setTimeout(() => dispatchToast({ type: "CLEAR" }), UNDO_TOAST_MS);
+  const undoMoveRef = useRef<(shown: ToastState) => boolean>(() => false);
+  const moveToastShown = useRef(false);
 
-    return () => clearTimeout(timer);
+  useEffect(() => {
+    if (toast.kind === "none") {
+      if (moveToastShown.current) sonnerToast.dismiss(MOVE_TOAST_ID);
+      moveToastShown.current = false;
+
+      return;
+    }
+
+    const shown = toast;
+    const clear = () => dispatchToast({ type: "CLEAR_IF", id: shown.id });
+
+    moveToastShown.current = true;
+    sonnerToast.success(shown.text, {
+      id: MOVE_TOAST_ID,
+      className: INSTANT_TOAST_CLASS,
+      duration: UNDO_TOAST_MS,
+      action:
+        shown.kind === "undoable"
+          ? { label: "Undo", onClick: () => undoMoveRef.current(shown) }
+          : undefined,
+      onDismiss: clear,
+      onAutoClose: clear,
+    });
   }, [toast]);
 
   const load = inbox.load;
@@ -2208,12 +2234,12 @@ export function InboxFeed({
     return false;
   };
 
-  const undoLast = (): boolean => {
-    if (toast.kind !== "undoable") return false;
-    const move = toast.move;
-    const finish = toast.restore === null ? null : inbox.preview(toast.restore);
+  const undoMove = (shown: ToastState): boolean => {
+    if (shown.kind !== "undoable") return false;
+    const move = shown.move;
+    const finish = shown.restore === null ? null : inbox.preview(shown.restore);
 
-    dispatchToast({ type: "CLEAR" });
+    dispatchToast({ type: "CLEAR_IF", id: shown.id });
 
     void (async () => {
       const outcome = await undoAfter(move, (moveId) => {
@@ -2224,15 +2250,17 @@ export function InboxFeed({
 
       finish?.();
 
-      if (outcome === null) return;
+      if (outcome === null || outcome.kind === "done") return;
 
-      if (outcome.kind === "done")
-        dispatchToast({ type: "SHOW", toast: { kind: "confirmed", id: Symbol(), text: "Undone" } });
-      else setNotice(outcome.kind === "refused" ? outcome.message : "Couldn't undo. Try again.");
+      setNotice(outcome.kind === "refused" ? outcome.message : "Couldn't undo. Try again.");
     })();
 
     return true;
   };
+
+  useLayoutEffect(() => {
+    undoMoveRef.current = undoMove;
+  });
 
   const archiveBulk = async (entries: readonly InboxEntry[]) => {
     setOverlay(null);
@@ -2360,7 +2388,7 @@ export function InboxFeed({
       case "escape":
         return escape();
       case "undo":
-        return undoLast();
+        return undoMove(toast);
       case "bulk":
         openBulk();
 
@@ -2532,22 +2560,6 @@ export function InboxFeed({
 
   const toolbar = (
     <>
-      {toast.kind === "none" ? null : (
-        <div className="ctf-bar" role="status">
-          <Icon
-            name={toast.text === "Undone" ? "RotateCcw" : "CircleCheck"}
-            aria-hidden
-            className="ctf-bar-icon"
-          />
-          <span className="ctf-bar-text">{toast.text}</span>
-          {toast.kind !== "undoable" ? null : (
-            <button type="button" className="ctf-row-act" aria-keyshortcuts="Z" onClick={undoLast}>
-              Undo
-              <kbd>Z</kbd>
-            </button>
-          )}
-        </div>
-      )}
       {notice === null ? null : (
         <p role="alert" className="ctf-notice">
           <Icon name="AlertCircle" aria-hidden className="ctf-notice-icon" />
