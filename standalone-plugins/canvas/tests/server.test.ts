@@ -245,11 +245,50 @@ describe("canvas mode", () => {
     expect(canvas.instructions).toBe(instructions);
     expect(canvas.instructions).toContain("For dashboards, use canvas_compose by default");
     expect(canvas.instructions).toContain("keep primary evidence and useful comparisons visible");
+
+    for (const brief of [instructions, introduction]) {
+      expect(brief).toContain("menus for secondary actions");
+      expect(brief).toContain("tabs for alternate views");
+      expect(brief).toContain("filters to narrow lists");
+      expect(brief).toContain("canvas-surface");
+      expect(brief).toContain("canvas-popover");
+      expect(brief).toContain(
+        "linked selection across modules, pinnable tooltips, and what-if controls",
+      );
+      expect(brief).toContain("canvas_verify({})");
+      expect(brief.length).toBeLessThanOrEqual(4096);
+    }
+
     expect(canvas.instructions).toContain("group modules into islands");
     expect(canvas.instructions).toContain('flow "bento"');
     expect(canvas.instructions).toContain("canvas_verify({island})");
-    expect(instructions.length).toBeLessThanOrEqual(4096);
     expect(test.configure("plain")).toEqual({ tools: [], skills: [], instructions: offer });
+  });
+
+  it("checks the whole board for manual overlaps even without a connected render", async () => {
+    const test = await activeBoard("idle");
+    await test.tool(
+      toolNames.add,
+      {
+        nodes: [
+          { id: "first", kind: "note", title: "First", width: 620 },
+          { id: "second", kind: "note", title: "Second" },
+        ],
+      },
+      "thread-1",
+    );
+    await test.host.harness.callRpc("node.move", {
+      threadId: "thread-1",
+      id: "second",
+      position: { x: 432, y: 38 },
+    });
+    const result = await test.tool(toolNames.verify, {}, "thread-1");
+    expect(JSON.parse(String(result))).toMatchObject({
+      current: false,
+      geometry: "estimated",
+      unverified: 2,
+      overlaps: [["first", "second"]],
+    });
   });
 
   it("lets every other chat's agent turn Canvas on itself through the brief", () => {

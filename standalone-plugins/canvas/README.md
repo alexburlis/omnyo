@@ -262,12 +262,13 @@ and sources directly. Canvas reserves their measured footprint, so switching
 views does not move surrounding modules. Without authored views, existing HTML
 keeps its normal presentation.
 
-Keep primary comparisons visible for pan and zoom. Reserve content filters for
-large datasets. This guidance does not restrict the editor's form controls.
-Custom HTML, SVG, CSS and JavaScript remain available in sandboxed frames. Use
-[canvas-style](skills/canvas-style/SKILL.md) for a focused readability and
-composition pass. See [islands and bento](skills/canvas/SKILL.md#compose-dashboards-as-islands)
-for layout rules and manual-position behavior.
+Keep primary comparisons visible for pan and zoom. Custom HTML, SVG, CSS and
+JavaScript run in sandboxed frames. Use [interactive HTML patterns](skills/canvas/references/interactive-modules.md)
+for menus, tabs, filters, linked selections, pinnable tooltips, and what-if
+controls. Run `omnyo canvas verify` for board-wide overlap warnings. Use
+`canvas-surface` for a neutral 6% tint when content needs grouping and
+`canvas-popover` for an opaque menu. See [canvas-style](skills/canvas-style/SKILL.md)
+and [islands and bento](skills/canvas/SKILL.md#compose-dashboards-as-islands).
 
 ## Connect source data
 

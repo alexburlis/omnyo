@@ -1,4 +1,5 @@
 import { memo, useId } from "react";
+import { PublishedValue } from "./published-value";
 import type { Dataset, NodeBinding, SourceRecord } from "../source-contract";
 
 export interface BoundModuleProps {
@@ -37,7 +38,23 @@ function cellText(
   return numberFormatter.format(numeric);
 }
 
-const DataTable = memo(function DataTable({ dataset }: { dataset: Dataset }) {
+const DataTable = memo(function DataTable({
+  dataset,
+  rowKey,
+}: {
+  dataset: Dataset;
+  rowKey?: string;
+}) {
+  const seen = new Map<string, number>();
+
+  const rows = dataset.rows.slice(0, 100).map((row, index) => {
+    const key = JSON.stringify(rowKey === undefined ? index : (row[rowKey] ?? index));
+    const occurrence = seen.get(key) ?? 0;
+    seen.set(key, occurrence + 1);
+
+    return { row, key: `${key}/${occurrence}` };
+  });
+
   return (
     <>
       <table className="cnv-module-table">
@@ -51,10 +68,12 @@ const DataTable = memo(function DataTable({ dataset }: { dataset: Dataset }) {
           </tr>
         </thead>
         <tbody>
-          {dataset.rows.slice(0, 100).map((row, index) => (
-            <tr key={index}>
+          {rows.map(({ row, key }) => (
+            <tr key={key}>
               {dataset.columns.map((column) => (
-                <td key={column.key}>{cellText(row[column.key], column.format)}</td>
+                <td key={column.key}>
+                  <PublishedValue value={cellText(row[column.key], column.format)} />
+                </td>
               ))}
             </tr>
           ))}
@@ -151,7 +170,7 @@ export const BoundModule = memo(function BoundModule({
       {dataset.rows.length === 0 ? (
         <p>No rows in this source window.</p>
       ) : binding.view === "table" ? (
-        <DataTable dataset={dataset} />
+        <DataTable key={dataset.sourceId} dataset={dataset} rowKey={xColumn?.key} />
       ) : !numeric ? (
         <p>Choose a numeric column for this module.</p>
       ) : binding.view === "metric" ? (
@@ -160,7 +179,10 @@ export const BoundModule = memo(function BoundModule({
             {numeric.label}
           </div>
           <div className="text-[34px] font-semibold leading-[1.15] tracking-[-0.035em]">
-            {cellText(dataset.rows[0]?.[numeric.key], binding.format)}
+            <PublishedValue
+              key={`${dataset.sourceId}/${numeric.key}`}
+              value={cellText(dataset.rows[0]?.[numeric.key], binding.format)}
+            />
           </div>
           {dataset.provenance.unit ? (
             <div className="cnv-module-meta">{dataset.provenance.unit}</div>
@@ -245,7 +267,7 @@ export const BoundModule = memo(function BoundModule({
           </svg>
           <details className="cnv-module-note">
             <summary>Read values as a table</summary>
-            <DataTable dataset={dataset} />
+            <DataTable key={dataset.sourceId} dataset={dataset} rowKey={xColumn?.key} />
           </details>
         </>
       )}

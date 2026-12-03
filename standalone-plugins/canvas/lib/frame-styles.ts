@@ -2,6 +2,7 @@ export const canvasFrameStyles = `
 :where(*) {
   box-sizing: border-box;
 }
+:where(html) { overflow: hidden; }
 :where(html, body) {
   margin: 0;
   background: transparent;
@@ -14,6 +15,16 @@ export const canvasFrameStyles = `
   display: flow-root;
   --canvas-gap: 16px;
   --canvas-chart-height: 200px;
+  --canvas-surface-tint: 6%;
+}
+:where(.canvas-surface, .canvas-popover) { border-radius: var(--radius, 8px); }
+:where(.canvas-surface) {
+  background-color: color-mix(in srgb, var(--foreground) var(--canvas-surface-tint), transparent);
+}
+:where(.canvas-popover) {
+  background-color: var(--card);
+  background-color: color-mix(in srgb, var(--foreground) var(--canvas-surface-tint), var(--card));
+  color: var(--card-foreground, var(--foreground));
 }
 :where(h1, h2, h3, h4, p, figure) {
   margin: 0;
@@ -75,6 +86,16 @@ export const canvasFrameStyles = `
 }
 :where(.canvas-metric) { min-width: 0; }
 :where(.canvas-label, .canvas-note, .canvas-caption) { color: var(--muted-foreground); font-size: 11px; }
+:where(.canvas-value, [data-canvas-value]) {
+  border-radius: 3px;
+  transition: background-color var(--motion-duration-fast, 150ms);
+}
+:where([data-canvas-value-changed]) {
+  background-color: color-mix(in srgb, var(--attention, var(--primary)) 24%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.canvas-value, [data-canvas-value]) { transition: none; }
+}
 :where(.canvas-value) {
   display: block;
   margin-block-start: 4px;

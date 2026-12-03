@@ -360,16 +360,17 @@
   border-radius: var(--radius);
   cursor: default;
   contain: layout style;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color var(--motion-duration-fast, 150ms) var(--motion-ease-standard, ease);
 }
 
-.cnv-node[data-change="new"] {
-  outline: 2px solid var(--success);
-  outline-offset: 2px;
+.cnv-node[data-change="new"]:not([data-change-seen]) {
+  outline-color: var(--success);
 }
 
-.cnv-node[data-change="updated"] {
-  outline: 2px solid var(--attention);
-  outline-offset: 2px;
+.cnv-node[data-change="updated"]:not([data-change-seen]) {
+  outline-color: var(--attention);
 }
 
 .cnv-node[data-selected="true"] {
@@ -392,6 +393,21 @@
   font-weight: 700;
   color: var(--background);
   background: var(--success);
+  transition: opacity var(--motion-duration-fast, 150ms) var(--motion-ease-standard, ease);
+}
+
+.cnv-node-flag[aria-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cnv-published-value {
+  border-radius: 3px;
+  transition: background-color var(--motion-duration-fast, 150ms);
+}
+
+.cnv-published-value[data-value-changed] {
+  background-color: color-mix(in srgb, var(--attention) 24%, transparent);
 }
 
 .cnv-node-flag[data-change="updated"] {
@@ -585,6 +601,16 @@
   z-index: 2;
   display: flex;
   gap: 6px;
+}
+
+.cnv-layout-warning {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--warning-text, var(--foreground));
+  background: var(--material-raised, var(--popover, var(--card)));
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
 
 .cnv-hud-zoom {
@@ -1102,6 +1128,9 @@
   }
 
   .cnv-world[data-animate="true"],
+  .cnv-node,
+  .cnv-node-flag,
+  .cnv-published-value,
   .cnv-node-head,
   .cnv-island-head,
   .cnv-island-label,

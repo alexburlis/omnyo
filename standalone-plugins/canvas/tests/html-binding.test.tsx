@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { BoundModule } from "../components/bound-module";
 import { frameData, frameDocument } from "../lib/frame-document";
 import { draftFields, draftFor } from "../lib/editor";
 import type { CanvasNode } from "../contract";
@@ -22,6 +24,43 @@ const visitors: Dataset = {
   rows: [{ hour: "12:00", requests: 41 }],
   revision: 9,
 };
+
+afterEach(cleanup);
+
+describe("published values", () => {
+  it("marks only the changed cell across a source refresh and row reorder", () => {
+    const before: Dataset = {
+      ...dataset,
+      rows: [
+        { hour: "12:00", requests: 41 },
+        { hour: "13:00", requests: 72 },
+      ],
+    };
+
+    const binding = { sourceId: dataset.sourceId, view: "table" } as const;
+    const view = render(<BoundModule binding={binding} dataset={before} />);
+    expect(view.container.querySelector("[data-value-changed]")).toBeNull();
+    view.rerender(
+      <BoundModule
+        binding={binding}
+        dataset={{
+          ...before,
+          revision: before.revision + 1,
+          rows: [
+            { hour: "13:00", requests: 72 },
+            { hour: "12:00", requests: 48 },
+          ],
+        }}
+      />,
+    );
+    const changed = screen.getByText("48");
+    expect(changed.hasAttribute("data-value-changed")).toBe(true);
+    expect(screen.getByText("72").hasAttribute("data-value-changed")).toBe(false);
+    expect(screen.getByText("12:00").hasAttribute("data-value-changed")).toBe(false);
+    fireEvent.pointerOver(changed);
+    expect(changed.hasAttribute("data-value-changed")).toBe(false);
+  });
+});
 
 describe("data-bound HTML modules", () => {
   it("accepts the html view with up to eight extra sources", () => {

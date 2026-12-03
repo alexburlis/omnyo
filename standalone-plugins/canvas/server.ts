@@ -1,4 +1,6 @@
 import { CanvasError } from "./lib/errors.ts";
+import { layoutBoard, moduleOverlaps } from "./lib/layout.ts";
+import { interactiveAuthoring } from "./lib/interactive-authoring.ts";
 import {
   describeBoard,
   describeNode,
@@ -55,12 +57,13 @@ import {
 export { rpcContract } from "./contract.ts";
 
 const guidelines = `- Show actual artifacts, charts and measured results on the board; explanations stay in chat. Use independent HTML/SVG modules with shared Canvas styles, images/videos, code/diffs and deliverable links. Never expose credentials. Do not add goal, status or progress notes: the chat already shows them.
-- Resume with canvas_show. Give nodes stable ids and sections. Archive superseded nodes. Name changed nodes in one short chat line.
+- Resume with canvas_show. Use stable node IDs and sections. Archive superseded nodes.
 - Inspect before changing existing modules: canvas_inspect returns authored content, field versions, sources and render evidence. Apply only intended fields with canvas_edit and expectedVersions, then canvas_verify. Missing/stale reports are unverified; open Canvas for current measurements. Human edits are protected. Legacy canvas_update is for agent-owned fields. Use canvas_history, canvas_undo and canvas_redo for attributed, conflict-safe changes.
 - For dashboards, use canvas_compose by default after adding independent nodes. Open with one lead takeaway, then group modules into islands: groups with an id and island {title, question, accent}, one reader question each, 3–8 modules, a distinct accent per neighbouring area. Inside an island use flow "bento" (2–4 columns): span the main chart 2, stack short notes beside it, fill every row. Put sources in a quiet footer island with surface "none". Act on the notes compose returns, check each island with canvas_verify({island}), and rearrange one island with canvas_compose({island}). Honor explicit layout requests.
-- Design for spatial reading: keep primary evidence and useful comparisons visible. Let readers pan and zoom rather than hide primary views in dropdowns/accordions. Use custom HTML/SVG/CSS/JS and native connectors. Authored views can provide overview/evidence/sources at different zoom levels; stable footprints preserve spatial anchors. Read the Canvas skill for the schema and semantic-zoom rules.
+- Design for spatial reading: keep primary evidence and useful comparisons visible. Use pan and zoom to explore. HTML views can show overview, evidence and sources at different zoom levels.
+${interactiveAuthoring}
 - Use canvas_sources/source/refresh/data for connected, read-only sources and typed module bindings. Keep dates, units, cohorts, provenance and freshness visible. Dataset refreshes preserve authored claims; recheck interpretations when evidence revisions change. Credentials stay in server settings through approved references only. Read the Canvas skill for source and history commands.
-- Read the canvas-style skill before composing or polishing a board. Accents identify areas; tone carries status. Module titles state the finding while the island question frames it. No boxes inside islands, no hard-coded colors (use var(--canvas-accent)), provenance once per island. Compare experiments side by side and finish with a Result section containing proof/deliverables.`;
+- Read the canvas-style skill before composing or polishing a board. Accents identify areas; tone carries status. Module titles state the finding while the island question frames it. Use theme accents and show provenance once per island. Compare experiments side by side and finish with a Result section containing proof/deliverables.`;
 
 const shellFallback = `- CLI fallback: omnyo canvas show; omnyo canvas add --input-stdin with {"nodes":[…]}; omnyo canvas inspect <id>; omnyo canvas edit --input-stdin with {"id":…, "fields":…, "expectedVersions":…}; omnyo canvas verify <id>; omnyo canvas compose --input-stdin with {"composition":…}; omnyo canvas history; omnyo canvas undo [changeId]; omnyo canvas redo [changeId]. Use quoted JSON heredocs. Read the Canvas skill for links, media and source commands.`;
 
@@ -325,6 +328,47 @@ export default function plugin(api: PluginApi): void {
     }
 
     return verified;
+  }
+
+  function verifyTarget(threadId: string, { id, island }: z.infer<typeof verifyInputSchema>) {
+    if (id !== undefined) return verifyNode(threadId, id);
+
+    if (island !== undefined) return verifyIsland(threadId, island);
+
+    const board = requireBoard(threadId);
+    const checks = board.nodes.map((node) => verifyNode(threadId, node.id));
+
+    const rendered = new Map(
+      checks.flatMap(({ report, current }) =>
+        current && report?.ready && report.mode === "board"
+          ? [[report.nodeId, report.bounds] as const]
+          : [],
+      ),
+    );
+
+    const current = rendered.size === board.nodes.length;
+    const bounds = current ? rendered : layoutBoard(board, new Map()).nodes;
+    const overlaps = moduleOverlaps(bounds);
+
+    const renderIssues = checks.flatMap(({ current, report, issues }) =>
+      current && report
+        ? issues
+            .filter((issue) => !issue.startsWith("Overlaps "))
+            .map((issue) => `${report.nodeId}: ${issue}`)
+        : [],
+    );
+
+    return {
+      revision: board.revision,
+      current,
+      geometry: current ? "rendered" : "estimated",
+      unverified: board.nodes.length - rendered.size,
+      overlaps,
+      issues: [
+        ...overlaps.map(([first, second]) => `${first} overlaps ${second}`),
+        ...renderIssues.slice(0, 30),
+      ],
+    };
   }
 
   function verifyIsland(threadId: string, id: string) {
@@ -817,14 +861,10 @@ export default function plugin(api: PluginApi): void {
   api.agents.registerTool({
     name: toolNames.verify,
     description:
-      "Check a module's (id) or a whole island's (island) current connected render for overflow, overlap, bento gaps and readiness. Missing or stale render reports are explicitly unverified.",
+      "With no arguments, check the whole board for overlaps and report whether geometry is rendered or estimated. Use id or island for detailed render checks. Missing or stale renders stay unverified.",
     parameters: verifyInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
-      JSON.stringify(
-        input.island === undefined
-          ? verifyNode(agentBoard(context, input.board, false), input.id ?? "")
-          : verifyIsland(agentBoard(context, input.board, false), input.island),
-      ),
+      JSON.stringify(verifyTarget(agentBoard(context, input.board, false), input)),
   });
   api.agents.registerTool({
     name: toolNames.history,
@@ -1291,9 +1331,10 @@ export default function plugin(api: PluginApi): void {
             ),
         }),
         verify: cliCommand({
-          summary:
-            "Check a module's or an island's current geometry, bento gaps, source revision and readiness",
-          positionals: [{ name: "id", description: "Module ID; omit with --island" }],
+          summary: "Check the board for overlaps or inspect a module or island's render",
+          positionals: [
+            { name: "id", description: "Module ID; omit to check the board or use --island" },
+          ],
           options: {
             ...targetOptions,
             island: { type: "string", description: "Island ID to verify as a whole" },
@@ -1307,9 +1348,7 @@ export default function plugin(api: PluginApi): void {
 
               const thread = cliSelectedBoard(input.options, context, false);
 
-              return parsed.island === undefined
-                ? verifyNode(thread, parsed.id ?? "")
-                : verifyIsland(thread, parsed.island);
+              return verifyTarget(thread, parsed);
             }),
         }),
         history: cliCommand({

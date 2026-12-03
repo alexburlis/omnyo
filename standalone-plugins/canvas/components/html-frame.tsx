@@ -1,5 +1,10 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { IslandAccent } from "../contract";
+import {
+  FrameSelectionBoard,
+  setFrameSelection,
+  subscribeFrameSelection,
+} from "../lib/frame-selection";
 import { registerFrameWindow, themeFrameVariables } from "../lib/frame-bridge";
 import {
   frameDocument,
@@ -7,6 +12,8 @@ import {
   frameNavigationMessage,
   framePanMessage,
   frameRenderMessage,
+  frameSelectionMessage,
+  frameValuesMessage,
   frameWheelMessage,
 } from "../lib/frame-document";
 
@@ -42,7 +49,9 @@ export const HtmlFrame = memo(function HtmlFrame({
   onHeight?(): void;
   onDocument?(): void;
 }) {
+  const board = useContext(FrameSelectionBoard);
   const frame = useRef<HTMLIFrameElement>(null);
+  const previousValues = useRef<ReadonlyMap<string, string> | null>(null);
   const heightListener = useRef(onHeight);
   heightListener.current = onHeight;
   const documentListener = useRef(onDocument);
@@ -91,11 +100,73 @@ export const HtmlFrame = memo(function HtmlFrame({
     wheelAnchor.current = null;
     stopPanRef.current = () => {};
 
+    const subscriptions = new Map<string, () => void>();
+    let valuesReported = false;
+
     receiveRef.current = (event: MessageEvent) => {
       const targetFrame = frame.current;
       const payload = event.data;
 
       if (targetFrame === null || payload === null || !(payload instanceof Object)) return;
+
+      if ("canvasFrameEngaged" in payload) {
+        if (payload.canvasFrameEngaged === true)
+          targetFrame.dispatchEvent(new Event("canvas-frame-engaged", { bubbles: true }));
+
+        return;
+      }
+
+      if ("canvasFrameValues" in payload) {
+        if (valuesReported) return;
+        const parsed = frameValuesMessage.safeParse(payload);
+
+        if (!parsed.success) return;
+        valuesReported = true;
+        const current = new Map(parsed.data.canvasFrameValues);
+        const before = previousValues.current;
+        previousValues.current = current;
+
+        if (before !== null) {
+          const changed = [...current].flatMap(([key, value]) =>
+            before.has(key) && before.get(key) !== value ? [key] : [],
+          );
+
+          if (changed.length > 0)
+            targetFrame.contentWindow?.postMessage({ canvasChangedValues: changed }, "*");
+        }
+
+        return;
+      }
+
+      if ("canvasFrameSelection" in payload) {
+        if (board === undefined) return;
+        const parsed = frameSelectionMessage.safeParse(payload);
+
+        if (!parsed.success) return;
+        const selection = parsed.data.canvasFrameSelection;
+
+        if (selection.type === "set") {
+          setFrameSelection(board, selection.channel, selection.value);
+
+          return;
+        }
+
+        const previous = subscriptions.get(selection.channel);
+
+        if (previous === undefined && subscriptions.size >= 32) return;
+        previous?.();
+        subscriptions.set(
+          selection.channel,
+          subscribeFrameSelection(board, selection.channel, (value) => {
+            targetFrame.contentWindow?.postMessage(
+              { canvasSelection: { channel: selection.channel, value } },
+              "*",
+            );
+          }),
+        );
+
+        return;
+      }
 
       if ("canvasFrameWheel" in payload) {
         if (!canvasNavigation || targetFrame.clientWidth === 0 || targetFrame.clientHeight === 0)
@@ -256,8 +327,10 @@ export const HtmlFrame = memo(function HtmlFrame({
       stopPanRef.current();
       unregisterRef.current();
       unregisterRef.current = () => {};
+
+      for (const unsubscribe of subscriptions.values()) unsubscribe();
     };
-  }, [canvasNavigation, loaded.generation, source, syncWindowListener]);
+  }, [board, canvasNavigation, loaded.generation, source, syncWindowListener]);
 
   if (!active && !loaded.source)
     return (

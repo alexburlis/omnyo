@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Dataset } from "../source-contract";
 import { canvasFrameStyles } from "./frame-styles";
+import { frameValuesScript } from "./frame-values";
 
 export const themeVariables = [
   "--background",
@@ -22,6 +23,7 @@ export const themeVariables = [
   "--radius",
   "--font-sans",
   "--font-mono",
+  "--motion-duration-fast",
 ];
 
 function frameDataset(dataset: Dataset | null) {
@@ -89,12 +91,25 @@ export function frameDocument(
     ? `addEventListener("pointerdown",function(event){if(event.button!==1)return;event.preventDefault();event.stopImmediatePropagation();parent.postMessage({canvasFramePan:{clientX:event.clientX,clientY:event.clientY}},"*");},true);addEventListener("auxclick",function(event){if(event.button===1){event.preventDefault();event.stopImmediatePropagation();}},true);let pointerRevision=0;addEventListener("pointermove",function(event){if(event.movementX!==0||event.movementY!==0)pointerRevision+=1;});addEventListener("wheel",function(event){const control=event.target instanceof Element?event.target.closest("select,textarea,[contenteditable]:not([contenteditable='false'])"):null;if(event.defaultPrevented||(control&&(control.scrollHeight>control.clientHeight+1||control.scrollWidth>control.clientWidth+1))||(event.target instanceof Element&&event.target.closest("input[type='number']:focus")))return;event.preventDefault();parent.postMessage({canvasFrameWheel:{deltaX:event.deltaX,deltaY:event.deltaY,deltaMode:event.deltaMode,clientX:event.clientX,clientY:event.clientY,pointerRevision:pointerRevision,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,wheelDeltaX:typeof event.wheelDeltaX==="number"?event.wheelDeltaX:undefined,wheelDeltaY:typeof event.wheelDeltaY==="number"?event.wheelDeltaY:undefined}},"*")},{passive:false});`
     : "";
 
+  const engagement = `
+    addEventListener("pointerover",function(event){
+      if(event.isTrusted&&event.pointerType==="mouse"&&event.relatedTarget===null)
+        parent.postMessage({canvasFrameEngaged:true},"*");
+    });
+    addEventListener("pointerdown",function(event){
+      if(event.isTrusted&&event.button===0)
+        parent.postMessage({canvasFrameEngaged:true},"*");
+    },true);
+  `;
+
+  const selectionScript = `<script>(function(){const callbacks=new Map();function send(input){const post=()=>parent.postMessage({canvasFrameSelection:input},"*");if(document.readyState==="complete")post();else addEventListener("load",post,{once:true});}window.canvasSelection={set(channel,value){send({type:"set",channel,value});},subscribe(channel,callback){if(typeof callback!=="function"||(!callbacks.has(channel)&&callbacks.size>=32))return;callbacks.set(channel,callback);send({type:"subscribe",channel});}};addEventListener("message",(event)=>{if(event.source!==parent)return;const selection=event.data?.canvasSelection;if(selection)callbacks.get(selection.channel)?.(selection.value);});})();</script>`;
+
   const dataScript =
     data === null
       ? ""
       : `<script>(function(bound){window.canvasData=bound.data;window.canvasSources=bound.sources;})(${data});</script>`;
 
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme};${declarations}${aliases}}${canvasFrameStyles}${navigationCss}</style>${dataScript}</head><body>${html}<script>(function(){let layoutRetries=0;let lastH=-1;let lastOx=false;let lastOy=false;let lastText="";function post(){const body=document.body;const box=body.getBoundingClientRect();if(innerWidth===0||box.width===0){if(layoutRetries<50){layoutRetries+=1;setTimeout(post,40);}return;}const styles=getComputedStyle(body);const height=Math.max(1,Math.ceil(Math.max(body.scrollHeight,box.height)+parseFloat(styles.marginTop)+parseFloat(styles.marginBottom)));const ox=document.documentElement.scrollWidth>innerWidth+1;const oy=document.documentElement.scrollHeight>innerHeight+1;const text=body.innerText.slice(0,3500);if(height===lastH&&ox===lastOx&&oy===lastOy&&text===lastText)return;lastH=height;lastOx=ox;lastOy=oy;lastText=text;parent.postMessage({canvasFrameHeight:height,canvasFrameReport:{text:text,overflowX:ox,overflowY:oy}},"*")}new ResizeObserver(post).observe(document.body);addEventListener("load",post);addEventListener("resize",post);post();addEventListener("click",function(event){const anchor=event.target instanceof Element?event.target.closest("a[href]"):null;const href=anchor&&anchor.getAttribute("href");if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!href||!href.startsWith("#canvas-node-"))return;event.preventDefault();parent.postMessage({canvasFrameNavigate:href.slice(13)},"*");});${navigation}})()</script></body></html>`;
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme};${declarations}${aliases}}${canvasFrameStyles}${navigationCss}</style>${dataScript}${selectionScript}<script>${frameValuesScript}</script></head><body>${html}<script>(function(){let layoutRetries=0;let lastH=-1;let lastOx=false;let lastOy=false;let lastText="";function post(){const body=document.body;const box=body.getBoundingClientRect();if(innerWidth===0||box.width===0){if(layoutRetries<50){layoutRetries+=1;setTimeout(post,40);}return;}const styles=getComputedStyle(body);const height=Math.max(1,Math.ceil(Math.max(body.scrollHeight,box.height)+parseFloat(styles.marginTop)+parseFloat(styles.marginBottom)));const ox=document.documentElement.scrollWidth>innerWidth+1;const oy=document.documentElement.scrollHeight>innerHeight+1;const text=body.innerText.slice(0,3500);if(height===lastH&&ox===lastOx&&oy===lastOy&&text===lastText)return;lastH=height;lastOx=ox;lastOy=oy;lastText=text;parent.postMessage({canvasFrameHeight:height,canvasFrameReport:{text:text,overflowX:ox,overflowY:oy}},"*")}new ResizeObserver(post).observe(document.body);addEventListener("load",post);addEventListener("resize",post);post();addEventListener("click",function(event){const anchor=event.target instanceof Element?event.target.closest("a[href]"):null;const href=anchor&&anchor.getAttribute("href");if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!href||!href.startsWith("#canvas-node-"))return;event.preventDefault();parent.postMessage({canvasFrameNavigate:href.slice(13)},"*");});${engagement}${navigation}})()</script></body></html>`;
 
   frameDocCache.set(cacheKey, doc);
 
@@ -115,9 +130,26 @@ export const frameReportSchema = z.object({
 
 export const frameRenderMessage = z.object({ canvasFrameReport: frameReportSchema });
 
+export const frameValuesMessage = z.object({
+  canvasFrameValues: z.array(z.tuple([z.string().min(1).max(84), z.string().max(200)])).max(64),
+});
+
 export const canvasNavigationTarget = z.string().min(1).max(200);
 
 export const frameNavigationMessage = z.object({ canvasFrameNavigate: canvasNavigationTarget });
+
+const selectionChannel = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u);
+
+export const frameSelectionMessage = z.object({
+  canvasFrameSelection: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("subscribe"), channel: selectionChannel }),
+    z.object({
+      type: z.literal("set"),
+      channel: selectionChannel,
+      value: z.string().max(160).nullable(),
+    }),
+  ]),
+});
 
 export const frameHeightMessage = z.object({ canvasFrameHeight: z.number().finite().positive() });
 

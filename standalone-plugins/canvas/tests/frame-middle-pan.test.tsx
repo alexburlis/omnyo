@@ -1,9 +1,29 @@
+import type { JsonValue } from "@omnyo/plugin-sdk";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HtmlFrame } from "../components/html-frame";
 import { frameDocument } from "../lib/frame-document";
+import { FrameSelectionBoard } from "../lib/frame-selection";
 
 afterEach(cleanup);
+
+it("forwards engagement only from a registered iframe", () => {
+  const { container } = render(<HtmlFrame html="" title="Updated view" canvasNavigation />);
+  const source = container.querySelector("iframe")?.contentWindow;
+
+  if (!source) throw new Error("Missing frame");
+  const acknowledge = vi.fn();
+  container.addEventListener("canvas-frame-engaged", acknowledge);
+  const data = { canvasFrameEngaged: true };
+
+  window.dispatchEvent(new MessageEvent("message", { source: window, data }));
+  window.dispatchEvent(
+    new MessageEvent("message", { source, data: { canvasFrameEngaged: false } }),
+  );
+  expect(acknowledge).not.toHaveBeenCalled();
+  window.dispatchEvent(new MessageEvent("message", { source, data }));
+  expect(acknowledge).toHaveBeenCalledOnce();
+});
 
 it("forwards only validated pan messages from the owning frame", () => {
   const { container } = render(
@@ -41,9 +61,63 @@ it("forwards only validated pan messages from the owning frame", () => {
   expect(overlay.isConnected).toBe(false);
 });
 
+it("replays linked selections only to registered frames on the same board", () => {
+  const { container } = render(
+    <>
+      <FrameSelectionBoard.Provider value="selection-test">
+        <HtmlFrame html="" title="Selection control" canvasNavigation />
+        <HtmlFrame html="" title="Same board detail" canvasNavigation />
+      </FrameSelectionBoard.Provider>
+      <FrameSelectionBoard.Provider value="other-board">
+        <HtmlFrame html="" title="Another board detail" canvasNavigation />
+      </FrameSelectionBoard.Provider>
+      <HtmlFrame html="" title="Measurement copy" canvasNavigation />
+    </>,
+  );
+
+  const windows = Array.from(container.querySelectorAll("iframe"), (frame) => frame.contentWindow);
+  const [control, sameBoard, otherBoard, measurement] = windows;
+
+  if (!control || !sameBoard || !otherBoard || !measurement) throw new Error("Missing frames");
+  const detailMessages = vi.spyOn(sameBoard, "postMessage");
+  const otherMessages = vi.spyOn(otherBoard, "postMessage");
+  const measurementMessages = vi.spyOn(measurement, "postMessage");
+
+  function send(source: Window, selection: JsonValue) {
+    act(() =>
+      window.dispatchEvent(
+        new MessageEvent("message", { source, data: { canvasFrameSelection: selection } }),
+      ),
+    );
+  }
+
+  const channel = "release-device";
+  send(control, { type: "set", channel, value: "iphone-se" });
+  send(sameBoard, { type: "subscribe", channel });
+  send(otherBoard, { type: "subscribe", channel });
+  send(measurement, { type: "subscribe", channel });
+  expect(detailMessages).toHaveBeenCalledWith(
+    { canvasSelection: { channel, value: "iphone-se" } },
+    "*",
+  );
+  expect(otherMessages).toHaveBeenCalledWith({ canvasSelection: { channel, value: null } }, "*");
+  expect(measurementMessages).not.toHaveBeenCalled();
+
+  detailMessages.mockClear();
+  otherMessages.mockClear();
+  send(window, { type: "set", channel, value: "iphone-16" });
+  send(measurement, { type: "set", channel, value: "iphone-16" });
+  send(control, { type: "set", channel, value: { id: "iphone-16" } });
+  expect(detailMessages).not.toHaveBeenCalled();
+
+  send(control, { type: "set", channel, value: null });
+  expect(detailMessages).toHaveBeenCalledWith({ canvasSelection: { channel, value: null } }, "*");
+  expect(otherMessages).not.toHaveBeenCalled();
+});
+
 it("captures middle drags over interactive frame content without starting primary drags", () => {
   const source = frameDocument("<button>Action</button>", new Map(), "dark", true);
-  const script = source.match(/<script>([\s\S]*)<\/script>/u)?.[1];
+  const script = source.slice(source.lastIndexOf("<script>") + 8, source.lastIndexOf("</script>"));
 
   if (!script) throw new Error("Missing bridge");
   const target = document.createElement("div");
@@ -98,7 +172,7 @@ it("captures middle drags over interactive frame content without starting primar
 
 it("relays wheel over form controls unless the control can scroll", () => {
   const source = frameDocument("", new Map(), "dark", true);
-  const script = source.match(/<script>([\s\S]*)<\/script>/u)?.[1];
+  const script = source.slice(source.lastIndexOf("<script>") + 8, source.lastIndexOf("</script>"));
 
   if (!script) throw new Error("Missing bridge");
   const target = document.createElement("div");

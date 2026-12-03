@@ -368,6 +368,9 @@ export function layoutBoard(board: Board, heights: ReadonlyMap<string, number>):
     const automatic = members.filter((node) => node.position === null);
     const columns = automatic.length > 3 ? 2 : 1;
     const bottoms = Array.from({ length: columns }, () => padding + header);
+    const widths = Array.from({ length: columns }, () => nodeWidth);
+    const placed: { id: string; column: number; rect: Rect }[] = [];
+    let fullRowWidth = 0;
 
     for (const node of automatic) {
       const height = heights.get(node.id) ?? estimatedHeight;
@@ -375,7 +378,9 @@ export function layoutBoard(board: Board, heights: ReadonlyMap<string, number>):
       if (node.wide) {
         const top = Math.max(...bottoms);
 
-        nodes.set(node.id, { x: cursor + padding, y: top, width: node.width ?? wideWidth, height });
+        const width = node.width ?? wideWidth;
+        fullRowWidth = Math.max(fullRowWidth, width);
+        placed.push({ id: node.id, column: 0, rect: { x: 0, y: top, width, height } });
         bottoms.fill(top + height + rowGap);
 
         continue;
@@ -383,19 +388,20 @@ export function layoutBoard(board: Board, heights: ReadonlyMap<string, number>):
 
       const column = bottoms.indexOf(Math.min(...bottoms));
 
-      nodes.set(node.id, {
-        x: cursor + padding + column * (nodeWidth + columnGap),
-        y: bottoms[column] ?? 0,
-        width: node.width ?? nodeWidth,
-        height,
-      });
-      bottoms[column] = (bottoms[column] ?? 0) + height + rowGap;
+      const top = bottoms[column] ?? 0;
+      const width = node.width ?? nodeWidth;
+      widths[column] = Math.max(widths[column] ?? 0, width);
+      placed.push({ id: node.id, column, rect: { x: 0, y: top, width, height } });
+      bottoms[column] = top + height + rowGap;
     }
 
-    const columnsWidth = columns * nodeWidth + (columns - 1) * columnGap;
+    const columnsWidth = widths.reduce((sum, width) => sum + width, 0) + (columns - 1) * columnGap;
+    const width = Math.max(columnsWidth, fullRowWidth) + padding * 2;
 
-    const width =
-      Math.max(columnsWidth, automatic.some((node) => node.wide) ? wideWidth : 0) + padding * 2;
+    for (const { id, column, rect } of placed) {
+      const offset = column === 0 ? 0 : (widths[0] ?? nodeWidth) + columnGap;
+      nodes.set(id, { ...rect, x: cursor + padding + offset });
+    }
 
     sections.push({
       name,
@@ -620,6 +626,38 @@ export type NodeChange = "new" | "updated" | null;
 
 export function rectsIntersect(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+export function moduleOverlaps(
+  nodes: ReadonlyMap<string, Rect>,
+  tolerance = 1,
+  limit = 30,
+): [string, string][] {
+  const sorted = [...nodes].sort((a, b) => a[1].x - b[1].x);
+  const overlaps: [string, string][] = [];
+
+  for (const [index, [id, first]] of sorted.entries()) {
+    const right = first.x + first.width;
+
+    for (let next = index + 1; next < sorted.length; next += 1) {
+      const candidate = sorted[next];
+
+      if (candidate === undefined || candidate[1].x >= right - tolerance) break;
+      const [other, second] = candidate;
+      const width = Math.min(right, second.x + second.width) - second.x;
+
+      const height =
+        Math.min(first.y + first.height, second.y + second.height) - Math.max(first.y, second.y);
+
+      if (width > tolerance && height > tolerance) {
+        overlaps.push([id, other]);
+
+        if (overlaps.length >= limit) return overlaps;
+      }
+    }
+  }
+
+  return overlaps;
 }
 
 export function worldWindow(

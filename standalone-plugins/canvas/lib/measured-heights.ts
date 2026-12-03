@@ -7,7 +7,7 @@ export interface MeasuredHeight {
 
 export type MeasuredHeights = ReadonlyMap<string, MeasuredHeight>;
 
-const storagePrefix = "canvas.heights.v1.";
+const storagePrefix = "canvas.heights.v2.";
 
 const storedHeights = z.record(
   z.string(),

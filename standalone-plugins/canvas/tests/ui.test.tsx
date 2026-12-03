@@ -376,6 +376,25 @@ describe("side panel", () => {
     expect(document.querySelector('.cnv-world[data-animate="true"]')).toBeTruthy();
   });
 
+  it("dismisses a card's change marker on hover without dismissing other cards", async () => {
+    renderPanel("thr_acknowledge");
+
+    const newCard = await screen.findByRole("article", { name: /How should we fix it/u });
+    const updatedCard = screen.getByRole("article", { name: /Server tests/u });
+    const badge = within(newCard).getByText("New");
+
+    expect(badge.getAttribute("aria-hidden")).toBeNull();
+    fireEvent.pointerOver(newCard);
+    expect(newCard.getAttribute("data-change-seen")).toBe("true");
+    expect(badge.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.pointerOut(newCard);
+    expect(badge.getAttribute("aria-hidden")).toBe("true");
+    const updatedBadge = within(updatedCard).getByText("Updated");
+    expect(updatedBadge.getAttribute("aria-hidden")).toBeNull();
+    fireEvent.pointerDown(updatedBadge, { button: 0 });
+    expect(updatedBadge.getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("zooms on mouse scroll and pinch around the pointer and pans on trackpad scroll or Shift", async () => {
     renderPanel("thr_zoom");
 
@@ -1131,7 +1150,7 @@ describe("visual frames", () => {
     expect(styles[1]?.textContent).toBe(".canvas-value{font-size:27px}");
     expect(document.querySelector(".canvas-value")?.textContent).toBe("42");
     expect(document.body.innerHTML).toContain(authored);
-    expect(document.scripts[0]?.textContent).toBe("window.customChart=true");
+    expect(document.body.querySelector("script")?.textContent).toBe("window.customChart=true");
   });
 
   it("passes theme values without letting them break out of the style block", () => {

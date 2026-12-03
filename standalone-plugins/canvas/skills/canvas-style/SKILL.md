@@ -82,9 +82,9 @@ Arrange islands with a `row` (weights by importance) or a `column` of rows. Let 
 ## Avoid
 
 - One-module islands, more than eight islands, or islands grouped by data source.
-- Boxes, borders, shadows or backgrounds inside HTML modules; the island already provides the surface.
+- Repeated frames around modules or decorative backgrounds. Leave modules transparent by default. Use `canvas-surface` for a needed neutral 6% tint and `canvas-popover` for an opaque, theme-matched overlay. Use island accents for data and meaningful highlights.
 - Ornamental gradients, decorative badges, icons without meaning and oversized empty headings.
-- Dropdowns or accordions that hide primary comparisons. Readers explore by panning and zooming; reserve filters for genuinely large datasets.
+- Menus, tabs or filters that hide the primary comparison. Use them for secondary actions, alternate views and lists readers need to narrow. See the [interactive HTML examples](../canvas/references/interactive-modules.md).
 - Whole-board rewrites for local polish. Rearrange one island with `canvas_compose({"island": ...})`.
 
 ## Author semantic views
@@ -97,7 +97,8 @@ At overview zoom the island names and questions become map labels, so the island
 
 1. Read the `notes` returned by `canvas_compose`. Fix each one or keep a deliberate, explained exception.
 2. Open Canvas, then run `canvas_verify({"island": "<id>"})` for every island. Resolve `Uneven row`, overlap and overflow issues by restacking, changing spans or moving a module. A missing or stale report is a visible verification limit, not a pass.
-3. Inspect captures at three scales. When zoomed out, labels are legible and island shapes are distinct. At 100%, the hierarchy reads top left to bottom right and charts carry the accent. At 390 pixels wide, the compact outline shows island sections in reading order.
-4. Check the evidence trail after a source refresh, and confirm that manual moves and edits survived.
+3. Run `canvas_verify({})` for board-wide overlap checks. Fix unintended collisions and check controls open for overflow.
+4. Inspect captures at three scales. When zoomed out, labels are legible and island shapes are distinct. At 100%, the hierarchy reads top left to bottom right and charts carry the accent. At 390 pixels wide, the compact outline shows island sections in reading order.
+5. Check the evidence trail after a source refresh, and confirm that manual moves and edits survived.
 
 Report the specific islands and modules changed and the evidence checked. Stop once the requested composition is readable and the targeted changes are verified.

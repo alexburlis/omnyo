@@ -20,10 +20,12 @@ import { ResponsiveMedia } from "./media";
 import { CanvasConversation } from "./conversation";
 import { HtmlFrame } from "./html-frame";
 import { frameData } from "../lib/frame-document";
+import { FrameSelectionBoard } from "../lib/frame-selection";
 import { SemanticHtmlDetail, SemanticLayers } from "./semantic";
 import { useSemanticDetail } from "./semantic-detail";
 import { showsTitleTile, type SemanticDetail } from "../lib/semantic";
 import { BoundModule } from "./bound-module";
+import { PublishedValue } from "./published-value";
 import type { SourceState } from "../source-contract";
 
 const FileLink = experimental_FileLink;
@@ -104,6 +106,8 @@ interface NodeCardProps {
 
 const emptySources: readonly SourceState[] = [];
 
+const acknowledgedChanges = new Map<string, number>();
+
 export const NodeCard = memo(function NodeCard({
   threadId,
   node,
@@ -165,6 +169,37 @@ export const NodeCard = memo(function NodeCard({
 
   const resize = useRef<{ x: number; width: number } | null>(null);
   const [draftWidth, setDraftWidth] = useState<number | null>(null);
+  const [localAcknowledgement, setLocalAcknowledgement] = useState<number | null>(null);
+  const changeMarker = threadId === undefined ? null : `${threadId}/${node.id}`;
+
+  const changeSeen =
+    localAcknowledgement === node.updatedRevision ||
+    (changeMarker !== null && acknowledgedChanges.get(changeMarker) === node.updatedRevision);
+
+  function acknowledgeChange() {
+    if (change === null || measuring || changeSeen) return;
+    setLocalAcknowledgement(node.updatedRevision);
+
+    if (changeMarker === null) return;
+    acknowledgedChanges.delete(changeMarker);
+    acknowledgedChanges.set(changeMarker, node.updatedRevision);
+
+    if (acknowledgedChanges.size > 4000) {
+      const first = acknowledgedChanges.keys().next().value;
+
+      if (first !== undefined) acknowledgedChanges.delete(first);
+    }
+  }
+
+  const acknowledgeRef = useRef(acknowledgeChange);
+  acknowledgeRef.current = acknowledgeChange;
+  useEffect(() => {
+    const card = element.current;
+    const acknowledge = () => acknowledgeRef.current();
+    card?.addEventListener("canvas-frame-engaged", acknowledge);
+
+    return () => card?.removeEventListener("canvas-frame-engaged", acknowledge);
+  }, [element]);
 
   const sourceById = useMemo(
     () =>
@@ -231,6 +266,7 @@ export const NodeCard = memo(function NodeCard({
       data-slack-blank={slack?.blank}
       data-slack-row={slack?.row}
       data-change={change ?? undefined}
+      data-change-seen={changeSeen || undefined}
       data-selected={selected}
       data-source-revision={source?.dataset?.revision}
       data-tile={tile}
@@ -241,7 +277,10 @@ export const NodeCard = memo(function NodeCard({
       tabIndex={measuring ? undefined : 0}
       role="article"
       aria-label={`${kindLabels[node.kind]}: ${node.title ?? node.id}`}
+      onPointerEnter={acknowledgeChange}
       onPointerDown={(event) => {
+        if (event.button === 0) acknowledgeChange();
+
         if (
           node.conversation &&
           event.target instanceof Element &&
@@ -251,6 +290,8 @@ export const NodeCard = memo(function NodeCard({
         onSelect(node.id);
       }}
       onFocus={() => {
+        acknowledgeChange();
+
         if (!node.conversation) onSelect(node.id);
       }}
     >
@@ -260,7 +301,7 @@ export const NodeCard = memo(function NodeCard({
         </div>
       ) : null}
       {change === null ? null : (
-        <span className="cnv-node-flag" data-change={change}>
+        <span className="cnv-node-flag" data-change={change} aria-hidden={changeSeen || undefined}>
           {change === "new" ? "New" : "Updated"}
         </span>
       )}
@@ -295,21 +336,23 @@ export const NodeCard = memo(function NodeCard({
         ) : !realized ? (
           <div aria-busy="true" style={{ minHeight: 120 }} />
         ) : (
-          <NodeContent
-            node={node}
-            accent={accent}
-            workspace={workspace}
-            actions={actions}
-            canvasNavigation={canvasNavigation}
-            zoom={zoom}
-            detail={detail}
-            compact={compact}
-            sourceById={sourceById}
-            initialFrameHeight={initialFrameHeight}
-            onFrameHeight={frameHeight}
-            onFrameDocument={frameDocument}
-            onMediaReady={mediaReady}
-          />
+          <FrameSelectionBoard.Provider value={measuring ? undefined : threadId}>
+            <NodeContent
+              node={node}
+              accent={accent}
+              workspace={workspace}
+              actions={actions}
+              canvasNavigation={canvasNavigation}
+              zoom={zoom}
+              detail={detail}
+              compact={compact}
+              sourceById={sourceById}
+              initialFrameHeight={initialFrameHeight}
+              onFrameHeight={frameHeight}
+              onFrameDocument={frameDocument}
+              onMediaReady={mediaReady}
+            />
+          </FrameSelectionBoard.Provider>
         )}
       </div>
       {review ? (
@@ -693,7 +736,12 @@ function StatusContent({ node }: { node: CanvasNode }) {
       {node.state === null ? null : (
         <div className="cnv-state" data-state={node.state} style={{ fontWeight: 600 }}>
           {stateLabels[node.state]}
-          {node.progress === null ? "" : ` · ${Math.round(node.progress * 100)}%`}
+          {node.progress === null ? null : (
+            <>
+              {" "}
+              · <PublishedValue value={`${Math.round(node.progress * 100)}%`} />
+            </>
+          )}
         </div>
       )}
       {node.progress === null ? null : (

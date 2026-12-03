@@ -1,3 +1,4 @@
+import { moduleOverlaps } from "../lib/layout";
 import { frameReportSchema } from "../lib/frame-document";
 import type { Board } from "../contract";
 import type { RenderReport } from "../workspace-contract";
@@ -27,49 +28,33 @@ export function readRenderReports(
 
   const nodes = new Map(board.nodes.map((node) => [node.id, node]));
   const measured = elements.map((element) => ({ element, rect: element.getBoundingClientRect() }));
-  const overlapsByElement = new Map<HTMLElement, string[]>();
+  const overlapsByNode = new Map<string, string[]>();
 
-  if (!compact && measured.length > 1) {
-    const sorted = [...measured].sort((a, b) => a.rect.left - b.rect.left);
+  if (!compact) {
+    const rects = new Map(
+      measured.flatMap(({ element, rect }) =>
+        element.dataset.nodeId === undefined
+          ? []
+          : [
+              [
+                element.dataset.nodeId,
+                { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+              ] as const,
+            ],
+      ),
+    );
 
-    for (let i = 0; i < sorted.length; i += 1) {
-      const current = sorted[i];
+    function addOverlap(node: string, other: string) {
+      const overlaps = overlapsByNode.get(node) ?? [];
 
-      if (current === undefined) continue;
-      const limitRight = current.rect.right - zoom;
+      if (overlaps.length >= 30) return;
+      overlaps.push(other);
+      overlapsByNode.set(node, overlaps);
+    }
 
-      for (let j = i + 1; j < sorted.length; j += 1) {
-        const candidate = sorted[j];
-
-        if (candidate === undefined || candidate.rect.left >= limitRight) break;
-
-        if (
-          Math.min(current.rect.right, candidate.rect.right) -
-            Math.max(current.rect.left, candidate.rect.left) >
-            zoom &&
-          Math.min(current.rect.bottom, candidate.rect.bottom) -
-            Math.max(current.rect.top, candidate.rect.top) >
-            zoom
-        ) {
-          let currentList = overlapsByElement.get(current.element);
-
-          if (currentList === undefined) {
-            currentList = [];
-            overlapsByElement.set(current.element, currentList);
-          }
-
-          currentList.push(candidate.element.dataset.nodeId ?? "another module");
-
-          let candidateList = overlapsByElement.get(candidate.element);
-
-          if (candidateList === undefined) {
-            candidateList = [];
-            overlapsByElement.set(candidate.element, candidateList);
-          }
-
-          candidateList.push(current.element.dataset.nodeId ?? "another module");
-        }
-      }
+    for (const [first, second] of moduleOverlaps(rects, zoom, Infinity)) {
+      addOverlap(first, second);
+      addOverlap(second, first);
     }
   }
 
@@ -93,7 +78,7 @@ export function readRenderReports(
     const issues: string[] = [];
 
     if (!compact) {
-      for (const other of overlapsByElement.get(element) ?? []) issues.push(`Overlaps ${other}`);
+      for (const other of overlapsByNode.get(node.id) ?? []) issues.push(`Overlaps ${other}`);
     }
 
     const semantic =

@@ -23,6 +23,7 @@ import {
   islandPadding,
   minimapProjection,
   minimapWorldPoint,
+  moduleOverlaps,
   wheelPanDelta,
   wheelZoomFactor,
   type IslandFrame,
@@ -299,6 +300,7 @@ export function WorldSurface({
   const dragDomRef = useRef<ActiveDragDom | null>(null);
 
   const useCanvas2d = supportsCanvas2d();
+  const collision = useMemo(() => moduleOverlaps(layout.nodes, 1, 1)[0], [layout.nodes]);
 
   const projection = useMemo(
     () =>
@@ -1679,6 +1681,19 @@ export function WorldSurface({
           <HudGlyph path="M12 5v14M5 12h14" />
         </button>
       </div>
+      {collision === undefined ? null : (
+        <div className="cnv-hud" role="status" style={{ left: 12, top: topInset + 12 }}>
+          <button
+            type="button"
+            className="cnv-layout-warning"
+            title={`${collision[0]} overlaps ${collision[1]}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => focus(collision.map((id) => `node:${id}`))}
+          >
+            Modules overlap
+          </button>
+        </div>
+      )}
       {empty}
       <EdgeLayerContext.Provider value={edgeRegistrar}>
         <div ref={worldRef} className="cnv-world" data-animate={animate}>

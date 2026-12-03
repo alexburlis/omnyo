@@ -1,4 +1,5 @@
 import { CanvasError } from "./lib/errors.ts";
+import { interactiveAuthoring } from "./lib/interactive-authoring.ts";
 import {
   cliCommand,
   PluginCliError,
@@ -97,7 +98,8 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     const prefix = `Project canvas ${link.projectId}. Target: ${target}\nSections:\n`;
 
     const rules =
-      "Work in the target section. Create a new section for a different topic and save a view after creating a section or significant island. Never move or archive owner-placed sections, views or chat cards unless asked. Locked sections reject agent writes. Inspect before editing and preserve human edits with field versions. Existing Canvas commands resolve this chat's linked section; use board: {sectionId} to select another section in this project. Reply briefly and link every changed module as [title](#canvas-node-ID). Read the Canvas skill for module schemas, layout, sources and history.";
+      "Work in the target section. Create a new section for a different topic and save a view after creating a section or significant island. Never move or archive owner-placed sections, views or chat cards unless asked. Locked sections reject agent writes. Inspect before editing and preserve human edits with field versions. Existing Canvas commands resolve this chat's linked section; use board: {sectionId} to select another section in this project. Reply briefly and link every changed module as [title](#canvas-node-ID). Read the Canvas skill for module schemas, layout, sources and history.\n" +
+      interactiveAuthoring;
 
     let contents = "";
     let count = 0;

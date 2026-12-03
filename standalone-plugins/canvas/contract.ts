@@ -180,8 +180,8 @@ export const verifyInputSchema = z
   .object({ id: z.string().min(1).max(40).optional(), island: nodeIdSchema.optional() })
   .strict()
   .refine(
-    (input) => (input.id === undefined) !== (input.island === undefined),
-    "Name either a module id or an island",
+    (input) => input.id === undefined || input.island === undefined,
+    "Name a module id or an island, or omit both to check the board",
   );
 
 export const imageInputSchema = z

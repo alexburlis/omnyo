@@ -4,6 +4,7 @@ import {
   edgePath,
   fitViewport,
   layoutBoard,
+  moduleOverlaps,
   nodeChange,
   orderedNodes,
   nodeWidth,
@@ -80,6 +81,38 @@ describe("board layout", () => {
           rect.y + rect.height <= one.rect.y + one.rect.height,
       ).toBe(true);
     }
+  });
+
+  it("reserves custom column and full-row widths before placing the next section", () => {
+    const nodes = [
+      node("a", "One", { width: 620 }),
+      node("b", "One", { width: 460 }),
+      node("c", "One", { width: 520 }),
+      node("wide", "One", { wide: true, width: 1400 }),
+      node("neighbor", "Two", { width: 620 }),
+    ];
+
+    const layout = layoutBoard(board(nodes, ["One", "Two"]), new Map());
+    expect(layout.nodes.get("b")?.x).toBe(660);
+    expect(layout.sections[0]?.rect.width).toBe(1440);
+    expect(layout.nodes.get("neighbor")?.x).toBe(1532);
+    expect(moduleOverlaps(layout.nodes)).toEqual([]);
+  });
+
+  it("flags manual overlap and allows touching cards", () => {
+    const layout = layoutBoard(
+      board(
+        [
+          node("a", "One", { width: 620 }),
+          node("b", "One", { position: { x: 620, y: 60 } }),
+          node("c", "One", { position: { x: 920, y: 60 } }),
+        ],
+        ["One"],
+      ),
+      new Map(),
+    );
+
+    expect(moduleOverlaps(layout.nodes)).toEqual([["a", "b"]]);
   });
 
   it("gives wide nodes the full row below every column", () => {

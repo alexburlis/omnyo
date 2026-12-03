@@ -262,6 +262,7 @@ describe("project canvas plugin integration", () => {
     const section = await test.adopt();
     const joined = await test.cli(["project", "join", "--section", section.id], "joined");
     expect(joined.stdout).toContain(section.id);
+    expect(joined.stdout).toContain("menus for secondary actions");
 
     const configuration = await test.host.harness.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
@@ -272,6 +273,10 @@ describe("project canvas plugin integration", () => {
 
     expect(configuration.instructions).toContain(`Project canvas ${projectId}`);
     expect(configuration.instructions).toContain(section.id);
+    expect(configuration.instructions).toContain("tabs for alternate views");
+    expect(configuration.instructions).toContain("filters to narrow lists");
+    expect(configuration.instructions).toContain("canvas-surface");
+    expect(configuration.instructions).toContain("canvas-popover");
     expect(configuration.tools.map((tool) => tool.name)).toContain("canvas_update");
     await test.host.harness.callRpc("project.section.update", {
       projectId,

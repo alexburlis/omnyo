@@ -156,7 +156,7 @@ source and composition limits apply independently to each section.
    previews and a connected-render report.
 3. Apply only the intended fields with `canvas_edit`. Copy their current
    `expectedVersions` from inspection. Supply a short `label` for history.
-4. Run `canvas_verify({"id":"reach"})`. Check report currency, readiness and
+4. Run `canvas_verify({})` for board overlaps, then `canvas_verify({"id":"reach"})` for the edited module. Check report currency, readiness and
    issues. Use browser automation for the final visual check.
 5. Use `canvas_history`, `canvas_undo` or `canvas_redo` when revising a change.
 
@@ -401,10 +401,7 @@ Inactive views stay out of keyboard navigation. Unhandled HTML wheel gestures
 navigate desktop Canvas. Native controls and custom handlers that call
 `preventDefault()` retain local behavior.
 
-Keep primary evidence and comparisons visible. Prefer adjacent modules to
-content dropdowns or accordions that hide the comparison. Filters remain useful
-for large datasets. These content rules do not restrict inspector dropdowns,
-source configuration forms, tabs or other editor controls.
+Keep primary evidence and comparisons visible together. See [Interactive HTML](#interactive-html) for controls that help readers explore a module.
 
 Use custom HTML, SVG and CSS for expressive charts and flows. Connect independent
 modules with `canvas_link` only when the relationship helps. Its shape is
@@ -534,14 +531,39 @@ servers holds `mcpOrigins`. No
 credential is returned by source tools or placed in HTML, notes, datasets or
 chat output.
 
+## Interactive HTML
+
+Keep primary evidence and comparisons visible together. Use interactive controls
+when they help readers do something in a module. Put secondary actions in a
+menu, switch between alternate views with tabs, and use filters to narrow a
+list or dataset. Link a selected row or chart point to detail in another
+module. Use pinnable tooltips for contextual evidence and what-if controls for
+explicit assumptions. The [interactive HTML examples](references/interactive-modules.md)
+include all six patterns.
+
+After adding, moving, or resizing modules, run `canvas_verify({})` or
+`omnyo canvas verify`. Fix unintended overlaps by using flow layout or
+repositioning the named modules. Board verification reports whether geometry is
+rendered or estimated. Open the board for current rendered proof, and check
+interactive content both closed and open at the intended width.
+
 ## Shared visual styles
 
 Canvas supplies typography, spacing, table, control and SVG defaults to every
-HTML node. Use the shared classes for content that belongs on the board. Leave
-outer backgrounds, borders and shadows out of the HTML. The node's `title`
+HTML node. Leave most modules transparent on the island. Use `canvas-surface`
+when a group of controls, selected state or standalone prototype needs a
+background. Use `canvas-popover` for a menu or other overlay that needs to
+cover content beneath it. Use these theme surfaces and skip decorative fills,
+gradients and stacks of nested cards. The node's `title`
 owns its primary heading; use internal headings only for meaningful subsections.
 Metadata and drag handles appear on hover, selection or keyboard focus. Touch
 surfaces keep their handles visible.
+
+Wrap individual HTML values in elements with stable `data-canvas-value` keys
+so a value can be highlighted when an authored update or source refresh
+changes it in an open board. `.canvas-value` elements also work in a fixed
+order. Give values explicit keys when they can be reordered. Keep hover
+overlays inside the module and reserve their space so nearby content stays in place.
 
 | Classes                                             | Use                                            |
 | --------------------------------------------------- | ---------------------------------------------- |
@@ -552,6 +574,7 @@ surfaces keep their handles visible.
 | `canvas-note`, `canvas-caption`                     | Supporting detail and source dates             |
 | `canvas-positive`, `canvas-warning`, `canvas-badge` | Meaningful color or a quiet inline label       |
 | `canvas-controls`, `canvas-table`                   | Shared controls and tables                     |
+| `canvas-surface`, `canvas-popover`                  | Neutral 6% tint and opaque overlay surface     |
 | `canvas-chart`, `canvas-gridline`, `canvas-bar`     | SVG sizing, grid lines and series color        |
 | `canvas-callout`, `canvas-lessons`, `canvas-lesson` | A left-rule annotation or spaced takeaways     |
 | `canvas-line`, `canvas-area`, `canvas-accent`       | Island-accented SVG line, soft area and text   |
@@ -603,6 +626,7 @@ omnyo canvas inspect reach --json
 omnyo canvas edit --input-stdin <<'JSON'
 {"id":"reach","fields":{"title":"Where discovery grows"},"expectedVersions":{"title":7},"label":"Clarify acquisition heading"}
 JSON
+omnyo canvas verify --json
 omnyo canvas verify reach --json
 omnyo canvas verify --island discovery --json
 omnyo canvas history 10 --json

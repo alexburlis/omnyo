@@ -275,13 +275,13 @@ it("restores remembered heights after the layer remounts and after a reload", ()
   expect(latest?.layout.nodes.get("note")?.height).toBe(333);
 
   flushRememberedHeights();
-  const saved = JSON.parse(localStorage.getItem("canvas.heights.v1.remembered") ?? "{}");
+  const saved = JSON.parse(localStorage.getItem("canvas.heights.v2.remembered") ?? "{}");
 
   expect(saved.note?.[0]).toBe(333);
   cleanup();
 
   localStorage.setItem(
-    "canvas.heights.v1.reloaded",
+    "canvas.heights.v2.reloaded",
     JSON.stringify({ note: [444, "an earlier revision"] }),
   );
 

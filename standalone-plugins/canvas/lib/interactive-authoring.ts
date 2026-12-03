@@ -1,0 +1,3 @@
+export const interactiveAuthoring = `- Add interactive HTML where useful: menus for secondary actions, tabs for alternate views, filters to narrow lists, linked selection across modules, pinnable tooltips, and what-if controls. Keep primary comparisons visible and support keyboard and touch. Copy Interactive HTML examples in the Canvas skill. Give published values stable data-canvas-value keys.
+- Use canvas-surface for a neutral 6% tint when needed and canvas-popover for opaque overlays. Keep other backgrounds transparent and use theme tokens for accents.
+- Run canvas_verify({}) after adding, moving, or resizing modules (CLI: omnyo canvas verify). Fix unintended overlaps and check controls open for clipping. Estimated geometry needs a connected render.`;
