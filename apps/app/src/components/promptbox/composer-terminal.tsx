@@ -39,13 +39,10 @@ import { isVisibleTerminalSession } from "@/lib/terminal-session-visibility";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { modifierSubmitShortcutLabel } from "./modifier-submit-shortcut";
 
-const SHELL_COMMAND_PATTERN = /^\s*!([\s\S]*)$/u;
+/** Typed first into an empty composer, this switches it to terminal mode. */
+export const COMPOSER_SHELL_TRIGGER = "!";
 
-export function parseComposerShellCommand(text: string): string | null {
-  const match = SHELL_COMMAND_PATTERN.exec(text);
-
-  return match === null ? null : (match[1] ?? "").trim();
-}
+export const COMPOSER_SHELL_PLACEHOLDER = "Type a command";
 
 export function shellCommandInput(command: string): string {
   return `${command.replace(/\r?\n/gu, "\r")}\r`;
@@ -96,16 +93,20 @@ const composerTerminalIdsAtom = atomWithStorage<Record<string, string>>(
 
 const composerTerminalShownAtom = atom<Record<string, boolean>>({});
 
+const composerShellModeAtom = atom<Record<string, boolean>>({});
+
 export interface ComposerTerminal {
   closeHintShown: boolean;
   interceptInput: TerminalInputInterceptor;
   isShown: boolean;
   isStarting: boolean;
   session: TerminalSession | null;
+  shellMode: boolean;
   target: TerminalCreateTarget;
   close: () => void;
   hide: () => void;
   run: (command: string) => Promise<void>;
+  setShellMode: (active: boolean) => void;
   toggle: () => void;
 }
 
@@ -114,9 +115,26 @@ export function useComposerTerminal(
 ): ComposerTerminal | null {
   const [terminalIds, setTerminalIds] = useAtom(composerTerminalIdsAtom);
   const [shown, setShown] = useAtom(composerTerminalShownAtom);
+  const [shellModes, setShellModes] = useAtom(composerShellModeAtom);
   const terminalId = threadId === null ? null : (terminalIds[threadId] ?? null);
 
   const wantsShown = threadId !== null && shown[threadId] === true;
+  const shellMode = threadId !== null && shellModes[threadId] === true;
+
+  const setShellMode = useCallback(
+    (active: boolean) =>
+      setShellModes((current) => {
+        if (threadId === null || (current[threadId] === true) === active) {
+          return current;
+        }
+
+        if (active) return { ...current, [threadId]: true };
+        const { [threadId]: _removed, ...rest } = current;
+
+        return rest;
+      }),
+    [setShellModes, threadId],
+  );
 
   const target = useMemo<TerminalCreateTarget | null>(
     () => (threadId === null ? null : { kind: "thread", threadId }),
@@ -328,6 +346,8 @@ export function useComposerTerminal(
     isStarting,
     run,
     session,
+    setShellMode,
+    shellMode,
     target,
     toggle,
   };

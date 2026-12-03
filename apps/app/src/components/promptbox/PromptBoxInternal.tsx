@@ -528,6 +528,17 @@ export interface HistoryConfig {
   resetKey?: string | number;
 }
 
+/**
+ * A prompt mode switched from an empty prompt. Typing `trigger` into an empty
+ * prompt turns it on without inserting the character; Backspace in an empty
+ * prompt turns it off again.
+ */
+export interface PromptBoxInputMode {
+  trigger: string;
+  active: boolean;
+  onActiveChange: (active: boolean) => void;
+}
+
 export interface PromptBoxHandle {
   focusEnd: () => void;
   captureHeightForLayoutChange: () => void;
@@ -584,6 +595,7 @@ interface PromptBoxInternalProps {
   containerCompactPlaceholder?: string;
   heightAnimationKey?: string | number;
   history?: HistoryConfig;
+  inputMode?: PromptBoxInputMode;
   voice?: PromptVoiceConfig;
   promptBoxRef?: Ref<PromptBoxHandle>;
   focusEndKey?: string | number;
@@ -1285,6 +1297,7 @@ export function PromptBoxInternal({
   containerCompactPlaceholder,
   heightAnimationKey,
   history,
+  inputMode,
   voice,
   promptBoxRef,
   focusEndKey,
@@ -1431,6 +1444,7 @@ export function PromptBoxInternal({
   const valueRef = useLatestRef(value);
   const mentionRangesRef = useLatestRef(mentionRanges);
   const onChangeRef = useLatestRef(onChange);
+  const inputModeRef = useLatestRef(inputMode);
   const skipEditorChangeRef = useRef(false);
   const lastSyncedEditorValueRef = useRef<PromptEditorValueKey | null>(null);
   const lastSyncedEditorRef = useRef<Editor | null>(null);
@@ -1511,6 +1525,7 @@ export function PromptBoxInternal({
     attachments,
     pendingUploads,
     composerInputLocked,
+    inputModeActive: inputMode?.active === true,
     showVoiceActionGroup,
     showCompactLayout,
     focusScopeKey,
@@ -1953,6 +1968,22 @@ export function PromptBoxInternal({
           return false;
         },
         handleKeyDown: (_view, event) => handleEditorKeyDownRef.current(event),
+        handleTextInput: (_view, _from, _to, text) => {
+          const mode = inputModeRef.current;
+
+          if (
+            mode === undefined ||
+            mode.active ||
+            text !== mode.trigger ||
+            editorRef.current?.isEmpty !== true
+          ) {
+            return false;
+          }
+
+          mode.onActiveChange(true);
+
+          return true;
+        },
         handleDrop: (_view, event) => {
           const key = event.dataTransfer?.getData(IMAGE_ANCHOR_DRAG_TYPE);
 
@@ -3698,6 +3729,18 @@ export function PromptBoxInternal({
       }
 
       if (
+        event.key === "Backspace" &&
+        !event.repeat &&
+        inputMode?.active === true &&
+        editorRef.current?.isEmpty === true
+      ) {
+        event.preventDefault();
+        inputMode.onActiveChange(false);
+
+        return true;
+      }
+
+      if (
         suggestion !== null &&
         suggestionAvailable &&
         !event.altKey &&
@@ -3751,6 +3794,7 @@ export function PromptBoxInternal({
 
       const canNavigateHistory =
         history !== undefined &&
+        inputMode?.active !== true &&
         !hasArrowNavigationModifier &&
         hasCursorAtEnd &&
         (isPromptDraftEmpty(history.currentDraft) || hasSelectedHistoryEntry);
@@ -3969,6 +4013,7 @@ export function PromptBoxInternal({
       dispatchAppCommandKey,
       handleComposerMenuKeyDown,
       history,
+      inputMode,
       insertSuggestion,
       isFindSkillsSelected,
       isPointerCoarse,

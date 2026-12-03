@@ -136,7 +136,15 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       minHeight,
       placeholder,
       onFocusCommand,
+      inputMode,
+      typeahead,
     }: {
+      inputMode?: {
+        trigger: string;
+        active: boolean;
+        onActiveChange: (active: boolean) => void;
+      };
+      typeahead?: { command: { triggers: readonly string[] } };
       chatMenu?: PromptBoxChatMenu;
       footerStart?: ReactNode;
       modeHeader?: ReactNode;
@@ -182,6 +190,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           data-height-animation-key={heightAnimationKey}
           data-min-height={minHeight}
           data-placeholder={placeholder}
+          data-command-triggers={typeahead?.command.triggers.join("")}
           data-submit-icon={submission?.icon}
           data-submit-label={submission?.label}
           data-plugin-customizations-suppressed={
@@ -253,6 +262,16 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           {onEscape ? (
             <button type="button" onClick={onEscape}>
               Escape
+            </button>
+          ) : null}
+          {inputMode ? (
+            <button
+              type="button"
+              onClick={() => inputMode.onActiveChange(!inputMode.active)}
+            >
+              {inputMode.active
+                ? "Backspace in empty prompt"
+                : `Type ${inputMode.trigger} in empty prompt`}
             </button>
           ) : null}
         </div>
@@ -1590,6 +1609,8 @@ describe("FollowUpPromptBox", () => {
 
       if (props.composer === null) throw new Error("Missing composer");
       props.composer.message = message;
+      props.composer.promptPlaceholder = "Ask for follow-up changes";
+      props.typeahead.command.triggers = ["/"];
 
       props.composer.queuedSendForecast = {
         waitingOn: { kind: "host-offline", hostName: "Mac Pro" },
@@ -1620,15 +1641,24 @@ describe("FollowUpPromptBox", () => {
       return { composer: props.composer, create, input, output };
     }
 
+    function enterTerminalMode() {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Type ! in empty prompt" }),
+      );
+    }
+
     afterEach(() => {
       localStorage.clear();
       vi.restoreAllMocks();
     });
 
-    it("runs a ! message in the chat terminal instead of sending it", async () => {
+    it("runs the prompt in the chat terminal after ! switches modes", async () => {
       const { composer, create, input } = renderShellComposer(
-        "! python3 fix.py ~/a.ts",
+        "python3 fix.py ~/a.ts",
       );
+
+      expect(screen.queryByText("Runs in terminal")).toBeNull();
+      enterTerminalMode();
 
       expect(screen.getByText("Runs in terminal")).toBeTruthy();
       expect(screen.queryByRole("status", { name: /Mac Pro/ })).toBeNull();
@@ -1646,15 +1676,19 @@ describe("FollowUpPromptBox", () => {
         dataBase64: btoa("python3 fix.py ~/a.ts\r"),
       });
       expect(composer.onSubmit).not.toHaveBeenCalled();
-      expect(composer.onChangeMessage).toHaveBeenCalledWith("", []);
+      await waitFor(() =>
+        expect(composer.onChangeMessage).toHaveBeenCalledWith("", []),
+      );
       expect(screen.getByTestId("prompt-box").parentElement?.className).toBe(
         "hidden",
       );
+      expect(screen.queryByText("Runs in terminal")).toBeNull();
     });
 
     it("types the first command only after a new shell shows its prompt", async () => {
-      const { input, output } = renderShellComposer("! ls");
+      const { input, output } = renderShellComposer("ls");
 
+      enterTerminalMode();
       output.mockResolvedValueOnce({ ...promptOutput, chunks: [] });
       fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
@@ -1668,12 +1702,46 @@ describe("FollowUpPromptBox", () => {
         }),
       );
       expect(output).toHaveBeenCalledTimes(2);
+      await waitFor(() =>
+        expect(screen.queryByText("Runs in terminal")).toBeNull(),
+      );
     });
 
-    it("sends the ! text to the chat unchanged with the modifier action", () => {
+    it("shows a command prompt without chat commands in terminal mode", () => {
+      renderShellComposer("");
+
+      const promptBox = screen.getByTestId("prompt-box");
+      expect(promptBox.dataset.placeholder).toBe("Ask for follow-up changes");
+      expect(promptBox.dataset.commandTriggers).toBe("/");
+
+      enterTerminalMode();
+      expect(promptBox.dataset.placeholder).toBe("Type a command");
+      expect(promptBox.dataset.commandTriggers).toBe("");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Backspace in empty prompt" }),
+      );
+      expect(screen.queryByText("Runs in terminal")).toBeNull();
+      expect(promptBox.dataset.placeholder).toBe("Ask for follow-up changes");
+      expect(promptBox.dataset.commandTriggers).toBe("/");
+    });
+
+    it("sends the command text to the chat with the modifier action", () => {
+      const { composer, create } = renderShellComposer("not a command");
+
+      enterTerminalMode();
+      fireEvent.click(screen.getByRole("button", { name: "Modifier submit" }));
+
+      expect(composer.onSubmit).toHaveBeenCalledOnce();
+      expect(create).not.toHaveBeenCalled();
+      expect(screen.queryByText("Runs in terminal")).toBeNull();
+    });
+
+    it("keeps a message that starts with ! as chat text", () => {
       const { composer, create } = renderShellComposer("! not a command");
 
-      fireEvent.click(screen.getByRole("button", { name: "Modifier submit" }));
+      expect(screen.queryByText("Runs in terminal")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
       expect(composer.onSubmit).toHaveBeenCalledOnce();
       expect(create).not.toHaveBeenCalled();

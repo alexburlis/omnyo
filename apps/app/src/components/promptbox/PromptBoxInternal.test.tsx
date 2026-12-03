@@ -2618,6 +2618,103 @@ describe("PromptBoxInternal escape", () => {
   });
 });
 
+describe("PromptBoxInternal input mode", () => {
+  async function renderInputModeBox(value: string, active: boolean) {
+    const onActiveChange = vi.fn();
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    render(
+      <PromptBoxInternal
+        {...createPromptBoxProps({
+          value,
+          inputMode: { trigger: "!", active, onActiveChange },
+        })}
+        promptBoxRef={promptBoxRef}
+      />,
+    );
+    await focusPromptEnd(promptBoxRef);
+    const editor = (getPromptEditorElement() as TiptapEditorHTMLElement).editor;
+
+    if (!editor) throw new Error("Composer editor is missing");
+
+    const typeText = (text: string) => {
+      const { view } = editor;
+      const { from, to } = view.state.selection;
+      const insert = () => view.state.tr.insertText(text, from, to);
+      let handled = false;
+      act(() => {
+        handled =
+          view.someProp("handleTextInput", (handler) =>
+            handler(view, from, to, text, insert),
+          ) === true;
+
+        if (!handled) view.dispatch(insert());
+      });
+
+      return handled;
+    };
+
+    return { editor, onActiveChange, typeText };
+  }
+
+  it("turns the mode on when its trigger is typed into an empty prompt", async () => {
+    const { editor, onActiveChange, typeText } = await renderInputModeBox(
+      "",
+      false,
+    );
+
+    expect(typeText("!")).toBe(true);
+    expect(onActiveChange).toHaveBeenCalledExactlyOnceWith(true);
+    expect(editor.getText()).toBe("");
+  });
+
+  it("types the trigger as text after other text", async () => {
+    const { editor, onActiveChange, typeText } = await renderInputModeBox(
+      "Hello",
+      false,
+    );
+
+    expect(typeText("!")).toBe(false);
+    expect(onActiveChange).not.toHaveBeenCalled();
+    expect(editor.getText()).toBe("Hello!");
+  });
+
+  it("types the trigger as text once the mode is on", async () => {
+    const { editor, onActiveChange, typeText } = await renderInputModeBox(
+      "",
+      true,
+    );
+
+    expect(typeText("!")).toBe(false);
+    expect(onActiveChange).not.toHaveBeenCalled();
+    expect(editor.getText()).toBe("!");
+  });
+
+  it("turns the mode off with Backspace in an empty prompt", async () => {
+    const { onActiveChange } = await renderInputModeBox("", true);
+
+    fireEvent.keyDown(getPromptEditorElement(), {
+      key: "Backspace",
+      repeat: true,
+    });
+    expect(onActiveChange).not.toHaveBeenCalled();
+
+    const wasNotCanceled = fireEvent.keyDown(getPromptEditorElement(), {
+      key: "Backspace",
+    });
+
+    expect(wasNotCanceled).toBe(false);
+    expect(onActiveChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("keeps the mode while Backspace still has text to delete", async () => {
+    const { onActiveChange } = await renderInputModeBox("ls", true);
+
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Backspace" });
+
+    expect(onActiveChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("PromptBoxInternal size controls", () => {
   it.each([
     [
