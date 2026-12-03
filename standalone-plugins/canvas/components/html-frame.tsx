@@ -137,15 +137,28 @@ export const HtmlFrame = memo(function HtmlFrame({
           wheelAnchor.current = anchor;
         }
 
-        targetFrame.dispatchEvent(
-          new WheelEvent("wheel", {
-            ...input,
-            bubbles: true,
-            cancelable: true,
-            clientX: anchor.clientX,
-            clientY: anchor.clientY,
-          }),
-        );
+        const synthetic = new WheelEvent("wheel", {
+          deltaX: input.deltaX,
+          deltaY: input.deltaY,
+          deltaMode: input.deltaMode,
+          ctrlKey: input.ctrlKey,
+          metaKey: input.metaKey,
+          shiftKey: input.shiftKey,
+          bubbles: true,
+          cancelable: true,
+          clientX: anchor.clientX,
+          clientY: anchor.clientY,
+        });
+
+        if (input.wheelDeltaX !== undefined) {
+          Object.defineProperty(synthetic, "wheelDeltaX", { value: input.wheelDeltaX });
+        }
+
+        if (input.wheelDeltaY !== undefined) {
+          Object.defineProperty(synthetic, "wheelDeltaY", { value: input.wheelDeltaY });
+        }
+
+        targetFrame.dispatchEvent(synthetic);
 
         return;
       }

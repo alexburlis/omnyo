@@ -33,7 +33,7 @@ export const page: FeaturePageBody = {
     {
       label: "Navigate",
       value:
-        "Scroll or pinch to zoom. Below 45% island names become map labels.",
+        "Scroll with a mouse wheel or pinch on a trackpad to zoom; two-finger scroll or drag to pan. Below 45% island names become map labels.",
     },
     {
       label: "Undo",

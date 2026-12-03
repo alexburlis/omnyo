@@ -376,7 +376,7 @@ describe("side panel", () => {
     expect(document.querySelector('.cnv-world[data-animate="true"]')).toBeTruthy();
   });
 
-  it("zooms on scroll and pinch around the pointer and pans with Shift", async () => {
+  it("zooms on mouse scroll and pinch around the pointer and pans on trackpad scroll or Shift", async () => {
     renderPanel("thr_zoom");
 
     await screen.findByText("Thread list under 1 s");
@@ -405,6 +405,12 @@ describe("side panel", () => {
 
     fireEvent.wheel(surface, { deltaY: 120, shiftKey: true });
     await waitFor(() => expect(world()).not.toBe(transform));
+    expect(zoom()).toBe(zoomed);
+
+    const afterShift = world();
+
+    fireEvent.wheel(surface, { deltaX: 16, deltaY: 24 });
+    await waitFor(() => expect(world()).not.toBe(afterShift));
     expect(zoom()).toBe(zoomed);
   });
 

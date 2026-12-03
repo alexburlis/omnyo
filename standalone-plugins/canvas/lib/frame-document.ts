@@ -86,7 +86,7 @@ export function frameDocument(
     : "";
 
   const navigation = canvasNavigation
-    ? `addEventListener("pointerdown",function(event){if(event.button!==1)return;event.preventDefault();event.stopImmediatePropagation();parent.postMessage({canvasFramePan:{clientX:event.clientX,clientY:event.clientY}},"*");},true);addEventListener("auxclick",function(event){if(event.button===1){event.preventDefault();event.stopImmediatePropagation();}},true);let pointerRevision=0;addEventListener("pointermove",function(event){if(event.movementX!==0||event.movementY!==0)pointerRevision+=1;});addEventListener("wheel",function(event){const control=event.target instanceof Element?event.target.closest("select,textarea,[contenteditable]:not([contenteditable='false'])"):null;if(event.defaultPrevented||(control&&(control.scrollHeight>control.clientHeight+1||control.scrollWidth>control.clientWidth+1))||(event.target instanceof Element&&event.target.closest("input[type='number']:focus")))return;event.preventDefault();parent.postMessage({canvasFrameWheel:{deltaX:event.deltaX,deltaY:event.deltaY,deltaMode:event.deltaMode,clientX:event.clientX,clientY:event.clientY,pointerRevision:pointerRevision,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey}},"*")},{passive:false});`
+    ? `addEventListener("pointerdown",function(event){if(event.button!==1)return;event.preventDefault();event.stopImmediatePropagation();parent.postMessage({canvasFramePan:{clientX:event.clientX,clientY:event.clientY}},"*");},true);addEventListener("auxclick",function(event){if(event.button===1){event.preventDefault();event.stopImmediatePropagation();}},true);let pointerRevision=0;addEventListener("pointermove",function(event){if(event.movementX!==0||event.movementY!==0)pointerRevision+=1;});addEventListener("wheel",function(event){const control=event.target instanceof Element?event.target.closest("select,textarea,[contenteditable]:not([contenteditable='false'])"):null;if(event.defaultPrevented||(control&&(control.scrollHeight>control.clientHeight+1||control.scrollWidth>control.clientWidth+1))||(event.target instanceof Element&&event.target.closest("input[type='number']:focus")))return;event.preventDefault();parent.postMessage({canvasFrameWheel:{deltaX:event.deltaX,deltaY:event.deltaY,deltaMode:event.deltaMode,clientX:event.clientX,clientY:event.clientY,pointerRevision:pointerRevision,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,wheelDeltaX:typeof event.wheelDeltaX==="number"?event.wheelDeltaX:undefined,wheelDeltaY:typeof event.wheelDeltaY==="number"?event.wheelDeltaY:undefined}},"*")},{passive:false});`
     : "";
 
   const dataScript =
@@ -136,5 +136,7 @@ export const frameWheelMessage = z.object({
     ctrlKey: z.boolean(),
     metaKey: z.boolean(),
     shiftKey: z.boolean(),
+    wheelDeltaX: z.number().finite().optional(),
+    wheelDeltaY: z.number().finite().optional(),
   }),
 });
