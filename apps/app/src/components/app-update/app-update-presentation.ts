@@ -58,13 +58,13 @@ export function describeAppUpdateResult(
     case "updated":
       return {
         description: null,
-        title: `Updated Omnyo to ${target}`,
+        title: `Updated Omnyo Server to ${target}`,
         tone: "success",
       };
     case "failed":
       return {
         description: result.message,
-        title: `Update to ${target} failed`,
+        title: `Server update to ${target} failed`,
         tone: "error",
       };
   }

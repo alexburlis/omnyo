@@ -28,6 +28,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { prepareDesktopProfilePathV1 } from "./desktop-profile-v1.js";
 import { arch, homedir, release, type as osType } from "node:os";
+import { appendFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   app,
@@ -67,6 +68,7 @@ import {
 } from "./private-windows-update-artifact.js";
 import {
   createPrivateDesktopUpdateInstaller,
+  PrivateUpdateInstallError,
   resolvePrivateDesktopUpdateRuntime,
   type PrivateDesktopUpdateRuntime,
   type PrivateUpdateArtifact,
@@ -88,8 +90,10 @@ import {
 } from "@omnyo/domain";
 import {
   omnyoDesktopBrowserImportCookiesRequestSchema,
+  omnyoDesktopInstallUpdateOptionsSchema,
   omnyoDesktopThemeSchema,
   type OmnyoDesktopInfo,
+  type OmnyoDesktopInstallUpdateOptions,
   type OmnyoDesktopWindowState,
 } from "@omnyo/desktop-contract";
 import { createNodeOmnyoSdk } from "@omnyo/sdk";
@@ -883,15 +887,42 @@ function sendDesktopWindowStateChanged(
   );
 }
 
+const DESKTOP_UPDATER_LOG_MAX_BYTES = 256 * 1024;
+
+function appendDesktopUpdaterLog(
+  level: "ERROR" | "INFO" | "WARN",
+  message: string,
+): void {
+  if (desktopUserDataPath === null) return;
+
+  const logPath = join(desktopUserDataPath, "desktop-updater.log");
+  const entry = `${new Date().toISOString()} [${level}] ${message}\n`;
+
+  try {
+    try {
+      if (statSync(logPath).size >= DESKTOP_UPDATER_LOG_MAX_BYTES) {
+        writeFileSync(logPath, entry, { encoding: "utf8", mode: 0o600 });
+
+        return;
+      }
+    } catch {}
+
+    appendFileSync(logPath, entry, { encoding: "utf8", mode: 0o600 });
+  } catch {}
+}
+
 const desktopLogger: DesktopAutoUpdateLogger = {
   error(message) {
     process.stderr.write(`${message}\n`);
+    appendDesktopUpdaterLog("ERROR", message);
   },
   info(message) {
     process.stderr.write(`${message}\n`);
+    appendDesktopUpdaterLog("INFO", message);
   },
   warn(message) {
     process.stderr.write(`${message}\n`);
+    appendDesktopUpdaterLog("WARN", message);
   },
 };
 
@@ -2815,17 +2846,46 @@ function registerDesktopUpdateIpc(): void {
   );
   trustedApplicationIpc.handle(
     OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
-    async () => {
+    async (_event, rawOptions?: unknown) => {
       if (privateUpdateInstaller === null)
         throw new Error("Private update installation is unavailable");
 
+      let options: OmnyoDesktopInstallUpdateOptions | undefined;
+
+      if (rawOptions !== undefined) {
+        const parsed =
+          omnyoDesktopInstallUpdateOptionsSchema.safeParse(rawOptions);
+
+        if (!parsed.success) {
+          throw new Error("Invalid desktop update install options");
+        }
+
+        options = parsed.data;
+      }
+
       try {
-        await privateUpdateInstaller.install();
-      } catch {
-        desktopLogger.error(
-          "Private update installation was deferred or failed; the handoff receipt is retained.",
-        );
-        throw new Error("Private update installation was deferred or failed");
+        await privateUpdateInstaller.install(options);
+      } catch (error) {
+        if (error instanceof PrivateUpdateInstallError) {
+          desktopLogger.error(
+            `Desktop update install failed [${error.code}]: ${error.message}`,
+          );
+
+          throw new Error(
+            error.code === "desktop_update_busy"
+              ? `[desktop_update_busy:${String(error.runningThreads ?? 0)}] ${error.message}`
+              : error.message,
+          );
+        }
+
+        const safeMessage =
+          error instanceof Error && error.message.length > 0
+            ? error.message
+            : "Private update installation failed";
+
+        desktopLogger.error(`Desktop update install failed: ${safeMessage}`);
+
+        throw new Error(safeMessage);
       }
     },
     {
@@ -3720,6 +3780,10 @@ async function runDesktopApp(): Promise<void> {
       DesktopAutoUpdateService["getDownloadedCandidate"]
     > | null = null;
 
+    let stagedNativeCandidate: ReturnType<
+      DesktopAutoUpdateService["getDownloadedCandidate"]
+    > | null = null;
+
     const assertInstallCandidate = () => {
       if (
         installCandidate === null ||
@@ -3774,11 +3838,16 @@ async function runDesktopApp(): Promise<void> {
         new Promise<void>((resolveStage, rejectStage) => {
           assertInstallCandidate();
 
-          if (desktopPlatform === "windows") {
+          if (
+            desktopPlatform === "windows" ||
+            stagedNativeCandidate === installCandidate
+          ) {
             resolveStage();
 
             return;
           }
+
+          const currentCandidate = installCandidate;
 
           const cleanup = () => {
             clearTimeout(timeout);
@@ -3788,22 +3857,32 @@ async function runDesktopApp(): Promise<void> {
 
           const ready = () => {
             cleanup();
+            stagedNativeCandidate = currentCandidate;
             resolveStage();
           };
 
-          const failed = () => {
+          const failed = (error?: unknown) => {
             cleanup();
-            rejectStage(new Error("Private native update acceptance failed"));
+
+            const reason =
+              error instanceof Error
+                ? `${error.name}: ${error.message.slice(0, 200)}`
+                : "Squirrel native update staging failed or timed out";
+
+            desktopLogger.error(`Native Squirrel stage failed: ${reason}`);
+            rejectStage(
+              new Error(`Private native update acceptance failed (${reason})`),
+            );
           };
 
-          const timeout = setTimeout(failed, 60000);
+          const timeout = setTimeout(failed, 180_000);
           nativeAutoUpdater.once("update-downloaded", ready);
           nativeAutoUpdater.once("error", failed);
 
           try {
             nativeAutoUpdater.checkForUpdates();
-          } catch {
-            failed();
+          } catch (error) {
+            failed(error);
           }
         }),
       async finishQuit() {
@@ -3816,46 +3895,8 @@ async function runDesktopApp(): Promise<void> {
     });
   }
 
-  let automaticInstallTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const scheduleAutomaticInstall = () => {
-    if (
-      automaticInstallTimer !== null ||
-      privateUpdateInstaller === null ||
-      !desktopAutoUpdateService?.getInfo().updateDownloaded
-    )
-      return;
-    automaticInstallTimer = setTimeout(() => {
-      automaticInstallTimer = null;
-
-      if (
-        BrowserWindow.getFocusedWindow() !== null ||
-        quitting ||
-        !desktopAutoUpdateService?.getInfo().updateDownloaded
-      )
-        return;
-      void privateUpdateInstaller?.install().catch(() => {
-        desktopLogger.warn(
-          "Private automatic update is waiting for idle runtime ownership.",
-        );
-        scheduleAutomaticInstall();
-      });
-    }, 60000);
-    automaticInstallTimer.unref();
-  };
-
-  app.on("browser-window-blur", scheduleAutomaticInstall);
-  app.on("browser-window-focus", () => {
-    if (automaticInstallTimer !== null) clearTimeout(automaticInstallTimer);
-    automaticInstallTimer = null;
-  });
-  app.once("before-quit", () => {
-    if (automaticInstallTimer !== null) clearTimeout(automaticInstallTimer);
-    automaticInstallTimer = null;
-  });
   desktopAutoUpdateService.subscribe(() => {
     sendDesktopInfoChanged();
-    scheduleAutomaticInstall();
   });
   registerDesktopUpdateIpc();
   desktopFindViewManager = createDesktopFindViewManager({

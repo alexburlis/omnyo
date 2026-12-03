@@ -21,7 +21,6 @@ import type {
   UpdateInventory,
   UpdateInventoryMachine,
 } from "@/hooks/useUpdateInventory";
-import { formatScheduledTime } from "@/lib/relative-time";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
@@ -266,23 +265,25 @@ describe("SidebarUpdatesBadge", () => {
     expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
   });
 
-  it("shows the compact update button's label only in a tooltip", async () => {
+  it("shows one compact update button with itemized tooltip linking to Settings", async () => {
     renderBadge(
       { appUpdateAvailable: true, appUpdate: privateAppUpdate() },
       { compact: true },
     );
 
-    const chip = screen.getByRole("button", { name: "Update Omnyo now" });
+    const chip = screen.getByTestId("sidebar-updates-badge");
 
+    expect(chip.getAttribute("aria-label")).toBe(
+      "Server 0.46.170+private.1 available",
+    );
+    expect(chip.getAttribute("href")).toBe("/settings/updates");
     expect(borderClasses(chip.className)).toEqual([]);
     expect(within(chip).getByTestId("update-chip-dot")).toBeTruthy();
     fireEvent.pointerMove(chip, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe(
-      "Update Omnyo now",
+      "Server 0.46.170+private.1 available",
     );
     expect(chip.textContent).toBe("");
-    fireEvent.click(chip);
-    expect(await screen.findByText(/^Update Omnyo to /)).toBeTruthy();
   });
 
   it("forces a waiting idle-only update from the bottom bar after one confirmation", async () => {
@@ -323,7 +324,7 @@ describe("SidebarUpdatesBadge", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /installs when chats are idle\. Update now/,
+        name: "Server update waits for idle chats. Click to force update",
       }),
     );
 
@@ -369,14 +370,9 @@ describe("SidebarUpdatesBadge", () => {
       }),
     });
 
-    const stopsAt = formatScheduledTime({
-      timestamp: Date.parse(stopsRunningChatsAt),
-      now: Date.now(),
-    });
-
     expect(
       screen.getByRole("button", {
-        name: `Omnyo update installs when chats are idle or at ${stopsAt}. Update now`,
+        name: "Server update waits for idle chats (or force now). Click to force update",
       }),
     ).toBeTruthy();
   });
@@ -422,8 +418,8 @@ describe("SidebarUpdatesBadge", () => {
     });
 
     expect(
-      screen.getByRole("button", { name: "Retry Omnyo update" }).textContent,
-    ).toBe("Retry update");
+      screen.getByRole("button", { name: "Retry Server update" }).textContent,
+    ).toBe("Retry Server");
     fireEvent.click(
       screen.getByRole("button", { name: "Show Omnyo update failure details" }),
     );
@@ -530,7 +526,7 @@ describe("SidebarUpdatesBadge", () => {
     renderBadge({ desktopUpdateReady: true });
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Relaunch to update Omnyo" }),
+      screen.getByRole("button", { name: "Relaunch Omnyo Desktop" }),
     );
 
     expect(installUpdate).toHaveBeenCalledTimes(1);
@@ -633,10 +629,9 @@ describe("SidebarUpdatesBadge", () => {
       { compact: true },
     );
 
-    const failure = screen.getByRole("button", {
-      name: "Show Omnyo update failure details",
-    });
+    const failure = screen.getByTestId("sidebar-updates-badge");
 
+    expect(failure.getAttribute("aria-label")).toBe("Server update failed");
     expect(failure.className).toContain("text-warning-text");
     expect(borderClasses(failure.className)).toEqual([]);
   });
@@ -743,9 +738,9 @@ describe("SidebarUpdatesBadge", () => {
     expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
   });
 
-  it("renders one mark per provider in a stable order when the same CLI is stale on several machines", async () => {
+  it("renders one mark per provider in a stable order when only CLIs have updates", async () => {
     renderBadge({
-      appUpdateAvailable: true,
+      appUpdateAvailable: false,
       machines: [
         machine({
           host: host("host-1"),
@@ -782,6 +777,52 @@ describe("SidebarUpdatesBadge", () => {
         node.classList.contains("flex"),
       ),
     ).toBe(true);
-    expect(screen.getByTestId("sidebar-updates-badge-omnyo")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
+  });
+
+  it("collapses Desktop, Server, and Provider CLIs into one compact button and one multi-category chip", () => {
+    const desktopInfo = {
+      downloadState: "downloaded" as const,
+      lastCheckedAt: "2026-10-18T10:00:00.000Z",
+      latestVersion: "1.0.241",
+      pendingVersion: "1.0.241",
+      platform: "macos" as const,
+      updateAvailable: true,
+      updateDownloaded: true,
+      version: "1.0.240",
+    };
+
+    window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo);
+
+    const multiInventory = {
+      desktopInfo,
+      desktopUpdateReady: true,
+      appUpdateAvailable: true,
+      appUpdate: privateAppUpdate(),
+      machines: [
+        machine({
+          host: host("host-1"),
+          issues: [providerIssue("codex", "Codex")],
+        }),
+      ],
+    };
+
+    renderBadge(multiInventory, { compact: true });
+    expect(screen.getAllByTestId("sidebar-updates-badge")).toHaveLength(1);
+    const compactLink = screen.getByTestId("sidebar-updates-badge");
+    expect(compactLink.getAttribute("aria-label")).toBe(
+      "3 updates: Desktop 1.0.241 ready to relaunch · Server 0.46.170+private.1 available · Codex update available",
+    );
+    expect(screen.queryByTestId("sidebar-updates-badge-relaunch")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
+    cleanup();
+
+    renderBadge(multiInventory, { compact: false });
+    const expandedLink = screen.getByTestId("sidebar-updates-badge");
+    expect(expandedLink.textContent).toBe("3 updates");
+    expect(screen.queryByTestId("sidebar-updates-badge-relaunch")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
   });
 });

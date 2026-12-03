@@ -13,7 +13,10 @@ import {
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../hosts/online-rpc.js";
-import { stopRunningWorkForAppUpdate } from "../server-move/stop-work.js";
+import {
+  listActiveThreadsForHost,
+  stopRunningWorkForAppUpdate,
+} from "../server-move/stop-work.js";
 import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch.js";
 import { serializeProviderInstallation } from "./provider-installations.js";
 import {
@@ -38,6 +41,7 @@ type InstallationCommand = Extract<
 
 type UpdateRequest = Omit<InstallationCommand, "type" | "operationId"> & {
   hostId: string;
+  confirmInterruptingThreads?: boolean;
 };
 
 type UpdateState =
@@ -328,26 +332,43 @@ async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
       );
     }
 
+    const force = job.request.confirmInterruptingThreads === true;
+
+    if (!force) {
+      const runningThreads = listActiveThreadsForHost(deps, job.request.hostId);
+
+      if (runningThreads.length > 0) {
+        throw new ApiError(
+          409,
+          "threads_running",
+          `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
+          { details: { runningThreadCount: runningThreads.length } },
+        );
+      }
+    }
+
     const releaseDrain = reserveHostUpdateDrain(deps.db, job.request.hostId);
     job.state = { kind: "running", releaseDrain };
     const deadline = Date.now() + PROVIDER_CLI_PAUSE_TIMEOUT_MS;
 
-    try {
-      progress(job, "pausing", "Pausing chats on this machine.");
-      await stopRunningWorkForAppUpdate(deps, {
-        hostId: job.request.hostId,
-        shouldContinue: () => job.state.kind === "running",
-        timeoutMs: Math.max(0, deadline - Date.now()),
-      });
-    } catch (error) {
-      resumeChats(deps, job);
-      throw new ApiError(
-        409,
-        "provider_cli_pause_failed",
-        error instanceof Error
-          ? error.message
-          : "Chats could not pause for the CLI update.",
-      );
+    if (force) {
+      try {
+        progress(job, "pausing", "Pausing chats on this machine.");
+        await stopRunningWorkForAppUpdate(deps, {
+          hostId: job.request.hostId,
+          shouldContinue: () => job.state.kind === "running",
+          timeoutMs: Math.max(0, deadline - Date.now()),
+        });
+      } catch (error) {
+        resumeChats(deps, job);
+        throw new ApiError(
+          409,
+          "provider_cli_pause_failed",
+          error instanceof Error
+            ? error.message
+            : "Chats could not pause for the CLI update.",
+        );
+      }
     }
 
     progress(
@@ -395,6 +416,10 @@ async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
             error.body.code !== "runtime_update_busy"
           )
             throw error;
+
+          if (!force) {
+            throw error;
+          }
 
           if (refusal === null)
             deps.logger.debug(
@@ -494,6 +519,20 @@ export function providerCliUpdateResponse(
   request: UpdateRequest,
 ): Response {
   assertCurrentWorker(deps, request.hostId);
+
+  if (request.confirmInterruptingThreads !== true) {
+    const runningThreads = listActiveThreadsForHost(deps, request.hostId);
+
+    if (runningThreads.length > 0) {
+      throw new ApiError(
+        409,
+        "threads_running",
+        `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
+        { details: { runningThreadCount: runningThreads.length } },
+      );
+    }
+  }
+
   const hosts = hostJobs(deps);
   let job = hosts.get(request.hostId);
   let shouldLaunch = false;

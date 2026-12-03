@@ -3,9 +3,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
+  PrivateUpdateInstallError,
   createPrivateDesktopUpdateInstaller,
   resolvePrivateDesktopUpdateRuntime,
 } from "../src/private-update-install.js";
@@ -89,7 +90,9 @@ async function stopFixture(child: ChildProcess): Promise<void> {
   });
 }
 
-async function journey(options: { refusal?: string; mismatch?: string } = {}) {
+async function journey(
+  options: { refusal?: string; mismatch?: string; busyThreads?: number } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "omnyo-update-owner-"));
   const script = join(root, "launcher.cjs");
   const logPath = join(root, "requests.jsonl");
@@ -104,7 +107,7 @@ const server=http.createServer(async(req,res)=>{let body='';for await(const chun
 fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify({path:req.url,body:parsed})+'\\n');
 const control=JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8'));if(hold&&control.holdPhase)hold.phase=control.holdPhase;const observed={...runtime,...(control.replacement?{runtimeId:'replacement-runtime',appVersion:control.replacement}:{})};
 if(control.mismatch==='parent')observed.parentProcessId+=1;if(control.mismatch==='pid')observed.processId=1;if(control.mismatch==='dataDir')observed.dataDir+='/different';if(control.mismatch==='protocol')observed.protocolVersion=999;
-if(req.url.endsWith('/acquire')){if(control.refusal==='lost'){req.socket.destroy();return;}if(control.refusal==='busy'){res.writeHead(409);res.end('{}');return;}hold={version:1,id:parsed.id,ownerId:parsed.ownerId,kind:'desktop-update',phase:'held',serverHostId:'fixture-host',createdAt:1,artifact:null};fs.writeFileSync(holdPath,JSON.stringify(hold));res.end(JSON.stringify({acquired:true,runtime:observed,hold}));}
+if(req.url.endsWith('/acquire')){if(control.refusal==='lost'){req.socket.destroy();return;}if(control.refusal==='busy'){res.writeHead(409);res.end(JSON.stringify(typeof control.busyThreads==='number'?{code:'maintenance_busy',details:{runningThreads:control.busyThreads}}:{}));return;}hold={version:1,id:parsed.id,ownerId:parsed.ownerId,kind:'desktop-update',phase:'held',serverHostId:'fixture-host',createdAt:1,artifact:null};fs.writeFileSync(holdPath,JSON.stringify(hold));res.end(JSON.stringify({acquired:true,runtime:observed,hold}));}
 else if(req.url.endsWith('/release')){const receipt=fs.existsSync(releasedPath)?JSON.parse(fs.readFileSync(releasedPath,'utf8')):null;if(!hold){if(receipt&&receipt.id===parsed.id&&receipt.ownerId===parsed.ownerId){res.end(JSON.stringify({released:true,id:parsed.id}));return;}res.writeHead(409);res.end('{}');return;}if(parsed.id!==hold.id||parsed.ownerId!==hold.ownerId){res.writeHead(409);res.end('{}');return;}fs.writeFileSync(releasedPath,JSON.stringify({id:parsed.id,ownerId:parsed.ownerId}));hold=null;fs.rmSync(holdPath);if(control.dropRelease){control.dropRelease=false;fs.writeFileSync(${JSON.stringify(controlPath)},JSON.stringify(control));req.socket.destroy();return;}res.end(JSON.stringify({released:true,id:parsed.id}));}
 else res.end(JSON.stringify({contractVersion:1,runtime:observed,hold,activity}));});
 server.listen(JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8')).port||0,'127.0.0.1',()=>console.log(JSON.stringify({url:'http://127.0.0.1:'+server.address().port,pid:process.pid})));process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
@@ -204,8 +207,8 @@ server.listen(JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8'))
     setKind(value: typeof kind) {
       kind = value;
     },
-    setStageFailure() {
-      rejectStage = true;
+    setStageFailure(value = true) {
+      rejectStage = value;
     },
     async replace(value: string, mismatch?: string) {
       replacement = value;
@@ -608,5 +611,59 @@ describe("private desktop install owner and restart boundary", () => {
       "shutdown",
       "install",
     ]);
+  });
+
+  it("rolls a remote-only journal back to released when stageNativeUpdate rejects so quit and retry stay unlocked", async () => {
+    const j = await journey();
+    j.setKind("remote-only");
+    j.setStageFailure(true);
+
+    await expect(j.boundary.install()).rejects.toThrow(
+      /Synthetic uncertain native handoff/,
+    );
+    expect(JSON.parse(await readFile(j.journalPath, "utf8")).phase).toBe(
+      "released",
+    );
+    expect(j.boundary.canQuitOrdinarily()).toBe(true);
+
+    j.setStageFailure(false);
+    await j.boundary.install();
+    expect(j.calls).toEqual(["native", "native", "shutdown", "install"]);
+  });
+
+  it("resets a stuck non-committed remote-only journal when install({ force: true }) is requested", async () => {
+    const j = await journey();
+    j.setKind("remote-only");
+    const stuckHold = deferred();
+    j.setStageWait(stuckHold.promise);
+    const pendingInstall = j.boundary.install();
+    await vi.waitFor(async () => {
+      expect(JSON.parse(await readFile(j.journalPath, "utf8")).phase).toBe(
+        "native-started",
+      );
+    });
+
+    j.setStageWait(Promise.resolve());
+    await j.recreateBoundary().install({ force: true });
+    expect(j.calls).toEqual(["native", "native", "shutdown", "install"]);
+    stuckHold.resolve();
+    await pendingInstall.catch(() => {});
+  });
+
+  it("surfaces structured desktop_update_busy with runningThreads and forwards force: true on owned acquire", async () => {
+    const j = await journey({ refusal: "busy", busyThreads: 3 });
+
+    await expect(j.boundary.install()).rejects.toMatchObject({
+      name: "PrivateUpdateInstallError",
+      code: "desktop_update_busy",
+      runningThreads: 3,
+    });
+    expect(PrivateUpdateInstallError).toBeTypeOf("function");
+
+    await j.control({ refusal: null });
+    await j.boundary.install({ force: true });
+    const requests = await j.requests();
+    const acquire = requests.filter((r) => r.path.endsWith("/acquire")).at(-1);
+    expect(acquire?.body).toMatchObject({ force: true });
   });
 });

@@ -575,7 +575,7 @@ describe("omnyo updates app command output", () => {
     });
 
     await runCommand(
-      ["updates", "app", "apply", "--yes", "--no-wait"],
+      ["updates", "app", "apply", "--force", "--no-wait"],
       register,
     );
 
@@ -649,11 +649,6 @@ describe("omnyo updates app command output", () => {
     targetVersion: "0.46.20+private.1",
   };
 
-  const stopsAt = new Date(draining.stopsRunningChatsAt).toLocaleTimeString(
-    [],
-    { hour: "2-digit", minute: "2-digit" },
-  );
-
   it("reports a paused update independently of its visible activity phase", async () => {
     stubServerApi({
       "v1.system.app-update.$get": vi.fn(async () =>
@@ -705,8 +700,8 @@ describe("omnyo updates app command output", () => {
     });
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "Updating Omnyo to 0.46.20+private.1",
-      `Omnyo installs 0.46.20+private.1 once 2 running chats finish, or at ${stopsAt} pauses them, updates and resumes them.`,
-      "Run omnyo updates app apply --yes to stop running chats, update now and resume them, or omnyo updates app cancel to stop.",
+      "Omnyo installs 0.46.20+private.1 once 2 running chats finish.",
+      "Run omnyo updates app apply --force to pause running chats, update now and resume them, or omnyo updates app cancel to stop.",
     ]);
   });
 
@@ -725,8 +720,8 @@ describe("omnyo updates app command output", () => {
 
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "omnyo-app 0.46.19+private.1 -> 0.46.20+private.1",
-      `Omnyo installs 0.46.20+private.1 once 1 running chat finishes, or at ${stopsAt} pauses it, updates and resumes it.`,
-      "Run omnyo updates app apply --yes to stop running chats, update now and resume them, or omnyo updates app cancel to stop.",
+      "Omnyo installs 0.46.20+private.1 once 1 running chat finishes.",
+      "Run omnyo updates app apply --force to pause running chats, update now and resume them, or omnyo updates app cancel to stop.",
     ]);
   });
 
@@ -776,5 +771,40 @@ describe("omnyo updates app command output", () => {
 
     expect(spies["v1.system.app-update.cancel.$post"]).not.toHaveBeenCalled();
     expect(payloads()).toEqual(["No Omnyo update is waiting to restart."]);
+  });
+
+  it("omnyo updates apply skips busy hosts unless --force is passed", async () => {
+    const { payloads, spies } = await run(["updates", "apply"], {
+      "v1.hosts.$get": hosts,
+      "v1.hosts.:id.provider-clis.status.$get": providerStatus({
+        codexNeedsUpdate: true,
+      }),
+      "v1.hosts.:id.provider-clis.install.$post": () =>
+        new Response(
+          JSON.stringify({
+            code: "threads_running",
+            message: "1 chat is running on this machine.",
+          }),
+          {
+            status: 409,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+    });
+
+    const install = spies["v1.hosts.:id.provider-clis.install.$post"];
+    expect(install).toHaveBeenCalledWith(
+      expect.objectContaining({
+        param: { id: "host-primary" },
+        json: expect.objectContaining({
+          provider: "codex",
+          actionKind: "update",
+          confirmInterruptingThreads: false,
+        }),
+      }),
+    );
+    expect(payloads()).toContain(
+      "Codex on workstation: skipped (running chats active). Run with --force to pause chats and update now.",
+    );
   });
 });

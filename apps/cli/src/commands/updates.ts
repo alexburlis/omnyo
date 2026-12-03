@@ -33,6 +33,7 @@ type ProviderCliStatus = HostProviderCliStatusResponse[string];
 type ProviderCliStatusResponse = HostProviderCliStatusResponse;
 
 interface UpdatesCommandOptions {
+  force?: boolean;
   json?: boolean;
   machine?: string;
   yes?: boolean;
@@ -43,6 +44,7 @@ interface AppUpdateStatusOptions {
 }
 
 interface AppUpdateApplyOptions {
+  force?: boolean;
   json?: boolean;
   wait: boolean;
   yes?: boolean;
@@ -320,16 +322,9 @@ function describeDrain(
   activity: Extract<SystemAppUpdateActivity, { phase: "draining" }>,
   count: number,
 ): string[] {
-  const stopsAt = new Date(activity.stopsRunningChatsAt).toLocaleTimeString(
-    [],
-    { hour: "2-digit", minute: "2-digit" },
-  );
-
-  const them = count === 1 ? "it" : "them";
-
   return [
-    `Omnyo installs ${activity.targetVersion} once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}, or at ${stopsAt} pauses ${them}, updates and resumes ${them}.`,
-    "Run omnyo updates app apply --yes to stop running chats, update now and resume them, or omnyo updates app cancel to stop.",
+    `Omnyo installs ${activity.targetVersion} once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}.`,
+    "Run omnyo updates app apply --force to pause running chats, update now and resume them, or omnyo updates app cancel to stop.",
   ];
 }
 
@@ -368,7 +363,7 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
 
     if (status.installsWhenIdle) {
       console.log(
-        "Run omnyo updates app apply --yes to update now, or omnyo updates app cancel to stop.",
+        "Run omnyo updates app apply --force to update now, or omnyo updates app cancel to stop.",
       );
     }
 
@@ -499,9 +494,10 @@ function registerAppUpdateCommands(
       "Download the available Omnyo update and restart Omnyo into it",
     )
     .option(
-      "--yes",
-      "Update now: stop running chats, restart and resume them afterwards",
+      "-f, --force",
+      "Force update now: pause running chats, restart Omnyo, and resume them afterward",
     )
+    .option("--yes", "Alias for --force")
     .option(
       "--no-wait",
       "Return once the update starts instead of following it",
@@ -529,7 +525,8 @@ function registerAppUpdateCommands(
           return;
         }
 
-        let confirmInterruptingThreads = opts.yes === true;
+        let confirmInterruptingThreads =
+          opts.force === true || opts.yes === true;
 
         if (
           status.support.mode !== "private" &&
@@ -709,12 +706,14 @@ export function registerUpdatesCommands(
     .description("Run every available provider CLI install/update")
     .option("--machine <id-or-name>", "Limit to one machine")
     .option(
-      "--yes",
-      "Update now: pause chats on each affected machine and resume them afterward",
+      "-f, --force",
+      "Force update now: pause running chats on each affected machine and resume them afterward",
     )
+    .option("--yes", "Alias for --force")
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: UpdatesCommandOptions) => {
+        const force = opts.force === true || opts.yes === true;
         const sdk = createCliOmnyoSdk(getUrl());
         const hosts = await sdk.hosts.list();
 
@@ -753,6 +752,7 @@ export function registerUpdatesCommands(
           hostName: string;
           provider: ProviderCliKey;
           success: boolean;
+          skipped?: boolean;
           message: string | null;
           errorCode: string | null;
         }[] = [];
@@ -771,7 +771,7 @@ export function registerUpdatesCommands(
               hostId: target.host.id,
               provider: target.provider,
               actionKind,
-              confirmInterruptingThreads: opts.yes === true,
+              confirmInterruptingThreads: force,
               onEvent: (event) => {
                 if (!opts.json && event.type === "progress") {
                   console.log(
@@ -820,26 +820,38 @@ export function registerUpdatesCommands(
             const message =
               error instanceof Error ? error.message : String(error);
 
+            const code =
+              error instanceof OmnyoHttpError ? (error.code ?? null) : null;
+
+            const skippedBusy =
+              !force &&
+              (code === "threads_running" || code === "runtime_update_busy");
+
             results.push({
               hostId: target.host.id,
               hostName: target.host.name,
               provider: target.provider,
               success: false,
+              ...(skippedBusy ? { skipped: true } : {}),
               message,
-              errorCode:
-                error instanceof OmnyoHttpError ? (error.code ?? null) : null,
+              errorCode: code,
             });
 
             if (!opts.json) {
               console.log(
-                `${target.status.displayName} on ${target.host.name}: failed (${message})`,
+                skippedBusy
+                  ? `${target.status.displayName} on ${target.host.name}: skipped (running chats active). Run with --force to pause chats and update now.`
+                  : `${target.status.displayName} on ${target.host.name}: failed (${message})`,
               );
             }
           }
         }
 
         outputJson(opts, { results });
-        const failures = results.filter((result) => !result.success);
+
+        const failures = results.filter(
+          (result) => !result.success && !result.skipped,
+        );
 
         if (failures.length > 0) {
           throw new CliExitError(

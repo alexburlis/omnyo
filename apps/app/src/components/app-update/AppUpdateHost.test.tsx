@@ -133,7 +133,9 @@ describe("AppUpdateHost", () => {
         expect(
           outcome === "updated" ? appToast.success : appToast.message,
         ).toHaveBeenCalledWith(
-          outcome === "updated" ? "Updated Omnyo to 1.1.0" : "Update cancelled",
+          outcome === "updated"
+            ? "Updated Omnyo Server to 1.1.0"
+            : "Update cancelled",
           { badge: true },
         );
       });
@@ -172,7 +174,7 @@ describe("AppUpdateHost", () => {
 
     await waitFor(() => {
       expect(appToast.error).toHaveBeenCalledWith(
-        "Update to 1.1.0 failed",
+        "Server update to 1.1.0 failed",
         expect.objectContaining({ description: "npm install failed" }),
       );
     });
@@ -311,5 +313,32 @@ describe("AppUpdateHost", () => {
       );
     });
     expect(screen.getByRole("dialog")).toBeDefined();
+  });
+
+  it("suppresses a stale failure when a newer server update supersedes it", async () => {
+    const staleFailed = result({
+      message: "Transient launchd error",
+      outcome: "failed",
+      to: { commit: null, version: "1.0.5" },
+    });
+
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({
+        available: {
+          channel: "latest",
+          commit: null,
+          commitCount: null,
+          subjects: [],
+          version: "1.2.0",
+        },
+        current: { commit: null, version: "1.0.0" },
+        lastResult: staleFailed,
+      }),
+    );
+
+    renderHost();
+
+    await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
+    expect(appToast.error).not.toHaveBeenCalled();
   });
 });

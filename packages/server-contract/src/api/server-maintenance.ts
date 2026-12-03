@@ -61,6 +61,7 @@ export const acquireUpdateHoldSchema = z
     expectedRuntimeId: id,
     expectedServerHostId: id,
     expectedDataDir: id,
+    force: z.boolean().optional(),
   })
   .strict();
 

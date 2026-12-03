@@ -11,6 +11,7 @@ import { OmnyoRequestTimeoutError } from "@omnyo/sdk/browser";
 import { appToast } from "@/components/ui/app-toast";
 import { invalidateHostProviderCliStatus } from "@/hooks/cache-owners/provider-cli-status-cache-owner";
 import { invalidateSystemExecutionOptions } from "@/hooks/cache-owners/system-cache-effects";
+import { runningThreadCountFromError } from "@/components/app-update/app-update-presentation";
 import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 
@@ -44,6 +45,13 @@ const PROVIDER_CLI_FAILURE_LOG_TRUNCATION_MARKER =
 interface ProviderCliInstallJob {
   hostId: string;
   issue: ProviderCliActionableIssue;
+  confirmInterruptingThreads?: boolean;
+}
+
+export interface PendingProviderCliForceConfirmation {
+  hostId: string;
+  issue: ProviderCliActionableIssue;
+  runningThreadCount: number;
 }
 
 export type ProviderCliInstallFailureKind = "command" | "interrupted";
@@ -68,6 +76,7 @@ interface ProviderCliInstallSnapshot {
   queuedJobKeys: ReadonlySet<string>;
   logDialogState: ProviderCliInstallLogDialogState | null;
   failuresByJobKey: ReadonlyMap<string, ProviderCliInstallFailure>;
+  pendingForceConfirmation: PendingProviderCliForceConfirmation | null;
 }
 
 const PROVIDER_CLI_TITLE_TEMPLATES = {
@@ -97,6 +106,7 @@ const INITIAL_SNAPSHOT: ProviderCliInstallSnapshot = {
   queuedJobKeys: EMPTY_QUEUED_JOB_KEYS,
   logDialogState: null,
   failuresByJobKey: EMPTY_FAILURES_BY_JOB_KEY,
+  pendingForceConfirmation: null,
 };
 
 let snapshot: ProviderCliInstallSnapshot = INITIAL_SNAPSHOT;
@@ -148,6 +158,10 @@ export function openProviderCliInstallLog(
 
 export function closeProviderCliInstallLog(): void {
   setSnapshot({ logDialogState: null });
+}
+
+export function dismissPendingForceConfirmation(): void {
+  setSnapshot({ pendingForceConfirmation: null });
 }
 
 function setQueuedJobKey(jobKey: string, queued: boolean): void {
@@ -319,7 +333,7 @@ function runInstall(job: ProviderCliInstallJob): void {
       hostId,
       provider,
       actionKind: action.kind,
-      confirmInterruptingThreads: action.kind === "update",
+      confirmInterruptingThreads: job.confirmInterruptingThreads === true,
       onEvent: (event) => {
         if (event.provider === provider && event.type === "progress") {
           setSnapshot({ runningPhase: event.phase });
@@ -381,6 +395,26 @@ function runInstall(job: ProviderCliInstallJob): void {
       });
     })
     .catch((error: unknown) => {
+      const httpError = asHttpError(error);
+
+      if (
+        job.confirmInterruptingThreads !== true &&
+        httpError !== null &&
+        (httpError.code === "threads_running" ||
+          httpError.code === "runtime_update_busy")
+      ) {
+        const count = runningThreadCountFromError(error) ?? 1;
+        setSnapshot({
+          pendingForceConfirmation: {
+            hostId,
+            issue,
+            runningThreadCount: count,
+          },
+        });
+
+        return;
+      }
+
       const message = error instanceof Error ? error.message : String(error);
       installLogChunks.push(`\n${message}\n`);
       showProviderCliInstallFailureToast({

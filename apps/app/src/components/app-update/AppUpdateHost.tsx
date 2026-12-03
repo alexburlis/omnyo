@@ -88,6 +88,15 @@ export function AppUpdateHost({
   useEffect(() => {
     if (pendingResult === null || reloading.current) return;
 
+    if (
+      pendingResult.outcome === "failed" &&
+      status.data?.available !== null &&
+      status.data?.available !== undefined &&
+      pendingResult.to.version !== status.data.available.version
+    ) {
+      return;
+    }
+
     if (announcedResultIds.current.has(pendingResult.id)) return;
     announcedResultIds.current.add(pendingResult.id);
     const presentation = describeAppUpdateResult(pendingResult);
@@ -109,7 +118,7 @@ export function AppUpdateHost({
       },
       duration: FAILURE_TOAST_DURATION_MS,
     });
-  }, [acknowledgeResult, pendingResult]);
+  }, [acknowledgeResult, pendingResult, status.data?.available]);
 
   return (
     <>

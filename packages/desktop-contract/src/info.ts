@@ -118,6 +118,16 @@ export const OMNYO_DESKTOP_MIN_ZOOM_PERCENT = 50;
 
 export const OMNYO_DESKTOP_MAX_ZOOM_PERCENT = 300;
 
+export const omnyoDesktopInstallUpdateOptionsSchema = z
+  .object({
+    force: z.boolean().optional(),
+  })
+  .strict();
+
+export type OmnyoDesktopInstallUpdateOptions = z.infer<
+  typeof omnyoDesktopInstallUpdateOptionsSchema
+>;
+
 export type OmnyoDesktopInfoChangeHandler = (info: OmnyoDesktopInfo) => void;
 
 export type OmnyoDesktopInfoUnsubscribe = () => void;
@@ -149,7 +159,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   getInfo(): Promise<OmnyoDesktopInfo>;
   focusWindow?(): void;
   getWindowState?(): Promise<OmnyoDesktopWindowState>;
-  installUpdate(): Promise<void>;
+  installUpdate(options?: OmnyoDesktopInstallUpdateOptions): Promise<void>;
   onChange(
     listener: OmnyoDesktopInfoChangeHandler,
   ): OmnyoDesktopInfoUnsubscribe;

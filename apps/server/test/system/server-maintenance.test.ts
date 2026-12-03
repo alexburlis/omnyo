@@ -317,4 +317,21 @@ describe("server maintenance release", () => {
     expect(readMaintenanceHold(fixture.deps.config.dataDir)).toEqual(hold);
     expect(maintenance.isHeld()).toBe(true);
   });
+
+  it("allows force: true on acquire when maintenance is idle and records the hold", async () => {
+    await fixture.maintenance.release(fixture.input);
+    const currentStatus = fixture.maintenance.status();
+
+    const forced = await fixture.maintenance.acquire({
+      ...fixture.input,
+      id: "maintenance-forced-acquire",
+      ownerId: "desktop-updater-force",
+      expectedRuntimeId: currentStatus.runtime.runtimeId,
+      expectedDataDir: fixture.deps.config.dataDir,
+      force: true,
+    });
+
+    expect(forced.hold.id).toBe("maintenance-forced-acquire");
+    expect(fixture.maintenance.isHeld()).toBe(true);
+  });
 });

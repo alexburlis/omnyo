@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { assertPublicBetaUpdatePolicy } from "./public-beta-update.js";
 import type {
   AppUpdater,
@@ -168,7 +169,12 @@ export function createDesktopAutoUpdateService(
 
   type AutoUpdateCandidateState =
     | { kind: "idle"; generation: number }
-    | { kind: "selected"; generation: number; candidate: PrivateReleaseInfo }
+    | {
+        kind: "selected";
+        generation: number;
+        candidate: PrivateReleaseInfo;
+        fallback: { file: string; release: PrivateReleaseInfo } | null;
+      }
     | {
         kind: "downloaded";
         generation: number;
@@ -180,10 +186,22 @@ export function createDesktopAutoUpdateService(
     generation: 0,
   };
 
+  let checkSequence = 0;
   let installing: Promise<void> | null = null;
 
   function currentCandidateState(): AutoUpdateCandidateState {
     return candidateState;
+  }
+
+  function isSameCandidateRelease(
+    left: PrivateReleaseInfo,
+    right: PrivateReleaseInfo,
+  ): boolean {
+    return (
+      left.version === right.version &&
+      isDeepStrictEqual(left.files, right.files) &&
+      isDeepStrictEqual(left.omnyoPrivate, right.omnyoPrivate)
+    );
   }
 
   const scheduler = createDesktopUpdateScheduler({
@@ -191,11 +209,32 @@ export function createDesktopAutoUpdateService(
     initialInfo: createBaseInfo(args.currentVersion, args.platform),
     now,
     runCheck,
-    shouldSkipCheck: () =>
-      candidateState.kind === "downloaded" || installing !== null,
+    shouldSkipCheck: () => installing !== null,
   });
 
+  function restoreDownloadedCandidate(
+    downloaded: { file: string; release: PrivateReleaseInfo },
+    checkedAt?: string,
+  ): void {
+    candidateState = {
+      kind: "downloaded",
+      generation: candidateState.generation + 1,
+      candidate: downloaded,
+    };
+    const previous = scheduler.getInfo();
+    scheduler.updateInfo({
+      ...previous,
+      ...(checkedAt === undefined ? {} : { lastCheckedAt: checkedAt }),
+      latestVersion: downloaded.release.version,
+      pendingVersion: downloaded.release.version,
+      downloadState: "downloaded",
+      updateAvailable: true,
+      updateDownloaded: true,
+    });
+  }
+
   function fail(message: string): void {
+    checkSequence += 1;
     candidateState = {
       kind: "idle",
       generation: candidateState.generation + 1,
@@ -211,24 +250,37 @@ export function createDesktopAutoUpdateService(
   }
 
   async function runCheck(checkedAt: string): Promise<void> {
-    const checkGeneration = candidateState.generation + 1;
-    candidateState = { kind: "idle", generation: checkGeneration };
+    const checkId = ++checkSequence;
+
+    const previousDownloaded =
+      candidateState.kind === "downloaded" ? candidateState.candidate : null;
+
+    if (previousDownloaded === null) {
+      candidateState = {
+        kind: "idle",
+        generation: candidateState.generation + 1,
+      };
+    }
+
+    let policyAndBinaryVerified = false;
 
     try {
       await args.verifyInstalledArtifact();
 
       if (feed !== null)
         assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
+      policyAndBinaryVerified = true;
       const result = await args.updater.checkForUpdates();
 
-      const afterCheck = currentCandidateState();
+      if (checkId !== checkSequence || installing !== null) return;
 
-      if (
-        afterCheck.generation !== checkGeneration ||
-        result === null ||
-        feed === null
-      )
+      if (result === null || feed === null) {
+        if (previousDownloaded !== null) {
+          restoreDownloadedCandidate(previousDownloaded, checkedAt);
+        }
+
         return;
+      }
 
       const candidate = parsePrivateReleaseInfo(
         result.updateInfo,
@@ -239,6 +291,10 @@ export function createDesktopAutoUpdateService(
       );
 
       if (!result.isUpdateAvailable || candidate === null) {
+        candidateState = {
+          kind: "idle",
+          generation: candidateState.generation + 1,
+        };
         scheduler.updateInfo({
           ...scheduler.getInfo(),
           lastCheckedAt: checkedAt,
@@ -252,10 +308,20 @@ export function createDesktopAutoUpdateService(
         return;
       }
 
+      if (
+        previousDownloaded !== null &&
+        isSameCandidateRelease(previousDownloaded.release, candidate)
+      ) {
+        restoreDownloadedCandidate(previousDownloaded, checkedAt);
+
+        return;
+      }
+
       candidateState = {
         kind: "selected",
-        generation: checkGeneration,
+        generation: candidateState.generation + 1,
         candidate,
+        fallback: previousDownloaded,
       };
       scheduler.updateInfo({
         ...scheduler.getInfo(),
@@ -263,14 +329,30 @@ export function createDesktopAutoUpdateService(
         latestVersion: candidate.version,
         downloadState: "downloading",
         updateAvailable: true,
+        updateDownloaded: false,
+        pendingVersion: null,
       });
+      policyAndBinaryVerified = false;
       assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
+      policyAndBinaryVerified = true;
       await args.updater.downloadUpdate();
     } catch {
-      if (currentCandidateState().generation === checkGeneration)
-        fail(
-          "Private update check or download failed; installation is unavailable.",
-        );
+      if (checkId !== checkSequence) return;
+
+      if (policyAndBinaryVerified && previousDownloaded !== null) {
+        if (installing === null) {
+          args.logger.warn(
+            "Private update check or download failed; keeping verified downloaded update.",
+          );
+          restoreDownloadedCandidate(previousDownloaded, checkedAt);
+        }
+
+        return;
+      }
+
+      fail(
+        "Private update check or download failed; installation is unavailable.",
+      );
     }
   }
 
@@ -291,8 +373,11 @@ export function createDesktopAutoUpdateService(
       if (current.kind !== "selected" || feed === null || installing !== null)
         return;
 
+      let policyVerified = false;
+
       try {
         assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
+        policyVerified = true;
 
         const candidate = parsePrivateReleaseInfo(
           event,
@@ -304,11 +389,7 @@ export function createDesktopAutoUpdateService(
 
         if (
           candidate === null ||
-          candidate.version !== current.candidate.version ||
-          JSON.stringify(candidate.files) !==
-            JSON.stringify(current.candidate.files) ||
-          JSON.stringify(candidate.omnyoPrivate) !==
-            JSON.stringify(current.candidate.omnyoPrivate) ||
+          !isSameCandidateRelease(current.candidate, candidate) ||
           !event.downloadedFile
         )
           return;
@@ -320,19 +401,41 @@ export function createDesktopAutoUpdateService(
         };
         scheduler.updateInfo({
           ...scheduler.getInfo(),
+          latestVersion: candidate.version,
           downloadState: "downloaded",
           pendingVersion: candidate.version,
+          updateAvailable: true,
           updateDownloaded: true,
         });
       } catch {
+        if (policyVerified && current.fallback !== null) {
+          args.logger.warn(
+            "Superseding private candidate failed validation; keeping previous verified download.",
+          );
+          restoreDownloadedCandidate(current.fallback);
+
+          return;
+        }
+
         fail(
           "Private downloaded candidate is invalid; installation is unavailable.",
         );
       }
     });
-    args.updater.onError(() =>
-      fail("Private updater failed; installation is unavailable."),
-    );
+    args.updater.onError(() => {
+      const current = currentCandidateState();
+
+      if (current.kind === "selected" && current.fallback !== null) {
+        args.logger.warn(
+          "Private updater error while checking newer update; keeping previous verified download.",
+        );
+        restoreDownloadedCandidate(current.fallback);
+
+        return;
+      }
+
+      fail("Private updater failed; installation is unavailable.");
+    });
   }
 
   function getDownloadedCandidate() {

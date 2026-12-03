@@ -1,5 +1,7 @@
 import { appCommandIdSchema } from "@omnyo/domain";
 import {
+  omnyoDesktopInstallUpdateOptionsSchema,
+  type OmnyoDesktopInstallUpdateOptions,
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
   omnyoDesktopBrowserOpenTabRequestSchema,
@@ -223,9 +225,18 @@ async function invokeDesktopWindowState(): Promise<OmnyoDesktopWindowState> {
 const REMOTE_METHOD_ERROR_PREFIX =
   /^Error invoking remote method '[^']+': (?:Error: )?/u;
 
-async function invokeInstallUpdate(): Promise<void> {
+async function invokeInstallUpdate(
+  options?: OmnyoDesktopInstallUpdateOptions,
+): Promise<void> {
   try {
-    await ipcRenderer.invoke(OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL);
+    if (options === undefined) {
+      await ipcRenderer.invoke(OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL);
+
+      return;
+    }
+
+    const parsed = omnyoDesktopInstallUpdateOptionsSchema.parse(options);
+    await ipcRenderer.invoke(OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL, parsed);
   } catch (error) {
     throw new Error(
       error instanceof Error
@@ -524,8 +535,8 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   getWindowState() {
     return invokeDesktopWindowState();
   },
-  installUpdate() {
-    return invokeInstallUpdate();
+  installUpdate(options?: OmnyoDesktopInstallUpdateOptions) {
+    return invokeInstallUpdate(options);
   },
   onChange(
     listener: OmnyoDesktopInfoChangeHandler,

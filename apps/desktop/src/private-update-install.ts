@@ -13,6 +13,34 @@ import {
   type ReleaseHold,
 } from "@omnyo/server-contract";
 
+export type PrivateUpdateInstallErrorCode =
+  | "desktop_update_busy"
+  | "desktop_update_recovery_required"
+  | "desktop_update_runtime_uncertain"
+  | "desktop_update_artifact_invalid"
+  | "desktop_update_native_stage_failed"
+  | "desktop_update_no_candidate"
+  | "desktop_update_maintenance_failed";
+
+export class PrivateUpdateInstallError extends Error {
+  readonly code: PrivateUpdateInstallErrorCode;
+  readonly runningThreads: number | undefined;
+
+  constructor(
+    code: PrivateUpdateInstallErrorCode,
+    message: string,
+    options?: { cause?: unknown; runningThreads?: number },
+  ) {
+    super(
+      message,
+      options?.cause === undefined ? undefined : { cause: options.cause },
+    );
+    this.name = "PrivateUpdateInstallError";
+    this.code = code;
+    this.runningThreads = options?.runningThreads;
+  }
+}
+
 export const privateUpdateArtifactSchema = z
   .object({
     version: z.string(),
@@ -212,6 +240,18 @@ function localBase(
   return url;
 }
 
+const maintenanceErrorBodySchema = z
+  .object({
+    code: z.string(),
+    message: z.string().optional(),
+    details: z
+      .object({
+        runningThreads: z.number().int().nonnegative().optional(),
+      })
+      .optional(),
+  })
+  .passthrough();
+
 async function request<T>(
   runtime: Extract<PrivateDesktopUpdateRuntime, { kind: "owned" }>,
   suffix: string,
@@ -229,10 +269,10 @@ async function request<T>(
       redirect: "error",
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(
+        body && "force" in body && body.force ? 35_000 : 5_000,
+      ),
     });
-
-    if (!response.ok) throw new Error();
 
     if (response.body === null) throw new Error();
     const chunks: Uint8Array[] = [];
@@ -253,10 +293,32 @@ async function request<T>(
       await reader.cancel();
     }
 
-    return schema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-  } catch {
-    throw new Error(
+    const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+
+    if (!response.ok) {
+      const errorBody = maintenanceErrorBodySchema.safeParse(parsedBody);
+
+      if (errorBody.success && errorBody.data.code === "maintenance_busy") {
+        throw new PrivateUpdateInstallError(
+          "desktop_update_busy",
+          errorBody.data.message ?? "Chats or local work are still active.",
+          { runningThreads: errorBody.data.details?.runningThreads },
+        );
+      }
+
+      throw new Error();
+    }
+
+    return schema.parse(parsedBody);
+  } catch (error) {
+    if (error instanceof PrivateUpdateInstallError) {
+      throw error;
+    }
+
+    throw new PrivateUpdateInstallError(
+      "desktop_update_maintenance_failed",
       "Private update maintenance request failed; the runtime remains running",
+      { cause: error },
     );
   }
 }
@@ -296,28 +358,52 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
     journal = next;
   }
 
-  async function install() {
+  async function install(options?: { force?: boolean }) {
     await args.verifyInstalledArtifact();
+
+    const force = options?.force === true;
 
     if (journal?.phase === "prepared") await recover();
 
+    if (
+      force &&
+      journal !== null &&
+      journal.phase !== "released" &&
+      journal.serverHostId === null &&
+      args.currentVersion() !== journal.artifact.runtimeVersion
+    ) {
+      await save("released");
+    }
+
     if (journal !== null && journal.phase !== "released")
-      throw new Error("Private update handoff requires recovery");
+      throw new PrivateUpdateInstallError(
+        "desktop_update_recovery_required",
+        "Private update handoff requires recovery",
+      );
 
     const artifact = privateUpdateArtifactSchema.parse(
       await args.inspectArtifact(),
     );
 
     if (artifact.protocolVersion < args.protocolVersion)
-      throw new Error("Private update artifact is invalid");
+      throw new PrivateUpdateInstallError(
+        "desktop_update_artifact_invalid",
+        "Private update artifact is invalid",
+      );
     const runtime = args.runtime();
 
     if (runtime.kind !== "owned" && runtime.kind !== "remote-only")
-      throw new Error("Private update runtime ownership is uncertain");
+      throw new PrivateUpdateInstallError(
+        "desktop_update_runtime_uncertain",
+        "Private update runtime ownership is uncertain",
+      );
     const status = runtime.kind === "owned" ? await ownedStatus(runtime) : null;
 
     if (status?.hold !== null && status !== null)
-      throw new Error("Private update admission is already held");
+      throw new PrivateUpdateInstallError(
+        "desktop_update_busy",
+        "Private update admission is already held",
+      );
     journal = {
       schema: 1,
       id: randomUUID(),
@@ -333,7 +419,10 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
       const serverHostId = status.runtime.serverHostId;
 
       if (serverHostId === null)
-        throw new Error("Private update server identity is unavailable");
+        throw new PrivateUpdateInstallError(
+          "desktop_update_runtime_uncertain",
+          "Private update server identity is unavailable",
+        );
 
       const acquired = await request(
         runtime,
@@ -345,6 +434,7 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
           expectedRuntimeId: status.runtime.runtimeId,
           expectedServerHostId: serverHostId,
           expectedDataDir: runtime.dataDir,
+          ...(force ? { force: true } : {}),
         },
       );
 
@@ -360,12 +450,31 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
         acquired.runtime.parentProcessId !== status.runtime.parentProcessId ||
         resolve(acquired.runtime.dataDir) !== resolve(runtime.dataDir)
       )
-        throw new Error("Private update hold acquisition is uncertain");
+        throw new PrivateUpdateInstallError(
+          "desktop_update_maintenance_failed",
+          "Private update hold acquisition is uncertain",
+        );
       await save("held");
     }
 
     await save("native-started");
-    await args.stageNativeUpdate();
+
+    try {
+      await args.stageNativeUpdate();
+    } catch (error) {
+      if (runtime.kind === "remote-only") {
+        await save("released");
+      }
+
+      throw new PrivateUpdateInstallError(
+        "desktop_update_native_stage_failed",
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Private native update acceptance failed",
+        { cause: error },
+      );
+    }
+
     await save("native-ready");
 
     if (runtime.kind === "owned") {
@@ -497,16 +606,19 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
     await save("released");
   }
 
-  function runOperation(kind: "install" | "recover"): Promise<void> {
+  function runOperation(
+    kind: "install" | "recover",
+    options?: { force?: boolean },
+  ): Promise<void> {
     if (pending !== null) {
       return pendingOperation === kind
         ? pending
-        : pending.then(() => runOperation(kind));
+        : pending.then(() => runOperation(kind, options));
     }
 
     inOperation = true;
     pendingOperation = kind;
-    const operation = kind === "install" ? install() : recover();
+    const operation = kind === "install" ? install(options) : recover();
     pending = operation;
     void operation
       .finally(() => {
@@ -520,7 +632,8 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
   }
 
   return {
-    install: () => runOperation("install"),
+    install: (options?: { force?: boolean }) =>
+      runOperation("install", options),
     recover: () => runOperation("recover"),
     canQuitOrdinarily(): boolean {
       return (

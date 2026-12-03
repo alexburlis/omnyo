@@ -61,10 +61,10 @@ import {
 } from "@/components/settings/app-update-check-store";
 import { UpstreamCredit } from "@/components/settings/UpstreamCredit";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
+import { parseDesktopUpdateBusyError } from "@/components/app-update/DesktopUpdatePromptHost";
 import {
   formatAppUpdateRevision,
   formatAppUpdateTarget,
-  formatStopsRunningChatsAt,
   appUpdateProgressLabel,
   currentAppUpdateFailure,
   isDesktopOwnedServer,
@@ -458,12 +458,14 @@ interface OmnyoAppUpdateRowsProps {
   appUpdate?: SystemAppUpdateStatus | undefined;
   applyPending?: boolean;
   desktopInfo: OmnyoDesktopInfo | null;
+  desktopRelaunchError?: string | null;
   isDesktop: boolean;
   onApplyAppUpdate?: ((intent: AppUpdateIntent) => void) | null;
   onCancelAppUpdate?: (() => void) | null;
   cancelPending?: boolean;
   onRetryAppCheck?: (() => void) | null;
   onRelaunchDesktop: (() => void) | null;
+  onForceRelaunchDesktop?: (() => void) | null;
   onRetryDesktop: (() => void) | null;
   onShowAppUpdateResult?: ((result: SystemAppUpdateResult) => void) | null;
   isChecking?: boolean;
@@ -475,12 +477,14 @@ export function OmnyoAppUpdateRows({
   appUpdate,
   applyPending = false,
   desktopInfo,
+  desktopRelaunchError = null,
   isDesktop,
   onApplyAppUpdate = null,
   onCancelAppUpdate = null,
   cancelPending = false,
   onRetryAppCheck = null,
   onRelaunchDesktop,
+  onForceRelaunchDesktop = null,
   onRetryDesktop,
   onShowAppUpdateResult = null,
   isChecking = false,
@@ -545,13 +549,27 @@ export function OmnyoAppUpdateRows({
     if (desktopInfo.updateDownloaded) {
       return row(
         name,
-        <RowStateControl
-          state="restart-required"
-          buttonLeading={<OmnyoLogo className="size-3" />}
-          buttonLabel="Relaunch"
-          actionLabel="Relaunch Omnyo to finish updating"
-          onClick={() => onRelaunchDesktop?.()}
-        />,
+        <>
+          <RowStateControl
+            state="restart-required"
+            buttonLeading={<OmnyoLogo className="size-3" />}
+            buttonLabel="Relaunch"
+            actionLabel="Relaunch Omnyo Desktop to finish updating"
+            onClick={() => onRelaunchDesktop?.()}
+          />
+          {desktopRelaunchError !== null && onForceRelaunchDesktop !== null ? (
+            <RowStateControl
+              state="restart-required"
+              buttonLabel="Force relaunch"
+              actionLabel="Force relaunch Omnyo Desktop"
+              onClick={onForceRelaunchDesktop}
+            />
+          ) : null}
+        </>,
+        desktopRelaunchError === null ? undefined : (
+          <FailureIndicator reason={desktopRelaunchError} />
+        ),
+        desktopRelaunchError ?? undefined,
       );
     }
 
@@ -785,8 +803,8 @@ function InAppUpdateRow({
     available === null || status.blocked !== null || onApply === null ? null : (
       <RowStateControl
         state="restart-required"
-        buttonLabel="Update now"
-        actionLabel="Pause chats, update Omnyo now and resume them"
+        buttonLabel="Force update"
+        actionLabel="Pause chats, update Server now and resume them"
         loading={applyPending}
         onClick={() => onApply("now")}
       />
@@ -844,7 +862,7 @@ function InAppUpdateRow({
     const idleWaitDetail =
       rawIdleWaitReason.length === 0
         ? undefined
-        : `${rawIdleWaitReason.replace(/\.+$/u, "")}. Use Update now to restart immediately.`;
+        : `${rawIdleWaitReason.replace(/\.+$/u, "")}. Use Force update to restart immediately.`;
 
     return row(
       name,
@@ -862,8 +880,8 @@ function InAppUpdateRow({
         )}
       </>,
       <RowStateCaption state="in-progress">
-        {activity.phase === "draining"
-          ? `Installs once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}, or at ${formatStopsRunningChatsAt(activity)}`
+        {count > 0
+          ? `Waiting for ${String(count)} running chat${count === 1 ? "" : "s"}`
           : "Waiting for idle"}
       </RowStateCaption>,
       idleWaitDetail,
@@ -875,12 +893,18 @@ function InAppUpdateRow({
   const isPrivate =
     status.support.kind === "supported" && status.support.mode === "private";
 
+  const hasRunningChats = status.runningThreadCount > 0;
+
   const updateButton =
     available === null || status.blocked !== null || onApply === null ? null : (
       <RowStateControl
         state={failure === null ? "update-available" : "failed"}
         buttonLabel={
-          failure === null ? (isPrivate ? "Schedule" : "Update") : undefined
+          failure === null
+            ? isPrivate && hasRunningChats
+              ? "Update when idle"
+              : "Update"
+            : undefined
         }
         actionIcon={
           failure === null ? undefined : (RETRY_ACTION_ICON as IconName)
@@ -888,7 +912,9 @@ function InAppUpdateRow({
         actionTooltip={failure === null ? undefined : "Retry"}
         actionLabel={
           isPrivate
-            ? "Schedule the update for idle chats"
+            ? hasRunningChats
+              ? "Schedule the update for idle chats"
+              : "Update Server and restart"
             : "Download the update and restart Omnyo"
         }
         loading={applyPending}
@@ -899,7 +925,7 @@ function InAppUpdateRow({
   const availableActions = (
     <>
       {updateButton}
-      {isPrivate ? updateNowButton : null}
+      {isPrivate && hasRunningChats ? updateNowButton : null}
     </>
   );
 
@@ -1600,7 +1626,7 @@ export function MachineUpdateRow({
                   }
                 }}
               >
-                Update {host.name} now
+                Update {host.name}
               </Button>
             </div>
           )}
@@ -1610,13 +1636,24 @@ export function MachineUpdateRow({
   );
 }
 
-export function OmnyoUpdatesCard({ children }: { children: ReactNode }) {
+export function OmnyoUpdatesCard({
+  children,
+  headerAction,
+}: {
+  children: ReactNode;
+  headerAction?: ReactNode;
+}) {
   return (
-    <section aria-label="Omnyo" data-updates-domain="omnyo">
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+    <div data-updates-domain="omnyo">
+      <SettingsSection
+        action={headerAction}
+        actionPlacement="inline"
+        bodyClassName="overflow-hidden p-0"
+        title="Omnyo"
+      >
         <div className="divide-y divide-border">{children}</div>
-      </div>
-    </section>
+      </SettingsSection>
+    </div>
   );
 }
 
@@ -1738,10 +1775,10 @@ export function ProviderCliUpdatesSection({
   const updateAllButton =
     remainingJobs === 0 && startable.length > 0 ? (
       <UpdateActionButton
-        label={`Update all ${startable.length} CLI tool${startable.length === 1 ? "" : "s"} now`}
-        tooltipLabel="Pause chats, update CLIs and resume chats"
+        label={`Update all ${startable.length} CLI tool${startable.length === 1 ? "" : "s"}`}
+        tooltipLabel="Update CLIs without interrupting chats"
         icon={UPDATE_ACTION_ICON}
-        visibleLabel="Update all now"
+        visibleLabel="Update all"
         variant="default"
         onClick={() => {
           for (const { hostId, issue } of startable) {
@@ -1803,7 +1840,7 @@ export function ProviderCliUpdatesSection({
         actionPlacement="inline"
         bodyClassName="overflow-hidden p-0"
         title="Provider CLIs"
-        description="Update now pauses chats on each affected machine and resumes them afterward."
+        description="Updates run immediately when a machine is idle and never interrupt running chats unless you force an update."
       >
         {machines.length === 0 ? (
           <ResourceListState state="empty" message="No machines available." />
@@ -1915,27 +1952,6 @@ export function ProviderCliUpdatesSection({
   );
 }
 
-function desktopRowNeedsAttention(
-  desktopInfo: OmnyoDesktopInfo | null,
-): boolean {
-  if (desktopInfo === null) {
-    return false;
-  }
-
-  if (
-    desktopInfo.updateAvailable ||
-    desktopInfo.updateDownloaded ||
-    desktopInfo.downloadState === "downloading" ||
-    desktopInfo.downloadState === "failed"
-  ) {
-    return true;
-  }
-
-  return (
-    desktopInfo.latestVersion === null && desktopInfo.lastCheckedAt !== null
-  );
-}
-
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -1977,6 +1993,8 @@ export function UpdatesSettingsSection() {
     queuedJobKeys,
     runningJobKey,
     runningPhase,
+    pendingForceConfirmation,
+    dismissForceConfirmation,
     startInstall,
   } = useProviderCliInstallRunner();
 
@@ -1986,6 +2004,13 @@ export function UpdatesSettingsSection() {
   const [confirmingAppUpdateThreads, setConfirmingAppUpdateThreads] = useState<
     number | null
   >(null);
+
+  const [desktopRelaunchError, setDesktopRelaunchError] = useState<
+    string | null
+  >(null);
+
+  const [confirmingForceDesktopRelaunch, setConfirmingForceDesktopRelaunch] =
+    useState<{ runningThreads: number } | null>(null);
 
   function startAppUpdate(intent: AppUpdateIntent): void {
     const runningThreadCount = appUpdate?.runningThreadCount ?? 0;
@@ -2103,9 +2128,36 @@ export function UpdatesSettingsSection() {
     desktopApi === null || showFallbackOmnyoStatus
       ? null
       : () => {
+          setDesktopRelaunchError(null);
           void desktopApi.installUpdate().catch((error) => {
-            appToast.error("Relaunch failed", {
-              description: checkErrorDescription(error),
+            const busy = parseDesktopUpdateBusyError(error);
+
+            if (busy !== null) {
+              setConfirmingForceDesktopRelaunch({
+                runningThreads: busy.runningThreads,
+              });
+
+              return;
+            }
+
+            const message = checkErrorDescription(error);
+            setDesktopRelaunchError(message);
+            appToast.error("Desktop relaunch failed", {
+              description: message,
+            });
+          });
+        };
+
+  const forceRelaunchDesktop =
+    desktopApi === null || showFallbackOmnyoStatus
+      ? null
+      : () => {
+          setDesktopRelaunchError(null);
+          void desktopApi.installUpdate({ force: true }).catch((error) => {
+            const message = checkErrorDescription(error);
+            setDesktopRelaunchError(message);
+            appToast.error("Desktop force relaunch failed", {
+              description: message,
             });
           });
         };
@@ -2128,6 +2180,7 @@ export function UpdatesSettingsSection() {
       appUpdate={desktopInfo === null ? appUpdate : undefined}
       applyPending={applyAppUpdate.isPending}
       desktopInfo={desktopInfo}
+      desktopRelaunchError={desktopRelaunchError}
       isDesktop={isDesktop}
       isChecking={isChecking}
       onApplyAppUpdate={startAppUpdate}
@@ -2136,6 +2189,7 @@ export function UpdatesSettingsSection() {
       onRetryAppCheck={handleCheckForUpdates}
       onShowAppUpdateResult={openAppUpdateResultDetails}
       onRelaunchDesktop={relaunchDesktop}
+      onForceRelaunchDesktop={forceRelaunchDesktop}
       onRetryDesktop={retryDesktop}
     />
   );
@@ -2164,10 +2218,12 @@ export function UpdatesSettingsSection() {
       name="Desktop"
       systemVersion={undefined}
       desktopInfo={desktopInfo}
+      desktopRelaunchError={desktopRelaunchError}
       isDesktop={isDesktop}
       isChecking={isChecking}
       onRetryAppCheck={handleCheckForUpdates}
       onRelaunchDesktop={relaunchDesktop}
+      onForceRelaunchDesktop={forceRelaunchDesktop}
       onRetryDesktop={retryDesktop}
     />
   );
@@ -2194,13 +2250,28 @@ export function UpdatesSettingsSection() {
     appToast.success(`Retrying the update on ${hostIds.length} machines`);
   }
 
+  const checkForUpdatesButton = (
+    <UpdateActionButton
+      label="Check for updates"
+      visibleLabel="Check for updates"
+      icon={RETRY_ACTION_ICON as IconName}
+      loading={isChecking}
+      onClick={handleCheckForUpdates}
+    />
+  );
+
+  const pendingForceHost =
+    pendingForceConfirmation === null
+      ? undefined
+      : inventory.machines.find(
+          (candidate) => candidate.host.id === pendingForceConfirmation.hostId,
+        );
+
   return (
     <div className="space-y-6">
-      <OmnyoUpdatesCard>
+      <OmnyoUpdatesCard headerAction={checkForUpdatesButton}>
         {serverRunsSeparately ? serverAppRow : appRow}
-        {serverRunsSeparately && desktopRowNeedsAttention(desktopInfo)
-          ? desktopClientRow
-          : null}
+        {serverRunsSeparately ? desktopClientRow : null}
       </OmnyoUpdatesCard>
 
       <SettingsWithControl
@@ -2232,7 +2303,9 @@ export function UpdatesSettingsSection() {
         runningPhase={runningPhase}
         queuedJobKeys={queuedJobKeys}
         failuresByJobKey={failuresByJobKey}
-        onStartInstall={(hostId, issue) => startInstall({ hostId, issue })}
+        onStartInstall={(hostId, issue) =>
+          startInstall({ hostId, issue, confirmInterruptingThreads: false })
+        }
         onRetryDaemonUpdate={retryDaemonUpdate}
         onRetryAllDaemonUpdates={retryAllStalledDaemonUpdates}
         onRecheckClis={(hostId) => {
@@ -2247,7 +2320,7 @@ export function UpdatesSettingsSection() {
         }}
       >
         <ConfirmDeleteDialogContent
-          title="Update Omnyo now?"
+          title="Force update Server?"
           description={
             appUpdate === undefined
               ? runningThreadsWarning(confirmingAppUpdateThreads ?? 0)
@@ -2257,7 +2330,7 @@ export function UpdatesSettingsSection() {
                     confirmingAppUpdateThreads ?? appUpdate.runningThreadCount,
                 })
           }
-          confirmLabel="Update and restart"
+          confirmLabel="Force update"
           pending={applyAppUpdate.isPending}
           onCancel={() => setConfirmingAppUpdateThreads(null)}
           onConfirm={() => {
@@ -2265,6 +2338,76 @@ export function UpdatesSettingsSection() {
               { confirmInterruptingThreads: true },
               { onSettled: () => setConfirmingAppUpdateThreads(null) },
             );
+          }}
+        />
+      </ConfirmDeleteDialog>
+      <ConfirmDeleteDialog
+        open={confirmingForceDesktopRelaunch !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmingForceDesktopRelaunch(null);
+        }}
+      >
+        <ConfirmDeleteDialogContent
+          title="Pause chats to relaunch Desktop?"
+          description={
+            confirmingForceDesktopRelaunch === null
+              ? ""
+              : `${String(confirmingForceDesktopRelaunch.runningThreads)} running chat${
+                  confirmingForceDesktopRelaunch.runningThreads === 1
+                    ? " is"
+                    : "s are"
+                } active on your built-in server. Force relaunch pauses ${
+                  confirmingForceDesktopRelaunch.runningThreads === 1
+                    ? "it"
+                    : "them"
+                }, restarts Desktop, and resumes afterward.`
+          }
+          confirmLabel="Force relaunch"
+          pending={false}
+          onCancel={() => setConfirmingForceDesktopRelaunch(null)}
+          onConfirm={() => {
+            setConfirmingForceDesktopRelaunch(null);
+            forceRelaunchDesktop?.();
+          }}
+        />
+      </ConfirmDeleteDialog>
+      <ConfirmDeleteDialog
+        open={pendingForceConfirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) dismissForceConfirmation?.();
+        }}
+      >
+        <ConfirmDeleteDialogContent
+          title={
+            pendingForceConfirmation === null
+              ? "Force CLI update?"
+              : `Pause chats to update ${pendingForceConfirmation.issue.status.displayName}?`
+          }
+          description={
+            pendingForceConfirmation === null
+              ? ""
+              : `${String(pendingForceConfirmation.runningThreadCount)} chat${
+                  pendingForceConfirmation.runningThreadCount === 1
+                    ? " is"
+                    : "s are"
+                } running on ${
+                  pendingForceHost?.host.name ?? "this machine"
+                }. Force updating pauses them, updates ${
+                  pendingForceConfirmation.issue.status.displayName
+                }, and resumes them afterward.`
+          }
+          confirmLabel="Force update"
+          pending={false}
+          onCancel={() => dismissForceConfirmation?.()}
+          onConfirm={() => {
+            if (pendingForceConfirmation === null) return;
+            const confirmation = pendingForceConfirmation;
+            dismissForceConfirmation?.();
+            startInstall({
+              hostId: confirmation.hostId,
+              issue: confirmation.issue,
+              confirmInterruptingThreads: true,
+            });
           }}
         />
       </ConfirmDeleteDialog>

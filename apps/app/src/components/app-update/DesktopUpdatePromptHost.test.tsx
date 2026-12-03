@@ -84,9 +84,11 @@ describe("DesktopUpdatePromptHost", () => {
     installDesktop(downloaded);
     renderWithToaster();
 
-    expect(await screen.findByText("Update ready")).toBeDefined();
+    expect(await screen.findByText("Desktop update ready")).toBeDefined();
     expect(screen.getByText(/0\.46\.20/)).toBeDefined();
-    expect(screen.getByRole("button", { name: "Relaunch" })).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Relaunch Desktop" }),
+    ).toBeDefined();
     expect(screen.getByRole("button", { name: "Later" })).toBeDefined();
   });
 
@@ -94,7 +96,9 @@ describe("DesktopUpdatePromptHost", () => {
     const desktop = installDesktop(downloaded);
     renderWithToaster();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Relaunch" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Relaunch Desktop" }),
+    );
 
     expect(desktop.installUpdate).toHaveBeenCalledTimes(1);
   });
@@ -106,12 +110,33 @@ describe("DesktopUpdatePromptHost", () => {
     );
     renderWithToaster();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Relaunch" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Relaunch Desktop" }),
+    );
 
-    expect(await screen.findByText("Relaunch failed")).toBeDefined();
+    expect(await screen.findByText("Desktop relaunch failed")).toBeDefined();
     expect(
       screen.getByText("Private update admission is already held"),
     ).toBeDefined();
+  });
+
+  it("offers Force relaunch when built-in server has running chats", async () => {
+    const desktop = installDesktop(downloaded);
+    desktop.installUpdate
+      .mockRejectedValueOnce(
+        new Error("[desktop_update_busy:2] 2 chats are still running."),
+      )
+      .mockResolvedValueOnce(undefined);
+    renderWithToaster();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Relaunch Desktop" }),
+    );
+
+    expect(await screen.findByText("Desktop relaunch paused")).toBeDefined();
+    expect(screen.getByText("2 chats are still running.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Force relaunch" }));
+    expect(desktop.installUpdate).toHaveBeenCalledWith({ force: true });
   });
 
   it("keeps Later for that version until a newer update downloads", async () => {
@@ -119,12 +144,14 @@ describe("DesktopUpdatePromptHost", () => {
     const host = renderWithToaster();
 
     fireEvent.click(await screen.findByRole("button", { name: "Later" }));
-    await waitFor(() => expect(screen.queryByText("Update ready")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+    );
     host.unmount();
     render(<DesktopUpdatePromptHost />);
     await settle();
 
-    expect(screen.queryByText("Update ready")).toBeNull();
+    expect(screen.queryByText("Desktop update ready")).toBeNull();
 
     desktop.emit({
       ...downloaded,
@@ -132,14 +159,14 @@ describe("DesktopUpdatePromptHost", () => {
       pendingVersion: "0.46.21",
     });
 
-    expect(await screen.findByText("Update ready")).toBeDefined();
+    expect(await screen.findByText("Desktop update ready")).toBeDefined();
     expect(screen.getByText(/0\.46\.21/)).toBeDefined();
   });
 
   it("withdraws the prompt when the downloaded update goes away", async () => {
     const desktop = installDesktop(downloaded);
     renderWithToaster();
-    await screen.findByText("Update ready");
+    await screen.findByText("Desktop update ready");
 
     desktop.emit({
       ...downloaded,
@@ -147,14 +174,16 @@ describe("DesktopUpdatePromptHost", () => {
       updateDownloaded: false,
     });
 
-    await waitFor(() => expect(screen.queryByText("Update ready")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+    );
   });
 
   it("stays quiet outside the desktop app and before a download finishes", async () => {
     renderWithToaster();
     await settle();
 
-    expect(screen.queryByText("Update ready")).toBeNull();
+    expect(screen.queryByText("Desktop update ready")).toBeNull();
 
     cleanup();
     installDesktop({
@@ -165,7 +194,7 @@ describe("DesktopUpdatePromptHost", () => {
     renderWithToaster();
     await settle();
 
-    expect(screen.queryByText("Update ready")).toBeNull();
+    expect(screen.queryByText("Desktop update ready")).toBeNull();
   });
 });
 
@@ -194,7 +223,7 @@ describe("Later preference finite V1 admission", () => {
     installDesktop(downloaded);
     renderWithToaster();
     await settle();
-    expect(screen.queryByText("Update ready")).toBeNull();
+    expect(screen.queryByText("Desktop update ready")).toBeNull();
   });
 
   it("refuses unequal Later authorities before any mutation", async () => {
@@ -314,7 +343,9 @@ describe("Later preference finite V1 admission", () => {
       ),
     ).toHaveLength(0);
     fireEvent.click(later);
-    await waitFor(() => expect(screen.queryByText("Update ready")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+    );
     expect(window.localStorage.getItem("omnyo.desktopUpdateLaterVersion")).toBe(
       "0.46.20",
     );

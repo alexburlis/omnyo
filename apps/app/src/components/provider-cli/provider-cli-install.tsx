@@ -11,6 +11,7 @@ import { defineSplit } from "@/lib/define-split";
 
 import {
   closeProviderCliInstallLog,
+  dismissPendingForceConfirmation,
   getProviderCliInstallSnapshot,
   startProviderCliInstall,
   subscribeProviderCliInstalls,
@@ -154,6 +155,8 @@ export function useProviderCliInstallRunner() {
     queuedJobKeys: snapshot.queuedJobKeys,
     runningJobKey: snapshot.runningJobKey,
     runningPhase: snapshot.runningPhase,
+    pendingForceConfirmation: snapshot.pendingForceConfirmation,
+    dismissForceConfirmation: dismissPendingForceConfirmation,
     startInstall: startProviderCliInstall,
   };
 }

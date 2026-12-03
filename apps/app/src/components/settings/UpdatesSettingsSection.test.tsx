@@ -32,7 +32,6 @@ import {
   resetProviderCliInstallStoreForTests,
 } from "@/components/provider-cli/provider-cli-install-store";
 import { appToast } from "@/components/ui/app-toast";
-import { formatScheduledTime } from "@/lib/relative-time";
 import { sdk } from "@/lib/sdk";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -140,6 +139,8 @@ const createInstallRunner = (
   queuedJobKeys: new Set<string>(queuedJobKeys),
   runningJobKey,
   runningPhase: null,
+  pendingForceConfirmation: null,
+  dismissForceConfirmation: vi.fn(),
   startInstall: startInstallMock,
   ...extra,
 });
@@ -425,12 +426,6 @@ const waitingForThreads = {
   targetVersion: "0.46.20+private.1",
 };
 
-const stopsAt = () =>
-  formatScheduledTime({
-    timestamp: Date.parse(waitingForThreads.stopsRunningChatsAt),
-    now: Date.now(),
-  });
-
 beforeEach(() => {
   useDesktopUpdateInfoMock.mockReturnValue({
     desktopApi: null,
@@ -546,7 +541,7 @@ describe("UpdatesSettingsSection", () => {
     );
     renderSection();
 
-    expect(qBtn(/check/i)).toBeNull();
+    expect(btn("Check for updates")).toBeDefined();
     await waitFor(() =>
       expect(sdk.system.version).toHaveBeenCalledWith({ force: true }),
     );
@@ -569,13 +564,13 @@ describe("UpdatesSettingsSection", () => {
     });
 
     const updateAll = bulkActions.querySelector(
-      '[aria-label="Update all 2 CLI tools now"]',
+      '[aria-label="Update all 2 CLI tools"]',
     );
 
     expect(updateAll).not.toBeNull();
     expect(updateAll?.className).toContain("bg-control-primary");
     expect(updateAll?.className).toContain("text-control-primary-foreground");
-    expect(updateAll?.textContent).toBe("Update all now");
+    expect(updateAll?.textContent).toBe("Update all");
     expect(updateAll?.firstElementChild?.getAttribute("data-icon")).toBe(
       "Download",
     );
@@ -627,7 +622,7 @@ describe("UpdatesSettingsSection", () => {
     expect(screen.queryByText(/ago$/)).toBeNull();
     expect(screen.queryByText(/^In sync$/)).toBeNull();
     expect(screen.queryByText("workstation, studio-mac")).toBeNull();
-    expect(qBtn(/check/i)).toBeNull();
+    expect(btn("Check for updates")).toBeDefined();
     expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
 
     expect(
@@ -901,11 +896,12 @@ describe("UpdatesSettingsSection", () => {
       claudeRow?.querySelector("[data-version-metadata]")?.textContent,
     ).toBe("1.0.0");
 
-    fireEvent.click(btn("Update workstation now"));
+    fireEvent.click(btn("Update workstation"));
     expect(startInstallMock).toHaveBeenCalledTimes(1);
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
       issue: codexIssue,
+      confirmInterruptingThreads: false,
     });
 
     fireEvent.click(toggle);
@@ -1005,10 +1001,11 @@ describe("UpdatesSettingsSection", () => {
     expect(q('[data-provider-row="acp-cursor"]')?.textContent).toContain(
       "Cursor",
     );
-    fireEvent.click(btn("Update workstation now"));
+    fireEvent.click(btn("Update workstation"));
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
       issue: cursorIssue,
+      confirmInterruptingThreads: false,
     });
   });
 
@@ -1146,7 +1143,7 @@ describe("UpdatesSettingsSection", () => {
         '[data-updates-machine="host_1"] [data-provider-row] [data-update-state="in-progress"]',
       ).length,
     ).toBe(2);
-    expect(qBtn("Update workstation now")).toBeNull();
+    expect(qBtn("Update workstation")).toBeNull();
   });
 
   it("counts progress through an Update all batch", () => {
@@ -1186,7 +1183,7 @@ describe("UpdatesSettingsSection", () => {
     useProviderCliInstallRunnerMock.mockReturnValue(createInstallRunner());
     view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBeNull();
-    expect(btn("Update all 3 CLI tools now")).toBeDefined();
+    expect(btn("Update all 3 CLI tools")).toBeDefined();
   });
 
   it("keeps a provider update failure and its command log on the machine", () => {
@@ -1225,7 +1222,11 @@ describe("UpdatesSettingsSection", () => {
       ),
     ).toBe("failed");
     fireEvent.click(btn("Failed · Retry failed updates on workstation"));
-    expect(startInstallMock).toHaveBeenCalledWith({ hostId: "host_1", issue });
+    expect(startInstallMock).toHaveBeenCalledWith({
+      hostId: "host_1",
+      issue,
+      confirmInterruptingThreads: false,
+    });
 
     fireEvent.click(btn("workstation"));
     expect(
@@ -1311,7 +1312,7 @@ describe("UpdatesSettingsSection", () => {
     });
     renderSection();
 
-    const relaunch = btn(/Relaunch Omnyo to finish updating/);
+    const relaunch = btn(/Relaunch Omnyo Desktop to finish updating/);
     expect(relaunch.querySelector("img")?.parentElement?.className).toContain(
       "size-3",
     );
@@ -1397,8 +1398,8 @@ describe("UpdatesSettingsSection", () => {
     expect(btn("laptop")).toBeDefined();
     expect(btn("homelab")).toBeDefined();
 
-    const updateAll = btn("Update all 2 CLI tools now");
-    expect(updateAll.textContent).toBe("Update all now");
+    const updateAll = btn("Update all 2 CLI tools");
+    expect(updateAll.textContent).toBe("Update all");
     expect(updateAll.firstElementChild?.getAttribute("data-icon")).toBe(
       "Download",
     );
@@ -1408,10 +1409,12 @@ describe("UpdatesSettingsSection", () => {
     expect(startInstallMock).toHaveBeenNthCalledWith(1, {
       hostId: "host_1",
       issue: laptopIssue,
+      confirmInterruptingThreads: false,
     });
     expect(startInstallMock).toHaveBeenNthCalledWith(2, {
       hostId: "host_2",
       issue: homelabIssue,
+      confirmInterruptingThreads: false,
     });
   });
 
@@ -1435,7 +1438,7 @@ describe("UpdatesSettingsSection", () => {
     expect(q('[data-provider-row="claude-code"]')?.textContent).toContain(
       "Update in terminal",
     );
-    expect(qBtn("Update workstation now")).toBeNull();
+    expect(qBtn("Update workstation")).toBeNull();
     expect(qBtn("Update")).toBeNull();
   });
 
@@ -1494,7 +1497,7 @@ describe("UpdatesSettingsSection", () => {
     expect(within(dialog).getByText(/2 threads are running/)).toBeDefined();
     expect(sdk.system.applyAppUpdate).not.toHaveBeenCalled();
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Update and restart" }),
+      within(dialog).getByRole("button", { name: "Force update" }),
     );
     await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
@@ -1531,7 +1534,7 @@ describe("UpdatesSettingsSection", () => {
     expect(within(dialog).getByText(/1 thread is running/)).toBeDefined();
     expect(appToast.error).not.toHaveBeenCalled();
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Update and restart" }),
+      within(dialog).getByRole("button", { name: "Force update" }),
     );
     await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenLastCalledWith({
@@ -1565,9 +1568,7 @@ describe("UpdatesSettingsSection", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      await screen.findByText(
-        `Installs once 2 running chats finish, or at ${stopsAt()}`,
-      ),
+      await screen.findByText("Waiting for 2 running chats"),
     ).toBeDefined();
   });
 
@@ -1584,12 +1585,8 @@ describe("UpdatesSettingsSection", () => {
     );
     renderSection();
 
-    expect(
-      await screen.findByText(
-        `Installs once 1 running chat finishes, or at ${stopsAt()}`,
-      ),
-    ).toBeDefined();
-    fireEvent.click(btn(/Pause chats, update Omnyo now and resume them/));
+    expect(await screen.findByText("Waiting for 1 running chat")).toBeDefined();
+    fireEvent.click(btn(/Pause chats, update Server now and resume them/));
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText(
@@ -1597,7 +1594,7 @@ describe("UpdatesSettingsSection", () => {
       ),
     ).toBeDefined();
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Update and restart" }),
+      within(dialog).getByRole("button", { name: "Force update" }),
     );
     await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
@@ -1642,7 +1639,7 @@ describe("UpdatesSettingsSection", () => {
       renderSection();
       fireEvent.click(
         await screen.findByRole("button", {
-          name: /Pause chats, update Omnyo now and resume them/,
+          name: /Pause chats, update Server now and resume them/,
         }),
       );
 
@@ -1650,7 +1647,7 @@ describe("UpdatesSettingsSection", () => {
       expect(within(dialog).getByText(/resumes automatically/)).toBeDefined();
       expect(sdk.system.applyAppUpdate).not.toHaveBeenCalled();
       fireEvent.click(
-        within(dialog).getByRole("button", { name: "Update and restart" }),
+        within(dialog).getByRole("button", { name: "Force update" }),
       );
       await waitFor(() =>
         expect(sdk.system.applyAppUpdate).toHaveBeenCalledExactlyOnceWith({
@@ -1994,10 +1991,10 @@ describe("UpdatesSettingsSection", () => {
       }),
     );
     expect(within(omnyoCard).getByText("Server")).toBeDefined();
-    expect(within(omnyoCard).queryByText("Desktop")).toBeNull();
+    expect(within(omnyoCard).getByText("Desktop")).toBeDefined();
     expect(
       omnyoCard.querySelectorAll('[data-omnyo-update-role="app"]'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: false,
@@ -2009,7 +2006,7 @@ describe("UpdatesSettingsSection", () => {
     });
   });
 
-  it("adds a Desktop row under Server only while the desktop needs an update", async () => {
+  it("shows a Desktop row under Server and relaunches downloaded desktop updates", async () => {
     const desktopInfo = makeDesktopInfo({
       downloadState: "downloaded",
       pendingVersion: "0.0.6",
@@ -2043,10 +2040,95 @@ describe("UpdatesSettingsSection", () => {
     expect(q("[data-updates-device]")).toBeNull();
     fireEvent.click(
       within(omnyoCard).getByRole("button", {
-        name: /Relaunch Omnyo to finish updating/,
+        name: /Relaunch Omnyo Desktop to finish updating/,
       }),
     );
     expect(installUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("asks before forcing a busy Desktop relaunch and calls installUpdate({ force: true })", async () => {
+    const desktopInfo = makeDesktopInfo({
+      downloadState: "downloaded",
+      pendingVersion: "1.0.242",
+      updateAvailable: true,
+      updateDownloaded: true,
+    });
+
+    const installUpdate = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error("[desktop_update_busy:2] 2 chats are still running."),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    setDesktopState({
+      api: {
+        checkForUpdates: vi.fn().mockResolvedValue(desktopInfo),
+        installUpdate,
+      },
+      info: desktopInfo,
+    });
+    useUpdateInventoryMock.mockReturnValue(desktopFleet());
+    mockAppUpdate();
+    renderSection();
+
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
+
+    if (omnyoCard === null) throw new Error("expected the Omnyo card");
+    await within(omnyoCard).findByText("Desktop");
+    await within(omnyoCard).findByText("Server");
+    fireEvent.click(
+      within(omnyoCard).getByRole("button", {
+        name: /Relaunch Omnyo Desktop to finish updating/,
+      }),
+    );
+
+    expect(installUpdate).toHaveBeenCalledOnce();
+    expect(appToast.error).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Pause chats to relaunch Desktop?"),
+    ).toBeDefined();
+    expect(
+      within(dialog).getByText(/2 running chats are active/),
+    ).toBeDefined();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Force relaunch" }),
+    );
+    expect(installUpdate).toHaveBeenLastCalledWith({ force: true });
+  });
+
+  it("prompts for Force update when Provider CLI reports active chats", async () => {
+    const codexIssue = makeUpdateIssue({ provider: "codex" });
+    setMachines([
+      machineRow("host_1", "workstation", { issues: [codexIssue] }),
+    ]);
+    useProviderCliInstallRunnerMock.mockReturnValue({
+      ...createInstallRunner(),
+      pendingForceConfirmation: {
+        hostId: "host_1",
+        issue: codexIssue,
+        runningThreadCount: 2,
+      },
+    });
+    renderSection();
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Pause chats to update Codex?"),
+    ).toBeDefined();
+    expect(
+      within(dialog).getByText(/2 chats are running on workstation/),
+    ).toBeDefined();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Force update" }),
+    );
+    expect(startInstallMock).toHaveBeenCalledWith({
+      hostId: "host_1",
+      issue: codexIssue,
+      confirmInterruptingThreads: true,
+    });
   });
 
   it("keeps one desktop row when the desktop runs the server itself", async () => {
@@ -2094,7 +2176,7 @@ describe("UpdatesSettingsSection", () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          "Worker activity prevents a runtime update: previews 1. Use Update now to restart immediately.",
+          "Worker activity prevents a runtime update: previews 1. Use Force update to restart immediately.",
         ),
       ).toBeDefined(),
     );

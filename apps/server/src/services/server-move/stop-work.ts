@@ -78,6 +78,35 @@ export async function stopRunningServerWork(
   });
 }
 
+export function listActiveThreadsForHost(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  hostId?: string,
+): { hostId: string | null; id: string }[] {
+  const rows = listRunningThreads(deps.db);
+
+  return hostId === undefined
+    ? filterRunningThreadsByHost(deps, rows)
+    : rows.filter(
+        (row) => (row.hostId ?? intendedThreadHostId(deps, row.id)) === hostId,
+      );
+}
+
+export function listRunningWorkForHost(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  hostId?: string,
+): { hostId: string | null; id: string }[] {
+  const rows = listThreadsWithUpdateActivity(deps.db, {
+    hostId,
+    includeUnassigned: hostId !== undefined,
+  });
+
+  return hostId === undefined
+    ? filterRunningThreadsByHost(deps, rows)
+    : rows.filter(
+        (row) => (row.hostId ?? intendedThreadHostId(deps, row.id)) === hostId,
+      );
+}
+
 export async function stopRunningWorkForAppUpdate(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: StopRunningWorkForAppUpdateArgs,
@@ -86,20 +115,7 @@ export async function stopRunningWorkForAppUpdate(
     deps,
     args,
     (thread, environment) => stopThreadForAppUpdate(deps, thread, environment),
-    (db) => {
-      const rows = listThreadsWithUpdateActivity(db, {
-        hostId: args.hostId,
-        includeUnassigned: args.hostId !== undefined,
-      });
-
-      return args.hostId === undefined
-        ? filterRunningThreadsByHost(deps, rows)
-        : rows.filter(
-            (row) =>
-              (row.hostId ?? intendedThreadHostId(deps, row.id)) ===
-              args.hostId,
-          );
-    },
+    () => listRunningWorkForHost(deps, args.hostId),
   );
 }
 

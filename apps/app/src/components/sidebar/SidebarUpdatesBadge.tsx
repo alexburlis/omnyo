@@ -18,8 +18,8 @@ import {
   appUpdateProgressLabel,
   omnyoUpdateNowState,
   currentAppUpdateFailure,
-  formatStopsRunningChatsAt,
 } from "@/components/app-update/app-update-presentation";
+import { formatAppUpdateTarget } from "@/components/app-update/app-update-presentation";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
 import { useProviderCliInstallRunner } from "@/components/provider-cli/provider-cli-install";
 import { providerCliJobKey } from "@/components/provider-cli/provider-cli-install-store";
@@ -131,7 +131,8 @@ export function SidebarUpdatesBadge({
   const omnyoUpdateAvailable =
     inventory.appUpdateAvailable ||
     updateNowState === "updating" ||
-    failure !== null;
+    failure !== null ||
+    (appUpdate?.blocked !== null && appUpdate?.blocked !== undefined);
 
   const desktopUpdateReady = inventory.desktopUpdateReady;
 
@@ -172,24 +173,158 @@ export function SidebarUpdatesBadge({
   }
 
   const updatesRoutePath = getSettingsRoutePath("updates");
-  const omnyoLabel = "Omnyo update available";
+
+  const serverVersion =
+    appUpdate?.available === null || appUpdate?.available === undefined
+      ? null
+      : formatAppUpdateTarget(appUpdate.available);
+
+  const desktopVersion =
+    inventory.desktopInfo?.pendingVersion ??
+    inventory.desktopInfo?.latestVersion ??
+    null;
+
+  const omnyoLabel =
+    serverVersion === null
+      ? "Server update available"
+      : `Server ${serverVersion} update available`;
 
   const updateNowLabel =
     failure !== null
-      ? "Retry Omnyo update"
+      ? "Retry Server update"
       : appUpdate?.installsWhenIdle
-        ? `Omnyo update installs when chats are idle${
-            appUpdate.activity.phase === "draining"
-              ? ` or at ${formatStopsRunningChatsAt(appUpdate.activity)}`
-              : ""
-          }. Update now`
-        : "Update Omnyo now";
+        ? `Server update waits for idle chats${
+            appUpdate.activity.phase === "draining" ? ` (or force now)` : ""
+          }. Click to force update`
+        : omnyoLabel;
 
-  const relaunchLabel = "Relaunch to update Omnyo";
+  const relaunchLabel =
+    desktopVersion === null
+      ? "Relaunch Omnyo Desktop"
+      : `Relaunch Omnyo Desktop ${desktopVersion}`;
 
   const providerLabel = `${joinNames(
     staleProviders.map((stale) => stale.displayName),
   )} ${staleProviders.length === 1 ? "update" : "updates"} available`;
+
+  const hasAnyUpdate =
+    omnyoUpdateAvailable || desktopUpdateReady || staleProviders.length > 0;
+
+  const updateSummaryItems: string[] = [];
+
+  if (desktopUpdateReady) {
+    updateSummaryItems.push(
+      desktopVersion === null
+        ? "Desktop ready to relaunch"
+        : `Desktop ${desktopVersion} ready to relaunch`,
+    );
+  }
+
+  if (omnyoUpdateAvailable) {
+    if (failure !== null) {
+      updateSummaryItems.push("Server update failed");
+    } else if (appUpdate?.blocked) {
+      updateSummaryItems.push("Server update blocked");
+    } else if (updateNowState === "updating") {
+      updateSummaryItems.push(progressLabel ?? "Updating Server");
+    } else {
+      updateSummaryItems.push(
+        serverVersion === null
+          ? "Server update available"
+          : `Server ${serverVersion} available`,
+      );
+    }
+  }
+
+  if (staleProviders.length > 0) {
+    updateSummaryItems.push(
+      providerUpdateRunning
+        ? `Updating ${joinNames(staleProviders.map((stale) => stale.displayName))}`
+        : providerLabel,
+    );
+  }
+
+  const unifiedTooltip =
+    updateSummaryItems.length <= 1
+      ? (updateSummaryItems[0] ?? "Updates")
+      : `${String(updateSummaryItems.length)} updates: ${updateSummaryItems.join(" · ")}`;
+
+  const unifiedIsUpdating =
+    updateNowState === "updating" || providerUpdateRunning;
+
+  const unifiedHasError =
+    failure !== null ||
+    (appUpdate?.blocked !== null && appUpdate?.blocked !== undefined);
+
+  if (compact) {
+    return (
+      <SidebarMenuItem className="flex min-w-0 items-center gap-1">
+        {machineAttention.label !== null ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Link
+                to={getSettingsRoutePath("machines")}
+                onClick={() => {
+                  machineAttention.acknowledge();
+                  onNavigate?.();
+                }}
+                aria-label={machineAttention.label}
+                data-testid="sidebar-machines-attention-badge"
+                className={COMPACT_WARNING_CLASS}
+              >
+                <Icon name="AlertTriangle" className="size-3.5" />
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent side="top">{machineAttention.label}</TooltipContent>
+          </Tooltip>
+        ) : null}
+        {hasAnyUpdate ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Link
+                to={updatesRoutePath}
+                onClick={onNavigate}
+                aria-label={unifiedTooltip}
+                data-testid="sidebar-updates-badge"
+                className={
+                  unifiedHasError && !unifiedIsUpdating
+                    ? COMPACT_WARNING_CLASS
+                    : COMPACT_CHIP_CLASS
+                }
+              >
+                {unifiedIsUpdating ? (
+                  <Icon
+                    name="Loading"
+                    className="size-3.5 animate-spin text-muted-foreground"
+                  />
+                ) : unifiedHasError ? (
+                  <Icon name="AlertTriangle" className="size-3.5" />
+                ) : (
+                  <UpdateChipContent
+                    compact
+                    icon={
+                      desktopUpdateReady &&
+                      !omnyoUpdateAvailable &&
+                      staleProviders.length === 0
+                        ? "ArrowReloadHorizontal"
+                        : "Download"
+                    }
+                    label="Updates"
+                  />
+                )}
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </SidebarMenuItem>
+    );
+  }
+
+  const categoryCount =
+    (desktopUpdateReady ? 1 : 0) +
+    (omnyoUpdateAvailable ? 1 : 0) +
+    (staleProviders.length > 0 ? 1 : 0);
 
   return (
     <SidebarMenuItem className="flex min-w-0 items-center gap-1">
@@ -204,207 +339,230 @@ export function SidebarUpdatesBadge({
               }}
               aria-label={machineAttention.label}
               data-testid="sidebar-machines-attention-badge"
-              className={
-                compact
-                  ? COMPACT_WARNING_CLASS
-                  : cn(CHIP_CLASS, "text-warning-text")
-              }
+              className={cn(CHIP_CLASS, "text-warning-text")}
             >
-              <Icon
-                name="AlertTriangle"
-                className={compact ? "size-3.5" : "size-3"}
-              />
+              <Icon name="AlertTriangle" className="size-3" />
             </Link>
           </TooltipTrigger>
           <TooltipContent side="top">{machineAttention.label}</TooltipContent>
         </Tooltip>
       ) : null}
-      {desktopUpdateReady ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={() => {
-                const desktopApi = getOmnyoDesktopInfo();
-
-                if (desktopApi !== null) relaunchIntoDesktopUpdate(desktopApi);
-              }}
-              aria-label={relaunchLabel}
-              data-testid="sidebar-updates-badge-relaunch"
-              className={compact ? COMPACT_CHIP_CLASS : CHIP_CLASS}
-            >
-              <UpdateChipContent
-                compact={compact}
-                icon="ArrowReloadHorizontal"
-                label="Relaunch"
-              />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top">{relaunchLabel}</TooltipContent>
-        </Tooltip>
-      ) : null}
-      {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
-        <>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => setConfirmingUpdateNow(true)}
-                aria-label={updateNowLabel}
-                data-testid="sidebar-updates-badge-omnyo"
-                className={compact ? COMPACT_CHIP_CLASS : CHIP_CLASS}
-              >
-                <UpdateChipContent
-                  compact={compact}
-                  icon="Download"
-                  label={failure === null ? "Update Omnyo" : "Retry update"}
-                />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{updateNowLabel}</TooltipContent>
-          </Tooltip>
-          <UpdateOmnyoNowDialog
-            open={confirmingUpdateNow}
-            status={appUpdate}
-            onOpenChange={setConfirmingUpdateNow}
-          />
-        </>
-      ) : omnyoUpdateAvailable && updateNowState === "updating" && appUpdate ? (
+      {categoryCount > 1 ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Link
               to={updatesRoutePath}
               onClick={onNavigate}
-              aria-label={progressLabel ?? undefined}
-              data-testid="sidebar-updates-badge-omnyo"
-              className={CHIP_CLASS}
+              aria-label={unifiedTooltip}
+              data-testid="sidebar-updates-badge"
+              className={cn(
+                CHIP_CLASS,
+                unifiedHasError && !unifiedIsUpdating && "text-warning-text",
+              )}
             >
               <Icon
                 name={
-                  progressLabel === "Update blocked"
-                    ? "AlertTriangle"
-                    : "Loading"
+                  unifiedIsUpdating
+                    ? "Loading"
+                    : unifiedHasError
+                      ? "AlertTriangle"
+                      : "Download"
                 }
                 className={cn(
-                  "size-3 text-muted-foreground",
-                  progressLabel !== "Update blocked" && "animate-spin",
+                  "size-3",
+                  !unifiedHasError && "text-muted-foreground",
+                  unifiedIsUpdating && "animate-spin",
                 )}
               />
-              <span role="status" aria-label={progressLabel ?? undefined}>
-                {progressLabel}
-              </span>
+              {unifiedIsUpdating
+                ? (progressLabel ?? "Updating…")
+                : unifiedHasError
+                  ? "Update attention"
+                  : `${String(updateSummaryItems.length)} updates`}
             </Link>
           </TooltipTrigger>
-          <TooltipContent side="top">
-            {progressLabel}. View update details
-          </TooltipContent>
+          <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
         </Tooltip>
-      ) : omnyoUpdateAvailable ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link
-              to={updatesRoutePath}
-              onClick={onNavigate}
-              aria-label={omnyoLabel}
-              data-testid="sidebar-updates-badge-omnyo"
-              className={compact ? COMPACT_CHIP_CLASS : CHIP_CLASS}
-            >
-              <UpdateChipContent
-                compact={compact}
-                icon="Download"
-                label="Update Omnyo"
+      ) : (
+        <>
+          {desktopUpdateReady ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const desktopApi = getOmnyoDesktopInfo();
+
+                    if (desktopApi !== null)
+                      relaunchIntoDesktopUpdate(desktopApi);
+                  }}
+                  aria-label={relaunchLabel}
+                  data-testid="sidebar-updates-badge-relaunch"
+                  className={CHIP_CLASS}
+                >
+                  <UpdateChipContent
+                    compact={false}
+                    icon="ArrowReloadHorizontal"
+                    label="Relaunch Desktop"
+                  />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{relaunchLabel}</TooltipContent>
+            </Tooltip>
+          ) : null}
+          {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingUpdateNow(true)}
+                    aria-label={updateNowLabel}
+                    data-testid="sidebar-updates-badge-omnyo"
+                    className={CHIP_CLASS}
+                  >
+                    <UpdateChipContent
+                      compact={false}
+                      icon="Download"
+                      label={
+                        failure === null ? "Update Server" : "Retry Server"
+                      }
+                    />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top">{updateNowLabel}</TooltipContent>
+              </Tooltip>
+              <UpdateOmnyoNowDialog
+                open={confirmingUpdateNow}
+                status={appUpdate}
+                onOpenChange={setConfirmingUpdateNow}
               />
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="top">{omnyoLabel}</TooltipContent>
-        </Tooltip>
-      ) : null}
-      {failure === null ? null : compact ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
+            </>
+          ) : omnyoUpdateAvailable &&
+            updateNowState === "updating" &&
+            appUpdate ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  to={updatesRoutePath}
+                  onClick={onNavigate}
+                  aria-label={progressLabel ?? undefined}
+                  data-testid="sidebar-updates-badge-omnyo"
+                  className={CHIP_CLASS}
+                >
+                  <Icon
+                    name={
+                      progressLabel === "Update blocked"
+                        ? "AlertTriangle"
+                        : "Loading"
+                    }
+                    className={cn(
+                      "size-3 text-muted-foreground",
+                      progressLabel !== "Update blocked" && "animate-spin",
+                    )}
+                  />
+                  <span role="status" aria-label={progressLabel ?? undefined}>
+                    {progressLabel}
+                  </span>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                {progressLabel}. View update details
+              </TooltipContent>
+            </Tooltip>
+          ) : omnyoUpdateAvailable ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  to={updatesRoutePath}
+                  onClick={onNavigate}
+                  aria-label={omnyoLabel}
+                  data-testid="sidebar-updates-badge-omnyo"
+                  className={CHIP_CLASS}
+                >
+                  <UpdateChipContent
+                    compact={false}
+                    icon="Download"
+                    label="Update Server"
+                  />
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="top">{omnyoLabel}</TooltipContent>
+            </Tooltip>
+          ) : null}
+          {failure === null ? null : (
             <button
               type="button"
               aria-label="Show Omnyo update failure details"
-              data-testid="sidebar-updates-badge-failure"
               onClick={() => openAppUpdateResultDetails(failure)}
-              className={COMPACT_WARNING_CLASS}
+              className={cn(CHIP_CLASS, "text-warning-text")}
             >
-              <Icon name="AlertTriangle" className="size-3.5" />
+              <Icon name="AlertTriangle" className="size-3" />
+              Server failed
             </button>
-          </TooltipTrigger>
-          <TooltipContent side="top">Update failed</TooltipContent>
-        </Tooltip>
-      ) : (
-        <button
-          type="button"
-          aria-label="Show Omnyo update failure details"
-          onClick={() => openAppUpdateResultDetails(failure)}
-          className={cn(CHIP_CLASS, "text-warning-text")}
-        >
-          <Icon name="AlertTriangle" className="size-3" />
-          Update failed
-        </button>
+          )}
+          {staleProviders.length > 0 ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  to={updatesRoutePath}
+                  onClick={onNavigate}
+                  aria-label={providerLabel}
+                  data-testid="sidebar-updates-badge-providers"
+                  className={cn(CHIP_CLASS, "min-w-0 shrink")}
+                >
+                  <Icon
+                    name={providerUpdateRunning ? "Loading" : "Download"}
+                    className={cn(
+                      "size-3 shrink-0 text-muted-foreground",
+                      providerUpdateRunning && "animate-spin",
+                    )}
+                  />
+                  <span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[30rem]/app-footer:hidden">
+                    {staleProviders.map((stale) => {
+                      const providerId = stale.provider;
+
+                      const provider = providers?.find(
+                        (candidate) => candidate.id === providerId,
+                      );
+
+                      const iconInfo = getProviderIconInfo(
+                        "agent",
+                        providerId,
+                        provider ?? null,
+                      );
+
+                      if (iconInfo === undefined) {
+                        return null;
+                      }
+
+                      return (
+                        <span
+                          key={stale.provider}
+                          data-provider-icon={providerId}
+                          aria-hidden
+                          className="flex size-3 shrink-0 items-center justify-center"
+                        >
+                          {provider === undefined ? (
+                            <iconInfo.icon className="size-3" />
+                          ) : (
+                            <ProviderIconMark
+                              provider={provider}
+                              icon={iconInfo.icon}
+                              className="size-3"
+                            />
+                          )}
+                        </span>
+                      );
+                    })}
+                  </span>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="top">{providerLabel}</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </>
       )}
-      {staleProviders.length > 0 ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link
-              to={updatesRoutePath}
-              onClick={onNavigate}
-              aria-label={providerLabel}
-              data-testid="sidebar-updates-badge-providers"
-              className={cn(CHIP_CLASS, "min-w-0 shrink")}
-            >
-              <Icon
-                name={providerUpdateRunning ? "Loading" : "Download"}
-                className={cn(
-                  "size-3 shrink-0 text-muted-foreground",
-                  providerUpdateRunning && "animate-spin",
-                )}
-              />
-              <span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[30rem]/app-footer:hidden">
-                {staleProviders.map((stale) => {
-                  const providerId = stale.provider;
-
-                  const provider = providers?.find(
-                    (candidate) => candidate.id === providerId,
-                  );
-
-                  const iconInfo = getProviderIconInfo(
-                    "agent",
-                    providerId,
-                    provider ?? null,
-                  );
-
-                  if (iconInfo === undefined) {
-                    return null;
-                  }
-
-                  return (
-                    <span
-                      key={stale.provider}
-                      data-provider-icon={providerId}
-                      aria-hidden
-                      className="flex size-3 shrink-0 items-center justify-center"
-                    >
-                      {provider === undefined ? (
-                        <iconInfo.icon className="size-3" />
-                      ) : (
-                        <ProviderIconMark
-                          provider={provider}
-                          icon={iconInfo.icon}
-                          className="size-3"
-                        />
-                      )}
-                    </span>
-                  );
-                })}
-              </span>
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="top">{providerLabel}</TooltipContent>
-        </Tooltip>
-      ) : null}
     </SidebarMenuItem>
   );
 }

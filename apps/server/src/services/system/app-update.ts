@@ -220,6 +220,24 @@ export function createAppUpdateService(
   let restartRecheck: ReturnType<typeof setInterval> | null = null;
   let restartAttempt: Promise<void> | null = null;
   let newTurnsPaused = false;
+  const idleWaiters = new Set<() => void>();
+
+  const waitForLauncherIdle = (timeoutMs = 5_000): Promise<void> => {
+    if (launcherStatus === null || launcherStatus.activity.phase === "idle") {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolvePromise) => {
+      const done = () => {
+        clearTimeout(timer);
+        idleWaiters.delete(done);
+        resolvePromise();
+      };
+
+      const timer = setTimeout(done, timeoutMs);
+      idleWaiters.add(done);
+    });
+  };
 
   const pauseNewTurns = (): void => {
     if (newTurnsPaused) return;
@@ -314,21 +332,6 @@ export function createAppUpdateService(
     if (initialPhase.kind !== "waiting" || restartAttempt !== null) return;
 
     const runningThreadCount = args.countRunningThreads();
-
-    if (
-      !confirmedInterruptingThreads &&
-      !current.waitsIndefinitely &&
-      runningThreadCount !== 0 &&
-      now() >= current.stopsRunningChatsAt
-    ) {
-      confirmedInterruptingThreads = true;
-      args.logger.info(
-        { targetVersion: current.targetVersion, runningThreadCount },
-        "Private Omnyo update waited 10 minutes for idle chats; pausing running chats and resuming them after the restart",
-      );
-      args.notifyChanged();
-    }
-
     const interrupting = confirmedInterruptingThreads;
 
     if (!interrupting && runningThreadCount !== 0) {
@@ -624,6 +627,10 @@ export function createAppUpdateService(
         else {
           confirmedInterruptingThreads = false;
           decidedReadyAt = null;
+        }
+
+        for (const waiter of [...idleWaiters]) {
+          waiter();
         }
       }
 
@@ -931,16 +938,42 @@ export function createAppUpdateService(
           "The update is being cancelled.",
         );
 
-      if (confirmInterruptingThreads && !confirmedInterruptingThreads) {
-        confirmedInterruptingThreads = true;
-        args.notifyChanged();
+      const latest = await readPrivateManifest();
 
-        if (launcherStatus?.activity.phase === "ready") {
-          restartWhenReady(launcher);
+      if (
+        pending !== null &&
+        currentPendingPhase(pending).kind === "waiting" &&
+        latest.kind === "available" &&
+        semver.gt(latest.manifest.version, pending.targetVersion)
+      ) {
+        try {
+          if (args.privateDelivery === undefined)
+            throw new Error(
+              "Private runtime delivery verification is unavailable.",
+            );
+          await verifyPrivateDeliveryApproval({
+            dataDir: args.dataDir,
+            manifest: latest.manifest,
+            guard: args.privateDelivery,
+          });
+        } catch (error) {
+          throw new ApiError(409, "app_update_blocked", errorMessage(error));
         }
-      }
 
-      return getStatus({ forceRefresh: false });
+        await cancelPending(pending, "Superseded by newer Omnyo update.");
+        await waitForLauncherIdle();
+      } else {
+        if (confirmInterruptingThreads && !confirmedInterruptingThreads) {
+          confirmedInterruptingThreads = true;
+          args.notifyChanged();
+
+          if (launcherStatus?.activity.phase === "ready") {
+            restartWhenReady(launcher);
+          }
+        }
+
+        return getStatus({ forceRefresh: false });
+      }
     }
 
     if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {
@@ -971,7 +1004,7 @@ export function createAppUpdateService(
     if (pending !== null)
       return applyPrivate(launcher, confirmInterruptingThreads);
 
-    const waitsIndefinitely = read.manifest.schema === 2;
+    const waitsIndefinitely = true;
 
     let deliveryApproval: PrivateDeliveryApproval;
 
@@ -1031,10 +1064,8 @@ export function createAppUpdateService(
         stopsRunningThreads: confirmInterruptingThreads,
       },
       confirmInterruptingThreads
-        ? "Private Omnyo update requested; running chats stop and resume after the restart"
-        : waitsIndefinitely
-          ? "Private Omnyo update requested; waiting for idle without a deadline"
-          : "Private Omnyo update requested; it installs once every chat is idle, or pauses and resumes running chats after 10 minutes",
+        ? "Private Omnyo update forced; running chats pause and resume after the restart"
+        : "Private Omnyo update scheduled; waiting for idle chats without interrupting running work",
     );
 
     return getStatus({ forceRefresh: false });

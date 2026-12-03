@@ -29,6 +29,7 @@ import {
   providerCliUpdateResponse,
   pendingProviderCliUpdateRequest,
 } from "../services/system/provider-cli-update.js";
+import { listActiveThreadsForHost } from "../services/server-move/stop-work.js";
 import {
   withProviderCliStartupFailures,
   hasProviderCliStartupFailure,
@@ -723,7 +724,19 @@ export function registerHostRoutes(
         providerId: payload.provider,
         action: payload.actionKind,
         bridgeLaunch,
+        confirmInterruptingThreads: true,
       });
+    }
+
+    const runningThreads = listActiveThreadsForHost(deps, hostId);
+
+    if (runningThreads.length > 0) {
+      throw new ApiError(
+        409,
+        "threads_running",
+        `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
+        { details: { runningThreadCount: runningThreads.length } },
+      );
     }
 
     const result = await serializeProviderInstallation(deps, hostId, () =>

@@ -42,7 +42,11 @@ import {
   maintenanceAdmissionReserved,
   startupManualTargetLaunchKey,
 } from "./admission.js";
-import { stopRunningServerWork } from "../server-move/stop-work.js";
+import {
+  stopRunningServerWork,
+  stopRunningWorkForAppUpdate,
+} from "../server-move/stop-work.js";
+import { setServerUpdateDraining } from "../system/server-update-drain.js";
 import {
   submitMachine,
   waitForMachineCreation,
@@ -217,7 +221,6 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
     async acquire(input: AcquireUpdateHold): Promise<MaintenanceAcquireResult> {
       const releaseAdmission = reserveMaintenanceAdmission(deps.db);
       const wasFrozen = isServerMoveFrozen(deps.db);
-      setMaintenanceFrozen(deps.db, true);
       let durable = hold !== null && hold.phase !== "released";
 
       try {
@@ -251,16 +254,46 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
             "maintenance_conflict",
             "A server move is already in progress",
           );
+
+        if (input.force === true && activity().runningThreads > 0) {
+          setServerUpdateDraining(deps.db, true);
+
+          try {
+            await stopRunningWorkForAppUpdate(deps, {
+              shouldContinue: () => true,
+              timeoutMs: 30_000,
+            });
+            setMaintenanceFrozen(deps.db, true);
+          } catch (error) {
+            throw new ApiError(
+              409,
+              "maintenance_busy",
+              error instanceof Error
+                ? error.message
+                : "Running chats could not be paused",
+              { details: { runningThreads: activity().runningThreads } },
+            );
+          } finally {
+            setServerUpdateDraining(deps.db, false);
+          }
+        } else {
+          setMaintenanceFrozen(deps.db, true);
+        }
+
         const counts = activity();
 
         if (Object.values(counts).some((count) => count > 0))
           throw new ApiError(
             409,
             "maintenance_busy",
-            "Registered server work is still active",
+            counts.runningThreads > 0
+              ? `${String(counts.runningThreads)} chat${counts.runningThreads === 1 ? " is" : "s are"} still running.`
+              : "Registered server work is still active",
+            { details: { runningThreads: counts.runningThreads } },
           );
 
         if (
+          input.force !== true &&
           deps.db
             .select({ id: terminalSessions.id })
             .from(terminalSessions)
@@ -277,6 +310,7 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
             409,
             "maintenance_busy",
             "A registered terminal remains active",
+            { details: { runningThreads: 0 } },
           );
 
         const next: MaintenanceHold = {

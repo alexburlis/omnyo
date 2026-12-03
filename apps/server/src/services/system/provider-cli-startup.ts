@@ -2,6 +2,7 @@ import { getAppSettings } from "@omnyo/db";
 import { providerCliInstallEventSchema } from "@omnyo/host-daemon-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForHost } from "../../ws/audience.js";
+import { listActiveThreadsForHost } from "../server-move/stop-work.js";
 import { getProviderInstallations } from "./provider-installations.js";
 import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
 import {
@@ -38,6 +39,10 @@ export function beginProviderCliStartup(
 
   if (existing === null && (checked.get(hostId) === sessionId || !automatic))
     return Promise.resolve();
+
+  if (existing === null && listActiveThreadsForHost(deps, hostId).length > 0)
+    return Promise.resolve();
+
   const release = reserveHostStartupDrain(deps.db, hostId);
   let selectedProviderId = "*";
   setProviderCliStartupFailure(deps.db, hostId, "*", null);
@@ -60,6 +65,7 @@ export function beginProviderCliStartup(
       });
 
       for (const [providerId, status] of Object.entries(statuses)) {
+        if (listActiveThreadsForHost(deps, hostId).length > 0) break;
         selectedProviderId = providerId;
         setProviderCliStartupFailure(deps.db, hostId, providerId, null);
 
@@ -79,6 +85,7 @@ export function beginProviderCliStartup(
           providerId,
           action: "update",
           bridgeLaunch,
+          confirmInterruptingThreads: false,
         });
 
         await consumeUpdate(response);

@@ -200,7 +200,7 @@ describe("buildProviderCliIssue", () => {
 });
 
 describe("useProviderCliInstallRunner", () => {
-  it("opts updates into pausing chats and shows server progress while the request is running", async () => {
+  it("keeps updates non-interrupting by default and exposes pause/busy errors without forcing", async () => {
     const { result } = renderRunner();
     act(() =>
       result.current.startInstall({
@@ -208,16 +208,16 @@ describe("useProviderCliInstallRunner", () => {
         issue: issueForProvider("codex"),
       }),
     );
-    expect(installAt(0).args.confirmInterruptingThreads).toBe(true);
+    expect(installAt(0).args.confirmInterruptingThreads).toBe(false);
     act(() =>
       installAt(0).args.onEvent?.({
         type: "progress",
         provider: "codex",
-        phase: "pausing",
-        message: "Pausing chats on this machine.",
+        phase: "installing",
+        message: "Updating Codex CLI.",
       }),
     );
-    expect(result.current.runningPhase).toBe("pausing");
+    expect(result.current.runningPhase).toBe("installing");
     expect(result.current.runningJobKey).toBe("host_1:codex");
     await act(async () =>
       installAt(0).resolve([
@@ -237,6 +237,43 @@ describe("useProviderCliInstallRunner", () => {
       message: "Close the terminal, then retry.",
       code: "runtime_update_busy",
     });
+  });
+
+  it("captures 409 threads_running on non-forced update into pendingForceConfirmation without error toast", async () => {
+    const { result } = renderRunner();
+    const issue = issueForProvider("codex");
+    act(() =>
+      result.current.startInstall({
+        hostId: "host_1",
+        issue,
+      }),
+    );
+    expect(installAt(0).args.confirmInterruptingThreads).toBe(false);
+
+    await act(async () =>
+      installAt(0).reject(
+        new OmnyoHttpError({
+          status: 409,
+          code: "threads_running",
+          message: "2 chats are running on this machine.",
+          body: {
+            code: "threads_running",
+            message: "2 chats are running on this machine.",
+            details: { runningThreadCount: 2 },
+          },
+        }),
+      ),
+    );
+
+    expect(result.current.pendingForceConfirmation).toEqual({
+      hostId: "host_1",
+      issue,
+      runningThreadCount: 2,
+    });
+    expect(appToastMock.error).not.toHaveBeenCalled();
+
+    act(() => result.current.dismissForceConfirmation());
+    expect(result.current.pendingForceConfirmation).toBeNull();
   });
 
   it("keeps a missing CLI installation idle-safe", () => {

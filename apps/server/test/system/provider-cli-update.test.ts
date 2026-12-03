@@ -1049,4 +1049,64 @@ describe("provider CLI Update now", () => {
       });
     },
   );
+
+  it("refuses with 409 threads_running for non-forced updates when chats are active", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedRunningThread(harness, "non-forced-busy", "active");
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle(request) {
+          return contextResponse(request);
+        },
+      });
+
+      const response = await harness.app.request(
+        `/api/v1/hosts/${fixture.host.id}/provider-clis/install`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "codex",
+            actionKind: "update",
+            confirmInterruptingThreads: false,
+          }),
+        },
+      );
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: "threads_running",
+        details: { runningThreadCount: 1 },
+      });
+      expect(responder.requests).toHaveLength(0);
+    });
+  });
+
+  it("skips automatic startup CLI updates when active chats are already running on the host", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedRunningThread(
+        harness,
+        "startup-active-busy",
+        "active",
+      );
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle(request) {
+          return contextResponse(request);
+        },
+      });
+
+      await beginProviderCliStartup(
+        harness.deps,
+        fixture.host.id,
+        fixture.session.id,
+      );
+      expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(false);
+      expect(responder.requests).toHaveLength(0);
+    });
+  });
 });

@@ -309,7 +309,7 @@ describe("desktop auto-update scheduler integration", () => {
     expect(updater.quitAndInstallCalls).toBe(0);
   });
 
-  it("holds a verified downloaded candidate across scheduled and active rechecks", async () => {
+  it("rechecks the feed for newer releases without re-downloading the already downloaded candidate", async () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
     updater.updateCheckResult = createUpdateCheckResult("0.0.2");
     let time = Date.parse(checkedAt);
@@ -319,9 +319,43 @@ describe("desktop auto-update scheduler integration", () => {
     await owner.checkForUpdates();
     time += 16 * 60 * 1000;
     await owner.checkAfterActive();
-    expect(updater.checkForUpdatesCalls).toBe(1);
+    expect(updater.checkForUpdatesCalls).toBe(3);
+    expect(updater.downloadUpdateCalls).toBe(1);
     expect(owner.getInfo()).toMatchObject({
       pendingVersion: "0.0.2",
+      updateDownloaded: true,
+    });
+
+    updater.updateCheckResult = createUpdateCheckResult("0.0.3");
+    await owner.checkForUpdates();
+    expect(updater.downloadUpdateCalls).toBe(2);
+    expect(owner.getInfo()).toMatchObject({
+      latestVersion: "0.0.3",
+      downloadState: "downloading",
+    });
+
+    updater.emitUpdateDownloaded(createDownloadedEvent("0.0.3"));
+    expect(owner.getInfo()).toMatchObject({
+      latestVersion: "0.0.3",
+      pendingVersion: "0.0.3",
+      downloadState: "downloaded",
+      updateDownloaded: true,
+    });
+  });
+
+  it("preserves an already verified downloaded candidate across transient recheck errors", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    updater.updateCheckResult = createUpdateCheckResult("0.0.2");
+    const owner = service(updater, createLoggerMessages());
+    await owner.checkForUpdates();
+    updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+
+    updater.updateCheckError = new Error("transient network timeout");
+    await owner.checkForUpdates();
+
+    expect(owner.getInfo()).toMatchObject({
+      pendingVersion: "0.0.2",
+      downloadState: "downloaded",
       updateDownloaded: true,
     });
   });
@@ -450,6 +484,44 @@ it("rejects a changed beta distribution on the downloaded event", async () => {
     downloadedFile: "/synthetic/beta.zip",
   });
   expect(owner.getInfo().downloadState).toBe("failed");
+  expect(() => owner.getDownloadedCandidate()).toThrow();
+  owner.stop();
+});
+
+it("clears a previously downloaded candidate when a later policy verification fails", async () => {
+  const updater = new DesktopAutoUpdaterAdapterStub();
+  updater.updateCheckResult = createUpdateCheckResult("0.0.2");
+  let allowPolicy = true;
+
+  const owner = createDesktopAutoUpdateService({
+    async verifyInstalledArtifact() {
+      if (!allowPolicy) throw new Error("Distribution changed");
+    },
+    currentVersion: "0.0.1",
+    enabled: true,
+    feedConfig: {
+      provider: "generic",
+      channel: "latest",
+      url: "https://fixture.invalid/releases/",
+    },
+    forceDevUpdateConfig: false,
+    logger: createLogger(createLoggerMessages()),
+    platform: "macos",
+    updater,
+  });
+
+  await owner.checkForUpdates();
+  updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+  expect(owner.getInfo().updateDownloaded).toBe(true);
+
+  allowPolicy = false;
+  updater.updateCheckResult = createUpdateCheckResult("0.0.3");
+  await owner.checkForUpdates();
+  expect(owner.getInfo()).toMatchObject({
+    downloadState: "failed",
+    updateDownloaded: false,
+    pendingVersion: null,
+  });
   expect(() => owner.getDownloadedCandidate()).toThrow();
   owner.stop();
 });

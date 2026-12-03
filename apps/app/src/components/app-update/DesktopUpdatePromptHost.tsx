@@ -8,9 +8,27 @@ const PROMPT_TOAST_ID = "desktop-update-ready";
 
 const LATER_VERSION_STORAGE_KEY = "omnyo.desktopUpdateLaterVersion";
 
-export const DESKTOP_UPDATE_READY_TITLE = "Update ready";
+export const DESKTOP_UPDATE_READY_TITLE = "Desktop update ready";
 
-export const DESKTOP_RELAUNCH_FAILED_TITLE = "Relaunch failed";
+export const DESKTOP_RELAUNCH_FAILED_TITLE = "Desktop relaunch failed";
+
+const DESKTOP_BUSY_PREFIX = /^\[desktop_update_busy:(\d+)\]\s*/u;
+
+export function parseDesktopUpdateBusyError(
+  error: unknown,
+): { runningThreads: number; cleanMessage: string } | null {
+  if (!(error instanceof Error)) return null;
+  const match = DESKTOP_BUSY_PREFIX.exec(error.message);
+
+  if (match === null) return null;
+
+  return {
+    runningThreads: Number(match[1] ?? "0"),
+    cleanMessage:
+      error.message.slice(match[0].length) ||
+      "Chats are running on your built-in server.",
+  };
+}
 
 function readLaterVersion(): string | null {
   return withLocalStorage(
@@ -26,13 +44,48 @@ function rememberLater(version: string): void {
   );
 }
 
-export function relaunchIntoDesktopUpdate(api: OmnyoDesktopApi): void {
-  void api.installUpdate().catch((error: unknown) => {
+export function relaunchIntoDesktopUpdate(
+  api: OmnyoDesktopApi,
+  options?: {
+    force?: boolean;
+    onBusy?: (info: { runningThreads: number; cleanMessage: string }) => void;
+    onError?: (message: string) => void;
+  },
+): void {
+  const call = options?.force
+    ? api.installUpdate({ force: true })
+    : api.installUpdate();
+
+  void call.catch((error: unknown) => {
+    const busy = parseDesktopUpdateBusyError(error);
+
+    if (busy !== null) {
+      if (options?.onBusy !== undefined) {
+        options.onBusy(busy);
+
+        return;
+      }
+
+      appToast.error("Desktop relaunch paused", {
+        description: busy.cleanMessage,
+        action: {
+          label: "Force relaunch",
+          onClick: () => relaunchIntoDesktopUpdate(api, { force: true }),
+        },
+      });
+
+      return;
+    }
+
+    const message =
+      error instanceof Error && error.message.length > 0
+        ? error.message
+        : "The desktop update did not install.";
+
+    options?.onError?.(message);
+
     appToast.error(DESKTOP_RELAUNCH_FAILED_TITLE, {
-      description:
-        error instanceof Error && error.message.length > 0
-          ? error.message
-          : "The update did not install.",
+      description: message,
     });
   });
 }
@@ -42,9 +95,9 @@ export function desktopUpdatePromptOptions(
   actions: { onLater: () => void; onRelaunch: () => void },
 ): AppToastOptions {
   return {
-    action: { label: "Relaunch", onClick: actions.onRelaunch },
+    action: { label: "Relaunch Desktop", onClick: actions.onRelaunch },
     cancel: { label: "Later", onClick: actions.onLater },
-    description: `Omnyo ${version} is downloaded. Relaunch to finish installing it, or choose Later and relaunch from Settings → Updates when you’re ready.`,
+    description: `Omnyo Desktop ${version} is downloaded. Relaunch Desktop to finish installing it, or choose Later and relaunch from Settings → Updates when you’re ready.`,
   };
 }
 

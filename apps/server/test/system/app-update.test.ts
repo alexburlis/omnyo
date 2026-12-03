@@ -888,7 +888,7 @@ describe("private coordinator updates", () => {
     });
     await pushReady(launcher);
     expect(await service.getStatus({ forceRefresh: false })).toMatchObject({
-      activity: { phase: "draining" },
+      activity: { phase: "preparing", step: "Waiting for idle" },
       installsWhenIdle: true,
       newTurnsPausedForUpdate: false,
     });
@@ -1135,7 +1135,11 @@ describe("private coordinator updates", () => {
     expect(setDraining).not.toHaveBeenCalled();
     expect(
       (await service.getStatus({ forceRefresh: false })).activity,
-    ).toMatchObject({ phase: "draining", targetVersion: "0.46.20+private.1" });
+    ).toMatchObject({
+      phase: "preparing",
+      step: "Waiting for idle",
+      targetVersion: "0.46.20+private.1",
+    });
 
     runningThreads = 0;
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1150,12 +1154,14 @@ describe("private coordinator updates", () => {
     expect(acquire).toHaveBeenCalledWith(expect.any(String), []);
   });
 
-  it("stops and resumes running chats once a private update has waited 10 minutes for idle chats", async () => {
+  it("waits indefinitely without stopping running chats past 10 minutes unless forced", async () => {
     vi.useFakeTimers();
     let runningThreads = 2;
 
     const acquire = vi.fn(async () => {
-      throw new ApiError(409, "runtime_update_busy", "Worker is busy");
+      if (runningThreads > 0) {
+        throw new ApiError(409, "runtime_update_busy", "Worker is busy");
+      }
     });
 
     const stopRunningThreads = vi.fn(async () => {
@@ -1174,26 +1180,25 @@ describe("private coordinator updates", () => {
 
     const waiting = await service.getStatus({ forceRefresh: false });
     expect(waiting.installsWhenIdle).toBe(true);
+    expect(waiting.activity).toMatchObject({
+      phase: "preparing",
+      step: "Waiting for idle",
+    });
 
-    if (waiting.activity.phase !== "draining")
-      throw new Error("expected the update to wait for idle chats");
-    expect(
-      Date.parse(waiting.activity.stopsRunningChatsAt) -
-        Date.parse(waiting.activity.startedAt),
-    ).toBe(10 * 60 * 1000);
-
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 5_000);
+    await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
     expect(stopRunningThreads).not.toHaveBeenCalled();
     expect(launcher.requests.some((r) => r.type === "restart")).toBe(false);
+    expect(setDraining).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(10_000);
+    runningThreads = 0;
+    await vi.advanceTimersByTimeAsync(5_000);
     await vi.waitFor(() =>
       expect(
         launcher.requests.some((request) => request.type === "restart"),
       ).toBe(true),
     );
-    expect(stopRunningThreads).toHaveBeenCalledOnce();
-    expect(acquire).not.toHaveBeenCalled();
+    expect(stopRunningThreads).not.toHaveBeenCalled();
+    expect(acquire).toHaveBeenCalledOnce();
     expect(launcher.requests.at(-1)).toEqual({ type: "restart" });
     expect(setDraining.mock.calls).toEqual([[true]]);
     service.dispose();
@@ -1488,8 +1493,8 @@ describe("private coordinator updates", () => {
     await vi.waitFor(() => expect(setDraining).toHaveBeenLastCalledWith(false));
 
     expect(
-      (await service.getStatus({ forceRefresh: false })).activity.phase,
-    ).toBe("draining");
+      (await service.getStatus({ forceRefresh: false })).activity,
+    ).toMatchObject({ phase: "preparing", step: "Waiting for idle" });
 
     launcher.respond = async () => null;
     await vi.advanceTimersByTimeAsync(2_000);
@@ -1560,6 +1565,60 @@ describe("private coordinator updates", () => {
       (await service.getStatus({ forceRefresh: false })).installsWhenIdle,
     ).toBe(false);
     expect(setDraining).not.toHaveBeenCalled();
+  });
+
+  it("cancels a waiting idle private update and applies a newer verified release", async () => {
+    const dataDir = await stageManifest(manifest("0.46.20+private.1"));
+
+    const { launcher, service } = createPrivateService({
+      dataDir,
+      runningThreads: () => 2,
+    });
+
+    launcher.respond = async (request) => {
+      if (request.type === "cancel") {
+        launcher.push({
+          current: {
+            kind: "npm",
+            packageRoot: "/pkg/0.46.19",
+            version: "0.46.19+private.1",
+          },
+          mode: "private",
+          activity: { phase: "idle" },
+        });
+      }
+
+      return null;
+    };
+
+    try {
+      await service.apply({ confirmInterruptingThreads: false });
+      await pushReady(launcher);
+
+      const manifestPath = formatPrivateServerUpdateManifestPath(dataDir);
+      await writeFile(manifestPath, manifest("0.46.21+private.1"));
+      await writeFile(
+        join(dirname(manifestPath), "approved-delivery.json"),
+        JSON.stringify({
+          schema: 1,
+          version: "0.46.21+private.1",
+          sourceCommit: COMMIT_B,
+          runtimeSha256: RUNTIME_SHA256,
+          snapshot: { webStateSha256: null, bundledPlugins: [] },
+        }),
+      );
+
+      await service.apply({ confirmInterruptingThreads: false });
+      expect(
+        launcher.requests.some((request) => request.type === "cancel"),
+      ).toBe(true);
+      expect(launcher.requests.at(-1)).toMatchObject({
+        type: "apply",
+        targetVersion: "0.46.21+private.1",
+      });
+    } finally {
+      service.dispose();
+    }
   });
 });
 
