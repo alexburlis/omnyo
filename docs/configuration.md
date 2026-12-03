@@ -338,6 +338,23 @@ chat cannot be paused, the update is cancelled and eligible chats resume.
 `dist/runtime-identity.json` digest; a mismatch keeps the current version
 running and records the failure.
 
+### Web-only updates
+
+A runtime built from a clean Git checkout packages `app/dist/web-build.json`.
+It records the web source commit, every packaged web file and a
+`compatibilityHash` over the committed runtime inputs: the workspace packages
+reachable from the server, host daemon, CLI, bundled plugins and `omnyo-app`,
+plus root build files, `scripts/`, `patches/` and `tools/`. A runtime built with
+uncommitted inputs omits the file and reports web-only updates as unsupported.
+
+`pnpm private:web` refuses uncommitted build inputs, checks
+`omnyo updates web status` against the current commit's hash, builds
+`@omnyo/app` and applies it with `omnyo updates web apply`. It replaces an
+active web update only when that update's commit is an ancestor of the current
+one. A different hash means the change touches the runtime and needs a full
+release. `pnpm private:web --prepare` only builds and writes the manifest.
+Open windows use the new interface after a reload.
+
 ## Private desktop updates
 
 Private macOS builds read `private-updates.json` beneath Electron userData. A

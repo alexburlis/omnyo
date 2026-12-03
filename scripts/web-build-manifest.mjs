@@ -1,0 +1,376 @@
+
+
+
+
+
+
+
+
+
+
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+const HASH_VERSION = "omnyo-web-compatibility:1";
+
+const WORKSPACE_CONTAINERS = [
+  "apps",
+  "packages",
+  "plugins",
+  "standalone-plugins",
+  "tests",
+  "examples/plugins",
+];
+
+const WEB_APP_DIRECTORY = "apps/app";
+
+const RUNTIME_ROOT_DIRECTORIES = [
+  "apps/server",
+  "apps/host-daemon",
+  "apps/cli",
+  "packages/bundled-plugins",
+  "packages/omnyo-app",
+];
+
+const ROOT_INPUT_DIRECTORIES = new Set(["scripts", "patches", "tools"]);
+
+const MAX_FILE_BYTES = 32 * 1024 ** 2;
+
+const MAX_TOTAL_BYTES = 256 * 1024 ** 2;
+
+const MAX_FILES = 10_000;
+
+const FILE_PATH = /^[A-Za-z0-9_.@+-]+(?:\/[A-Za-z0-9_.@+-]+)*$/u;
+
+const SOURCE_MARKER =
+  /<meta\s+name="omnyo-web-source"\s+content="([a-f0-9]{40})"\s*\/?\s*>/gu;
+
+async function git(repoRoot, args, options = {}) {
+  const { stdout } = await execFileAsync("git", args, {
+    cwd: repoRoot,
+    maxBuffer: 64 * 1024 ** 2,
+    ...options,
+  });
+
+  return stdout;
+}
+
+function parseTreeLines(output) {
+  return output
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      const [mode, type, id] = line.slice(0, tab).split(" ");
+
+      return { mode, type, id, path: line.slice(tab + 1) };
+    });
+}
+
+async function readCommittedFiles(repoRoot, commit, paths) {
+  if (paths.length === 0) return new Map();
+
+  const child = execFile("git", ["cat-file", "--batch"], {
+    cwd: repoRoot,
+    encoding: "buffer",
+    maxBuffer: 64 * 1024 ** 2,
+  });
+
+  const chunks = [];
+  child.stdout.on("data", (chunk) => chunks.push(chunk));
+
+  const exited = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) =>
+      code === 0
+        ? resolve()
+        : reject(new Error(`git cat-file exited with ${code}`)),
+    );
+  });
+
+  child.stdin.end(paths.map((path) => `${commit}:${path}\n`).join(""));
+  await exited;
+
+  const output = Buffer.concat(chunks);
+  const files = new Map();
+  let offset = 0;
+
+  for (const path of paths) {
+    const headerEnd = output.indexOf(0x0a, offset);
+    const header = output.subarray(offset, headerEnd).toString("utf8");
+    const [, type, size] = header.split(" ");
+
+    if (type !== "blob")
+      throw new Error(`Missing committed file ${path} at ${commit}`);
+    const start = headerEnd + 1;
+    const end = start + Number(size);
+    files.set(path, output.subarray(start, end).toString("utf8"));
+    offset = end + 1;
+  }
+
+  return files;
+}
+
+function workspaceDependencyNames(manifest) {
+  const names = new Set();
+
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+  ])
+    for (const [name, range] of Object.entries(manifest[field] ?? {}))
+      if (typeof range === "string" && range.startsWith("workspace:"))
+        names.add(name);
+
+  return names;
+}
+
+/** Workspace package directories at `commit`, keyed by package name. */
+async function readWorkspacePackages(repoRoot, commit) {
+  const entries = parseTreeLines(
+    await git(repoRoot, [
+      "ls-tree",
+      commit,
+      "--",
+      ...WORKSPACE_CONTAINERS.map((container) => `${container}/`),
+    ]),
+  ).filter(
+    (entry) => entry.type === "tree" && !entry.path.includes(".bundled-stage-"),
+  );
+
+  const manifestPaths = parseTreeLines(
+    await git(repoRoot, [
+      "ls-tree",
+      commit,
+      "--",
+      ...entries.map((entry) => `${entry.path}/package.json`),
+    ]),
+  )
+    .filter((entry) => entry.type === "blob")
+    .map((entry) => entry.path);
+
+  const manifests = await readCommittedFiles(repoRoot, commit, manifestPaths);
+  const trees = new Map(entries.map((entry) => [entry.path, entry.id]));
+  const byName = new Map();
+  const byDirectory = new Map();
+
+  for (const [manifestPath, text] of manifests) {
+    const directory = manifestPath.slice(0, -"/package.json".length);
+    const manifest = JSON.parse(text);
+
+    const workspacePackage = {
+      directory,
+      tree: trees.get(directory),
+      dependencies: workspaceDependencyNames(manifest),
+    };
+
+    byDirectory.set(directory, workspacePackage);
+
+    if (typeof manifest.name === "string")
+      byName.set(manifest.name, workspacePackage);
+  }
+
+  return { byName, byDirectory };
+}
+
+function dependencyClosure(workspace, rootDirectories) {
+  const closure = new Map();
+  const pending = [...rootDirectories];
+
+  while (pending.length > 0) {
+    const directory = pending.pop();
+
+    if (directory === WEB_APP_DIRECTORY || closure.has(directory)) continue;
+    const workspacePackage = workspace.byDirectory.get(directory);
+
+    if (workspacePackage === undefined)
+      throw new Error(`Workspace package ${directory} is missing`);
+    closure.set(directory, workspacePackage);
+
+    for (const name of workspacePackage.dependencies) {
+      const dependency = workspace.byName.get(name);
+
+      if (dependency !== undefined) pending.push(dependency.directory);
+    }
+  }
+
+  return closure;
+}
+
+async function readRootInputs(repoRoot, commit) {
+  return parseTreeLines(await git(repoRoot, ["ls-tree", commit])).filter(
+    (entry) =>
+      (entry.type === "blob" && !entry.path.endsWith(".md")) ||
+      (entry.type === "tree" && ROOT_INPUT_DIRECTORIES.has(entry.path)),
+  );
+}
+
+/** Repository paths whose committed content decides the runtime compatibility hash. */
+export async function runtimeInputPaths({ repoRoot, commit }) {
+  const workspace = await readWorkspacePackages(repoRoot, commit);
+  const closure = dependencyClosure(workspace, RUNTIME_ROOT_DIRECTORIES);
+  const rootInputs = await readRootInputs(repoRoot, commit);
+  const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
+
+  if (webApp === undefined)
+    throw new Error(`Workspace package ${WEB_APP_DIRECTORY} is missing`);
+
+  const webRoots = [...webApp.dependencies]
+    .map((name) => workspace.byName.get(name)?.directory)
+    .filter((directory) => directory !== undefined);
+
+  return {
+    packages: [...closure.values()],
+    rootInputs,
+    webPackages: [...dependencyClosure(workspace, webRoots).values()],
+  };
+}
+
+export async function computeWebCompatibilityHash({ repoRoot, commit }) {
+  const { packages, rootInputs } = await runtimeInputPaths({
+    repoRoot,
+    commit,
+  });
+
+  const lines = [
+    ...packages.map(
+      (workspacePackage) =>
+        `tree ${workspacePackage.tree} ${workspacePackage.directory}`,
+    ),
+    ...rootInputs.map((entry) => `${entry.type} ${entry.id} ${entry.path}`),
+  ].sort();
+
+  return createHash("sha256")
+    .update(`${HASH_VERSION}\n${lines.join("\n")}\n`)
+    .digest("hex");
+}
+
+/**
+ * Paths with uncommitted changes that would make a build differ from its
+ * stamped commit: the web app, everything it bundles, and the runtime inputs.
+ */
+export async function uncommittedBuildInputs({ repoRoot, commit }) {
+  let head;
+
+  try {
+    head = (await git(repoRoot, ["rev-parse", "HEAD"])).trim();
+  } catch {
+    return [`${repoRoot} is not a Git checkout`];
+  }
+
+  if (head !== commit) return [`HEAD is ${head}, not ${commit}`];
+
+  const { packages, rootInputs, webPackages } = await runtimeInputPaths({
+    repoRoot,
+    commit,
+  });
+
+  const pathspecs = [
+    WEB_APP_DIRECTORY,
+    ...packages.map((workspacePackage) => workspacePackage.directory),
+    ...webPackages.map((workspacePackage) => workspacePackage.directory),
+    ...rootInputs.map((entry) => entry.path),
+  ];
+
+  return (
+    await git(repoRoot, [
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--",
+      ...new Set(pathspecs),
+    ])
+  )
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
+
+export async function readWebSourceCommit(distDirectory) {
+  const html = await readFile(join(distDirectory, "index.html"), "utf8");
+  const markers = [...html.matchAll(SOURCE_MARKER)];
+
+  if (markers.length !== 1)
+    throw new Error(
+      "The web build has no single omnyo-web-source marker in index.html",
+    );
+
+  return markers[0][1];
+}
+
+async function listDistFiles(distDirectory) {
+  const files = [];
+
+  async function walk(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      const relativePath = relative(distDirectory, path).split(sep).join("/");
+
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+
+      if (relativePath === "web-build.json" || relativePath.endsWith(".map"))
+        continue;
+
+      const stats = await lstat(path);
+
+      if (!stats.isFile())
+        throw new Error(`Web builds require regular files: ${relativePath}`);
+
+      if (!FILE_PATH.test(relativePath))
+        throw new Error(`Unsupported web build file name: ${relativePath}`);
+
+      if (stats.size > MAX_FILE_BYTES)
+        throw new Error(`Web build file is too large: ${relativePath}`);
+
+      const bytes = await readFile(path);
+      files.push({
+        path: relativePath,
+        size: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+    }
+  }
+
+  await walk(distDirectory);
+  files.sort((left, right) => left.path.localeCompare(right.path));
+
+  if (files.length === 0 || files.length > MAX_FILES)
+    throw new Error(`Web build has ${files.length} files`);
+
+  if (files.reduce((total, file) => total + file.size, 0) > MAX_TOTAL_BYTES)
+    throw new Error("Web build is larger than 256 MiB");
+
+  if (!files.some((file) => file.path === "index.html"))
+    throw new Error("Web build has no index.html");
+
+  return files;
+}
+
+/** Writes `<distDirectory>/web-build.json` and returns its contents. */
+export async function writeWebBuildManifest({ repoRoot, distDirectory }) {
+  const sourceCommit = await readWebSourceCommit(distDirectory);
+
+  const [compatibilityHash, files] = await Promise.all([
+    computeWebCompatibilityHash({ repoRoot, commit: sourceCommit }),
+    listDistFiles(distDirectory),
+  ]);
+
+  const build = { schema: 1, sourceCommit, compatibilityHash, files };
+
+  await writeFile(
+    join(distDirectory, "web-build.json"),
+    JSON.stringify(build) + "\n",
+  );
+
+  return build;
+}

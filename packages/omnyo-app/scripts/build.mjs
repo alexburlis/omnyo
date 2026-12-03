@@ -20,6 +20,11 @@ import {
   buildNodeEsmEntry,
   copyDirectory,
 } from "../../../scripts/build-utils.mjs";
+import {
+  readWebSourceCommit,
+  uncommittedBuildInputs,
+  writeWebBuildManifest,
+} from "../../../scripts/web-build-manifest.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -261,6 +266,35 @@ if (runtimeMacSigningTeam) {
 
   process.stdout.write(
     `omnyo-app: signed ${signed.length} macOS native files with team ${runtimeMacSigningTeam}\n`,
+  );
+}
+
+
+
+
+const packagedWebDist = resolve(packageRoot, "app", "dist");
+
+await rm(resolve(packagedWebDist, "web-build.json"), { force: true });
+
+const webSourceCommit = await readWebSourceCommit(packagedWebDist);
+
+const uncommittedWebInputs = await uncommittedBuildInputs({
+  repoRoot: workspaceRoot,
+  commit: webSourceCommit,
+});
+
+if (uncommittedWebInputs.length === 0) {
+  const webBuild = await writeWebBuildManifest({
+    repoRoot: workspaceRoot,
+    distDirectory: packagedWebDist,
+  });
+
+  process.stdout.write(
+    `omnyo-app: web-only updates enabled (compatibility ${webBuild.compatibilityHash.slice(0, 12)})\n`,
+  );
+} else {
+  process.stderr.write(
+    `omnyo-app: web-only updates disabled for this runtime; build inputs differ from ${webSourceCommit}:\n  ${uncommittedWebInputs.slice(0, 10).join("\n  ")}\n`,
   );
 }
 
