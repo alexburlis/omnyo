@@ -812,8 +812,6 @@ export class GitHost {
     branch: string,
     forceDiscard = false,
   ) {
-    if (!forceDiscard) return this.removeWorktree(sourcePath, path, branch);
-
     const exists = await lstat(path).then(
       () => true,
       () => false,
@@ -835,6 +833,19 @@ export class GitHost {
     )
       throw new Error("Worktree ownership differs");
 
+    let preservedSha: string | null = null;
+
+    if (!forceDiscard) {
+      if (await this.git(path, "status", "--porcelain", "--untracked-files=all"))
+        throw new Error("Worktree contains uncommitted or untracked content");
+
+      const head = await this.git(path, "rev-parse", "HEAD");
+      const retained = await this.git(sourcePath, "rev-parse", "--verify", "refs/heads/" + branch);
+
+      if (retained !== head) throw new Error("Unique source has not been preserved and recorded");
+      preservedSha = head;
+    }
+
     await experimental_killProcessesWithCwdUnder({ directories: [path] });
     await this.git(sourcePath, "worktree", "remove", "--force", path);
 
@@ -846,7 +857,7 @@ export class GitHost {
     )
       throw new Error("Worktree cleanup was not confirmed");
 
-    return { removed: true as const, preservedSha: null };
+    return { removed: true as const, preservedSha };
   }
 
   async removeWorktree(sourcePath: string, path: string, branch: string) {

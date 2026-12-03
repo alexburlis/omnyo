@@ -665,6 +665,10 @@ export class SentryAutoSolve {
 
     const homeThreadId = await this.resolveHomeThreadId(invocation.instanceId);
 
+    const ownerUserId = homeThreadId
+      ? (this.api.experimental_team?.getThreadOwnerUserId(homeThreadId) ?? null)
+      : null;
+
     const notifyTitle = `${draft ? "Draft PR" : "PR"} #${published.number} ready: ${shortId}`.slice(
       0,
       80,
@@ -680,9 +684,14 @@ export class SentryAutoSolve {
       .join(" — ")
       .slice(0, 500);
 
-    const noticeOptions = homeThreadId
-      ? { recipientUserIds: ["local-owner"], routePath: `/threads/${homeThreadId}` }
-      : { recipientUserIds: ["local-owner"] };
+    const noticeOptions =
+      homeThreadId && ownerUserId
+        ? { routePath: `/threads/${homeThreadId}`, recipientUserIds: [ownerUserId] }
+        : homeThreadId
+          ? { routePath: `/threads/${homeThreadId}` }
+          : ownerUserId
+            ? { recipientUserIds: [ownerUserId] }
+            : undefined;
 
     const receipt = await this.runner.notify(
       `sentry-autosolve-pr-${runId}`,

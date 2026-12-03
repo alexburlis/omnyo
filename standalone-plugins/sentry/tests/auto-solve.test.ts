@@ -76,6 +76,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     });
 
     hosts.push(host);
+    host.harness.experimental_setThreadOwner("thr_home_9", "usr_owner_1");
 
     await createSentryPlugin(async (input) => {
       const url = new URL(String(input));
@@ -802,6 +803,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     });
 
     hosts.push(host);
+    host.harness.experimental_setThreadOwner("thr_home_9", "usr_owner_1");
 
     await createSentryPlugin(async (input) => {
       const url = new URL(String(input));
@@ -888,7 +890,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
         id: `sentry-autosolve-pr-${found.runId}`,
         title: "Draft PR #88 ready: CLIENT-103",
         body: expect.stringContaining("Verified in Headless Chromium on Vite localhost:4173"),
-        recipientUserIds: ["local-owner"],
+        recipientUserIds: ["usr_owner_1"],
         routePath: "/threads/thr_home_9",
       },
     ]);
@@ -904,5 +906,100 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     expect(logRes.text).toContain(
       "Sent Omnyo push notification (dispatched, targets=1, id=ntf_pr_1)",
     );
+  });
+
+  it("omits recipientUserIds when home thread owner cannot be resolved for create-pr notification", async () => {
+    const notifications: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId === "state-machines" && request.method === "sm_instance_inspect") {
+              return {
+                ok: true,
+                value: {
+                  instanceId: "ins_1",
+                  entryId: "ent_1",
+                  stateId: "create-pr",
+                  homeThreadId: "thr_local_only",
+                },
+              };
+            }
+
+            if (
+              request.pluginId === "push-notifications" &&
+              request.method === "notifications.send"
+            ) {
+              notifications.push(request.input);
+
+              return {
+                id: "ntf_pr_local",
+                status: "queued",
+                duplicate: false,
+                durable: true,
+                acceptedTargetCount: 0,
+              };
+            }
+
+            throw new Error(`Unexpected plugin RPC: ${request.pluginId}.${request.method}`);
+          },
+        },
+      },
+      experimental_callHostRpc: (request) => {
+        if (request.method === "autoSolvePublish") {
+          return {
+            url: "https://github.com/acme/app/pull/89",
+            number: 89,
+            head: "b".repeat(40),
+            branch: "sentry/auto-client-104",
+            baseBranch: "main",
+            draft: true,
+          };
+        }
+
+        throw new Error(`Unexpected host call: ${request.method}`);
+      },
+    });
+
+    hosts.push(host);
+    host.harness.experimental_setThreadOwner("thr_local_only", null);
+
+    await createSentryPlugin(async () => Response.json([]))(host.api);
+    await host.harness.behavior.callRpc("routes.save", baseRoute);
+    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    await host.harness.behavior.callRpc(
+      "autoSolve.start",
+      makeInvocation("create-pr", {
+        runId: "run_local_owner",
+        activeRouteId: baseRoute.id,
+        shortId: "CLIENT-104",
+        issueTitle: "Local fallback bug",
+        issueUrl: "https://acme.sentry.io/issues/104/",
+        worktreePath: "/tmp/wt-as-local",
+        branch: "sentry/auto-client-104",
+        baseBranch: "main",
+        baseSha: "a".repeat(40),
+        commitSha: "b".repeat(40),
+        reproCommand: "pnpm test",
+        rootCause: "Missing guard",
+        fixSummary: "Added guard",
+        reviewSummary: "Approved",
+        deliveryMode: "draft-pr",
+        githubRepository: "acme/app",
+      }),
+    );
+
+    expect(notifications).toEqual([
+      {
+        id: "sentry-autosolve-pr-run_local_owner",
+        title: "Draft PR #89 ready: CLIENT-104",
+        body: expect.stringContaining("https://github.com/acme/app/pull/89"),
+        routePath: "/threads/thr_local_only",
+      },
+    ]);
   });
 });
