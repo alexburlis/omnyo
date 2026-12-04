@@ -1633,11 +1633,7 @@ a.mk-tile:hover {
   font: 600 12px/1 var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--mk-brand-ink);
-}
-
-.mk-proof span {
-  color: var(--brand);
+  color: var(--add);
 }
 
 .mk-file {
