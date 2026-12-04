@@ -218,17 +218,19 @@ function familyBlocked(
 ): boolean {
   if (entry.card?.questionMode === "required") return true;
 
-  return familyIdsOf(db, rootId).some((id) => {
-    const thread = getInboxThread(db, id);
+  return familyIdsOf(db, rootId, { excludeHandoffPredecessors: true }).some(
+    (id) => {
+      const thread = getInboxThread(db, id);
 
-    return (
-      thread !== null &&
-      thread.archivedAt === null &&
-      (thread.status === "active" ||
-        thread.status === "starting" ||
-        thread.status === "stopping")
-    );
-  });
+      return (
+        thread !== null &&
+        thread.archivedAt === null &&
+        (thread.status === "active" ||
+          thread.status === "starting" ||
+          thread.status === "stopping")
+      );
+    },
+  );
 }
 
 function closeWaitRows(
@@ -1545,7 +1547,9 @@ export function unattendedArchiveRefusal(
   if (root.shelvedAt !== null)
     return "Shelf chats are only archived by the owner.";
 
-  const ids = familyIdsOf(deps.db, rootId);
+  const ids = familyIdsOf(deps.db, rootId, {
+    excludeHandoffPredecessors: true,
+  });
 
   if (
     ids.some((id) => {

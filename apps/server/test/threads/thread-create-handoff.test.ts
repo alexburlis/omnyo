@@ -1,8 +1,15 @@
-import { getThread, updateThread } from "@omnyo/db";
+import {
+  createQueuedThreadMessage,
+  getThread,
+  listQueuedThreadMessages,
+  threadFailures,
+  updateThread,
+} from "@omnyo/db";
 import {
   threadResponseSchema,
   threadTimelineResponseSchema,
 } from "@omnyo/server-contract";
+import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
 import {
@@ -10,10 +17,12 @@ import {
   waitForQueuedCommand,
 } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
+import { textInput } from "../helpers/prompt-input.js";
 import {
   seedEnvironment,
   seedHostSession,
   seedProjectWithSource,
+  seedQueuedMessage,
   seedThread,
   seedThreadRuntimeState,
   seedTurnStarted,
@@ -278,5 +287,99 @@ it("rolls back every hierarchy change if moving the source fails", async () => {
       sourceThread.parentThreadId,
     );
     expect(getThread(harness.db, destination.id)?.parentThreadId).toBeNull();
+  });
+});
+
+it("clears unclaimed retry messages and resolves open failures on the handoff source", async () => {
+  await withTestHarness(async (harness) => {
+    const { project, sourceThread } = seedHandoffSourceAtMaxDepth(harness);
+    const now = Date.now();
+
+    const inlineMessage = seedQueuedMessage(harness.deps, {
+      threadId: sourceThread.id,
+      content: textInput("Keep owner note"),
+      sendAt: now + 120_000,
+    });
+
+    const retryMessage = createQueuedThreadMessage(harness.db, harness.hub, {
+      threadId: sourceThread.id,
+      content: textInput("Retry failed turn"),
+      model: "gpt-5",
+      reasoningLevel: "medium",
+      permissionMode: "full",
+      serviceTier: "default",
+      waitingOn: { kind: "time" },
+      sendAt: now + 60_000,
+      payload: {
+        kind: "retry",
+        retryOfTurnRequestId: "creq_23456789ab",
+        attempt: 2,
+        reason: "Transient error",
+      },
+      systemNotice: null,
+    });
+
+    harness.db
+      .insert(threadFailures)
+      .values([
+        {
+          id: "fail-held",
+          threadId: sourceThread.id,
+          state: "held",
+          reason: "Waiting to retry",
+          retryQueuedMessageId: retryMessage.id,
+          createdAt: now - 300,
+          updatedAt: now - 300,
+        },
+        {
+          id: "fail-deciding",
+          threadId: sourceThread.id,
+          state: "deciding",
+          reason: "Holding after failure",
+          decisionDeadline: now + 30_000,
+          createdAt: now - 200,
+          updatedAt: now - 200,
+        },
+        {
+          id: "fail-actionable",
+          threadId: sourceThread.id,
+          state: "actionable",
+          reason: "Missing skill dependency",
+          createdAt: now - 100,
+          updatedAt: now - 100,
+        },
+      ])
+      .run();
+
+    const destination = seedThread(harness.deps, {
+      projectId: project.id,
+      originKind: "handoff",
+      sourceThreadId: sourceThread.id,
+    });
+
+    completeThreadHandoff(harness.deps, destination);
+
+    const remainingQueued = listQueuedThreadMessages(
+      harness.db,
+      sourceThread.id,
+    );
+
+    expect(remainingQueued.map((row) => row.id)).toEqual([inlineMessage.id]);
+
+    const failures = harness.db
+      .select()
+      .from(threadFailures)
+      .where(eq(threadFailures.threadId, sourceThread.id))
+      .all();
+
+    expect(failures).toHaveLength(3);
+
+    for (const failure of failures) {
+      expect(failure).toMatchObject({
+        state: "resolved",
+        resolvedBy: "handoff",
+        resolvedAt: expect.any(Number),
+      });
+    }
   });
 });

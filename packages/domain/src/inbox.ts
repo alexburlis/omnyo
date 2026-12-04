@@ -531,6 +531,7 @@ export interface InboxChatFacts {
   threadId: string;
   title: string;
   isRoot: boolean;
+  hidden?: boolean;
   running: boolean;
   working: boolean;
   runningLabel: string | null;
@@ -686,22 +687,60 @@ function actionableFailure(facts: InboxFamilyFacts): {
   chat: InboxChatFacts;
   failure: InboxFailureFacts;
 } | null {
-  const chat = facts.chats.find((chat) => chat.isRoot);
+  const root = facts.chats.find((chat) => chat.isRoot);
 
-  return chat?.failure?.state === "actionable"
-    ? { chat, failure: chat.failure }
-    : null;
+  if (root?.failure?.state === "actionable")
+    return { chat: root, failure: root.failure };
+
+  if (
+    facts.chats.some((chat) => chat.running || chat.working) ||
+    liveWaits(facts).length > 0
+  )
+    return null;
+
+  const child = facts.chats.find(
+    (chat) =>
+      !chat.isRoot && !chat.hidden && chat.failure?.state === "actionable",
+  );
+
+  return child?.failure ? { chat: child, failure: child.failure } : null;
+}
+
+function hasTimedHold(failure: InboxFailureFacts): boolean {
+  return failure.retryAt !== null || failure.decisionDeadline !== null;
 }
 
 function heldFailure(facts: InboxFamilyFacts): InboxFailureFacts | null {
-  const failure = facts.chats.find((chat) => chat.isRoot)?.failure;
+  const rootFailure = facts.chats.find((chat) => chat.isRoot)?.failure;
 
-  return failure && failure.state !== "actionable" ? failure : null;
+  if (
+    rootFailure &&
+    rootFailure.state !== "actionable" &&
+    hasTimedHold(rootFailure)
+  )
+    return rootFailure;
+
+  const childFailure = facts.chats.find(
+    (chat) =>
+      !chat.isRoot &&
+      !chat.hidden &&
+      chat.failure !== null &&
+      chat.failure.state !== "actionable" &&
+      hasTimedHold(chat.failure),
+  )?.failure;
+
+  return childFailure ?? null;
 }
 
 function ownerReceipts(facts: InboxFamilyFacts): InboxReceiptFacts[] {
+  const failed = actionableFailure(facts);
+
   return facts.receipts.filter((receipt) => {
-    if (receipt.cause === "problem") return receipt.threadId === facts.rootId;
+    if (receipt.cause === "problem")
+      return (
+        receipt.threadId === facts.rootId ||
+        receipt.threadId === failed?.chat.threadId
+      );
 
     if (receipt.cause === "stall")
       return !facts.chats.some(
@@ -792,13 +831,7 @@ function thenWaits(facts: InboxFamilyFacts): string | null {
 
   const running = facts.chats.find((chat) => chat.running);
 
-  return (
-    running?.runningLabel ??
-    (running
-      ? "Work continues"
-      : (facts.chats.find((chat) => chat.waitingLabel !== null)?.waitingLabel ??
-        null))
-  );
+  return running?.runningLabel ?? (running ? "Work continues" : null);
 }
 
 function resultPrimary(
@@ -847,8 +880,7 @@ function resultPrimary(
     return { kind: "continue-with-result", waitId: late.waitId };
 
   const continues =
-    liveWaits(facts).length > 0 ||
-    facts.chats.some((chat) => chat.running || chat.waitingLabel !== null);
+    liveWaits(facts).length > 0 || facts.chats.some((chat) => chat.running);
 
   if (continues) return { kind: "ok", thenWaits: thenWaits(facts) };
 
@@ -1118,7 +1150,6 @@ function waitingRow(
   const held = heldFailure(facts);
   const snoozed = snoozedQuestion(facts);
   const host = facts.chats.find((chat) => chat.hostEpisode !== null);
-  const workWait = facts.chats.find((chat) => chat.waitingLabel !== null);
 
   const checking =
     checkingWaitId === null
@@ -1140,8 +1171,7 @@ function waitingRow(
     primaryWait === null &&
     held === null &&
     snoozed === null &&
-    host === undefined &&
-    workWait === undefined
+    host === undefined
   )
     return null;
 
@@ -1167,7 +1197,7 @@ function waitingRow(
         ? `Can't reach ${host.hostEpisode.hostName}`
         : snoozed
           ? snoozed.question.label
-          : (workWait?.waitingLabel ?? "Waiting"));
+          : "Waiting");
 
   const kind: InboxWaitingKind =
     primaryWait !== null
@@ -1176,9 +1206,7 @@ function waitingRow(
         ? "retry"
         : host?.hostEpisode
           ? "event"
-          : snoozed
-            ? "scheduled"
-            : "event";
+          : "scheduled";
 
   return {
     group: report ? "on-you" : "comes-back",
@@ -1360,10 +1388,7 @@ export function decideInboxState(
   const deliver = () => result("waiting", "deliver", deliverReason(facts));
 
   if (receipts.length > 0) {
-    const continues =
-      liveWaits(facts).length > 0 ||
-      running !== undefined ||
-      facts.chats.some((chat) => chat.waitingLabel !== null);
+    const continues = liveWaits(facts).length > 0 || running !== undefined;
 
     if (owesDelivery && !continues) return deliver();
 
@@ -1526,8 +1551,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       ((!running && !working) || checking) &&
       primary.kind === "ok" &&
       receipts.every((receipt) => receipt.cause === "result") &&
-      (liveWaits(facts).some((wait) => wait.kind !== "report") ||
-        facts.chats.some((chat) => chat.waitingLabel !== null))
+      liveWaits(facts).some((wait) => wait.kind !== "report")
     ) {
       const row = waitingRow(facts, checkingWaitId);
 

@@ -59,6 +59,9 @@ export function projectLocalThreadWork(
     requiredInput: previous?.requiredInput ?? [],
     optionalInput: previous?.optionalInput ?? [],
     failures: options.preserveFailures ? (previous?.failures ?? []) : [],
+    blockers: uniqueById(
+      queued.flatMap((fact) => (fact.kind === "blocked" ? [fact.blocker] : [])),
+    ),
     waits: uniqueById([
       ...queued.flatMap((fact) => (fact.kind === "wait" ? [fact.wait] : [])),
       ...(previous?.waits ?? []).filter((wait) => !derivedIds.has(wait.id)),

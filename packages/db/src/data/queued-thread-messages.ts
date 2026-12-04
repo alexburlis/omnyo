@@ -434,7 +434,10 @@ export function listQueuedThreadMessages(
             includeClaimed ? undefined : liveQueuedThreadMessage(),
           ),
         )
-        .orderBy(asc(queuedThreadMessages.sortKey), asc(queuedThreadMessages.id))
+        .orderBy(
+          asc(queuedThreadMessages.sortKey),
+          asc(queuedThreadMessages.id),
+        )
         .prepare(),
   ).all({ threadId });
 }
@@ -1135,6 +1138,39 @@ export function hasClaimedQueuedThreadMessages(
   );
 }
 
+function deleteQueuedRetriesListInTransaction(
+  db: DbTransaction,
+  retries: readonly QueuedThreadMessageRow[],
+): number {
+  for (const retry of retries) {
+    clearPreviousQueuedMessageGroupEdgeInTransaction(db, retry);
+    db.delete(queuedThreadMessages)
+      .where(eq(queuedThreadMessages.id, retry.id))
+      .run();
+  }
+
+  return retries.length;
+}
+
+export function deleteQueuedRetriesForThreadInTransaction(
+  db: DbTransaction,
+  threadId: string,
+): number {
+  const retries = db
+    .select()
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        eq(queuedThreadMessages.threadId, threadId),
+        eq(queuedThreadMessages.payloadKind, "retry"),
+        isNull(queuedThreadMessages.claimedAt),
+      ),
+    )
+    .all();
+
+  return deleteQueuedRetriesListInTransaction(db, retries);
+}
+
 export function deleteQueuedRetriesForThreadEventSuffixInTransaction(
   db: DbTransaction,
   args: {
@@ -1168,14 +1204,7 @@ export function deleteQueuedRetriesForThreadEventSuffixInTransaction(
     )
     .all();
 
-  for (const retry of retries) {
-    clearPreviousQueuedMessageGroupEdgeInTransaction(db, retry);
-    db.delete(queuedThreadMessages)
-      .where(eq(queuedThreadMessages.id, retry.id))
-      .run();
-  }
-
-  return retries.length;
+  return deleteQueuedRetriesListInTransaction(db, retries);
 }
 
 function hasAcceptedQueuedRetryInput(
@@ -1184,6 +1213,7 @@ function hasAcceptedQueuedRetryInput(
 ): boolean {
   if (retry.retryOfTurnRequestId === null) return false;
   const requestType = "client/turn/requested" satisfies ThreadEventType;
+
   const origin = db
     .select({ sequence: sql<number>`${events.sequence}` })
     .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
@@ -1197,6 +1227,7 @@ function hasAcceptedQueuedRetryInput(
     .orderBy(desc(events.sequence))
     .limit(1)
     .get();
+
   const chainStart = origin?.sequence ?? 0;
   const accepted = alias(events, "retry_chain_accepted");
   const chainRequest = alias(events, "retry_chain_request");

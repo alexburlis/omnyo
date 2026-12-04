@@ -260,7 +260,7 @@ describe("exact failure acknowledgment on the real server", () => {
     });
   });
 
-  it("settles an inactive failed child and removes its inherited wait without replay", async () => {
+  it("settles an inactive failed child and removes its inherited failure without replay", async () => {
     await withTestHarness(async (harness) => {
       const fixture = await seedFailure(harness, "failed");
       const { world, childId, parentId, turn, failureId } = fixture;
@@ -281,7 +281,14 @@ describe("exact failure acknowledgment on the real server", () => {
         text: "The last agent run failed and needs recovery.",
         sourceId: childId,
       });
-      expect((await readWork(parentId)).waits).toContainEqual(
+      const parentBefore = await readWork(parentId);
+      expect(parentBefore.failures).toContainEqual(
+        expect.objectContaining({
+          code: "child-failed",
+          sourceId: childId,
+        }),
+      );
+      expect(parentBefore.waits).not.toContainEqual(
         expect.objectContaining({ id: childId }),
       );
       const before = rows(harness);
@@ -347,7 +354,11 @@ describe("exact failure acknowledgment on the real server", () => {
         });
       expect(getThread(harness.db, childId)?.status).toBe("idle");
       expect((await readWork(childId)).failures).toEqual([]);
-      expect((await readWork(parentId)).waits).not.toContainEqual(
+      const parentAfter = await readWork(parentId);
+      expect(parentAfter.failures).not.toContainEqual(
+        expect.objectContaining({ sourceId: childId }),
+      );
+      expect(parentAfter.waits).not.toContainEqual(
         expect.objectContaining({ id: childId }),
       );
       expect(pendingSubmitCount(world, childId)).toBe(0);

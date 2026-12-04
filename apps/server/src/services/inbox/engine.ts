@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   queuedThreadMessages,
   getStoredTurnRequestEventForTurn,
@@ -652,6 +652,7 @@ export function makeFailureActionable(
       {
         state: "actionable",
         decisionDeadline: null,
+        retryQueuedMessageId: null,
         receiptId: receipt?.id ?? null,
       },
       now,
@@ -765,15 +766,22 @@ export function settleUnclaimedHeldRetries(
   const changed: string[] = [];
 
   for (const failure of held) {
-    if (failure.retryQueuedMessageId === null) continue;
+    if (failure.retryQueuedMessageId === null) {
+      if (failure.decisionDeadline !== null) continue;
+    } else {
+      const row = db
+        .select({ id: queuedThreadMessages.id })
+        .from(queuedThreadMessages)
+        .where(
+          and(
+            eq(queuedThreadMessages.id, failure.retryQueuedMessageId),
+            isNull(queuedThreadMessages.failureReason),
+          ),
+        )
+        .get();
 
-    const row = db
-      .select({ id: queuedThreadMessages.id })
-      .from(queuedThreadMessages)
-      .where(eq(queuedThreadMessages.id, failure.retryQueuedMessageId))
-      .get();
-
-    if (row !== undefined) continue;
+      if (row !== undefined) continue;
+    }
 
     makeFailureActionable(db, failure, now);
     changed.push(failure.threadId);

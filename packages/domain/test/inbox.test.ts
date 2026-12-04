@@ -326,9 +326,15 @@ describe("inbox projection", () => {
     });
   });
 
-  it.each(["working", "waiting", "idle"])(
-    "keeps child failures with a %s parent",
-    (state) => {
+  it.each([
+    { state: "working", hidden: true },
+    { state: "waiting", hidden: true },
+    { state: "idle", hidden: true },
+    { state: "working", hidden: false },
+    { state: "waiting", hidden: false },
+  ] as const)(
+    "keeps child failures with a $state parent (hidden: $hidden)",
+    ({ state, hidden }) => {
       const projected = projectInboxFamily(
         family({
           chats: [
@@ -340,6 +346,7 @@ describe("inbox projection", () => {
               threadId: "side",
               title: "Side chat",
               isRoot: false,
+              hidden,
               failure,
             }),
           ],
@@ -360,6 +367,107 @@ describe("inbox projection", () => {
       expect(projected.reason.threadId).toBe("root");
     },
   );
+
+  it("surfaces a visible child actionable failure as Failed on an idle parent", () => {
+    const projected = projectInboxFamily(
+      family({
+        chats: [
+          chat(),
+          chat({
+            threadId: "child",
+            title: "Visible child",
+            isRoot: false,
+            hidden: false,
+            failure,
+          }),
+        ],
+        receipts: [
+          receipt("child-failure", 1, {
+            cause: "problem",
+            threadId: "child",
+            summary: "Failed: Provider exited",
+          }),
+        ],
+      }),
+    );
+
+    expect(projected.state).toBe("failed");
+    expect(projected.view).toBe("inbox");
+    expect(projected.card?.kind).toBe("problem");
+    expect(projected.card?.primary).toEqual({
+      kind: "resume",
+      targetThreadId: "child",
+      targetTitle: "Visible child",
+    });
+    expect(projected.card?.causes.map((cause) => cause.receiptId)).toEqual([
+      "child-failure",
+    ]);
+  });
+
+  it("never puts an unscheduled waitingLabel without a real wait into Waiting", () => {
+    for (const receipts of [[], [receipt("r1", 1)]]) {
+      const projected = projectInboxFamily(
+        family({
+          receipts,
+          chats: [chat({ waitingLabel: "Waiting on Runtime release" })],
+        }),
+      );
+
+      expect(projected.view).toBe("inbox");
+      expect(projected.state).toBe("finished");
+      expect(projected.waiting).toBeNull();
+    }
+  });
+
+  it("only surfaces a visible child held retry in Waiting when it has a concrete return time", () => {
+    const timed = projectInboxFamily(
+      family({
+        chats: [
+          chat(),
+          chat({
+            threadId: "child",
+            title: "Visible child",
+            isRoot: false,
+            hidden: false,
+            failure: { ...failure, state: "held", retryAt: 7000, attempt: 2 },
+          }),
+        ],
+      }),
+    );
+
+    expect(timed.view).toBe("waiting");
+    expect(timed.state).toBe("waiting");
+    expect(timed.waiting).toMatchObject({
+      kind: "retry",
+      returnAt: 7000,
+      guaranteed: true,
+      retry: { at: 7000, attempt: 2, maxAttempts: null },
+    });
+
+    const untimed = projectInboxFamily(
+      family({
+        chats: [
+          chat(),
+          chat({
+            threadId: "child",
+            title: "Visible child",
+            isRoot: false,
+            hidden: false,
+            failure: {
+              ...failure,
+              state: "held",
+              retryAt: null,
+              decisionDeadline: null,
+            },
+          }),
+        ],
+      }),
+    );
+
+    expect(untimed.view).toBe("inbox");
+    expect(untimed.state).toBe("finished");
+    expect(untimed.waiting).toBeNull();
+  });
 
   it("still surfaces the parent's own failure while a child works", () => {
     const projected = projectInboxFamily(
@@ -407,6 +515,26 @@ describe("inbox projection", () => {
       attempt: 1,
       maxAttempts: 4,
     });
+  });
+
+  it("keeps an untimed held root failure out of Waiting", () => {
+    const projected = projectInboxFamily(
+      family({
+        chats: [
+          chat({
+            failure: {
+              ...failure,
+              state: "held",
+              retryAt: null,
+              decisionDeadline: null,
+            },
+          }),
+        ],
+      }),
+    );
+
+    expect(projected.view).toBe("inbox");
+    expect(projected.waiting).toBeNull();
   });
 
   it("keeps a negative-check turn in Waiting as Checking", () => {
@@ -1308,7 +1436,9 @@ describe("server-owned family state", () => {
       name: "12 held failure does not delay results",
       facts: family({
         receipts: results,
-        chats: [chat({ failure: { ...failure, state: "held" } })],
+        chats: [
+          chat({ failure: { ...failure, state: "held", retryAt: 7000 } }),
+        ],
       }),
       state: "finished",
       kind: "unassessed",
@@ -1486,7 +1616,9 @@ describe("server-owned family state", () => {
     {
       name: "9 a held automatic retry outranks an ask",
       facts: family({
-        chats: [chat({ failure: { ...failure, state: "held" } })],
+        chats: [
+          chat({ failure: { ...failure, state: "held", retryAt: 7000 } }),
+        ],
         assessment: assess({ ask: "Choose a build" }),
       }),
       state: "waiting",

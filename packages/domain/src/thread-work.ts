@@ -170,6 +170,13 @@ export type ThreadWorkFailure = z.infer<typeof threadWorkFailureSchema>;
 
 export type ThreadWorkWait = z.infer<typeof threadWorkWaitSchema>;
 
+export interface ThreadWorkBlocker {
+  id: string;
+  code: string;
+  reason: string;
+  actor: ThreadWorkActor;
+}
+
 export type ThreadWorkSignals = z.infer<typeof threadWorkSignalsSchema>;
 
 export type ThreadWorkAssessment = z.infer<typeof threadWorkAssessmentSchema>;
@@ -189,6 +196,7 @@ export interface ThreadWorkEvidence {
   requiredInput: ThreadWorkInput[];
   optionalInput: ThreadWorkInput[];
   failures: ThreadWorkFailure[];
+  blockers?: ThreadWorkBlocker[];
   waits: ThreadWorkWait[];
   coverageComplete: boolean;
   unknownReason: string | null;
@@ -263,6 +271,7 @@ export function threadLifecycleWork(thread: {
 
 export type QueuedMessageWork =
   | { kind: "activity"; activity: ThreadWorkActivity }
+  | { kind: "blocked"; blocker: ThreadWorkBlocker }
   | { kind: "wait"; wait: ThreadWorkWait }
   | { kind: "unverified"; reason: string }
   | { kind: "none" };
@@ -287,9 +296,10 @@ export function queuedMessageWork(
 
   if (waiting?.kind === "superseded")
     return {
-      kind: "wait",
-      wait: {
+      kind: "blocked",
+      blocker: {
         id: message.id,
+        code: "retry-superseded",
         reason:
           "A newer message overtook this retry. Send or delete the queued input.",
         actor: { kind: "user", id: null, label: "You" },
@@ -298,9 +308,10 @@ export function queuedMessageWork(
 
   if (message.pausedAfterStop)
     return {
-      kind: "wait",
-      wait: {
+      kind: "blocked",
+      blocker: {
         id: message.id,
+        code: "queue-paused",
         reason: "Queue paused after Stop.",
         actor: { kind: "user", id: null, label: "You" },
       },
@@ -427,12 +438,15 @@ export function projectThreadWork(
             recap: candidate.recap,
           };
 
+  const blockers = evidence.blockers ?? [];
+
   const eligible =
     !evidence.closed &&
     evidence.coverageComplete &&
     evidence.requiredInput.length === 0 &&
     evidence.activity.length === 0 &&
     evidence.failures.length === 0 &&
+    blockers.length === 0 &&
     evidence.waits.length === 0 &&
     evidence.postponement === null;
 
@@ -474,6 +488,10 @@ export function projectThreadWork(
     label = "failed";
     code = evidence.failures[0]?.code ?? "work-failed";
     reason = evidence.failures[0]?.text ?? "Work needs recovery.";
+  } else if (blockers.length > 0) {
+    label = "blocked";
+    code = blockers[0]?.code ?? "blocked";
+    reason = blockers[0]?.reason ?? "Work is blocked and needs attention.";
   } else if (evidence.waits.length > 0) {
     label = "waiting";
     code = "external-wait";
@@ -507,6 +525,7 @@ export function projectThreadWork(
       ? [{ kind: "user", id: null, label: "You" } satisfies ThreadWorkActor]
       : []),
     ...evidence.activity.map((activity) => activity.actor),
+    ...blockers.map((blocker) => blocker.actor),
     ...evidence.waits.map((wait) => wait.actor),
     ...(evidence.postponement === null
       ? []

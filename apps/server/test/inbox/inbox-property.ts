@@ -1736,6 +1736,7 @@ async function sendAs(
         ...(senderThreadId === undefined ? {} : { senderThreadId }),
       }),
     },
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
   );
 
   return response.status;
@@ -1824,14 +1825,18 @@ export async function applyEvent(
 
       world.sources.fired.add(key);
 
-      const response = await world.harness.app.request("/api/v1/inbox/events", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          [INBOX_CALLER_PLUGIN_HEADER]: WALK_SOURCE_PLUGIN,
+      const response = await world.harness.app.request(
+        "/api/v1/inbox/events",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [INBOX_CALLER_PLUGIN_HEADER]: WALK_SOURCE_PLUGIN,
+          },
+          body: JSON.stringify({ key, result: `${key} happened.` }),
         },
-        body: JSON.stringify({ key, result: `${key} happened.` }),
-      });
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+      );
 
       expectTolerated(response.status, "event-push");
 
@@ -2142,6 +2147,7 @@ export async function applyEvent(
             reason: "Provider overloaded",
           }),
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expectTolerated(response.status, "retry");
@@ -2160,6 +2166,7 @@ export async function applyEvent(
           },
           body: JSON.stringify({ kind: "goal", label: "Pursuing: the walk" }),
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expectTolerated(response.status, "goal-start");
@@ -2186,6 +2193,7 @@ export async function applyEvent(
             summary: `Goal ${event.verdict}`,
           }),
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expectTolerated(response.status, "goal-verdict");
