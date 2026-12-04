@@ -28,12 +28,19 @@ import {
 } from "@/components/thread/ThreadTitleMentions";
 import {
   EMPTY_ORDERED_MENTION_SUGGESTIONS,
+  matchedCommandAuthor,
   type OrderedMentionSuggestions,
   type PromptMentionSuggestion,
   type ProviderCommandSuggestion,
   type ThreadMentionRelation,
   type TypeaheadMenuState,
 } from "@omnyo/client-core";
+import {
+  RECENT_SKILL_WINDOW_MS,
+  isRecentUnseenSkill,
+  markRecentSkillSeen,
+  useSeenRecentSkills,
+} from "@/components/promptbox/mentions/recent-skill-seen";
 import { CHILD_THREAD_NOUN } from "@/lib/child-thread-copy";
 
 export type TypeaheadSuggestion =
@@ -42,8 +49,10 @@ export type TypeaheadSuggestion =
 
 interface MentionMenuProps {
   state: TypeaheadMenuState;
+  commandQuery?: string;
   commandErrorMessage?: string | null;
   selectedIndex: number;
+  hasExplicitSelection?: boolean;
   onApply: (item: TypeaheadSuggestion) => void;
   onDismiss?: () => void;
   onCommandLoadMore?: () => void;
@@ -61,7 +70,9 @@ interface MentionResultsProps {
 
 interface CommandResultsProps {
   suggestions: readonly ProviderCommandSuggestion[];
+  commandQuery: string;
   selectedIndex: number;
+  hasExplicitSelection: boolean;
   onApply: (item: TypeaheadSuggestion) => void;
   onDismiss?: () => void;
   itemRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
@@ -290,6 +301,8 @@ interface SuggestionRowProps {
   primary: ReactNode;
   trailing: ReactNode;
   badge?: ReactNode;
+  highlightUnseen?: boolean;
+  onPointerEnter?: () => void;
   title: string;
   onApply: () => void;
   itemRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
@@ -302,6 +315,8 @@ function SuggestionRow({
   primary,
   trailing,
   badge,
+  highlightUnseen = false,
+  onPointerEnter,
   title,
   onApply,
   itemRefs,
@@ -314,13 +329,19 @@ function SuggestionRow({
         itemRefs.current[index] = element;
       }}
       type="button"
+      data-recent-unseen={highlightUnseen ? "true" : undefined}
+      onPointerEnter={onPointerEnter}
       onMouseDown={(event) => {
         event.preventDefault();
         onApply();
       }}
       className={cn(
-        "w-full scroll-mt-7 rounded px-2 py-1.5 text-left text-xs",
-        isSelected ? "bg-state-active text-foreground" : "hover:bg-state-hover",
+        "w-full scroll-mt-7 rounded px-2 py-1.5 text-left text-xs transition-colors duration-200",
+        isSelected
+          ? "bg-state-active text-foreground"
+          : highlightUnseen
+            ? "bg-timeline-accent/[0.06] hover:bg-state-hover"
+            : "hover:bg-state-hover",
       )}
       title={title}
     >
@@ -537,13 +558,72 @@ function MentionResults({
   );
 }
 
+function getCommandTitle(item: ProviderCommandSuggestion): string {
+  const base = item.description ?? item.name;
+  const primaryAuthor = item.authors?.[0];
+
+  return primaryAuthor !== undefined ? `${base} · by ${primaryAuthor}` : base;
+}
+
+const PASSIVE_FIRST_ROW_SEEN_MS = 600;
+
 function CommandResults({
   suggestions,
+  commandQuery,
   selectedIndex,
+  hasExplicitSelection,
   onApply,
   onDismiss,
   itemRefs,
 }: CommandResultsProps) {
+  const seenRecentSkills = useSeenRecentSkills();
+  const [mountTimeMs] = useState(() => Date.now());
+
+  const prevSoftSelectionRef = useRef<{
+    index: number;
+    item: ProviderCommandSuggestion | null;
+  } | null>(null);
+
+  const selectedItem =
+    selectedIndex >= 0 ? (suggestions[selectedIndex] ?? null) : null;
+
+  useEffect(() => {
+    const previous = prevSoftSelectionRef.current;
+    prevSoftSelectionRef.current = { index: selectedIndex, item: selectedItem };
+
+    const explicitlyNavigated =
+      hasExplicitSelection ||
+      (previous !== null && previous.index !== selectedIndex);
+
+    if (explicitlyNavigated) {
+      if (previous?.item !== null && previous?.item !== undefined) {
+        markRecentSkillSeen(previous.item);
+      }
+
+      if (selectedItem !== null) {
+        markRecentSkillSeen(selectedItem);
+      }
+
+      return;
+    }
+
+    if (
+      selectedIndex === 0 &&
+      selectedItem !== null &&
+      selectedItem.source === "skill" &&
+      selectedItem.installedAt !== undefined &&
+      mountTimeMs - selectedItem.installedAt < RECENT_SKILL_WINDOW_MS
+    ) {
+      const targetItem = selectedItem;
+
+      const timer = setTimeout(() => {
+        markRecentSkillSeen(targetItem);
+      }, PASSIVE_FIRST_ROW_SEEN_MS);
+
+      return () => clearTimeout(timer);
+    }
+  }, [hasExplicitSelection, mountTimeMs, selectedIndex, selectedItem]);
+
   const sections = useMemo(
     () =>
       groupSections({
@@ -567,30 +647,70 @@ function CommandResults({
             onDismiss={sectionIndex === 0 ? onDismiss : undefined}
           />
           <div className="flex flex-col gap-px px-1">
-            {section.items.map(({ item, index }) => (
-              <SuggestionRow
-                key={getCommandKey(item)}
-                index={index}
-                selectedIndex={selectedIndex}
-                icon={getCommandIcon(item)}
-                primary={item.name}
-                trailing={
-                  <>
-                    {item.description !== null ? (
-                      <MutedTrailing>{item.description}</MutedTrailing>
-                    ) : null}
-                    {item.kind === "command" && item.argumentHint !== null ? (
-                      <span className="shrink-0 text-subtle-foreground">
-                        {item.argumentHint}
+            {section.items.map(({ item, index }) => {
+              const isUnseen = isRecentUnseenSkill(
+                item,
+                seenRecentSkills,
+                mountTimeMs,
+              );
+
+              const matchedAuthor = matchedCommandAuthor(item, commandQuery);
+
+              const rowBadge =
+                matchedAuthor !== null || isUnseen ? (
+                  <span className="flex items-center gap-1.5">
+                    {matchedAuthor !== null ? (
+                      <span className="max-w-28 truncate text-subtle-foreground">
+                        {matchedAuthor}
                       </span>
                     ) : null}
-                  </>
-                }
-                title={item.description ?? item.name}
-                onApply={() => onApply(item)}
-                itemRefs={itemRefs}
-              />
-            ))}
+                    {isUnseen ? (
+                      <span
+                        aria-label="Recently installed"
+                        className="size-1.5 shrink-0 rounded-full bg-timeline-accent/75"
+                      />
+                    ) : null}
+                  </span>
+                ) : undefined;
+
+              return (
+                <SuggestionRow
+                  key={getCommandKey(item)}
+                  index={index}
+                  selectedIndex={selectedIndex}
+                  highlightUnseen={isUnseen}
+                  onPointerEnter={() => {
+                    if (isUnseen) {
+                      markRecentSkillSeen(item);
+                    }
+                  }}
+                  icon={getCommandIcon(item)}
+                  primary={item.name}
+                  trailing={
+                    <>
+                      {item.description !== null ? (
+                        <MutedTrailing>{item.description}</MutedTrailing>
+                      ) : null}
+                      {item.kind === "command" && item.argumentHint !== null ? (
+                        <span className="shrink-0 text-subtle-foreground">
+                          {item.argumentHint}
+                        </span>
+                      ) : null}
+                    </>
+                  }
+                  badge={rowBadge}
+                  title={getCommandTitle(item)}
+                  onApply={() => {
+                    if (isUnseen) {
+                      markRecentSkillSeen(item);
+                    }
+
+                    onApply(item);
+                  }}
+                  itemRefs={itemRefs}
+                />
+              );
+            })}
           </div>
         </div>
       ))}
@@ -632,8 +752,10 @@ function commandSuggestions(
 
 export function MentionMenu({
   state,
+  commandQuery = "",
   commandErrorMessage,
   selectedIndex,
+  hasExplicitSelection = false,
   onApply,
   onDismiss,
   onCommandLoadMore,
@@ -772,7 +894,9 @@ export function MentionMenu({
         ) : state.trigger === "command" ? (
           <CommandResults
             suggestions={visibleCommands}
+            commandQuery={commandQuery}
             selectedIndex={selectedIndex}
+            hasExplicitSelection={hasExplicitSelection}
             onApply={onApply}
             itemRefs={itemRefs}
             onDismiss={onDismiss}

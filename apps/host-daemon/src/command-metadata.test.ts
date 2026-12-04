@@ -375,7 +375,12 @@ it("refreshes project metadata from real files even when native events are misse
       commands: [],
       sharedSkills: [],
       projectSkills: [
-        { name: "review", description: "Review code", sourceRootPath: skill },
+        {
+          name: "review",
+          description: "Review code",
+          sourceRootPath: skill,
+          installedAt: expect.any(Number),
+        },
       ],
     });
     await fs.writeFile(

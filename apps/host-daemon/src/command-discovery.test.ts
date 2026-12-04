@@ -233,6 +233,7 @@ describe("discoverProviderCommands over declared roots", () => {
       origin: "project",
       description: "The x skill",
       argumentHint: "<target>",
+      installedAt: expect.any(Number),
     });
     expect(byName(commands, "review")).toEqual({
       name: "review",
@@ -322,6 +323,7 @@ describe("discoverProviderCommands over declared roots", () => {
       origin: "project",
       description: null,
       argumentHint: null,
+      installedAt: expect.any(Number),
     });
     expect(byName(commands, "bare")).toEqual({
       name: "bare",
@@ -329,6 +331,7 @@ describe("discoverProviderCommands over declared roots", () => {
       origin: "project",
       description: null,
       argumentHint: null,
+      installedAt: expect.any(Number),
     });
   });
 
@@ -550,6 +553,7 @@ describe("discoverProviderCommands over declared roots", () => {
         origin: "project",
         description: "Improve interface quality",
         argumentHint: null,
+        installedAt: expect.any(Number),
       },
     ]);
   });
@@ -621,6 +625,7 @@ describe("discoverProviderCommands over declared roots", () => {
       origin: "user",
       description: "linked directory",
       argumentHint: null,
+      installedAt: expect.any(Number),
     });
     expect(byName(commands, "symlinked-file")).toEqual({
       name: "symlinked-file",
@@ -628,6 +633,7 @@ describe("discoverProviderCommands over declared roots", () => {
       origin: "user",
       description: "linked file",
       argumentHint: null,
+      installedAt: expect.any(Number),
     });
   });
 
@@ -1378,5 +1384,69 @@ describe("owned source skill identity v1", () => {
 
     expect(skills).toHaveLength(2);
     expect(skills[0]?.id).toBe(skills[1]?.id);
+  });
+
+  it("extracts frontmatter and LICENSE.md authors and sets installedAt only on non-prefixed skills", async () => {
+    const fixture = await makeWorkspaceFixture();
+
+    await writeFileEnsuringDir(
+      path.join(fixture.homeDir, ".agent", "skills", "seo-roast", "SKILL.md"),
+      "---\nname: seo-roast\ndescription: Roast SEO\nmetadata:\n  author: illyism\n  source: https://il.ly/skills/seo-roast\n---\nBody",
+    );
+    await writeFileEnsuringDir(
+      path.join(fixture.homeDir, ".agent", "skills", "seo-roast", "LICENSE.md"),
+      "MIT License\n\nCopyright (c) 2026 Ilias Ism\n",
+    );
+    await writeFileEnsuringDir(
+      path.join(fixture.homeDir, ".agent", "commands", "deploy.md"),
+      "---\ndescription: Deploy command\n---\nBody",
+    );
+    await writeFileEnsuringDir(
+      path.join(fixture.cwd, "plugin-skills", "review", "SKILL.md"),
+      "---\nname: review\ndescription: Plugin skill\nmetadata:\n  author: illyism\n---\nBody",
+    );
+
+    const commands = await discoverProviderCommands({
+      roots: [
+        {
+          rootPath: path.join(fixture.homeDir, ".agent", "skills"),
+          shape: "skill",
+          namePrefix: "",
+          source: "skill",
+          origin: "user",
+        },
+        {
+          rootPath: path.join(fixture.homeDir, ".agent", "commands"),
+          shape: "command",
+          namePrefix: "",
+          source: "command",
+          origin: "user",
+        },
+        {
+          rootPath: path.join(fixture.cwd, "plugin-skills"),
+          shape: "skill",
+          namePrefix: "plugin:",
+          source: "skill",
+          origin: "user",
+        },
+      ],
+    });
+
+    expect(byName(commands, "seo-roast")).toEqual({
+      name: "seo-roast",
+      source: "skill",
+      origin: "user",
+      description: "Roast SEO",
+      argumentHint: null,
+      authors: ["illyism", "Ilias Ism"],
+      installedAt: expect.any(Number),
+    });
+
+    const deployCmd = byName(commands, "deploy");
+    expect(deployCmd?.installedAt).toBeUndefined();
+
+    const pluginSkill = byName(commands, "plugin:review");
+    expect(pluginSkill?.authors).toEqual(["illyism"]);
+    expect(pluginSkill?.installedAt).toBeUndefined();
   });
 });

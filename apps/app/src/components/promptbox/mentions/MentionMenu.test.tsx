@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   PromptMentionSuggestion,
@@ -8,9 +14,19 @@ import type {
 } from "@omnyo/client-core";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
+import {
+  RECENT_SKILL_WINDOW_MS,
+  resetSeenRecentSkillsForTest,
+} from "./recent-skill-seen";
 import { MentionMenu } from "./MentionMenu";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  resetSeenRecentSkillsForTest();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe("MentionMenu", () => {
   it("bounds initial command rows and realizes a keyboard-selected result beyond the first page", () => {
@@ -154,5 +170,381 @@ describe("MentionMenu", () => {
     expect(refreshingStatus?.classList.contains("invisible")).toBe(false);
     expect(screen.getByLabelText("Updating results")).toBe(refreshingStatus);
     expect(screen.getByText("index.ts")).not.toBeNull();
+  });
+
+  it("subtly highlights skills installed <24h ago and clears permanently on hover", () => {
+    const now = 2_000_000_000_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+
+    const recentSkill: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "seo-roast",
+      source: "skill",
+      origin: "user",
+      description: "Roast SEO",
+      argumentHint: null,
+      authors: ["illyism", "Ilias Ism"],
+      installedAt: now - 60_000,
+    };
+
+    const oldSkill: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "old-skill",
+      source: "skill",
+      origin: "user",
+      description: "Old skill",
+      argumentHint: null,
+      installedAt: now - RECENT_SKILL_WINDOW_MS - 1_000,
+    };
+
+    const cmd: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "clear",
+      source: "command",
+      origin: "builtin",
+      description: "Clear context",
+      argumentHint: null,
+      installedAt: now - 5_000,
+    };
+
+    const state = {
+      trigger: "command" as const,
+      state: {
+        kind: "results" as const,
+        suggestions: [cmd, oldSkill, recentSkill],
+      },
+    };
+
+    const first = render(
+      <MentionMenu
+        state={state}
+        commandQuery="ilias"
+        selectedIndex={0}
+        onApply={vi.fn()}
+      />,
+    );
+
+    const seoButton = screen.getByText("seo-roast").closest("button")!;
+    const oldButton = screen.getByText("old-skill").closest("button")!;
+    const cmdButton = screen.getByText("clear").closest("button")!;
+
+    expect(seoButton.getAttribute("data-recent-unseen")).toBe("true");
+    expect(oldButton.getAttribute("data-recent-unseen")).toBeNull();
+    expect(cmdButton.getAttribute("data-recent-unseen")).toBeNull();
+    expect(screen.getByLabelText("Recently installed")).not.toBeNull();
+    expect(screen.getByText("Ilias Ism")).not.toBeNull();
+
+    fireEvent.pointerEnter(seoButton);
+
+    expect(seoButton.getAttribute("data-recent-unseen")).toBeNull();
+    expect(screen.queryByLabelText("Recently installed")).toBeNull();
+
+    first.unmount();
+
+    render(
+      <MentionMenu
+        state={state}
+        commandQuery="ilias"
+        selectedIndex={0}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByText("seo-roast")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+  });
+
+  it("clears <24h highlight on soft-selection navigation or dwell, and on use", () => {
+    const now = 2_000_000_000_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+
+    const skillA: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "alpha-seo",
+      source: "skill",
+      origin: "user",
+      description: "Alpha",
+      argumentHint: null,
+      installedAt: now - 60_000,
+    };
+
+    const skillB: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "beta-seo",
+      source: "skill",
+      origin: "user",
+      description: "Beta",
+      argumentHint: null,
+      installedAt: now - 60_000,
+    };
+
+    const skillC: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "gamma-seo",
+      source: "skill",
+      origin: "user",
+      description: "Gamma",
+      argumentHint: null,
+      installedAt: now - 60_000,
+    };
+
+    const state = {
+      trigger: "command" as const,
+      state: {
+        kind: "results" as const,
+        suggestions: [skillA, skillB, skillC],
+      },
+    };
+
+    const onApply = vi.fn();
+
+    const view = render(
+      <MentionMenu
+        state={state}
+        selectedIndex={0}
+        hasExplicitSelection={false}
+        onApply={onApply}
+      />,
+    );
+
+    expect(
+      screen
+        .getByText("alpha-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByText("beta-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+
+    view.rerender(
+      <MentionMenu
+        state={state}
+        selectedIndex={1}
+        hasExplicitSelection={true}
+        onApply={onApply}
+      />,
+    );
+
+    expect(
+      screen
+        .getByText("alpha-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+    expect(
+      screen
+        .getByText("beta-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+    expect(
+      screen
+        .getByText("gamma-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+
+    fireEvent.mouseDown(screen.getByText("gamma-seo").closest("button")!);
+
+    expect(onApply).toHaveBeenCalledWith(skillC);
+    expect(
+      screen
+        .getByText("gamma-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+  });
+
+  it("clears passive first row after 600ms dwell without prematurely clearing during rapid typing", () => {
+    const now = 2_000_000_000_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+
+    const transientSkill: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "intermediate-skill",
+      source: "skill",
+      origin: "user",
+      description: "Intermediate",
+      argumentHint: null,
+      installedAt: now - 60_000,
+    };
+
+    const targetSkill: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "target-skill",
+      source: "skill",
+      origin: "user",
+      description: "Target",
+      argumentHint: null,
+      installedAt: now - 60_000,
+    };
+
+    const view = render(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [transientSkill] },
+        }}
+        selectedIndex={0}
+        hasExplicitSelection={false}
+        onApply={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+    view.rerender(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [targetSkill] },
+        }}
+        selectedIndex={0}
+        hasExplicitSelection={false}
+        onApply={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    expect(
+      screen
+        .getByText("target-skill")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+
+    expect(
+      screen
+        .getByText("target-skill")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+
+    view.rerender(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [transientSkill] },
+        }}
+        selectedIndex={0}
+        hasExplicitSelection={false}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByText("intermediate-skill")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+  });
+
+  it("does not infinite-loop with advancing Date.now when explicit soft-selection marks recent skills seen", () => {
+    let tick = 2_000_000_000_000;
+
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      tick += 5;
+
+      return tick;
+    });
+
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    const firstRecent: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "seo-roast",
+      source: "skill",
+      origin: "user",
+      description: "Roast",
+      argumentHint: null,
+      installedAt: 2_000_000_000_000 - 60_000,
+    };
+
+    const secondRecent: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "blitz-seo",
+      source: "skill",
+      origin: "user",
+      description: "Blitz",
+      argumentHint: null,
+      installedAt: 2_000_000_000_000 - 60_000,
+    };
+
+    const oldSkill: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "ahrefs-research",
+      source: "skill",
+      origin: "user",
+      description: "Ahrefs",
+      argumentHint: null,
+      installedAt: 2_000_000_000_000 - RECENT_SKILL_WINDOW_MS - 60_000,
+    };
+
+    const state = {
+      trigger: "command" as const,
+      state: {
+        kind: "results" as const,
+        suggestions: [firstRecent, secondRecent, oldSkill],
+      },
+    };
+
+    render(
+      <MentionMenu
+        state={state}
+        selectedIndex={1}
+        hasExplicitSelection={true}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByText("blitz-seo")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+
+    expect(
+      screen
+        .getByText("seo-roast")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBe("true");
+
+    expect(
+      screen
+        .getByText("ahrefs-research")
+        .closest("button")!
+        .getAttribute("data-recent-unseen"),
+    ).toBeNull();
+
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    const stored = JSON.parse(
+      window.localStorage.getItem("omnyo.seen-recent-skills.v1")!,
+    ) as Record<string, number>;
+
+    expect(Object.keys(stored)).toEqual(["user:blitz-seo"]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   filterCommandSuggestions,
+  matchedCommandAuthor,
   orderCommandSuggestions,
   type ProviderCommandSuggestion,
 } from "../src/prompt/mentions/types.js";
@@ -9,6 +10,7 @@ function skill(
   name: string,
   description: string | null = null,
   argumentHint: string | null = null,
+  authors?: readonly string[],
 ): ProviderCommandSuggestion {
   return {
     kind: "command",
@@ -17,6 +19,7 @@ function skill(
     origin: "user",
     description,
     argumentHint,
+    ...(authors && authors.length > 0 ? { authors } : {}),
   };
 }
 
@@ -243,5 +246,117 @@ describe("filterCommandSuggestions", () => {
     ).map((suggestion) => suggestion.name);
 
     expect(names).toEqual(["deploy-service", "deploy-helper", "review-helper"]);
+  });
+
+  it("rejects scattered-letter false positives like ilias on unrelated skills while matching author skills", () => {
+    const distractors = [
+      skill(
+        "aws-billing-and-cost-management",
+        "Analyze AWS costs, find savings, manage budgets",
+      ),
+      skill(
+        "paraspeech-ios-release-artifact-fast-release",
+        "Produce fresh Paraspeech iOS archive artifacts",
+      ),
+      skill(
+        "pstack:maintain-formal-verification-suite",
+        "Bring a project's formal verification suite into alignment",
+      ),
+      skill(
+        "pstack:principle-fix-root-cause",
+        "Apply when debugging. Trace each symptom to its root cause",
+      ),
+      skill(
+        "pstack:principle-migrate-callers-then-delete-legacy-api",
+        "Apply when introducing replacement APIs across callers",
+      ),
+      skill(
+        "pstack:principle-separate-before-serializing-shared-state",
+        "Apply when concurrent tasks share mutable state",
+      ),
+    ];
+
+    const iliasSkills = [
+      skill("seo-roast", "Runs a brutal revenue-first SEO teardown", null, [
+        "illyism",
+        "Ilias Ism",
+      ]),
+      skill(
+        "google-search-console",
+        "Query Google Search Console analytics",
+        null,
+        ["illyism", "Ilias Ism"],
+      ),
+      skill("blitz-seo", "Focused 30-day SEO sprint", null, [
+        "illyism",
+        "Ilias Ism",
+      ]),
+    ];
+
+    const catalog = [...distractors, ...iliasSkills];
+
+    const expectedByAuthor = [iliasSkills[0], iliasSkills[2], iliasSkills[1]];
+
+    expect(search(catalog, "ilias")).toEqual(expectedByAuthor);
+    expect(search(catalog, "illyism")).toEqual(expectedByAuthor);
+    expect(search(catalog, "ism")).toEqual(expectedByAuthor);
+    expect(search(catalog, "iliasism")).toEqual(expectedByAuthor);
+    expect(search(catalog, "ilais")).toEqual(expectedByAuthor);
+  });
+
+  it("supports multi-token author+skill, typo, acronym, and tiered author vs name ranking", () => {
+    const nameMatch = skill("ilias-helper", "Unrelated author");
+
+    const iliasRoast = skill("seo-roast", "SEO teardown", null, [
+      "illyism",
+      "Ilias Ism",
+    ]);
+
+    const gsc = skill("google-search-console", "Search analytics", null, [
+      "illyism",
+      "Ilias Ism",
+    ]);
+
+    const descMention = skill(
+      "other-audit",
+      "Inspired by ilias blog workflow",
+      null,
+      ["Other Author"],
+    );
+
+    expect(search([descMention, iliasRoast, nameMatch], "ilias")).toEqual([
+      nameMatch,
+      iliasRoast,
+      descMention,
+    ]);
+
+    expect(search([gsc, iliasRoast], "ilias-roast")).toEqual([iliasRoast]);
+    expect(search([gsc, iliasRoast], "seorost")).toEqual([iliasRoast]);
+    expect(search([gsc, iliasRoast], "roats")).toEqual([iliasRoast]);
+    expect(search([gsc, iliasRoast], "gsc")).toEqual([gsc]);
+    expect(search([gsc, iliasRoast], "google-console")).toEqual([gsc]);
+
+    expect(matchedCommandAuthor(iliasRoast, "ilias")).toBe("Ilias Ism");
+    expect(matchedCommandAuthor(iliasRoast, "ilais")).toBe("Ilias Ism");
+    expect(matchedCommandAuthor(iliasRoast, "ilias-roast")).toBe("Ilias Ism");
+    expect(matchedCommandAuthor(nameMatch, "ilias")).toBeNull();
+    expect(matchedCommandAuthor(iliasRoast, "seo")).toBeNull();
+    expect(matchedCommandAuthor(iliasRoast, "")).toBeNull();
+
+    const realWorldNoise = [
+      skill(
+        "marketing-scheduled-blog-publisher-core",
+        "Use when activating scheduled MDX blog posts",
+      ),
+      skill(
+        "install-anti-slop",
+        "Install, configure, update, or upgrade vendored anti-slop Oxlint plugins",
+      ),
+    ];
+
+    expect(search([realWorldNoise[0]!, gsc], "gsc")).toEqual([gsc]);
+    expect(search([realWorldNoise[1]!, iliasRoast], "ilais")).toEqual([
+      iliasRoast,
+    ]);
   });
 });

@@ -160,6 +160,7 @@ describe("resolveSkillScanRoots + discoverSkills", () => {
       filePath: files["proj-omnyo"],
       rootKind: "omnyo-project",
       linked: false,
+      installedAt: expect.any(Number),
     });
     expect(byName(skills, "data-omnyo")).toBeUndefined();
     expect(byName(skills, "proj-agent")?.rootKind).toBe("provider-project");

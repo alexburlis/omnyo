@@ -838,12 +838,18 @@ const hostCommandOriginSchema = z.enum(["project", "user"]);
 
 export type HostCommandOrigin = z.infer<typeof hostCommandOriginSchema>;
 
+const skillAuthorsSchema = z.array(z.string().min(1).max(120)).max(6);
+
+const skillInstalledAtSchema = z.number().finite().nonnegative();
+
 const hostProviderCommandSchema = z.object({
   name: z.string(),
   source: hostCommandSourceSchema,
   origin: hostCommandOriginSchema,
   description: z.string().nullable(),
   argumentHint: z.string().nullable(),
+  authors: skillAuthorsSchema.optional(),
+  installedAt: skillInstalledAtSchema.optional(),
 });
 
 export type HostProviderCommand = z.infer<typeof hostProviderCommandSchema>;
@@ -891,6 +897,8 @@ const discoveredSkillSchema = z.object({
   filePath: z.string(),
   rootKind: skillRootKindSchema,
   linked: z.boolean(),
+  authors: skillAuthorsSchema.optional(),
+  installedAt: skillInstalledAtSchema.optional(),
 });
 
 export type DiscoveredSkill = z.infer<typeof discoveredSkillSchema>;
@@ -1464,6 +1472,8 @@ const commandMetadataResultSchema = z
           name: z.string(),
           description: z.string(),
           sourceRootPath: z.string(),
+          authors: skillAuthorsSchema.optional(),
+          installedAt: skillInstalledAtSchema.optional(),
         })
         .strict(),
     ),

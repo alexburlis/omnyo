@@ -54,6 +54,12 @@ function toProviderCommand(command: HostProviderCommand): ProviderCommand {
     origin: command.origin,
     description: command.description,
     argumentHint: command.argumentHint,
+    ...(command.authors && command.authors.length > 0
+      ? { authors: command.authors }
+      : {}),
+    ...(command.source === "skill" && command.installedAt !== undefined
+      ? { installedAt: command.installedAt }
+      : {}),
   };
 }
 
@@ -64,6 +70,16 @@ type CommandSkillEntry =
 function toSkillCommand(entry: CommandSkillEntry): ProviderCommand {
   const { provenance, runtimeSource } = entry;
 
+  const authors =
+    "authors" in runtimeSource ? runtimeSource.authors : undefined;
+
+  const installedAt =
+    provenance.kind !== "builtin" &&
+    provenance.kind !== "plugin" &&
+    "installedAt" in runtimeSource
+      ? runtimeSource.installedAt
+      : undefined;
+
   return {
     name: runtimeSource.name,
     source: "skill",
@@ -71,6 +87,8 @@ function toSkillCommand(entry: CommandSkillEntry): ProviderCommand {
     description: runtimeSource.description,
     argumentHint: null,
     ...(provenance.kind === "plugin" ? { pluginId: provenance.pluginId } : {}),
+    ...(authors && authors.length > 0 ? { authors: [...authors] } : {}),
+    ...(installedAt !== undefined ? { installedAt } : {}),
   };
 }
 

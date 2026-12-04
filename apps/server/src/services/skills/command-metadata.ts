@@ -4,7 +4,13 @@ import path from "node:path";
 import matter from "gray-matter";
 import { injectedSkillMetadataSchema } from "@omnyo/domain";
 import { resolveDataDirSkillsRootPath } from "@omnyo/config/skill-storage-paths";
-import { readMarkdownHeader } from "@omnyo/process-utils";
+import {
+  extractFrontmatterAuthors,
+  mergeSkillAuthors,
+  readLicenseAuthors,
+  readMarkdownHeader,
+  readSkillInstalledAtMs,
+} from "@omnyo/process-utils";
 import type { ServerRuntimeConfig, ServerLogger } from "../../types.js";
 import { getPluginSkillRootContributions } from "../plugins/plugin-agent-contributions.js";
 import { generatedSkillsRootPath } from "../plugins/plugin-commands-skill.js";
@@ -38,14 +44,18 @@ export class ServerCommandMetadata {
   }) {
     const config = this.deps.config;
 
-    const read = (root: string): Promise<SkillMetadataSource[]> => {
-      const pending = this.pending.get(root);
+    const read = (
+      root: string,
+      options: { includeInstalledAt: boolean },
+    ): Promise<SkillMetadataSource[]> => {
+      const cacheKey = `${root}\0${options.includeInstalledAt ? "1" : "0"}`;
+      const pending = this.pending.get(cacheKey);
 
       if (pending) return pending;
 
       const work = (async () => {
         const cached =
-          this.roots.get(root) ??
+          this.roots.get(cacheKey) ??
           new Map<
             string,
             { stamp: string; source: SkillMetadataSource | null }
@@ -87,9 +97,9 @@ export class ServerCommandMetadata {
                 const candidate = path.join(root, entry.name);
                 const file = path.join(candidate, "SKILL.md");
 
-                const fileStat = await fs
-                  .lstat(file)
-                  .catch((error: unknown) => {
+                const [dirStat, fileStat, license] = await Promise.all([
+                  fs.lstat(candidate).catch(() => null),
+                  fs.lstat(file).catch((error: unknown) => {
                     if (
                       typeof error === "object" &&
                       error !== null &&
@@ -98,10 +108,15 @@ export class ServerCommandMetadata {
                     )
                       return null;
                     throw error;
-                  });
+                  }),
+                  readLicenseAuthors(candidate),
+                ]);
 
                 if (!fileStat?.isFile()) return null;
-                const stamp = `${fileStat.dev}:${fileStat.ino}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}`;
+
+                const dirBirthMs = dirStat?.birthtimeMs ?? 0;
+
+                const stamp = `${dirBirthMs}:${fileStat.dev}:${fileStat.ino}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}:${license.licenseStamp}:${options.includeInstalledAt ? "1" : "0"}`;
                 const previous = cached.get(file);
 
                 if (previous?.stamp === stamp) {
@@ -114,12 +129,12 @@ export class ServerCommandMetadata {
                 }
 
                 const header = await readMarkdownHeader(file);
+                let rawData: Record<string, unknown>;
                 let data;
 
                 try {
-                  data = injectedSkillMetadataSchema.safeParse(
-                    matter(header).data,
-                  );
+                  rawData = matter(header).data;
+                  data = injectedSkillMetadataSchema.safeParse(rawData);
                 } catch {
                   this.deps.logger.warn(
                     { candidatePath: candidate },
@@ -133,12 +148,23 @@ export class ServerCommandMetadata {
 
                 if (!(await this.validTree(candidate))) return null;
 
+                const authors = mergeSkillAuthors(
+                  extractFrontmatterAuthors(rawData),
+                  license.authors,
+                );
+
+                const installedAt = options.includeInstalledAt
+                  ? readSkillInstalledAtMs(dirStat ?? fileStat, fileStat)
+                  : undefined;
+
                 const source: SkillMetadataSource = {
                   kind: "metadata",
                   sourceType: "data-dir",
                   name: data.data.name,
                   description: data.data.description,
                   sourceRootPath: candidate,
+                  ...(authors.length > 0 ? { authors } : {}),
+                  ...(installedAt !== undefined ? { installedAt } : {}),
                 };
 
                 next.set(file, { stamp, source });
@@ -150,8 +176,8 @@ export class ServerCommandMetadata {
           results.push(...batch.filter((entry) => entry !== null));
         }
 
-        this.roots.delete(root);
-        this.roots.set(root, next);
+        this.roots.delete(cacheKey);
+        this.roots.set(cacheKey, next);
 
         while (
           this.roots.size > 32 ||
@@ -169,29 +195,42 @@ export class ServerCommandMetadata {
         return results;
       })();
 
-      this.pending.set(root, work);
+      this.pending.set(cacheKey, work);
 
-      return work.finally(() => this.pending.delete(root));
+      return work.finally(() => this.pending.delete(cacheKey));
     };
 
-    const [dataDirSources, inheritedSourceGroups, pluginSourceGroups] =
-      await Promise.all([
-        read(resolveDataDirSkillsRootPath(config.dataDir)),
-        Promise.all(
-          [
-            ...config.inheritedSkillsRootPaths,
-            generatedSkillsRootPath(config.dataDir),
-          ].map(read),
+    const generatedRoot = generatedSkillsRootPath(config.dataDir);
+
+    const [
+      dataDirSources,
+      inheritedRootGroups,
+      generatedRootSources,
+      pluginSourceGroups,
+    ] = await Promise.all([
+      read(resolveDataDirSkillsRootPath(config.dataDir), {
+        includeInstalledAt: true,
+      }),
+      Promise.all(
+        config.inheritedSkillsRootPaths.map((rootPath) =>
+          read(rootPath, { includeInstalledAt: true }),
         ),
-        Promise.all(
-          getPluginSkillRootContributions().map(
-            async ({ pluginId, rootPath }) => ({
-              pluginId,
-              sources: await read(rootPath),
-            }),
-          ),
+      ),
+      read(generatedRoot, { includeInstalledAt: false }),
+      Promise.all(
+        getPluginSkillRootContributions().map(
+          async ({ pluginId, rootPath }) => ({
+            pluginId,
+            sources: await read(rootPath, { includeInstalledAt: false }),
+          }),
         ),
-      ]);
+      ),
+    ]);
+
+    const inheritedSourceGroups = [
+      ...inheritedRootGroups,
+      generatedRootSources,
+    ];
 
     return mergeSkillCatalogEntries(this.deps.logger, {
       ...args,

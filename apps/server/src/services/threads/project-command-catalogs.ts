@@ -632,6 +632,12 @@ export class ProjectCommandCatalogs {
                     name: skill.name,
                     description: skill.description,
                     sourceRootPath: hostPathDirname(skill.filePath),
+                    ...(skill.authors && skill.authors.length > 0
+                      ? { authors: skill.authors }
+                      : {}),
+                    ...(skill.installedAt !== undefined
+                      ? { installedAt: skill.installedAt }
+                      : {}),
                   },
                 ]
               : [],

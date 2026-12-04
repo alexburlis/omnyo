@@ -8,8 +8,12 @@ import path from "node:path";
 import matter from "gray-matter";
 import { injectedSkillMetadataSchema } from "@omnyo/domain";
 import {
+  extractFrontmatterAuthors,
   isPathWithinDirectory,
+  mergeSkillAuthors,
+  readLicenseAuthors,
   readMarkdownHeader,
+  readSkillInstalledAtMs,
 } from "@omnyo/process-utils";
 import {
   CatalogCache,
@@ -168,27 +172,30 @@ export class CommandMetadataCatalog {
               await observe(sourceRootPath);
               const filePath = path.join(sourceRootPath, "SKILL.md");
 
-              const stat = await fs.lstat(filePath).catch((error: unknown) => {
-                if (
-                  typeof error === "object" &&
-                  error !== null &&
-                  "code" in error &&
-                  error.code === "ENOENT"
-                )
-                  return null;
-                throw error;
-              });
+              const [dirStat, stat] = await Promise.all([
+                fs.lstat(sourceRootPath).catch(() => null),
+                fs.lstat(filePath).catch((error: unknown) => {
+                  if (
+                    typeof error === "object" &&
+                    error !== null &&
+                    "code" in error &&
+                    error.code === "ENOENT"
+                  )
+                    return null;
+                  throw error;
+                }),
+              ]);
 
               if (!stat?.isFile() || stat.size > policy.maxFileBytes)
                 return null;
               await observe(filePath);
               const header = await readMarkdownHeader(filePath);
+              let rawData: Record<string, unknown>;
               let parsed;
 
               try {
-                parsed = injectedSkillMetadataSchema.safeParse(
-                  matter(header).data,
-                );
+                rawData = matter(header).data;
+                parsed = injectedSkillMetadataSchema.safeParse(rawData);
               } catch {
                 return null;
               }
@@ -196,10 +203,21 @@ export class CommandMetadataCatalog {
               if (!parsed.success || parsed.data.name !== entry.name)
                 return null;
 
+              const license = await readLicenseAuthors(sourceRootPath, observe);
+
+              const authors = mergeSkillAuthors(
+                extractFrontmatterAuthors(rawData),
+                license.authors,
+              );
+
+              const installedAt = readSkillInstalledAtMs(dirStat ?? stat, stat);
+
               return {
                 name: parsed.data.name,
                 description: parsed.data.description,
                 sourceRootPath,
+                ...(authors.length > 0 ? { authors } : {}),
+                ...(installedAt !== undefined ? { installedAt } : {}),
               };
             },
           ),

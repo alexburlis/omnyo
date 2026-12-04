@@ -1,5 +1,10 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { HostProviderCommand } from "@omnyo/host-daemon-contract";
+import pino from "pino";
 import { describe, expect, it } from "vitest";
+import { ServerCommandMetadata } from "../../../src/services/skills/command-metadata.js";
 import { buildCommandListResponse } from "../../../src/services/threads/provider-command-typeahead.js";
 
 function skill(
@@ -124,5 +129,133 @@ describe("buildCommandListResponse", () => {
         argumentHint: null,
       },
     ]);
+  });
+
+  it("forwards authors and installedAt on user skills while omitting installedAt on plugin, builtin, and command entries", async () => {
+    const dataDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "omnyo-srv-cmd-meta-"),
+    );
+
+    try {
+      const seoDir = path.join(dataDir, "skills", "seo-roast");
+      await fs.mkdir(seoDir, { recursive: true });
+      await fs.writeFile(
+        path.join(seoDir, "SKILL.md"),
+        "---\nname: seo-roast\ndescription: Roast SEO\nmetadata:\n  author: illyism\n---\nBody",
+      );
+      await fs.writeFile(
+        path.join(seoDir, "LICENSE.md"),
+        "MIT License\n\nCopyright (c) 2026 Ilias Ism\n",
+      );
+
+      const generatedDir = path.join(dataDir, "skills-generated", "gen-help");
+      await fs.mkdir(generatedDir, { recursive: true });
+      await fs.writeFile(
+        path.join(generatedDir, "SKILL.md"),
+        "---\nname: gen-help\ndescription: Generated skill\nauthor: omnyo\n---\nBody",
+      );
+
+      const metadata = new ServerCommandMetadata({
+        config: { dataDir, inheritedSkillsRootPaths: [] },
+        logger: pino({ level: "silent" }),
+      });
+
+      const resolved = await metadata.resolve({
+        projectSources: [],
+        sharedSources: [],
+      });
+
+      const response = buildCommandListResponse({
+        commands: [
+          {
+            name: "cmd-with-time",
+            source: "command",
+            origin: "user",
+            description: "Command",
+            argumentHint: null,
+            authors: ["alice"],
+            installedAt: 123_456,
+          },
+          {
+            name: "host-skill",
+            source: "skill",
+            origin: "user",
+            description: "Host skill",
+            argumentHint: null,
+            authors: ["bob"],
+            installedAt: 654_321,
+          },
+        ],
+        includeBuiltinCompact: false,
+        skillCatalog: [
+          ...resolved,
+          {
+            provenance: { kind: "plugin", pluginId: "pstack" },
+            runtimeSource: {
+              kind: "metadata",
+              sourceType: "data-dir",
+              name: "pstack-skill",
+              description: "Bundled plugin skill",
+              sourceRootPath: "/tmp/pstack",
+              authors: ["jeffrey"],
+              installedAt: 999_999,
+            },
+          },
+          {
+            provenance: { kind: "builtin" },
+            runtimeSource: {
+              kind: "metadata",
+              sourceType: "builtin",
+              name: "builtin-skill",
+              description: "Builtin skill",
+              sourceRootPath: "/tmp/builtin",
+              authors: ["omnyo"],
+              installedAt: 888_888,
+            },
+          },
+        ],
+      });
+
+      const seo = response.commands.find((c) => c.name === "seo-roast");
+      expect(seo).toEqual({
+        name: "seo-roast",
+        source: "skill",
+        origin: "user",
+        description: "Roast SEO",
+        argumentHint: null,
+        authors: ["illyism", "Ilias Ism"],
+        installedAt: expect.any(Number),
+      });
+
+      const gen = response.commands.find((c) => c.name === "gen-help");
+      expect(gen?.authors).toEqual(["omnyo"]);
+      expect(gen?.installedAt).toBeUndefined();
+
+      const pluginRow = response.commands.find(
+        (c) => c.name === "pstack-skill",
+      );
+
+      expect(pluginRow?.authors).toEqual(["jeffrey"]);
+      expect(pluginRow?.installedAt).toBeUndefined();
+
+      const builtinRow = response.commands.find(
+        (c) => c.name === "builtin-skill",
+      );
+
+      expect(builtinRow?.authors).toEqual(["omnyo"]);
+      expect(builtinRow?.installedAt).toBeUndefined();
+
+      const cmdRow = response.commands.find((c) => c.name === "cmd-with-time");
+      expect(cmdRow?.authors).toEqual(["alice"]);
+      expect(cmdRow?.installedAt).toBeUndefined();
+
+      const hostSkill = response.commands.find((c) => c.name === "host-skill");
+      expect(hostSkill?.authors).toEqual(["bob"]);
+      expect(hostSkill?.installedAt).toBe(654_321);
+
+      await metadata.dispose();
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

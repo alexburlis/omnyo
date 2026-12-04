@@ -1,4 +1,4 @@
-import type { Dirent } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -12,8 +12,12 @@ import type {
   SkillRootKind,
 } from "@omnyo/host-daemon-contract";
 import {
+  extractFrontmatterAuthors,
   isPathWithinDirectory,
+  mergeSkillAuthors,
+  readLicenseAuthors,
   readMarkdownHeader,
+  readSkillInstalledAtMs,
 } from "@omnyo/process-utils";
 
 export const SKILL_FILE_NAME = "SKILL.md";
@@ -104,6 +108,7 @@ interface ParsedFrontmatter {
   name: string | null;
   description: string | null;
   argumentHint: string | null;
+  authors: string[];
 }
 
 interface SkillFileMatch {
@@ -111,6 +116,8 @@ interface SkillFileMatch {
   frontmatter: ParsedFrontmatter;
   linked: boolean;
   name: string;
+  authors: string[];
+  installedAt?: number;
 }
 
 function sortDirentsByName(left: Dirent, right: Dirent): number {
@@ -182,6 +189,7 @@ async function parseFrontmatter(
       description: null,
       argumentHint: null,
       ownedSourceIdentity: "absent",
+      authors: [],
     };
   }
 
@@ -191,6 +199,7 @@ async function parseFrontmatter(
       description: null,
       argumentHint: null,
       ownedSourceIdentity: "absent",
+      authors: [],
     };
   }
 
@@ -209,6 +218,7 @@ async function parseFrontmatter(
       description: null,
       argumentHint: null,
       ownedSourceIdentity: explicit ? "invalid" : "absent",
+      authors: [],
     };
   }
 
@@ -228,6 +238,7 @@ async function parseFrontmatter(
     name: readFrontmatterString(data, "name"),
     description: readFrontmatterString(data, "description"),
     argumentHint: readFrontmatterString(data, "argument-hint"),
+    authors: extractFrontmatterAuthors(data),
   };
 }
 
@@ -258,12 +269,12 @@ async function isSkillDirectory(
 async function statSkillFile(
   filePath: string,
   root: CommandScanRoot,
-): Promise<{ linked: boolean } | null> {
+): Promise<{ linked: boolean; stat: Stats } | null> {
   try {
     const stat = await fs.lstat(filePath);
 
     if (stat.isFile()) {
-      return { linked: false };
+      return { linked: false, stat };
     }
 
     if (!stat.isSymbolicLink() || !canFollowSkillSymlink(root)) {
@@ -272,10 +283,39 @@ async function statSkillFile(
 
     const targetStat = await fs.stat(filePath);
 
-    return targetStat.isFile() ? { linked: true } : null;
+    return targetStat.isFile() ? { linked: true, stat: targetStat } : null;
   } catch {
     return null;
   }
+}
+
+async function resolveSkillExtras(args: {
+  fileStat: Stats | null;
+  frontmatter: ParsedFrontmatter;
+  readLicense: boolean;
+  root: CommandScanRoot;
+  skillDirPath: string;
+}): Promise<{ authors: string[]; installedAt?: number }> {
+  const [dirStat, license] = await Promise.all([
+    args.readLicense
+      ? fs.lstat(args.skillDirPath).catch(() => null)
+      : Promise.resolve(null),
+    args.readLicense
+      ? readLicenseAuthors(args.skillDirPath, args.root.observePath)
+      : Promise.resolve({ authors: [] as string[], licenseStamp: "none" }),
+  ]);
+
+  const authors = mergeSkillAuthors(args.frontmatter.authors, license.authors);
+  const primaryStat = dirStat ?? args.fileStat;
+
+  const installedAt =
+    args.root.source === "skill" &&
+    args.root.namePrefix === "" &&
+    primaryStat !== null
+      ? readSkillInstalledAtMs(primaryStat, args.fileStat ?? undefined)
+      : undefined;
+
+  return installedAt !== undefined ? { authors, installedAt } : { authors };
 }
 
 async function isSymbolicLinkPath(filePath: string): Promise<boolean> {
@@ -298,13 +338,19 @@ function buildRecordFromFrontmatter(
   args: CommandScanRoot,
   name: string,
   frontmatter: ParsedFrontmatter,
+  extras?: { authors: readonly string[]; installedAt?: number },
 ): HostProviderCommand {
+  const authors = extras?.authors ?? frontmatter.authors;
+  const installedAt = args.source === "skill" ? extras?.installedAt : undefined;
+
   return {
     name: `${args.namePrefix}${name}`,
     source: args.source,
     origin: args.origin,
     description: frontmatter.description,
     argumentHint: frontmatter.argumentHint,
+    ...(authors.length > 0 ? { authors: [...authors] } : {}),
+    ...(installedAt !== undefined ? { installedAt } : {}),
   };
 }
 
@@ -419,14 +465,25 @@ async function scanSkillRootFiles(
             return null;
           }
 
+          const frontmatter = await parseFrontmatter(
+            skillFilePath,
+            root.observePath,
+          );
+
+          const extras = await resolveSkillExtras({
+            fileStat: skillFile.stat,
+            frontmatter,
+            readLicense: true,
+            root,
+            skillDirPath,
+          });
+
           return {
             filePath: skillFilePath,
-            frontmatter: await parseFrontmatter(
-              skillFilePath,
-              root.observePath,
-            ),
+            frontmatter,
             linked: rootLinked || entry.isSymbolicLink() || skillFile.linked,
             name: entry.name,
+            ...extras,
           };
         }),
     );
@@ -523,15 +580,31 @@ async function scanRecursiveSkillRootFiles(
   const linked = await isSymbolicLinkPath(root.rootPath);
 
   return Promise.all(
-    matchedFiles.map(async (physicalFilePath) => ({
-      filePath: path.join(
-        root.rootPath,
-        path.relative(rootPath, physicalFilePath),
-      ),
-      frontmatter: await parseFrontmatter(physicalFilePath, root.observePath),
-      linked,
-      name: path.basename(path.dirname(physicalFilePath)),
-    })),
+    matchedFiles.map(async (physicalFilePath) => {
+      const [frontmatter, fileStat] = await Promise.all([
+        parseFrontmatter(physicalFilePath, root.observePath),
+        fs.lstat(physicalFilePath).catch(() => null),
+      ]);
+
+      const extras = await resolveSkillExtras({
+        fileStat,
+        frontmatter,
+        readLicense: true,
+        root,
+        skillDirPath: path.dirname(physicalFilePath),
+      });
+
+      return {
+        filePath: path.join(
+          root.rootPath,
+          path.relative(rootPath, physicalFilePath),
+        ),
+        frontmatter,
+        linked,
+        name: path.basename(path.dirname(physicalFilePath)),
+        ...extras,
+      };
+    }),
   );
 }
 
@@ -545,12 +618,23 @@ async function scanSingleSkillDirectoryFiles(
     return [];
   }
 
+  const frontmatter = await parseFrontmatter(skillFilePath, root.observePath);
+
+  const extras = await resolveSkillExtras({
+    fileStat: skillFile.stat,
+    frontmatter,
+    readLicense: true,
+    root,
+    skillDirPath: root.rootPath,
+  });
+
   return [
     {
       filePath: skillFilePath,
-      frontmatter: await parseFrontmatter(skillFilePath, root.observePath),
+      frontmatter,
       linked: (await isSymbolicLinkPath(root.rootPath)) || skillFile.linked,
       name: path.basename(root.rootPath),
+      ...extras,
     },
   ];
 }
@@ -565,6 +649,15 @@ async function scanSkillFileRootFiles(
   }
 
   const frontmatter = await parseFrontmatter(root.filePath, root.observePath);
+  const isDedicatedSkillDir = path.basename(root.filePath) === SKILL_FILE_NAME;
+
+  const extras = await resolveSkillExtras({
+    fileStat: skillFile.stat,
+    frontmatter,
+    readLicense: isDedicatedSkillDir,
+    root,
+    skillDirPath: path.dirname(root.filePath),
+  });
 
   return [
     {
@@ -572,6 +665,7 @@ async function scanSkillFileRootFiles(
       frontmatter,
       linked: skillFile.linked,
       name: frontmatter.name ?? root.fallbackName,
+      ...extras,
     },
   ];
 }
@@ -661,7 +755,10 @@ async function scanRoot(args: ScanRootArgs): Promise<HostProviderCommand[]> {
     case "skill-directory":
     case "skill-file":
       return (await scanSkillFiles(args)).map((match) =>
-        buildRecordFromFrontmatter(args.root, match.name, match.frontmatter),
+        buildRecordFromFrontmatter(args.root, match.name, match.frontmatter, {
+          authors: match.authors,
+          installedAt: match.installedAt,
+        }),
       );
     case "command":
       return scanCommandRoot(args);
@@ -738,6 +835,10 @@ function buildSkillRecord(
       filePath: match.filePath,
       rootKind: root.rootKind,
       linked: match.linked,
+      ...(match.authors.length > 0 ? { authors: match.authors } : {}),
+      ...(match.installedAt !== undefined
+        ? { installedAt: match.installedAt }
+        : {}),
     },
   };
 }

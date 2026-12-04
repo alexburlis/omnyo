@@ -301,6 +301,8 @@ export const providerCommandSchema = z.object({
   description: z.string().nullable(),
   argumentHint: z.string().nullable(),
   pluginId: z.string().min(1).optional(),
+  authors: z.array(z.string().min(1).max(120)).max(6).optional(),
+  installedAt: z.number().finite().nonnegative().optional(),
 });
 
 export type ProviderCommand = z.infer<typeof providerCommandSchema>;

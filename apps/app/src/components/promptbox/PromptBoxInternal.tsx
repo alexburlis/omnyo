@@ -194,6 +194,7 @@ import {
   typeaheadSuggestionKey,
   type TypeaheadSuggestion,
 } from "./mentions/MentionMenu";
+import { markRecentSkillSeen } from "./mentions/recent-skill-seen";
 import { parsePromptMentionClipboardElement } from "./mentions/prompt-mention-clipboard";
 import {
   readMessageClipboardHtml,
@@ -1646,8 +1647,10 @@ export function PromptBoxInternal({
     syncTriggerState,
     syncTriggerStateRef,
     activeTriggerKind,
+    activeCommandQuery,
     activeSuggestions,
     selectedIndex,
+    hasExplicitSelection,
     popups,
     skillSearchPopup,
     canFindSkills,
@@ -2882,6 +2885,7 @@ export function PromptBoxInternal({
 
   const applyCommandSuggestion = useCallback(
     (item: ProviderCommandSuggestion) => {
+      markRecentSkillSeen(item);
       const currentEditor = editorRef.current;
 
       if (!currentEditor || activeTrigger === null) return;
@@ -4339,8 +4343,10 @@ export function PromptBoxInternal({
                 ) : (
                   <MentionMenu
                     state={typeaheadMenuState}
+                    commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
                     selectedIndex={isFindSkillsSelected ? -1 : selectedIndex}
+                    hasExplicitSelection={hasExplicitSelection}
                     findSkills={
                       canFindSkills
                         ? {

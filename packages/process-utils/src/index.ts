@@ -40,6 +40,14 @@ export * from "./performance-diagnostics.js";
 
 export { readMarkdownHeader } from "./markdown-header.js";
 
+export {
+  extractCopyrightHolders,
+  extractFrontmatterAuthors,
+  mergeSkillAuthors,
+  readLicenseAuthors,
+  readSkillInstalledAtMs,
+} from "./skill-discovery-metadata.js";
+
 export * from "./vcs-process-scheduler.js";
 
 export { acquirePublicationReader } from "./publication-retention.mjs";

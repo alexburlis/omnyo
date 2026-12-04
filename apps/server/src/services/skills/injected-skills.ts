@@ -75,6 +75,8 @@ export interface SkillMetadataSource {
   name: string;
   description: string;
   sourceRootPath: string;
+  authors?: readonly string[];
+  installedAt?: number;
 }
 
 type CatalogSource = HostDaemonInjectedSkillSource | SkillMetadataSource;

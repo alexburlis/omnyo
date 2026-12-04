@@ -594,6 +594,7 @@ describe("public project command typeahead route", () => {
         origin: "user",
         description: "Synced remote skill",
         argumentHint: null,
+        installedAt: expect.any(Number),
       });
       expect(stub.requests[0]?.command).toEqual({
         type: "host.list_command_metadata",
