@@ -133,7 +133,7 @@
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .story-dot {
   display: inline-block;
-  color: var(--accent);
+  color: var(--accent-display);
   transform-origin: 50% 82%;
   transform: scale(0);
   transition: transform 0.3s var(--ease);
@@ -214,7 +214,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .kinetic-problem-strike {
@@ -563,6 +563,7 @@
 
 .dark .lab-open-5.lab-combined-kinetic.lab-combined-a-v2 {
   --accent-text: #ff4f17;
+  --accent-display: var(--accent);
   --tone-base-bg: 19 19 18;
   --tone-base-fg: 240 239 233;
   --tone-stage-bg: 6 6 7;

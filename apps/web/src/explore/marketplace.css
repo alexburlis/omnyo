@@ -7,6 +7,7 @@
   --mk-faint: color-mix(in oklab, var(--fg) 58%, var(--paper));
   --mk-brand-tint: color-mix(in oklab, var(--brand) 11%, var(--paper));
   --mk-brand-ink: color-mix(in oklab, var(--brand) 70%, var(--fg));
+  --mk-brand-display: oklch(0.62 0.21 37);
   --mk-gutter: clamp(20px, 4.6vw, 64px);
   color: var(--fg);
   font-family: var(--sans);
@@ -16,6 +17,7 @@
 /* Inverted panels: ink on paper in light mode, a raised dark surface in dark
    mode, matching the workflow pages' `.wf-stage`. */
 .dark .mk {
+  --mk-brand-display: var(--brand);
   --mk-panel: color-mix(in oklab, var(--fg) 6%, var(--paper));
   --mk-on-panel: var(--fg);
 }
@@ -201,7 +203,7 @@
 }
 
 .mk-hero h1 span {
-  color: var(--brand);
+  color: var(--mk-brand-display);
 }
 
 .mk-lead {
@@ -530,7 +532,7 @@
 }
 
 .mk-stats div:last-child dd {
-  color: var(--brand);
+  color: var(--mk-brand-display);
 }
 
 .mk-section {

@@ -59,6 +59,7 @@ body:has(.lab-open-5) {
   --stage-fg: rgb(var(--tone-stage-fg));
   --accent: var(--brand);
   --accent-text: oklch(0.52 0.17 37);
+  --accent-display: oklch(0.62 0.21 37);
   --selection-bg: var(--accent);
   --selection-fg: #fff;
   --bg: var(--base-bg);
@@ -155,7 +156,7 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .accent-dot {
-  color: var(--accent);
+  color: var(--accent-display);
 }
 
 .lab-open-5 .k {
@@ -809,7 +810,7 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .story-line:last-child {
-  color: var(--accent);
+  color: var(--accent-display);
 }
 
 .lab-open-5 .story-mark {
@@ -881,7 +882,7 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .yours-title .k:last-child {
-  color: var(--accent);
+  color: var(--accent-display);
 }
 
 .lab-open-5 .cta {
