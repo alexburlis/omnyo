@@ -1,4 +1,8 @@
-:root {
+/* Light defaults with zero specificity. Both landing.css and the homepage
+   shell import this file, so it lands in more than one chunk; a plain `:root`
+   copy loaded later would beat landing.css's `.dark` block and put dark-mode
+   text on light paper. */
+:where(:root) {
   --paper: rgb(242 241 236);
   --brand: #ff4f17;
   --display:
