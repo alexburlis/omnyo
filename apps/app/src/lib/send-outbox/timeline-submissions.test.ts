@@ -105,6 +105,35 @@ describe("follow-up placement", () => {
     },
   );
 
+  it("keeps a follow-up actionable after Stop even if the composer expected it to start a turn", () => {
+    const submissions = new Set(["sub_follow_up"]);
+    expect(
+      queuedMessageShowsInChat(queuedFollowUp, "idle", submissions, true),
+    ).toBe(false);
+    expect(
+      pendingTimelineSubmissions(
+        threadId,
+        "idle",
+        [],
+        [],
+        [queuedFollowUp],
+        submissions,
+        true,
+      ),
+    ).toEqual([]);
+    expect([
+      ...queuedSubmissionIds(
+        threadId,
+        "idle",
+        [],
+        [],
+        [queuedFollowUp],
+        submissions,
+        true,
+      ),
+    ]).toEqual(["sub_follow_up"]);
+  });
+
   it("shows a queued follow-up in the chat, not the queue, once the thread is idle", () => {
     const rows = pendingTimelineSubmissions(
       threadId,
