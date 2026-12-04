@@ -290,6 +290,12 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       repoDir: "standalone-plugins",
     },
     {
+      name: "report-bug",
+      pluginId: "omnyo--report-bug",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
       name: "self-improvement",
       pluginId: "self-improvement",
       defaultEnabled: true,

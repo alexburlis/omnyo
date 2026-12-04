@@ -151,7 +151,7 @@ describe("PluginSidebarFooterItems", () => {
       "example",
       collectPluginAppRegistrations(
         definePluginApp((app) => {
-          for (const id of ["one", "two", "three", "four"])
+          for (const id of ["one", "two", "three", "four", "five"])
             app.experimental_sidebarFooter.register({
               kind: "action",
               id,
@@ -171,21 +171,21 @@ describe("PluginSidebarFooterItems", () => {
       screen.getByRole("switch", { name: `Show ${name} in footer` });
 
     expect(toggle("Mobile apps").getAttribute("aria-checked")).toBe("true");
-    expect(toggle("Report a bug")).toHaveProperty("disabled", true);
+    expect(toggle("Action five")).toHaveProperty("disabled", true);
     fireEvent.click(toggle("Action two"));
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
-      "builtin:report-bug",
+      "plugin:example/five",
       "plugin:example/two",
     ]);
     expect(toggle("Action two").getAttribute("aria-checked")).toBe("false");
-    expect(toggle("Report a bug").getAttribute("aria-checked")).toBe("false");
+    expect(toggle("Action five").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle("Action two"));
     expect(toggle("Action two").getAttribute("aria-checked")).toBe("true");
-    expect(toggle("Report a bug")).toHaveProperty("disabled", true);
+    expect(toggle("Action five")).toHaveProperty("disabled", true);
     act(() => store.set(sidebarFooterCapacityAtom, 6));
-    fireEvent.click(toggle("Report a bug"));
-    expect(toggle("Report a bug").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle("Action five"));
+    expect(toggle("Action five").getAttribute("aria-checked")).toBe("true");
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
     ]);
@@ -227,7 +227,6 @@ describe("PluginSidebarFooterItems", () => {
       "plugin:unloaded/action",
       "builtin:mobile",
       "plugin:example/action",
-      "builtin:report-bug",
     ]);
     openMore();
     expect(
@@ -678,7 +677,6 @@ describe("PluginSidebarFooterItems", () => {
     );
     const store = createStore();
     store.set(sidebarFooterOrderAtom, [
-      "builtin:report-bug",
       "plugin:example/action",
       "builtin:settings",
       "builtin:mobile",
@@ -692,7 +690,6 @@ describe("PluginSidebarFooterItems", () => {
           onDisclosureCommand={vi.fn()}
           builtInActions={[
             { id: "mobile", href: "/settings/mobile", onActivate: run },
-            { id: "report-bug", onActivate: run },
           ]}
         />
       </SidebarMenu>,
@@ -703,11 +700,7 @@ describe("PluginSidebarFooterItems", () => {
       [...view.container.querySelectorAll("[data-footer-item]")].map((item) =>
         item.getAttribute("data-footer-item"),
       ),
-    ).toEqual([
-      "builtin:report-bug",
-      "plugin:example/action",
-      "builtin:mobile",
-    ]);
+    ).toEqual(["plugin:example/action", "builtin:mobile"]);
     expect(
       screen.getByRole("link", { name: "Mobile apps" }).getAttribute("href"),
     ).toBe("/settings/mobile");
@@ -715,7 +708,6 @@ describe("PluginSidebarFooterItems", () => {
       store.set(sidebarFooterHiddenAtom, [
         "builtin:settings",
         "builtin:mobile",
-        "builtin:report-bug",
         "plugin:example/action",
       ]),
     );
@@ -727,7 +719,7 @@ describe("PluginSidebarFooterItems", () => {
       { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Report a bug" }),
+      await screen.findByRole("menuitem", { name: "Run action" }),
     );
     expect(run).toHaveBeenCalledTimes(1);
   });
@@ -740,7 +732,7 @@ describe("PluginSidebarFooterItems", () => {
           onCustomize={vi.fn()}
           activeDisclosureKey={null}
           onDisclosureCommand={vi.fn()}
-          builtInActions={[{ id: "report-bug", onActivate: run }]}
+          builtInActions={[{ id: "mobile", onActivate: run }]}
           collapsed
         />
       </SidebarMenu>,
@@ -754,7 +746,7 @@ describe("PluginSidebarFooterItems", () => {
       { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Report a bug" }),
+      await screen.findByRole("menuitem", { name: "Mobile apps" }),
     );
     expect(run).toHaveBeenCalledTimes(1);
   });

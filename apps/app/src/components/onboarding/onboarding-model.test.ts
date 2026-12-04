@@ -724,12 +724,13 @@ describe("onboardingPluginGroups", () => {
     enabled,
   });
 
-  it("includes all 13 bundled active standalone plugins enabled by default", () => {
+  it("includes all 14 bundled active standalone plugins enabled by default", () => {
     const activeIds = [
       "canvas",
       "chat-topics",
       "glance",
       "inline-ui",
+      "omnyo--report-bug",
       "project-actions",
       "pursue",
       "self-improvement",

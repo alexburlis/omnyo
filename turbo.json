@@ -1725,6 +1725,22 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-omnyo--report-bug#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--report-bug#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-omnyo--storage-retention#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
@@ -1873,6 +1889,10 @@
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
         "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
     "omnyo-plugin-provider-claude-code#test": {
@@ -1880,6 +1900,10 @@
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
       "outputs": [
         ".vitest-report/**"

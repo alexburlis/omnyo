@@ -107,6 +107,7 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "omnyo--account-usage",
       "skill-discovery",
       "self-improvement",
+      "omnyo--report-bug",
       "sentry",
       "keep-awake",
       "concurrency-limit",

@@ -378,8 +378,7 @@ This does not log the server out or suppress an explicit custom GH_TOKEN.
 Changes apply to new turns, setup commands and terminals.
 
 Sidebar footer actions use `sidebar.footerOrder` and `sidebar.hiddenFooterItems`.
-Both are string lists shared across clients. Keys are `builtin:mobile`,
-`builtin:report-bug`, or `plugin:<encoded pluginId>/<encoded registrationId>`.
+Both are string lists shared across clients. Keys are `builtin:mobile` or `plugin:<encoded pluginId>/<encoded registrationId>` (for example `plugin:omnyo--report-bug/report-bug`).
 The footer shows as many icons as fit the sidebar's width. More is always
 available and holds hidden actions plus actions that don't fit; apart from
 Customize's minus, width overflow never changes saved visibility. More →
@@ -409,9 +408,7 @@ remain local. Older daemons must update before connecting. Turning reporting off
 also retires queued voice diagnostics without removing local recordings or
 disabling transcription, Retry or Download.
 
-Send a bug report with `omnyo bug report "what went wrong" [--email ADDRESS]` or
-the footer's Report a bug. Both need Crash reports on and a server with a Sentry
-DSN; otherwise the command fails with `bug_reports_unavailable`.
+In the app, **Report a bug** in the footer (`plugin:omnyo--report-bug/report-bug`), the `Mod+K` command, and `omnyo report-bug send "<message>" [--email ADDRESS]` are provided by the bundled `omnyo--report-bug` plugin (configured in Settings → Plugins → Report a bug). Core `omnyo bug report "what went wrong" [--email ADDRESS]` also remains available and needs Crash reports on and a server with a Sentry DSN; otherwise the command fails with `bug_reports_unavailable`.
 
 Pair a phone through Settings → Mobile (`/settings/mobile`) → **Add mobile device**.
 

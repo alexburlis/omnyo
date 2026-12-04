@@ -47,6 +47,7 @@ const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
   "local-voice",
   "project-actions",
   "pursue",
+  "report-bug",
   "self-improvement",
   "sentry",
   "skill-discovery",

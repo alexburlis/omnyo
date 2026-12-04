@@ -65,6 +65,7 @@
     "omnyo-plugin-local-voice": "workspace:*",
     "omnyo-plugin-project-actions": "workspace:*",
     "omnyo-plugin-pursue": "workspace:*",
+    "omnyo-plugin-omnyo--report-bug": "workspace:*",
     "omnyo-plugin-self-improvement": "workspace:*",
     "omnyo-plugin-sentry": "workspace:*",
     "omnyo-plugin-skill-discovery": "workspace:*",

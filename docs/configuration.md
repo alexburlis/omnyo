@@ -1687,7 +1687,7 @@ omnyo settings ui reset <key> [--json]
 ```
 
 `set` takes a plain string for enum and provider keys and JSON for lists,
-objects, numbers, and `null`, for example `omnyo settings ui set sidebar.footerOrder '["builtin:report-bug","builtin:mobile"]'`
+objects, numbers, and `null`, for example `omnyo settings ui set sidebar.footerOrder '["plugin:omnyo--report-bug/report-bug","builtin:mobile"]'`
 or `omnyo settings ui set modelPicker.footerFavorites false`.
 It reads the current revision first and retries once on a conflict. `reset`
 writes the default and advances the revision. The SDK exposes the same
@@ -1788,21 +1788,21 @@ it; selecting it from More opens it again. Width overflow never changes saved
 visibility.
 
 On the desktop app footer, the cog opens Settings directly. A separate More (⋯)
-button holds hidden plugin actions, Report a bug, Customize footer and Hide footer.
+button holds hidden plugin actions, Customize footer and Hide footer.
 Mobile apps is available in Settings → Mobile and can still be pinned with the
 footer editor; it is omitted from the default desktop More menu. Built-in actions
-(`builtin:mobile`, `builtin:report-bug`) are pinned with a `pinned:<key>` entry in
-`sidebar.hiddenFooterItems`. Plugin actions stay in the footer unless you hide them.
+(`builtin:mobile`) are pinned with a `pinned:<key>` entry in
+`sidebar.hiddenFooterItems`. Plugin actions (such as `plugin:omnyo--report-bug/report-bug`) stay in the footer unless you hide them.
 
 The UI preferences `sidebar.footerOrder` and `sidebar.hiddenFooterItems` contain
-stable IDs: `builtin:mobile`, `builtin:report-bug`, and
+stable IDs: `builtin:mobile` and
 `plugin:<encoded pluginId>/<encoded registrationId>` (URI-encoded components).
 Unknown and disabled-plugin IDs are retained across reloads; new actions default
 visible. The existing SDK UI preferences and CLI manage the same values:
 
 ```sh
-omnyo settings ui set sidebar.hiddenFooterItems '["builtin:report-bug"]'
-omnyo settings ui set sidebar.footerOrder '["builtin:report-bug","builtin:mobile"]'
+omnyo settings ui set sidebar.hiddenFooterItems '["plugin:omnyo--report-bug/report-bug"]'
+omnyo settings ui set sidebar.footerOrder '["plugin:omnyo--report-bug/report-bug","builtin:mobile"]'
 omnyo settings ui reset sidebar.hiddenFooterItems
 ```
 
@@ -2850,19 +2850,13 @@ identifier, title, request URL, or response body.
 A foreground frame is a rendering opportunity. It does not confirm which pixels
 the browser presented.
 
-Report a bug in the sidebar footer (`builtin:report-bug`), `omnyo bug report`
-and SDK `system.experimental_reportBug` all send a deliberate bug report through
-`POST /api/v1/system/bug-reports`. The coordinator sends it as Sentry user
-feedback to the same project, tagged with its runtime version, so it follows
-the same `crashReportsEnabled` setting and DSN conditions. The report carries
-the written description (up to 4,000 characters, with credentials redacted and
-the home directory replaced by `~`) and an optional follow-up email. The app
-also links the last web error it delivered to Sentry, if any. It never attaches
-chats, logs, screenshots, user, request or host data. When Crash reports is off
-or the server has no DSN, the route answers `{ status: "unavailable", reason }`
-with `crash-reports-off` or `not-configured`, the app says so instead of showing
-the form, and the CLI exits with `bug_reports_unavailable`. A send that Sentry
-rejects or that takes longer than 10 seconds returns a retryable 502.
+The bundled `omnyo--report-bug` plugin owns the in-app **Report a bug**
+dialog in the footer (`plugin:omnyo--report-bug/report-bug`) and `Mod+K`
+command, sending notes, an automatically redacted viewport screenshot, optional
+extra screenshots, and structural view context directly to Sentry. Core
+`omnyo bug report` and SDK `system.experimental_reportBug` also remain available
+and send a deliberate text-only bug report through `POST /api/v1/system/bug-reports`
+when `crashReportsEnabled` and `OMNYO_SENTRY_DSN` are set.
 
 ### Thread list provider icons, read status grouping, and lifecycle filter
 

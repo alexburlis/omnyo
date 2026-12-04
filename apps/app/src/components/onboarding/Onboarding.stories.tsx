@@ -475,6 +475,14 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     enabled: true,
   },
   {
+    id: "omnyo--report-bug",
+    name: "Report a bug",
+    description:
+      "Send bug reports to Sentry with custom notes, a redacted viewport screenshot, extra screenshots, and current view context.",
+    icon: "Bug",
+    enabled: true,
+  },
+  {
     id: "sentry",
     name: "Sentry",
     description:

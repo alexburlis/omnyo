@@ -23,7 +23,7 @@ const USAGE: Partial<Record<IconName, string>> = {
   ArrowRight: "Rename arrow in diff file headers (old → new)",
   ArrowUp: "Submit prompt button",
   Beaker: "Experiments section in Settings navigation",
-  Bug: "Report a bug action in sidebar footer",
+  Bug: "Available built-in app icon (used by Report a bug plugin)",
   Check:
     "Selected item in pickers/menus, CopyButton confirmation, completed todo",
   ChartColumn: "Right-panel report file visual",

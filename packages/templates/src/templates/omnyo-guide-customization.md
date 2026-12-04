@@ -588,7 +588,7 @@ Right-click an action and choose Hide to move it into the More menu. Hidden
 shortcuts remain actionable; hiding an open disclosure closes it. The More menu
 appears only when hidden actions are available and links back to customization.
 `sidebar.footerOrder` and `sidebar.hiddenFooterItems` are string lists. Keys are
-`builtin:mobile`, `builtin:report-bug`, or `plugin:<encoded pluginId>/<encoded registrationId>`.
+`builtin:mobile` or `plugin:<encoded pluginId>/<encoded registrationId>`.
 Preferences survive plugin reloads and temporarily unavailable plugins; new items
 are visible by default. On the desktop app footer the settings gear holds this
 menu, and built-in actions stay there until added with Customize footer, which

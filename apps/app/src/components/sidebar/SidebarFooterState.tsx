@@ -7,12 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { useSetAtom } from "jotai";
 import { useNavigate } from "react-router-dom";
-import {
-  BugReportDialogHost,
-  bugReportDialogOpenAtom,
-} from "@/components/dialogs/BugReportDialog";
 import {
   usePluginSidebarFooterDisclosure,
   type BuiltinFooterAction,
@@ -85,7 +80,6 @@ function OwnedSidebarFooterStateProvider({
   return (
     <SidebarFooterStateContext.Provider value={value}>
       {children}
-      <BugReportDialogHost />
     </SidebarFooterStateContext.Provider>
   );
 }
@@ -122,7 +116,6 @@ export function useSidebarFooterBuiltInActions(
   beforeActivate: () => void,
 ): readonly BuiltinFooterAction[] {
   const navigate = useNavigate();
-  const setBugReportOpen = useSetAtom(bugReportDialogOpenAtom);
 
   return useMemo(
     () => [
@@ -134,14 +127,7 @@ export function useSidebarFooterBuiltInActions(
           void navigate("/settings/mobile");
         },
       },
-      {
-        id: "report-bug",
-        onActivate: () => {
-          beforeActivate();
-          setBugReportOpen(true);
-        },
-      },
     ],
-    [beforeActivate, navigate, setBugReportOpen],
+    [beforeActivate, navigate],
   );
 }

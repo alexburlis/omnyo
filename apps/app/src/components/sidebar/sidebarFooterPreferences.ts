@@ -59,7 +59,7 @@ function withoutPin(entries: readonly string[], key: string): string[] {
   return entries.filter((entry) => entry !== pinnedFooterEntry(key));
 }
 
-export type BuiltinFooterId = "mobile" | "report-bug";
+export type BuiltinFooterId = "mobile";
 
 export type FooterItem = { key: string; label: string; icon: string } & (
   | { kind: "builtin"; id: BuiltinFooterId }
@@ -102,13 +102,6 @@ export function useSidebarFooterPreferences(
       icon: slot.icon,
       slot,
     })),
-    {
-      kind: "builtin",
-      id: "report-bug",
-      key: "builtin:report-bug",
-      label: "Report a bug",
-      icon: "Bug",
-    },
   ];
 
   const { ordered, normalizedOrder } = arrangeByStoredOrder({

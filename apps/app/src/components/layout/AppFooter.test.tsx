@@ -541,7 +541,7 @@ describe("desktop app footer", () => {
       within(menu).queryByRole("menuitem", { name: "Mobile apps" }),
     ).toBeNull();
 
-    for (const name of ["Report a bug", "Customize footer"])
+    for (const name of ["Customize footer", "Hide footer"])
       expect(within(menu).getByRole("menuitem", { name })).toBeDefined();
     fireEvent.keyDown(menu, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
@@ -559,8 +559,10 @@ describe("desktop app footer", () => {
   });
 
   it("opens footer actions from the keyboard", async () => {
+    const store = createStore();
+    store.set(sidebarFooterHiddenAtom, ["plugin:usage-details/limits"]);
     registerFooterPlugins();
-    renderShell();
+    renderShell({ store });
 
     const more = within(getAppFooter()).getByRole("button", {
       name: "More footer actions",
@@ -570,33 +572,18 @@ describe("desktop app footer", () => {
     fireEvent.keyDown(more, { key: "Enter" });
     const menu = await screen.findByRole("menu");
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Report a bug" }),
+      within(menu).getByRole("menuitem", { name: "Usage limits" }),
     );
-    expect(
-      await screen.findByRole("heading", { name: "Report a bug" }),
-    ).toBeDefined();
-  });
-
-  it("opens the in-app bug report dialog from Report a bug", async () => {
-    registerFooterPlugins();
-    renderShell();
-
-    const menu = await openFooterMenu();
-
-    fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Report a bug" }),
-    );
-
-    expect(
-      await screen.findByRole("heading", { name: "Report a bug" }),
-    ).toBeDefined();
-    expect(screen.getByLabelText("What went wrong?")).toBeDefined();
+    expect(await screen.findByText("Five-hour limit details")).toBeDefined();
   });
 
   it("keeps a pinned action in the footer and out of More", async () => {
     const store = createStore();
 
-    store.set(sidebarFooterHiddenAtom, ["pinned:builtin:mobile"]);
+    store.set(sidebarFooterHiddenAtom, [
+      "pinned:builtin:mobile",
+      "plugin:usage-details/limits",
+    ]);
     registerFooterPlugins();
     renderShell({ store });
 
@@ -610,7 +597,7 @@ describe("desktop app footer", () => {
       within(menu).queryByRole("menuitem", { name: "Mobile apps" }),
     ).toBeNull();
     expect(
-      within(menu).getByRole("menuitem", { name: "Report a bug" }),
+      within(menu).getByRole("menuitem", { name: "Usage limits" }),
     ).toBeDefined();
   });
 
@@ -619,7 +606,6 @@ describe("desktop app footer", () => {
     store.set(sidebarFooterHiddenAtom, [
       "builtin:mobile",
       "plugin:usage-details/limits",
-      "builtin:report-bug",
     ]);
     registerFooterPlugins();
     renderShell({ store });
@@ -789,7 +775,7 @@ describe("desktop app footer", () => {
     await LazySidebarFooterCustomize.preload();
     const store = createStore();
 
-    store.set(sidebarFooterHiddenAtom, ["builtin:report-bug"]);
+    store.set(sidebarFooterHiddenAtom, []);
     registerFooterPlugins();
     renderShell({ store });
 
@@ -804,7 +790,6 @@ describe("desktop app footer", () => {
 
     await waitFor(() =>
       expect(store.get(sidebarFooterHiddenAtom)).toEqual([
-        "builtin:report-bug",
         "pinned:builtin:mobile",
       ]),
     );
@@ -818,10 +803,7 @@ describe("desktop app footer", () => {
       }),
     );
     await waitFor(() =>
-      expect(store.get(sidebarFooterHiddenAtom)).toEqual([
-        "builtin:report-bug",
-        "builtin:mobile",
-      ]),
+      expect(store.get(sidebarFooterHiddenAtom)).toEqual(["builtin:mobile"]),
     );
     expect(
       within(getAppFooter()).queryByRole("link", { name: "Mobile apps" }),
