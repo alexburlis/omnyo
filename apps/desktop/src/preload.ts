@@ -14,6 +14,7 @@ import {
   omnyoDesktopBrowserControlStateSchema,
   omnyoDesktopBrowserRevealRequestSchema,
   omnyoDesktopInfoSchema,
+  omnyoDesktopLocalDaemonStatusPortSchema,
   omnyoDesktopNativeFileClassificationsSchema,
   omnyoDesktopServerChoicesSchema,
   omnyoDesktopWindowStateSchema,
@@ -45,7 +46,10 @@ import {
   desktopBrowserImportOutcomeSchema,
   desktopBrowserImportSelectionSchema,
   desktopBrowserImportSourceSchema,
+  statusResponseSchema,
+  type StatusResponse,
 } from "@omnyo/host-daemon-contract";
+import { OMNYO_DESKTOP_GET_LOCAL_DAEMON_STATUS_CHANNEL } from "./desktop-local-daemon-ipc.js";
 import { z } from "zod";
 import {
   OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL,
@@ -610,6 +614,30 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
       throw new Error("Native file result count changed");
 
     return result;
+  },
+  async getLocalDaemonStatus(port: number): Promise<StatusResponse | null> {
+    const parsedPort = omnyoDesktopLocalDaemonStatusPortSchema.safeParse(port);
+
+    if (!parsedPort.success) {
+      return null;
+    }
+
+    try {
+      const payload: unknown = await ipcRenderer.invoke(
+        OMNYO_DESKTOP_GET_LOCAL_DAEMON_STATUS_CHANNEL,
+        parsedPort.data,
+      );
+
+      if (payload === null) {
+        return null;
+      }
+
+      const parsed = statusResponseSchema.safeParse(payload);
+
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
   },
 };
 

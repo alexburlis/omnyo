@@ -1776,9 +1776,13 @@ export function createApp(
           localUrl: row.url,
         };
       },
-      validateBinding: async (expected) => {
-        const row = requirePreview(deps, expected.id);
-        const session = requireConnectedHostSession(deps, row.hostId);
+      validateBinding: async (expected, ownerUserId) => {
+        const row = requirePreview(deps, expected.id, ownerUserId);
+        const session = requireConnectedHostSession(
+          deps,
+          row.hostId,
+          ownerUserId,
+        );
 
         if (
           row.hostId !== expected.hostId ||

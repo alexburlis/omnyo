@@ -193,14 +193,14 @@ async function inspectDarwinListeners(port: number): Promise<PreviewListeners> {
       "netstat",
       "/usr/sbin/netstat",
       ["-anv", "-p", "tcp"],
-      1_500,
+      3_000,
       4 * 1024 * 1024,
     ),
     runDarwinInspector(
       "parents",
       "/bin/ps",
       ["-axo", "pid=,ppid="],
-      1_000,
+      2_500,
       1024 * 1024,
     ),
   ]);
