@@ -267,6 +267,7 @@ describe("buildBridgeInjectionScript", () => {
       fakeWindow.ReactNativeWebView.postMessage = () => {
         throw new Error("bridge torn down");
       };
+
       const promise = native.request("share", { text: "hello" });
       await expect(promise).rejects.toThrow("native bridge unavailable");
       expect(vi.getTimerCount()).toBe(0);

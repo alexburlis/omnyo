@@ -749,6 +749,7 @@ function isRankedAboveScore<T>(
   score: number,
 ): boolean {
   const limitMatch = matches[limit - 1];
+
   return limitMatch !== undefined && limitMatch.score > score;
 }
 
@@ -764,22 +765,28 @@ function rankWithPlainQueryMatches<T>(
       relevanceBonus: getPathRelevanceBonus(item.path, query),
     }))
     .sort((left, right) => right.relevanceBonus - left.relevanceBonus);
+
   const maxFzfScore = getMaxFzfScore(query);
   let topMatches = mergeRankedMatches(higherTierMatches).slice(0, limit);
 
   let groupStart = 0;
+
   while (groupStart < candidates.length) {
     const { relevanceBonus } = candidates[groupStart]!;
+
     if (isRankedAboveScore(topMatches, limit, relevanceBonus + maxFzfScore)) {
       break;
     }
+
     let groupEnd = groupStart + 1;
+
     while (
       groupEnd < candidates.length &&
       candidates[groupEnd]!.relevanceBonus === relevanceBonus
     ) {
       groupEnd += 1;
     }
+
     const groupMatches = getPlainFzfMatches(
       candidates
         .slice(groupStart, groupEnd)
@@ -787,6 +794,7 @@ function rankWithPlainQueryMatches<T>(
       query,
       relevanceBonus,
     );
+
     topMatches = mergeRankedMatches(groupMatches.concat(topMatches)).slice(
       0,
       limit,
@@ -815,6 +823,7 @@ function rankPathQueryMatches<T>(
 
     if (exactPrefixMatches.length > 0) {
       const rankedExactPrefixMatches = mergeRankedMatches(exactPrefixMatches);
+
       if (
         isRankedAboveScore(
           rankedExactPrefixMatches,
@@ -824,6 +833,7 @@ function rankPathQueryMatches<T>(
       ) {
         return rankedExactPrefixMatches;
       }
+
       return mergeRankedMatches(
         exactPrefixMatches.concat(getStructuredPathMatches(items, query)),
       );

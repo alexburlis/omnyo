@@ -69,6 +69,7 @@ describe("ThreadBackgroundCommandsCard", () => {
   it("uses the card width when a narrow composer sits in a wide viewport, even when the first command starts after mount", () => {
     const description = "Poll all CI runs for batching head until completion";
     const resizeObserver = installControlledResizeObserver();
+
     const renderCard = (commands: TimelineWorkflowWorkRow[]) => (
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <ThreadBackgroundCommandsCard
@@ -78,6 +79,7 @@ describe("ThreadBackgroundCommandsCard", () => {
         />
       </CompactViewportOverrideProvider>
     );
+
     const { rerender } = render(renderCard([]));
     rerender(
       renderCard([

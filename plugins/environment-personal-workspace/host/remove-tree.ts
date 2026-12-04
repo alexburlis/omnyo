@@ -11,8 +11,10 @@ function isPermissionError(error: unknown): boolean {
 
 async function makeDirectoriesOwnerWritable(directory: string): Promise<void> {
   const stats = await fs.lstat(directory);
+
   if (!stats.isDirectory()) return;
   await fs.chmod(directory, stats.mode | 0o700);
+
   for (const entry of await fs.readdir(directory, { withFileTypes: true }))
     if (entry.isDirectory())
       await makeDirectoriesOwnerWritable(path.join(directory, entry.name));

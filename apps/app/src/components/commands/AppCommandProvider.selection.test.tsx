@@ -49,6 +49,7 @@ function Command({
   run: () => boolean;
 }) {
   useAppCommandHandler(command, run);
+
   return null;
 }
 
@@ -92,6 +93,7 @@ describe("selection actions and app shortcuts", () => {
       );
       const run = vi.fn(() => true);
       const onDismiss = vi.fn();
+
       const tree = (selected: boolean, modal: boolean) => (
         <MemoryRouter>
           <AppCommandProvider>
@@ -118,6 +120,7 @@ describe("selection actions and app shortcuts", () => {
           </AppCommandProvider>
         </MemoryRouter>
       );
+
       const dispatch = () => {
         const event = new KeyboardEvent("keydown", {
           key,
@@ -126,9 +129,12 @@ describe("selection actions and app shortcuts", () => {
           bubbles: true,
           cancelable: true,
         });
+
         document.body.dispatchEvent(event);
+
         return event.defaultPrevented;
       };
+
       const view = render(tree(false, false));
       expect(dispatch()).toBe(true);
       expect(run).toHaveBeenCalledTimes(1);

@@ -2101,6 +2101,7 @@ export function createApp(
       },
       validateBinding: async (expected, ownerUserId) => {
         const row = requirePreview(deps, expected.id, ownerUserId);
+
         const session = requireConnectedHostSession(
           deps,
           row.hostId,

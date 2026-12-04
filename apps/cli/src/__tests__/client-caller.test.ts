@@ -124,6 +124,7 @@ it.each(["failures", "acknowledgeFailure"] as const)(
       name: "SDK requests",
       send: async () => {
         const { createCliOmnyoSdk } = await import("../client.js");
+
         return createCliOmnyoSdk("http://server").threads.archive({
           threadId: "thr_target",
         });
@@ -133,6 +134,7 @@ it.each(["failures", "acknowledgeFailure"] as const)(
       name: "direct server requests",
       send: async () => {
         const { cliFetch } = await import("../client.js");
+
         return cliFetch("http://server/api/v1/system/config");
       },
     },
@@ -141,6 +143,7 @@ it.each(["failures", "acknowledgeFailure"] as const)(
       "OMNYO_SERVER_HEADERS",
       JSON.stringify({ "x-omnyo-connect-machine": "bbcm_machine" }),
     );
+
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(JSON.stringify({ ok: true, archivedThreadIds: [] }), {
@@ -148,6 +151,7 @@ it.each(["failures", "acknowledgeFailure"] as const)(
           headers: { "content-type": "application/json" },
         }),
     );
+
     vi.stubGlobal("fetch", fetchMock);
 
     await send();

@@ -20,6 +20,7 @@ export function currentUsageWindows(
   windows: readonly UsageWindow[],
 ): UsageWindow[] {
   const now = Date.now();
+
   return windows.filter(
     (window) =>
       window.resetsAt === null || !(Date.parse(window.resetsAt) <= now),

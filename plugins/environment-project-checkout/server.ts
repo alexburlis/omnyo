@@ -17,6 +17,7 @@ import {
 import { PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID } from "./provider-id.js";
 
 const ATTACH_TIMEOUT_MS = 15 * 60 * 1000;
+
 const LIST_PAGE_SIZE = 500;
 
 const LIVE_THREAD_STATUSES = new Set([

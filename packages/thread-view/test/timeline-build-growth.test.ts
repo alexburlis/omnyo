@@ -32,6 +32,7 @@ const CALLBACK_METHODS = [
   "some",
   "sort",
 ] as const;
+
 const LENGTH_SCAN_METHODS = [
   "flat",
   "includes",
@@ -40,6 +41,7 @@ const LENGTH_SCAN_METHODS = [
   "lastIndexOf",
   "slice",
 ] as const;
+
 const ITERATOR_METHODS = [
   Symbol.iterator,
   "entries",
@@ -58,12 +60,14 @@ function lengthOf(value: unknown): number {
 function countWork(run: () => void): number {
   let work = 0;
   const restores: (() => void)[] = [];
+
   const wrap = (
     target: object,
     key: PropertyKey,
     replace: (original: AnyFunction) => AnyFunction,
   ) => {
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
+
     if (typeof descriptor?.value !== "function") return;
     Object.defineProperty(target, key, {
       ...descriptor,
@@ -71,16 +75,21 @@ function countWork(run: () => void): number {
     });
     restores.push(() => Object.defineProperty(target, key, descriptor));
   };
+
   const countedIterator = (inner: Iterator<unknown>) => {
     const iterator: Iterator<unknown> = Object.create(iteratorPrototype);
     iterator.next = () => {
       work += 1;
+
       return inner.next();
     };
+
     iterator.return = (value?: unknown) =>
       inner.return?.(value) ?? { done: true, value };
+
     return iterator;
   };
+
   try {
     for (const key of CALLBACK_METHODS) {
       wrap(
@@ -90,12 +99,15 @@ function countWork(run: () => void): number {
           function (this: unknown, callback: unknown, ...rest: unknown[]) {
             if (typeof callback !== "function") {
               work += lengthOf(this);
+
               return original.call(this, callback, ...rest);
             }
+
             return original.call(
               this,
               function (this: unknown, ...args: unknown[]) {
                 work += 1;
+
                 return Reflect.apply(callback, this, args);
               },
               ...rest,
@@ -103,6 +115,7 @@ function countWork(run: () => void): number {
           },
       );
     }
+
     for (const key of LENGTH_SCAN_METHODS) {
       wrap(
         Array.prototype,
@@ -110,10 +123,12 @@ function countWork(run: () => void): number {
         (original) =>
           function (this: unknown, ...args: unknown[]) {
             work += lengthOf(this);
+
             return Reflect.apply(original, this, args);
           },
       );
     }
+
     wrap(
       Array.prototype,
       "concat",
@@ -125,9 +140,11 @@ function countWork(run: () => void): number {
               (total, arg) => total + (Array.isArray(arg) ? arg.length : 1),
               0,
             );
+
           return Reflect.apply(original, this, args);
         },
     );
+
     for (const target of [Array.prototype, Map.prototype, Set.prototype]) {
       for (const key of ITERATOR_METHODS) {
         wrap(
@@ -136,11 +153,13 @@ function countWork(run: () => void): number {
           (original) =>
             function (this: unknown, ...args: unknown[]) {
               const inner = Reflect.apply(original, this, args);
+
               return countedIterator(inner as Iterator<unknown>);
             },
         );
       }
     }
+
     for (const target of [Map.prototype, Set.prototype]) {
       wrap(
         target,
@@ -150,10 +169,12 @@ function countWork(run: () => void): number {
             if (typeof callback !== "function") {
               return original.call(this, callback, ...rest);
             }
+
             return original.call(
               this,
               function (this: unknown, ...args: unknown[]) {
                 work += 1;
+
                 return Reflect.apply(callback, this, args);
               },
               ...rest,
@@ -161,6 +182,7 @@ function countWork(run: () => void): number {
           },
       );
     }
+
     for (const key of ["entries", "keys", "values"] as const) {
       wrap(
         Object,
@@ -169,14 +191,17 @@ function countWork(run: () => void): number {
           function (this: unknown, ...args: unknown[]) {
             const result = Reflect.apply(original, this, args);
             work += lengthOf(result);
+
             return result;
           },
       );
     }
+
     run();
   } finally {
     for (const restore of restores.reverse()) restore();
   }
+
   return work;
 }
 
@@ -205,6 +230,7 @@ function oneTurn(
   build: (event: TimelineEventFactory) => ThreadEventRow[],
 ): ThreadEventWithMeta[] {
   const event = createTimelineEventFactory({ threadId: "thread-1" });
+
   return fromRows([
     event.clientTurnRequested({ text: "Do the work" }),
     event.turnStarted({ turnId: "turn-1" }),
@@ -225,10 +251,12 @@ function manyTurns(
   extra: (event: TimelineEventFactory, index: number) => ThreadEventRow[],
 ): ThreadEventWithMeta[] {
   const event = createTimelineEventFactory({ threadId: "thread-1" });
+
   return fromRows(
     range(count, (index) => {
       const turnId = `turn-${index}`;
       const command = `pnpm test ${index}`;
+
       return [
         event.clientTurnRequested({ text: `Request ${index}` }),
         event.turnStarted({ turnId }),
@@ -282,6 +310,7 @@ const SCENARIOS: [string, (size: number) => ThreadEventWithMeta[]][] = [
           const changes: ThreadEventFileChange[] = [
             { path: `src/file-${index}.ts`, kind: "update" },
           ];
+
           return [
             event.fileChangeStarted({ itemId: `edit-${index}`, changes }),
             event.fileChangeCompleted({ itemId: `edit-${index}`, changes }),
@@ -296,6 +325,7 @@ const SCENARIOS: [string, (size: number) => ThreadEventWithMeta[]][] = [
         range(size, (index) => {
           const itemId = `command-${index}`;
           const command = `pnpm test --filter pkg-${index}`;
+
           return [
             event.commandStarted({ itemId, command }),
             event.commandOutputDelta({ itemId, delta: `ok ${index}\n` }),
@@ -484,6 +514,7 @@ const SCENARIOS: [string, (size: number) => ThreadEventWithMeta[]][] = [
 ];
 
 const SMALL = 100;
+
 const GROWTH = 4;
 
 it.each(SCENARIOS)(

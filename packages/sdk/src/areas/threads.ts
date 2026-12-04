@@ -2173,6 +2173,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
 
       while (true) {
         const remainingMs = Math.max(0, deadline - Date.now());
+
         const waitMs = Math.floor(
           Math.min(remainingMs, THREAD_WAIT_REQUEST_MS),
         );

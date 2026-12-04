@@ -60,7 +60,9 @@ it.each([{ machineIds: null }, { machineIds: ["host"] }])(
         },
       },
     });
+
     plugin(host.api);
+
     try {
       const snapshot = await host.harness.behavior.callRpc("getUsage", {
         force: false,
@@ -68,6 +70,7 @@ it.each([{ machineIds: null }, { machineIds: ["host"] }])(
         providerIds: [],
         maxAgeMs: 0,
       });
+
       expect(snapshot).toMatchObject({
         machines: [
           {

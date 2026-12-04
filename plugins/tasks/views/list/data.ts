@@ -71,6 +71,7 @@ export function useListTasks(projectId: string | null, activeOnly: boolean) {
 
   const refresh = useCallback(() => {
     refreshAll();
+
     if (activeOnly) refreshActive();
   }, [refreshAll, refreshActive, activeOnly]);
 

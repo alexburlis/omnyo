@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { removeTree } from "../src/remove-tree.js";
 
 const roots: string[] = [];
+
 afterEach(async () => {
   for (const root of roots.splice(0)) await removeTree(root);
 });
@@ -12,6 +13,7 @@ afterEach(async () => {
 async function createRoot(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "remove-tree-"));
   roots.push(root);
+
   return root;
 }
 

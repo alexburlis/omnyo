@@ -74,6 +74,7 @@ describe("omnyo status command output", () => {
     const unreachable = vi.fn(async () => {
       throw new TypeError("fetch failed");
     });
+
     const pluginsError = vi.fn(async () => {
       throw new Error("plugins should not surface when server is unreachable");
     });

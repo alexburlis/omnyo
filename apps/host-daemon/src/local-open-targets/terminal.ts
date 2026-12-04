@@ -246,6 +246,7 @@ async function writeTerminalLaunchScript(command: string[]): Promise<string> {
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "omnyo-terminal-open-"),
   );
+
   const scriptPath = path.join(directory, "open.sh");
 
   await fs.writeFile(
@@ -263,6 +264,7 @@ export async function buildMacTerminalRemoteSshOpenArgs(
   const scriptPath = await writeTerminalLaunchScript(
     buildRemoteTerminalSshArgs(args),
   );
+
   const command = escapeAppleScriptString(
     buildShellCommand(["/bin/sh", scriptPath]),
   );

@@ -16,6 +16,7 @@ const base = {
 
 function observePropertyReads<Row extends object>(row: Row) {
   const reads = new Set<string | symbol>();
+
   const input = new Proxy(row, {
     get(target, key, receiver) {
       reads.add(key);
@@ -37,6 +38,7 @@ describe("timeline row validation", () => {
       completedAt: 110,
       children: null,
     };
+
     const { input, reads } = observePropertyReads(turn);
 
     expect(timelineRowSchema.parse(input)).toEqual(turn);
@@ -55,6 +57,7 @@ describe("timeline row validation", () => {
       queries: ["schema validation"],
       completedAt: 111,
     };
+
     const { input, reads } = observePropertyReads(search);
 
     expect(timelineWorkRowSchema.parse(input)).toEqual(search);

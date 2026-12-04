@@ -21,11 +21,13 @@ function seedArchivableCodexThread(harness: TestAppHarness) {
     environment: { path: "/tmp/archive-provider-failure", status: "ready" },
     thread: { status: "idle", providerId: "codex" },
   });
+
   seedThreadIdentity(harness.deps, {
     environmentId: environment.id,
     threadId: thread.id,
     providerThreadId: "provider-archive-failure",
   });
+
   return thread;
 }
 
@@ -38,7 +40,9 @@ async function archive(
     `/api/v1/threads/${threadId}/archive-all`,
     { method: "POST" },
   );
+
   expect(response.status).toBe(200);
+
   return waitForQueuedCommandAfter(
     harness,
     after?.row.cursor ?? -1,
@@ -49,10 +53,12 @@ async function archive(
 
 async function unarchive(harness: TestAppHarness, threadId: string) {
   const archivedAt = getThread(harness.db, threadId)?.archivedAt;
+
   const response = await harness.app.request(
     `/api/v1/threads/${threadId}/unarchive`,
     { method: "POST" },
   );
+
   expect(response.status).toBe(200);
   await reportQueuedCommandSuccess(
     harness,
@@ -92,12 +98,15 @@ describe("provider archive failure", () => {
             detail: "thread already has an active writer",
           },
         ]);
+
       const timeline = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
       );
+
       const { rows } = (await timeline.json()) as {
         rows: { systemKind?: string; title?: string; detail?: string }[];
       };
+
       expect(rows.filter((row) => row.systemKind === "error")).toEqual([
         expect.objectContaining({
           title:

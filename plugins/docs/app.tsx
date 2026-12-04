@@ -165,13 +165,16 @@ function dirname(value: string): string {
 
 function documentLinkPath(notePath: string, href: string): string | null {
   if (/^[/#?]/.test(href) || href.includes("\\")) return null;
+
   try {
     const target = new URL(
       href,
       `https://docs.invalid/${encodePath(notePath)}`,
     );
+
     if (target.search || target.hash) return null;
     const path = decodeURIComponent(target.pathname.slice(1));
+
     return /\.(md|mdx|markdown)$/i.test(path) ? path : null;
   } catch {
     return null;
@@ -550,6 +553,7 @@ function TiptapEditor(props: {
   const navigate = experimental_useAppNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+
   const {
     initialValue,
     previewBaseUrl,
@@ -657,8 +661,10 @@ function TiptapEditor(props: {
               relative: (href) => {
                 const path = documentLinkPath(latest.current.notePath, href);
                 const openDocument = latest.current.onOpenDocument;
+
                 if (path === null || !openDocument) return false;
                 openDocument(path);
+
                 return true;
               },
             }),

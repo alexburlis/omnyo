@@ -12,12 +12,14 @@ it("reads the timeline high-water mark once for a cached latest page", async () 
     const expected = await warm.json();
 
     let cached!: Response;
+
     const executions = await recordStatementExecutionsAsync(
       harness.deps.db.$client,
       async () => {
         cached = await harness.app.request(url);
       },
     );
+
     expect(cached.status, await cached.clone().text()).toBe(200);
     expect(await cached.json()).toEqual(expected);
 
@@ -27,6 +29,7 @@ it("reads the timeline high-water mark once for a cached latest page", async () 
         sql ===
           'select "sequence" from "events" where "events"."thread_id" = ? order by "events"."sequence" desc limit ?',
     );
+
     expect(highWaterMarkReads).toHaveLength(1);
   });
 });

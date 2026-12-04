@@ -198,11 +198,14 @@ describe("application menu", () => {
 
   it("registers unshifted Control+Equals to zoom the focused page on Windows and Linux", () => {
     const zoomFocusedPage = vi.fn();
+
     const template = buildApplicationMenuTemplate(
       menuArgs(vi.fn(), { isMac: false, zoomFocusedPage }),
     );
+
     const viewMenu = template.find((item) => item.label === "View");
     const submenu = viewMenu?.submenu as MenuItemConstructorOptions[];
+
     const shortcut = submenu.find(
       (item) => item.accelerator === "CommandOrControl+=",
     );

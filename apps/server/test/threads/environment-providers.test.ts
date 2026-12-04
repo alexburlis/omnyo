@@ -3119,8 +3119,10 @@ it.each([
       const { host } = seedHostSession(harness.deps, {
         id: "host-unavailable-default-provider",
       });
+
       seedPrimaryHost(harness.deps, host.id);
       let projectId = PERSONAL_PROJECT_ID;
+
       if (personal) {
         ensurePersonalProject(harness.db);
       } else {
@@ -3129,6 +3131,7 @@ it.each([
           path: WORKSPACE_PATH,
         }).project.id;
       }
+
       setPluginEnvironmentProviderBridge(undefined);
 
       await expect(

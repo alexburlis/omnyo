@@ -8,11 +8,17 @@ import { TunnelSession } from "../src/session.js";
 const PAYLOAD_BYTES = 1024 * 1024;
 
 let origin: Server;
+
 let originWs: WebSocketServer;
+
 let gate: WebSocketServer;
+
 let tunnel: NodeWebSocket;
+
 let session: TunnelSession;
+
 let gateSocket: NodeWebSocket;
+
 let wireBytes = 0;
 
 function port(server: Server | WebSocketServer): number {
@@ -77,7 +83,9 @@ beforeAll(async () => {
 afterAll(async () => {
   session.dispose();
   tunnel.terminate();
+
   for (const client of gate.clients) client.terminate();
+
   for (const client of originWs.clients) client.terminate();
   await new Promise<void>((resolve) => gate.close(() => resolve()));
   originWs.close();

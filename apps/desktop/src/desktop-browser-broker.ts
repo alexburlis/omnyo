@@ -207,8 +207,10 @@ export function createDesktopBrowserBroker(args: {
   const unsubscribeManager = args.manager.subscribeAutomationTabs((opened) => {
     if (opened) adoptIntoOpenerLease(opened);
     changed();
+
     if (!opened || hostId === null) return;
     const instance = instanceForWindow(opened.hostWebContentsId);
+
     if (instance) reveal(instance, opened.threadId, opened.tabId);
   });
 

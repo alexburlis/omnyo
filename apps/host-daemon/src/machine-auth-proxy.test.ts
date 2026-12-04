@@ -81,6 +81,7 @@ async function listenWithStalledTlsHandshakes(stalled: number): Promise<{
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => undefined);
+
     if (connections <= stalled) socket.resume();
     else tlsServer.emit("connection", socket);
   });

@@ -266,6 +266,7 @@ async function startHangingServer(): Promise<{
   const server = createServer(() => {});
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
+
   return {
     url: `http://127.0.0.1:${port}/`,
     close: async () => {
@@ -362,9 +363,11 @@ describe("plugin instance lifecycle on a running server", () => {
     );
 
     url.protocol = "ws:";
+
     const socket = new WebSocket(url, {
       headers: { "x-omnyo-local-token": server.localAuthToken },
     });
+
     sockets.add(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
@@ -879,9 +882,11 @@ describe("plugin instance lifecycle without cooperation", () => {
   it("contains an aborted fetch's frameless error from work a plugin started", async () => {
     const hanging = await startHangingServer();
     control().hangingUrl = hanging.url;
+
     const uncaught = withUncaughtExceptions((error) =>
       service.handleUncaughtException(error),
     );
+
     try {
       await service.runCliCommand("lifecycle", ["abort-fetch"], {});
 
@@ -901,8 +906,10 @@ describe("plugin instance lifecycle without cooperation", () => {
 
   it("does not claim a frameless error from work no plugin started", async () => {
     const hanging = await startHangingServer();
+
     try {
       const controller = new AbortController();
+
       const error = await new Promise<unknown>((resolve) => {
         fetch(hanging.url, { signal: controller.signal }).catch(resolve);
         setTimeout(() => controller.abort(), 20);

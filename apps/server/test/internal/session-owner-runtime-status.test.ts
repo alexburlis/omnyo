@@ -292,11 +292,13 @@ describe("host thread runtime status notifications", () => {
         fixture: small,
         status: "active",
       });
+
       const smallArchivedActiveThreadId = seedThread(harness.deps, {
         projectId: small.projectId,
         environmentId: small.environmentId,
         status: "active",
       }).id;
+
       archiveThread(harness.db, harness.hub, smallArchivedActiveThreadId);
 
       const largeIdleThreadIds = seedHostThreads(harness, {
@@ -314,22 +316,26 @@ describe("host thread runtime status notifications", () => {
       markThreadDeleted(harness.db, harness.hub, {
         threadId: deletedActiveThread.id,
       });
+
       const archivedIdleThreadIds = seedHostThreads(harness, {
         count: 300,
         fixture: large,
         status: "idle",
       });
+
       const archivedActiveThreadId = seedThread(harness.deps, {
         projectId: large.projectId,
         environmentId: large.environmentId,
         status: "active",
       }).id;
+
       for (const threadId of [
         ...archivedIdleThreadIds,
         archivedActiveThreadId,
       ]) {
         archiveThread(harness.db, harness.hub, threadId);
       }
+
       harness.hub.notifyThread(
         small.activeThreadId,
         ["status-changed"],

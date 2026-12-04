@@ -207,22 +207,29 @@ describe("public project attachments", () => {
       const { host } = seedHostSession(harness.deps, {
         id: "host-long-attachment-name",
       });
+
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
       });
+
       const response = await upload(
         harness.app,
         project.id,
         new File(["long name"], filename),
       );
+
       expect(response.status).toBe(201);
+
       const uploaded = uploadedPromptAttachmentSchema.parse(
         await readJson(response),
       );
+
       expect(uploaded.name).toBe(filename);
+
       const content = await harness.app.request(
         `/api/v1/projects/${project.id}/attachments/content?path=${encodeURIComponent(uploaded.path)}`,
       );
+
       await expect(content.text()).resolves.toBe("long name");
     });
   });

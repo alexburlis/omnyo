@@ -1480,16 +1480,19 @@ describe("generated thread titles", () => {
         const { host } = seedHostSession(harness.deps, {
           id: "host-text-attachment-title",
         });
+
         const { project } = seedProjectWithSource(harness.deps, {
           hostId: host.id,
           path: "/tmp/text-attachment-title-project",
         });
+
         const environment = seedEnvironment(harness.deps, {
           hostId: host.id,
           projectId: project.id,
           path: "/tmp/text-attachment-title-project",
           status: "ready",
         });
+
         const attachment = await storeAttachment(
           harness.deps.db,
           harness.deps.config.dataDir,
@@ -1510,6 +1513,7 @@ describe("generated thread titles", () => {
         expect(getThread(harness.db, thread.id)?.titleFallback).toBe(
           titleFallback,
         );
+
         if (title === null) {
           await new Promise((resolve) => setTimeout(resolve, 50));
           expect(getThread(harness.db, thread.id)?.title).toBeNull();

@@ -260,10 +260,12 @@ describe("pending interactions", () => {
     const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "interrupt-host" });
     const otherHost = upsertHost(db, noopNotifier, { name: "other-host" });
+
     const { project } = createProject(db, noopNotifier, {
       name: "interrupt-project",
       source: { type: "local_path", hostId: host.id, path: "/tmp/interrupt" },
     });
+
     const environmentOn = (hostId: string, path: string) =>
       createEnvironment(db, noopNotifier, {
         providerOwnsPath: false,
@@ -272,18 +274,23 @@ describe("pending interactions", () => {
         path,
         status: "ready",
       });
+
     const environment = environmentOn(host.id, "/tmp/interrupt-host");
+
     const otherEnvironment = environmentOn(
       otherHost.id,
       "/tmp/interrupt-other",
     );
+
     const newThread = (environmentId: string) =>
       createThread(db, noopNotifier, {
         projectId: project.id,
         environmentId,
         providerId: "codex",
       }).id;
+
     let request = 0;
+
     const providerInteraction = (threadId: string) =>
       createPendingInteraction(db, {
         threadId,
@@ -293,6 +300,7 @@ describe("pending interactions", () => {
         providerRequestId: `request-${(request += 1)}`,
         payload: commandApprovalPayload("git push", `item-${request}`),
       });
+
     const pluginInteraction = (threadId: string) =>
       createPendingInteraction(db, {
         threadId,
@@ -332,6 +340,7 @@ describe("pending interactions", () => {
     const listed = listHostThreadIdsWithInterruptiblePendingInteractions(db, {
       hostId: host.id,
     });
+
     const interrupted = interruptPendingInteractionsForThreadIds(db, {
       statusReason: "Host daemon disconnected",
       threadIds: [

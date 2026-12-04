@@ -14,6 +14,7 @@ afterEach(() => {
   for (let index = 0; index <= MAX_PARKED_TERMINAL_RUNTIMES; index += 1) {
     evictTerminalRuntime(`term_${index}`);
   }
+
   evictTerminalRuntime("term_a");
 });
 
@@ -40,14 +41,17 @@ it("disposes the least recently parked runtime beyond the cap", () => {
     { length: MAX_PARKED_TERMINAL_RUNTIMES + 1 },
     makeRuntime,
   );
+
   runtimes.forEach((runtime, index) => {
     parkTerminalRuntime(`term_${index}`, runtime);
   });
   expect(runtimes[0]?.dispose).toHaveBeenCalledTimes(1);
   expect(takeParkedTerminalRuntime("term_0")).toBeNull();
+
   for (const runtime of runtimes.slice(1)) {
     expect(runtime.dispose).not.toHaveBeenCalled();
   }
+
   expect(
     takeParkedTerminalRuntime(`term_${MAX_PARKED_TERMINAL_RUNTIMES}`),
   ).toBe(runtimes[MAX_PARKED_TERMINAL_RUNTIMES]);

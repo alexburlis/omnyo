@@ -16,11 +16,13 @@ const EXEC_START =
 describe("ServerMoveService.updateServiceDefinition", () => {
   it("adds the installer's OOM settings to a unit written before them and reloads systemd without a restart", async () => {
     const fixture = await createFixture({ env: {} });
+
     const unitPath = await writeSystemdUnit({
       homeDir: fixture.homeDir,
       dataDir: fixture.dataDir,
       execStart: EXEC_START,
     });
+
     const modeBefore = (await stat(unitPath)).mode & 0o777;
 
     await fixture.service.updateServiceDefinition();
@@ -42,11 +44,13 @@ describe("ServerMoveService.updateServiceDefinition", () => {
 
   it("keeps the added settings and reports the failure when systemctl daemon-reload fails", async () => {
     const fixture = await createFixture({ env: {} });
+
     const unitPath = await writeSystemdUnit({
       homeDir: fixture.homeDir,
       dataDir: fixture.dataDir,
       execStart: EXEC_START,
     });
+
     const service = fixture.createService({
       runCommand: async () => {
         throw new Error("Failed to connect to bus");
@@ -69,10 +73,12 @@ describe("ServerMoveService.updateServiceDefinition", () => {
       env: {},
       serverUrl: "http://old-server:38886",
     });
+
     await writeFile(
       join(fixture.dataDir, "config.json"),
       JSON.stringify({ serverUrl: "http://old-server:38886" }),
     );
+
     const unitPath = await writeSystemdUnit({
       homeDir: fixture.homeDir,
       dataDir: fixture.dataDir,
@@ -106,15 +112,18 @@ describe("ServerMoveService.updateServiceDefinition", () => {
 
   it("keeps an OOM policy that the unit already sets", async () => {
     const fixture = await createFixture({ env: {} });
+
     const unitPath = await writeSystemdUnit({
       homeDir: fixture.homeDir,
       dataDir: fixture.dataDir,
       execStart: EXEC_START,
     });
+
     const content = (await readFile(unitPath, "utf8")).replace(
       "Restart=always",
       "Restart=always\nOOMPolicy=stop\nManagedOOMPreference=none",
     );
+
     await writeFile(unitPath, content);
 
     await fixture.service.updateServiceDefinition();
@@ -127,11 +136,13 @@ describe("ServerMoveService.updateServiceDefinition", () => {
     const fixture = await createFixture({
       env: { OMNYO_SERVER_MOVE_SERVICE_MANAGER: "none" },
     });
+
     const unitPath = await writeSystemdUnit({
       homeDir: fixture.homeDir,
       dataDir: fixture.dataDir,
       execStart: EXEC_START,
     });
+
     const content = await readFile(unitPath, "utf8");
 
     await fixture.service.updateServiceDefinition();

@@ -188,6 +188,7 @@ describe("NotificationHub", () => {
     const hub = new NotificationHub();
     const socket = createMockHubSocket();
     const parse = vi.spyOn(terminalServerMessageSchema, "parse");
+
     const output = {
       type: "output" as const,
       chunk: { seq: 0, dataBase64: "aGVsbG8=" },

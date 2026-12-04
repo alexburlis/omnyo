@@ -188,12 +188,14 @@ function renderSidebarAtThread(threadIds: readonly string[]) {
     `/projects/proj_1/threads/${threadIds[0]}`,
   );
   const queryClient = new QueryClient();
+
   for (const id of threadIds) {
     queryClient.setQueryData(
       threadQueryKey(id),
       makeThreadResponse({ id, projectId: "proj_1" }),
     );
   }
+
   render(
     <QueryClientProvider client={queryClient}>
       <Provider store={createStore()}>
@@ -208,18 +210,22 @@ function renderSidebarAtThread(threadIds: readonly string[]) {
     </QueryClientProvider>,
   );
   const rowClicks = vi.fn();
+
   for (const row of document.querySelectorAll<HTMLElement>(
     "[data-sidebar-thread-id]",
   )) {
     row.checkVisibility = () => true;
     row.addEventListener("click", rowClicks);
   }
+
   return rowClicks;
 }
 
 function runCommand(command: string): boolean {
   const handler = commands.handlers.get(command);
+
   if (handler === undefined) throw new Error(`No ${command} handler`);
+
   return handler();
 }
 

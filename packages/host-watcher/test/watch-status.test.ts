@@ -889,6 +889,7 @@ describe.sequential("watchWorkspaceStatus", () => {
     const repoPath = await initRepo(
       await fs.realpath(await makeTempDir("omnyo-workspace-repo-")),
     );
+
     await fs.writeFile(path.join(repoPath, ".gitignore"), "dist/\n", "utf8");
     await runGit({ args: ["add", ".gitignore"], cwd: repoPath });
     await runGit({ args: ["commit", "-m", "Ignore dist"], cwd: repoPath });
@@ -953,6 +954,7 @@ describe.sequential("watchWorkspaceStatus", () => {
     const repoPath = await initRepo(
       await fs.realpath(await makeTempDir("omnyo-workspace-repo-")),
     );
+
     await fs.writeFile(path.join(repoPath, ".gitignore"), "dist/\n", "utf8");
     await runGit({ args: ["add", ".gitignore"], cwd: repoPath });
     await runGit({ args: ["commit", "-m", "Ignore dist"], cwd: repoPath });
@@ -1046,6 +1048,7 @@ describe.sequential("watchWorkspaceStatus", () => {
       const repoPath = await initRepo(
         await fs.realpath(await makeTempDir("omnyo-workspace-repo-")),
       );
+
       await fs.mkdir(path.dirname(path.join(repoPath, ignoreFile)), {
         recursive: true,
       });

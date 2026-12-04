@@ -188,9 +188,11 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   }, [filters.labelNames, labelOptions, labels.data]);
 
   const tasksQuery = useListTasks(projectId, activeOnly);
+
   const edits = useListTaskEdits(tasksQuery.data, (message) =>
     toast.error(message),
   );
+
   const allEditedTasks = useMemo(
     () =>
       tasksQuery.data === undefined
@@ -198,10 +200,12 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         : editedTasks(tasksQuery.data, edits.entries),
     [tasksQuery.data, edits.entries],
   );
+
   const topLevelTasks = useMemo(
     () => allEditedTasks?.filter((task) => task.parentTaskId === null),
     [allEditedTasks],
   );
+
   const allChildrenByParent = useMemo(
     () => childrenByParent(allEditedTasks ?? []),
     [allEditedTasks],
@@ -293,6 +297,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   );
 
   const activeIds = tasksQuery.activeIds;
+
   const matchCriteria = useMemo(
     (): TaskMatchCriteria => ({
       statuses: filters.statuses,
@@ -303,10 +308,12 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     }),
     [filters.statuses, filters.priorities, labelIds, activeIds],
   );
+
   const { visible: visibleChildren, totals: childTotals } = useMemo(
     () => childrenForList(allChildrenByParent, matchCriteria, sort),
     [allChildrenByParent, matchCriteria, sort],
   );
+
   const displayTasks = useMemo(
     () =>
       topLevelTasks === undefined
@@ -314,6 +321,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         : displayRows(topLevelTasks, matchCriteria, visibleChildren),
     [topLevelTasks, matchCriteria, visibleChildren],
   );
+
   const taskCount = useMemo(
     () =>
       displayTasks === undefined
@@ -326,11 +334,13 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     () =>
       groupTasksByStatus(sortTasks(displayTasks ?? [], sort)).map((group) => {
         let windowCount = group.tasks.length;
+
         for (const task of group.tasks) {
           if (!parentIsOpen(task.id, expanded, matchCriteria, visibleChildren))
             continue;
           windowCount += visibleChildren.get(task.id)?.length ?? 0;
         }
+
         return { ...group, count: group.tasks.length, windowCount };
       }),
     [displayTasks, sort, expanded, matchCriteria, visibleChildren],
@@ -501,6 +511,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
           }
 
           index += 1;
+
           if (!childrenOpen) continue;
 
           for (const child of visibleChildren.get(task.id) ?? []) {

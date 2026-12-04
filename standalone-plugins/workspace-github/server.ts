@@ -1650,6 +1650,7 @@ export default async function plugin(api: PluginApi) {
       const excludedCanonical = new Set(
         exclusions.map((excluded) => canonicalRepo(excluded).toLowerCase()),
       );
+
       const excludedNames = new Set<string>([
         ...exclusions.map((excluded) => excluded.toLowerCase()),
         ...excludedCanonical,

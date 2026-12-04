@@ -633,10 +633,12 @@ function revealTerminalReplay(
   ) {
     return;
   }
+
   replay.renderSubscription?.dispose();
   replay.renderSubscription = terminal.onRender(() => {
     replay.renderSubscription?.dispose();
     replay.renderSubscription = null;
+
     if (version === replay.version) {
       replay.screen.style.removeProperty("visibility");
     }
@@ -654,8 +656,10 @@ function observeTerminalReplayQueries(
     queueMicrotask(() => {
       replayWriteState.suppressingReply = false;
     });
+
     return false;
   };
+
   for (const identifier of [
     { final: "c" },
     { prefix: ">", final: "c" },
@@ -669,10 +673,12 @@ function observeTerminalReplayQueries(
   ]) {
     terminal.parser.registerCsiHandler(identifier, observeQuery);
   }
+
   terminal.parser.registerDcsHandler(
     { intermediates: "$", final: "q" },
     observeQuery,
   );
+
   for (const identifier of [4, 10, 11, 12]) {
     terminal.parser.registerOscHandler(identifier, observeQuery);
   }
@@ -782,6 +788,7 @@ function handleTerminalServerMessage({
     case "attached":
       onSessionChange?.(message.session);
       replay.nextSeq = message.nextSeq;
+
       if (message.replayStartSeq < message.nextSeq) {
         hideTerminalReplay(replay);
       } else if (replay.screen.style.visibility === "hidden") {
@@ -806,6 +813,7 @@ function handleTerminalServerMessage({
         isReplay: message.chunk.seq < replay.nextSeq,
         onParsed: () => {
           acknowledgeOutput(nextSeq);
+
           if (nextSeq >= replay.nextSeq) {
             revealTerminalReplay(replay, terminal, version);
           }
@@ -915,6 +923,7 @@ function applyTerminalTheme(
   if (runtime.themeKey === themeKey) {
     return;
   }
+
   runtime.themeKey = themeKey;
   applyTerminalFontFamily(
     runtime.terminal,
@@ -928,10 +937,13 @@ function takeParkedThreadTerminalRuntime(
   terminalId: string,
 ): TerminalRuntime | null {
   const parked = takeParkedTerminalRuntime(terminalId);
+
   if (parked instanceof TerminalRuntime) {
     return parked;
   }
+
   parked?.dispose();
+
   return null;
 }
 
@@ -1014,11 +1026,13 @@ function mountThreadTerminal({
     fitTerminal();
     runtime.scheduleFit = scheduleFit;
     applyTerminalTheme(runtime, live.themeKey, scheduleFit);
+
     if (runtime.fontsLoadedWhileParked) {
       runtime.fontsLoadedWhileParked = false;
       forceTerminalFontMeasurement(runtime.terminal);
       scheduleFit();
     }
+
     scheduleFitRef.current = scheduleFit;
     const currentActiveElement = document.activeElement;
 
@@ -1079,15 +1093,19 @@ function mountThreadTerminal({
     }
 
     let runtimeDisposed = false;
+
     const replayWriteState: TerminalReplayWriteState = {
       suppressedWriteCount: 0,
       suppressingReply: false,
     };
+
     let connectionNoticeTimeout: ReturnType<typeof setTimeout> | null = null;
     let selectionAnimationFrame: number | null = null;
     const live = () => runtime.live.current;
+
     const showConnectionNotice = (notice: TerminalConnectionNotice | null) => {
       runtime.connectionNotice = notice;
+
       if (!runtime.parked) {
         live().setConnectionNotice(notice);
       }
@@ -1106,6 +1124,7 @@ function mountThreadTerminal({
     element.style.width = "100%";
     element.style.height = "100%";
     const themeKey = liveRef.current.themeKey;
+
     const terminal = new Terminal({
       allowProposedApi: TERMINAL_ALLOW_PROPOSED_API,
       convertEol: true,
@@ -1116,6 +1135,7 @@ function mountThreadTerminal({
       scrollback: 10_000,
       theme: buildTerminalTheme(),
     });
+
     terminal.attachCustomKeyEventHandler(
       createTerminalAppCommandKeyHandler((event) =>
         live().dispatchAppCommandKeyRef.current(event),
@@ -1155,15 +1175,18 @@ function mountThreadTerminal({
     containerElement.appendChild(element);
     terminal.open(element);
     const screen = element.querySelector<HTMLElement>(".xterm-screen");
+
     if (screen === null) {
       throw new Error("Terminal screen is unavailable");
     }
+
     const replay: TerminalReplayState = {
       nextSeq: 0,
       version: 0,
       screen,
       renderSubscription: null,
     };
+
     observeTerminalReplayQueries(terminal, replayWriteState);
     const lateImeInputDisposable = forwardLateImeInput(terminal);
 
@@ -1231,6 +1254,7 @@ function mountThreadTerminal({
         if (isTerminalEndedMessage(message)) {
           runtime.ended = true;
         }
+
         handleTerminalServerMessage({
           acknowledgeOutput: (nextSeq) => transport.acknowledgeOutput(nextSeq),
           message,
@@ -1256,12 +1280,14 @@ function mountThreadTerminal({
     });
 
     const fontSet = document.fonts;
+
     const stopObservingFonts =
       fontSet === undefined
         ? () => undefined
         : observeTerminalFontLoading(fontSet, () => {
             if (runtime.scheduleFit === null) {
               runtime.fontsLoadedWhileParked = true;
+
               return;
             }
 
@@ -1274,13 +1300,16 @@ function mountThreadTerminal({
         if (runtimeDisposed) {
           return;
         }
+
         runtimeDisposed = true;
         stopObservingFonts();
         clearConnectionNoticeTimeout();
+
         if (selectionAnimationFrame !== null) {
           window.cancelAnimationFrame(selectionAnimationFrame);
           selectionAnimationFrame = null;
         }
+
         replay.renderSubscription?.dispose();
         lateImeInputDisposable.dispose();
         transport.dispose();
@@ -1303,6 +1332,7 @@ function mountThreadTerminal({
 
     terminal.onData((data) => {
       const current = live();
+
       if (current.controlActiveRef.current) {
         data = applyTerminalControl(data);
         current.controlActiveRef.current = false;
@@ -1324,6 +1354,7 @@ function mountThreadTerminal({
       }
 
       const current = live();
+
       if (current.sessionStatusRef.current !== "running") {
         return;
       }
@@ -1355,6 +1386,7 @@ function mountThreadTerminal({
 
   const reused = keepAlive ? takeParkedThreadTerminalRuntime(sessionId) : null;
   let pendingAttachFrame: number | null = null;
+
   if (reused !== null) {
     pendingAttachFrame = window.requestAnimationFrame(() => {
       pendingAttachFrame = null;
@@ -1397,26 +1429,31 @@ function mountThreadTerminal({
     if (pendingAttachFrame !== null && reused !== null) {
       window.cancelAnimationFrame(pendingAttachFrame);
       pendingAttachFrame = null;
+
       if (keepRuntime(reused)) {
         parkTerminalRuntime(sessionId, reused);
       } else {
         reused.dispose();
       }
+
       return;
     }
 
     const runtime = attached;
     attached = null;
+
     if (runtime === null) {
       return;
     }
 
     runtime.scheduleFit = null;
+
     if (keepRuntime(runtime)) {
       runtime.element.remove();
       runtime.parked = true;
       runtime.transport.suspend();
       parkTerminalRuntime(sessionId, runtime);
+
       return;
     }
 
@@ -1736,6 +1773,7 @@ export function ThreadTerminalView({
     themeKey,
     updateHoveredTerminalLink,
   };
+
   const liveRef = useRef(live);
   useLayoutEffect(() => {
     liveRef.current = live;

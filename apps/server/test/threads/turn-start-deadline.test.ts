@@ -280,11 +280,13 @@ describe("turn start deadline", () => {
       const fixture = seedIdleThread(harness, 14);
       const startedAt = Date.now();
       await sendTurnThatNeverStarts(harness, fixture, "Run a check");
+
       const context = {
         threadId: fixture.thread.id,
         environmentId: fixture.environment.id,
         providerThreadId: fixture.providerThreadId,
       };
+
       const foregroundId = "turn-check";
       const delegatedId = "turn-worker";
       const foreground = turnScope(foregroundId);
@@ -355,9 +357,11 @@ describe("turn start deadline", () => {
       });
 
       const sweepTime = startedAt + TURN_START_DEADLINE_MS + 30_000;
+
       if (evidence !== "only old foreground output") {
         vi.setSystemTime(sweepTime - 2_000);
       }
+
       seedEvent(harness.deps, {
         ...context,
         sequence: 104,

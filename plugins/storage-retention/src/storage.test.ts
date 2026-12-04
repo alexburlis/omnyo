@@ -2732,6 +2732,7 @@ it("clears a thread's workspace and deletes its environment once no live thread 
       "scratch",
       path.join("scratch", "src.ts"),
     ]);
+
     for (const name of ["thr_gone", "thr_lonely"])
       await expect(fs.stat(path.join(root, name))).rejects.toThrow("ENOENT");
     expect(deleted).toEqual(["env_done", "env_orphaned"]);

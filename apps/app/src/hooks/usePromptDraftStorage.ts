@@ -594,6 +594,7 @@ export function usePromptDraftInputThreadIds(
   }, [threads]);
 
   const [subscriptions, setSubscriptions] = useState(nextSubscriptions);
+
   if (
     subscriptions.length !== nextSubscriptions.length ||
     subscriptions.some(

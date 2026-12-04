@@ -18,10 +18,14 @@ export function handleEditorLinkClick(
   )
     return false;
   const href = event.target.closest("a[href]")?.getAttribute("href");
+
   if (!href) return false;
+
   const handled = URL_SCHEME.test(href)
     ? open.url(href)
     : (open.relative?.(href) ?? false);
+
   if (handled) event.preventDefault();
+
   return handled;
 }

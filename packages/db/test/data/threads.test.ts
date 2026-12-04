@@ -1622,30 +1622,37 @@ describe("threads", () => {
     ) => {
       const thread = newThread(db, project.id, { environmentId });
       db.update(threads).set({ status }).where(eq(threads.id, thread.id)).run();
+
       if (state === "archived") archiveThread(db, noopNotifier, thread.id);
+
       if (state === "deleted") {
         markThreadDeleted(db, noopNotifier, { threadId: thread.id });
       }
+
       return thread.id;
     };
 
     const liveIdle = createHostThread(environment.id, "idle", "live");
     const liveActive = createHostThread(environment.id, "active", "live");
+
     const liveOnDestroyedEnvironment = createHostThread(
       destroyedEnvironment.id,
       "idle",
       "live",
     );
+
     const archivedActive = createHostThread(
       environment.id,
       "active",
       "archived",
     );
+
     const archivedStopping = createHostThread(
       environment.id,
       "stopping",
       "archived",
     );
+
     createHostThread(environment.id, "idle", "archived");
     createHostThread(environment.id, "error", "archived");
     createHostThread(environment.id, "active", "deleted");

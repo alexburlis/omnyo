@@ -398,15 +398,18 @@ describe("child provider failures", () => {
         harness,
         "active",
       );
+
       seedTurnStarted(harness.deps, {
         environmentId: environment.id,
         threadId: child.id,
         turnId: "refused-turn",
       });
+
       const refusal =
         "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.";
 
       vi.useFakeTimers();
+
       const response = await harness.app.request("/internal/session/events", {
         method: "POST",
         headers: internalAuthHeaders(harness),
@@ -443,6 +446,7 @@ describe("child provider failures", () => {
           ]),
         }),
       });
+
       expect(response.status).toBe(200);
       await vi.advanceTimersByTimeAsync(2_000);
 
@@ -452,9 +456,11 @@ describe("child provider failures", () => {
         ]),
       );
       const [request] = parentSystemRequests(harness, parent.id);
+
       const text = request?.input
         .map((part) => (part.type === "text" ? part.text : ""))
         .join("");
+
       expect(text).toContain(
         `failed: ${refusal} (policy, cyberPolicy).\n\nReview the thread before deciding next steps.`,
       );

@@ -234,9 +234,11 @@ describe("third-party marketplaces", () => {
       cwd: repo,
     });
     await run("git", ["commit", "-qm", "unreachable blob"], { cwd: repo });
+
     const blob = (
       await run("git", ["rev-parse", `HEAD:${path}`], { cwd: repo })
     ).stdout.trim();
+
     await rm(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
     await expect(
       run("git", [
@@ -398,22 +400,27 @@ describe("third-party marketplaces", () => {
 
     it("refreshes an unchanged ref from the stored catalog without fetching the repository", async () => {
       const warnings: string[] = [];
+
       const catalog = service({
         fetch: marketplaceFetch({}),
         warn: (message) => warnings.push(message),
       });
+
       const added = await catalog.addMarketplace({
         source: `git:${repo}@main`,
         subdirectory: null,
       });
+
       const icon = getPluginMarketplaceIcon(db, "acme-plugins", "notes");
       expect(icon?.contentHash).toEqual(expect.any(String));
       const objects = join(repo, ".git", "objects");
+
       for (const fanout of await readdir(objects)) {
         if (/^[0-9a-f]{2}$/u.test(fanout)) {
           await rm(join(objects, fanout), { recursive: true });
         }
       }
+
       await expect(
         run("git", ["clone", "--quiet", repo, join(dataDir, "full-clone")]),
       ).rejects.toThrow(/nonexistent object/u);
@@ -445,10 +452,12 @@ describe("third-party marketplaces", () => {
       await allowPartialClones(repo);
       await useGitUrlRewrite(UNREACHABLE_GIT_URL, `file://${repo}`);
       const catalog = service({ fetch: marketplaceFetch({}) });
+
       const added = await catalog.addMarketplace({
         source: `git:${UNREACHABLE_GIT_URL}@main`,
         subdirectory: null,
       });
+
       await mkdir(join(repo, "icons", "status"), { recursive: true });
       await writeFile(join(repo, "icons", "status", "status.svg"), OTHER_SVG);
       await writeFile(
@@ -777,6 +786,7 @@ describe("third-party marketplaces", () => {
         });
         await run("git", ["commit", "-qm", "catalog"], { cwd: repo });
         const warnings: string[] = [];
+
         const catalog = service({
           fetch: marketplaceFetch({}),
           warn: (message) => warnings.push(message),

@@ -105,11 +105,14 @@ function nextFrame(): Promise<void> {
 
 async function mountTerminal(keepAlive: boolean) {
   const view = renderTerminal(keepAlive);
+
   const xterm = await waitFor(() => {
     const element = view.container.querySelector(".xterm");
     expect(element).not.toBeNull();
+
     return element!;
   });
+
   return { view, xterm };
 }
 
@@ -123,6 +126,7 @@ function captureOpenedTerminals(): Terminal[] {
     opened.push(this);
     open.call(this, parent);
   });
+
   return opened;
 }
 
@@ -178,9 +182,11 @@ it("sends app command keys of a remounted parked terminal to the new view", asyn
   state.dispatchAppCommandKey = dispatch;
   const second = renderTerminal(true);
   await nextFrame();
+
   const textarea = second.container.querySelector<HTMLTextAreaElement>(
     ".xterm-helper-textarea",
   );
+
   expect(textarea).not.toBeNull();
   fireEvent.keyDown(textarea!, { key: "F5", code: "F5", keyCode: 116 });
   expect(dispatch).toHaveBeenCalledTimes(1);
@@ -224,6 +230,7 @@ it("applies a theme change made while the terminal was parked when it remounts",
   const terminal = opened[0]!;
   first.view.unmount();
   document.documentElement.style.setProperty("--sidebar", "rgb(1, 2, 3)");
+
   try {
     applyAppThemeCss(":root { --parked-theme-change: 1; }");
     renderTerminal(true);
@@ -238,10 +245,12 @@ it("applies a theme change made while the terminal was parked when it remounts",
 
 function installFontSet() {
   const listeners = new Set<(event: FontFaceSetLoadEvent) => void>();
+
   const fontSet = {
     readReads: 0,
     get ready() {
       fontSet.readReads += 1;
+
       return Promise.resolve();
     },
     addEventListener: (
@@ -268,20 +277,24 @@ function installFontSet() {
           },
         ],
       } as unknown as FontFaceSetLoadEvent;
+
       for (const listener of listeners) {
         listener(event);
       }
     },
   };
+
   Object.defineProperty(document, "fonts", {
     configurable: true,
     value: fontSet,
   });
+
   return fontSet;
 }
 
 it("does not read document.fonts.ready again when a parked terminal remounts", async () => {
   const fontSet = installFontSet();
+
   try {
     const first = await mountTerminal(true);
     expect(fontSet.readReads).toBe(1);
@@ -296,6 +309,7 @@ it("does not read document.fonts.ready again when a parked terminal remounts", a
 
 it("measures the font again on remount when fonts loaded while the terminal was parked", async () => {
   const fontSet = installFontSet();
+
   try {
     const first = await mountTerminal(true);
     await act(async () => {});

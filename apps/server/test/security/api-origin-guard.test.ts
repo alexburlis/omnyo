@@ -116,6 +116,7 @@ describe("/api/v1 browser origin guard", () => {
       baseUrl: server.baseUrl,
       localAuthToken: server.localAuthToken,
     });
+
     await expect(sdk.threads.list()).resolves.toBeDefined();
   });
 

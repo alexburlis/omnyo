@@ -5,6 +5,7 @@ import type { FetchImplementation } from "../src/response.js";
 import { createHttpTransport } from "../src/transport-http.js";
 
 const THREAD_PATH = "/api/v1/threads/thr_1";
+
 const STATUS_WAIT_PATH = `${THREAD_PATH}/status/wait`;
 
 function errorResponse(status: number, code: string): Response {
@@ -16,20 +17,26 @@ function createFakeServer() {
   const wakeups = new Set<() => void>();
   const requests: string[] = [];
   const threadResponse = () => Response.json({ id: "thr_1", status });
+
   const fetch = vi.fn<FetchImplementation>(async (input) => {
     const url = new URL(String(input));
     requests.push(url.pathname);
+
     if (url.pathname === THREAD_PATH) return threadResponse();
+
     if (url.pathname !== STATUS_WAIT_PATH) {
       return errorResponse(404, "not_found");
     }
+
     if (status !== url.searchParams.get("notStatus")) return threadResponse();
+
     return new Promise<Response>((resolve) => {
       const wake = () => {
         clearTimeout(timer);
         wakeups.delete(wake);
         resolve(threadResponse());
       };
+
       const timer = setTimeout(
         () => {
           wakeups.delete(wake);
@@ -37,9 +44,11 @@ function createFakeServer() {
         },
         Number(url.searchParams.get("waitMs")),
       );
+
       wakeups.add(wake);
     });
   });
+
   const sdk = createOmnyoSdk({
     transport: createHttpTransport({
       baseUrl: "http://omnyo.test",
@@ -47,11 +56,13 @@ function createFakeServer() {
       runtime: "node",
     }),
   });
+
   return {
     requests,
     sdk,
     setStatus(next: ThreadStatus) {
       status = next;
+
       for (const wake of [...wakeups]) wake();
     },
   };
@@ -95,12 +106,15 @@ describe("threads.wait for a status", () => {
 
   it("reports a deleted thread instead of polling it", async () => {
     let calls = 0;
+
     const fetch = vi.fn<FetchImplementation>(async (input) => {
       calls += 1;
+
       return new URL(String(input)).pathname === THREAD_PATH
         ? Response.json({ id: "thr_1", status: "active" })
         : errorResponse(404, "thread_not_found");
     });
+
     const sdk = createOmnyoSdk({
       transport: createHttpTransport({
         baseUrl: "http://omnyo.test",

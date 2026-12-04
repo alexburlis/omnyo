@@ -35,6 +35,7 @@ for (const [network, prefix] of [
 }
 
 const fakeIpIpv4Addresses = new BlockList();
+
 fakeIpIpv4Addresses.addSubnet("198.18.0.0", 15, "ipv4");
 
 const deniedMarketplaceIpv6Addresses = new BlockList();

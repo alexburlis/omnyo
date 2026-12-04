@@ -531,8 +531,10 @@ export function addMissingSystemdServiceDirectives(content: string): string {
   const nextSection = lines.findIndex(
     (line, index) => index > serviceStart && line.trim().startsWith("["),
   );
+
   const serviceEnd = nextSection === -1 ? lines.length : nextSection;
   const serviceLines = lines.slice(serviceStart + 1, serviceEnd);
+
   const missing = HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES.filter((directive) => {
     const name = directive.slice(0, directive.indexOf("="));
 

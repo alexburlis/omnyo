@@ -142,9 +142,11 @@ describe("workflow durable data", () => {
     db.close();
     db = new Database(":memory:");
     db.pragma("foreign_keys = ON");
+
     const placementMigration = migrations.findIndex((migration) =>
       migration.includes("requested_environment_id"),
     );
+
     db.exec(migrations.slice(0, placementMigration).join("\n"));
     const run = newRun();
     db.prepare(`INSERT INTO workflow_calls(id, run_id, call_index, cache_key, prompt,

@@ -228,6 +228,7 @@ export function getLastThreadErrorMessage(
 
       return `${text} (${facts.join(", ")})`;
     }
+
     default:
       return null;
   }

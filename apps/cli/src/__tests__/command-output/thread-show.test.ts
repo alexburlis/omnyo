@@ -212,6 +212,7 @@ describe("omnyo thread show command output", () => {
       providerId: "claude-code",
       status: "idle",
     });
+
     const executionOptions: domain.ResolvedThreadExecutionOptions = {
       model: "claude-haiku-5-5",
       reasoningLevel: "low",
@@ -219,8 +220,10 @@ describe("omnyo thread show command output", () => {
       permissionMode: "auto",
       source: "client/turn/requested",
     };
+
     const executionOptionsGet =
       fixtures.makeDefaultExecutionOptionsGetMock(executionOptions);
+
     stubServerApi({
       "v1.threads.:id.$get": vi.fn(async () => thread),
       "v1.threads.:id.timeline.$get": fixtures.makeEmptyTimelineGetMock(),

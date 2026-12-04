@@ -19,6 +19,7 @@ it("finishes startup recovery while a persisted machine is still being created",
       create: async () => {
         started.resolve();
         await release.promise;
+
         return { status: "created", name: "Recovered machine", resource: {} };
       },
     });
@@ -41,9 +42,11 @@ it("finishes startup recovery while a persisted machine is still being created",
       .run();
     vi.useFakeTimers();
     let recovered = false;
+
     const recovery = runStartupRecoverySweep(harness.deps).then(() => {
       recovered = true;
     });
+
     try {
       await vi.advanceTimersByTimeAsync(1_000);
       await started.promise;
@@ -58,6 +61,7 @@ it("finishes startup recovery while a persisted machine is still being created",
       await recovery;
       vi.useRealTimers();
     }
+
     await expect.poll(() => getHost(harness.db, hostId)?.phase).toBe("active");
   });
 });

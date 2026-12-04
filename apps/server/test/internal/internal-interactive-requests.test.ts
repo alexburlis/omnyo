@@ -1321,29 +1321,35 @@ describe("retained interruption delivery", () => {
       const { host, session } = seedHostSession(harness.deps, {
         id: "host-sender-needs-attention",
       });
+
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
       });
+
       const environment = seedEnvironment(harness.deps, {
         hostId: host.id,
         path: "/tmp/sender-needs-attention",
         projectId: project.id,
       });
+
       const sender = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "idle",
       });
+
       seedThreadRuntimeState(harness.deps, {
         environmentId: environment.id,
         providerThreadId: `provider-${sender.id}`,
         threadId: sender.id,
       });
+
       const otherParent = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "idle",
       });
+
       harness.db
         .update(threads)
         .set({ quiet: true })
@@ -1354,11 +1360,13 @@ describe("retained interruption delivery", () => {
         providerThreadId: `provider-${otherParent.id}`,
         threadId: otherParent.id,
       });
+
       const rootTarget = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "active",
       });
+
       const mutedChildTarget = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
@@ -1372,9 +1380,11 @@ describe("retained interruption delivery", () => {
         turnId: string,
       ) => {
         const providerThreadId = `provider-${target.id}`;
+
         const clientRequestId = encodeClientTurnRequestIdNumber({
           value: requestValue,
         });
+
         appendThreadEvent(harness.deps, {
           threadId: target.id,
           environmentId: environment.id,
@@ -1430,6 +1440,7 @@ describe("retained interruption delivery", () => {
           },
           harness,
         });
+
         expect(response.status).toBe(200);
         await expect(readJson(response)).resolves.toMatchObject({
           outcome: "created",
@@ -1445,9 +1456,11 @@ describe("retained interruption delivery", () => {
           command.type === "turn.submit" &&
           command.threadId === sender.id,
       );
+
       if (firstNotice.command.type !== "turn.submit") {
         throw new Error(`Expected turn.submit, got ${firstNotice.command.type}`);
       }
+
       expect(
         firstNotice.command.input
           .map((part) => ("text" in part ? part.text : ""))
@@ -1464,6 +1477,7 @@ describe("retained interruption delivery", () => {
         const queued = listQueuedThreadMessages(harness.db, sender.id, {
           includeClaimed: true,
         });
+
         expect(queued.map((row) => row.content).join("\n")).toContain(
           `@thread:${mutedChildTarget.id}`,
         );

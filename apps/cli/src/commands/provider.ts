@@ -318,6 +318,7 @@ function mergeAvailableModels(
   const promoted = args.selectedOnlyModels.filter(
     (model) => model.model === args.selectedModel,
   );
+
   const remaining = args.selectedOnlyModels.filter(
     (model) => model.model !== args.selectedModel,
   );

@@ -171,9 +171,11 @@ describe("personal workspace host entry", () => {
     async () => {
       const dataDir = await createDataDir();
       const harness = createHarness(dataDir);
+
       const created = await harness.experimental_call("createWorkspace", {
         pathKey: "thr_readonly",
       });
+
       const outside = join(dataDir, "..", "outside");
       const outsideDirectory = join(outside, "directory");
       const hardLinkedFile = join(outside, "hard-linked.txt");

@@ -268,12 +268,14 @@ function findRootTurnsRunningAtThreadMessages(
     .filter(([turnId]) => !delegatedTurnIds.has(turnId))
     .map(([, draft]) => draft)
     .sort((left, right) => left.startedSequence - right.startedSequence);
+
   const groupable = messages
     .filter(
       (message) =>
         message.scope.kind === "thread" && canGroupThreadMessageInTurn(message),
     )
     .sort((left, right) => left.sourceSeqStart - right.sourceSeqStart);
+
   const runningTurns = new Map<EventProjectionMessage, ProjectionTurnDraft>();
   const openTurns: ProjectionTurnDraft[] = [];
   let nextTurn = 0;

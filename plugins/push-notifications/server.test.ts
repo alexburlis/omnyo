@@ -1877,9 +1877,11 @@ describe("push sender", () => {
     });
 
     await singleRejection.addSubscription("ExponentPushToken[single]", "Single");
+
     const rejectedThread = singleRejection.setThread({
       id: "thread-single-reject",
     });
+
     await singleRejection.emitIdle(rejectedThread, "Done");
     await waitForCoalesce();
     await vi.waitFor(async () => {

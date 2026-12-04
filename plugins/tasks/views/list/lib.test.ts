@@ -125,26 +125,31 @@ function demoTask(number: number, overrides: Partial<Task> = {}): Task {
 }
 
 const demoParent = demoTask(1, { title: "Wire up the settings page" });
+
 const demoOther = demoTask(2, {
   status: "in_progress",
   title: "Ship the changelog",
 });
+
 const demoChildLayout = demoTask(3, {
   parentTaskId: demoParent.id,
   priority: "low",
   title: "Draft the layout",
 });
+
 const demoChildCanceled = demoTask(4, {
   parentTaskId: demoParent.id,
   status: "canceled",
   title: "Ask legal",
 });
+
 const demoChildPalette = demoTask(5, {
   parentTaskId: demoParent.id,
   status: "done",
   priority: "high",
   title: "Redesign the palette picker",
 });
+
 const demoTasks = [
   demoParent,
   demoOther,
@@ -320,6 +325,7 @@ describe("visible task tree", () => {
       criteria,
       visibleChildrenByParent(all, criteria, sort),
     );
+
     expect(display.map((task) => task.id)).toEqual(rows);
     expect(display.map((task) => taskMatches(task, criteria))).toEqual(
       rows.map((id) => !muted.includes(id)),
@@ -351,6 +357,7 @@ describe("listTaskCount", () => {
       criteria,
       "manual",
     );
+
     const display = displayRows([demoParent, demoOther], criteria, visible);
     expect(listTaskCount(display, criteria, visible)).toBe(expected);
   });
@@ -363,6 +370,7 @@ describe("sub-task progress", () => {
       criteria({ search: "palette" }),
       "manual",
     );
+
     expect(totals.get(demoParent.id)).toEqual({ done: 1, total: 3 });
   });
 });
@@ -370,25 +378,30 @@ describe("sub-task progress", () => {
 describe("active view rows", () => {
   it("shows an active sub-task under its muted parent and counts matching rows", () => {
     const parent = demoTask(16, { key: "TSK-16", title: "Idle parent" });
+
     const child = demoTask(17, {
       key: "TSK-17",
       title: "Active child",
       parentTaskId: parent.id,
       status: "in_progress",
     });
+
     const solo = demoTask(18, {
       id: "01HZT3ZZZZZZZZZZZZZZZZZZT3",
       key: "TSK-18",
       title: "Solo active",
       status: "in_progress",
     });
+
     const idle = demoTask(19, { key: "TSK-19", title: "Idle" });
     const active = criteria({ activeIds: new Set([child.id, solo.id]) });
+
     const visible = visibleChildrenByParent(
       childrenByParent([parent, child, solo, idle]),
       active,
       "manual",
     );
+
     const rows = displayRows([parent, solo, idle], active, visible);
     expect(rows.map((task) => task.id)).toEqual([parent.id, solo.id]);
     expect(rows.map((task) => taskMatches(task, active))).toEqual([

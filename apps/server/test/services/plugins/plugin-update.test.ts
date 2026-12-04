@@ -1445,9 +1445,11 @@ describe("plugin update service and routes", () => {
     expect(getInstalledPluginRegistration(db, "nested-updater")).toMatchObject({
       gitResolvedCommit: nextCommit,
     });
+
     const rootDir = service
       .list()
       .find((entry) => entry.id === "nested-updater")?.rootDir;
+
     if (rootDir === undefined) throw new Error("nested-updater has no rootDir");
     expect(
       await readFile(join(rootDir, "dist", "server.js"), "utf8"),
@@ -1511,9 +1513,11 @@ describe("plugin update service and routes", () => {
       ).toMatchObject({
         gitResolvedCommit: nextCommit,
       });
+
       const rootDir = service
         .list()
         .find((entry) => entry.id === "nested-updater")?.rootDir;
+
       if (rootDir === undefined)
         throw new Error("nested-updater has no rootDir");
       await stat(join(rootDir, "skills", "review", "SKILL.md"));

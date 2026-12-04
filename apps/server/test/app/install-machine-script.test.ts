@@ -390,9 +390,11 @@ function writeUnreachableUserBus(fixture: Fixture, init: string): void {
 function serviceSettingsAddedSinceFirstUnit(unit: string): string[] {
   const lines = unit.split("\n").map((line) => line.trim());
   const start = lines.indexOf("[Service]");
+
   const end = lines.findIndex(
     (line, index) => index > start && line.startsWith("["),
   );
+
   return lines
     .slice(start + 1, end === -1 ? undefined : end)
     .filter(

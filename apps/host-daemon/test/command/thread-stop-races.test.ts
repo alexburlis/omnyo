@@ -366,6 +366,7 @@ describe("deleted workspace commands", () => {
     const harness = await createRaceHarness({
       SCRIPTED_ECHO_OPTIONS: JSON.stringify(scripted),
     });
+
     harness.launch = await scriptedEchoDispatchLaunch({
       scripted: { sessionRestorable: true, ...scripted },
     });
@@ -381,17 +382,21 @@ describe("deleted workspace commands", () => {
         harness.events.some((event) => event.type === "turn/completed"),
       )
       .toBe(true);
+
     const result = await harness.manager.reapIdleProviderSessions({
       idleForMs: 0,
       nowMs: Date.now(),
     });
+
     expect(result.reapedSessions).toHaveLength(1);
     await rm(harness.workspacePath, { recursive: true });
+
     return harness;
   }
 
   it("identifies a deleted workspace instead of a missing bridge executable on submit", async () => {
     const harness = await createReapedHarness();
+
     const result = await routerCommand(
       createRaceRouter(harness),
       turnSubmitCommand(harness, {
@@ -399,6 +404,7 @@ describe("deleted workspace commands", () => {
         inputText: "hello",
       }),
     );
+
     expect(result).toMatchObject({
       ok: false,
       errorCode: "path_not_found",
@@ -429,6 +435,7 @@ describe("deleted workspace commands", () => {
 
   it("archives a deleted workspace without a cached environment", async () => {
     const harness = await createReapedHarness();
+
     const manager = new RuntimeManager({
       createRuntime: (options) =>
         createAgentRuntime({
@@ -436,6 +443,7 @@ describe("deleted workspace commands", () => {
           env: { ...options.env, ...harness.record.env },
         }),
     });
+
     managers.push(manager);
     await expect(
       dispatchCommand(
@@ -469,6 +477,7 @@ describe("deleted workspace commands", () => {
         ],
       },
     });
+
     const result = await routerCommand(
       createRaceRouter(harness),
       turnSubmitCommand(harness, {
@@ -476,6 +485,7 @@ describe("deleted workspace commands", () => {
         inputText: "hello",
       }),
     );
+
     expect(result).toMatchObject({
       ok: false,
       errorCode: "missing_executable",
@@ -493,6 +503,7 @@ describe("deleted workspace commands", () => {
         },
       ],
     });
+
     const result = await routerCommand(
       createRaceRouter(harness),
       {
@@ -505,6 +516,7 @@ describe("deleted workspace commands", () => {
         workspaceContext: { workspacePath: harness.workspacePath },
       },
     );
+
     expect(result).toMatchObject({
       ok: false,
       errorCode: "missing_executable",

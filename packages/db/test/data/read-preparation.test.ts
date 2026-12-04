@@ -45,8 +45,10 @@ interface Subject {
 
 const ids = (rows: readonly { id: string }[]) =>
   rows.map((row) => row.id).sort();
+
 const sequences = (rows: readonly { sequence: number }[]) =>
   rows.map((row) => row.sequence);
+
 const sorted = (values: readonly string[]) => [...values].sort();
 
 const eventFixture = [
@@ -263,13 +265,16 @@ const cases: {
 function seedWorld() {
   const db = createMigratedConnection();
   const host = upsertHost(db, noopNotifier, { name: "read-host" });
+
   const makeProject = (name: string) =>
     createProject(db, noopNotifier, {
       name,
       source: { type: "local_path", hostId: host.id, path: `/tmp/${name}` },
     }).project;
+
   const fullProject = makeProject("full");
   const emptyProject = makeProject("empty");
+
   const makeThread = (projectId: string, extra: Partial<CreateThreadInput>) =>
     createThread(db, noopNotifier, {
       projectId,
@@ -279,17 +284,21 @@ function seedWorld() {
     });
 
   const parent = makeThread(fullProject.id, {});
+
   const children = [
     makeThread(fullProject.id, { parentThreadId: parent.id }),
     makeThread(fullProject.id, { parentThreadId: parent.id }),
   ];
+
   const hiddenSource = makeThread(fullProject.id, {
     sourceThreadId: parent.id,
     visibility: "hidden",
   });
+
   const dependent = makeThread(fullProject.id, {
     lifecycleOwnerThreadId: parent.id,
   });
+
   const lonely = makeThread(emptyProject.id, {});
 
   insertEvents(
@@ -322,6 +331,7 @@ function seedWorld() {
   });
 
   const childIds = children.map((child) => child.id);
+
   const full: Subject = {
     projectId: fullProject.id,
     threadId: parent.id,
@@ -331,6 +341,7 @@ function seedWorld() {
     listedThreadIds: [parent.id, ...childIds, hiddenSource.id],
     projectThreadIds: [parent.id, ...childIds, dependent.id],
   };
+
   const empty: Subject = {
     projectId: emptyProject.id,
     threadId: lonely.id,
@@ -340,6 +351,7 @@ function seedWorld() {
     listedThreadIds: [lonely.id],
     projectThreadIds: [lonely.id],
   };
+
   return { db, empty, full };
 }
 
@@ -348,15 +360,18 @@ it.each(cases)(
   ({ read, full, empty }) => {
     const world = seedWorld();
     const { db } = world;
+
     try {
       expect(read(db, world.empty)).toEqual(empty(world.empty));
       expect(read(db, world.full)).toEqual(full(world.full));
       const prepare = vi.spyOn(db.$client, "prepare");
+
       try {
         for (let iteration = 0; iteration < 3; iteration += 1) {
           expect(read(db, world.full)).toEqual(full(world.full));
           expect(read(db, world.empty)).toEqual(empty(world.empty));
         }
+
         expect(prepare).not.toHaveBeenCalled();
       } finally {
         prepare.mockRestore();

@@ -231,6 +231,7 @@ function renderLinkedDocument(
   content: string,
 ) {
   const path = `articles/link-${++linkedDocumentSequence}.md`;
+
   const options = {
     openUrl: () => true,
     rpc: {
@@ -243,7 +244,9 @@ function renderLinkedDocument(
       preparePreview: () => preview,
     },
   } satisfies RenderSlotOptions;
+
   if (surface === "directive") return renderDocument(path, "Start", options);
+
   if (surface === "panel")
     return renderSlot(
       app.threadPanelActions[0]!,
@@ -253,6 +256,7 @@ function renderLinkedDocument(
       },
       options,
     );
+
   return renderSlot(docsRegistration, { subPath: `personal/${path}` }, options);
 }
 
@@ -1341,6 +1345,7 @@ describe("Docs nav panel", () => {
           surface,
           "[Run](javascript:alert(1)) [Reference](reference.md)",
         );
+
         await slot.findByRole("link", { name: "Reference" });
         expect(slot.queryByRole("link", { name: /Run/ })).toBeNull();
       });
