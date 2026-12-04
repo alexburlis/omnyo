@@ -64,10 +64,12 @@ import type {
   TerminalSession,
   TimelineRow,
 } from "@omnyo/server-contract";
-import type { WorkspaceOpenTarget } from "@omnyo/host-daemon-contract";
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoHttpError } from "@/lib/sdk";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  copyFileNameToClipboard,
+  copyFilePathToClipboard,
+} from "@/lib/file-link-clipboard";
 import type { ThreadSecondaryPanel as ThreadSecondaryPanelTab } from "@/lib/thread-secondary-panel";
 import {
   PluginDetailPanelContext,
@@ -247,6 +249,7 @@ import { AttachmentOpenerContext } from "@/components/secondary-panel/Attachment
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { getFileExtension } from "@/lib/plugin-slot-resolvers";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
 import {
   getOmnyoDesktopInfo,
   isDesktopBrowserAvailable,
@@ -438,10 +441,6 @@ function buildMarkdownPreviewLinkRouting(
     localFile: localFileRouting,
     onOpenLink,
   };
-}
-
-function buildOpenTargetMenuItemLabel(target: WorkspaceOpenTarget): string {
-  return `Open in ${target.label}`;
 }
 
 function resolveHostFilePreviewLinkRootPath(
@@ -2537,8 +2536,9 @@ function ThreadDetailViewInternal(
       });
 
       const openTargetItems = fileOpenTargets.map((target) => ({
+        icon: <WorkspaceOpenTargetIcon target={target} className="size-4" />,
         id: `open-target:${target.id}`,
-        label: buildOpenTargetMenuItemLabel(target),
+        label: target.label,
         onSelect: () => {
           void openPathInFileTarget({
             lineNumber,
@@ -2553,6 +2553,7 @@ function ThreadDetailViewInternal(
 
       if (openTargetItems.length > 0) {
         items.push({
+          icon: <Icon name="AppWindow" className="size-4" />,
           id: "open-in",
           items: openTargetItems,
           label: "Open in",
@@ -2567,13 +2568,15 @@ function ThreadDetailViewInternal(
 
         items.push(
           {
+            icon: <Icon name="Eye" className="size-4" />,
             id: "builtin",
-            label: "Open with built-in preview",
+            label: "Open in Omnyo preview",
             onSelect: () => {
               handleOpenTimelineLocalFileLink(link, { viewer: "builtin" });
             },
           },
           ...matching.map((opener) => ({
+            icon: <Icon name="FileText" className="size-4" />,
             id: `${opener.pluginId}:${opener.id}`,
             label: `Open with ${opener.title}`,
             onSelect: () => {
@@ -2591,23 +2594,19 @@ function ThreadDetailViewInternal(
 
       items.push(
         {
+          icon: <Icon name="Copy" className="size-4" />,
           id: "copy-path",
           label: "Copy file path",
           onSelect: () => {
-            void copyToClipboardWithToast(link.path, {
-              successMessage: "File path copied",
-              errorMessage: "Failed to copy file path",
-            });
+            void copyFilePathToClipboard(link.path);
           },
         },
         {
+          icon: <Icon name="FileText" className="size-4" />,
           id: "copy-name",
           label: "Copy file name",
           onSelect: () => {
-            void copyToClipboardWithToast(getFileBasename(link.path), {
-              successMessage: "File name copied",
-              errorMessage: "Failed to copy file name",
-            });
+            void copyFileNameToClipboard(getFileBasename(link.path));
           },
         },
       );

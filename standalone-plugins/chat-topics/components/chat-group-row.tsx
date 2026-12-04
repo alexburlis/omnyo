@@ -103,7 +103,7 @@ export const ChatGroupRow = memo(function ChatGroupRow({
         <ContextMenu.Content
           {...PORTAL_SCOPE}
           className="ct-view-menu"
-          aria-label={`Group ${name}`}
+          aria-label={`${name} actions`}
           collisionPadding={8}
           onPointerUpCapture={ignoreSecondaryRelease}
           onCloseAutoFocus={(event) => {
@@ -120,6 +120,7 @@ export const ChatGroupRow = memo(function ChatGroupRow({
               pendingRename.current = true;
             }}
           >
+            <Icon name="Edit" className="size-3.5 shrink-0" aria-hidden />
             Rename
           </ContextMenu.Item>
           <ContextMenu.Item
@@ -129,6 +130,7 @@ export const ChatGroupRow = memo(function ChatGroupRow({
               actions.ungroup(groupId).catch(() => undefined);
             }}
           >
+            <Icon name="FolderMinus" className="size-3.5 shrink-0" aria-hidden />
             Ungroup
           </ContextMenu.Item>
         </ContextMenu.Content>

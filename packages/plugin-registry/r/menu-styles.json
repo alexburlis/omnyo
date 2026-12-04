@@ -1,0 +1,19 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "menu-styles",
+  "type": "registry:ui",
+  "title": "menu-styles",
+  "description": "Omnyo ui \"menu-styles\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/menu-item-hover",
+    "@omnyo/motion"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/menu-styles.ts",
+      "content": "import type * as React from \"react\";\nimport { MENU_ITEM_LAST_HOVERED_CLASS } from \"./menu-item-hover.js\";\nimport { LIST_HOVER_TRANSITION } from \"./motion.js\";\n\nexport const MENU_CONTENT_BASE_CLASS =\n  \"min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md\";\n\nexport const MENU_ITEM_BASE_CLASS = [\n  \"relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-xs outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0\",\n  LIST_HOVER_TRANSITION,\n].join(\" \");\n\nexport const MENU_ITEM_NEUTRAL_STATE_CLASS = [\n  \"focus:bg-state-hover focus:text-foreground\",\n  MENU_ITEM_LAST_HOVERED_CLASS,\n].join(\" \");\n\nexport const MENU_ITEM_DESTRUCTIVE_STATE_CLASS =\n  \"text-destructive focus:bg-destructive/15 focus:text-destructive data-[last-hovered]:bg-destructive/15 data-[last-hovered]:text-destructive\";\n\nexport const MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS =\n  \"text-destructive focus:bg-destructive/15 focus:text-destructive active:bg-destructive/20 active:text-destructive\";\n\nexport const MENU_SUB_TRIGGER_BASE_CLASS = [\n  \"flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-xs outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0\",\n  LIST_HOVER_TRANSITION,\n  MENU_ITEM_LAST_HOVERED_CLASS,\n].join(\" \");\n\nexport const MENU_CHECKBOX_ITEM_BASE_CLASS = [\n  \"relative flex cursor-default select-none items-center gap-2 rounded-sm py-[0.3125rem] pl-2 pr-8 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0\",\n  LIST_HOVER_TRANSITION,\n  MENU_ITEM_LAST_HOVERED_CLASS,\n].join(\" \");\n\nexport const MENU_RADIO_ITEM_BASE_CLASS = [\n  \"relative flex cursor-default select-none items-center gap-2 rounded-sm py-[0.3125rem] pl-8 pr-2 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0\",\n  LIST_HOVER_TRANSITION,\n  MENU_ITEM_LAST_HOVERED_CLASS,\n].join(\" \");\n\nexport const MENU_LABEL_BASE_CLASS =\n  \"px-2 py-[0.3125rem] text-xs font-medium text-muted-foreground\";\n\nexport const MENU_SEPARATOR_BASE_CLASS = \"-mx-1 my-1 h-px bg-muted\";\n\nexport const MENU_SHORTCUT_BASE_CLASS =\n  \"ml-auto text-xs tracking-widest opacity-60\";\n\nexport function preventSecondaryPointerUp<T extends HTMLElement>(\n  caller?: React.PointerEventHandler<T>,\n): React.PointerEventHandler<T> {\n  return (event) => {\n    caller?.(event);\n\n    if (event.button !== 0) event.preventDefault();\n  };\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/menu-styles.ts"
+    }
+  ]
+}

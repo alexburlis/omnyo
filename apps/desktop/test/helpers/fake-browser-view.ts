@@ -1,4 +1,9 @@
-import type { RenderProcessGoneDetails, WebContentsView } from "electron";
+import type {
+  ContextMenuParams,
+  MenuItemConstructorOptions,
+  RenderProcessGoneDetails,
+  WebContentsView,
+} from "electron";
 import type { OmnyoDesktopBrowserViewBounds } from "@omnyo/desktop-contract";
 import { vi } from "vitest";
 import type { DesktopBrowserCdpPage } from "../../src/desktop-browser-cdp.js";
@@ -60,20 +65,9 @@ export type FakeDidFailLoadListener = (
   isMainFrame: boolean,
 ) => void;
 
-export interface FakeContextMenuParams {
-  editFlags: {
-    canCopy: boolean;
-    canCut: boolean;
-    canPaste: boolean;
-    canRedo: boolean;
-    canSelectAll: boolean;
-    canUndo: boolean;
-  };
-}
-
 export type FakeContextMenuListener = (
   event: FakeWebContentsEvent,
-  params: FakeContextMenuParams,
+  params: ContextMenuParams,
 ) => void;
 
 export interface FakeInput {
@@ -364,6 +358,19 @@ export function createBrowserViewElectronMock() {
     public nativelyFocused = false;
     public readonly goBackCalls: string[] = [];
     public readonly goForwardCalls: string[] = [];
+    public readonly downloadedUrls: string[] = [];
+    public readonly copiedImagePositions: Array<{ x: number; y: number }> = [];
+    public readonly replacedMisspellings: string[] = [];
+    public readonly addedDictionaryWords: string[] = [];
+    public readonly spellCheckerEnabledValues: boolean[] = [];
+    public readonly session = {
+      addWordToSpellCheckerDictionary: (word: string) => {
+        this.addedDictionaryWords.push(word);
+      },
+      setSpellCheckerEnabled: (enabled: boolean) => {
+        this.spellCheckerEnabledValues.push(enabled);
+      },
+    };
     public readonly id: number;
     public readonly loadURLCalls: string[] = [];
     public readonly findInPageCalls: FakeFindInPageCall[] = [];
@@ -557,6 +564,49 @@ export function createBrowserViewElectronMock() {
     }
 
     stop(): void {}
+
+    downloadURL(url: string): void {
+      this.downloadedUrls.push(url);
+    }
+
+    copyImageAt(x: number, y: number): void {
+      this.copiedImagePositions.push({ x, y });
+    }
+
+    replaceMisspelling(text: string): void {
+      this.replacedMisspellings.push(text);
+    }
+
+    emitContextMenu(params: Partial<ContextMenuParams> = {}): void {
+      const resolvedParams = {
+        x: 0,
+        y: 0,
+        linkURL: "",
+        srcURL: "",
+        pageURL: this.url,
+        selectionText: "",
+        misspelledWord: "",
+        dictionarySuggestions: [],
+        mediaType: "none",
+        hasImageContents: false,
+        isEditable: false,
+        editFlags: {
+          canUndo: false,
+          canRedo: false,
+          canCut: false,
+          canCopy: false,
+          canPaste: false,
+          canDelete: false,
+          canSelectAll: false,
+          canEditRichly: false,
+        },
+        ...params,
+      } as ContextMenuParams;
+
+      for (const listener of this.eventListeners["context-menu"]) {
+        listener(fakeWebContentsEvent, resolvedParams);
+      }
+    }
 
     public readonly executeJavaScriptCalls: string[] = [];
     public readonly isolatedWorldCalls: Array<{
@@ -827,12 +877,34 @@ export function createBrowserViewElectronMock() {
   const fakeSessions: FakeSession[] = [];
   const fakeViews: FakeWebContentsView[] = [];
   const fakeWindows: FakeBrowserWindow[] = [];
+  const builtMenuTemplates: MenuItemConstructorOptions[][] = [];
+  const menuPopupCalls: number[] = [];
+  const copiedClipboardTexts: string[] = [];
 
   return {
+    builtMenuTemplates,
+    copiedClipboardTexts,
     fakeCapturedImage,
     fakeSessions,
     fakeViews,
     fakeWindows,
+    menuPopupCalls,
+    clipboard: {
+      writeText(text: string) {
+        copiedClipboardTexts.push(text);
+      },
+    },
+    Menu: {
+      buildFromTemplate(template: MenuItemConstructorOptions[]) {
+        builtMenuTemplates.push(template);
+
+        return {
+          popup() {
+            menuPopupCalls.push(builtMenuTemplates.length);
+          },
+        };
+      },
+    },
     createFakeWebContents() {
       const contents = new FakeWebContents(nextWebContentsId);
       nextWebContentsId += 1;
@@ -846,7 +918,9 @@ export function createBrowserViewElectronMock() {
       }
     },
     FakeWebContentsView: class extends FakeWebContentsView {
-      constructor(options: ConstructorParameters<typeof FakeWebContentsView>[0]) {
+      constructor(
+        options: ConstructorParameters<typeof FakeWebContentsView>[0],
+      ) {
         super(options);
         fakeViews.push(this);
       }

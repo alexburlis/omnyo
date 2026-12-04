@@ -26,6 +26,7 @@ const ROUTE_ROOT = "/__omnyo_markdown_file_root__";
 
 interface MarkdownLocalFileContextMenuAction {
   id: string;
+  icon?: ReactNode;
   label: ReactNode;
   onSelect: () => void;
   type?: "action";
@@ -42,6 +43,7 @@ type MarkdownLocalFileContextMenuLeafItem =
 
 interface MarkdownLocalFileContextMenuSubmenu {
   id: string;
+  icon?: ReactNode;
   items: MarkdownLocalFileContextMenuLeafItem[];
   label: ReactNode;
   type: "submenu";

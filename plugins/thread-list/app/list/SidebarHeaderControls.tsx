@@ -5,10 +5,13 @@ import { Icon } from "@/components/ui/icon";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
 import {
+  ActionMenuItem,
+  ActionMenuSeparator,
+  type ActionMenuSurface,
+} from "@/components/ui/action-menu-items";
+import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -118,26 +121,34 @@ export function SidebarHeaderControls({
 export function SidebarSectionMenuItems({
   onRename,
   onRemove,
+  surface = "dropdown",
 }: {
   onRename?: () => void;
   onRemove?: () => void;
+  surface?: ActionMenuSurface;
 }) {
   return (
     <>
       {onRename && (
-        <DropdownMenuItem onSelect={onRename}>
-          <Icon name="Edit" />
+        <ActionMenuItem surface={surface} icon="Edit" onSelect={onRename}>
           Rename
-        </DropdownMenuItem>
+        </ActionMenuItem>
       )}
-      <ThreadListVisibilityMenuItems />
+      <ThreadListVisibilityMenuItems
+        surface={surface}
+        leadingSeparator={Boolean(onRename)}
+      />
       {onRemove && (
         <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={onRemove}>
-            <Icon name="Trash2" />
+          <ActionMenuSeparator surface={surface} />
+          <ActionMenuItem
+            surface={surface}
+            variant="destructive"
+            icon="Trash2"
+            onSelect={onRemove}
+          >
             Remove
-          </DropdownMenuItem>
+          </ActionMenuItem>
         </>
       )}
     </>

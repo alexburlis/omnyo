@@ -30,6 +30,10 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { copyFilePathToClipboard } from "@/lib/file-link-clipboard";
+import { isHttpOrHttpsUrl } from "@/lib/in-app-browser-link-preference";
+import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -623,6 +627,16 @@ function SortablePanelTab({
   const canCloseRight =
     secondaryPanelTabsToClose(tabs, tabId, "right").length > 0;
 
+  const browserUrl = tab.tab.kind === "browser" ? tab.tab.url.trim() : "";
+
+  const filePath =
+    tab.tab.kind === "workspace-file-preview" ||
+    tab.tab.kind === "host-file-preview" ||
+    tab.tab.kind === "thread-storage-file-preview" ||
+    tab.tab.kind === "attachment-file-preview"
+      ? tab.tab.path
+      : null;
+
   return (
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild disabled={contextMenuDisabled}>
@@ -645,20 +659,57 @@ function SortablePanelTab({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent aria-label={`${tab.label} tab actions`}>
+        {browserUrl.length > 0 ? (
+          <>
+            {isHttpOrHttpsUrl(browserUrl) ? (
+              <ContextMenuItem
+                onSelect={() => openUrlInExternalBrowser(browserUrl)}
+              >
+                <Icon name="ExternalLink" className="size-4" />
+                Open in external browser
+              </ContextMenuItem>
+            ) : null}
+            <ContextMenuItem
+              onSelect={() => {
+                void copyToClipboardWithToast(browserUrl, {
+                  successMessage: "URL copied",
+                  errorMessage: "Failed to copy URL",
+                });
+              }}
+            >
+              <Icon name="Copy" className="size-4" />
+              Copy URL
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        ) : filePath !== null ? (
+          <>
+            <ContextMenuItem
+              onSelect={() => void copyFilePathToClipboard(filePath)}
+            >
+              <Icon name="Copy" className="size-4" />
+              Copy file path
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        ) : null}
         <ContextMenuItem
           disabled={!canCloseSelf}
           onSelect={() => onCloseTabs(tabId, "self")}
         >
+          <Icon name="X" className="size-4" />
           Close tab
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem
+          inset
           disabled={!canCloseOthers}
           onSelect={() => onCloseTabs(tabId, "others")}
         >
           Close other tabs
         </ContextMenuItem>
         <ContextMenuItem
+          inset
           disabled={!canCloseRight}
           onSelect={() => onCloseTabs(tabId, "right")}
         >

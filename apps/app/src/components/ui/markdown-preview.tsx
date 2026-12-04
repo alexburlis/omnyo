@@ -857,7 +857,7 @@ function MarkdownPlainAnchor({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-44">
+      <ContextMenuContent aria-label="File link actions" className="min-w-44">
         {contextMenuItems.map(renderMarkdownLocalFileContextMenuItem)}
       </ContextMenuContent>
     </ContextMenu>
@@ -874,7 +874,10 @@ function renderMarkdownLocalFileContextMenuItem(
   if (item.type === "submenu") {
     return (
       <ContextMenuSub key={item.id}>
-        <ContextMenuSubTrigger>{item.label}</ContextMenuSubTrigger>
+        <ContextMenuSubTrigger>
+          {item.icon}
+          {item.label}
+        </ContextMenuSubTrigger>
         <ContextMenuSubContent className="min-w-44">
           {item.items.map(renderMarkdownLocalFileContextMenuItem)}
         </ContextMenuSubContent>
@@ -884,6 +887,7 @@ function renderMarkdownLocalFileContextMenuItem(
 
   return (
     <ContextMenuItem key={item.id} onSelect={item.onSelect}>
+      {item.icon}
       {item.label}
     </ContextMenuItem>
   );
@@ -1346,9 +1350,7 @@ function MarkdownRenderedImage({
       onPointerEnter={
         fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
       }
-      onPointerDown={
-        fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
-      }
+      onPointerDown={fastPreview ? () => prefetchImageUrl(imageUrl) : undefined}
       onClick={(event) => {
         if (openGallery) {
           openGallery(event.currentTarget);
@@ -1374,8 +1376,7 @@ function MarkdownRenderedImage({
         );
 
         const imagePlaceholders = images.map(
-          (image) =>
-            image.currentSrc || image.getAttribute("src") || image.src,
+          (image) => image.currentSrc || image.getAttribute("src") || image.src,
         );
 
         setExpandedImage({

@@ -351,6 +351,14 @@ const FOREIGN_RUNTIME_KILL_TIMEOUT_MS = 3_000;
 
 const REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
+function openDesktopExternalUrl(rawUrl: string): void {
+  const url = resolveDesktopExternalUrl(rawUrl);
+
+  if (url !== null) {
+    void shell.openExternal(url);
+  }
+}
+
 interface DesktopRuntime {
   appProcess: OmnyoAppProcess | null;
   ownership: RuntimeOwnership;
@@ -1510,7 +1518,10 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
   registerApplicationRendererReloadShortcut(
     (browserWindow as BrowserWindow).webContents,
   );
-  registerDesktopContextMenu({ webContents: browserWindow.webContents });
+  registerDesktopContextMenu({
+    webContents: browserWindow.webContents,
+    openExternalUrl: openDesktopExternalUrl,
+  });
   browserWindow.on("enter-full-screen", () => {
     sendDesktopWindowStateChanged(browserWindow);
   });
@@ -2984,11 +2995,7 @@ function registerDesktopUpdateIpc(): void {
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
     (_event, payload: unknown) => {
-      const url = resolveDesktopExternalUrl(payload);
-
-      if (url !== null) {
-        void shell.openExternal(url);
-      }
+      openDesktopExternalUrl(typeof payload === "string" ? payload : "");
     },
   );
 }
@@ -3924,6 +3931,7 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
+    openExternalUrl: openDesktopExternalUrl,
     dispatchAppCommand({ command, hostWebContentsId }) {
       const browserWindow = BrowserWindow.getAllWindows().find(
         (candidate) => candidate.webContents.id === hostWebContentsId,

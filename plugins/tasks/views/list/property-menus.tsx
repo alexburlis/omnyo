@@ -286,7 +286,7 @@ export function TaskContextMenu({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-44">
+      <ContextMenuContent aria-label="Task actions" className="min-w-44">
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <StatusIcon status={task.status} />
@@ -349,7 +349,7 @@ export function TaskContextMenu({
 
         <ContextMenuSub>
           <ContextMenuSubTrigger>
-            <Icon name="Clock" className="size-3.5" />
+            <Icon name="Clock" />
             <span>Due date</span>
           </ContextMenuSubTrigger>
           <ContextMenuSubContent className="min-w-44">
@@ -374,7 +374,7 @@ export function TaskContextMenu({
                 <ContextMenuItem
                   onSelect={() => onEdit(task, { dueDate: null })}
                 >
-                  <Icon name="X" className="size-3.5" />
+                  <Icon name="X" />
                   <span>No due date</span>
                 </ContextMenuItem>
               </>
@@ -385,7 +385,7 @@ export function TaskContextMenu({
         {projectLabels.length > 0 ? (
           <ContextMenuSub>
             <ContextMenuSubTrigger>
-              <Icon name="ListTodo" className="size-3.5" />
+              <Icon name="ListTodo" />
               <span>Labels</span>
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="min-w-48">
@@ -411,7 +411,7 @@ export function TaskContextMenu({
         {projects.length > 1 ? (
           <ContextMenuSub>
             <ContextMenuSubTrigger>
-              <Icon name="ArrowUpRight" className="size-3.5" />
+              <Icon name="ArrowUpRight" />
               <span>Move to project</span>
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="min-w-48">

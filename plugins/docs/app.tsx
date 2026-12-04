@@ -36,10 +36,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { docsRpcContract } from "./server.js";
 import { isRecord, parseMarkdownDocument } from "./markdown-document.js";
-import {
-  handleEditorLinkClick,
-  isAllowedEditorLink,
-} from "./editor-links.js";
+import { handleEditorLinkClick, isAllowedEditorLink } from "./editor-links.js";
 import { Editor, Node, mergeAttributes } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -68,6 +65,7 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import FileAddIcon from "@hugeicons/core-free-icons/FileAddIcon";
@@ -83,6 +81,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
@@ -2226,9 +2225,29 @@ function Tree({
           return (
             <ContextMenu key={`${entry.kind}:${entry.path}`}>
               <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
-              <ContextMenuContent className="min-w-32">
+              <ContextMenuContent
+                aria-label={`${label} actions`}
+                className="min-w-40"
+              >
                 <ContextMenuItem
-                  className="text-destructive focus:bg-destructive/15 focus:text-destructive"
+                  onSelect={() => {
+                    if (
+                      typeof navigator !== "undefined" &&
+                      navigator.clipboard
+                    ) {
+                      void navigator.clipboard
+                        .writeText(entry.path)
+                        .then(() => toast.success("Path copied"))
+                        .catch(() => toast.error("Failed to copy path"));
+                    }
+                  }}
+                >
+                  <HugeiconsIcon icon={Copy01Icon} className="size-4" />
+                  Copy path
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  variant="destructive"
                   onSelect={() => onDeleteFile(entry.path)}
                 >
                   <HugeiconsIcon icon={Delete02Icon} className="size-4" />

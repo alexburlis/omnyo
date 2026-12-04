@@ -481,6 +481,7 @@ export function ModelPickerMatrix({
             disabled={!menuTarget.favorite && favoriteMenu.full}
             onSelect={menuTarget.onToggle}
           >
+            <Icon name="Star" className="size-4" />
             {menuTarget.favorite ? "Remove from favorites" : "Add to favorites"}
           </ContextMenuItem>
         </ContextMenuContent>

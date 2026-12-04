@@ -7,10 +7,15 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
 import { useLocalOpenTargets } from "@/hooks/useLocalOpenTargets";
 import { useResolvedLiveFileTarget } from "@/hooks/useResolvedLiveFileTarget";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  copyFileNameToClipboard,
+  copyFilePathToClipboard,
+} from "@/lib/file-link-clipboard";
 import {
   getFileBasename,
   getExperimentalFileLocationStart,
@@ -58,17 +63,22 @@ export function ExperimentalFileLinkMenu({
   return (
     <>
       <ContextMenuItem onSelect={() => navigation.openFilePreview(intent)}>
+        <Icon name="Eye" className="size-4" />
         Open preview
       </ContextMenuItem>
       {matchingOpeners.length > 0 ? (
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Open with</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>
+            <Icon name="AppWindow" className="size-4" />
+            Open with
+          </ContextMenuSubTrigger>
           <ContextMenuSubContent className="min-w-52">
             <ContextMenuItem
               onSelect={() =>
                 navigation.openFilePreview({ ...intent, viewer: "builtin" })
               }
             >
+              <Icon name="Eye" className="size-4" />
               Omnyo preview
             </ContextMenuItem>
             {matchingOpeners.map((opener) => (
@@ -84,6 +94,7 @@ export function ExperimentalFileLinkMenu({
                   })
                 }
               >
+                <Icon name="FileText" className="size-4" />
                 {opener.title}
               </ContextMenuItem>
             ))}
@@ -98,12 +109,16 @@ export function ExperimentalFileLinkMenu({
         }
         onSelect={() => navigation.openFileExternally(intent)}
       >
+        <Icon name="ExternalLink" className="size-4" />
         Open externally
       </ContextMenuItem>
       {resolved.status === "available" &&
       localTargets.fileOpenTargets.length > 0 ? (
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Open in</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>
+            <Icon name="AppWindow" className="size-4" />
+            Open in
+          </ContextMenuSubTrigger>
           <ContextMenuSubContent className="min-w-52">
             {localTargets.fileOpenTargets.map((target) => (
               <ContextMenuItem
@@ -118,6 +133,7 @@ export function ExperimentalFileLinkMenu({
                   });
                 }}
               >
+                <WorkspaceOpenTargetIcon target={target} className="size-4" />
                 {target.label}
               </ContextMenuItem>
             ))}
@@ -127,27 +143,22 @@ export function ExperimentalFileLinkMenu({
       <ContextMenuSeparator />
       <ContextMenuItem
         onSelect={() => {
-          void copyToClipboardWithToast(
+          void copyFilePathToClipboard(
             resolved.status === "available"
               ? resolved.absolutePath
               : intent.target.path,
-            {
-              successMessage: "File path copied",
-              errorMessage: "Failed to copy file path",
-            },
           );
         }}
       >
+        <Icon name="Copy" className="size-4" />
         Copy file path
       </ContextMenuItem>
       <ContextMenuItem
         onSelect={() => {
-          void copyToClipboardWithToast(getFileBasename(intent.target.path), {
-            successMessage: "File name copied",
-            errorMessage: "Failed to copy file name",
-          });
+          void copyFileNameToClipboard(getFileBasename(intent.target.path));
         }}
       >
+        <Icon name="FileText" className="size-4" />
         Copy file name
       </ContextMenuItem>
     </>

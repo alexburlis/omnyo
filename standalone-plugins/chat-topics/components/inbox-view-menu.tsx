@@ -83,6 +83,7 @@ function InboxViewItems() {
         disabled={isDefaultSections(sections)}
         onSelect={resetInboxSections}
       >
+        <Icon name="RotateCcw" className="size-3.5 shrink-0" aria-hidden />
         Reset to default
       </ContextMenu.Item>
     </>

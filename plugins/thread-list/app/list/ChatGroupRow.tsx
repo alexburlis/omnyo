@@ -7,16 +7,10 @@ import {
 } from "react";
 import { experimental_useThreadGroupActions } from "@omnyo/plugin-sdk/app";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
-import {
   ActionMenuItem,
   type ActionMenuSurface,
 } from "@/components/ui/action-menu-items";
-import { CompactLongPressMenu } from "@/components/ui/compact-long-press-menu";
+import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
 import { COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import {
@@ -90,43 +84,22 @@ function ChatGroupActionsMenu({
   onUngroup,
   onCloseAutoFocus,
 }: ChatGroupActionsMenuProps) {
-  const isCompactViewport = useIsCompactViewport();
-
-  if (isCompactViewport) {
-    return (
-      <CompactLongPressMenu
-        label={`${label} actions`}
-        disabled={disabled}
-        items={
-          <ChatGroupActionsMenuItems
-            surface="dropdown"
-            onRename={onRename}
-            onUngroup={onUngroup}
-          />
-        }
-      >
-        {children}
-      </CompactLongPressMenu>
-    );
-  }
-
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild disabled={disabled}>
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        aria-label={`${label} actions`}
-        onCloseAutoFocus={onCloseAutoFocus}
-        onClick={stopMenuClickPropagation}
-      >
+    <ResponsiveContextMenu
+      label={`${label} actions`}
+      disabled={disabled}
+      onCloseAutoFocus={onCloseAutoFocus}
+      onContentClick={stopMenuClickPropagation}
+      renderItems={({ surface }) => (
         <ChatGroupActionsMenuItems
-          surface="context"
+          surface={surface}
           onRename={onRename}
           onUngroup={onUngroup}
         />
-      </ContextMenuContent>
-    </ContextMenu>
+      )}
+    >
+      {children}
+    </ResponsiveContextMenu>
   );
 }
 

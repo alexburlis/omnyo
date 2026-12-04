@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { Provider, createStore } from "jotai";
+import { MemoryRouter } from "react-router-dom";
+import type { OmnyoDesktopBrowserApi } from "@omnyo/desktop-contract";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
+import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
+import { GlobalLinkContextMenuHost } from "./GlobalLinkContextMenuHost";
+
+const {
+  mockShellOpenExternal,
+  mockDesktopOpenExternalUrl,
+  mockCopyToClipboard,
+  mockToastSuccess,
+} = vi.hoisted(() => ({
+  mockShellOpenExternal: vi.fn(),
+  mockDesktopOpenExternalUrl: vi.fn(),
+  mockCopyToClipboard: vi.fn().mockResolvedValue(true),
+  mockToastSuccess: vi.fn(),
+}));
+
+vi.mock("@/lib/native-shell", () => ({
+  shellOpenExternal: mockShellOpenExternal,
+}));
+
+vi.mock("@/lib/clipboard", () => ({
+  copyToClipboardWithToast: mockCopyToClipboard,
+}));
+
+vi.mock("@/components/ui/app-toast", () => ({
+  appToast: {
+    success: mockToastSuccess,
+    error: vi.fn(),
+  },
+}));
+
+function makeDesktopBrowser(): OmnyoDesktopBrowserApi {
+  const noop = () => undefined;
+
+  return {
+    attach: noop,
+    detach: noop,
+    navigate: noop,
+    goBack: noop,
+    goForward: noop,
+    reload: noop,
+    stop: noop,
+    setBounds: noop,
+    setVisible: noop,
+    onState: () => noop,
+    onOpenTab: () => noop,
+  };
+}
+
+beforeEach(() => {
+  window.omnyoDesktop = {
+    platform: "macos",
+    windowId: 1,
+    openExternalUrl: mockDesktopOpenExternalUrl,
+    browser: makeDesktopBrowser(),
+  } as unknown as typeof window.omnyoDesktop;
+});
+
+afterEach(() => {
+  cleanup();
+  delete window.omnyoDesktop;
+  window.localStorage.clear();
+  vi.clearAllMocks();
+});
+
+function renderHost({
+  children,
+  openInAppBrowser = null,
+}: {
+  children: React.ReactNode;
+  openInAppBrowser?: ((url: string) => void) | null;
+}) {
+  const store = createStore();
+
+  return render(
+    <Provider store={store}>
+      <MemoryRouter>
+        <RouteNavigationProvider>
+          <GlobalLinkContextMenuHost />
+          <UrlOpenRoutingProvider openInAppBrowser={openInAppBrowser}>
+            {children}
+          </UrlOpenRoutingProvider>
+        </RouteNavigationProvider>
+      </MemoryRouter>
+    </Provider>,
+  );
+}
+
+describe("GlobalLinkContextMenuHost", () => {
+  it("opens web link menu everywhere with external browser, in-app browser, copy, and preference toggle", async () => {
+    const openInAppBrowser = vi.fn();
+
+    renderHost({
+      openInAppBrowser,
+      children: (
+        <a href="https://example.com/docs" data-testid="web-link">
+          External Docs
+        </a>
+      ),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("web-link"), {
+      button: 2,
+      clientX: 120,
+      clientY: 80,
+    });
+
+    const menu = await screen.findByRole("menu", { name: "Web link actions" });
+    expect(menu).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open in external browser" }),
+    );
+    expect(mockDesktopOpenExternalUrl).toHaveBeenCalledWith(
+      "https://example.com/docs",
+    );
+
+    fireEvent.contextMenu(screen.getByTestId("web-link"), {
+      button: 2,
+      clientX: 120,
+      clientY: 80,
+    });
+    await screen.findByRole("menu", { name: "Web link actions" });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open in in-app browser" }),
+    );
+    expect(openInAppBrowser).toHaveBeenCalledWith("https://example.com/docs");
+
+    fireEvent.contextMenu(screen.getByTestId("web-link"), {
+      button: 2,
+      clientX: 120,
+      clientY: 80,
+    });
+    await screen.findByRole("menu", { name: "Web link actions" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
+    expect(mockCopyToClipboard).toHaveBeenCalledWith(
+      "https://example.com/docs",
+      {
+        successMessage: "Link copied",
+        errorMessage: "Failed to copy link",
+      },
+    );
+
+    fireEvent.contextMenu(screen.getByTestId("web-link"), {
+      button: 2,
+      clientX: 120,
+      clientY: 80,
+    });
+    await screen.findByRole("menu", { name: "Web link actions" });
+
+    const submenuTrigger = screen.getByRole("menuitem", {
+      name: "Always open links in",
+    });
+
+    fireEvent.click(submenuTrigger);
+
+    const externalDefault = await screen.findByRole("menuitemradio", {
+      name: "External browser",
+    });
+
+    fireEvent.click(externalDefault);
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem("omnyo.openLinksInAppBrowser")).toBe(
+        "false",
+      );
+    });
+    expect(mockToastSuccess).toHaveBeenCalledWith(
+      "Web links will open in your external browser",
+    );
+  });
+
+  it("handles mailto, preview links, and internal route links cleanly", async () => {
+    renderHost({
+      children: (
+        <>
+          <a href="mailto:hello@example.com?subject=Hi" data-testid="mail-link">
+            Email
+          </a>
+          <a href="/preview/prv_123" data-testid="preview-link">
+            Preview
+          </a>
+          <a href="/threads/thr_abc123" data-testid="route-link">
+            Thread
+          </a>
+        </>
+      ),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("mail-link"), { button: 2 });
+    await screen.findByRole("menu", { name: "Email link actions" });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Copy email address" }),
+    );
+    expect(mockCopyToClipboard).toHaveBeenCalledWith("hello@example.com", {
+      successMessage: "Email address copied",
+      errorMessage: "Failed to copy email address",
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("preview-link"), { button: 2 });
+    await screen.findByRole("menu", { name: "Web link actions" });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open in external browser" }),
+    );
+    expect(mockDesktopOpenExternalUrl).toHaveBeenCalledWith(
+      `${window.location.origin}/preview/prv_123`,
+    );
+    expect(mockShellOpenExternal).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(screen.getByTestId("route-link"), { button: 2 });
+    await screen.findByRole("menu", { name: "Link actions" });
+    expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open in split pane" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
+  });
+
+  it("skips fragment anchors, disabled links, media elements, inputs, and defaultPrevented events", () => {
+    renderHost({
+      children: (
+        <>
+          <a href="#section" data-testid="hash-link">
+            Hash
+          </a>
+          <a
+            href="https://example.com"
+            aria-disabled="true"
+            data-testid="disabled-link"
+          >
+            Disabled
+          </a>
+          <a href="https://example.com">
+            <img
+              src="https://example.com/a.png"
+              alt="thumb"
+              data-testid="img"
+            />
+          </a>
+          <a href="https://example.com">
+            <input defaultValue="edit" data-testid="input" />
+          </a>
+          <a
+            href="https://example.com"
+            data-testid="handled-link"
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            Handled
+          </a>
+        </>
+      ),
+    });
+
+    for (const testId of [
+      "hash-link",
+      "disabled-link",
+      "img",
+      "input",
+      "handled-link",
+    ]) {
+      fireEvent.contextMenu(screen.getByTestId(testId), { button: 2 });
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+  });
+});

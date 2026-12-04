@@ -23,8 +23,10 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { appToast } from "@/components/ui/app-toast";
+import { WebLinkContextMenuItems } from "@/components/ui/web-link-context-menu-items";
 import type {
   TerminalServerMessage,
   TerminalSession,
@@ -32,7 +34,10 @@ import type {
 import { useAppThemeEpoch } from "@/hooks/useAppTheme";
 import { usePreferredTheme } from "@/hooks/useTheme";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
-import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
+import {
+  openUrlInExternalBrowser,
+  useInAppBrowserOpener,
+} from "@/lib/url-open-routing";
 import { decodeBase64Bytes } from "@/lib/base64-bytes";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -66,6 +71,13 @@ import {
   requestTerminalLinkOpen,
   type TerminalLinkTarget,
 } from "./terminal-links";
+
+type TerminalLinkOpenMode = "default" | "external" | "in-app";
+
+interface PendingTerminalLinkState {
+  target: TerminalLinkTarget;
+  openMode: TerminalLinkOpenMode;
+}
 
 export const TERMINAL_FONT_FAMILY =
   '"JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Symbols Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
@@ -1039,7 +1051,9 @@ function mountThreadTerminal({
     resizeObserver.observe(container);
   };
 
-  async function mountTerminal(containerElement: HTMLDivElement): Promise<void> {
+  async function mountTerminal(
+    containerElement: HTMLDivElement,
+  ): Promise<void> {
     const requiredModulesPromise = Promise.all([
       import("@xterm/xterm"),
       import("@xterm/addon-fit"),
@@ -1438,11 +1452,10 @@ export function ThreadTerminalView({
   const [activeSelection, setActiveSelection] =
     useState<MessageProseSelection | null>(null);
 
-  const [hoveredTerminalLink, setHoveredTerminalLink] =
-    useState<TerminalLinkTarget | null>(null);
+  const [, setHoveredTerminalLink] = useState<TerminalLinkTarget | null>(null);
 
   const [pendingTerminalLink, setPendingTerminalLink] =
-    useState<TerminalLinkTarget | null>(null);
+    useState<PendingTerminalLinkState | null>(null);
 
   const [connectionNotice, setConnectionNotice] =
     useState<TerminalConnectionNotice | null>(null);
@@ -1541,30 +1554,66 @@ export function ThreadTerminalView({
     [],
   );
 
-  const openTerminalLink = useCallback((uri: string) => {
-    openTerminalWebLink({
-      onOpenLink: onOpenLinkRef.current,
-      uri,
-    });
-  }, []);
+  const openInAppBrowser = useInAppBrowserOpener();
+  const openInAppBrowserRef = useRef(openInAppBrowser);
+  openInAppBrowserRef.current = openInAppBrowser;
+
+  const openTerminalLink = useCallback(
+    (uri: string, openMode: TerminalLinkOpenMode = "default") => {
+      if (openMode === "external") {
+        openUrlInExternalBrowser(uri);
+
+        return;
+      }
+
+      if (openMode === "in-app") {
+        const opener = openInAppBrowserRef.current;
+
+        if (opener) {
+          opener(uri);
+        } else {
+          openUrlInExternalBrowser(uri);
+        }
+
+        return;
+      }
+
+      openTerminalWebLink({
+        onOpenLink: onOpenLinkRef.current,
+        uri,
+      });
+    },
+    [],
+  );
 
   const confirmTerminalLinkOpen = useCallback(
-    (target: TerminalLinkTarget) => {
+    (pending: PendingTerminalLinkState) => {
       setPendingTerminalLink(null);
-      openTerminalLink(target.uri);
+      openTerminalLink(pending.target.uri, pending.openMode);
+    },
+    [openTerminalLink],
+  );
+
+  const requestOpenTerminalLinkWithMode = useCallback(
+    (
+      target: TerminalLinkTarget,
+      openMode: TerminalLinkOpenMode = "default",
+    ) => {
+      requestTerminalLinkOpen({
+        openLink: (uri) => openTerminalLink(uri, openMode),
+        requestConfirmation: (confirmedTarget) =>
+          setPendingTerminalLink({ target: confirmedTarget, openMode }),
+        target,
+      });
     },
     [openTerminalLink],
   );
 
   const requestOpenTerminalLink = useCallback(
     (target: TerminalLinkTarget) => {
-      requestTerminalLinkOpen({
-        openLink: openTerminalLink,
-        requestConfirmation: setPendingTerminalLink,
-        target,
-      });
+      requestOpenTerminalLinkWithMode(target, "default");
     },
-    [openTerminalLink],
+    [requestOpenTerminalLinkWithMode],
   );
 
   const captureTerminalContextMenu = useCallback(() => {
@@ -1767,8 +1816,32 @@ export function ThreadTerminalView({
   const contextMenuLink = contextMenuState.link;
   const contextMenuSelectionText = contextMenuState.selectionText;
 
-  const hasTerminalContextMenuTarget =
-    hoveredTerminalLink !== null || activeSelection !== null;
+  const pasteClipboardIntoTerminal = useCallback(() => {
+    const terminal = terminalRef.current;
+
+    if (!terminal) return;
+
+    if (!navigator.clipboard?.readText) {
+      appToast.error(
+        "Clipboard unavailable. Use your keyboard’s Paste action.",
+      );
+
+      return;
+    }
+
+    void navigator.clipboard
+      .readText()
+      .then((text) => {
+        if (terminalRef.current !== terminal) return;
+        changeControlActive(false);
+        terminal.paste(text);
+      })
+      .catch(() => {
+        appToast.error(
+          "Clipboard unavailable. Use your keyboard’s Paste action.",
+        );
+      });
+  }, []);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1779,7 +1852,7 @@ export function ThreadTerminalView({
           }
         }}
       >
-        <ContextMenuTrigger asChild disabled={!hasTerminalContextMenuTarget}>
+        <ContextMenuTrigger asChild>
           <div
             className="relative min-h-0 w-full flex-1 overflow-hidden bg-sidebar p-2"
             onContextMenuCapture={captureTerminalContextMenu}
@@ -1805,25 +1878,29 @@ export function ThreadTerminalView({
             ) : null}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent className="min-w-36">
+        <ContextMenuContent aria-label="Terminal actions" className="min-w-44">
           {contextMenuLink !== null ? (
             <>
-              <ContextMenuItem
-                onSelect={() => requestOpenTerminalLink(contextMenuLink)}
-              >
-                Open Link
-              </ContextMenuItem>
-              <ContextMenuItem
-                onSelect={() =>
+              <WebLinkContextMenuItems
+                url={contextMenuLink.uri}
+                onOpenExternal={() =>
+                  requestOpenTerminalLinkWithMode(contextMenuLink, "external")
+                }
+                onOpenInAppBrowser={
+                  openInAppBrowser !== null
+                    ? () =>
+                        requestOpenTerminalLinkWithMode(
+                          contextMenuLink,
+                          "in-app",
+                        )
+                    : null
+                }
+                onCopyUrl={() =>
                   copyTerminalContextValue(contextMenuLink.uri, "Link copied")
                 }
-              >
-                Copy Link
-              </ContextMenuItem>
+              />
+              <ContextMenuSeparator />
             </>
-          ) : null}
-          {contextMenuLink !== null && contextMenuSelectionText.length > 0 ? (
-            <ContextMenuSeparator />
           ) : null}
           {contextMenuSelectionText.length > 0 ? (
             <ContextMenuItem
@@ -1834,9 +1911,28 @@ export function ThreadTerminalView({
                 )
               }
             >
+              <Icon name="Copy" className="size-4" />
               Copy
             </ContextMenuItem>
           ) : null}
+          {session.status === "running" ? (
+            <ContextMenuItem onSelect={pasteClipboardIntoTerminal}>
+              <Icon name="FileText" className="size-4" />
+              Paste
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuItem
+            onSelect={() => {
+              const terminal = terminalRef.current;
+
+              if (!terminal) return;
+              terminal.selectAll();
+              reportTerminalSelection(null);
+            }}
+          >
+            <Icon name="AlignLeft" className="size-4" />
+            Select all
+          </ContextMenuItem>
         </ContextMenuContent>
         <TimelineSelectionMenu
           selection={activeSelection}
@@ -1848,8 +1944,12 @@ export function ThreadTerminalView({
           onDismiss={clearTerminalSelection}
         />
         <TerminalLinkOpenDialog
-          target={pendingTerminalLink}
-          onConfirm={confirmTerminalLinkOpen}
+          target={pendingTerminalLink?.target ?? null}
+          onConfirm={() => {
+            if (pendingTerminalLink !== null) {
+              confirmTerminalLinkOpen(pendingTerminalLink);
+            }
+          }}
           onOpenChange={(open) => {
             if (!open) {
               setPendingTerminalLink(null);
@@ -1890,32 +1990,7 @@ export function ThreadTerminalView({
             if (document.activeElement === terminal.textarea) terminal.blur();
             else terminal.focus();
           }}
-          onPaste={() => {
-            const terminal = terminalRef.current;
-
-            if (!terminal) return;
-
-            if (!navigator.clipboard?.readText) {
-              appToast.error(
-                "Clipboard unavailable. Use your keyboard’s Paste action.",
-              );
-
-              return;
-            }
-
-            void navigator.clipboard
-              .readText()
-              .then((text) => {
-                if (terminalRef.current !== terminal) return;
-                changeControlActive(false);
-                terminal.paste(text);
-              })
-              .catch(() => {
-                appToast.error(
-                  "Clipboard unavailable. Use your keyboard’s Paste action.",
-                );
-              });
-          }}
+          onPaste={pasteClipboardIntoTerminal}
         />
       ) : null}
     </div>

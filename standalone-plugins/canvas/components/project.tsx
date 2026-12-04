@@ -8,7 +8,14 @@ import { projectHomeViewId, projectOverviewId, sectionOwnView } from "./project-
 import { useProjectHeader } from "./project-header";
 import { projectPath, projectHref, readProjectRoute } from "./project-route";
 import { CanvasOverview } from "./overview";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { z } from "zod";
 import {
   experimental_Icon as Icon,
@@ -2098,6 +2105,55 @@ function ProjectCanvasBody({
   }
 
   function sectionMenu(section: ProjectSection) {
+    const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const menuRoot = event.currentTarget;
+      const items = [...menuRoot.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+
+      if (items.length === 0) return;
+
+      const currentIndex = items.findIndex((item) => item === document.activeElement);
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(currentIndex + 1) % items.length]?.focus();
+
+        return;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+
+        return;
+      }
+
+      if (event.key === "Home") {
+        event.preventDefault();
+        items[0]?.focus();
+
+        return;
+      }
+
+      if (event.key === "End") {
+        event.preventDefault();
+        items.at(-1)?.focus();
+
+        return;
+      }
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+
+        const trigger = root.current?.querySelector<HTMLElement>(
+          `[data-section-menu-trigger="${CSS.escape(section.id)}"]`,
+        );
+
+        setSectionMenuState({ kind: "closed" });
+        trigger?.focus();
+      }
+    };
+
     const menuButton = (
       icon: React.ComponentProps<typeof Icon>["name"],
       label: string,
@@ -2106,6 +2162,7 @@ function ProjectCanvasBody({
     ) => (
       <button
         type="button"
+        role="menuitem"
         className="cnv-project-menu-item"
         data-tone={destructive ? "destructive" : undefined}
         onClick={() => {
@@ -2121,9 +2178,10 @@ function ProjectCanvasBody({
     return (
       <div
         className="cnv-project-menu"
-        role="group"
-        aria-label={`${section.title} options`}
+        role="menu"
+        aria-label={`${section.title || "Section"} actions`}
         onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={handleMenuKeyDown}
       >
         {menuButton("Edit", "Rename", () =>
           setFormModal({
@@ -2190,7 +2248,7 @@ function ProjectCanvasBody({
         {section.originThreadId
           ? menuButton("MoveTo", "Move back to chat", () => setReturnSection(section))
           : null}
-        <hr className="my-1 mx-0.5 border-0 border-t border-border" />
+        <hr role="separator" className="my-1 mx-0.5 border-0 border-t border-border" />
         {menuButton(
           "Archive",
           "Archive",
@@ -2962,7 +3020,10 @@ function ProjectCanvasBody({
                     </button>
                     {!view.id.startsWith("view_overview_") ? (
                       <>
-                        <hr className="my-1 mx-0.5 border-0 border-t border-border" />
+                        <hr
+                          role="separator"
+                          className="my-1 mx-0.5 border-0 border-t border-border"
+                        />
                         <button
                           type="button"
                           className="cnv-project-menu-item"

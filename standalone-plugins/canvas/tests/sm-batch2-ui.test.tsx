@@ -196,7 +196,7 @@ describe("SM-003/004/005 ProjectCanvasPage state machines", () => {
     }
 
     fireEvent.click(screen.getByRole("button", { name: "Menu for Overview" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sources" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sources" }));
 
     await waitFor(() => expect(boardCalls).toBe(1));
     await view.emitRealtime("canvas.changed", { threadId: "sec_1" });

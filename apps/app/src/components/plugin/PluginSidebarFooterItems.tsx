@@ -578,7 +578,10 @@ export function PluginSidebarFooterItems({
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 </ContextMenuTrigger>
-                <ContextMenuContent onCloseAutoFocus={handleCloseAutoFocus}>
+                <ContextMenuContent
+                  aria-label={`${item.label} actions`}
+                  onCloseAutoFocus={handleCloseAutoFocus}
+                >
                   <ContextMenuItem
                     onSelect={() => preferences.hideFromFooter(item.key)}
                   >

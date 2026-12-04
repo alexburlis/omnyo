@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { captureDesktopBrowserPage } from "./desktop-browser-capture.js";
+import { showDesktopContextMenu } from "./desktop-context-menu.js";
 import { resolveDesktopReloadShortcut } from "./desktop-reload-shortcut.js";
 import {
   BrowserWindow,
-  Menu,
   WebContentsView,
   session,
   type BrowserWindowConstructorOptions,
@@ -252,6 +252,7 @@ interface DispatchDesktopBrowserAppCommandArgs {
 export interface CreateDesktopBrowserViewManagerArgs {
   dispatchAppCommand: (args: DispatchDesktopBrowserAppCommandArgs) => void;
   focusHostWebContents: (hostWebContentsId: number) => void;
+  openExternalUrl?: (url: string) => void;
   pagePreloadPath: string | null;
   partition?: string;
   resolveAppCommand: (
@@ -709,6 +710,42 @@ export function createDesktopBrowserViewManager(
       updatePopupTitle(popupContents.getURL());
     });
     popupContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    popupContents.on("context-menu", (_event, params) => {
+      if (popupContents.isDestroyed()) {
+        return;
+      }
+
+      showDesktopContextMenu({
+        params,
+        webContents: popupContents,
+        openExternalUrl: args.openExternalUrl,
+        pageNavigation: {
+          canGoBack: () => popupContents.navigationHistory.canGoBack(),
+          canGoForward: () => popupContents.navigationHistory.canGoForward(),
+          goBack: () => {
+            if (
+              !popupContents.isDestroyed() &&
+              popupContents.navigationHistory.canGoBack()
+            ) {
+              popupContents.navigationHistory.goBack();
+            }
+          },
+          goForward: () => {
+            if (
+              !popupContents.isDestroyed() &&
+              popupContents.navigationHistory.canGoForward()
+            ) {
+              popupContents.navigationHistory.goForward();
+            }
+          },
+          reload: () => {
+            if (!popupContents.isDestroyed()) {
+              popupContents.reload();
+            }
+          },
+        },
+      });
+    });
 
     if (options.webContents === undefined) {
       void popupWindow.loadURL(url);
@@ -824,6 +861,16 @@ export function createDesktopBrowserViewManager(
       });
     });
 
+    function notifyOpenTab(url: string): void {
+      send(hostWindow, OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL, {
+        url,
+      });
+      send(hostWindow, OMNYO_DESKTOP_BROWSER_SCOPED_OPEN_TAB_CHANNEL, {
+        tabId,
+        url,
+      });
+    }
+
     guardMainFrameNavigation(webContents, isAllowedBrowserUrl);
 
     webContents.setWindowOpenHandler((details) => {
@@ -912,13 +959,7 @@ export function createDesktopBrowserViewManager(
         };
       }
 
-      send(hostWindow, OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL, {
-        url: details.url,
-      });
-      send(hostWindow, OMNYO_DESKTOP_BROWSER_SCOPED_OPEN_TAB_CHANNEL, {
-        tabId,
-        url: details.url,
-      });
+      notifyOpenTab(details.url);
 
       return { action: "deny" };
     });
@@ -928,29 +969,41 @@ export function createDesktopBrowserViewManager(
         return;
       }
 
-      const { editFlags } = params;
-
-      const menu = Menu.buildFromTemplate([
-        {
-          role: "cut",
-          enabled: editFlags.canCut,
+      showDesktopContextMenu({
+        params,
+        webContents,
+        openExternalUrl: args.openExternalUrl,
+        openLinkInNewTab: notifyOpenTab,
+        pageNavigation: {
+          canGoBack: () => webContents.navigationHistory.canGoBack(),
+          canGoForward: () => webContents.navigationHistory.canGoForward(),
+          goBack: () => {
+            if (
+              !webContents.isDestroyed() &&
+              webContents.navigationHistory.canGoBack()
+            ) {
+              resetEntryRendererRecovery(entry);
+              applyEntryVisibility(entry, hostWindow);
+              webContents.navigationHistory.goBack();
+            }
+          },
+          goForward: () => {
+            if (
+              !webContents.isDestroyed() &&
+              webContents.navigationHistory.canGoForward()
+            ) {
+              resetEntryRendererRecovery(entry);
+              applyEntryVisibility(entry, hostWindow);
+              webContents.navigationHistory.goForward();
+            }
+          },
+          reload: () => {
+            if (!webContents.isDestroyed()) {
+              hardReloadEntry(entry, hostWindow);
+            }
+          },
         },
-        {
-          role: "copy",
-          enabled: editFlags.canCopy && params.selectionText.length > 0,
-        },
-        {
-          role: "paste",
-          enabled: editFlags.canPaste,
-        },
-        { type: "separator" },
-        {
-          role: "selectAll",
-          enabled: editFlags.canSelectAll,
-        },
-      ]);
-
-      menu.popup();
+      });
     });
 
     webContents.on("found-in-page", (_event, result) => {

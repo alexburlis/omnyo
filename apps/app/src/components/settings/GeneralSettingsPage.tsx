@@ -33,6 +33,7 @@ import { useRewriteLocalhostLinksPreference } from "@/lib/localhost-link-rewrite
 import { localhostLinkRewriteDescription } from "@/lib/localhost-link-rewrite-description";
 import { useNavigateToThreadAfterCreatePreference } from "@/lib/root-compose-create-preference";
 import { VoiceInputSettingsSection } from "./VoiceInputSettingsSection";
+import { LinkOpenBehaviorSetting } from "./LinkOpenBehaviorSetting";
 import { CliSkillsSettingsSection } from "./CliSkillsSettingsSection";
 import { SETTINGS_ROW_STACK_CLASS } from "./settings-row-stack";
 
@@ -55,8 +56,6 @@ interface GeneralSettingsSectionProps extends ServerSettingsControls {
   onOpenLinksInAppBrowserChange: (enabled: boolean) => void;
   onRewriteLocalhostLinksChange: (enabled: boolean) => void;
 }
-
-const IN_APP_BROWSER_LINK_SETTING_LABEL = "Open links in the in-app browser";
 
 const REWRITE_LOCALHOST_LINKS_SETTING_LABEL = "Rewrite localhost links";
 
@@ -325,16 +324,10 @@ export function GeneralSettingsSection({
         <SettingsSection title="Links">
           <div className={SETTINGS_ROW_STACK_CLASS}>
             {desktopBrowserAvailable ? (
-              <SettingsWithControl
-                label={IN_APP_BROWSER_LINK_SETTING_LABEL}
-                description="Open web links inside Omnyo."
-              >
-                <Switch
-                  checked={openLinksInAppBrowser}
-                  onCheckedChange={onOpenLinksInAppBrowserChange}
-                  aria-label={IN_APP_BROWSER_LINK_SETTING_LABEL}
-                />
-              </SettingsWithControl>
+              <LinkOpenBehaviorSetting
+                openLinksInAppBrowser={openLinksInAppBrowser}
+                onOpenLinksInAppBrowserChange={onOpenLinksInAppBrowserChange}
+              />
             ) : null}
 
             {localhostRewriteDescription !== null ? (

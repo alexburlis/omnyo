@@ -2184,6 +2184,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 5px 32px 5px 8px;
   border-radius: 4px;
   font-size: 12px;

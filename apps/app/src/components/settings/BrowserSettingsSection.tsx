@@ -20,6 +20,7 @@ import { formatRelativeTime } from "@/lib/relative-time";
 import { BrowserCookieSyncSettings } from "./BrowserCookieSyncSettings";
 import { BrowserImportDialog } from "./BrowserImportDialog";
 import { BrowserSourceIcon } from "./BrowserSourceIcon";
+import { ConnectedLinkOpenBehaviorSetting } from "./LinkOpenBehaviorSetting";
 import {
   BROWSER_IMPORT_RECORDS_STORAGE_KEY,
   formatCookieCount,
@@ -257,6 +258,11 @@ export function BrowserSettingsSectionContent({
 
   return (
     <>
+      {desktopBrowser !== null ? (
+        <SettingsSection title="Links">
+          <ConnectedLinkOpenBehaviorSetting />
+        </SettingsSection>
+      ) : null}
       <SettingsSection
         title="Browsers"
         description="Bring signed-in sessions from a browser on this machine into the Omnyo browser, so previews and agent tabs open already logged in."

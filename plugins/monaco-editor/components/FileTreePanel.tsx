@@ -12,7 +12,15 @@ import {
   readStoredTreeHeight,
   storeTreeHeight,
 } from "../lib/file-tree-height.js";
-import { ContextMenu, type ContextMenuState } from "./ContextMenu.js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
 export interface FileTreePanelProps {
@@ -42,7 +50,6 @@ export function FileTreePanel({
 }: FileTreePanelProps) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [height, setHeight] = useState(readStoredTreeHeight);
@@ -92,36 +99,6 @@ export function FileTreePanel({
 
     return () => observer.disconnect();
   }, []);
-
-  const openMenu = (event: React.MouseEvent, node: TreeNode) => {
-    event.preventDefault();
-    setMenu({
-      x: event.clientX,
-      y: event.clientY,
-      items: [
-        {
-          label: "Copy absolute path",
-          onSelect: () =>
-            void copy(
-              root === ""
-                ? node.path
-                : root.includes("\\")
-                  ? `${root}\\${node.path.replace(/\//g, "\\")}`
-                  : `${root}/${node.path}`,
-              "Absolute path copied",
-            ),
-        },
-        {
-          label: "Copy relative path",
-          onSelect: () => void copy(node.path, "Relative path copied"),
-        },
-        {
-          label: "Copy filename",
-          onSelect: () => void copy(node.name, "Filename copied"),
-        },
-      ],
-    });
-  };
 
   const tree = useMemo(() => buildTree(entries), [entries]);
   const filtered = useMemo(() => filterTree(tree, query), [tree, query]);
@@ -228,7 +205,7 @@ export function FileTreePanel({
             expanded={effectiveExpanded}
             level={0}
             nodes={filtered.nodes}
-            onContextMenu={openMenu}
+            root={root}
             onOpenFile={onOpenFile}
             onToggle={toggle}
           />
@@ -240,7 +217,6 @@ export function FileTreePanel({
           </Message>
         ) : null}
       </div>
-      <ContextMenu state={menu} onClose={() => setMenu(null)} />
       <ResizeHandle
         onResize={resizeBy}
         onResizeEnd={commitHeight}
@@ -334,7 +310,7 @@ function Rows({
   expanded,
   level,
   nodes,
-  onContextMenu,
+  root,
   onOpenFile,
   onToggle,
 }: {
@@ -343,7 +319,7 @@ function Rows({
   expanded: ReadonlySet<string>;
   level: number;
   nodes: readonly TreeNode[];
-  onContextMenu: (event: React.MouseEvent, node: TreeNode) => void;
+  root: string;
   onOpenFile: (path: string) => void;
   onToggle: (path: string) => void;
 }) {
@@ -354,32 +330,91 @@ function Rows({
         const isOpen = isDirectory && expanded.has(node.path);
         const isActive = !isDirectory && node.path === activePath;
 
+        const absolutePath =
+          root === ""
+            ? node.path
+            : root.includes("\\")
+              ? `${root}\\${node.path.replace(/\//g, "\\")}`
+              : `${root}/${node.path}`;
+
         return (
           <div key={node.path}>
-            <button
-              type="button"
-              ref={isActive ? activeRowRef : undefined}
-              onClick={() =>
-                isDirectory ? onToggle(node.path) : onOpenFile(node.path)
-              }
-              onContextMenu={(event) => onContextMenu(event, node)}
-              title={node.path}
-              aria-expanded={isDirectory ? isOpen : undefined}
-              aria-current={isActive ? "true" : undefined}
-              style={{ paddingLeft: 8 + level * INDENT_PER_LEVEL_PX }}
-              className={cn(
-                "flex h-6 w-full cursor-pointer items-center gap-1 pr-2 text-left text-sm",
-                "hover:bg-state-hover",
-                isActive
-                  ? "bg-state-hover font-medium text-file-accent"
-                  : "text-foreground",
-              )}
-            >
-              <span className="flex size-3 shrink-0 items-center justify-center text-subtle-foreground">
-                {isDirectory ? <Chevron isOpen={isOpen} /> : null}
-              </span>
-              <span className="truncate">{node.name}</span>
-            </button>
+            <ContextMenu modal={false}>
+              <ContextMenuTrigger asChild>
+                <button
+                  type="button"
+                  ref={isActive ? activeRowRef : undefined}
+                  onClick={() =>
+                    isDirectory ? onToggle(node.path) : onOpenFile(node.path)
+                  }
+                  title={node.path}
+                  aria-expanded={isDirectory ? isOpen : undefined}
+                  aria-current={isActive ? "true" : undefined}
+                  style={{ paddingLeft: 8 + level * INDENT_PER_LEVEL_PX }}
+                  className={cn(
+                    "flex h-6 w-full cursor-pointer items-center gap-1 pr-2 text-left text-sm",
+                    "hover:bg-state-hover",
+                    isActive
+                      ? "bg-state-hover font-medium text-file-accent"
+                      : "text-foreground",
+                  )}
+                >
+                  <span className="flex size-3 shrink-0 items-center justify-center text-subtle-foreground">
+                    {isDirectory ? <Chevron isOpen={isOpen} /> : null}
+                  </span>
+                  <span className="truncate">{node.name}</span>
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent
+                aria-label={`${node.name} actions`}
+                className="min-w-48"
+              >
+                <ContextMenuLabel className="max-w-56 truncate">
+                  {node.name}
+                </ContextMenuLabel>
+                <ContextMenuItem
+                  onSelect={() =>
+                    isDirectory ? onToggle(node.path) : onOpenFile(node.path)
+                  }
+                >
+                  <Icon
+                    name={
+                      isDirectory
+                        ? isOpen
+                          ? "Folder"
+                          : "FolderOpen"
+                        : "FileText"
+                    }
+                  />
+                  {isDirectory
+                    ? isOpen
+                      ? "Collapse folder"
+                      : "Expand folder"
+                    : "Open file"}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  onSelect={() => void copy(node.path, "Relative path copied")}
+                >
+                  <Icon name="Copy" />
+                  Copy relative path
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() =>
+                    void copy(absolutePath, "Absolute path copied")
+                  }
+                >
+                  <Icon name="Copy" />
+                  Copy absolute path
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => void copy(node.name, "File name copied")}
+                >
+                  <Icon name="FileText" />
+                  Copy file name
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
             {isDirectory && isOpen ? (
               <Rows
                 activePath={activePath}
@@ -387,7 +422,7 @@ function Rows({
                 expanded={expanded}
                 level={level + 1}
                 nodes={node.children}
-                onContextMenu={onContextMenu}
+                root={root}
                 onOpenFile={onOpenFile}
                 onToggle={onToggle}
               />
