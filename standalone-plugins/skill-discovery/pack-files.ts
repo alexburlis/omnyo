@@ -25,6 +25,8 @@ type Destination =
   | { destination: "available"; receipt: null }
   | { destination: "recoverable" | "installed"; receipt: string };
 
+export type PackStorageLayout = "workspace" | "data-dir";
+
 export type PackDestination = Destination & { workspaceIdentity: string };
 
 interface Location {
@@ -71,19 +73,34 @@ async function safeDirectory(directory: string, create: boolean): Promise<Stats 
   return info;
 }
 
-async function locate(workspacePath: string, pack: SkillPack, create: boolean): Promise<Location> {
+async function locate(
+  workspacePath: string,
+  pack: SkillPack,
+  create: boolean,
+  layout: PackStorageLayout = "workspace",
+): Promise<Location> {
   if (!path.isAbsolute(workspacePath)) throw new Error("Select an absolute workspace directory.");
 
   if ((await safeDirectory(workspacePath, false)) === null) {
-    throw new Error("The selected workspace is unavailable.");
+    throw new Error(
+      layout === "data-dir"
+        ? "Omnyo global skills storage is unavailable."
+        : "The selected workspace is unavailable.",
+    );
   }
 
   const workspace = await fs.realpath(workspacePath);
   const workspaceStat = await safeDirectory(workspace, false);
 
-  if (!workspaceStat) throw new Error("The selected workspace is unavailable.");
+  if (!workspaceStat) {
+    throw new Error(
+      layout === "data-dir"
+        ? "Omnyo global skills storage is unavailable."
+        : "The selected workspace is unavailable.",
+    );
+  }
 
-  const root = path.join(workspace, ".omnyo");
+  const root = layout === "data-dir" ? workspace : path.join(workspace, ".omnyo");
   const skillsRoot = path.join(root, "skills");
   const journalRoot = path.join(root, "skill-packs");
 
@@ -93,9 +110,12 @@ async function locate(workspacePath: string, pack: SkillPack, create: boolean): 
 
   const key = createHash("sha256").update(`${pack.publisher}/${pack.slug}`).digest("hex");
 
-  const workspaceIdentity = createHash("sha256")
-    .update(JSON.stringify([workspace, identity(workspaceStat)]))
-    .digest("hex");
+  const identitySeed =
+    layout === "data-dir"
+      ? ["data-dir", workspace, identity(workspaceStat)]
+      : [workspace, identity(workspaceStat)];
+
+  const workspaceIdentity = createHash("sha256").update(JSON.stringify(identitySeed)).digest("hex");
 
   return {
     workspaceIdentity,
@@ -185,13 +205,19 @@ async function writeJournal(
   }
 }
 
-function concurrentChange(skillId: string): Error {
+function concurrentChange(skillId: string, layout: PackStorageLayout = "workspace"): Error {
+  const locationLabel = layout === "data-dir" ? "your global skills" : "this workspace";
+
   return new Error(
-    `Skill "${skillId}" already exists or was edited in this workspace. Omnyo left it unchanged.`,
+    `Skill "${skillId}" already exists or was edited in ${locationLabel}. Omnyo left it unchanged.`,
   );
 }
 
-async function checkedFiles(root: string, skill: Skill): Promise<Set<string>> {
+async function checkedFiles(
+  root: string,
+  skill: Skill,
+  layout: PackStorageLayout = "workspace",
+): Promise<Set<string>> {
   const files = new Map(skill.files.map((file) => [file.path, file.content]));
   const directories = new Set<string>();
 
@@ -206,7 +232,7 @@ async function checkedFiles(root: string, skill: Skill): Promise<Set<string>> {
   const present = new Set<string>();
 
   async function walk(directory: string, prefix: string): Promise<void> {
-    if (!(await safeDirectory(directory, false))) throw concurrentChange(skill.id);
+    if (!(await safeDirectory(directory, false))) throw concurrentChange(skill.id, layout);
 
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const name = prefix + entry.name;
@@ -219,15 +245,15 @@ async function checkedFiles(root: string, skill: Skill): Promise<Set<string>> {
 
       const expected = files.get(name);
 
-      if (!entry.isFile() || expected === undefined) throw concurrentChange(skill.id);
+      if (!entry.isFile() || expected === undefined) throw concurrentChange(skill.id, layout);
 
       const bytes = Buffer.from(expected, "utf8");
 
       const actual = await readFile(file, bytes.byteLength).catch(() => {
-        throw concurrentChange(skill.id);
+        throw concurrentChange(skill.id, layout);
       });
 
-      if (!actual.equals(bytes)) throw concurrentChange(skill.id);
+      if (!actual.equals(bytes)) throw concurrentChange(skill.id, layout);
 
       present.add(name);
     }
@@ -235,7 +261,8 @@ async function checkedFiles(root: string, skill: Skill): Promise<Set<string>> {
 
   await walk(root, "");
 
-  if (present.has("SKILL.md") && present.size !== files.size) throw concurrentChange(skill.id);
+  if (present.has("SKILL.md") && present.size !== files.size)
+    throw concurrentChange(skill.id, layout);
 
   return present;
 }
@@ -245,6 +272,7 @@ async function inspect(
   pack: SkillPack,
   digest: string,
   verifyComplete = false,
+  layout: PackStorageLayout = "workspace",
 ): Promise<PackDestination & { journal: Journal | null }> {
   const journal = await loadJournal(location);
 
@@ -265,7 +293,7 @@ async function inspect(
 
     if (!claim) {
       if (existing.has(skill.id) || journal?.status === "installed" || verifyComplete) {
-        throw concurrentChange(skill.id);
+        throw concurrentChange(skill.id, layout);
       }
 
       continue;
@@ -274,12 +302,12 @@ async function inspect(
     const directory = path.join(location.skillsRoot, skill.id);
     const current = await safeDirectory(directory, false);
 
-    if (!current || identity(current) !== claim.directory) throw concurrentChange(skill.id);
+    if (!current || identity(current) !== claim.directory) throw concurrentChange(skill.id, layout);
 
-    const files = await checkedFiles(directory, skill);
+    const files = await checkedFiles(directory, skill, layout);
 
     if ((journal?.status === "installed" || verifyComplete) && files.size !== skill.files.length) {
-      throw concurrentChange(skill.id);
+      throw concurrentChange(skill.id, layout);
     }
   }
 
@@ -302,14 +330,18 @@ async function inspect(
 export async function inspectPackDestination(args: {
   workspacePath: string;
   artifact: PackArtifact;
+  layout?: PackStorageLayout;
 }): Promise<PackDestination> {
+  const layout = args.layout ?? "workspace";
   const pack = decodeSkillPack(args.artifact);
-  const location = await locate(args.workspacePath, pack, false);
+  const location = await locate(args.workspacePath, pack, false, layout);
 
   const { destination, receipt, workspaceIdentity } = await inspect(
     location,
     pack,
     args.artifact.digest,
+    false,
+    layout,
   );
 
   return destination === "available"
@@ -354,10 +386,12 @@ export async function installPackFiles(args: {
   workspacePath: string;
   workspaceIdentity: string;
   artifact: PackArtifact;
+  layout?: PackStorageLayout;
   signal?: AbortSignal;
 }): Promise<{ receipt: string }> {
+  const layout = args.layout ?? "workspace";
   const pack = decodeSkillPack(args.artifact);
-  const location = await locate(args.workspacePath, pack, false);
+  const location = await locate(args.workspacePath, pack, false, layout);
 
   if (args.workspaceIdentity !== location.workspaceIdentity) {
     throw new Error("The selected workspace changed. Review the pack again.");
@@ -370,13 +404,13 @@ export async function installPackFiles(args: {
   installing.add(location.workspaceIdentity);
 
   try {
-    const current = await inspect(location, pack, args.artifact.digest);
+    const current = await inspect(location, pack, args.artifact.digest, false, layout);
 
     if (current.destination === "installed") return { receipt: current.receipt };
 
     args.signal?.throwIfAborted();
 
-    const prepared = await locate(args.workspacePath, pack, true);
+    const prepared = await locate(args.workspacePath, pack, true, layout);
 
     if (prepared.workspaceIdentity !== location.workspaceIdentity) {
       throw new Error("The selected workspace changed. Review the pack again.");
@@ -398,19 +432,20 @@ export async function installPackFiles(args: {
         try {
           await fs.mkdir(directory);
         } catch (error) {
-          if (fsError.safeParse(error).data?.code === "EEXIST") throw concurrentChange(skill.id);
+          if (fsError.safeParse(error).data?.code === "EEXIST")
+            throw concurrentChange(skill.id, layout);
           throw error;
         }
 
         const info = await safeDirectory(directory, false);
 
-        if (!info) throw concurrentChange(skill.id);
+        if (!info) throw concurrentChange(skill.id, layout);
 
         journal.claims.push({ id: skill.id, directory: identity(info) });
         await writeJournal(location, journal, "advance");
       }
 
-      const present = await checkedFiles(directory, skill);
+      const present = await checkedFiles(directory, skill, layout);
 
       const ordered = [...skill.files].sort(
         (a, b) => Number(a.path === "SKILL.md") - Number(b.path === "SKILL.md"),
@@ -425,7 +460,7 @@ export async function installPackFiles(args: {
       }
     }
 
-    await inspect(location, pack, args.artifact.digest, true);
+    await inspect(location, pack, args.artifact.digest, true, layout);
     await writeJournal(location, { ...journal, status: "installed" }, "advance");
 
     return { receipt: journal.receipt };

@@ -13,7 +13,7 @@ import {
 } from "./library-contract.ts";
 import { appendImportedCollection, collectionTreeIds } from "./library-model.ts";
 import { encodeSkillPack } from "./pack-encoding.ts";
-import { maxPackBytes, type SkillPack } from "./pack.ts";
+import { maxPackBytes, type PackDestinationScope, type SkillPack } from "./pack.ts";
 
 type SkillSdk = PluginApi["sdk"]["skills"];
 
@@ -154,25 +154,66 @@ export async function exportCollection(sdk: SkillSdk, library: Library, input: P
   });
 }
 
+function deterministicSkillFilePath(skillsRoot: string, id: string): string {
+  const sep = skillsRoot.includes("\\") ? "\\" : "/";
+  const trimmed = skillsRoot.replace(/[\\/]+$/u, "");
+
+  return `${trimmed}${sep}${id}${sep}SKILL.md`;
+}
+
 export async function getInstalledPackSources(
-  sdk: SkillSdk,
+  sdk: Pick<SkillSdk, "list">,
   workspace: Workspace,
   pack: SkillPack,
+  options?: { scope?: PackDestinationScope; skillsRoot?: string },
 ) {
   const result = new Map<string, SourceLocator>();
 
   if (pack.skills.length === 0) return result;
+  const expectedScope = options?.scope === "global" ? "omnyo-user" : "omnyo-project";
   const inventory = (await sdk.list(workspace)).skills;
 
   for (const { id } of pack.skills) {
-    const matching = inventory.filter((item) => item.name === id && item.scope === "omnyo-project");
+    const matching = inventory.filter((item) => item.name === id && item.scope === expectedScope);
 
-    if (matching.length !== 1)
-      throw new Error(
-        id +
-          " was written but its exact project skill could not yet be resolved. Review the same pack to retry.",
+    const expectedPath = options?.skillsRoot
+      ? deterministicSkillFilePath(options.skillsRoot, id)
+      : null;
+
+    if (matching.length === 1) {
+      result.set(id, sourceLocatorSchema.parse(matching[0]));
+      continue;
+    }
+
+    if (matching.length > 1 && expectedPath !== null) {
+      const exact = matching.find((item) => item.filePath === expectedPath);
+
+      if (exact) {
+        result.set(id, sourceLocatorSchema.parse(exact));
+        continue;
+      }
+    }
+
+    if (matching.length === 0 && expectedPath !== null) {
+      result.set(
+        id,
+        sourceLocatorSchema.parse({
+          name: id,
+          provider: null,
+          scope: expectedScope,
+          pluginId: null,
+          filePath: expectedPath,
+        }),
       );
-    result.set(id, sourceLocatorSchema.parse(matching[0]));
+      continue;
+    }
+
+    throw new Error(
+      id +
+        (expectedScope === "omnyo-user"
+          ? " was written but its exact global skill could not yet be resolved. Review the same pack to retry."
+          : " was written but its exact project skill could not yet be resolved. Review the same pack to retry."),
+    );
   }
 
   return result;

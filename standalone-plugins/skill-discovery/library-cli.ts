@@ -12,6 +12,7 @@ import {
 import {
   packConfirmInput,
   packReviewInput,
+  type PackDestinationScope,
   type packConfirmResult,
   type packReviewResult,
 } from "./pack.ts";
@@ -117,6 +118,10 @@ export function libraryCommands(
       summary: "Review a Markdown file, skill pack, or pinned marketplace release",
       options: {
         ...workspaceOptions,
+        global: {
+          type: "boolean",
+          description: "Install globally into Omnyo user skills across all projects",
+        },
         file: {
           type: "string",
           description: "Absolute Markdown or pack path on the selected file host",
@@ -133,7 +138,25 @@ export function libraryCommands(
         digest: { type: "string", description: "Published release SHA-256" },
       },
       async run(input, context) {
-        const workspace = await workspaceFor(input.options, context);
+        let workspace: Workspace;
+
+        if (input.options.global && !input.options.project && !input.options.environment) {
+          const projects = await api.sdk.projects.list({
+            includePersonal: true,
+            signal: context.signal,
+          });
+
+          const personal = projects.find((project) => project.kind === "personal");
+
+          if (!personal) throw new Error("No Personal project available for global skills.");
+
+          workspace = { projectId: personal.id, environmentId: null };
+        } else {
+          workspace = await workspaceFor(input.options, context);
+        }
+
+        const scope: PackDestinationScope | undefined = input.options.global ? "global" : undefined;
+
         const { file, slug, digest } = input.options;
         const fileHost = input.options["file-host"];
 
@@ -156,6 +179,7 @@ export function libraryCommands(
           const review = await owner.reviewPack(
             packReviewInput.parse({
               ...workspace,
+              scope,
               source: /\.md$/iu.test(file)
                 ? skillFileSource(basename(file.replaceAll("\\", "/")), result.content)
                 : { kind: "local", text: result.content },
@@ -168,6 +192,7 @@ export function libraryCommands(
         const review = await owner.reviewPack(
           packReviewInput.parse({
             ...workspace,
+            scope,
             source: { kind: input.options.marketplace ? "marketplace" : "published", slug, digest },
           }),
         );

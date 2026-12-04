@@ -217,6 +217,10 @@ export const skillPackSchema = z
 
 export type SkillPack = z.infer<typeof skillPackSchema>;
 
+export const packDestinationScopeSchema = z.enum(["global", "project"]);
+
+export type PackDestinationScope = z.infer<typeof packDestinationScopeSchema>;
+
 export const packWorkspaceSchema = z.object({
   projectId: z.string().min(1).max(128),
   environmentId: z.string().min(1).max(128).nullable(),
@@ -224,6 +228,7 @@ export const packWorkspaceSchema = z.object({
 
 export const packReviewInput = packWorkspaceSchema
   .extend({
+    scope: packDestinationScopeSchema.optional(),
     source: z.discriminatedUnion("kind", [
       z
         .object({
@@ -265,11 +270,14 @@ export const packReviewResult = packWorkspaceSchema.extend({
   reviewId: z.uuid(),
   digest: packDigestSchema,
   pack: skillPackSchema,
+  scope: packDestinationScopeSchema,
+  workspacePath: z.string().min(1).max(4096),
   destination: z.enum(["available", "installed", "recoverable"]),
   receipt: z.string().nullable(),
 });
 
 export const packConfirmResult = packWorkspaceSchema.extend({
+  scope: packDestinationScopeSchema,
   digest: packDigestSchema,
   pack: skillPackSchema,
   receipt: z.string(),

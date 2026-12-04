@@ -694,7 +694,13 @@ function OperationEditor({
 }
 
 export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
-  const state = useSkillWorkspace();
+  const normalizedSubPath = subPath.replace(/^\//u, "");
+  const directImport = /^(?:import|source)(?:\/|$)/u.test(normalizedSubPath);
+
+  const directMarketplace =
+    normalizedSubPath === "marketplace" || normalizedSubPath.startsWith("marketplace/");
+
+  const state = useSkillWorkspace({ loadInventory: !directImport && !directMarketplace });
   const pluginId = experimental_usePluginId();
 
   const [fileImport, dispatchFileImport] = useReducer(
@@ -757,12 +763,24 @@ export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
     dispatchFileImport({ type: "set_source", source });
   }
 
+  const initialMountKey = useRef<string | null>(null);
+
+  if (state.workspace.projectId !== null && initialMountKey.current === null) {
+    initialMountKey.current = state.key;
+  }
+
+  const workspaceMountKey =
+    initialMountKey.current === null || state.key === initialMountKey.current
+      ? "initial"
+      : state.key;
+
   return (
     <WorkspaceLibrary
-      key={state.key}
+      key={workspaceMountKey}
       state={state}
+      pluginId={pluginId}
       storageKey={`${pluginId}:library:${state.key}`}
-      subPath={subPath.replace(/^\//u, "")}
+      subPath={normalizedSubPath}
       fileImport={fileImport}
       readImportFile={readImportFile}
       clearFileImport={clearFileImport}
@@ -773,6 +791,7 @@ export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
 
 function WorkspaceLibrary({
   state,
+  pluginId,
   storageKey,
   subPath,
   fileImport,
@@ -781,6 +800,7 @@ function WorkspaceLibrary({
   setMarketplaceSource,
 }: {
   state: SkillWorkspaceState;
+  pluginId: string;
   storageKey: string;
   subPath: string;
   fileImport: FileImportState<PackInput>;
@@ -928,13 +948,32 @@ function WorkspaceLibrary({
     return paths;
   }, [discovered]);
 
+  const hydratedStorageKey = useRef(storageKey);
+
   useEffect(() => {
+    if (hydratedStorageKey.current !== storageKey) {
+      hydratedStorageKey.current = storageKey;
+      const saved = initialPreferences(storageKey);
+
+      setPreferences((current) =>
+        current.section.kind === "marketplace" ||
+        current.section.kind === "explore" ||
+        current.section.kind === "discover"
+          ? { ...saved, section: current.section }
+          : saved,
+      );
+
+      return;
+    }
+
+    if (projectId === null) return;
+
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(preferences));
     } catch {
       console.warn("Could not save Skills preferences.");
     }
-  }, [storageKey, preferences]);
+  }, [storageKey, preferences, projectId]);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -2122,7 +2161,9 @@ function WorkspaceLibrary({
             Curated skills
           </h2>
           <CuratedBrowser
-            workspace={state.rootPath ? workspace : null}
+            workspace={
+              state.rootPath !== null || state.project?.kind === "personal" ? workspace : null
+            }
             onBusy={setPackBusy}
             onInstalled={() => {
               state.reload();
@@ -2152,8 +2193,38 @@ function WorkspaceLibrary({
             onChooseFile={() => fileInput.current?.click()}
             onInstallBusy={setPackBusy}
             onOpenCollection={(receipt) => {
-              selectSection({ kind: "collection", id: receipt.collectionId });
-              setVersion((value) => value + 1);
+              if (receipt.projectId === projectId && receipt.environmentId === environmentId) {
+                selectSection({ kind: "collection", id: receipt.collectionId });
+                setVersion((value) => value + 1);
+                state.reload();
+
+                return;
+              }
+
+              const targetKey = JSON.stringify([receipt.projectId, receipt.environmentId]);
+              const targetStorageKey = `${pluginId}:library:${targetKey}`;
+              const existing = initialPreferences(targetStorageKey);
+
+              try {
+                window.localStorage.setItem(
+                  targetStorageKey,
+                  JSON.stringify({
+                    ...existing,
+                    section: { kind: "collection", id: receipt.collectionId },
+                    rowKey: null,
+                  }),
+                );
+              } catch {
+                console.warn("Could not save Skills preferences.");
+              }
+
+              clearFileImport();
+
+              if (subPath !== "") navigate.toPluginPanel("browse", { replace: true });
+              state.setWorkspace({
+                projectId: receipt.projectId,
+                environmentId: receipt.environmentId,
+              });
               state.reload();
             }}
           />

@@ -48,6 +48,7 @@ const curatedReview = {
   digest: "a".repeat(64),
   projectId: "proj-1",
   environmentId: null,
+  scope: "project",
   workspacePath: "/work/proj-1",
   useOnceReference: null,
   destination: "available",
@@ -167,7 +168,7 @@ test("CuratedBrowser FSM gates tickets, clears zombie locks on workspace switch,
   assert.match(state.status, /catalog was updated/u);
 });
 
-test("PackExplorer FSM enforces ticket gating and derives install busy state", () => {
+test("PackExplorer FSM enforces ticket and scope gating and preserves previous review across destination changes", () => {
   const source = { kind: "published", slug: "pack", digest: "b".repeat(64) };
   let state = initialPackFlow(source);
   assert.equal(state.kind, "awaiting_workspace");
@@ -178,6 +179,7 @@ test("PackExplorer FSM enforces ticket gating and derives install busy state", (
     ticket: 1,
     projectId: "proj-1",
     environmentId: null,
+    scope: "project",
     canReview: false,
   });
   assert.equal(state.kind, "awaiting_workspace");
@@ -187,6 +189,7 @@ test("PackExplorer FSM enforces ticket gating and derives install busy state", (
     ticket: 1,
     projectId: "proj-1",
     environmentId: null,
+    scope: "project",
     canReview: true,
   });
   assert.equal(state.kind, "reviewing");
@@ -210,15 +213,36 @@ test("PackExplorer FSM enforces ticket gating and derives install busy state", (
     ticket: 2,
     projectId: "proj-2",
     environmentId: null,
+    scope: "project",
   });
 
   assert.equal(wrongWorkspaceInstall.kind, "reviewed");
+
+  const wrongScopeInstall = packFlowTransition(state, {
+    type: "start_install",
+    ticket: 2,
+    projectId: "proj-1",
+    environmentId: null,
+    scope: "global",
+  });
+
+  assert.equal(wrongScopeInstall.kind, "reviewed");
+
+  const preserved = packFlowTransition(state, {
+    type: "context_changed",
+    source,
+    preserveReview: true,
+  });
+
+  assert.equal(preserved.kind, "awaiting_workspace");
+  assert.equal(preserved.previousReview?.reviewId, "rev-1");
 
   state = packFlowTransition(state, {
     type: "start_install",
     ticket: 2,
     projectId: "proj-1",
     environmentId: null,
+    scope: "project",
   });
   assert.equal(state.kind, "installing");
   assert.equal(isPackInstallBusy(state), true);
@@ -227,6 +251,7 @@ test("PackExplorer FSM enforces ticket gating and derives install busy state", (
 
   state = packFlowTransition(state, { type: "context_changed", source });
   assert.equal(state.kind, "awaiting_workspace");
+  assert.equal(state.previousReview, null);
   assert.equal(isPackInstallBusy(state), false);
 
   const staleInstall = packFlowTransition(state, {

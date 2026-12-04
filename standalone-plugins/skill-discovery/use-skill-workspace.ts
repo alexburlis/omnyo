@@ -40,7 +40,8 @@ function readWorkspace(key: string, projectId: string | null) {
   return { projectId, environmentId: null };
 }
 
-export function useSkillWorkspace() {
+export function useSkillWorkspace(options: { loadInventory?: boolean } = {}) {
+  const loadInventory = options.loadInventory ?? true;
   const sdk = useSdk();
   const context = experimental_useAppContext();
   const storageKey = `${experimental_usePluginId()}:workspace`;
@@ -127,7 +128,7 @@ export function useSkillWorkspace() {
     const { projectId, environmentId } = workspace;
     const request = new AbortController();
 
-    if (projectId === null) {
+    if (!loadInventory || projectId === null) {
       setInventory({ key, status: "loaded", value: [] });
 
       return () => request.abort();
@@ -149,7 +150,7 @@ export function useSkillWorkspace() {
       });
 
     return () => request.abort();
-  }, [sdk, key, workspace.projectId, workspace.environmentId, refresh]);
+  }, [sdk, key, workspace.projectId, workspace.environmentId, refresh, loadInventory]);
 
   const projectList = projects.status === "loaded" ? projects.value : [];
 
@@ -175,6 +176,7 @@ export function useSkillWorkspace() {
     environmentList,
     hostId: source?.hostId,
     rootPath: source?.path ?? null,
+    projectsStatus: projects.status,
     inventory,
     sources: inventory.key === key && inventory.status === "loaded" ? inventory.value : [],
     error:

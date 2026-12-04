@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { decodeSkillPack, encodeSkillPack, packArtifact } from "./pack-encoding.ts";
 import { inspectPackDestination, installPackFiles } from "./pack-files.ts";
-import { loadPackArtifact, resolvePackWorkspace } from "./pack-service.ts";
+import { createPackService, loadPackArtifact, resolvePackWorkspace } from "./pack-service.ts";
 import { skill } from "./tests/marketplace-fixture.mjs";
 import { maxPackBytes, skillPackSchema } from "./pack.ts";
 
@@ -323,4 +323,195 @@ test("a stale path, symlink or unowned case-insensitive collision is refused wit
   await fs.mkdir(symlinked);
   await fs.symlink(path.join(root, ".omnyo"), path.join(symlinked, ".omnyo"), "dir");
   await assert.rejects(review(symlinked), /regular directory/);
+});
+
+test("data-dir layout reviews and installs globally into skills/ and skill-packs/ without disturbing unrelated links", async (t) => {
+  const dataDir = await workspace(t);
+  const externalSkill = await workspace(t);
+  await fs.mkdir(path.join(dataDir, "skills"), { recursive: true });
+  await fs.symlink(externalSkill, path.join(dataDir, "skills", "unrelated-skill"), "dir");
+
+  const pending = await inspectPackDestination({
+    workspacePath: dataDir,
+    artifact,
+    layout: "data-dir",
+  });
+
+  assert.equal(pending.destination, "available");
+  assert.deepEqual(await fs.readdir(dataDir), ["skills"]);
+  assert.deepEqual(await fs.readdir(path.join(dataDir, "skills")), ["unrelated-skill"]);
+
+  const installed = await installPackFiles({
+    workspacePath: dataDir,
+    workspaceIdentity: pending.workspaceIdentity,
+    artifact,
+    layout: "data-dir",
+  });
+
+  const skillRoot = path.join(dataDir, "skills", "review-skill");
+
+  for (const item of fixture.skills[0].files) {
+    assert.equal(await fs.readFile(path.join(skillRoot, item.path), "utf8"), item.content);
+  }
+
+  const journalDir = path.join(dataDir, "skill-packs");
+  const [journalName] = await fs.readdir(journalDir);
+  const journal = JSON.parse(await fs.readFile(path.join(journalDir, journalName), "utf8"));
+  assert.equal(journal.status, "installed");
+  assert.equal(journal.receipt, installed.receipt);
+
+  assert.deepEqual(
+    await installPackFiles({
+      workspacePath: dataDir,
+      workspaceIdentity: pending.workspaceIdentity,
+      artifact,
+      layout: "data-dir",
+    }),
+    installed,
+  );
+
+  const recheck = await inspectPackDestination({
+    workspacePath: dataDir,
+    artifact,
+    layout: "data-dir",
+  });
+
+  assert.equal(recheck.destination, "installed");
+  assert.equal(recheck.receipt, installed.receipt);
+
+  const conflictSkill = structuredClone(fixture);
+  conflictSkill.slug = "conflict-pack";
+  conflictSkill.skills[0].id = "unrelated-skill";
+  conflictSkill.skills[0].files[0].content =
+    "---\nname: unrelated-skill\ndescription: Conflict test.\n---\n";
+  conflictSkill.prompts = [];
+  conflictSkill.layout = [];
+
+  await assert.rejects(
+    inspectPackDestination({
+      workspacePath: dataDir,
+      artifact: encodeSkillPack(conflictSkill),
+      layout: "data-dir",
+    }),
+    /your global skills/u,
+  );
+
+  await assert.rejects(
+    inspectPackDestination({
+      workspacePath: dataDir,
+      artifact: encodeSkillPack({ ...fixture, version: "1.1.0" }),
+      layout: "data-dir",
+    }),
+    /different revision/u,
+  );
+});
+
+test("createPackService supports Personal global destinations without host RPC and honors explicit scope switches", async (t) => {
+  let dataDir = await workspace(t);
+  const projectDir = await workspace(t);
+  let hostCalls = 0;
+
+  const personal = { id: "proj_personal", kind: "personal", sources: [] };
+
+  const standard = {
+    id: "proj_app",
+    kind: "standard",
+    sources: [{ isDefault: true, path: projectDir, hostId: "test-host" }],
+  };
+
+  const api = {
+    server: {
+      get experimental_dataDir() {
+        return dataDir;
+      },
+    },
+    sdk: {
+      projects: {
+        get: async ({ projectId }) => {
+          if (projectId === personal.id) return personal;
+
+          if (projectId === standard.id) return standard;
+          throw new Error(`Unknown project ${projectId}`);
+        },
+      },
+      environments: {
+        get: async () => {
+          throw new Error("unexpected environment lookup");
+        },
+      },
+    },
+    hosts: {
+      experimental_client: () => ({
+        call: async (method, input, target) => {
+          hostCalls += 1;
+          assert.equal(target.hostId, "test-host");
+
+          return method === "inspect" ? inspectPackDestination(input) : installPackFiles(input);
+        },
+      }),
+    },
+  };
+
+  const packs = createPackService(api);
+
+  const globalReview = await packs.review({
+    projectId: personal.id,
+    environmentId: null,
+    scope: "global",
+    source: { kind: "local", text: artifact.text },
+  });
+
+  assert.equal(hostCalls, 0);
+  assert.equal(globalReview.scope, "global");
+  assert.equal(globalReview.workspacePath, path.join(dataDir, "skills"));
+  assert.deepEqual(await fs.readdir(dataDir), []);
+
+  const confirmedGlobal = await packs.confirmWithTarget({
+    reviewId: globalReview.reviewId,
+    digest: globalReview.digest,
+  });
+
+  assert.equal(hostCalls, 0);
+  assert.equal(confirmedGlobal.scope, "global");
+  assert.equal(confirmedGlobal.skillsRoot, path.join(dataDir, "skills"));
+  assert.equal(
+    await fs.readFile(path.join(dataDir, "skills", "review-skill", "SKILL.md"), "utf8"),
+    fixture.skills[0].files[0].content,
+  );
+
+  const projectReview = await packs.review({
+    projectId: standard.id,
+    environmentId: null,
+    scope: "project",
+    source: { kind: "local", text: artifact.text },
+  });
+
+  assert.equal(hostCalls, 1);
+  assert.equal(projectReview.scope, "project");
+  assert.equal(projectReview.workspacePath, projectDir);
+
+  await assert.rejects(
+    resolvePackWorkspace(
+      api.sdk,
+      { projectId: personal.id, environmentId: null },
+      {
+        dataDir,
+        scope: "project",
+      },
+    ),
+    /Choose Global or a project/u,
+  );
+
+  const staleReview = await packs.review({
+    projectId: personal.id,
+    environmentId: null,
+    scope: "global",
+    source: { kind: "local", text: artifact.text },
+  });
+
+  dataDir = await workspace(t);
+  await assert.rejects(
+    packs.confirm({ reviewId: staleReview.reviewId, digest: staleReview.digest }),
+    /workspace changed/u,
+  );
 });

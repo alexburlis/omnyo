@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type { z } from "zod";
 import {
@@ -15,8 +16,15 @@ import {
   matchReviewedSkills,
   readMarketplace,
 } from "./marketplace-service.ts";
+import { inspectPackDestination, installPackFiles } from "./pack-files.ts";
 import { packHostContract } from "./pack-host-contract.ts";
-import { maxPackBytes, packConfirmInput, packReviewInput, type SkillPack } from "./pack.ts";
+import {
+  maxPackBytes,
+  packConfirmInput,
+  packReviewInput,
+  type PackDestinationScope,
+  type SkillPack,
+} from "./pack.ts";
 
 const reviewTtl = 15 * 60 * 1000;
 
@@ -26,14 +34,24 @@ type Workspace = { projectId: string; environmentId: string | null };
 
 type ReviewRequest = z.infer<typeof packReviewInput>;
 
-interface Target {
-  workspacePath: string;
-  hostId: string;
-}
+export type PackTarget =
+  | {
+      kind: "global";
+      scope: "global";
+      dataDir: string;
+      skillsRoot: string;
+    }
+  | {
+      kind: "project";
+      scope: "project";
+      workspacePath: string;
+      skillsRoot: string;
+      hostId: string;
+    };
 
 interface Review {
   workspace: Workspace;
-  target: Target;
+  target: PackTarget;
   workspaceIdentity: string;
   artifact: PackArtifact;
   pack: SkillPack;
@@ -43,7 +61,27 @@ interface Review {
 export async function resolvePackWorkspace(
   sdk: Pick<PluginApi["sdk"], "projects" | "environments">,
   workspace: Workspace,
-): Promise<Target> {
+  options?: { dataDir?: string; scope?: PackDestinationScope },
+): Promise<PackTarget> {
+  if (options?.scope === "global") {
+    if (workspace.environmentId !== null) {
+      throw new Error("Global skills do not use a project environment.");
+    }
+
+    await sdk.projects.get({ projectId: workspace.projectId });
+
+    if (!options.dataDir) {
+      throw new Error("Global skill storage directory is unavailable.");
+    }
+
+    return {
+      kind: "global",
+      scope: "global",
+      dataDir: options.dataDir,
+      skillsRoot: path.join(options.dataDir, "skills"),
+    };
+  }
+
   if (workspace.environmentId !== null) {
     const environment = await sdk.environments.get({ environmentId: workspace.environmentId });
 
@@ -51,15 +89,44 @@ export async function resolvePackWorkspace(
       throw new Error("The selected workspace does not belong to the destination project.");
     }
 
-    if (environment.path) return { workspacePath: environment.path, hostId: environment.hostId };
-  } else {
-    const project = await sdk.projects.get({ projectId: workspace.projectId });
-    const source = project.sources.find((item) => item.isDefault);
+    if (environment.path) {
+      return {
+        kind: "project",
+        scope: "project",
+        workspacePath: environment.path,
+        skillsRoot: path.join(environment.path, ".omnyo", "skills"),
+        hostId: environment.hostId,
+      };
+    }
 
-    if (source?.hostId && source.path) return { workspacePath: source.path, hostId: source.hostId };
+    throw new Error("Choose a project workspace with an existing folder for the skill pack.");
   }
 
-  throw new Error("Choose a project workspace with an existing folder for the skill pack.");
+  const project = await sdk.projects.get({ projectId: workspace.projectId });
+  const source = project.sources.find((item) => item.isDefault);
+
+  if (source?.hostId && source.path) {
+    return {
+      kind: "project",
+      scope: "project",
+      workspacePath: source.path,
+      skillsRoot: path.join(source.path, ".omnyo", "skills"),
+      hostId: source.hostId,
+    };
+  }
+
+  if (options?.scope !== "project" && project.kind === "personal" && options?.dataDir) {
+    return {
+      kind: "global",
+      scope: "global",
+      dataDir: options.dataDir,
+      skillsRoot: path.join(options.dataDir, "skills"),
+    };
+  }
+
+  throw new Error(
+    "Choose Global or a project with an existing checkout folder for the skill pack.",
+  );
 }
 
 export async function loadPackArtifact(
@@ -150,18 +217,45 @@ async function readSkillText(url: URL, request: typeof fetch, accept: string) {
   );
 }
 
+function serverDataDir(api: Partial<PluginApi>): string | undefined {
+  return api.server?.experimental_dataDir;
+}
+
+function samePackTarget(left: PackTarget, right: PackTarget): boolean {
+  if (left.kind === "global" && right.kind === "global") {
+    return left.dataDir === right.dataDir;
+  }
+
+  if (left.kind === "project" && right.kind === "project") {
+    return left.hostId === right.hostId && left.workspacePath === right.workspacePath;
+  }
+
+  return false;
+}
+
 export function createPackService(api: PluginApi) {
   const host = api.hosts.experimental_client({ contract: packHostContract });
   const reviews = new Map<string, Review>();
 
-  async function reviewArtifact(workspace: Workspace, artifact: PackArtifact, target: Target) {
+  async function reviewArtifactWithTarget(
+    workspace: Workspace,
+    artifact: PackArtifact,
+    target: PackTarget,
+  ) {
     const pack = decodeSkillPack(artifact);
 
-    const { workspaceIdentity, destination, receipt } = await host.call(
-      "inspect",
-      { workspacePath: target.workspacePath, artifact },
-      { hostId: target.hostId },
-    );
+    const { workspaceIdentity, destination, receipt } =
+      target.kind === "global"
+        ? await inspectPackDestination({
+            workspacePath: target.dataDir,
+            artifact,
+            layout: "data-dir",
+          })
+        : await host.call(
+            "inspect",
+            { workspacePath: target.workspacePath, artifact },
+            { hostId: target.hostId },
+          );
 
     const now = Date.now();
 
@@ -186,25 +280,77 @@ export function createPackService(api: PluginApi) {
       reviewId,
       digest: artifact.digest,
       pack,
+      scope: target.scope,
       destination,
       receipt,
-      workspacePath: target.workspacePath,
+      workspacePath: target.kind === "global" ? target.skillsRoot : target.workspacePath,
+    };
+  }
+
+  async function confirmInternal(value: z.infer<typeof packConfirmInput>) {
+    const { reviewId, digest } = packConfirmInput.parse(value);
+    const review = reviews.get(reviewId);
+
+    if (!review || review.expires <= Date.now() || review.artifact.digest !== digest) {
+      throw new Error("The pack review expired or changed. Review the pack again.");
+    }
+
+    const target = await resolvePackWorkspace(api.sdk, review.workspace, {
+      dataDir: serverDataDir(api),
+      scope: review.target.scope,
+    });
+
+    if (!samePackTarget(target, review.target)) {
+      throw new Error("The destination workspace changed. Review the pack again.");
+    }
+
+    const { receipt } =
+      target.kind === "global"
+        ? await installPackFiles({
+            workspacePath: target.dataDir,
+            workspaceIdentity: review.workspaceIdentity,
+            artifact: review.artifact,
+            layout: "data-dir",
+          })
+        : await host.call(
+            "install",
+            {
+              workspacePath: target.workspacePath,
+              workspaceIdentity: review.workspaceIdentity,
+              artifact: review.artifact,
+            },
+            { hostId: target.hostId, timeoutMs: 45_000 },
+          );
+
+    return {
+      projectId: review.workspace.projectId,
+      environmentId: review.workspace.environmentId,
+      scope: target.scope,
+      digest,
+      pack: review.pack,
+      receipt,
+      skillsRoot: target.skillsRoot,
     };
   }
 
   return {
     async reviewArtifact(workspace: Workspace, artifact: PackArtifact) {
-      const target = await resolvePackWorkspace(api.sdk, workspace);
+      const target = await resolvePackWorkspace(api.sdk, workspace, {
+        dataDir: serverDataDir(api),
+      });
 
-      return reviewArtifact(workspace, artifact, target);
+      return reviewArtifactWithTarget(workspace, artifact, target);
     },
     async review(value: ReviewRequest) {
-      const { projectId, environmentId, source } = packReviewInput.parse(value);
+      const { projectId, environmentId, scope, source } = packReviewInput.parse(value);
       const workspace = { projectId, environmentId };
 
       const [artifact, target] = await Promise.all([
         loadPackArtifact(source),
-        resolvePackWorkspace(api.sdk, workspace),
+        resolvePackWorkspace(api.sdk, workspace, {
+          dataDir: serverDataDir(api),
+          scope,
+        }),
       ]);
 
       if (source.kind === "published") {
@@ -214,36 +360,14 @@ export function createPackService(api: PluginApi) {
           throw new Error("The published pack identity does not match the selected listing.");
       }
 
-      return reviewArtifact(workspace, artifact, target);
+      return reviewArtifactWithTarget(workspace, artifact, target);
     },
+    confirmWithTarget: confirmInternal,
     async confirm(value: z.infer<typeof packConfirmInput>) {
-      const { reviewId, digest } = packConfirmInput.parse(value);
-      const review = reviews.get(reviewId);
+      const { projectId, environmentId, scope, digest, pack, receipt } =
+        await confirmInternal(value);
 
-      if (!review || review.expires <= Date.now() || review.artifact.digest !== digest) {
-        throw new Error("The pack review expired or changed. Review the pack again.");
-      }
-
-      const target = await resolvePackWorkspace(api.sdk, review.workspace);
-
-      if (
-        target.hostId !== review.target.hostId ||
-        target.workspacePath !== review.target.workspacePath
-      ) {
-        throw new Error("The destination workspace changed. Review the pack again.");
-      }
-
-      const { receipt } = await host.call(
-        "install",
-        {
-          workspacePath: target.workspacePath,
-          workspaceIdentity: review.workspaceIdentity,
-          artifact: review.artifact,
-        },
-        { hostId: target.hostId, timeoutMs: 45_000 },
-      );
-
-      return { ...review.workspace, digest, pack: review.pack, receipt };
+      return { projectId, environmentId, scope, digest, pack, receipt };
     },
   };
 }

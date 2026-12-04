@@ -69,6 +69,7 @@ const { fireEvent } = await import(pathToFileURL(testingLibraryPath).href);
 globalThis.__omnyoPluginRuntime = {
   jsxRuntime: await import("react/jsx-runtime"),
   sonner: await import("sonner"),
+  zod: await import("zod"),
 };
 
 const app = await loadPluginApp(() => import("../dist/app.js"));
@@ -85,12 +86,50 @@ assert.deepEqual(
 function render(value = response, enabled = true, handler = () => value) {
   dom.window.localStorage.clear();
 
+  const personal = {
+    id: "proj_personal",
+    name: "Personal",
+    kind: "personal",
+    sources: [],
+  };
+
   const slot = renderSlot(
     panel,
     { subPath: "" },
     {
       rpc: {
         marketplaceGet: handler,
+        libraryGet: () => ({ revision: 0, collections: [], links: [], prompts: [] }),
+        packReview: (input) => ({
+          ...input,
+          scope: input.scope ?? "global",
+          reviewId: "84d391db-e26c-4dbe-94a9-92fbb92478ac",
+          digest: "a".repeat(64),
+          destination: "available",
+          receipt: null,
+          workspacePath: "/omnyo-data/skills",
+          pack: {
+            schemaVersion: 1,
+            publisher: "omnyo",
+            slug: skill.slug,
+            version: "1.0.0",
+            title: skill.title,
+            description: skill.summary,
+            license: skill.license,
+            skills: [
+              {
+                id: skill.slug,
+                files: [
+                  {
+                    path: "SKILL.md",
+                    content: `---\nname: ${skill.slug}\ndescription: ${skill.summary}\n---\n`,
+                  },
+                ],
+              },
+            ],
+            prompts: [],
+          },
+        }),
         catalogGet: () => ({
           generation: "a".repeat(64),
           entries: [
@@ -110,7 +149,9 @@ function render(value = response, enabled = true, handler = () => value) {
         plugins: {
           list: async () => ({ plugins: [{ id: "workspace-github", enabled, hasSettings: true }] }),
         },
-        projects: { list: async () => [] },
+        projects: { list: async () => [personal] },
+        environments: { list: async () => [] },
+        skills: { list: async () => ({ skills: [] }) },
       },
     },
   );
@@ -138,8 +179,10 @@ try {
   await slot.findByText("1 result");
   assert.equal(slot.queryByText("Weekly Review"), null);
   fireEvent.click(slot.getByRole("button", { name: "Review package" }));
-  await slot.findByRole("heading", { name: "Review skill import" });
-  assert.ok(slot.getByRole("button", { name: "Review pack" }).disabled);
+  await slot.findByRole("button", { name: "Install skill globally" });
+  const reviewCall = slot.inspection.rpcCalls.find((call) => call.method === "packReview");
+  assert.equal(reviewCall.input.projectId, "proj_personal");
+  assert.equal(reviewCall.input.scope, "global");
   assert.equal(
     slot.inspection.rpcCalls.some((call) => call.method === "packConfirm"),
     false,
@@ -207,10 +250,17 @@ const markdown = "# Example notes\n\nInspect the evidence.\n";
 
 const file = new File([markdown], "example-notes.md", { type: "text/markdown" });
 
-const project = {
+const personalProject = {
+  id: "proj_personal",
+  name: "Personal",
+  kind: "personal",
+  sources: [],
+};
+
+const checkoutProject = {
   id: "project",
   name: "Test workspace",
-  kind: "personal",
+  kind: "standard",
   sources: [{ isDefault: true, path: "/work", hostId: "test-host" }],
 };
 
@@ -234,15 +284,18 @@ function renderLibrary(subPath = "") {
         libraryGet: () => ({ revision: 0, collections: [], links: [], prompts: [] }),
         packReview: (input) => ({
           ...input,
+          scope: input.scope ?? "global",
           reviewId: "84d391db-e26c-4dbe-94a9-92fbb92478ac",
           digest: "a".repeat(64),
           destination: "available",
           receipt: null,
-          workspacePath: "/work",
+          workspacePath: input.scope === "project" ? "/work" : "/omnyo-data/skills",
           pack: {
+            schemaVersion: 1,
             title: "Example notes",
             description: installed.description,
             publisher: "local",
+            slug: "example-notes",
             version: "1.0.0",
             license: "Unspecified",
             skills: [{ id: installed.name, files: [{ path: "SKILL.md", content: markdown }] }],
@@ -251,7 +304,7 @@ function renderLibrary(subPath = "") {
         }),
       },
       sdk: {
-        projects: { list: async () => [project] },
+        projects: { list: async () => [personalProject, checkoutProject] },
         environments: { list: async () => [] },
         skills: {
           list: async () => ({ skills: [installed] }),
@@ -281,13 +334,32 @@ for (const input of ["picker", "drop"]) {
       });
     }
 
-    await library.findByRole("button", { name: "Install in Test workspace" });
+    await library.findByRole("button", { name: "Install skill globally" });
     const review = library.inspection.rpcCalls.find((call) => call.method === "packReview");
     assert.deepEqual(review.input, {
-      projectId: "project",
+      projectId: "proj_personal",
       environmentId: null,
+      scope: "global",
       source: { kind: "markdown", filename: file.name, text: markdown },
     });
+
+    fireEvent.click(library.getByRole("radio", { name: /^Project\b/iu }));
+    await library.findByRole("button", { name: "Install skill in Test workspace" });
+
+    const projectReview = library.inspection.rpcCalls
+      .filter((call) => call.method === "packReview")
+      .at(-1);
+
+    assert.deepEqual(projectReview.input, {
+      projectId: "project",
+      environmentId: null,
+      scope: "project",
+      source: { kind: "markdown", filename: file.name, text: markdown },
+    });
+
+    fireEvent.click(library.getByRole("radio", { name: /^Global\b/iu }));
+    await library.findByRole("button", { name: "Install skill globally" });
+
     fireEvent.click(library.getByRole("button", { name: "Cancel" }));
     assert.equal(
       library.inspection.rpcCalls.some((call) => call.method === "packConfirm"),
@@ -297,6 +369,20 @@ for (const input of ["picker", "drop"]) {
   } finally {
     library.lifecycle.unmount();
   }
+}
+
+dom.window.localStorage.clear();
+
+const directPack = renderLibrary(`import/seo-skills/${"a".repeat(64)}`);
+
+try {
+  await directPack.findByRole("button", { name: "Install skill globally" });
+  assert.equal(
+    directPack.inspection.sdkCalls.some((call) => call.method === "skills.list"),
+    false,
+  );
+} finally {
+  directPack.lifecycle.unmount();
 }
 
 const library = renderLibrary(`installed/${installed.id}`);

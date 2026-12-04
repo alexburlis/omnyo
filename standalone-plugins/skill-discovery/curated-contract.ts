@@ -45,7 +45,6 @@ export const curatedRpc = defineRpcContract({
   catalogReview: {
     input: catalogReviewInput,
     output: packReviewResult.extend({
-      workspacePath: z.string().min(1).max(4096),
       useOnceReference: z.uuid().nullable(),
     }),
   },

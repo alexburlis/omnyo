@@ -2,7 +2,13 @@ import type { z } from "zod";
 import type { CuratedEntry, curatedRpc } from "./curated-contract.ts";
 import type { Library, Workspace } from "./library-contract.ts";
 import type { InstalledSource } from "./library-view.ts";
-import type { packConfirmResult, packReviewInput, packReviewResult, SkillPack } from "./pack.ts";
+import type {
+  PackDestinationScope,
+  packConfirmResult,
+  packReviewInput,
+  packReviewResult,
+  SkillPack,
+} from "./pack.ts";
 import type { PromptRow } from "./prompt-contract.ts";
 
 export function assertNever(value: never): never {
@@ -146,26 +152,34 @@ export type PackReceipt = z.infer<typeof packConfirmResult>;
 
 export type PackFlowState =
   | { kind: "empty" }
-  | { kind: "awaiting_workspace"; source: PackSource }
+  | { kind: "awaiting_workspace"; source: PackSource; previousReview: PackReview | null }
   | {
       kind: "reviewing";
       ticket: number;
       source: PackSource;
       projectId: string;
       environmentId: string | null;
+      scope: PackDestinationScope;
+      previousReview: PackReview | null;
     }
-  | { kind: "review_failed"; source: PackSource; error: string }
+  | {
+      kind: "review_failed";
+      source: PackSource;
+      error: string;
+      previousReview: PackReview | null;
+    }
   | { kind: "reviewed"; source: PackSource; review: PackReview; error: string }
   | { kind: "installing"; ticket: number; source: PackSource; review: PackReview }
   | { kind: "installed"; source: PackSource; receipt: PackReceipt };
 
 export type PackFlowEvent =
-  | { type: "context_changed"; source: PackSource | null }
+  | { type: "context_changed"; source: PackSource | null; preserveReview?: boolean }
   | {
       type: "start_review";
       ticket: number;
       projectId: string;
       environmentId: string | null;
+      scope: PackDestinationScope;
       canReview: boolean;
     }
   | { type: "review_succeeded"; ticket: number; review: PackReview }
@@ -175,23 +189,46 @@ export type PackFlowEvent =
       ticket: number;
       projectId: string;
       environmentId: string | null;
+      scope: PackDestinationScope;
     }
   | { type: "install_succeeded"; ticket: number; receipt: PackReceipt }
   | { type: "install_failed"; ticket: number; error: string }
   | { type: "cancel"; source: PackSource | null };
 
 export function initialPackFlow(source: PackSource | null): PackFlowState {
-  return source === null ? { kind: "empty" } : { kind: "awaiting_workspace", source };
+  return source === null
+    ? { kind: "empty" }
+    : { kind: "awaiting_workspace", source, previousReview: null };
 }
 
 export function isPackInstallBusy(state: PackFlowState): boolean {
   return state.kind === "installing";
 }
 
+function carryPackReview(state: PackFlowState): PackReview | null {
+  if (state.kind === "reviewed" || state.kind === "installing") return state.review;
+
+  if (
+    state.kind === "awaiting_workspace" ||
+    state.kind === "reviewing" ||
+    state.kind === "review_failed"
+  ) {
+    return state.previousReview;
+  }
+
+  return null;
+}
+
 export function packFlowTransition(state: PackFlowState, event: PackFlowEvent): PackFlowState {
   switch (event.type) {
     case "context_changed":
-      return initialPackFlow(event.source);
+      if (event.source === null) return { kind: "empty" };
+
+      return {
+        kind: "awaiting_workspace",
+        source: event.source,
+        previousReview: event.preserveReview ? carryPackReview(state) : null,
+      };
     case "start_review":
       if (
         (state.kind !== "awaiting_workspace" && state.kind !== "review_failed") ||
@@ -205,6 +242,8 @@ export function packFlowTransition(state: PackFlowState, event: PackFlowEvent): 
         source: state.source,
         projectId: event.projectId,
         environmentId: event.environmentId,
+        scope: event.scope,
+        previousReview: state.previousReview,
       };
     case "review_succeeded":
       if (state.kind !== "reviewing" || state.ticket !== event.ticket) return state;
@@ -213,12 +252,18 @@ export function packFlowTransition(state: PackFlowState, event: PackFlowEvent): 
     case "review_failed":
       if (state.kind !== "reviewing" || state.ticket !== event.ticket) return state;
 
-      return { kind: "review_failed", source: state.source, error: event.error };
+      return {
+        kind: "review_failed",
+        source: state.source,
+        error: event.error,
+        previousReview: state.previousReview,
+      };
     case "start_install":
       if (
         state.kind !== "reviewed" ||
         state.review.projectId !== event.projectId ||
-        state.review.environmentId !== event.environmentId
+        state.review.environmentId !== event.environmentId ||
+        state.review.scope !== event.scope
       )
         return state;
 

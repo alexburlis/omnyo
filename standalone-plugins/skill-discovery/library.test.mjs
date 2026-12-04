@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { addPackCollection, exportCollection } from "./library-packs.ts";
+import { addPackCollection, exportCollection, getInstalledPackSources } from "./library-packs.ts";
 import { createLibraryStore } from "./library-store.ts";
 import { decodeSkillPack } from "./pack-encoding.ts";
 
@@ -180,4 +180,70 @@ test("exports a nested collection and restores identical links without duplicati
     ["skill", "prompt"],
   );
   assert.equal(imported.prompts.length, 1);
+});
+
+test("getInstalledPackSources resolves omnyo-user global skills from live inventory or deterministic fallback", async () => {
+  const pack = {
+    schemaVersion: 1,
+    publisher: "omnyo",
+    slug: "seo-skills",
+    version: "1.0.0",
+    title: "SEO Skills",
+    description: "SEO pack",
+    license: "MIT",
+    skills: [
+      {
+        id: "alpha-skill",
+        files: [
+          { path: "SKILL.md", content: "---\nname: alpha-skill\ndescription: Alpha.\n---\n" },
+        ],
+      },
+    ],
+    prompts: [],
+  };
+
+  const liveSources = await getInstalledPackSources(
+    {
+      list: async () => ({
+        skills: [
+          {
+            id: "s1",
+            name: "alpha-skill",
+            description: "Alpha.",
+            scope: "omnyo-user",
+            provider: null,
+            pluginId: null,
+            filePath: "/data/skills/alpha-skill/SKILL.md",
+            manageable: true,
+          },
+        ],
+      }),
+    },
+    { projectId: "proj_personal", environmentId: null },
+    pack,
+    { scope: "global", skillsRoot: "/data/skills" },
+  );
+
+  assert.deepEqual(liveSources.get("alpha-skill"), {
+    name: "alpha-skill",
+    provider: null,
+    scope: "omnyo-user",
+    pluginId: null,
+    filePath: "/data/skills/alpha-skill/SKILL.md",
+  });
+
+  const cachedFallback = await getInstalledPackSources(
+    { list: async () => ({ skills: [] }) },
+    { projectId: "proj_personal", environmentId: null },
+    pack,
+    { scope: "global", skillsRoot: "/data/skills" },
+  );
+
+  assert.deepEqual(cachedFallback.get("alpha-skill"), {
+    name: "alpha-skill",
+    provider: null,
+    scope: "omnyo-user",
+    pluginId: null,
+    filePath: "/data/skills/alpha-skill/SKILL.md",
+  });
 });

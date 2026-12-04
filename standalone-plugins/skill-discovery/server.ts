@@ -107,8 +107,12 @@ export default function plugin(api: PluginApi): void {
     },
     reviewPack: packs.review,
     async confirmPack(input: Parameters<typeof packs.confirm>[0]) {
-      const result = await packs.confirm(input);
-      const sources = await getInstalledPackSources(api.sdk.skills, result, result.pack);
+      const { skillsRoot, ...result } = await packs.confirmWithTarget(input);
+
+      const sources = await getInstalledPackSources(api.sdk.skills, result, result.pack, {
+        scope: result.scope,
+        skillsRoot,
+      });
 
       const collectionId = library.registerPack(result, result.digest, (current) =>
         addPackCollection(current, result.pack, sources),
