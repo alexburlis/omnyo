@@ -34,6 +34,7 @@ export function wrapNodeWsWebsocket(
       ? { headers: options.headers }
       : undefined,
   );
+
   const adapter = createRealtimeSocketAdapter(socket);
   socket.on("open", () => adapter.onopen?.());
   socket.on("message", (data) =>

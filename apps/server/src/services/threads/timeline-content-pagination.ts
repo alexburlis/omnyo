@@ -31,6 +31,7 @@ function withChildren(row: TimelineRow, rows: TimelineRow[]): TimelineRow {
 }
 
 const rowJsonBytes = new WeakMap<TimelineRow, number>();
+
 const shellJsonBytes = new WeakMap<TimelineRow, number>();
 
 const jsonBytes = (value: unknown): number =>
@@ -39,25 +40,33 @@ const jsonBytes = (value: unknown): number =>
 function timelineRowShellJsonBytes(row: TimelineRow): number {
   if (children(row) === null) return timelineRowJsonBytes(row);
   let bytes = shellJsonBytes.get(row);
+
   if (bytes === undefined) {
     bytes = jsonBytes(withChildren(row, []));
     shellJsonBytes.set(row, bytes);
   }
+
   return bytes;
 }
 
 function timelineRowJsonBytes(row: TimelineRow, maxBytes = Infinity): number {
   const cached = rowJsonBytes.get(row);
+
   if (cached !== undefined) return cached;
   const nested = children(row);
+
   if (nested === null) {
     const bytes = jsonBytes(row);
     rowJsonBytes.set(row, bytes);
+
     return bytes;
   }
+
   const shell = timelineRowShellJsonBytes(row);
   const bytes = shell + timelineRowsJsonBytes(nested, maxBytes - shell + 2) - 2;
+
   if (bytes <= maxBytes) rowJsonBytes.set(row, bytes);
+
   return bytes;
 }
 
@@ -66,10 +75,12 @@ export function timelineRowsJsonBytes(
   maxBytes = Infinity,
 ): number {
   let bytes = 2 + Math.max(0, rows.length - 1);
+
   for (const row of rows) {
     if (bytes > maxBytes) break;
     bytes += timelineRowJsonBytes(row, maxBytes - bytes);
   }
+
   return bytes;
 }
 
@@ -80,6 +91,7 @@ function visitTimelineContentLeaves(
 ): void {
   for (const row of rows) {
     const nested = children(row);
+
     if (nested === null) visit(row, ancestorBytes);
     else
       visitTimelineContentLeaves(
@@ -97,6 +109,7 @@ export function measureTimelineContentLeafBytes(
   visitTimelineContentLeaves(rows, (row, ancestorBytes) => {
     costs.push(timelineRowJsonBytes(row) + ancestorBytes);
   });
+
   return costs;
 }
 
@@ -108,6 +121,7 @@ export function paginateTimelineContents(
   costs?: readonly number[],
 ): TimelineContentPage {
   const leaves: { row: TimelineRow; ancestorBytes: number }[] = [];
+
   if (costs === undefined)
     visitTimelineContentLeaves(rows, (row, ancestorBytes) => {
       leaves.push({ row, ancestorBytes });
@@ -119,6 +133,7 @@ export function paginateTimelineContents(
 
   while (start > 0 && end - start < Math.max(1, maxLeaves)) {
     const leaf = leaves[start - 1];
+
     const cost =
       leaf === undefined
         ? costs![start - 1]!

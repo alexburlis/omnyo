@@ -172,9 +172,11 @@ async function isMissingWorkspaceError(
   workspacePath: string,
 ): Promise<boolean> {
   const code = getErrorCode(error);
+
   if (code !== "missing_executable" && code !== "path_not_found") {
     return false;
   }
+
   try {
     return !(await stat(workspacePath)).isDirectory();
   } catch (error) {
@@ -980,6 +982,7 @@ export async function dispatchCommand<
         : "resumeContext" in command
           ? command.resumeContext.workspaceContext
           : null;
+
     if (
       command.type !== "thread.archive" &&
       workspaceContext !== null &&

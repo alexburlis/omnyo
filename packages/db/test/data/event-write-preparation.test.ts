@@ -18,12 +18,14 @@ import { createMigratedConnection } from "../helpers/migrated-connection.js";
 function setup() {
   const db = createMigratedConnection();
   const project = ensurePersonalProject(db);
+
   const threads = Array.from({ length: 2 }, () =>
     createThread(db, noopNotifier, {
       projectId: project.id,
       providerId: "codex",
     }),
   );
+
   return { db, threads };
 }
 
@@ -32,9 +34,11 @@ describe("warm event write preparation", () => {
     "reuses statements across %s transactions without capturing event values",
     (mode) => {
       const { db, threads } = setup();
+
       const write = (sequence: number) => {
         for (const thread of threads) {
           const message = `${thread.id}:${sequence}`;
+
           if (mode === "append") {
             expect(
               appendStoredThreadEvent(db, noopNotifier, {
@@ -55,21 +59,25 @@ describe("warm event write preparation", () => {
               parentToolCallId: null,
               data: JSON.stringify({ message }),
             };
+
             expect(
               insertEvents(db, noopNotifier, [input, input]).insertedCount,
             ).toBe(1);
           }
         }
       };
+
       try {
         write(1);
         const prepare = vi.spyOn(db.$client, "prepare");
+
         try {
           for (let sequence = 2; sequence <= 4; sequence += 1) write(sequence);
           expect(prepare).not.toHaveBeenCalled();
         } finally {
           prepare.mockRestore();
         }
+
         for (const thread of threads) {
           expect(
             listEvents(db, { threadId: thread.id }).map((event) => event.data),
@@ -90,15 +98,18 @@ describe("warm event write preparation", () => {
     (mode) => {
       const { db, threads } = setup();
       const threadIds = threads.map((thread) => thread.id);
+
       const mark = (
         connection: Parameters<typeof markThreadPruningWork>[0],
       ) => {
         if (mode === "pending") markThreadPruningWork(connection, threadIds);
         else markThreadPruningPolicyWork(connection, threadIds, "usage");
       };
+
       try {
         mark(db);
         const prepare = vi.spyOn(db.$client, "prepare");
+
         try {
           mark(db);
           db.transaction(mark);
@@ -107,6 +118,7 @@ describe("warm event write preparation", () => {
         } finally {
           prepare.mockRestore();
         }
+
         expect(db.select().from(threadPruningWork).all()).toEqual(
           expect.arrayContaining(
             threadIds.map((threadId) => ({

@@ -108,6 +108,7 @@ export function loadCliServerHeaders(
   args: EnvLoaderArgs = {},
 ): Record<string, string> {
   const loader = resolveEnvLoader(args);
+
   return readEnvVarWithDefault({
     context: loader.context,
     defaultValue: {},

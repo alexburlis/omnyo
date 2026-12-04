@@ -118,6 +118,7 @@ async function postDaemonEvents(
       eventGroups: groupHostDaemonEvents(events),
     }),
   });
+
   expect(response.status).toBe(200);
 }
 
@@ -834,6 +835,7 @@ describe("plugin thread lifecycle events", () => {
   it("delivers experimental_thread.compacted once per persisted compaction with its exact sequence", async () => {
     const recorded: RecordedCompaction[] = [];
     globals.__compactedEvents = recorded;
+
     const { harness, cleanup } = await setUpPluginHarness(`
       export default function plugin(api: any) {
         api.events.on("experimental_thread.compacted", (payload: any) => {
@@ -841,20 +843,25 @@ describe("plugin thread lifecycle events", () => {
         });
       }
     `);
+
     try {
       const { host, session } = seedHostSession(harness.deps);
+
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
       });
+
       const environment = seedEnvironment(harness.deps, {
         hostId: host.id,
         projectId: project.id,
       });
+
       const thread = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "active",
       });
+
       seedTurnStarted(harness.deps, {
         threadId: thread.id,
         environmentId: environment.id,

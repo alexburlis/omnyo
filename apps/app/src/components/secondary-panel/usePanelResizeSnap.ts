@@ -67,6 +67,7 @@ export function usePanelResizeSnap({
 
       const transitionsWereInstant =
         grid?.hasAttribute(PANEL_COLLAPSE_INSTANT_ATTRIBUTE) ?? false;
+
       grid?.setAttribute(PANEL_COLLAPSE_INSTANT_ATTRIBUTE, "");
       const pointerId = event.pointerId;
       divider.setPointerCapture(pointerId);

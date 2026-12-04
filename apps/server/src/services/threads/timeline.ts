@@ -1450,6 +1450,7 @@ function selectStandardTimelineEventRows(
       : hintedSequenceStart;
 
   const deferDiagnosticPayloads = !excludeDiagnosticEvents;
+
   const windowArgs = {
     threadId: thread.id,
     deferDiagnosticPayloads,
@@ -2261,6 +2262,7 @@ function buildThreadTimelineInternal(
       .filter((row) => row.diagnosticPayloadDeferred === 1)
       .map((row) => row.sequence),
   );
+
   const readDiagnosticDetail = (sequence: number): string | null => {
     const stored = listStoredEventRowsInSequenceRange(db, {
       threadId: thread.id,
@@ -2269,13 +2271,16 @@ function buildThreadTimelineInternal(
       limit: 1,
       maxInlineOutputChars: null,
     })[0];
+
     if (stored === undefined) return null;
     profile.eventDataBytes += Buffer.byteLength(stored.data);
     const event = parseStoredEvent(stored);
+
     return event.type === "provider/unhandled"
       ? buildProviderUnhandledDetail(event)
       : null;
   };
+
   const isDeferredDiagnostic = (row: TimelineRow): boolean =>
     row.kind === "system" &&
     row.systemKind === "operation" &&
@@ -2287,8 +2292,10 @@ function buildThreadTimelineInternal(
     mapRow: (row: TimelineRow) => TimelineRow,
   ): TimelineRow[] => {
     let changed = false;
+
     const mapped = rows.map((row) => {
       let updated: TimelineRow;
+
       if (row.kind === "turn" && row.children !== null) {
         const children = mapTimelineRowTree(row.children, mapRow);
         updated = children === row.children ? row : { ...row, children };
@@ -2302,9 +2309,12 @@ function buildThreadTimelineInternal(
       } else {
         updated = mapRow(row);
       }
+
       if (updated !== row) changed = true;
+
       return updated;
     });
+
     return changed ? mapped : (rows as TimelineRow[]);
   };
 
@@ -2319,12 +2329,14 @@ function buildThreadTimelineInternal(
       : mapTimelineRowTree(settledTimelineRows, (row) => {
           if (row.kind !== "system" || !isDeferredDiagnostic(row)) return row;
           let detail: string | null | undefined;
+
           return {
             ...row,
             get detail() {
               if (detail === undefined) {
                 detail = readDiagnosticDetail(row.sourceSeqStart);
               }
+
               return detail;
             },
           };

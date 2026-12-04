@@ -138,6 +138,7 @@ describe("omnyo thread list command output", () => {
         }),
       ),
     );
+
     stubServerApi({
       "v1.threads.$get": list,
       "v1.projects.$get": async () => [{ id: "proj-1", name: "Alpha" }],

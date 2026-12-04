@@ -106,6 +106,7 @@ export function applyTerminalSessionMissing({
   terminalId: string;
 }): void {
   evictTerminalRuntime(terminalId);
+
   const affectedKeys = queryClient
     .getQueriesData<TerminalListResponse>({
       queryKey: allTerminalsQueryKeyPrefix(),
@@ -143,6 +144,7 @@ export function applyTerminalSessionClose({
   if (session.status === "exited") {
     evictTerminalRuntime(terminalId);
   }
+
   const scopes = terminalScopesForSession(session);
 
   for (const scope of scopes) {

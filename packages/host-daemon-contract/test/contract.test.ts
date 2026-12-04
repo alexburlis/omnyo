@@ -3936,6 +3936,7 @@ describe("daemon websocket message dispatch", () => {
     const viaMessageSchemaCpuUs = cpuUsPerParse(() =>
       hostDaemonDaemonWsMessageSchema.parse(message),
     );
+
     const viaMemberSchemaCpuUs = cpuUsPerParse(() =>
       hostDaemonOnlineRpcResponseMessageSchema.parse(message),
     );

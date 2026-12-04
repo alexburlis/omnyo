@@ -105,14 +105,17 @@ it.each(cases)(
   "reuses compiled $name reads with fresh bindings and transaction data",
   ({ read, empty, populated }) => {
     const db = createMigratedConnection();
+
     try {
       const project = ensurePersonalProject(db);
+
       const makeThread = () =>
         createThread(db, noopNotifier, {
           projectId: project.id,
           providerId: "codex",
           status: "idle",
         });
+
       const thread = makeThread();
       const other = makeThread();
       expect(read(db, thread.id)).toEqual(empty);
@@ -154,11 +157,13 @@ it.each(cases)(
       );
       expect(read(db, thread.id)).toEqual(populated);
       const prepare = vi.spyOn(db.$client, "prepare");
+
       try {
         for (let iteration = 0; iteration < 10; iteration += 1) {
           expect(read(db, thread.id)).toEqual(populated);
           expect(read(db, other.id)).toEqual(empty);
         }
+
         db.transaction((transaction) => {
           expect(read(transaction, thread.id)).toEqual(populated);
           expect(read(transaction, other.id)).toEqual(empty);
@@ -207,6 +212,7 @@ const timelineReads: {
         ...args,
         maxDataBytes: 0,
       });
+
       return floor.kind === "single-event-too-large"
         ? [floor.sequenceStart, floor.hasOlderRows]
         : floor.kind;
@@ -308,14 +314,17 @@ it.each(timelineReads)(
   "reuses compiled timeline $name reads with fresh bindings and shapes",
   ({ name, read, expected }) => {
     const db = createMigratedConnection();
+
     try {
       const project = ensurePersonalProject(db);
+
       const makeThread = () =>
         createThread(db, noopNotifier, {
           projectId: project.id,
           providerId: "codex",
           status: "idle",
         });
+
       const thread = makeThread();
       const other = makeThread();
       insertEvents(
@@ -331,12 +340,14 @@ it.each(timelineReads)(
           parentToolCallId: null,
         })),
       );
+
       const check = (args: TimelineReadArgs) => {
         const sequences =
           args.threadId === other.id
             ? []
             : timelineFixture.flatMap((event, index) => {
                 const sequence = index + 1;
+
                 const inWindow =
                   sequence >= args.sequenceStart &&
                   (args.beforeSequence === undefined ||
@@ -346,23 +357,29 @@ it.each(timelineReads)(
                     event.type === "provider.env-resolved"
                   ) &&
                   !args.excludedTypes.includes(event.type);
+
                 return inWindow ? [sequence] : [];
               });
+
         const expectedValue =
           name === "timeline cursor"
             ? args.threadId === thread.id
             : expected(sequences, args);
+
         expect(read(db, args)).toEqual(expectedValue);
       };
+
       const readAll = () => {
         for (const window of timelineWindows) {
           check({ ...window, threadId: thread.id });
           check({ ...window, threadId: other.id });
         }
       };
+
       readAll();
       const compile = vi.spyOn(SQLiteSyncDialect.prototype, "sqlToQuery");
       const prepare = vi.spyOn(db.$client, "prepare");
+
       try {
         readAll();
         expect(compile).not.toHaveBeenCalled();
@@ -379,13 +396,16 @@ it.each(timelineReads)(
 
 it("keeps output limits apart in cached timeline row reads", () => {
   const db = createMigratedConnection();
+
   try {
     const project = ensurePersonalProject(db);
+
     const thread = createThread(db, noopNotifier, {
       projectId: project.id,
       providerId: "codex",
       status: "idle",
     });
+
     const output = "abcdefghijklmnopqrstuvwxyz";
     const data = JSON.stringify({ item: { aggregatedOutput: output } });
     insertEvents(
@@ -406,6 +426,7 @@ it("keeps output limits apart in cached timeline row reads", () => {
         parentToolCallId: null,
       })),
     );
+
     const reads = [
       listStoredTimelineThreadWindowEventRows,
       listStoredTimelineWindowEventRows,
@@ -415,6 +436,7 @@ it("keeps output limits apart in cached timeline row reads", () => {
           turnIds: ["turn-output"],
         }),
     ];
+
     for (const [maxInlineOutputChars, expected] of [
       [null, output],
       [8, "abcdefgh\n…[18 more characters truncated]"],
@@ -428,6 +450,7 @@ it("keeps output limits apart in cached timeline row reads", () => {
           sequenceStart: 1,
           maxInlineOutputChars,
         });
+
         expect(
           rows.find((row) => row.data.includes("aggregatedOutput"))?.data ??
             null,

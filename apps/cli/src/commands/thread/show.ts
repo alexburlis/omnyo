@@ -249,6 +249,7 @@ export function registerShowCommand(
           thread,
           executionOptions,
         };
+
         let environment: Promise<Environment | null> | undefined;
 
         const getEnvironment = () =>
@@ -274,6 +275,7 @@ export function registerShowCommand(
         const pullRequestRead = thread.environmentId
           ? fetchPullRequest({ environmentId: thread.environmentId, sdk })
           : Promise.resolve(null);
+
         const pendingTodosRead = fetchThreadPendingTodos({ sdk, threadId });
 
         const [
@@ -697,6 +699,7 @@ function printThreadStatus(
 
   console.log(`  Project: ${thread.projectId}`);
   console.log(`  Provider: ${thread.providerId}`);
+
   if (executionOptions !== null) {
     console.log(`  Model: ${executionOptions.model}`);
     console.log(`  Reasoning level: ${executionOptions.reasoningLevel}`);

@@ -1021,6 +1021,7 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
             )
               throw error;
             await removeTree(workspacePath);
+
             return runGit(["--git-dir", commonDir, "worktree", "prune"], {
               cwd: commonDir,
               ...(args.signal !== undefined ? { signal: args.signal } : {}),

@@ -130,6 +130,7 @@ describe("omnyo provider command output", () => {
       ],
       modelLoadError: null,
     }));
+
     stubServerApi({ "v1.system.execution-options.$get": get });
 
     await runCommand(["provider", "models", "acp-grok", "--json"], register);
@@ -193,6 +194,7 @@ describe("omnyo provider command output", () => {
       ],
       modelLoadError: null,
     }));
+
     stubServerApi({ "v1.system.execution-options.$get": get });
 
     await runCommand(

@@ -161,6 +161,7 @@ describe("workflows plugin", () => {
     hosts.push(harness);
     await plugin(api);
     const db = api.storage.database();
+
     const schema = {
       type: "object",
       required: ["answer"],

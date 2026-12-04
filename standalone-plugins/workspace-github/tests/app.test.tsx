@@ -650,6 +650,7 @@ it("rechecks the head commit each time the merge dialog opens", async () => {
 it("scopes the thread Pull Requests tab to the thread project's repositories", async () => {
   const app = await loadPluginApp(() => import("../app"));
   const tab = app.threadPanelActions[0]!;
+
   const slot = renderSlot(
     tab,
     { threadId: "thr-widgets", params: null },

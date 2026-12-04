@@ -220,13 +220,16 @@ function isFocusableRestoreTarget(
   excludedSubtree?: HTMLElement | null,
 ): element is HTMLElement {
   if (element === null || !element.isConnected) return false;
+
   if (excludedSubtree?.contains(element)) return false;
+
   return element.closest('[aria-hidden="true"], [inert]') === null;
 }
 
 function tryFocusElement(element: HTMLElement | null): boolean {
   if (element === null) return false;
   element.focus({ preventScroll: true });
+
   return element.ownerDocument.activeElement === element;
 }
 
@@ -235,14 +238,18 @@ function focusFirstFocusableDescendant(
   excludedSubtree?: HTMLElement | null,
 ): HTMLElement | null {
   if (container === null) return null;
+
   for (const candidate of container.querySelectorAll<HTMLElement>(
     PANEL_FOCUSABLE_SELECTOR,
   )) {
     if (!isFocusableRestoreTarget(candidate, excludedSubtree)) continue;
     focusPaneComposer(candidate);
+
     if (candidate.ownerDocument.activeElement === candidate) return candidate;
+
     if (tryFocusElement(candidate)) return candidate;
   }
+
   return null;
 }
 
@@ -251,6 +258,7 @@ function restoreFocusOutsidePanel(
   lastOutsideFocus: HTMLElement | null,
 ): HTMLElement | null {
   const ownerDocument = panel.ownerDocument;
+
   if (
     isFocusableRestoreTarget(lastOutsideFocus, panel) &&
     tryFocusElement(lastOutsideFocus)
@@ -261,12 +269,14 @@ function restoreFocusOutsidePanel(
   const gridRoot = panel.closest(
     '[data-split-resize-grid-root], [data-panel-group], [data-testid="panel-group"]',
   );
+
   const composerShell =
     gridRoot?.querySelector<HTMLElement>(
       `${APP_COMPOSER_SELECTOR}:not([data-app-composer-role="secondary"])`,
     ) ??
     gridRoot?.querySelector<HTMLElement>(APP_COMPOSER_SELECTOR) ??
     null;
+
   if (
     composerShell instanceof HTMLElement &&
     isFocusableRestoreTarget(composerShell, panel)
@@ -275,6 +285,7 @@ function restoreFocusOutsidePanel(
       composerShell,
       panel,
     );
+
     if (composerFocusable !== null) {
       return composerFocusable;
     }
@@ -287,11 +298,14 @@ function restoreFocusOutsidePanel(
       if (candidatePanel.contains(panel) || panel.contains(candidatePanel)) {
         continue;
       }
+
       if (!isFocusableRestoreTarget(candidatePanel, panel)) continue;
+
       const mainFocusable = focusFirstFocusableDescendant(
         candidatePanel,
         panel,
       );
+
       if (mainFocusable !== null) {
         return mainFocusable;
       }
@@ -299,9 +313,11 @@ function restoreFocusOutsidePanel(
   }
 
   const active = ownerDocument.activeElement;
+
   if (active instanceof HTMLElement && panel.contains(active)) {
     active.blur();
   }
+
   return null;
 }
 
@@ -317,13 +333,17 @@ function restoreFocusInsidePanel(
   ) {
     return lastInsideFocus;
   }
+
   const firstFocusable = focusFirstFocusableDescendant(panel);
+
   if (firstFocusable !== null) {
     return firstFocusable;
   }
+
   if (isFocusableRestoreTarget(panel) && tryFocusElement(panel)) {
     return panel;
   }
+
   return null;
 }
 
@@ -697,12 +717,16 @@ function ThreadSecondaryPanelContent({
       wasFocusInsidePanelRef.current = false;
       shouldRestorePanelFocusRef.current = false;
       restoredOutsideFocusRef.current = null;
+
       return;
     }
+
     const panel = panelRef.current;
+
     if (panel === null) return;
     const ownerDocument = panel.ownerDocument;
     const active = ownerDocument.activeElement;
+
     if (active instanceof HTMLElement) {
       if (panel.contains(active)) {
         wasFocusInsidePanelRef.current = true;
@@ -717,14 +741,18 @@ function ThreadSecondaryPanelContent({
 
     const handleFocusIn = (event: globalThis.FocusEvent) => {
       const target = event.target;
+
       if (!(target instanceof HTMLElement)) return;
       const currentPanel = panelRef.current;
+
       if (currentPanel === null) return;
+
       if (currentPanel.contains(target)) {
         wasFocusInsidePanelRef.current = true;
         lastInsideFocusRef.current = target;
         shouldRestorePanelFocusRef.current = false;
         restoredOutsideFocusRef.current = null;
+
         if (
           event.relatedTarget instanceof HTMLElement &&
           !currentPanel.contains(event.relatedTarget) &&
@@ -733,15 +761,19 @@ function ThreadSecondaryPanelContent({
         ) {
           lastOutsideFocusRef.current = event.relatedTarget;
         }
+
         return;
       }
+
       wasFocusInsidePanelRef.current = false;
+
       if (
         target !== ownerDocument.body &&
         target !== ownerDocument.documentElement
       ) {
         lastOutsideFocusRef.current = target;
       }
+
       if (
         restoredOutsideFocusRef.current !== null &&
         target !== restoredOutsideFocusRef.current
@@ -753,10 +785,13 @@ function ThreadSecondaryPanelContent({
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
+
       if (!(target instanceof Node)) return;
       const currentPanel = panelRef.current;
+
       if (currentPanel === null || currentPanel.contains(target)) return;
       wasFocusInsidePanelRef.current = false;
+
       if (
         restoredOutsideFocusRef.current !== null &&
         !restoredOutsideFocusRef.current.contains(target)
@@ -768,6 +803,7 @@ function ThreadSecondaryPanelContent({
 
     ownerDocument.addEventListener("focusin", handleFocusIn, true);
     ownerDocument.addEventListener("pointerdown", handlePointerDown, true);
+
     return () => {
       ownerDocument.removeEventListener("focusin", handleFocusIn, true);
       ownerDocument.removeEventListener("pointerdown", handlePointerDown, true);
@@ -781,50 +817,61 @@ function ThreadSecondaryPanelContent({
       shouldRestorePanelFocusRef.current = false;
       restoredOutsideFocusRef.current = null;
       lastInsideFocusRef.current = null;
+
       return;
     }
 
     const wasOpen = prevIsOpenRef.current;
     prevIsOpenRef.current = isOpen;
+
     if (renderAsDrawer || wasOpen === isOpen) {
       return;
     }
 
     const panel = panelRef.current;
+
     if (panel === null) {
       return;
     }
+
     const ownerDocument = panel.ownerDocument;
 
     if (wasOpen && !isOpen) {
       const activeElement = ownerDocument.activeElement;
+
       const focusWasInside =
         panel.contains(activeElement) ||
         (wasFocusInsidePanelRef.current &&
           (activeElement === null ||
             activeElement === ownerDocument.body ||
             activeElement === ownerDocument.documentElement));
+
       if (!focusWasInside) {
         shouldRestorePanelFocusRef.current = false;
         restoredOutsideFocusRef.current = null;
+
         return;
       }
+
       wasFocusInsidePanelRef.current = false;
       shouldRestorePanelFocusRef.current = true;
       restoredOutsideFocusRef.current = restoreFocusOutsidePanel(
         panel,
         lastOutsideFocusRef.current,
       );
+
       return;
     }
 
     if (!wasOpen && isOpen && shouldRestorePanelFocusRef.current) {
       shouldRestorePanelFocusRef.current = false;
       restoredOutsideFocusRef.current = null;
+
       const restored = restoreFocusInsidePanel(
         panel,
         lastInsideFocusRef.current,
       );
+
       if (restored !== null) {
         wasFocusInsidePanelRef.current = true;
         lastInsideFocusRef.current = restored;

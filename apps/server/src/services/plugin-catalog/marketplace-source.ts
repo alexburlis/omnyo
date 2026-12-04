@@ -34,6 +34,7 @@ type MarketplaceSource =
   | { kind: "path"; directory: string };
 
 const GIT_CLONE_ARGS = ["-c", "core.hooksPath=/dev/null"] as const;
+
 const SPARSE_CHECKOUT_PATTERN_CHARACTERS = /[*?[\]\\]/u;
 
 interface CachedMarketplace {
@@ -386,10 +387,13 @@ function unchangedGitMarketplace(
     "stored marketplace catalog",
     warn,
   );
+
   const iconBase = { kind: "dir", root: source.url } as const;
+
   for (const entry of catalog.plugins) {
     entryScreenshotUrls(entry, iconBase, warn);
   }
+
   return {
     catalog,
     manifestJson: cached.manifestJson,
@@ -415,15 +419,19 @@ function manifestLocalIconPaths(
   root: string,
 ): string[] {
   const paths = new Set<string>();
+
   for (const entry of catalog.plugins) {
     let icon: MarketplaceIconLocation | null;
+
     try {
       icon = resolveEntryIcon(entry, { kind: "dir", root });
     } catch {
       continue;
     }
+
     if (icon !== null && icon.kind === "local") paths.add(icon.relativePath);
   }
+
   return [...paths];
 }
 
@@ -432,12 +440,16 @@ async function crossesSymlink(
   relativePath: string,
 ): Promise<boolean> {
   let current = checkout;
+
   for (const segment of relativePath.split("/")) {
     current = join(current, segment);
     const entry = await lstat(current).catch(() => null);
+
     if (entry === null) return false;
+
     if (entry.isSymbolicLink()) return true;
   }
+
   return false;
 }
 
@@ -447,29 +459,37 @@ async function sparseCheckoutHoldsCatalog(
 ): Promise<boolean> {
   const inRoot = (path: string) =>
     subdirectory === null ? path : `${subdirectory}/${path}`;
+
   const manifestPath = inRoot(MARKETPLACE_MANIFEST_FILENAME);
+
   if (await crossesSymlink(checkout, manifestPath)) return false;
+
   const raw = await readFile(
     join(checkout, ...manifestPath.split("/")),
     "utf8",
   ).catch(() => null);
+
   if (raw === null) return true;
   let catalog: MarketplaceManifest;
+
   try {
     catalog = parseMarketplaceManifestJson(raw, "marketplace manifest");
   } catch {
     return true;
   }
+
   const iconPaths = manifestLocalIconPaths(
     catalog,
     join(checkout, ...(subdirectory === null ? [] : subdirectory.split("/"))),
   );
+
   if (subdirectory === null) {
     const directories = [
       ...new Set(
         iconPaths.map((path) => dirname(path)).filter((path) => path !== "."),
       ),
     ];
+
     if (
       directories.some((directory) =>
         SPARSE_CHECKOUT_PATTERN_CHARACTERS.test(directory),
@@ -477,6 +497,7 @@ async function sparseCheckoutHoldsCatalog(
     ) {
       return false;
     }
+
     if (
       directories.length > 0 &&
       !(await gitCommand(checkout, [
@@ -491,9 +512,11 @@ async function sparseCheckoutHoldsCatalog(
       return false;
     }
   }
+
   for (const path of iconPaths) {
     if (await crossesSymlink(checkout, inRoot(path))) return false;
   }
+
   return true;
 }
 
@@ -503,10 +526,13 @@ async function fetchGitMarketplaceCommit(
   commit: string,
 ): Promise<boolean> {
   const subdirectory = source.subdirectory;
+
   const sparse =
     subdirectory === null ||
     !SPARSE_CHECKOUT_PATTERN_CHARACTERS.test(subdirectory);
+
   await runInstallCommand("git", ["init", "--quiet", checkout]);
+
   try {
     await gitCommand(checkout, ["remote", "add", "origin", source.url]);
     await gitCommand(checkout, [
@@ -520,6 +546,7 @@ async function fetchGitMarketplaceCommit(
       "origin",
       commit,
     ]);
+
     if (sparse) {
       await gitCommand(checkout, [
         "sparse-checkout",
@@ -528,18 +555,22 @@ async function fetchGitMarketplaceCommit(
         ...(subdirectory === null ? [] : [subdirectory]),
       ]);
     }
+
     await gitCommand(checkout, [
       "checkout",
       "--quiet",
       "--detach",
       "FETCH_HEAD",
     ]);
+
     if (sparse && !(await sparseCheckoutHoldsCatalog(checkout, subdirectory))) {
       await disableSparseCheckout(checkout);
     }
+
     return true;
   } catch {
     await rm(checkout, { recursive: true, force: true });
+
     return false;
   }
 }
@@ -557,6 +588,7 @@ async function cloneGitMarketplaceRef(
     source.url,
     checkout,
   ]);
+
   const commit = await runInstallCommand("git", [
     "-C",
     checkout,
@@ -574,7 +606,9 @@ async function cloneGitMarketplaceRef(
       `refs/remotes/origin/${source.ref}^{commit}`,
     ]),
   );
+
   await gitCommand(checkout, ["checkout", "--quiet", "--detach", commit]);
+
   return commit;
 }
 
@@ -585,6 +619,7 @@ async function materializeGit(
   warn: ((message: string) => void) | undefined,
 ): Promise<MaterializedMarketplace> {
   const resolved = await resolveGitRef({ url: source.url, ref: source.ref });
+
   if (
     resolved.outcome === "resolved" &&
     cached !== null &&
@@ -598,6 +633,7 @@ async function materializeGit(
       );
     }
   }
+
   await mkdir(stagingDir, { recursive: true });
   const checkout = join(stagingDir, randomUUID());
   const dispose = () => rm(checkout, { recursive: true, force: true });
@@ -608,6 +644,7 @@ async function materializeGit(
       (await fetchGitMarketplaceCommit(source, checkout, resolved.commit))
         ? resolved.commit
         : await cloneGitMarketplaceRef(source, checkout);
+
     await rm(join(checkout, ".git"), { recursive: true, force: true });
 
     return await materializeLocal(

@@ -1102,23 +1102,30 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 }
 
 const ALL_REPOS = "all";
+
 const PROJECT_REPOS = "project";
 
 function defaultPullScope(projectRepos: string[]): string {
   if (projectRepos.length === 0) return ALL_REPOS;
+
   if (projectRepos.length === 1) return projectRepos[0]!;
+
   return PROJECT_REPOS;
 }
 
 function scopeIncludes(scope: string, projectRepos: string[], repo: string): boolean {
   if (scope === ALL_REPOS) return true;
+
   if (scope === PROJECT_REPOS) return projectRepos.includes(repo);
+
   return scope === repo;
 }
 
 function scopeLabel(scope: string): string {
   if (scope === ALL_REPOS) return "the tracked repositories";
+
   if (scope === PROJECT_REPOS) return "this project's repositories";
+
   return scope;
 }
 
@@ -1132,8 +1139,10 @@ function PullScopeSelect({
   onScopeChange: (scope: string) => void;
 }) {
   const { status } = useStatus();
+
   const repos = useMemo(() => {
     const tracked = status?.repos.map((entry) => entry.repo) ?? [];
+
     return [...projectRepos, ...tracked.filter((repo) => !projectRepos.includes(repo))];
   }, [status, projectRepos]);
 
@@ -1275,6 +1284,7 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
       );
     case "unlinked": {
       const scope = chosenScope ?? defaultPullScope(activeTab.projectRepos);
+
       return (
         <div className="flex flex-col gap-3 p-1">
           <div className="sticky -top-4 z-10 -mt-4 flex flex-col gap-3 bg-sidebar pt-4 pb-1">
@@ -1302,6 +1312,7 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
         </div>
       );
     }
+
     case "selected":
       return (
         <PullInspector

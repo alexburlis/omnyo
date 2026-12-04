@@ -18,6 +18,7 @@ afterEach(() => {
 
 it("identifies visible percentages as quota used across provider tabs and windows", async () => {
   const { ProviderUsageStatusContent } = await import("./app.js");
+
   const providers: UsageProvider[] = ["Codex", "Claude Code"].map(
     (displayName) => ({
       id: displayName,
@@ -50,6 +51,7 @@ it("identifies visible percentages as quota used across provider tabs and window
       },
     }),
   );
+
   const slot = renderSlot(
     { component: ProviderUsageStatusContent },
     {
@@ -87,9 +89,11 @@ it("identifies visible percentages as quota used across provider tabs and window
         name: /Five-hour limit: 100% used\. Resets /,
       }),
     ).toHaveLength(rowCount);
+
     const weeklyWindows = slot.getAllByRole("button", {
       name: "Weekly limit: 25% used. Reset time not reported",
     });
+
     expect(weeklyWindows).toHaveLength(rowCount);
     expect(slot.getAllByText("3h")).toHaveLength(rowCount);
     fireEvent.click(weeklyWindows[0]!);

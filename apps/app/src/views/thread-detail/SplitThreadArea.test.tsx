@@ -2450,6 +2450,7 @@ describe("SplitThreadArea", () => {
       path: threadPath("thr-a"),
       layout: twoPaneLayout("pane-1"),
     });
+
     const draftB = await screen.findByTestId("draft-thr-b");
 
     act(() => draftB.focus());

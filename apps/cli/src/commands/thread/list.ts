@@ -83,6 +83,7 @@ export function registerListCommand(
           "--limit",
           LIST_COMMAND_DEFAULT_LIMIT,
         );
+
         const offset = parseNonNegativeIntegerOption(opts.offset, "--offset");
         const sdk = createCliOmnyoSdk(getUrl());
 

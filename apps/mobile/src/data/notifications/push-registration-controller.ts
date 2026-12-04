@@ -74,6 +74,7 @@ export function createPushRegistrationController(
       },
     },
   };
+
   let operations: Promise<void> = Promise.resolve();
 
   function enqueue<T>(operation: () => Promise<T>): Promise<T> {

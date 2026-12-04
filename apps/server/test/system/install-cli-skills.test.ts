@@ -69,12 +69,14 @@ async function writeCliSkillWithModes(
     harness.deps.config.builtinSkillsRootPath,
     "omnyo-cli",
   );
+
   for (const file of CLI_SKILL_FILES) {
     const filePath = join(skillDirectory, ...file.path.split("/"));
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, file.content);
     await chmod(filePath, file.mode);
   }
+
   return hashSkillTreeEntries(
     CLI_SKILL_FILES.map((file) => ({
       path: file.path,
@@ -107,9 +109,11 @@ async function readCliSkillStatuses(
 ): Promise<Record<string, string>> {
   const response = await harness.app.request("/api/v1/system/cli-skills");
   expect(response.status).toBe(200);
+
   const body = systemCliSkillsStatusResponseSchema.parse(
     await readJson(response),
   );
+
   return Object.fromEntries(
     body.machines.map((machine) => [machine.hostId, machine.status]),
   );
@@ -305,14 +309,17 @@ describe("install cli skills", () => {
     async () => {
       await withTestHarness(async (harness) => {
         const windowsTreeHash = await writeCliSkillWithModes(harness);
+
         const windows = seedHostSession(harness.deps, {
           id: "host-windows",
           platform: "win32",
         });
+
         const linux = seedHostSession(harness.deps, {
           id: "host-linux",
           platform: "linux",
         });
+
         for (const { host, session } of [windows, linux]) {
           registerHostRpcResponder(harness, {
             hostId: host.id,
@@ -334,14 +341,17 @@ describe("install cli skills", () => {
     async () => {
       await withTestHarness(async (harness) => {
         const windowsTreeHash = await writeCliSkillWithModes(harness);
+
         const skillDirectory = join(
           harness.deps.config.builtinSkillsRootPath,
           "omnyo-cli",
         );
+
         const { host, session } = seedHostSession(harness.deps, {
           id: "host-windows",
           platform: "win32",
         });
+
         registerHostRpcResponder(harness, {
           hostId: host.id,
           sessionId: session.id,
@@ -353,6 +363,7 @@ describe("install cli skills", () => {
               logger: harness.deps.logger,
               skillTreeRegistry: harness.deps.skillTreeRegistry,
             });
+
             return statusResponse(host.id, windowsTreeHash);
           },
         });

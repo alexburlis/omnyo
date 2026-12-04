@@ -7,9 +7,11 @@ import { createFakePluginHost, installFakeGh } from "../testing/fake-gh";
 
 it("answers mention searches with the newest 8 non-excluded open matches via the index", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "workspace-github-mentions-"));
+
   const issueNodes = Array.from({ length: 10 }, (_, index) => {
     const number = index + 1;
     const day = String(10 + ((index * 7) % 10)).padStart(2, "0");
+
     return {
       number,
       title: `Open issue ${number}`,
@@ -82,23 +84,24 @@ it("answers mention searches with the newest 8 non-excluded open matches via the
     const plans: Array<{ sql: string; details: string[] }> = [];
     const originalPrepare = db.prepare.bind(db);
 
-    vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+    vi.spyOn(db, "prepare").mockImplementation((sql) => {
       const stmt = originalPrepare(sql);
 
       if (sql.includes("FROM items") && sql.includes("LIMIT ?")) {
         const originalAll = stmt.all.bind(stmt);
-        stmt.all = ((...params: unknown[]) => {
-          const rows = originalPrepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{
-            detail: string;
-          }>;
+        stmt.all = (...params) => {
+          const rows = originalPrepare<typeof params, { detail: string }>(
+            `EXPLAIN QUERY PLAN ${sql}`,
+          ).all(...params);
+
           plans.push({ sql, details: rows.map((row) => row.detail) });
 
           return originalAll(...params);
-        }) as typeof stmt.all;
+        };
       }
 
       return stmt;
-    }) as typeof db.prepare);
+    });
 
     await plugin(api);
     await harness.behavior.callRpc("refresh", null);
@@ -107,15 +110,18 @@ it("answers mention searches with the newest 8 non-excluded open matches via the
     const issueMention = harness.inspection.registrations.mentionProviders.find(
       (provider) => provider.id === "issue",
     );
+
     expect(issueMention).toBeDefined();
 
     plans.length = 0;
+
     const results = await issueMention!.search({
       query: "",
       trigger: "@",
       projectId: null,
       threadId: null,
     });
+
     expect(results).toHaveLength(8);
     expect(results.every((entry) => entry.subtitle === "acme/one")).toBe(true);
     expect(results.slice(0, 2).map((entry) => entry.id)).toEqual(["acme/one#10", "acme/one#9"]);
@@ -159,12 +165,12 @@ it("returns each project's own repositories in threadRepos including shared chec
         ],
       },
       threads: {
-        get: async ({ threadId }: { threadId: string }) =>
+        get: async ({ threadId }) =>
           ({
             id: threadId,
             projectId:
               threadId === "thr-a" ? "proj-a" : threadId === "thr-b" ? "proj-b" : "proj-none",
-          }) as never,
+          }),
       },
     },
     experimental_callHostRpc: async () => ({
@@ -196,6 +202,7 @@ it("returns each project's own repositories in threadRepos including shared chec
 
 it("keeps UTF-16 surrogate pairs intact when truncating spawned thread titles", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "workspace-github-utf16-"));
+
   const restore = installFakeGh(
     scratch,
     `
@@ -222,15 +229,17 @@ it("keeps UTF-16 surrogate pairs intact when truncating spawned thread titles", 
   );
 
   const spawnedTitles: string[] = [];
+
   const { api, harness } = createFakePluginHost({
     settings: { extraRepos: "acme/widgets", defaultProject: "proj-1" },
     sdk: {
       plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
-      projects: { list: async () => [{ id: "proj-1", name: "Widgets", sources: [] }] as never },
+      projects: { list: async () => [{ id: "proj-1", name: "Widgets", sources: [] }] },
       threads: {
         spawn: async (input) => {
           spawnedTitles.push(input.title ?? "");
-          return { id: "thr-spawned" } as never;
+
+          return { id: "thr-spawned" };
         },
       },
     },

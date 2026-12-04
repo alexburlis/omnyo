@@ -21,6 +21,7 @@ import { createNoopTelemetryService } from "../../../src/services/system/telemet
 import { testLogger } from "../../helpers/test-app.js";
 
 const logger = testLogger as unknown as Logger;
+
 const PLUGIN_SOURCE = "export default function plugin() {}\n";
 
 async function writeFixturePlugin(rootDir: string, id: string): Promise<void> {
@@ -125,6 +126,7 @@ describe.skipIf(process.platform === "win32")(
           ? {}
           : { preparationTimeoutMs }),
       });
+
       return service;
     }
 
@@ -143,6 +145,7 @@ describe.skipIf(process.platform === "win32")(
 
     function status(id: string) {
       const entry = service.list().find((plugin) => plugin.id === id);
+
       return { status: entry?.status, statusDetail: entry?.statusDetail };
     }
 

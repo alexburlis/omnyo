@@ -485,14 +485,18 @@ describe("resolveCreateThreadEnvironment", () => {
   it("gives a project child of a scheduled parent the project's default environment", async () => {
     await withTestHarness(async (harness) => {
       installFakeGitWorktreeProvider();
+
       const { host, session } = seedHostSession(harness.deps, {
         id: "host-scheduled-parent",
       });
+
       seedPrimaryHost(harness.deps, host.id);
+
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
         path: "/tmp/scheduled-parent-source",
       });
+
       registerHostRpcResponder(harness, {
         hostId: host.id,
         sessionId: session.id,
@@ -556,9 +560,11 @@ describe("resolveCreateThreadEnvironment", () => {
     async ({ requestedEnvironment, expected }) => {
       await withTestHarness(async (harness) => {
         installFakePersonalWorkspaceProvider();
+
         const { host } = seedHostSession(harness.deps, {
           id: "host-scheduled-personal",
         });
+
         seedPrimaryHost(harness.deps, host.id);
 
         await expect(

@@ -410,7 +410,9 @@ const DEV_BUILD_PROBLEM_LABELS: Record<PluginDevBuildKind, string> = {
 const PREVIOUS_INSTANCE_KEPT = "the previous instance is still running";
 
 const DEFAULT_LOAD_TIMEOUT_MS = 30_000;
+
 const DEFAULT_PREPARATION_TIMEOUT_MS = 60_000;
+
 const EARLIER_LOAD_STILL_WAITING =
   "an earlier load is still waiting on this plugin's files; reload it once they are readable";
 
@@ -430,6 +432,7 @@ interface PluginLoadAttempt {
 
 function abortMessage(signal: AbortSignal): string {
   const reason: unknown = signal.reason;
+
   return reason instanceof Error ? reason.message : String(reason);
 }
 
@@ -469,6 +472,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const settingsChanged = context.settingsChanged ?? (() => {});
   const logger = deps.logger;
   const loadTimeoutMs = deps.loadTimeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS;
+
   const preparationTimeoutMs =
     deps.preparationTimeoutMs ?? DEFAULT_PREPARATION_TIMEOUT_MS;
 
@@ -844,6 +848,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       const location = /^\s+at (?:async )?(?:.*\()?(.+):\d+:\d+\)?$/.exec(
         line,
       )?.[1];
+
       return location !== undefined && !location.startsWith("node:");
     });
   }
@@ -865,6 +870,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function containPluginError(error: unknown): boolean {
     if (reportStaleError(error)) return true;
     const stackOwner = pluginOwningStack(error);
+
     const pluginId =
       stackOwner ??
       (hasCodeFrames(error) ? undefined : pluginCodeContext.getStore());
@@ -2266,27 +2272,34 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
   function abandonLoadWork(pluginId: string, work: Promise<unknown>): void {
     let pending = abandonedLoadWork.get(pluginId);
+
     if (pending === undefined) {
       pending = new Set();
       abandonedLoadWork.set(pluginId, pending);
     }
+
     const tracked = pending;
     tracked.add(work);
+
     const settle = () => {
       tracked.delete(work);
+
       if (tracked.size === 0 && abandonedLoadWork.get(pluginId) === tracked) {
         abandonedLoadWork.delete(pluginId);
       }
     };
+
     work.then(settle, settle);
   }
 
   function startLoadAttempt(pluginId: string): PluginLoadAttempt {
     const controller = new AbortController();
     loadAttempts.set(pluginId, controller);
+
     if ((abandonedLoadWork.get(pluginId)?.size ?? 0) > 0) {
       controller.abort(new Error(EARLIER_LOAD_STILL_WAITING));
     }
+
     const deadline = setTimeout(() => {
       controller.abort(
         new Error(
@@ -2294,17 +2307,21 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         ),
       );
     }, preparationTimeoutMs);
+
     deadline.unref();
+
     return {
       signal: controller.signal,
       async prepare(work) {
         controller.signal.throwIfAborted();
         const pending = work();
+
         return await new Promise((resolvePrepared, rejectPrepared) => {
           const onAbort = () => {
             abandonLoadWork(pluginId, pending);
             rejectPrepared(controller.signal.reason);
           };
+
           controller.signal.addEventListener("abort", onAbort, { once: true });
           pending.then(
             (value) => {
@@ -2320,6 +2337,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       },
       endPreparation() {
         clearTimeout(deadline);
+
         if (loadAttempts.get(pluginId) === controller) {
           loadAttempts.delete(pluginId);
         }
@@ -2339,9 +2357,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       const manifest = await attempt.prepare(() =>
         readPluginManifest(row.rootDir),
       );
+
       const assets = await attempt.prepare(() =>
         loadPluginBrandingAssets(row.id, manifest),
       );
+
       identities.set(row.id, { manifest, brandingAssets: assets });
     } catch {
       if (!attempt.signal.aborted) identities.delete(row.id);
@@ -2698,12 +2718,15 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
           row,
         });
         const readManifest = await readPluginManifest(row.rootDir);
+
         const verifiedArtifact = await verifyImmutableInstalledArtifact(
           row,
           readManifest,
         );
+
         return { manifest: readManifest, immutableArtifact: verifiedArtifact };
       });
+
       manifest = verified.manifest;
       immutableArtifact = verified.immutableArtifact;
     } catch (error) {
@@ -2989,6 +3012,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
           const exported: unknown = pluginCodeContext.run(row.id, () =>
             runtimeRequire(filename),
           );
+
           mod =
             typeof exported === "function"
               ? { default: exported }

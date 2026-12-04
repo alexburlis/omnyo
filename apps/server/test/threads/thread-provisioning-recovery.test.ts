@@ -1212,9 +1212,11 @@ it.each(["startup", "periodic"] as const)(
 it("preserves ask permissionEscalation across reprovision when dispatched with a senderThreadId", async () => {
   await withTestHarness(async (harness) => {
     const { host } = seedHostSession(harness.deps);
+
     const { project } = seedProjectWithSource(harness.deps, {
       hostId: host.id,
     });
+
     const environment = seedEnvironment(harness.deps, {
       hostId: host.id,
       projectId: project.id,
@@ -1226,11 +1228,13 @@ it("preserves ask permissionEscalation across reprovision when dispatched with a
         inputs: {},
       },
     });
+
     const thread = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "error",
     });
+
     const sender = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
@@ -1251,14 +1255,17 @@ it("preserves ask permissionEscalation across reprovision when dispatched with a
     });
 
     await reportNextEnvironmentAttachSuccess(harness, thread.id);
+
     const start = await waitForQueuedCommand(
       harness,
       ({ command }) =>
         command.type === "thread.start" && command.threadId === thread.id,
     );
+
     if (start.command.type !== "thread.start") {
       throw new Error("Expected thread.start");
     }
+
     expect(start.command.options).toMatchObject({
       permissionMode: "auto",
       permissionEscalation: "ask",

@@ -144,6 +144,7 @@ describe("createPushRegistrationController", () => {
       tokenGate,
       emitDeviceToken,
     } = setup();
+
     notifications.addTokenListener((deviceToken) => {
       void controller.handleTokenRolled([profile], deviceToken);
     });

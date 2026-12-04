@@ -402,6 +402,7 @@ function AccountUsage({
   const email = usage?.status === "ok" ? usage.accountEmail : null;
   const title = account.accountLabel ?? email ?? account.displayName;
   const plan = usage?.status === "ok" ? usage.planLabel : null;
+
   const windows =
     usage?.status === "ok" ? currentUsageWindows(usage.windows) : [];
 

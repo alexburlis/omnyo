@@ -645,6 +645,7 @@ async function queueChildThreadTurnNotificationBatchItem(
   }
 
   const failureReason = getChildThreadFailureReason(deps, args);
+
   const item: ChildThreadTurnNotificationBatchItem = {
     activeWorkflowCount: getChildThreadActiveWorkflowCount(deps, args),
     childThread: args.childThread,

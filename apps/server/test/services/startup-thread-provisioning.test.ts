@@ -13,24 +13,31 @@ it("finishes startup recovery while a starting thread is still provisioning", as
     const { host } = seedHostSession(harness.deps, {
       id: "host-startup-thread-provisioning",
     });
+
     const { project } = seedProjectWithSource(harness.deps, {
       hostId: host.id,
       path: "/tmp/startup-thread-provisioning",
     });
+
     const thread = seedThread(harness.deps, {
       projectId: project.id,
       status: "starting",
     });
+
     const release = createDeferredPromise<void>();
+
     const provisioning =
       harness.deps.lifecycleDedupers.threadProvisionAdvance.run(
         thread.id,
         () => release.promise,
       );
+
     let recovered = false;
+
     const recovery = runStartupRecoverySweep(harness.deps).then(() => {
       recovered = true;
     });
+
     try {
       await expect
         .poll(() => recovered, {

@@ -19,7 +19,9 @@ export function startStatementRecording(database: Database.Database): {
   const prototype: Database.Statement = Object.getPrototypeOf(
     database.prepare("SELECT 1"),
   );
+
   const executions: StatementExecution[] = [];
+
   const originals = EXECUTE_METHODS.map((method) => {
     const original = prototype[method] as ExecuteMethod;
     Object.defineProperty(prototype, method, {
@@ -27,6 +29,7 @@ export function startStatementRecording(database: Database.Database): {
       writable: true,
       value: function (this: Database.Statement, ...params: unknown[]) {
         const result = original.apply(this, params);
+
         if (this.database === database) {
           executions.push({
             sql: this.source,
@@ -38,11 +41,14 @@ export function startStatementRecording(database: Database.Database): {
                   : 0,
           });
         }
+
         return result;
       },
     });
+
     return { method, original };
   });
+
   return {
     executions,
     stop() {
@@ -62,11 +68,13 @@ export function recordStatementExecutions(
   work: () => void,
 ): StatementExecution[] {
   const recording = startStatementRecording(database);
+
   try {
     work();
   } finally {
     recording.stop();
   }
+
   return recording.executions;
 }
 
@@ -75,10 +83,12 @@ export async function recordStatementExecutionsAsync(
   work: () => Promise<unknown>,
 ): Promise<StatementExecution[]> {
   const recording = startStatementRecording(database);
+
   try {
     await work();
   } finally {
     recording.stop();
   }
+
   return recording.executions;
 }

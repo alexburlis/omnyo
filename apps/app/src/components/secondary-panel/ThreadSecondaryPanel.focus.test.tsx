@@ -18,6 +18,7 @@ import {
 
 vi.mock("react-resizable-panels", async () => {
   const React = await import("react");
+
   const PanelGroup = React.forwardRef<
     { getLayout: () => number[]; setLayout: () => void },
     {
@@ -31,13 +32,16 @@ vi.mock("react-resizable-panels", async () => {
       () => ({ getLayout: () => [60, 40], setLayout: () => {} }),
       [],
     );
+
     return React.createElement(
       "div",
       { ...rest, "data-panel-group": "" },
       children,
     );
   });
+
   PanelGroup.displayName = "MockPanelGroup";
+
   const Panel = ({
     children,
     id,
@@ -54,12 +58,14 @@ vi.mock("react-resizable-panels", async () => {
     onResize?: (size: number) => void;
     className?: string;
   }) => React.createElement("div", { "data-panel": id ?? "" }, children);
+
   const PanelResizeHandle = ({
     children,
   }: {
     children?: ReactNode;
     [key: string]: unknown;
   }) => React.createElement("div", null, children);
+
   return { Panel, PanelGroup, PanelResizeHandle };
 });
 
@@ -70,6 +76,7 @@ afterEach(() => {
 });
 
 const noop = () => {};
+
 const infoFixedTab = createThreadInfoFixedPanelTab();
 
 function createFileTab() {
@@ -113,7 +120,9 @@ function PanelFocusHarness({
         setIsOpen((current) => !current);
       }
     };
+
     window.addEventListener("keydown", handleKeyDown);
+
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
@@ -197,6 +206,7 @@ function PanelFocusHarness({
 function renderHarness(props: Parameters<typeof PanelFocusHarness>[0] = {}) {
   const { queryClient, wrapper: Wrapper } = createQueryClientTestHarness();
   void queryClient;
+
   const renderWithProps = (
     nextProps: Parameters<typeof PanelFocusHarness>[0],
   ) => (
@@ -204,7 +214,9 @@ function renderHarness(props: Parameters<typeof PanelFocusHarness>[0] = {}) {
       <PanelFocusHarness {...nextProps} />
     </Wrapper>
   );
+
   const view = render(renderWithProps(props));
+
   return {
     ...view,
     rerenderHarness: (nextProps: Parameters<typeof PanelFocusHarness>[0]) =>
@@ -225,6 +237,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     renderHarness();
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -246,6 +259,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     renderHarness();
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -266,6 +280,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     renderHarness({ includeMainButton: false });
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -281,6 +296,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     const view = renderHarness({ showPanelInput: true });
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -318,6 +334,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     const view = renderHarness({ splitPanelStateId: "thread-1" });
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -338,9 +355,11 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     renderHarness({ includeMainButton: true });
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
+
     panelInput.focus();
     expect(document.activeElement).toBe(panelInput);
 
@@ -352,6 +371,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     const view = renderHarness({ showPanelInput: true });
 
     const composer = screen.getByRole("textbox", { name: "Message composer" });
+
     const panelInput = screen.getByRole("textbox", {
       name: "Panel search input",
     });
@@ -364,6 +384,7 @@ describe("ThreadSecondaryPanel focus restoration", () => {
 
     view.rerenderHarness({ includeFocusablePanelContent: false });
     const aside = document.querySelector("aside");
+
     for (const button of aside?.querySelectorAll("button") ?? []) {
       button.disabled = true;
     }

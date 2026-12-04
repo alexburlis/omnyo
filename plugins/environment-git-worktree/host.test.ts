@@ -265,6 +265,7 @@ describe("worktree host entry", () => {
   it("removes a worktree after a conflicted rebase finishes", async () => {
     const { sourcePath, dataDir } = await createSourceRepository();
     const harness = createHarness(dataDir);
+
     const created = await harness.experimental_call(
       "create",
       createInput({
@@ -274,6 +275,7 @@ describe("worktree host entry", () => {
         branchName: "omnyo/rebased",
       }),
     );
+
     if (created.status !== "created") throw new Error(created.message);
     await writeFile(join(created.path, "conflict.txt"), "branch\n");
     await git(created.path, "add", ".");
@@ -289,9 +291,11 @@ describe("worktree host entry", () => {
     await writeFile(join(created.path, "conflict.txt"), "resolved\n");
     await git(created.path, "add", ".");
     await git(created.path, "-c", "core.editor=true", "rebase", "--continue");
+
     const gitDir = (
       await git(created.path, "rev-parse", "--absolute-git-dir")
     ).trim();
+
     expect(existsSync(join(gitDir, "REBASE_HEAD"))).toBe(true);
 
     expect(
@@ -309,6 +313,7 @@ describe("worktree host entry", () => {
     async () => {
       const { sourcePath, dataDir } = await createSourceRepository();
       const harness = createHarness(dataDir);
+
       const created = await harness.experimental_call(
         "create",
         createInput({
@@ -318,6 +323,7 @@ describe("worktree host entry", () => {
           branchName: "omnyo/readonly",
         }),
       );
+
       if (created.status !== "created") throw new Error(created.message);
       const module = join(created.path, ".module-cache", "pkg", "mod", "x@v1");
       await mkdir(module, { recursive: true });

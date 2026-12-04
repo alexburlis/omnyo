@@ -953,9 +953,11 @@ export function registerThreadDataRoutes(
   get(routes.statusWait, async (context, query) => {
     const threadId = context.req.param("id");
     const ownerUserId = getRequestPrincipal(context).userId;
+
     const deadline =
       Date.now() +
       Math.min(parseInteger(query.waitMs, "waitMs"), THREAD_WAIT_MAX_MS);
+
     let changes: readonly ThreadChangeKind[] | null = null;
 
     while (true) {

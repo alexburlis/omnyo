@@ -1798,6 +1798,7 @@ function prepareCountThreadsTotal(
   shape: CountThreadsShape,
 ) {
   const base = db.select({ value: count() }).from(threads).$dynamic();
+
   const joined = shape.hasHostId
     ? base.leftJoin(environments, eq(environments.id, threads.environmentId))
     : base;
@@ -1816,10 +1817,12 @@ function prepareCountThreadsGroups(
       : groupBy === "provider"
         ? threads.providerId
         : threads.projectId;
+
   const base = db
     .select({ key: groupColumn, value: count() })
     .from(threads)
     .$dynamic();
+
   const joined =
     shape.hasHostId || groupBy === "host"
       ? base.leftJoin(environments, eq(environments.id, threads.environmentId))
@@ -1846,6 +1849,7 @@ export function countThreads(
     includeHidden: options.includeHidden === true,
     parent: options.parent?.kind ?? "any",
   };
+
   const values = {
     hostId: options.hostId,
     ownerUserId: options.ownerUserId,
@@ -1855,6 +1859,7 @@ export function countThreads(
     providerId: options.providerId,
     status: options.status,
   };
+
   const key = countThreadsShapeKey(shape);
   const groupBy = options.groupBy;
 
@@ -2318,6 +2323,7 @@ export function listThreadsWithPendingInteractionState(
 ): ThreadWithPendingInteractionState[] {
   if (options.threadIds?.length === 0) return [];
   const shape = listThreadsShape(options);
+
   const rows = prepareCachedQueryVariant(
     db,
     `threads.listWithPendingInteractionState:${listThreadsShapeKey(shape)}`,

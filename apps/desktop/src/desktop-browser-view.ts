@@ -773,9 +773,11 @@ export function createDesktopBrowserViewManager(
         destroyEntry(hostWindow, key);
       }
     });
+
     const notify = () => {
       if (entries.get(key) === entry) notifyAutomationTabs();
     };
+
     webContents.on("did-navigate", notify);
     webContents.on("did-navigate-in-page", notify);
     webContents.on("page-title-updated", notify);
@@ -963,6 +965,7 @@ export function createDesktopBrowserViewManager(
             child.agentOwned = entry.agentOwned;
             applyEntryDesiredBounds(child, hostWindow);
             applyEntryVisibility(child, hostWindow);
+
             if (!options.webContents) loadIfNeeded(child, details.url);
             notifyAutomationTabs({
               hostWebContentsId: hostWindow.webContents.id,

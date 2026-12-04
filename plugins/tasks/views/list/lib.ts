@@ -185,7 +185,9 @@ function matchesFilters(
 
 function matchesSearch(task: Task, search: string): boolean {
   const needle = search.trim().toLowerCase();
+
   if (needle === "") return true;
+
   return (
     task.key.toLowerCase().includes(needle) ||
     task.title.toLowerCase().includes(needle)
@@ -239,12 +241,14 @@ export function childrenByParent(
   tasks: readonly Task[],
 ): ReadonlyMap<string, Task[]> {
   const result = new Map<string, Task[]>();
+
   for (const task of tasks) {
     if (task.parentTaskId === null) continue;
     const children = result.get(task.parentTaskId) ?? [];
     children.push(task);
     result.set(task.parentTaskId, children);
   }
+
   return result;
 }
 
@@ -254,6 +258,7 @@ export function visibleChildrenByParent(
   sort: TaskSort,
 ): ReadonlyMap<string, Task[]> {
   const result = new Map<string, Task[]>();
+
   for (const [parentId, children] of childrenByParent) {
     result.set(
       parentId,
@@ -263,6 +268,7 @@ export function visibleChildrenByParent(
       ),
     );
   }
+
   return result;
 }
 
@@ -285,12 +291,14 @@ export function childrenForList(
 ) {
   const visible = visibleChildrenByParent(all, criteria, sort);
   const totals = new Map<string, SubTaskProgress>();
+
   for (const [parentId, children] of all) {
     totals.set(parentId, {
       done: children.filter((child) => child.status === "done").length,
       total: children.length,
     });
   }
+
   return { visible, totals };
 }
 
@@ -301,9 +309,11 @@ export function listTaskCount(
 ): number {
   if (!isFiltering(criteria)) return rows.length;
   let count = 0;
+
   for (const task of rows) {
     if (taskMatches(task, criteria)) count += 1;
     count += visibleChildren.get(task.id)?.length ?? 0;
   }
+
   return count;
 }

@@ -210,6 +210,7 @@ describe("links", () => {
       extensions: createEditorExtensions(),
       content: markdown,
     });
+
     try {
       expect(editor.getHTML()).not.toContain("href");
     } finally {
@@ -229,6 +230,7 @@ describe("links", () => {
         },
         { openUrl: () => true },
       );
+
       fireEvent.click(await slot.findByRole("link", { name: "the guide" }));
       expect(slot.navigateCalls).toEqual([
         { method: "openUrl", url: "https://example.com/guide" },
@@ -247,6 +249,7 @@ describe("links", () => {
         },
         { openUrl: () => true },
       );
+
       fireEvent.click(
         await slot.findByRole("link", { name: "the guide" }),
         init,

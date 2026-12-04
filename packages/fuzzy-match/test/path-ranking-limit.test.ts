@@ -37,11 +37,14 @@ function createWorkspacePaths(): string[] {
   return Array.from({ length: WORKSPACE_PATH_COUNT }, (_, index) => {
     const root = index % 5 === 0 ? "apps" : "packages";
     const outer = DIRECTORY_NAMES[index % DIRECTORY_NAMES.length];
+
     const inner =
       DIRECTORY_NAMES[
         Math.floor(index / DIRECTORY_NAMES.length) % DIRECTORY_NAMES.length
       ];
+
     const fileName = FILE_NAMES[Math.floor(index / 7) % FILE_NAMES.length];
+
     return `${root}/pkg-${index % 200}/${outer}/${inner}/${fileName}-${index}.ts`;
   });
 }
@@ -92,6 +95,7 @@ describe("fuzzyMatchPaths limit", () => {
       ...createWorkspacePaths().slice(0, 4_000),
       "packages/pkg-1/src/seéance.ts",
     ];
+
     const unlimited = rankPaths(paths, query, paths.length + 1);
 
     for (const limit of [1, 8, 17, 100]) {

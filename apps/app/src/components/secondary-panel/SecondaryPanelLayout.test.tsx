@@ -381,6 +381,7 @@ describe("SecondaryPanelLayout", () => {
 
   it("switches threads without changing a custom property above the thread content", () => {
     const frames = installAnimationFrameQueue();
+
     const view = renderLayout({
       isCompactViewport: false,
       open: true,
@@ -388,11 +389,14 @@ describe("SecondaryPanelLayout", () => {
       renderPanel: createPanelRenderer(),
       resetKey: "thr_a",
     });
+
     act(() => frames.flushAll());
     act(() => frames.flushAll());
     const mainContent = screen.getByTestId("main-content");
+
     const inheritedCustomProperties = () => {
       const declarations: string[] = [];
+
       for (
         let element = mainContent.parentElement;
         element !== null;
@@ -406,16 +410,20 @@ describe("SecondaryPanelLayout", () => {
           }
         }
       }
+
       return declarations;
     };
+
     const settled = inheritedCustomProperties();
 
     const panelGroup = screen.getByTestId("panel-group");
     view.rerenderWith({ resetKey: "thr_b" });
     const duringSwitch = inheritedCustomProperties();
+
     const instantDuringSwitch = panelGroup.hasAttribute(
       "data-panel-collapse-instant",
     );
+
     act(() => frames.flushAll());
     act(() => frames.flushAll());
 

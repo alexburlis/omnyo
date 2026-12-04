@@ -81,10 +81,13 @@ function renderOutput(output: string): HTMLElement {
       streaming={false}
     />,
   );
+
   const outputNode = container.querySelector<HTMLElement>(".whitespace-pre");
+
   if (!outputNode) {
     throw new Error("Missing terminal output container");
   }
+
   return outputNode;
 }
 
@@ -93,6 +96,7 @@ it.each(["", "\u001b[32m"])(
   (prefix) => {
     const text = "build <ok> & ready\n".repeat(1_800);
     const replaceAll = vi.spyOn(String.prototype, "replaceAll");
+
     try {
       const outputNode = renderOutput(`${prefix}${text}`);
 

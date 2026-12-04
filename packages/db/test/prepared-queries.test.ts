@@ -203,6 +203,7 @@ describe("connection prepared queries", () => {
 
       try {
         const project = ensurePersonalProject(db);
+
         const thread = createThread(db, noopNotifier, {
           projectId: project.id,
           providerId: "codex",
@@ -319,12 +320,15 @@ describe("connection prepared queries", () => {
           })),
         )
         .run();
+
       const environment = createEnvironment(db, noopNotifier, {
         projectId: project.id,
         hostId: "first",
         providerOwnsPath: false,
       });
+
       const startupContext = JSON.stringify({ kind: "pending" });
+
       const thread = createThread(db, noopNotifier, {
         projectId: project.id,
         environmentId: environment.id,
@@ -332,6 +336,7 @@ describe("connection prepared queries", () => {
         status: "active",
         startupContext,
       });
+
       expect(getThreadStartupContext(db, thread.id)).toBe(startupContext);
       expect(getThreadStartupContext(db, "missing")).toBeNull();
       expect(getThreadStartupContext(other, thread.id)).toBeNull();

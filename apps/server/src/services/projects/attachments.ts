@@ -482,12 +482,16 @@ export async function readTextAttachmentPrefix(
     projectAttachmentDir(dataDir, projectId),
     relativePath,
   );
+
   if (!(mimeTypes.lookup(path) || "").startsWith("text/")) return null;
   const handle = await open(path, "r").catch(() => null);
+
   if (handle === null) return null;
+
   try {
     const buffer = Buffer.alloc(maxBytes);
     const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+
     return new TextDecoder().decode(buffer.subarray(0, bytesRead), {
       stream: true,
     });

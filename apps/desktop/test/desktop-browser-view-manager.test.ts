@@ -1533,6 +1533,7 @@ describe("DesktopBrowserViewManager", () => {
 
   it("resumes throttling after automation ends for an agent-created tab", async () => {
     const manager = createDesktopBrowserViewManager();
+
     const hostWindow = new FakeHostWindow({
       webContentsId: 1,
       contentBounds: { width: 1000, height: 800 },

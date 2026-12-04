@@ -399,6 +399,7 @@ describe("event sink", () => {
       let sessionOpen = false;
       const logger = createLogger();
       const delivered: EventSinkInput[] = [];
+
       const postEvents = vi.fn<CreateEventSinkOptions["postEvents"]>(
         async ({ events }) => {
           if (Buffer.byteLength(JSON.stringify(events)) > 1_024) {
@@ -417,12 +418,14 @@ describe("event sink", () => {
           return { acceptedEvents: [], rejectedEvents: [] };
         },
       );
+
       const sink = createEventSink({
         instanceId: "instance-current",
         isSessionOpen: () => sessionOpen,
         logger,
         postEvents,
       });
+
       const queued = ["first", "middle", "last"].map((message) => ({
         threadId: "thr_delivery",
         event: {

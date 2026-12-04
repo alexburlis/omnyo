@@ -424,12 +424,15 @@ describe("prompt editor blockquote offset mapping", () => {
 
   function quotedDocWithMentionPerLine(lineCount: number): Node {
     const inline: unknown[] = [];
+
     for (let index = 0; index < lineCount; index += 1) {
       if (index > 0) inline.push({ type: "hardBreak" });
+
       if (index % 7 === 3) continue;
       inline.push({ type: "text", text: `line ${index}` });
       inline.push(threadMentionNode(`@a${index}`));
     }
+
     return Node.fromJSON(schema, {
       type: "doc",
       content: [

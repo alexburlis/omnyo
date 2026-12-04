@@ -290,16 +290,20 @@ describe("usePromptDraftStorage", () => {
   it("follows reordered, re-scoped, and removed threads in a draft presence batch", () => {
     const thread = { id: "thr-batch-moved", projectId: "proj-batch-first" };
     const other = { id: "thr-batch-other", projectId: "proj-batch-first" };
+
     const firstDraft = getPromptDraftAccessor({
       kind: "thread",
       projectId: thread.projectId,
       threadId: thread.id,
     });
+
     firstDraft.setDraft({ text: "first", mentions: [], attachments: [] });
+
     const { result, rerender } = renderHook(
       ({ threads }) => usePromptDraftInputThreadIds(threads),
       { initialProps: { threads: [thread, other] } },
     );
+
     expect([...result.current]).toEqual([thread.id]);
 
     rerender({ threads: [other, thread] });

@@ -43,6 +43,7 @@ describe("GET /threads/:id/status/wait", () => {
       const pending = harness.app.request(
         `/api/v1/threads/${thread.id}/status/wait?notStatus=active&waitMs=60000`,
       );
+
       harness.hub.notifyThread(
         thread.id,
         ["events-appended"],
@@ -71,6 +72,7 @@ describe("GET /threads/:id/status/wait", () => {
       const pending = harness.app.request(
         `/api/v1/threads/${thread.id}/status/wait?notStatus=error&waitMs=60000`,
       );
+
       expect(await settledWithin(pending, 50)).toBe(false);
 
       seedQueuedMessage(harness.deps, {

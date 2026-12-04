@@ -1654,6 +1654,7 @@ export const threadStatusWaitQuerySchema = z.object({
   notStatus: threadStatusSchema,
   waitMs: z.string().regex(/^\d+$/),
 });
+
 export type ThreadStatusWaitQuery = z.infer<typeof threadStatusWaitQuerySchema>;
 
 export const THREAD_MESSAGE_CONTEXT_LIMIT = 20;

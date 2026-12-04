@@ -298,6 +298,7 @@ describe("sub-task nesting", () => {
     number: 1,
     title: "Parent",
   });
+
   const child = task({
     id: "01HZT1ZZZZZZZZZZZZZZZZZZT2",
     number: 12,
@@ -305,8 +306,10 @@ describe("sub-task nesting", () => {
     status: "done",
     title: "Needle",
   });
+
   const toggle = (row: HTMLElement, name: RegExp) =>
     within(row).getByRole<HTMLButtonElement>("button", { name });
+
   const childRow = (slot: ReturnType<typeof renderList>) =>
     slot.container.querySelector(`[data-task-key="${child.key}"]`);
 

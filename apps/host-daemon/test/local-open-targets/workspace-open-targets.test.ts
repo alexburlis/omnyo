@@ -2078,6 +2078,7 @@ describe("workspace open targets", () => {
       const typedScript = calls
         .find((call) => call.file === "osascript")
         ?.args.find((arg) => arg.startsWith(appleScriptPrefix));
+
       expect(typedScript).toBeDefined();
 
       const typedCommand = (typedScript ?? "")

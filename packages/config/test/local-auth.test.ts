@@ -24,6 +24,7 @@ const tempDirs: string[] = [];
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "omnyo-local-auth-test-"));
   tempDirs.push(dir);
+
   return dir;
 }
 

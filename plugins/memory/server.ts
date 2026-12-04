@@ -415,11 +415,13 @@ class MemoryStore {
           record.createdAt,
           record.updatedAt,
         );
+
       if (inserted.changes === 0) {
         throw new CliError(
           `an active ${record.scope} memory named "${record.name}" already exists`,
         );
       }
+
       this.insertHistory(
         record,
         "create",

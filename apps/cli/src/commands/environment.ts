@@ -462,6 +462,7 @@ export function registerEnvironmentCommands(
           "--limit",
           LIST_COMMAND_DEFAULT_LIMIT,
         );
+
         const offset = parseNonNegativeIntegerOption(opts.offset, "--offset");
         const sdk = createCliOmnyoSdk(getUrl());
 
@@ -492,6 +493,7 @@ export function registerEnvironmentCommands(
             `${env.id}  ${env.status}  ${env.environmentProviderId ?? "-"}  ${env.path ?? "-"}`,
           );
         }
+
         printListPageNotice({
           count: rows.length,
           limit,

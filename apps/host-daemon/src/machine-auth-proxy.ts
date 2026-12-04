@@ -21,6 +21,7 @@ export interface MachineAuthProxy {
 }
 
 const UPSTREAM_READY_TIMEOUT_MS = 10_000;
+
 const UPSTREAM_READY_ATTEMPTS = 3;
 
 class UpstreamNotReadyError extends Error {
@@ -155,6 +156,7 @@ function whenUpstreamReady(
   upstream.once("socket", (socket) => {
     if (upstream.reusedSocket) {
       onReady();
+
       return;
     }
 

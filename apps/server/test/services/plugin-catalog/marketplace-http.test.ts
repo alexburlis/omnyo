@@ -87,6 +87,7 @@ describe("marketplace HTTP policy", () => {
         { address: "198.19.255.254", family: 4 },
       ]);
     });
+
     const allResult = await new Promise<LookupAddress[]>((resolve, reject) => {
       lookup(
         "getomnyo.app",
@@ -94,12 +95,15 @@ describe("marketplace HTTP policy", () => {
         (error, addresses) => {
           if (error !== null) {
             reject(error);
+
             return;
           }
+
           resolve(addresses as LookupAddress[]);
         },
       );
     });
+
     expect(allResult).toEqual([
       { address: "198.18.0.1", family: 4 },
       { address: "198.19.255.254", family: 4 },
@@ -115,12 +119,15 @@ describe("marketplace HTTP policy", () => {
         (error, address, family) => {
           if (error !== null) {
             reject(error);
+
             return;
           }
+
           resolve({ address: address as string, family });
         },
       );
     });
+
     expect(singleResult).toEqual({ address: "198.18.0.1", family: 4 });
   });
 
@@ -131,6 +138,7 @@ describe("marketplace HTTP policy", () => {
         { address: "127.0.0.1", family: 4 },
       ]);
     });
+
     const result = new Promise<LookupAddress[]>((resolve, reject) => {
       lookup(
         "getomnyo.app",
@@ -138,12 +146,15 @@ describe("marketplace HTTP policy", () => {
         (error, addresses) => {
           if (error !== null) {
             reject(error);
+
             return;
           }
+
           resolve(addresses as LookupAddress[]);
         },
       );
     });
+
     await expect(result).rejects.toThrow(/non-public address 127\.0\.0\.1/u);
   });
 
@@ -151,6 +162,7 @@ describe("marketplace HTTP policy", () => {
     const lookup = createPublicMarketplaceLookup((_hostname, callback) => {
       callback(null, [{ address: "198.18.0.1", family: 4 }]);
     });
+
     const result = new Promise<LookupAddress[]>((resolve, reject) => {
       lookup(
         "198.18.0.1",
@@ -158,12 +170,15 @@ describe("marketplace HTTP policy", () => {
         (error, addresses) => {
           if (error !== null) {
             reject(error);
+
             return;
           }
+
           resolve(addresses as LookupAddress[]);
         },
       );
     });
+
     await expect(result).rejects.toThrow(/non-public address 198\.18\.0\.1/u);
   });
 
@@ -171,14 +186,17 @@ describe("marketplace HTTP policy", () => {
     const lookup = createPublicMarketplaceLookup((_hostname, callback) => {
       callback(null, [{ address: "198.18.0.42", family: 4 }]);
     });
+
     const server = createServer((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end('{"plugins":[]}');
     });
+
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
     );
     const port = (server.address() as AddressInfo).port;
+
     try {
       const fetchMarketplace = createPublicMarketplaceFetch({
         lookup,
@@ -188,19 +206,23 @@ describe("marketplace HTTP policy", () => {
             if (error !== null) {
               throw error;
             }
+
             resolvedAddress = address as string;
           });
           expect(resolvedAddress).toBe("198.18.0.42");
+
           return httpRequest(
             { ...options, host: "127.0.0.1", port, path: url.pathname },
             callback,
           );
         },
       });
+
       const response = await fetchMarketplace(
         "https://getomnyo.app/marketplace/v2/marketplace.json",
         { method: "GET" },
       );
+
       expect(await response.json()).toEqual({ plugins: [] });
     } finally {
       server.closeAllConnections();

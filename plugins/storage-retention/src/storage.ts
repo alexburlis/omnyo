@@ -522,6 +522,7 @@ export function createStorage(
 
   async function readWorkspaces(rootPath: string, environments: Environment[]) {
     const workspaces = entriesHoldingWorkspaces(rootPath, environments);
+
     const users = (
       await readThreadsInEnvironments(
         api,

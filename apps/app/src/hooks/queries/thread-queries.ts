@@ -466,13 +466,16 @@ async function listEveryThread(
   args: ListEveryThreadArgs,
 ): Promise<ThreadListResponse> {
   const threads: ThreadListResponse = [];
+
   for (let offset = 0; ; offset += LIST_EVERY_THREAD_PAGE_SIZE) {
     const page = await sdk.threads.list({
       ...args,
       limit: LIST_EVERY_THREAD_PAGE_SIZE,
       offset,
     });
+
     threads.push(...page);
+
     if (page.length < LIST_EVERY_THREAD_PAGE_SIZE) return threads;
   }
 }

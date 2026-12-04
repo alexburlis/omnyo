@@ -15,6 +15,7 @@ const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
+
   while (cleanups.length > 0) {
     await cleanups.pop()?.();
   }
@@ -33,10 +34,12 @@ async function startRawServer(): Promise<{
     createApp(harness.deps);
 
   const sockets: Socket[] = [];
+
   const server = createServer((_request, response) => {
     response.statusCode = 404;
     response.end();
   });
+
   server.on("connection", (socket) => {
     sockets.push(socket);
   });
@@ -50,6 +53,7 @@ async function startRawServer(): Promise<{
     for (const socket of sockets) {
       socket.destroy();
     }
+
     server.closeAllConnections();
     await closeWebSockets();
     await new Promise<void>((resolve, reject) => {
@@ -97,13 +101,16 @@ async function expectWebSocketOpens(
   const healthy = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
     headers: { "x-omnyo-local-token": localAuthToken },
   });
+
   cleanups.push(
     () =>
       new Promise<void>((resolve) => {
         if (healthy.readyState === WebSocket.CLOSED) {
           resolve();
+
           return;
         }
+
         healthy.once("close", () => resolve());
         healthy.terminate();
       }),
@@ -122,6 +129,7 @@ describe("WebSocket upgrade requests", () => {
       "verifyDaemonHostKey",
     ).mockImplementation(() => {
       enteredAuth.resolve();
+
       return releaseAuth.promise;
     });
 
@@ -136,10 +144,13 @@ describe("WebSocket upgrade requests", () => {
     await enteredAuth.promise;
     const serverSocket = sockets[0];
     expect(serverSocket).toBeDefined();
+
     if (serverSocket === undefined) return;
+
     const closed = new Promise<void>((resolve) => {
       serverSocket.once("close", () => resolve());
     });
+
     client.resetAndDestroy();
     await closed;
     releaseAuth.resolve(null);

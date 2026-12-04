@@ -72,6 +72,7 @@ afterEach(() => {
 
 async function mountTerminal(): Promise<Terminal> {
   const open = Terminal.prototype.open;
+
   const opened = new Promise<Terminal>((resolve) => {
     vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
       this: Terminal,
@@ -81,11 +82,13 @@ async function mountTerminal(): Promise<Terminal> {
       resolve(this);
     });
   });
+
   render(
     <ThreadTerminalView autoFocus={false} isPanelOpen session={session} />,
   );
   const terminal = await opened;
   await waitFor(() => expect(transport.onMessage).not.toBeNull());
+
   return terminal;
 }
 
@@ -110,12 +113,15 @@ function output(seq: number, text: string): TerminalServerMessage {
 function screenLines(terminal: Terminal): string[] {
   const buffer = terminal.buffer.active;
   const lines: string[] = [];
+
   for (let index = 0; index < buffer.length; index += 1) {
     lines.push(buffer.getLine(index)?.translateToString(true) ?? "");
   }
+
   while (lines.length > 0 && lines.at(-1) === "") {
     lines.pop();
   }
+
   return lines;
 }
 

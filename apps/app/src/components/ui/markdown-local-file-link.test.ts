@@ -495,6 +495,7 @@ describe("Windows drive paths", () => {
         path,
       );
     }
+
     expect(
       parseLocalFileHref({
         absoluteLinks: { kind: "contained", rootPath: "C:\\src\\repo" },

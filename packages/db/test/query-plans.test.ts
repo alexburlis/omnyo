@@ -1077,9 +1077,11 @@ describe("slow query index plans", () => {
       });
 
       expect(captured).toHaveLength(2);
+
       const details = captured.map((query) =>
         queryPlanDetails(db, query.sql, query.params),
       );
+
       expect(details[0]).toMatch(
         /SEARCH threads USING INDEX threads_archived_status_idx \(archived_at=\?/u,
       );
@@ -1104,12 +1106,14 @@ describe("slow query index plans", () => {
         path: "/tmp/query-plan-background-tasks",
         status: "ready",
       });
+
       const thread = createThread(db, noopNotifier, {
         status: "idle",
         projectId: project.id,
         environmentId: environment.id,
         providerId: "codex",
       });
+
       const lifecycle = [
         ["bg-open", "item/started"],
         ["bg-done", "item/started"],
@@ -1144,6 +1148,7 @@ describe("slow query index plans", () => {
       const eventQueries = captured.filter((query) =>
         /from "?events"?/iu.test(query.sql),
       );
+
       expect(eventQueries).toHaveLength(2);
 
       for (const query of eventQueries) {

@@ -1640,51 +1640,61 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
     },
   ) {
     const { host } = seedHostSession(harness.deps);
+
     if (options?.maxPermissionMode !== undefined) {
       updateHost(harness.db, harness.hub, host.id, {
         maxPermissionMode: options.maxPermissionMode,
       });
     }
+
     const { project } = seedProjectWithSource(harness.deps, {
       hostId: host.id,
     });
+
     const environment = seedEnvironment(harness.deps, {
       hostId: host.id,
       projectId: project.id,
     });
+
     const parent = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "idle",
     });
+
     seedThreadRuntimeState(harness.deps, {
       environmentId: environment.id,
       providerThreadId: `provider-${parent.id}`,
       threadId: parent.id,
       permissionMode: "auto",
     });
+
     const sender = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "idle",
     });
+
     seedThreadRuntimeState(harness.deps, {
       environmentId: environment.id,
       providerThreadId: `provider-${sender.id}`,
       threadId: sender.id,
       permissionMode: options?.senderPermissionMode ?? "auto",
     });
+
     const sibling = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "idle",
     });
+
     seedThreadRuntimeState(harness.deps, {
       environmentId: environment.id,
       providerThreadId: `provider-${sibling.id}`,
       threadId: sibling.id,
       permissionMode: "full",
     });
+
     const target = seedThread(harness.deps, {
       projectId: project.id,
       environmentId: environment.id,
@@ -1761,6 +1771,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           }),
       },
     );
+
     if (registered.outcome === "rejected") {
       throw new Error(`Expected interaction created: ${registered.reason}`);
     }
@@ -1788,6 +1799,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(siblingResponse.status).toBe(403);
 
       const selfResponse = await harness.app.request(
@@ -1798,6 +1810,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(selfResponse.status).toBe(403);
 
       const nonSenderParentResponse = await harness.app.request(
@@ -1808,6 +1821,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(nonSenderParentResponse.status).toBe(403);
 
       const blankCallerResponse = await harness.app.request(
@@ -1818,6 +1832,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(blankCallerResponse.status).toBe(400);
 
       const senderResponse = await harness.app.request(
@@ -1828,6 +1843,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(senderResponse.status).toBe(200);
       await expect(readJson(senderResponse)).resolves.toMatchObject({
         id: interaction.id,
@@ -1840,11 +1856,13 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           command.type === "interactive.resolve" &&
           command.interactionId === interaction.id,
       );
+
       await reportQueuedCommandSuccess(harness, queuedResolve, {});
 
       const getResponse = await harness.app.request(
         `/api/v1/threads/${target.id}/interactions/${interaction.id}`,
       );
+
       expect(getResponse.status).toBe(200);
       await expect(readJson(getResponse)).resolves.toMatchObject({
         id: interaction.id,
@@ -1857,6 +1875,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
       const timelineResponse = await harness.app.request(
         `/api/v1/threads/${target.id}/timeline`,
       );
+
       expect(timelineResponse.status).toBe(200);
       await expect(readJson(timelineResponse)).resolves.toEqual(
         expect.objectContaining({
@@ -1885,6 +1904,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(humanResponse.status).toBe(200);
       await expect(readJson(humanResponse)).resolves.toMatchObject({
         id: interaction.id,
@@ -1899,6 +1919,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
         setupAgentTurnInteractionFixture(harness);
 
       archiveThread(harness.db, harness.hub, sender.id);
+
       const archivedResponse = await harness.app.request(
         `/api/v1/threads/${target.id}/interactions/${interaction.id}/resolve`,
         {
@@ -1907,9 +1928,11 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createDenyResolution()),
         },
       );
+
       expect(archivedResponse.status).toBe(403);
 
       markThreadDeleted(harness.db, harness.hub, { threadId: sender.id });
+
       const deletedResponse = await harness.app.request(
         `/api/v1/threads/${target.id}/interactions/${interaction.id}/resolve`,
         {
@@ -1918,6 +1941,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createDenyResolution()),
         },
       );
+
       expect(deletedResponse.status).toBe(403);
     });
   });
@@ -1925,29 +1949,35 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
   it("falls back to parentThreadId authorization when the turn has no senderThreadId", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps);
+
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
       });
+
       const environment = seedEnvironment(harness.deps, {
         hostId: host.id,
         projectId: project.id,
       });
+
       const parent = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "idle",
       });
+
       seedThreadRuntimeState(harness.deps, {
         environmentId: environment.id,
         providerThreadId: `provider-${parent.id}`,
         threadId: parent.id,
         permissionMode: "auto",
       });
+
       const sibling = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         status: "idle",
       });
+
       const child = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
@@ -1973,6 +2003,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
         scope: turnScope(turnId),
         data: { providerThreadId },
       });
+
       const registered = registerPendingInteraction(
         harness.deps,
         harness.deps.pendingInteractions,
@@ -1989,6 +2020,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           }),
         },
       );
+
       if (registered.outcome === "rejected") {
         throw new Error(`Expected interaction created: ${registered.reason}`);
       }
@@ -2001,6 +2033,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(siblingResponse.status).toBe(403);
 
       const parentResponse = await harness.app.request(
@@ -2011,6 +2044,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(parentResponse.status).toBe(200);
     });
   });
@@ -2029,6 +2063,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(approveInAcceptEdits.status).toBe(403);
       await expect(readJson(approveInAcceptEdits)).resolves.toMatchObject({
         code: "permission_escalation_forbidden",
@@ -2037,6 +2072,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
       const pendingAfterRejectedApprove = await harness.app.request(
         `/api/v1/threads/${acceptEditsFixture.target.id}/interactions/${acceptEditsFixture.interaction.id}`,
       );
+
       expect(pendingAfterRejectedApprove.status).toBe(200);
       await expect(
         readJson(pendingAfterRejectedApprove),
@@ -2053,12 +2089,14 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createDenyResolution()),
         },
       );
+
       expect(denyInAcceptEdits.status).toBe(200);
 
       const clampedFixture = setupAgentTurnInteractionFixture(harness, {
         senderPermissionMode: "full",
         maxPermissionMode: "accept-edits",
       });
+
       const approveOnClampedHost = await harness.app.request(
         `/api/v1/threads/${clampedFixture.target.id}/interactions/${clampedFixture.interaction.id}/resolve`,
         {
@@ -2067,6 +2105,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution()),
         },
       );
+
       expect(approveOnClampedHost.status).toBe(403);
       await expect(readJson(approveOnClampedHost)).resolves.toMatchObject({
         code: "permission_escalation_forbidden",
@@ -2078,6 +2117,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           prompt: "Choose database",
         }),
       });
+
       const answerQuestion = await harness.app.request(
         `/api/v1/threads/${questionFixture.target.id}/interactions/${questionFixture.interaction.id}/resolve`,
         {
@@ -2086,6 +2126,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createUserAnswerResolution()),
         },
       );
+
       expect(answerQuestion.status).toBe(200);
     });
   });
@@ -2096,6 +2137,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
         network: { enabled: true },
         fileSystem: null,
       };
+
       const autoGrantFixture = setupAgentTurnInteractionFixture(harness, {
         senderPermissionMode: "auto",
         payload: createPermissionGrantApprovalPayload({
@@ -2114,6 +2156,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution(grantedPermissions)),
         },
       );
+
       expect(autoGrantResponse.status).toBe(403);
       await expect(readJson(autoGrantResponse)).resolves.toMatchObject({
         code: "permission_escalation_forbidden",
@@ -2131,6 +2174,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           }),
         },
       );
+
       const autoCommandGrantResponse = await harness.app.request(
         `/api/v1/threads/${autoCommandWithGrantFixture.target.id}/interactions/${autoCommandWithGrantFixture.interaction.id}/resolve`,
         {
@@ -2141,6 +2185,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           ),
         },
       );
+
       expect(autoCommandGrantResponse.status).toBe(403);
       await expect(readJson(autoCommandGrantResponse)).resolves.toMatchObject({
         code: "permission_escalation_forbidden",
@@ -2165,6 +2210,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           body: JSON.stringify(createAllowOnceResolution(grantedPermissions)),
         },
       );
+
       expect(fullGrantResponse.status).toBe(200);
       await expect(readJson(fullGrantResponse)).resolves.toMatchObject({
         id: fullGrantFixture.interaction.id,

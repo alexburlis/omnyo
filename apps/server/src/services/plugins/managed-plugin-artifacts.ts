@@ -126,6 +126,7 @@ async function installNpmCandidate(args: {
 }
 
 const COLLECTION_MANIFEST_DIRECTORY = ".omnyo";
+
 const SPARSE_CHECKOUT_PATTERN_CHARACTERS = /[*?[\]\\]/;
 
 function sparseCheckoutDirectories(
@@ -136,10 +137,12 @@ function sparseCheckoutDirectories(
       return null;
     case "subdirectory": {
       const subdirectory = normalizePluginSubdirectory(selection.path);
+
       return SPARSE_CHECKOUT_PATTERN_CHARACTERS.test(subdirectory)
         ? null
         : [subdirectory];
     }
+
     case "entry":
       return [COLLECTION_MANIFEST_DIRECTORY];
   }
@@ -155,6 +158,7 @@ async function fetchGitCommitShallow(
   await runInstallCommand("git", ["init", "--quiet", stagingDir], {
     notFoundHint,
   });
+
   try {
     await runInstallCommand("git", [
       "-C",
@@ -179,6 +183,7 @@ async function fetchGitCommitShallow(
       "origin",
       commit,
     ]);
+
     if (sparseDirectories !== null) {
       await runInstallCommand("git", [
         "-C",
@@ -189,6 +194,7 @@ async function fetchGitCommitShallow(
         ...sparseDirectories,
       ]);
     }
+
     await runInstallCommand("git", [
       "-c",
       "core.hooksPath=/dev/null",
@@ -199,10 +205,12 @@ async function fetchGitCommitShallow(
       "--detach",
       "FETCH_HEAD",
     ]);
+
     return true;
   } catch (error) {
     if (error instanceof PluginInstallCancelledError) throw error;
     await rm(stagingDir, { recursive: true, force: true });
+
     return false;
   }
 }
@@ -214,6 +222,7 @@ async function disableSparseCheckout(stagingDir: string): Promise<false> {
     "sparse-checkout",
     "disable",
   ]);
+
   return false;
 }
 
@@ -229,6 +238,7 @@ function gitCheckout(
   initiallySparse: boolean,
 ): GitCheckout {
   let sparse = initiallySparse;
+
   return {
     subdirectory,
     async withFullTreeFallback(fn) {
@@ -238,15 +248,19 @@ function gitCheckout(
         if (!sparse || error instanceof PluginInstallCancelledError) {
           throw error;
         }
+
         sparse = false;
+
         try {
           await disableSparseCheckout(stagingDir);
         } catch (expandError) {
           if (expandError instanceof PluginInstallCancelledError) {
             throw expandError;
           }
+
           throw error;
         }
+
         return await fn();
       }
     },
@@ -263,6 +277,7 @@ async function addSparseCheckoutDirectory(
   if (SPARSE_CHECKOUT_PATTERN_CHARACTERS.test(subdirectory)) {
     return disableSparseCheckout(stagingDir);
   }
+
   try {
     await runInstallCommand("git", [
       "-C",
@@ -271,9 +286,11 @@ async function addSparseCheckoutDirectory(
       "add",
       subdirectory,
     ]);
+
     return true;
   } catch (error) {
     if (error instanceof PluginInstallCancelledError) throw error;
+
     return disableSparseCheckout(stagingDir);
   }
 }
@@ -286,6 +303,7 @@ async function keepSparseCheckoutIfResolvable(
     () => true,
     () => false,
   );
+
   return resolvable || disableSparseCheckout(stagingDir);
 }
 
@@ -295,10 +313,13 @@ async function linksLeaveSparseTree(
 ): Promise<boolean> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+
     if (entry.isSymbolicLink()) {
       const target = await realpath(path).catch(() => null);
+
       if (target === null) return true;
       const fromRoot = relative(realRoot, target);
+
       if (
         (fromRoot === ".." || fromRoot.startsWith(`..${sep}`)) &&
         (await stat(target)).isDirectory()
@@ -309,6 +330,7 @@ async function linksLeaveSparseTree(
       if (await linksLeaveSparseTree(path, realRoot)) return true;
     }
   }
+
   return false;
 }
 
@@ -317,6 +339,7 @@ async function keepSparseCheckoutIfLinksStayInside(
   pluginRoot: string,
 ): Promise<boolean> {
   const realRoot = await realpath(pluginRoot);
+
   return (await linksLeaveSparseTree(realRoot, realRoot))
     ? disableSparseCheckout(stagingDir)
     : true;
@@ -330,6 +353,7 @@ function checkoutTargetSelection(
   target: GitCheckoutTarget,
 ): PluginSourceSelection {
   if ("selection" in target) return target.selection;
+
   return target.subdirectory === null
     ? { kind: "root" }
     : { kind: "subdirectory", path: target.subdirectory };
@@ -344,6 +368,7 @@ async function cloneGitCommit(
 ): Promise<GitCheckout> {
   const selection = checkoutTargetSelection(target);
   const sparseDirectories = sparseCheckoutDirectories(selection);
+
   const shallow = await fetchGitCommitShallow(
     url,
     stagingDir,
@@ -351,6 +376,7 @@ async function cloneGitCommit(
     sparseDirectories,
     notFoundHint,
   );
+
   if (!shallow) {
     await runInstallCommand(
       "git",
@@ -392,12 +418,14 @@ async function cloneGitCommit(
   }
 
   let sparse = shallow && sparseDirectories !== null;
+
   if (sparse && selection.kind === "entry") {
     sparse = await keepSparseCheckoutIfResolvable(
       stagingDir,
       join(stagingDir, COLLECTION_MANIFEST_DIRECTORY, "plugins.json"),
     );
   }
+
   const subdirectory =
     "selection" in target
       ? await resolveSelectedSubdirectory({
@@ -406,16 +434,19 @@ async function cloneGitCommit(
           sourceLabel: target.sourceLabel,
         })
       : target.subdirectory;
+
   if (sparse && subdirectory !== null && sparseDirectories !== null) {
     if (!sparseDirectories.includes(subdirectory)) {
       sparse = await addSparseCheckoutDirectory(stagingDir, subdirectory);
     }
+
     if (sparse) {
       sparse = await keepSparseCheckoutIfResolvable(
         stagingDir,
         pluginRootDir(stagingDir, subdirectory),
       );
     }
+
     if (sparse) {
       sparse = await keepSparseCheckoutIfLinksStayInside(
         stagingDir,
@@ -423,6 +454,7 @@ async function cloneGitCommit(
       );
     }
   }
+
   return gitCheckout(stagingDir, subdirectory, sparse);
 }
 
@@ -986,6 +1018,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
 
     try {
       deps.onArtifactMaterialize?.({ path: targetDir });
+
       const checkout = await cloneGitCommit(
         args.parsed.url,
         stagingDir,
@@ -1007,6 +1040,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
       const manifest = await checkout.withFullTreeFallback(() =>
         readPluginManifest(realRoot),
       );
+
       assertExpectedPluginId(args.context, manifest.id, args.source);
 
       const compatibility = evaluateCompatibility({
@@ -1181,6 +1215,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
 
       try {
         deps.onArtifactMaterialize?.({ path: targetDir });
+
         const checkout = await cloneGitCommit(
           parsed.url,
           stagingDir,
@@ -1204,6 +1239,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
         const stagedManifest = await checkout.withFullTreeFallback(() =>
           readPluginManifest(stagedRealRoot),
         );
+
         assertExpectedPluginId(context, stagedManifest.id, source);
         assertInstallRegistrationAvailable(
           getInstalledPlugin(deps.db, stagedManifest.id),
@@ -1651,6 +1687,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
 
     try {
       deps.onArtifactMaterialize?.({ path: targetRoot });
+
       const checkout = await cloneGitCommit(
         url,
         stagingDir,

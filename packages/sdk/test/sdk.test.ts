@@ -1156,9 +1156,11 @@ describe("@omnyo/sdk", () => {
 
   it("still lists when a plugin built before limit was required passes no arguments", async () => {
     const { queue, sdk } = createTestSdk([{ body: [] }, { body: [] }]);
+
     const listThreadsUntyped = sdk.threads.list as (
       args?: ThreadListArgs,
     ) => Promise<unknown>;
+
     const listEnvironmentsUntyped = sdk.environments.list as (
       args?: EnvironmentListArgs,
     ) => Promise<unknown>;

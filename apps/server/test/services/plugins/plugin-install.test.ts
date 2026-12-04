@@ -198,6 +198,7 @@ async function commitAll(repoDir: string, message: string): Promise<string> {
 async function initScratchRepo(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   await git(dir, ["init", "-q"]);
+
   return dir;
 }
 
@@ -208,15 +209,18 @@ async function withGitConfig<T>(
   const env: Record<string, string> = {
     GIT_CONFIG_COUNT: String(entries.length),
   };
+
   entries.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${index}`] = key;
     env[`GIT_CONFIG_VALUE_${index}`] = value;
   });
   const previous = new Map<string, string | undefined>();
+
   for (const [key, value] of Object.entries(env)) {
     previous.set(key, process.env[key]);
     process.env[key] = value;
   }
+
   try {
     return await body();
   } finally {
@@ -920,6 +924,7 @@ describe("plugin install flows", () => {
           const entry = await service.install(`git:${repoDir}@main`, {
             kind: "root",
           });
+
           expect(entry.status).toBe("running");
           expect(existsSync(join(entry.rootDir, ".git"))).toBe(false);
           expect(getInstalledPluginRegistration(db, "shallow")).toMatchObject({
@@ -950,6 +955,7 @@ describe("plugin install flows", () => {
         const entry = await service.install(`git:${repoDir}@${sha}`, {
           kind: "root",
         });
+
         expect(entry.status).toBe("running");
         expect(entry.version).toBe("0.1.0");
         expect(getInstalledPluginRegistration(db, "fallback")).toMatchObject({
@@ -1665,11 +1671,13 @@ describe("plugin install flows", () => {
         );
         await writeFile(join(repoDir, "README.md"), "# collection\n");
         const commit = await writeCollectionRepo(repoDir);
+
         const checkout = gitArtifactCacheDir(
           dataDir,
           localGitCachePath(repoDir),
           commit,
         );
+
         const present = (path: string) =>
           stat(join(checkout, path)).then(
             () => true,
@@ -1727,11 +1735,13 @@ describe("plugin install flows", () => {
           sourceGitSubdirectory: "plugins/beta",
           gitResolvedCommit: commit,
         });
+
         const checkout = gitArtifactCacheDir(
           dataDir,
           localGitCachePath(repoDir),
           commit,
         );
+
         await stat(join(checkout, "plugins", "beta", "dist", "server.js"));
         await expect(stat(join(checkout, "unrelated"))).rejects.toMatchObject({
           code: "ENOENT",
@@ -1761,6 +1771,7 @@ describe("plugin install flows", () => {
         );
         await initGitRepo(repoDir);
         const commit = await commitAll(repoDir, "init");
+
         const checkout = gitArtifactCacheDir(
           dataDir,
           localGitCachePath(repoDir),
@@ -1771,6 +1782,7 @@ describe("plugin install flows", () => {
           kind: "subdirectory",
           path: "plugins/plain",
         });
+
         expect(plain.status).toBe("running");
         await expect(stat(join(checkout, "shared"))).rejects.toMatchObject({
           code: "ENOENT",
@@ -1835,11 +1847,13 @@ describe("plugin install flows", () => {
           expect(
             await readFile(join(beta.rootDir, "dist", "server.js"), "utf8"),
           ).toContain("shared entry");
+
           const checkout = gitArtifactCacheDir(
             dataDir,
             localGitCachePath(repoDir),
             commit,
           );
+
           await stat(join(checkout, "shared", "server.ts"));
         },
       );
@@ -1867,6 +1881,7 @@ describe("plugin install flows", () => {
           );
           await initGitRepo(repoDir);
           const commit = await commitAll(repoDir, "init");
+
           const checkout = gitArtifactCacheDir(
             dataDir,
             localGitCachePath(repoDir),
@@ -1877,6 +1892,7 @@ describe("plugin install flows", () => {
             kind: "subdirectory",
             path: "plugins/plain",
           });
+
           expect(plain.status).toBe("running");
           await expect(stat(join(checkout, "shared"))).rejects.toMatchObject({
             code: "ENOENT",
@@ -1921,6 +1937,7 @@ describe("plugin install flows", () => {
           await symlink("plugins", join(repoDir, "alias"));
           await initGitRepo(repoDir);
           const commit = await commitAll(repoDir, "init");
+
           const checkout = gitArtifactCacheDir(
             dataDir,
             localGitCachePath(repoDir),
@@ -1931,15 +1948,18 @@ describe("plugin install flows", () => {
             kind: "subdirectory",
             path: "other/beta",
           });
+
           const alpha = await service.install(`git:${repoDir}@main`, {
             kind: "subdirectory",
             path: "alias/alpha",
           });
+
           expect(alpha.rootDir).toBe(join(checkout, "alias", "alpha"));
           await expect(
             stat(join(checkout, "plugins", "alpha", ".npmrc")),
           ).rejects.toMatchObject({ code: "ENOENT" });
           const alphaArtifact = listPluginArtifacts(db, "collection-alpha")[0];
+
           if (alphaArtifact === undefined)
             throw new Error("alpha has no artifact");
           expect(await hashInstallDir(alpha.rootDir)).toBe(
@@ -1975,6 +1995,7 @@ describe("plugin install flows", () => {
           await symlink("plugins", join(repoDir, "alias"));
           await initGitRepo(repoDir);
           const commit = await commitAll(repoDir, "init");
+
           const checkout = gitArtifactCacheDir(
             dataDir,
             localGitCachePath(repoDir),
@@ -1985,6 +2006,7 @@ describe("plugin install flows", () => {
             kind: "subdirectory",
             path: "other/beta",
           });
+
           expect(beta.status).toBe("running");
           await expect(stat(join(checkout, "alias"))).rejects.toMatchObject({
             code: "ENOENT",

@@ -760,6 +760,7 @@ export async function promoteGitPluginArtifact(args: {
   }
 
   const realStagingDir = await realpath(args.stagingDir);
+
   const stagingRoot = await realPathInside(
     realStagingDir,
     pluginRootDir(realStagingDir, args.subdirectory),
@@ -780,6 +781,7 @@ export async function promoteGitPluginArtifact(args: {
     }
 
     const realSubdirectory = relative(realStagingDir, stagingRoot);
+
     const installedRoots = await protectedCheckoutRoots(
       args.targetDir,
       args.installedRoots,

@@ -41,6 +41,7 @@ function consumerDiagnostics(compilerOptions: ts.CompilerOptions): string[] {
       ? ts.createSourceFile(fileName, CONSUMER_SOURCE, languageVersion)
       : getSourceFile(fileName, languageVersion, ...rest);
   const program = ts.createProgram([CONSUMER_PATH], compilerOptions, host);
+
   return ts
     .getPreEmitDiagnostics(program)
     .map((diagnostic) =>

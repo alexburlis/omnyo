@@ -185,6 +185,7 @@ describe("TerminalWebSocketTransport", () => {
   it("closes the socket on suspend and resumes from the next output sequence", () => {
     vi.useFakeTimers();
     const harness = createHarness();
+
     const output = (seq: number): TerminalServerMessage => ({
       type: "output",
       chunk: {

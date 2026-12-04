@@ -942,12 +942,14 @@ describe("tasks app shell", () => {
       status: "in_progress",
       title: "Solo active",
     });
+
     const idleParent = makeTask({
       id: "01HZT6ZZZZZZZZZZZZZZZZZZT6",
       key: "TSK-16",
       number: 16,
       title: "Idle parent",
     });
+
     const activeChild = makeTask({
       id: "01HZT7ZZZZZZZZZZZZZZZZZZT7",
       key: "TSK-17",
@@ -956,20 +958,24 @@ describe("tasks app shell", () => {
       status: "in_progress",
       title: "Active child",
     });
+
     const rpc = seededRpc({
       listLabels: () => ({ labels: [] }),
       listTasks: (raw: unknown) => {
         if (rpcInput(raw).activeOnly === true) {
           return { tasks: [activeSolo, activeChild] };
         }
+
         return { tasks: [activeSolo, idleParent, activeChild] };
       },
     });
+
     const navSlot = renderSlot(
       navigationRegistration,
       { subPath: "active" },
       { rpc },
     );
+
     const activeButton = (await navSlot.findByText("Active")).closest("button");
     expect(activeButton).toBeTruthy();
     expect(await within(activeButton!).findByText("2")).toBeTruthy();

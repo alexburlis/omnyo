@@ -2972,6 +2972,7 @@ describe("permission escalation on dispatched turns", () => {
         status: "active",
         value: 910,
       });
+
       seedTurnStarted(harness.deps, {
         environmentId: environment.id,
         sequence: 3,
@@ -2979,7 +2980,9 @@ describe("permission escalation on dispatched turns", () => {
         turnId: "turn-active",
       });
       const activeThread = getThread(harness.db, thread.id);
+
       if (!activeThread) throw new Error("Expected an active thread");
+
       const senderThread = seedThread(harness.deps, {
         environmentId: environment.id,
         projectId: thread.projectId,
@@ -3006,9 +3009,11 @@ describe("permission escalation on dispatched turns", () => {
           candidate.command.type === "turn.submit" &&
           candidate.command.threadId === thread.id,
       );
+
       if (queued.command.type !== "turn.submit") {
         throw new Error("Expected turn.submit");
       }
+
       expect(queued.command.options).toMatchObject({
         permissionMode: "auto",
         permissionEscalation: "ask",
@@ -3024,6 +3029,7 @@ describe("permission escalation on dispatched turns", () => {
         status: "idle",
         value: 911,
       });
+
       const senderThread = seedThread(harness.deps, {
         environmentId: environment.id,
         projectId: thread.projectId,
@@ -3050,9 +3056,11 @@ describe("permission escalation on dispatched turns", () => {
           candidate.command.type === "thread.start" &&
           candidate.command.threadId === thread.id,
       );
+
       if (queued.command.type !== "thread.start") {
         throw new Error("Expected thread.start");
       }
+
       expect(queued.command.options).toMatchObject({
         permissionMode: "auto",
         permissionEscalation: "ask",
@@ -3067,6 +3075,7 @@ describe("permission escalation on dispatched turns", () => {
         status: "active",
         value: 912,
       });
+
       seedTurnStarted(harness.deps, {
         environmentId: environment.id,
         sequence: 3,
@@ -3074,6 +3083,7 @@ describe("permission escalation on dispatched turns", () => {
         turnId: "turn-active",
       });
       const activeThread = getThread(harness.db, thread.id);
+
       if (!activeThread) throw new Error("Expected an active thread");
 
       await sendThreadMessage(harness.deps, {
@@ -3097,9 +3107,11 @@ describe("permission escalation on dispatched turns", () => {
           candidate.command.type === "turn.submit" &&
           candidate.command.threadId === thread.id,
       );
+
       if (queued.command.type !== "turn.submit") {
         throw new Error("Expected turn.submit");
       }
+
       expect(queued.command.options).toMatchObject({
         permissionMode: "auto",
         permissionEscalation: "deny",
