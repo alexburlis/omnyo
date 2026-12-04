@@ -16,10 +16,7 @@ import {
   getPendingSentMessages,
   subscribePendingSentMessages,
 } from "@/hooks/cache-owners/pending-sent-messages";
-import type {
-  ThreadQueuedMessage,
-  ThreadRuntimeDisplayStatus,
-} from "@omnyo/domain";
+import type { ThreadQueuedMessage } from "@omnyo/domain";
 import type { ThreadResponse } from "@omnyo/server-contract";
 import {
   pendingTimelineSubmissions,
@@ -66,15 +63,13 @@ export function usePendingTimelineMessages(threadId: string) {
     enabled: false,
   });
 
-  const { data: status } = useQuery<
-    ThreadResponse,
-    Error,
-    ThreadRuntimeDisplayStatus
-  >({
+  const { data: thread } = useQuery<ThreadResponse>({
     queryKey: threadQueryKey(threadId),
     enabled: false,
-    select: (thread) => thread.runtime.displayStatus,
   });
+
+  const status = thread?.runtime.displayStatus;
+  const queuePaused = thread?.work?.primary.reason.code === "queue-paused";
 
   const staging = useSyncExternalStore(
     subscribeStagingFollowUps,
@@ -103,8 +98,9 @@ export function usePendingTimelineMessages(threadId: string) {
         entries,
         queue ?? [],
         turnStartSubmissionIds,
+        queuePaused,
       ),
-    [threadId, status, entries, queue, turnStartSubmissionIds],
+    [threadId, status, entries, queue, turnStartSubmissionIds, queuePaused],
   );
 
   const [retained, setRetained] =
@@ -148,8 +144,17 @@ export function usePendingTimelineMessages(threadId: string) {
         entries,
         queue ?? [],
         turnStartSubmissionIds,
+        queuePaused,
       ),
-    [threadId, status, staging, entries, queue, turnStartSubmissionIds],
+    [
+      threadId,
+      status,
+      staging,
+      entries,
+      queue,
+      turnStartSubmissionIds,
+      queuePaused,
+    ],
   );
 
   return useMemo(() => {

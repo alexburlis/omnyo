@@ -42,6 +42,7 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import {
   makeThreadQueuedMessage as makeThreadQueuedMessageFixture,
   makeThreadWithRuntime as makeThreadWithRuntimeFixture,
+  makeThreadWorkSummary,
 } from "@omnyo/test-helpers/domain-fixtures";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -901,7 +902,7 @@ interface RenderPromptAreaOptions {
   sendMessagePending?: boolean;
   sentMessageEdit?: ThreadDetailSentMessageEdit;
   sessionOptions?: readonly ThreadTimelineSessionOption[] | null;
-  thread?: ThreadWithRuntime;
+  thread?: ComponentProps<typeof ThreadDetailPromptArea>["thread"];
   working?: ComposerWorkingState | null;
 }
 
@@ -1482,6 +1483,42 @@ describe("ThreadDetailPromptArea", () => {
     expect(queue.nextElementSibling).toBeNull();
     expect(stack.nextElementSibling).toBe(composer);
     expect(queue.dataset.attachedToComposer).toBe("");
+  });
+
+  it("shows Send now for the saved follow-up hidden by an idle manual stop", async () => {
+    mocks.queuedMessages = [
+      makeQueuedMessage({
+        waitingOn: { kind: "thread-busy" },
+        content: [
+          {
+            type: "text",
+            text: "Finish the plan",
+            mentions: [],
+            submissionId: "sub_follow_up",
+          },
+        ],
+      }),
+    ];
+    renderPromptArea({
+      queuedMessageCount: 1,
+      thread: {
+        ...makeThread({ status: "idle", runtime: { displayStatus: "idle" } }),
+        work: makeThreadWorkSummary({
+          primary: {
+            label: "blocked",
+            reason: { code: "queue-paused", text: "Queue paused after Stop." },
+          },
+        }),
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send queued message 1 now" }),
+    );
+    await waitFor(() =>
+      expect(mocks.sendQueuedMessageMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "thr_1", queuedMessageId: "qmsg_1" }),
+      ),
+    );
   });
 
   it("sends the next queued message with the modifier shortcut after a stopped thread becomes idle", async () => {

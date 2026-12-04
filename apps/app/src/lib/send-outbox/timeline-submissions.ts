@@ -47,7 +47,10 @@ export function queuedMessageShowsInChat(
   message: ThreadQueuedMessage,
   status: ThreadRuntimeDisplayStatus | undefined,
   turnStartSubmissionIds?: ReadonlySet<string>,
+  queuePaused = false,
 ): boolean {
+  if (queuePaused) return false;
+
   const submissionId = submissionIdOf(message);
 
   if (!submissionId) return false;
@@ -141,6 +144,7 @@ export function pendingTimelineSubmissions(
   entries: readonly OutboxEntry[],
   queue: readonly ThreadQueuedMessage[],
   turnStartSubmissionIds?: ReadonlySet<string>,
+  queuePaused = false,
 ): readonly PendingSentMessage[] {
   if (!staging.length && !entries.length && !queue.length) return EMPTY;
   const rows = new Map<string, PendingSentMessage>();
@@ -175,7 +179,12 @@ export function pendingTimelineSubmissions(
     if (
       id &&
       message.threadId === threadId &&
-      queuedMessageShowsInChat(message, status, turnStartSubmissionIds)
+      queuedMessageShowsInChat(
+        message,
+        status,
+        turnStartSubmissionIds,
+        queuePaused,
+      )
     )
       add(id, message.createdAt, message.content);
   }
@@ -240,6 +249,7 @@ export function queuedSubmissionIds(
   entries: readonly OutboxEntry[],
   queue: readonly ThreadQueuedMessage[],
   turnStartSubmissionIds?: ReadonlySet<string>,
+  queuePaused = false,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
@@ -247,7 +257,12 @@ export function queuedSubmissionIds(
     ...queue.filter(
       (message) =>
         message.threadId === threadId &&
-        !queuedMessageShowsInChat(message, status, turnStartSubmissionIds),
+        !queuedMessageShowsInChat(
+          message,
+          status,
+          turnStartSubmissionIds,
+          queuePaused,
+        ),
     ),
     ...pendingQueueFollowUps(
       threadId,

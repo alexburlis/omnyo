@@ -71,6 +71,7 @@ import type {
   ThreadTimelineModelFallback,
   ThreadTimelinePendingTodos,
   ThreadWithRuntime,
+  ThreadWorkSummary,
 } from "@omnyo/domain";
 import type {
   ProviderCommand,
@@ -256,7 +257,7 @@ interface ThreadDetailPromptAreaProps {
   sentMessageEdit?: ThreadDetailSentMessageEdit;
   steerActiveThreadOnEnter: boolean;
   composerFocusRequestNonce: number;
-  thread: ThreadWithRuntime;
+  thread: ThreadWithRuntime & { work?: ThreadWorkSummary | null };
   working: ComposerWorkingState | null;
 }
 
@@ -2286,6 +2287,8 @@ export function ThreadDetailPromptArea({
     readTurnStartSubmissions,
   );
 
+  const queuePaused = thread.work?.primary.reason.code === "queue-paused";
+
   const actionableQueuedMessages = useMemo(
     () =>
       queuedMessages.filter(
@@ -2294,9 +2297,10 @@ export function ThreadDetailPromptArea({
             message,
             runtimeDisplayStatus,
             turnStartSubmissionIds,
+            queuePaused,
           ),
       ),
-    [queuedMessages, runtimeDisplayStatus, turnStartSubmissionIds],
+    [queuedMessages, runtimeDisplayStatus, turnStartSubmissionIds, queuePaused],
   );
 
   const pendingQueueFollowUps = usePendingQueueFollowUps(
