@@ -795,7 +795,7 @@ body:has(.fx) {
   font-size: 11.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in oklab, var(--paper) 50%, var(--ink));
+  color: color-mix(in oklab, var(--paper) 58%, var(--ink));
 }
 
 .fx-foot a {
@@ -829,7 +829,7 @@ body:has(.fx) {
   border-top: 1px solid color-mix(in oklab, var(--paper) 14%, transparent);
   font-family: var(--mono);
   font-size: 12px;
-  color: color-mix(in oklab, var(--paper) 52%, var(--ink));
+  color: color-mix(in oklab, var(--paper) 58%, var(--ink));
 }
 
 .fx-foot-bottom a {

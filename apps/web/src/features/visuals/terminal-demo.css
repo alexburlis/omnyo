@@ -3,7 +3,7 @@
   --terminal-fg: oklch(0.3211 0.012 268);
   --terminal-muted: color-mix(
     in oklab,
-    var(--terminal-fg) 69%,
+    var(--terminal-fg) 74%,
     var(--terminal-bg)
   );
   --terminal-line: color-mix(

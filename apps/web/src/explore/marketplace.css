@@ -4,9 +4,9 @@
   --mk-on-panel: var(--paper);
   --mk-well: color-mix(in oklab, var(--fg) 4.5%, var(--paper));
   --mk-hair: color-mix(in oklab, var(--fg) 7%, transparent);
-  --mk-faint: color-mix(in oklab, var(--fg) 45%, var(--paper));
+  --mk-faint: color-mix(in oklab, var(--fg) 58%, var(--paper));
   --mk-brand-tint: color-mix(in oklab, var(--brand) 11%, var(--paper));
-  --mk-brand-ink: color-mix(in oklab, var(--brand) 78%, var(--fg));
+  --mk-brand-ink: color-mix(in oklab, var(--brand) 70%, var(--fg));
   --mk-gutter: clamp(20px, 4.6vw, 64px);
   color: var(--fg);
   font-family: var(--sans);
@@ -1018,7 +1018,7 @@ a.mk-tile:hover {
 
 .mk-type small {
   font: 11.5px var(--mono);
-  opacity: 0.7;
+  color: var(--mk-faint);
 }
 
 .mk-type[aria-current="true"] {
@@ -1754,7 +1754,7 @@ a.mk-tile:hover {
 .mk-steps-row i {
   font: 600 12px/1 var(--mono);
   font-style: normal;
-  color: var(--brand);
+  color: var(--mk-brand-ink);
 }
 
 .mk-cli-wide {

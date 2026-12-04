@@ -178,7 +178,7 @@ html:not([data-os="mac"]) .get-pick--other {
   font-size: 11px;
   letter-spacing: 0.03em;
   line-height: 1.3;
-  color: color-mix(in oklab, currentColor 56%, transparent);
+  color: color-mix(in oklab, currentColor 66%, transparent);
 }
 
 .get-rail-cell .get-arrow {

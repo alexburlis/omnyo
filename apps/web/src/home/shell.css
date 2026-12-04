@@ -1001,7 +1001,7 @@ body:has(.lab-open-5) {
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgb(242 241 236 / 0.45);
+  color: rgb(242 241 236 / 0.55);
 }
 
 .lab-open-5 .foot-word {
