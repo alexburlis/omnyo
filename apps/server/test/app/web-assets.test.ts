@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import { webAssetManifestSchema } from "@omnyo/server-contract";
 import { createApp } from "../../src/server.js";
 import { WebUpdateService } from "../../src/services/system/web-update.js";
@@ -94,10 +95,14 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
     assetRoot: staticDir,
   });
 
-  const { app, tunnelProofToken } = createApp(harness.deps, { staticDir });
+  const { app, localAuthToken, tunnelProofToken } = createApp(harness.deps, {
+    staticDir,
+  });
 
   try {
-    const response = await app.request("/api/v1/system/web-assets");
+    const response = await app.request("/api/v1/system/web-assets", {
+      headers: { [LOCAL_AUTH_TOKEN_HEADER]: localAuthToken },
+    });
 
     expect(response.status).toBe(200);
     expect(response.headers.get("etag")).toBe(`"${generation}"`);
@@ -112,7 +117,10 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
     });
 
     const unchanged = await app.request("/api/v1/system/web-assets", {
-      headers: { "if-none-match": `"${generation}"` },
+      headers: {
+        "if-none-match": `"${generation}"`,
+        [LOCAL_AUTH_TOKEN_HEADER]: localAuthToken,
+      },
     });
 
     expect(unchanged.status).toBe(304);

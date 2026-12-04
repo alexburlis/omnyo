@@ -1486,10 +1486,14 @@ export function registerPluginRoutes(
       );
     }
 
-    context.set(
-      OMNYO_HTTP_CALLER_USER_CONTEXT_KEY as never,
-      getRequestPrincipal(context) as never,
-    );
+    const callerPrincipal = getOptionalRequestPrincipal(context);
+
+    if (callerPrincipal !== null) {
+      context.set(
+        OMNYO_HTTP_CALLER_USER_CONTEXT_KEY as never,
+        callerPrincipal as never,
+      );
+    }
 
     return plugins.invokeHttpRoute(fresh.owner, fresh.value, context);
   });

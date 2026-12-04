@@ -10,6 +10,7 @@ import {
   listPluginSchedules,
   setPluginKvValue,
 } from "@omnyo/db";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   startTestServer,
@@ -22,6 +23,7 @@ import { freePort } from "../../../../apps/host-daemon/test/server-move/test-fix
 import {
   disableBundledOwners,
   launchOwnedServer,
+  localAuthHeaders,
   readJsonIfPresent,
   seedHostPair,
   writeInertPlugin,
@@ -54,29 +56,44 @@ const statusSchema = z.object({
   activity: z.record(z.string(), z.number()),
 });
 
-async function status(baseUrl: string) {
-  const response = await fetch(`${baseUrl}/api/v1/server/maintenance`);
+type AuthServerTarget = Pick<
+  RunningTestServer | OwnedServerProcess,
+  "baseUrl" | "localAuthToken"
+>;
+
+async function status(server: AuthServerTarget) {
+  const response = await fetch(`${server.baseUrl}/api/v1/server/maintenance`, {
+    headers: localAuthHeaders(server),
+  });
+
   expect(response.status).toBe(200);
 
   return statusSchema.parse(await response.json());
 }
 
-async function waitForPluginStartup(baseUrl: string) {
-  const response = await fetch(`${baseUrl}/api/v1/system/providers/catalog`, {
-    signal: AbortSignal.timeout(30_000),
-  });
+async function waitForPluginStartup(server: AuthServerTarget) {
+  const response = await fetch(
+    `${server.baseUrl}/api/v1/system/providers/catalog`,
+    {
+      headers: localAuthHeaders(server),
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
 
   expect(response.status).toBe(200);
   await response.arrayBuffer();
 }
 
 async function acquire(
-  baseUrl: string,
+  server: AuthServerTarget,
   runtime: z.infer<typeof runtimeSchema>,
 ) {
-  return fetch(`${baseUrl}/api/v1/server/maintenance/acquire`, {
+  return fetch(`${server.baseUrl}/api/v1/server/maintenance/acquire`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...localAuthHeaders(server),
+    },
     body: JSON.stringify({
       id: ID,
       ownerId: OWNER,
@@ -203,7 +220,7 @@ describe("durable maintenance and framework-owned admission", () => {
               });
               await sleep(100);
               expect(await traceLines(trace)).toEqual([]);
-              const actual = await status(child.baseUrl);
+              const actual = await status(child);
               expect(actual.hold).toMatchObject({
                 id: ID,
                 ownerId: OWNER,
@@ -217,7 +234,10 @@ describe("durable maintenance and framework-owned admission", () => {
 
               const mutation = await fetch(`${child.baseUrl}/api/v1/projects`, {
                 method: "POST",
-                headers: { "content-type": "application/json" },
+                headers: {
+                  "content-type": "application/json",
+                  ...localAuthHeaders(child),
+                },
                 body: JSON.stringify({ name: "held must refuse" }),
               });
 
@@ -265,9 +285,9 @@ describe("durable maintenance and framework-owned admission", () => {
             dataDir: harness.config.dataDir,
             port: await freePort(),
           });
-          await waitForPluginStartup(child.baseUrl);
-          const before = await status(child.baseUrl);
-          const response = await acquire(child.baseUrl, before.runtime);
+          await waitForPluginStartup(child);
+          const before = await status(child);
+          const response = await acquire(child, before.runtime);
           const responseBody = await response.json();
 
           const errorCode = z
@@ -287,7 +307,7 @@ describe("durable maintenance and framework-owned admission", () => {
             dataDir: harness.config.dataDir,
             port: await freePort(),
           });
-          const reboot = await status(child.baseUrl);
+          const reboot = await status(child);
           expect(reboot.runtime.runtimeId).not.toBe(before.runtime.runtimeId);
           expect(reboot.hold).toMatchObject({
             id: ID,
@@ -298,7 +318,10 @@ describe("durable maintenance and framework-owned admission", () => {
           const release = (ownerId: string) =>
             fetch(`${child?.baseUrl}/api/v1/server/maintenance/release`, {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...(child ? localAuthHeaders(child) : {}),
+              },
               body: JSON.stringify({
                 id: ID,
                 ownerId,
@@ -307,10 +330,10 @@ describe("durable maintenance and framework-owned admission", () => {
             });
 
           expect((await release("foreign-owner")).status).toBe(409);
-          expect((await status(child.baseUrl)).hold).not.toBeNull();
+          expect((await status(child)).hold).not.toBeNull();
           expect((await release(OWNER)).status).toBe(200);
           expect((await release(OWNER)).status).toBe(200);
-          expect((await status(child.baseUrl)).hold).toBeNull();
+          expect((await status(child)).hold).toBeNull();
           expect(
             await readJsonIfPresent(
               join(harness.config.dataDir, "server-maintenance-hold.json"),
@@ -340,6 +363,7 @@ describe("durable maintenance and framework-owned admission", () => {
 
         const probe = await fetch(
           `${server.baseUrl}/api/v1/server/maintenance`,
+          { headers: localAuthHeaders(server) },
         );
 
         expect(probe.status).toBe(kind === "unknown" ? 503 : 200);
@@ -359,6 +383,7 @@ describe("durable maintenance and framework-owned admission", () => {
                 hostId: HOST,
               })),
           );
+        else headers.set(LOCAL_AUTH_TOKEN_HEADER, server.localAuthToken);
 
         const response = await fetch(
           `${server.baseUrl}/api/v1/server/maintenance/acquire`,
@@ -412,9 +437,9 @@ describe("durable maintenance and framework-owned admission", () => {
 
         loading = server.pluginService.installPath(root);
         await waitFactoryEntered(entered);
-        const actual = await status(server.baseUrl);
+        const actual = await status(server);
         expect(actual.activity.pluginLoads).toBeGreaterThan(0);
-        const response = await acquire(server.baseUrl, actual.runtime);
+        const response = await acquire(server, actual.runtime);
         expect(response.status).toBe(409);
         expect(await readHoldFile(server.config.dataDir)).toBeNull();
       } finally {
@@ -433,15 +458,15 @@ describe("durable maintenance and framework-owned admission", () => {
       );
 
       await server.pluginService.installPath(root);
-      const actual = await status(server.baseUrl);
-      const response = await acquire(server.baseUrl, actual.runtime);
+      const actual = await status(server);
+      const response = await acquire(server, actual.runtime);
       expect(response.status).toBe(503);
       expect(await readHoldFile(server.config.dataDir)).toMatchObject({
         id: ID,
         ownerId: OWNER,
         phase: "acquiring",
       });
-      expect((await status(server.baseUrl)).hold).not.toBeNull();
+      expect((await status(server)).hold).not.toBeNull();
     });
   });
 
@@ -505,16 +530,14 @@ describe("durable maintenance and framework-owned admission", () => {
       );
 
       await server.pluginService.installPath(root);
-      const actual = await status(server.baseUrl);
-      const response = await acquire(server.baseUrl, actual.runtime);
+      const actual = await status(server);
+      const response = await acquire(server, actual.runtime);
       expect(response.status).toBe(503);
       expect(await readHoldFile(server.config.dataDir)).toMatchObject({
         phase: "acquiring",
         id: ID,
       });
-      expect(
-        (await status(server.baseUrl)).activity.hungServices,
-      ).toBeGreaterThan(0);
+      expect((await status(server)).activity.hungServices).toBeGreaterThan(0);
     });
   });
 

@@ -216,10 +216,34 @@ function wrapTestAppWithLocalAuth(
     return originalRequest(input, requestInit, ...rest);
   };
 
+  const originalFetch = rawApp.fetch.bind(rawApp);
+
+  const wrappedFetch: typeof rawApp.fetch = (input, env, executionCtx) => {
+    const merged = new Headers(
+      input instanceof Request ? input.headers : undefined,
+    );
+
+    if (shouldAttachDefaultLocalAuth(merged) && input instanceof Request) {
+      merged.set(LOCAL_AUTH_TOKEN_HEADER, localAuthToken);
+
+      return originalFetch(
+        new Request(input, { headers: merged }),
+        env,
+        executionCtx,
+      );
+    }
+
+    return originalFetch(input, env, executionCtx);
+  };
+
   return new Proxy(rawApp, {
     get(target, prop, receiver) {
       if (prop === "request") {
         return wrappedRequest;
+      }
+
+      if (prop === "fetch") {
+        return wrappedFetch;
       }
 
       const value = Reflect.get(target, prop, receiver);

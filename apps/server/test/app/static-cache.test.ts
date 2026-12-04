@@ -3,6 +3,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/server.js";
 import { createTestAppHarness } from "../helpers/test-app.js";
@@ -327,6 +328,9 @@ describe("production static cache headers", () => {
 
       const apiMissResponse = await serverApp.app.request(
         "/api/v1/does-not-exist.js",
+        {
+          headers: { [LOCAL_AUTH_TOKEN_HEADER]: serverApp.localAuthToken },
+        },
       );
 
       const apiMissBody = await apiMissResponse.text();

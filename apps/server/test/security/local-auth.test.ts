@@ -311,4 +311,18 @@ describe("local coordinator authentication (P0-1)", () => {
       }
     }
   });
+
+  it("rejects untrusted browser origins with 403 before local auth 401", async () => {
+    const harness = await createTestAppHarness();
+
+    try {
+      const response = await harness.rawApp.request("/api/v1/system/config", {
+        headers: { origin: "https://untrusted.example" },
+      });
+
+      expect(response.status).toBe(403);
+    } finally {
+      await harness.cleanup();
+    }
+  });
 });

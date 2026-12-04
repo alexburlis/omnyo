@@ -1937,6 +1937,14 @@ export function createApp(
   publicApi.use("*", async (context, next) => {
     const isPluginWire = PLUGIN_WIRE_HTTP_PATH.test(context.req.path);
 
+    if (!isPluginWire) {
+      const problem = browserRequestProblem(context, deps);
+
+      if (problem !== null) {
+        throw new ApiError(problem.status, "forbidden_origin", problem.error);
+      }
+    }
+
     const principal = isPluginWire
       ? getOptionalRequestPrincipal(context)
       : getRequestPrincipal(context);
@@ -1957,38 +1965,24 @@ export function createApp(
       );
     }
 
-    const runWithActorContext = () => {
-      const remoteAddress = getTrustedRemoteAddress(context);
+    const remoteAddress = getTrustedRemoteAddress(context);
 
-      const allowUnverifiedLocalPluginHeader =
-        getRequestAuthSource(context) === "local-owner" &&
-        context.req.header("origin") === undefined &&
-        context.req.header("sec-fetch-site") === undefined &&
-        remoteAddress !== undefined &&
-        isLoopbackAddress(remoteAddress);
+    const allowUnverifiedLocalPluginHeader =
+      getRequestAuthSource(context) === "local-owner" &&
+      context.req.header("origin") === undefined &&
+      context.req.header("sec-fetch-site") === undefined &&
+      remoteAddress !== undefined &&
+      isLoopbackAddress(remoteAddress);
 
-      return runWithInboxActorVerification(
-        {
-          resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
-          allowUnverifiedLocalPluginHeader,
-          stripThreadHeaders: isThreadCallerHeaderStripped(context),
-          stripAutomationHeaders: isAutomationCallerHeaderStripped(context),
-        },
-        () => next(),
-      );
-    };
-
-    if (isPluginWire) {
-      return runWithActorContext();
-    }
-
-    const problem = browserRequestProblem(context, deps);
-
-    if (problem !== null) {
-      throw new ApiError(problem.status, "forbidden_origin", problem.error);
-    }
-
-    return runWithActorContext();
+    return runWithInboxActorVerification(
+      {
+        resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
+        allowUnverifiedLocalPluginHeader,
+        stripThreadHeaders: isThreadCallerHeaderStripped(context),
+        stripAutomationHeaders: isAutomationCallerHeaderStripped(context),
+      },
+      () => next(),
+    );
   });
 
   const pluginCatalogService = createPluginCatalogService({
