@@ -328,7 +328,9 @@ export function OnboardingBrowserStep({
       ? "Continue"
       : failedConnect
         ? "Try again"
-        : `Connect ${selected.browserName}`;
+        : chrome.compact
+          ? "Connect"
+          : `Connect ${selected.browserName}`;
 
   return (
     <OnboardingLayout
@@ -336,7 +338,6 @@ export function OnboardingBrowserStep({
       step="browser"
       title="Use your browser's logins"
       description="Omnyo's browser and your agents stay signed in to the sites you use. Logins stay on this computer."
-      footerNote={selected !== null && !connected ? permissionNote : null}
       primaryLabel={primaryLabel}
       primaryBusy={pending}
       primaryDisabled={state.kind === "loading" || pending}
@@ -346,25 +347,25 @@ export function OnboardingBrowserStep({
       onPrimary={selected === null || connected ? onContinue : connect}
       onBack={onBack}
     >
-      {state.kind === "loading" ? null : (
-        <BrowserStep
-          selected={selected}
-          choices={ready?.candidates ?? []}
-          selectedIsDefault={
-            selected !== null && selected.key === ready?.recommended?.key
-          }
-          connected={connected}
-          error={
-            state.kind === "error"
-              ? "Could not check the browsers on this computer."
-              : error
-          }
-          disabled={pending}
-          onSelect={(key) => {
-            dispatch({ type: "select-source", key });
-          }}
-        />
-      )}
+      <BrowserStep
+        loading={state.kind === "loading"}
+        note={permissionNote}
+        selected={selected}
+        choices={ready?.candidates ?? []}
+        selectedIsDefault={
+          selected !== null && selected.key === ready?.recommended?.key
+        }
+        connected={connected}
+        error={
+          state.kind === "error"
+            ? "Could not check the browsers on this computer."
+            : error
+        }
+        disabled={pending}
+        onSelect={(key) => {
+          dispatch({ type: "select-source", key });
+        }}
+      />
     </OnboardingLayout>
   );
 }

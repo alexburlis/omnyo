@@ -17,6 +17,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { BrowserSourceIcon } from "@/components/settings/BrowserSourceIcon";
+import { useElementWidth } from "@/hooks/useElementWidth";
 import {
   MACOS_APP_REGION_NO_DRAG_CLASS,
   MACOS_WINDOW_DRAG_CLASS,
@@ -58,6 +59,8 @@ interface OnboardingLayoutProps {
   primaryLabel: string;
   primaryDisabled?: boolean;
   primaryBusy?: boolean;
+  /** "outline" when the step body owns the main action, such as an import button. */
+  primaryVariant?: "default" | "outline";
   secondaryLabel?: string;
   onPrimary: () => void;
   onSecondary?: () => void;
@@ -103,11 +106,37 @@ function OnboardingProgress({
   compact: boolean;
   onSelectStep: (step: OnboardingStepId) => void;
 }) {
+  const { ref: navRef, width: navWidth } = useElementWidth();
+  const { ref: labelsRef, width: labelsWidth } = useElementWidth();
+
+  const labelled = !compact && labelsWidth <= navWidth;
+
   return (
     <nav
+      ref={navRef}
       aria-label="Setup steps"
-      className="omnyo-onboarding-steps flex min-w-0 flex-1 items-center justify-center gap-1.5"
+      className={cn(
+        "omnyo-onboarding-steps relative flex min-w-0 flex-1 items-center justify-center",
+        labelled ? "gap-2" : "gap-1.5",
+      )}
     >
+      {compact ? null : (
+        <span
+          aria-hidden
+          className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden"
+        >
+          <span
+            ref={labelsRef}
+            className="flex w-max gap-2 whitespace-nowrap text-xs font-medium"
+          >
+            {steps.map((entry) => (
+              <span key={entry.id} className="pl-4 pr-3">
+                {entry.label}
+              </span>
+            ))}
+          </span>
+        </span>
+      )}
       {steps.map((entry, index) => {
         const done = index < activeIndex;
         const active = index === activeIndex;
@@ -131,16 +160,20 @@ function OnboardingProgress({
             data-motion={motion}
             style={{ "--step-stagger": stagger } as CSSProperties}
             className={cn(
-              "group/step flex flex-col gap-1.5 rounded-sm pt-1 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              compact ? "w-8" : "w-20",
+              "group/step flex flex-col gap-1.5 rounded-sm text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              compact
+                ? "w-8 py-2"
+                : labelled
+                  ? "min-w-max max-w-28 flex-1 basis-0 pt-1"
+                  : "min-w-4 max-w-16 flex-1 py-2",
               MACOS_APP_REGION_NO_DRAG_CLASS,
               active && "text-foreground",
               done && "text-subtle-foreground hover:text-foreground",
               !active && !done && "text-muted-foreground",
             )}
           >
-            {compact ? null : (
-              <span className="flex items-center truncate">
+            {labelled ? (
+              <span className="flex items-center whitespace-nowrap pr-3">
                 {done || motion === "reopen" ? (
                   <span
                     aria-hidden
@@ -149,13 +182,13 @@ function OnboardingProgress({
                     <Icon
                       name="Check"
                       aria-hidden
-                      className="size-3 shrink-0 text-success"
+                      className="size-3 shrink-0 text-success-foreground"
                     />
                   </span>
                 ) : null}
-                <span className="truncate">{entry.label}</span>
+                <span>{entry.label}</span>
               </span>
-            )}
+            ) : null}
             <span
               aria-hidden
               className="relative h-0.5 w-full rounded-full bg-border"
@@ -191,6 +224,7 @@ export function OnboardingLayout({
   primaryLabel,
   primaryDisabled = false,
   primaryBusy = false,
+  primaryVariant = "default",
   secondaryLabel,
   onPrimary,
   onSecondary,
@@ -230,7 +264,7 @@ export function OnboardingLayout({
           variant="ghost"
           size="sm"
           className={cn(
-            "shrink-0 text-muted-foreground",
+            "-mr-3 shrink-0 text-muted-foreground",
             MACOS_APP_REGION_NO_DRAG_CLASS,
           )}
           onClick={onSkipAll}
@@ -238,13 +272,16 @@ export function OnboardingLayout({
           Skip setup
         </Button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <div
           key={step}
           className={cn(
             CONTENT_COLUMN_CLASS,
             "flex flex-col",
-            compact ? "gap-6 py-4" : "min-h-full justify-center gap-8 py-12",
+
+            compact
+              ? "gap-6 pb-8 pt-4"
+              : "gap-8 pb-12 pt-[clamp(2.5rem,5vh,4rem)]",
             revealStep &&
               "animate-in fade-in-0 slide-in-from-bottom-1.5 duration-(--motion-duration-base) ease-out",
           )}
@@ -272,24 +309,46 @@ export function OnboardingLayout({
       </div>
       <footer className="shrink-0 border-t border-border-hairline">
         <div
-          className={cn(CONTENT_COLUMN_CLASS, "flex items-center gap-2 py-3")}
+          className={cn(
+            CONTENT_COLUMN_CLASS,
+            "flex flex-wrap items-center gap-x-2 gap-y-1 py-3",
+          )}
         >
           {onBack ? (
-            <Button variant="ghost" size="sm" onClick={onBack}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-3 shrink-0"
+              disabled={primaryBusy}
+              onClick={onBack}
+            >
               <Icon name="ArrowLeft" aria-hidden />
               Back
             </Button>
           ) : null}
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span
+            className={cn(
+              "min-w-0 flex-1 text-pretty text-xs text-muted-foreground",
+              compact && footerNote ? "order-first basis-full" : null,
+            )}
+          >
             {footerNote}
           </span>
+          {compact && footerNote ? <span className="flex-1" /> : null}
           {secondaryLabel && onSecondary ? (
-            <Button variant="ghost" size="sm" onClick={onSecondary}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              disabled={primaryBusy}
+              onClick={onSecondary}
+            >
               {secondaryLabel}
             </Button>
           ) : null}
           <Button
-            className="min-w-28"
+            variant={primaryVariant}
+            className="min-w-28 shrink-0"
             disabled={primaryDisabled || primaryBusy}
             onClick={onPrimary}
           >
@@ -354,19 +413,32 @@ function AgentRow({
   onViewInstallLog,
   onCancelSignIn,
   hideIdentity = false,
-}: AgentRowHandlers & { agent: OnboardingAgent; hideIdentity?: boolean }) {
+  nested = false,
+}: AgentRowHandlers & {
+  agent: OnboardingAgent;
+  hideIdentity?: boolean;
+  nested?: boolean;
+}) {
   const { state } = agent;
 
   return (
-    <li className="px-4 py-3.5" data-agent-id={agent.id}>
-      <div className="flex items-center gap-3">
+    <li
+      className={nested ? "px-4 py-2" : "px-4 py-3.5"}
+      data-agent-id={agent.id}
+    >
+      <div className={cn("flex items-center gap-3", nested && "pl-13")}>
         {hideIdentity ? null : (
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed">
+          <span
+            className={cn(
+              "flex shrink-0 items-center justify-center border border-border-hairline bg-surface-recessed",
+              nested ? "size-8 rounded-md" : "size-10 rounded-lg",
+            )}
+          >
             <ProviderIcon
               providerKind="agent"
               provider={agent.provider}
               className={cn(
-                "size-5",
+                nested ? "size-4" : "size-5",
                 state.status === "install" && "text-muted-foreground",
               )}
             />
@@ -393,7 +465,7 @@ function AgentRow({
           />
         ) : null}
         {state.status === "ready" ? (
-          <span className="flex items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success">
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success-foreground">
             <Icon name="CircleCheck" aria-hidden className="size-3.5" />
             Ready
           </span>
@@ -439,7 +511,11 @@ function AgentRow({
           </Button>
         ) : null}
       </div>
-      {agent.expanded}
+      {nested && agent.expanded ? (
+        <div className="sm:pl-13">{agent.expanded}</div>
+      ) : (
+        agent.expanded
+      )}
     </li>
   );
 }
@@ -518,7 +594,7 @@ export function AgentStep({
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="text-sm font-medium">{choice.name}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground">
                     {choice.detail}
                   </span>
                 </div>
@@ -532,12 +608,13 @@ export function AgentStep({
                 />
               </div>
               {choice.selected && choice.agents.length > 0 ? (
-                <ul className="border-t border-border-hairline">
+                <ul className="-mt-1.5 pb-2">
                   {choice.agents.map((agent) => (
                     <AgentRow
                       key={agent.id}
                       agent={agent}
                       hideIdentity={choice.id !== "acp"}
+                      nested
                       {...rowHandlers}
                     />
                   ))}
@@ -713,29 +790,37 @@ export function AgentSignInGuide({
       {terminalVisible ? (
         <div className="h-48 border-t border-border-hairline">{terminal}</div>
       ) : null}
-      <div className="flex items-center gap-2 border-t border-border-hairline px-3 py-2 text-xs text-muted-foreground">
-        <Icon name="Spinner" aria-hidden className="size-3.5 animate-spin" />
-        <span className="min-w-0 flex-1">
-          {codeSubmitted
-            ? "Finishing sign-in…"
-            : "Omnyo continues on its own as soon as you're signed in."}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-hairline px-3 py-2 text-xs text-muted-foreground">
+        <span className="flex min-w-[12rem] flex-1 items-center gap-2">
+          <Icon
+            name="Spinner"
+            aria-hidden
+            className="size-3.5 shrink-0 animate-spin"
+          />
+          <span className="text-pretty">
+            {codeSubmitted
+              ? "Finishing sign-in…"
+              : "Omnyo continues on its own as soon as you're signed in."}
+          </span>
         </span>
-        {alternateLabel === null ? null : (
+        <span className="ml-auto flex shrink-0 gap-3">
+          {alternateLabel === null ? null : (
+            <button
+              type="button"
+              onClick={onUseAlternate}
+              className="rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {alternateLabel}
+            </button>
+          )}
           <button
             type="button"
-            onClick={onUseAlternate}
-            className="shrink-0 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={onToggleTerminal}
+            className="rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
-            {alternateLabel}
+            {terminalVisible ? "Hide terminal" : "Show terminal"}
           </button>
-        )}
-        <button
-          type="button"
-          onClick={onToggleTerminal}
-          className="shrink-0 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          {terminalVisible ? "Hide terminal" : "Show terminal"}
-        </button>
+        </span>
       </div>
     </div>
   );
@@ -764,6 +849,8 @@ interface ProjectsStepProps {
   onSelectNone: () => void;
   onAddFolder: () => void;
   onRetry: () => void;
+  /** While projects are being created the selection is fixed. */
+  busy?: boolean;
 }
 
 export function ProjectsStep({
@@ -775,6 +862,7 @@ export function ProjectsStep({
   onSelectNone,
   onAddFolder,
   onRetry,
+  busy = false,
 }: ProjectsStepProps) {
   if (status.kind === "scanning") {
     return (
@@ -787,7 +875,7 @@ export function ProjectsStep({
           {[0, 1, 2, 3].map((index) => (
             <li key={index} className="flex items-center gap-3 px-4 py-3">
               <span className="size-4 rounded-sm bg-state-hover" />
-              <span className="flex flex-1 flex-col gap-1.5">
+              <span className="flex h-9 flex-1 flex-col justify-center gap-1.5">
                 <span className="h-3 w-32 rounded-sm bg-state-hover" />
                 <span className="h-2.5 w-56 rounded-sm bg-state-hover" />
               </span>
@@ -800,7 +888,7 @@ export function ProjectsStep({
 
   if (status.kind === "error" || repos.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center">
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-10 text-center">
         <Icon
           name="FolderGit"
           aria-hidden
@@ -809,7 +897,7 @@ export function ProjectsStep({
         <p className="text-sm text-muted-foreground">
           {status.kind === "error"
             ? status.message
-            : "Omnyo didn't find a git repo you've worked in over the last 30 days."}
+            : "Omnyo didn't find any recent git repos."}
         </p>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={onRetry}>
@@ -834,14 +922,16 @@ export function ProjectsStep({
         </span>
         <button
           type="button"
-          className="hover:text-foreground"
+          className="enabled:hover:text-foreground disabled:opacity-50"
+          disabled={busy}
           onClick={onSelectAll}
         >
           Select all
         </button>
         <button
           type="button"
-          className="hover:text-foreground"
+          className="enabled:hover:text-foreground disabled:opacity-50"
+          disabled={busy}
           onClick={onSelectNone}
         >
           Select none
@@ -855,21 +945,23 @@ export function ProjectsStep({
                 "flex items-center gap-3 px-4 py-3",
                 repo.added
                   ? "text-muted-foreground"
-                  : "cursor-pointer hover:bg-state-hover",
+                  : busy
+                    ? null
+                    : "cursor-pointer hover:bg-state-hover",
               )}
             >
               <Checkbox
                 checked={repo.added || selectedIds.has(repo.id)}
-                disabled={repo.added}
+                disabled={repo.added || busy}
                 onCheckedChange={() => onToggle(repo.id)}
               />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="max-w-full shrink-0 truncate text-sm font-medium">
                     {repo.name}
                   </span>
                   {repo.remote ? (
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {repo.remote}
                     </span>
                   ) : null}
@@ -893,7 +985,8 @@ export function ProjectsStep({
       <button
         type="button"
         onClick={onAddFolder}
-        className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+        disabled={busy}
+        className="-ml-2 flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground enabled:hover:bg-state-hover enabled:hover:text-foreground disabled:opacity-50"
       >
         <Icon name="FolderPlus" aria-hidden className="size-3.5" />
         Add a folder that isn't listed
@@ -950,9 +1043,11 @@ function OnboardingPluginTile({
           !plugin.enabled && "opacity-60",
         )}
       >
-        <span className="truncate text-sm font-medium">{plugin.name}</span>
+        <span className="text-pretty text-sm font-medium [overflow-wrap:anywhere]">
+          {plugin.name}
+        </span>
         {plugin.description === null ? null : (
-          <span className="truncate text-xs text-muted-foreground">
+          <span className="line-clamp-2 text-pretty text-xs text-muted-foreground">
             {plugin.description}
           </span>
         )}
@@ -985,21 +1080,33 @@ export function OnboardingPluginSections({
 }) {
   if (sections === null) {
     return (
-      <div
-        className={cn("grid gap-2", compact ? "grid-cols-1" : "grid-cols-2")}
-      >
-        {Array.from({ length: 8 }, (_, index) => (
-          <div
-            key={index}
-            className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5"
-          >
-            <span className="size-8 rounded-lg bg-state-hover" />
-            <span className="flex flex-1 flex-col gap-1.5">
-              <span className="h-3 w-24 rounded-sm bg-state-hover" />
-              <span className="h-2.5 w-32 rounded-sm bg-state-hover" />
-            </span>
-          </div>
-        ))}
+      <div className="flex flex-col gap-2">
+        <span className="flex h-4 items-center">
+          <span className="h-2.5 w-12 rounded-sm bg-state-hover" />
+        </span>
+        <div
+          className={cn("grid gap-2", compact ? "grid-cols-1" : "grid-cols-2")}
+        >
+          {Array.from({ length: 8 }, (_, index) => (
+            <div
+              key={index}
+              className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5"
+            >
+              <span className="size-8 shrink-0 rounded-lg bg-state-hover" />
+              <span className="flex flex-1 flex-col">
+                <span className="flex h-5 items-center">
+                  <span className="h-3 w-24 rounded-sm bg-state-hover" />
+                </span>
+                <span className="flex h-4 items-center">
+                  <span className="h-2.5 w-32 max-w-full rounded-sm bg-state-hover" />
+                </span>
+                <span className="flex h-4 items-center">
+                  <span className="h-2.5 w-20 rounded-sm bg-state-hover" />
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -1075,7 +1182,7 @@ function AutomationRow({
   icon: IconName;
   title: string;
   badge?: string;
-  description: string;
+  description: ReactNode;
   muted?: boolean;
   action: ReactNode;
   children?: ReactNode;
@@ -1098,15 +1205,17 @@ function AutomationRow({
         <div
           className={cn("flex min-w-0 flex-1 flex-col", muted && "opacity-60")}
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="truncate text-sm font-medium">{title}</span>
             {badge === undefined ? null : (
-              <span className="shrink-0 truncate rounded-full border border-border-hairline px-2 py-0.5 text-2xs text-muted-foreground">
+              <span className="min-w-0 max-w-full truncate rounded-full border border-border-hairline px-2 py-0.5 text-2xs text-muted-foreground">
                 {badge}
               </span>
             )}
           </span>
-          <span className="text-xs text-muted-foreground">{description}</span>
+          <span className="text-pretty text-xs text-muted-foreground">
+            {description}
+          </span>
         </div>
         {action}
       </div>
@@ -1182,17 +1291,25 @@ export function AutomationsStep({
             key={starter.id}
             icon={starter.icon}
             title={starter.name}
-            description={`${starter.description} ${starter.scheduleLabel}.`}
+            description={
+              <>
+                {starter.description}{" "}
+                <span className="whitespace-nowrap">
+                  {starter.scheduleLabel}.
+                </span>
+              </>
+            }
             muted={blocked !== null}
             action={
               <span className="flex shrink-0 items-center gap-2">
-                {starter.pending ? (
-                  <Icon
-                    name="Spinner"
-                    aria-hidden
-                    className="size-3.5 animate-spin text-muted-foreground"
-                  />
-                ) : null}
+                <Icon
+                  name="Spinner"
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 animate-spin text-muted-foreground",
+                    !starter.pending && "invisible max-sm:hidden",
+                  )}
+                />
                 <Switch
                   checked={starter.enabled}
                   disabled={blocked !== null || starter.pending}
@@ -1210,7 +1327,12 @@ export function AutomationsStep({
             badge={`${sentry.projectName} uses Sentry`}
             description="Investigates new errors and prepares reviewed fixes."
             action={
-              <Button size="sm" variant="outline" onClick={onToggleSentrySetup}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                onClick={onToggleSentrySetup}
+              >
                 {sentry.open ? "Hide" : "Connect"}
               </Button>
             }
@@ -1288,7 +1410,7 @@ function DeviceRow({
   return (
     <li className="px-4 py-3.5">
       <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed max-sm:hidden">
           <Icon
             name={icon}
             aria-hidden
@@ -1297,11 +1419,13 @@ function DeviceRow({
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-medium">{title}</span>
-          <span className="text-xs text-muted-foreground">{description}</span>
+          <span className="text-pretty text-xs text-muted-foreground">
+            {description}
+          </span>
         </div>
         {action}
       </div>
-      {children}
+      {children ? <div className="sm:pl-13">{children}</div> : null}
     </li>
   );
 }
@@ -1334,12 +1458,12 @@ export function DevicesStep({
     <ul className="divide-y divide-border-hairline overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       {connect.status === "unavailable" ? null : (
         <DeviceRow
-          icon="ComputerCloud"
+          icon="Smartphone"
           title="Open Omnyo from any browser"
           description="Omnyo connect gives this Omnyo a private address that only you can open."
           action={
             connect.status === "on" ? (
-              <span className="flex items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success">
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success-foreground">
                 <Icon name="CircleCheck" aria-hidden className="size-3.5" />
                 On
               </span>
@@ -1347,6 +1471,7 @@ export function DevicesStep({
               <Button
                 size="sm"
                 variant="outline"
+                className="shrink-0"
                 onClick={onToggleConnectSetup}
               >
                 {connectSetupOpen ? "Hide" : "Set up"}
@@ -1364,7 +1489,7 @@ export function DevicesStep({
         </DeviceRow>
       )}
       <DeviceRow
-        icon="Laptop"
+        icon="ComputerCloud"
         title="Add another machine"
         description={
           otherMachineCount > 0
@@ -1372,7 +1497,12 @@ export function DevicesStep({
             : "Run agents on a server, a desktop, or a cloud box and steer them all from here."
         }
         action={
-          <Button size="sm" variant="outline" onClick={onAddMachine}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={onAddMachine}
+          >
             Add machine
           </Button>
         }
@@ -1442,7 +1572,7 @@ export function TeamChatStep({
           description="Share this Omnyo workspace with teammates over GitHub."
           action={
             teamChatEnabled && (inviteUrl !== null || hasTeam) ? (
-              <span className="flex items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success">
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success-foreground">
                 <Icon name="CircleCheck" aria-hidden className="size-3.5" />
                 Ready
               </span>
@@ -1450,6 +1580,7 @@ export function TeamChatStep({
               <Button
                 size="sm"
                 variant="outline"
+                className="shrink-0"
                 onClick={onToggleConnectSetup}
               >
                 {connectSetupOpen ? "Hide" : "Set up Connect"}
@@ -1502,8 +1633,7 @@ export function TeamChatStep({
             </>
           ) : (
             <p className="mt-2 text-xs text-muted-foreground">
-              Enable the Connect plugin in Settings → Plugins so teammates can
-              sign in with GitHub.
+              {`Enable the Connect plugin in Settings\u00a0→\u00a0Plugins so teammates can sign in with GitHub.`}
             </p>
           )}
         </DeviceRow>
@@ -1535,7 +1665,7 @@ export function TeamChatStep({
         </DeviceRow>
       </ul>
       {error !== null ? (
-        <p className="text-xs text-destructive">{error}</p>
+        <p className="text-xs text-destructive-text">{error}</p>
       ) : null}
     </div>
   );
@@ -1555,8 +1685,18 @@ export interface BrowserStepProps {
   connected: boolean;
   error: string | null;
   disabled: boolean;
+  /** Shown under the card until the browser is connected. */
+  note?: ReactNode;
+  /** Holds the card's place while the browsers are checked. */
+  loading?: boolean;
   onSelect: (key: string) => void;
 }
+
+const BROWSER_CARD_CLASS =
+  "flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-xs";
+
+const BROWSER_TILE_CLASS =
+  "flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed";
 
 export function BrowserStep({
   selected,
@@ -1565,8 +1705,21 @@ export function BrowserStep({
   connected,
   error,
   disabled,
+  note = null,
+  loading = false,
   onSelect,
 }: BrowserStepProps) {
+  if (loading)
+    return (
+      <div aria-hidden className={BROWSER_CARD_CLASS}>
+        <span className={BROWSER_TILE_CLASS} />
+        <span className="flex h-9 flex-1 flex-col justify-center gap-1.5">
+          <span className="h-3 w-32 rounded-sm bg-state-hover" />
+          <span className="h-2.5 w-44 rounded-sm bg-state-hover" />
+        </span>
+      </div>
+    );
+
   if (selected === null)
     return (
       <p className="text-sm text-muted-foreground">
@@ -1576,35 +1729,39 @@ export function BrowserStep({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
-        <BrowserSourceIcon
-          source={{
-            name: selected.browserName,
-            ...(selected.icon === null ? {} : { icon: selected.icon }),
-          }}
-          className="size-8 rounded-md"
-        />
+      <div className={BROWSER_CARD_CLASS}>
+        <span className={BROWSER_TILE_CLASS}>
+          <BrowserSourceIcon
+            source={{
+              name: selected.browserName,
+              ...(selected.icon === null ? {} : { icon: selected.icon }),
+            }}
+            className="size-6 bg-transparent"
+          />
+        </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">
-            {selected.browserName} · {selected.profileName}
-          </p>
-          <p
-            className={cn(
-              "text-xs",
-              connected ? "text-success" : "text-muted-foreground",
-            )}
-          >
-            {connected
-              ? "Connected"
-              : selectedIsDefault
-                ? "Your default browser"
-                : "Browser profile"}
+          <p className="truncate text-sm font-medium">{selected.browserName}</p>
+          <p className="text-pretty text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {selected.profileName}
+            {" · "}
+            <span className={cn(connected && "text-success-foreground")}>
+              {connected
+                ? "Connected"
+                : selectedIsDefault
+                  ? "Your default browser"
+                  : "Browser profile"}
+            </span>
           </p>
         </div>
         {choices.length > 1 && !connected ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="ghost" disabled={disabled}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="shrink-0"
+                disabled={disabled}
+              >
                 Change
               </Button>
             </DropdownMenuTrigger>
@@ -1614,18 +1771,28 @@ export function BrowserStep({
                   key={choice.key}
                   onSelect={() => onSelect(choice.key)}
                 >
-                  <span className="flex min-w-0 flex-col">
+                  <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate">{choice.browserName}</span>
                     <span className="truncate text-xs text-muted-foreground">
                       {choice.profileName}
                     </span>
                   </span>
+                  {choice.key === selected.key ? (
+                    <Icon
+                      name="Check"
+                      aria-label="Selected"
+                      className="ml-auto size-4 shrink-0"
+                    />
+                  ) : null}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
       </div>
+      {note !== null && !connected ? (
+        <p className="text-pretty text-xs text-muted-foreground">{note}</p>
+      ) : null}
       {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
     </div>
   );

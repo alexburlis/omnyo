@@ -71,6 +71,31 @@ describe("onboarding provider selection", () => {
     ).toEqual(["OpenCode"]);
   });
 
+  it("lists an agent once when detection and health spell its name differently", () => {
+    expect(
+      detectedOnboardingProviders(
+        "acp",
+        {
+          providers: [
+            {
+              id: "acp-antigravity",
+              displayName: "Antigravity",
+              installed: true,
+            },
+            { id: "acp-opencode", displayName: "OpenCode", installed: true },
+          ],
+        },
+        [
+          {
+            providerId: "acp-opencode",
+            displayName: "opencode",
+            status: "ready",
+          },
+        ] as never,
+      ),
+    ).toEqual(["Antigravity", "opencode"]);
+  });
+
   it("keeps an enabled legacy ACP instead of switching its adapter", () => {
     expect(
       onboardingProviderChanges({

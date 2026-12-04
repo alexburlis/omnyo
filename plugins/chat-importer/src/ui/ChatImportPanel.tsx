@@ -62,8 +62,9 @@ function parseDays(text: string): number | null {
   return value >= 1 && value <= MAX_DAYS ? value : null;
 }
 
-export function countText(data: PreviewOutput): string {
-  const parts = [plural(data.counts.found, "chat found", "chats found")];
+/** The per-provider and already-imported counts shown under the found count. */
+export function countDetail(data: PreviewOutput): string {
+  const parts: string[] = [];
 
   for (const providerId of ["claude-code", "codex"] as const) {
     const found = data.counts.byProvider[providerId].found;
@@ -302,6 +303,7 @@ export function ChatImportPanel() {
   }, [rpc, days, hostId, reloadToken]);
 
   const data = state.status === "ready" ? state.data : null;
+  const detail = data === null ? "" : countDetail(data);
   const hosts = state.data?.hosts ?? machines?.hosts ?? [];
   const importing = progress !== null && progress.done < progress.total;
   const busy = importing || relisting;
@@ -548,8 +550,9 @@ export function ChatImportPanel() {
       {data !== null && data.counts.found > 0 ? (
         <div className="space-y-3">
           <div className="overflow-hidden rounded-lg border border-border bg-card shadow-card">
-            <div className="flex min-h-10 items-center gap-3 border-b border-border bg-surface-recessed px-3 py-2">
+            <div className="flex min-h-10 items-start gap-3 border-b border-border bg-surface-recessed px-3 py-2">
               <Checkbox
+                className="mt-0.5"
                 aria-label="Select all ready chats"
                 checked={
                   selectable.length > 0 && selected.length === selectable.length
@@ -559,13 +562,17 @@ export function ChatImportPanel() {
                   setAllChecked(selectable, value === true)
                 }
               />
-              <p
-                className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-                role="status"
-              >
-                {countText(data)}
-              </p>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              <div className="min-w-0 flex-1" role="status">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {plural(data.counts.found, "chat found", "chats found")}
+                </p>
+                {detail === "" ? null : (
+                  <p className="truncate text-xs text-muted-foreground">
+                    {detail}
+                  </p>
+                )}
+              </div>
+              <span className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums">
                 {selected.length} selected
               </span>
             </div>

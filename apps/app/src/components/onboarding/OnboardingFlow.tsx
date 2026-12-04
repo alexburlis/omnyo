@@ -645,7 +645,12 @@ function AgentStepContainer({
                   ? `Detected: ${detected.join(", ")}`
                   : "Detected on this computer"
                 : "Not detected on this computer",
-      provider: { id: definition.id, logoUrl: plugin?.logoUrl ?? null },
+      provider: providersQuery.data?.find(
+        (provider) => provider.id === definition.id,
+      ) ?? {
+        id: definition.id,
+        logoUrl: plugin?.compactIconUrl ?? plugin?.logoUrl ?? null,
+      },
       agents: (agents ?? []).filter((agent) =>
         matchesOnboardingProvider(definition.id, agent.id),
       ),
@@ -964,6 +969,7 @@ function ProjectsStepContainer({
         }
         repos={repos}
         selectedIds={selectedPaths}
+        busy={importing}
         onToggle={(path) => {
           const next = new Set(selectedPaths);
 
@@ -1347,14 +1353,15 @@ function ChatsStepContainer({
       {...chrome}
       step="chats"
       title="Pick up where you left off"
-      description="Bring your recent Codex and Claude Code chats into Omnyo. Each one continues where you left off; your CLI history stays as it is."
+      description="Bring your recent Codex and Claude Code chats into Omnyo."
       primaryLabel="Continue"
+      primaryVariant="outline"
       secondaryLabel="Skip"
       onPrimary={onContinue}
       onSecondary={onSkip}
       onBack={onBack}
     >
-      <PluginSettingsSections pluginId={CHAT_IMPORTER_PLUGIN_ID} />
+      <PluginSettingsSections pluginId={CHAT_IMPORTER_PLUGIN_ID} embedded />
     </OnboardingLayout>
   );
 }
@@ -1391,7 +1398,7 @@ function DevicesStepContainer({
       {...chrome}
       step="devices"
       title="Use Omnyo from anywhere"
-      description="All optional. Everything here also lives in Settings → Machines."
+      description={`All optional. Everything here also lives in Settings\u00a0→\u00a0Machines.`}
       primaryLabel={isLastStep ? "Start using Omnyo" : "Continue"}
       onPrimary={isLastStep ? onFinish : onContinue}
       onBack={onBack}

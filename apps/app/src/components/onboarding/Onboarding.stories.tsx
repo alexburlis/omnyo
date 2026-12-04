@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@omnyo/shared-ui/button";
+import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AgentSignInGuide,
   AgentStep,
   AutomationsStep,
+  BrowserStep,
   DevicesStep,
   OnboardingLayout,
   OnboardingPluginSections,
@@ -12,6 +15,7 @@ import {
   TeamChatStep,
   type OnboardingAgent,
   type OnboardingConnectState,
+  type OnboardingProviderChoice,
   type OnboardingRepo,
 } from "./OnboardingViews";
 import {
@@ -24,7 +28,12 @@ import {
 } from "./onboarding-model";
 import { OnboardingIntro } from "./OnboardingIntro";
 import { OnboardingMark } from "./OnboardingMark";
-import { OnboardingStage } from "./OnboardingStage";
+import { OnboardingStage, type OnboardingStageAgent } from "./OnboardingStage";
+import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
+import acpLogoUrl from "../../../../../plugins/provider-acp-next/icons/acp.svg";
+import antigravityLogoUrl from "../../../../../plugins/provider-acp-next/icons/antigravity.svg";
+import cursorLogoUrl from "../../../../../plugins/provider-acp-next/icons/cursor.svg";
+import opencodeLogoUrl from "../../../../../plugins/provider-acp-next/icons/opencode.svg";
 import claudeLogoUrl from "../../../../../plugins/provider-claude-code/icons/claude-code.svg";
 import codexLogoUrl from "../../../../../plugins/provider-codex/icons/codex.svg";
 import piLogoUrl from "../../../../../plugins/provider-pi/icons/pi.svg";
@@ -685,6 +694,7 @@ function ProjectsFrame({
         status={status}
         repos={repos}
         selectedIds={selectedIds}
+        busy={importing}
         onToggle={onToggle}
         onSelectAll={onSelectAll}
         onSelectNone={onSelectNone}
@@ -695,6 +705,16 @@ function ProjectsFrame({
   );
 }
 
+const STORY_CHATS = [
+  {
+    title: "Fix flaky sidebar test",
+    project: "omnyo",
+    provider: "Claude Code",
+  },
+  { title: "Speed up cold start", project: "omnyo", provider: "Codex" },
+  { title: "Checkout copy pass", project: "acme-web", provider: "Claude Code" },
+];
+
 function ChatsFrame(chrome: StepChromeProps) {
   return (
     <OnboardingLayout
@@ -702,8 +722,9 @@ function ChatsFrame(chrome: StepChromeProps) {
       steps={ONBOARDING_STEPS}
       compact={chrome.compact}
       title="Pick up where you left off"
-      description="Bring your recent Codex and Claude Code chats into Omnyo. Each one continues where you left off; your CLI history stays as it is."
+      description="Bring your recent Codex and Claude Code chats into Omnyo."
       primaryLabel="Continue"
+      primaryVariant="outline"
       secondaryLabel="Skip"
       onPrimary={chrome.onPrimary ?? noop}
       onSecondary={chrome.onSecondary ?? noop}
@@ -712,13 +733,37 @@ function ChatsFrame(chrome: StepChromeProps) {
       onSkipAll={chrome.onSkipAll ?? noop}
       previousStep={chrome.previousStep ?? null}
     >
-      <div className="rounded-lg border border-border p-4">
-        <p className="text-sm font-medium">Import chats</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          The Chat import plugin's own settings render here: 27 chats with
-          messages in the last 2 days, each listed with its project, ready to
-          import.
-        </p>
+      <div className="space-y-3">
+        <div className="overflow-hidden rounded-lg border border-border bg-card shadow-card">
+          <div className="flex items-start gap-3 border-b border-border bg-surface-recessed px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">27 chats found</p>
+              <p className="truncate text-xs text-muted-foreground">
+                Claude Code 19 · Codex 8
+              </p>
+            </div>
+            <span className="mt-0.5 shrink-0 text-xs tabular-nums text-muted-foreground">
+              27 selected
+            </span>
+          </div>
+          <ul className="divide-y divide-border">
+            {STORY_CHATS.map((chat) => (
+              <li key={chat.title} className="flex flex-col px-3 py-2">
+                <span className="truncate text-sm">{chat.title}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {chat.project} · {chat.provider}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Button size="sm">Import 27 chats</Button>
+          <span className="text-xs text-muted-foreground">
+            Each chat continues where you left off. Your CLI history is not
+            changed.
+          </span>
+        </div>
       </div>
     </OnboardingLayout>
   );
@@ -883,7 +928,7 @@ function DevicesFrame({
       step="devices"
       compact={chrome.compact}
       title="Use Omnyo from anywhere"
-      description="All optional. Everything here also lives in Settings → Machines."
+      description={`All optional. Everything here also lives in Settings\u00a0→\u00a0Machines.`}
       primaryLabel="Continue"
       onPrimary={chrome.onPrimary ?? noop}
       onBack={chrome.onBack ?? noop}
@@ -1729,3 +1774,479 @@ export function HomeAfterSkipping() {
     </Gallery>
   );
 }
+
+type ProviderScenario =
+  | "detected"
+  | "checking"
+  | "nothingDetected"
+  | "signingIn";
+
+const ACP_AGENTS: readonly {
+  id: string;
+  name: string;
+  logoUrl: string;
+  state: AgentSetupState;
+}[] = [
+  {
+    id: "acp-cursor",
+    name: "Cursor",
+    logoUrl: cursorLogoUrl,
+    state: SIGNED_OUT,
+  },
+  {
+    id: "acp-opencode",
+    name: "opencode",
+    logoUrl: opencodeLogoUrl,
+    state: { status: "ready", detail: null },
+  },
+  {
+    id: "acp-antigravity",
+    name: "Antigravity",
+    logoUrl: antigravityLogoUrl,
+    state: { status: "ready", detail: null },
+  },
+];
+
+function providerAgent(
+  id: string,
+  name: string,
+  logoUrl: string | null,
+  state: AgentSetupState,
+  expanded?: ReactNode,
+): OnboardingAgent {
+  return { id, name, provider: { id, logoUrl }, state, expanded };
+}
+
+function providerChoices(scenario: ProviderScenario): {
+  choices: OnboardingProviderChoice[];
+  agents: OnboardingAgent[] | null;
+} {
+  if (scenario === "checking") {
+    return {
+      agents: null,
+      choices: [
+        ["acp", "ACP", acpLogoUrl],
+        ["claude-code", "Claude Code", claudeLogoUrl],
+        ["codex", "Codex", codexLogoUrl],
+      ].map(([id, name, logoUrl]) => ({
+        id: id as OnboardingProviderChoice["id"],
+        name: name ?? "",
+        selected: false,
+        disabled: true,
+        detail: "Checking this computer…",
+        provider: { id: id ?? "", logoUrl: logoUrl ?? null },
+        agents: [],
+      })),
+    };
+  }
+
+  const detected = scenario !== "nothingDetected";
+
+  const acpAgents = detected
+    ? ACP_AGENTS.map((agent) =>
+        providerAgent(agent.id, agent.name, agent.logoUrl, agent.state),
+      )
+    : [];
+
+  const claude = providerAgent(
+    "claude-code",
+    "Claude Code",
+    claudeLogoUrl,
+    scenario === "signingIn"
+      ? { status: "signingIn" }
+      : detected
+        ? { status: "ready", detail: "sawyer@acme.dev · Max" }
+        : INSTALL,
+    scenario === "signingIn" ? (
+      <StorySignInGuide
+        agentId="claude-code"
+        agentName="Claude Code"
+        variant="guided"
+      />
+    ) : undefined,
+  );
+
+  const codex = providerAgent(
+    "codex",
+    "Codex",
+    codexLogoUrl,
+    detected ? { status: "ready", detail: "sawyer@acme.dev" } : INSTALL,
+  );
+
+  const echo = providerAgent("echo", "Echo", null, {
+    status: "ready",
+    detail: null,
+  });
+
+  return {
+    agents: [...acpAgents, claude, codex, ...(detected ? [echo] : [])],
+    choices: [
+      {
+        id: "acp",
+        name: "ACP",
+        selected: detected,
+        disabled: false,
+        detail: detected
+          ? "Detected: Antigravity, Cursor, OpenCode"
+          : "Not detected on this computer",
+        provider: { id: "acp", logoUrl: acpLogoUrl },
+        agents: acpAgents,
+      },
+      {
+        id: "claude-code",
+        name: "Claude Code",
+        selected: detected,
+        disabled: false,
+        detail: detected
+          ? "Detected on this computer"
+          : "Not detected on this computer",
+        provider: { id: "claude-code", logoUrl: claudeLogoUrl },
+        agents: [claude],
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        selected: detected,
+        disabled: false,
+        detail: detected
+          ? "Detected on this computer"
+          : "Not detected on this computer",
+        provider: { id: "codex", logoUrl: codexLogoUrl },
+        agents: [codex],
+      },
+    ],
+  };
+}
+
+function ProviderChoicesFrame({
+  scenario = "detected",
+  ...chrome
+}: StepChromeProps & { scenario?: ProviderScenario }) {
+  const { choices, agents } = providerChoices(scenario);
+
+  return (
+    <OnboardingLayout
+      step="agent"
+      compact={chrome.compact}
+      title="Choose your coding agents"
+      description="Choose the providers you want to use. Detected agents are selected for you."
+      primaryLabel="Continue"
+      primaryDisabled={scenario === "checking"}
+      onPrimary={chrome.onPrimary ?? noop}
+      steps={ONBOARDING_STEPS}
+      onSelectStep={chrome.onSelectStep ?? noop}
+      onSkipAll={chrome.onSkipAll ?? noop}
+      previousStep={chrome.previousStep ?? null}
+    >
+      <AgentStep
+        machineName={MACHINE_NAME}
+        agents={agents}
+        choices={choices}
+        onToggleProvider={noop}
+        onSignIn={noop}
+        onInstall={noop}
+        onViewInstallLog={noop}
+        onCancelSignIn={noop}
+        onRecheck={noop}
+      />
+    </OnboardingLayout>
+  );
+}
+
+const BROWSER_CHOICES = [
+  {
+    key: "chrome-default",
+    browserName: "Google Chrome",
+    profileName: "Sawyer (work)",
+    icon: null,
+  },
+  {
+    key: "arc-default",
+    browserName: "Arc",
+    profileName: "Personal",
+    icon: null,
+  },
+];
+
+function BrowserFrame(chrome: StepChromeProps) {
+  return (
+    <OnboardingLayout
+      step="browser"
+      compact={chrome.compact}
+      title="Use your browser's logins"
+      description="Omnyo's browser and your agents stay signed in to the sites you use. Logins stay on this computer."
+      primaryLabel={chrome.compact ? "Connect" : "Connect Google Chrome"}
+      secondaryLabel="Not now"
+      onPrimary={chrome.onPrimary ?? noop}
+      onSecondary={chrome.onSecondary ?? noop}
+      onBack={chrome.onBack ?? noop}
+      steps={ONBOARDING_STEPS}
+      onSelectStep={chrome.onSelectStep ?? noop}
+      onSkipAll={chrome.onSkipAll ?? noop}
+      previousStep={chrome.previousStep ?? null}
+    >
+      <BrowserStep
+        selected={BROWSER_CHOICES[0] ?? null}
+        choices={BROWSER_CHOICES}
+        selectedIsDefault
+        connected={false}
+        error={null}
+        disabled={false}
+        note="If macOS asks, choose Always Allow so Omnyo stays in sync."
+        onSelect={noop}
+      />
+    </OnboardingLayout>
+  );
+}
+
+const STORY_HOST_ID = "story-host";
+
+function SkillsFrame(chrome: StepChromeProps) {
+  const queryClient = useQueryClient();
+  useState(() => {
+    queryClient.setQueryData(["onboarding", "poteto-mode", STORY_HOST_ID], {
+      skills: [],
+    });
+    queryClient.setQueryData(["onboarding", "rtk", STORY_HOST_ID], {
+      installed: false,
+    });
+
+    return null;
+  });
+
+  return (
+    <RecommendedSkillsStep
+      chrome={{
+        compact: chrome.compact ?? false,
+        reserveMacosTrafficLights: false,
+        steps: ONBOARDING_STEPS,
+        previousStep: chrome.previousStep ?? null,
+        onSelectStep: chrome.onSelectStep ?? noop,
+        onSkipAll: chrome.onSkipAll ?? noop,
+      }}
+      hostId={STORY_HOST_ID}
+      onBack={chrome.onBack ?? noop}
+      onContinue={chrome.onPrimary ?? noop}
+    />
+  );
+}
+
+const WINDOW_STAGE_AGENTS: readonly OnboardingStageAgent[] = [
+  {
+    id: "codex",
+    name: "Codex",
+    provider: { id: "codex", logoUrl: codexLogoUrl },
+  },
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    provider: { id: "claude-code", logoUrl: claudeLogoUrl },
+  },
+  {
+    id: "acp-opencode",
+    name: "opencode",
+    provider: { id: "acp-opencode", logoUrl: opencodeLogoUrl },
+  },
+  {
+    id: "acp-antigravity",
+    name: "Antigravity",
+    provider: { id: "acp-antigravity", logoUrl: antigravityLogoUrl },
+  },
+];
+
+function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
+  switch (step) {
+    case "agent":
+      return <ProviderChoicesFrame {...chrome} />;
+    case "projects":
+      return <ProjectsFrame {...chrome} />;
+    case "chats":
+      return <ChatsFrame {...chrome} />;
+    case "browser":
+      return <BrowserFrame {...chrome} />;
+    case "plugins":
+      return <PluginsFrame {...chrome} />;
+    case "skills":
+      return <SkillsFrame {...chrome} />;
+    case "automations":
+      return <AutomationsFrame {...chrome} sentry="detected" />;
+    case "devices":
+      return <DevicesFrame {...chrome} />;
+    case "team-chat":
+      return <TeamChatFrame {...chrome} />;
+  }
+}
+
+/** The production composition: the step fills the window and the stage sits beside it from 1100px. */
+function WindowScreen({ step }: { step: OnboardingStepId }) {
+  const compact = useMediaQuery("(max-width: 640px)");
+  const showStage = useMediaQuery("(min-width: 1100px)");
+  const stepIndex = ONBOARDING_STEPS.findIndex((entry) => entry.id === step);
+
+  const reached = (id: OnboardingStepId) =>
+    stepIndex >= ONBOARDING_STEPS.findIndex((entry) => entry.id === id);
+
+  return (
+    <div className="flex h-dvh w-full flex-col bg-background text-foreground">
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {stepFrame(step, { compact })}
+        </div>
+        {showStage && !compact ? (
+          <OnboardingStage
+            className="w-[46%] shrink-0"
+            step={step}
+            machineName={MACHINE_NAME}
+            agents={WINDOW_STAGE_AGENTS}
+            projects={
+              reached("projects")
+                ? REPOS.filter(
+                    (repo) => repo.added || DEFAULT_REPO_IDS.includes(repo.id),
+                  ).map((repo) => ({
+                    id: repo.id,
+                    name: repo.name,
+                    chats: reached("chats")
+                      ? STAGE_CHATS.filter((chat) => chat.repoId === repo.id)
+                      : [],
+                  }))
+                : []
+            }
+            browserConnected={reached("plugins")}
+            plugins={
+              reached("plugins")
+                ? PLUGINS.map((plugin) => ({
+                    id: plugin.id,
+                    name: plugin.name ?? plugin.id,
+                    icon: plugin.icon,
+                  }))
+                : []
+            }
+            scheduled={
+              reached("devices")
+                ? ONBOARDING_STARTERS.slice(0, 1).map((starter) => ({
+                    id: starter.id,
+                    name: starter.name,
+                    scheduleLabel: starter.scheduleLabel,
+                  }))
+                : []
+            }
+            remoteAccess={false}
+            otherMachineCount={0}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function StepAgentProviderChoices() {
+  return (
+    <Gallery>
+      <Captioned
+        label="Agents detected"
+        hint="What most people see: ACP, Claude Code and Codex found, each account listed under its provider."
+      >
+        <StoryWindow>
+          <ProviderChoicesFrame scenario="detected" />
+        </StoryWindow>
+      </Captioned>
+      <Captioned
+        label="Checking this computer"
+        hint="Before detection answers, the switches wait."
+      >
+        <StoryWindow>
+          <ProviderChoicesFrame scenario="checking" />
+        </StoryWindow>
+      </Captioned>
+      <Captioned
+        label="Signing in under a provider"
+        hint="The sign-in guide opens inside the provider's group."
+      >
+        <StoryWindow>
+          <ProviderChoicesFrame scenario="signingIn" />
+        </StoryWindow>
+      </Captioned>
+      <Captioned label="Nothing detected" hint="Every provider starts off.">
+        <StoryWindow>
+          <ProviderChoicesFrame scenario="nothingDetected" />
+        </StoryWindow>
+      </Captioned>
+      <Captioned label="Phone width" hint="The same groups at 390px.">
+        <StoryWindow compact>
+          <ProviderChoicesFrame scenario="detected" compact />
+        </StoryWindow>
+      </Captioned>
+    </Gallery>
+  );
+}
+
+export function StageWithManyAgents() {
+  const stageAt = (width: number, agents: readonly OnboardingStageAgent[]) => (
+    <div
+      className="flex h-[640px] shrink-0 overflow-hidden rounded-xl border border-border"
+      style={{ width }}
+    >
+      <OnboardingStage
+        className="flex-1"
+        step="agent"
+        machineName={MACHINE_NAME}
+        agents={agents}
+        projects={[]}
+        browserConnected={false}
+        plugins={PLUGINS.map((plugin) => ({
+          id: plugin.id,
+          name: plugin.name ?? plugin.id,
+          icon: plugin.icon,
+        }))}
+        scheduled={[]}
+        remoteAccess={false}
+        otherMachineCount={0}
+      />
+    </div>
+  );
+
+  const many: OnboardingStageAgent[] = [
+    ...WINDOW_STAGE_AGENTS,
+    {
+      id: "acp-cursor",
+      name: "Cursor",
+      provider: { id: "acp-cursor", logoUrl: cursorLogoUrl },
+    },
+    { id: "pi", name: "Pi", provider: { id: "pi", logoUrl: piLogoUrl } },
+  ];
+
+  return (
+    <Gallery>
+      <Captioned
+        label="Four agents at the narrowest stage"
+        hint="A 1100px window gives the stage 506px."
+      >
+        {stageAt(506, WINDOW_STAGE_AGENTS)}
+      </Captioned>
+      <Captioned label="Six agents, 1440px window" hint="Stage is 662px.">
+        {stageAt(662, many)}
+      </Captioned>
+      <Captioned label="One agent" hint="Stage is 589px.">
+        {stageAt(589, WINDOW_STAGE_AGENTS.slice(1, 2))}
+      </Captioned>
+    </Gallery>
+  );
+}
+
+export const WindowAgent = () => <WindowScreen step="agent" />;
+
+export const WindowProjects = () => <WindowScreen step="projects" />;
+
+export const WindowChats = () => <WindowScreen step="chats" />;
+
+export const WindowBrowser = () => <WindowScreen step="browser" />;
+
+export const WindowPlugins = () => <WindowScreen step="plugins" />;
+
+export const WindowSkills = () => <WindowScreen step="skills" />;
+
+export const WindowAutomations = () => <WindowScreen step="automations" />;
+
+export const WindowDevices = () => <WindowScreen step="devices" />;
+
+export const WindowTeamChat = () => <WindowScreen step="team-chat" />;

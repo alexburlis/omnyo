@@ -167,10 +167,9 @@ describe("Chat import settings", () => {
   it("shows the count line, rows and a button for every ready chat", async () => {
     const slot = render();
 
+    expect(await slot.findByText("5 chats found")).toBeTruthy();
     expect(
-      await slot.findByText(
-        "5 chats found · Claude Code 4 · Codex 1 · 1 already imported",
-      ),
+      slot.getByText("Claude Code 4 · Codex 1 · 1 already imported"),
     ).toBeTruthy();
     expect(
       slot.getByText("New project · tool · Claude Code · 1 h ago"),
