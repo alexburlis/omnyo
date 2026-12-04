@@ -45,6 +45,7 @@ type AcpElicitationField =
 
 interface PlannedField {
   name: string;
+  otherName?: string;
   field: AcpElicitationField;
   question: PendingInteractionUserQuestionQuestion;
 }
@@ -54,6 +55,48 @@ const CONFIRM_QUESTION_ID = "confirm";
 const CONFIRM_ACCEPT_VALUE = "accept";
 
 const CONFIRM_DECLINE_VALUE = "decline";
+
+const GENERIC_QUESTION_COUNT_MESSAGE_PATTERN =
+  /^The agent has (?:a question|\d+ questions)\.$/;
+
+function supportsOtherCompanion(field: AcpElicitationField): boolean {
+  return (
+    field.kind === "choice" ||
+    field.kind === "multiChoice" ||
+    field.kind === "typedChoice"
+  );
+}
+
+function isCompanionOtherSchema(schema: AcpJsonObject): boolean {
+  if (planField(schema)?.kind !== "text") {
+    return false;
+  }
+
+  const title = readString(schema, "title")?.trim().toLowerCase();
+
+  if (title === "other") {
+    return true;
+  }
+
+  const description = readString(schema, "description")?.trim().toLowerCase();
+
+  return (
+    description !== undefined &&
+    description.startsWith("optional free-form answer to:")
+  );
+}
+
+function readRequiredFields(schema: unknown): Set<string> {
+  const rawRequired = isJsonObject(schema) ? schema["required"] : undefined;
+
+  if (!Array.isArray(rawRequired)) {
+    return new Set();
+  }
+
+  return new Set(
+    rawRequired.filter((entry): entry is string => typeof entry === "string"),
+  );
+}
 
 function readChoices(schema: AcpJsonObject): AcpElicitationChoice[] | null {
   const titled = schema["oneOf"] ?? schema["anyOf"];
@@ -141,19 +184,34 @@ function questionFor(
   field: AcpElicitationField,
   message: string | undefined,
   presentation: AcpElicitationPresentation,
+  hasOtherCompanion: boolean,
 ): PendingInteractionUserQuestionQuestion {
-  const label = readString(schema, "title")?.trim() || name;
+  const title = readString(schema, "title")?.trim();
+  const label = title || name;
   const description = readString(schema, "description")?.trim() || undefined;
   const heading = presentation.descriptionIsHeading ? description : undefined;
   const detail = presentation.descriptionIsHeading ? undefined : description;
-  const lead = message !== undefined && message !== label ? message : undefined;
+
+  const suppressBoilerplate =
+    message !== undefined &&
+    Boolean(title) &&
+    GENERIC_QUESTION_COUNT_MESSAGE_PATTERN.test(message);
+
+  const lead =
+    !suppressBoilerplate && message !== undefined && message !== label
+      ? message
+      : undefined;
 
   const lines = [
     ...(lead ? [lead, ""] : []),
     label,
     ...(detail ? [detail] : []),
     ...(field.kind === "typedChoice"
-      ? [`One of: ${field.choices.map((choice) => choice.label).join(", ")}`]
+      ? [
+          hasOtherCompanion
+            ? `One of: ${field.choices.map((choice) => choice.label).join(", ")} (or enter your own answer).`
+            : `One of: ${field.choices.map((choice) => choice.label).join(", ")}`,
+        ]
       : []),
     ...(field.kind === "number"
       ? [field.integer ? "Enter a whole number." : "Enter a number."]
@@ -172,14 +230,14 @@ function questionFor(
         ...base,
         multiSelect: false,
         options: field.choices,
-        allowFreeText: false,
+        allowFreeText: hasOtherCompanion,
       };
     case "multiChoice":
       return {
         ...base,
         multiSelect: true,
         options: field.choices,
-        allowFreeText: false,
+        allowFreeText: hasOtherCompanion,
       };
     case "boolean":
       return {
@@ -198,38 +256,75 @@ function questionFor(
   }
 }
 
-function decodeAnswer(
-  field: AcpElicitationField,
+function encodeFieldAnswer(
+  entry: PlannedField,
   answer: PendingInteractionUserAnswer | undefined,
-): { value: unknown } | null {
+): Record<string, unknown> | null {
   if (!answer) {
     return null;
   }
 
   const typed = answer.freeText?.trim();
 
-  switch (field.kind) {
+  switch (entry.field.kind) {
     case "choice": {
+      if (answer.selected.length > 1) {
+        return null;
+      }
+
       const selected = answer.selected[0];
 
-      return field.choices.some((choice) => choice.value === selected)
-        ? { value: selected }
-        : null;
+      if (
+        selected !== undefined &&
+        !entry.field.choices.some((choice) => choice.value === selected)
+      ) {
+        return null;
+      }
+
+      if (entry.otherName === undefined) {
+        return selected !== undefined ? { [entry.name]: selected } : null;
+      }
+
+      if (selected === undefined && !typed) {
+        return null;
+      }
+
+      return {
+        ...(selected !== undefined ? { [entry.name]: selected } : {}),
+        ...(typed ? { [entry.otherName]: typed } : {}),
+      };
     }
 
     case "multiChoice": {
-      const allowed = new Set(field.choices.map((choice) => choice.value));
+      const allowed = new Set(
+        entry.field.choices.map((choice) => choice.value),
+      );
 
-      return answer.selected.every((value) => allowed.has(value))
-        ? { value: [...answer.selected] }
-        : null;
+      if (!answer.selected.every((value) => allowed.has(value))) {
+        return null;
+      }
+
+      if (entry.otherName === undefined) {
+        return { [entry.name]: [...answer.selected] };
+      }
+
+      if (answer.selected.length === 0 && !typed) {
+        return null;
+      }
+
+      return {
+        ...(answer.selected.length > 0
+          ? { [entry.name]: [...answer.selected] }
+          : {}),
+        ...(typed ? { [entry.otherName]: typed } : {}),
+      };
     }
 
     case "boolean": {
       const selected = answer.selected[0];
 
       return selected === "true" || selected === "false"
-        ? { value: selected === "true" }
+        ? { [entry.name]: selected === "true" }
         : null;
     }
 
@@ -240,17 +335,23 @@ function decodeAnswer(
 
       const wanted = typed.toLowerCase();
 
-      const match = field.choices.find(
+      const match = entry.field.choices.find(
         (choice) =>
           choice.value.toLowerCase() === wanted ||
           choice.label.toLowerCase() === wanted,
       );
 
-      return match ? { value: match.value } : null;
+      if (match) {
+        return { [entry.name]: match.value };
+      }
+
+      return entry.otherName !== undefined
+        ? { [entry.otherName]: typed }
+        : null;
     }
 
     case "text":
-      return typed ? { value: typed } : null;
+      return typed ? { [entry.name]: typed } : null;
     case "number": {
       if (!typed) {
         return null;
@@ -262,9 +363,9 @@ function decodeAnswer(
         return null;
       }
 
-      return field.integer && !Number.isInteger(parsed)
+      return entry.field.integer && !Number.isInteger(parsed)
         ? null
-        : { value: parsed };
+        : { [entry.name]: parsed };
     }
   }
 }
@@ -324,16 +425,56 @@ export function planAcpElicitation(
     return planConfirmation(message);
   }
 
-  if (entries.length > USER_QUESTION_MAX_QUESTIONS) {
+  const requiredFields = readRequiredFields(schema);
+  const propertyMap = new Map(entries);
+  const companionOtherByPrimary = new Map<string, string>();
+  const consumedOtherNames = new Set<string>();
+
+  for (const [name, fieldSchema] of entries) {
+    if (
+      name.trim() === "" ||
+      !isJsonObject(fieldSchema) ||
+      requiredFields.has(name)
+    ) {
+      continue;
+    }
+
+    const field = planField(fieldSchema);
+
+    if (!field || !supportsOtherCompanion(field)) {
+      continue;
+    }
+
+    const otherName = `${name}_other`;
+    const otherSchema = propertyMap.get(otherName);
+
+    if (
+      otherSchema === undefined ||
+      !isJsonObject(otherSchema) ||
+      requiredFields.has(otherName) ||
+      !isCompanionOtherSchema(otherSchema)
+    ) {
+      continue;
+    }
+
+    companionOtherByPrimary.set(name, otherName);
+    consumedOtherNames.add(otherName);
+  }
+
+  const visibleEntries = entries.filter(
+    ([name]) => !consumedOtherNames.has(name),
+  );
+
+  if (visibleEntries.length > USER_QUESTION_MAX_QUESTIONS) {
     return {
       kind: "unsupported",
-      reason: `the form has ${entries.length} fields and Omnyo shows at most ${USER_QUESTION_MAX_QUESTIONS}`,
+      reason: `the form has ${visibleEntries.length} fields and Omnyo shows at most ${USER_QUESTION_MAX_QUESTIONS}`,
     };
   }
 
   const planned: PlannedField[] = [];
 
-  for (const [name, fieldSchema] of entries) {
+  for (const [name, fieldSchema] of visibleEntries) {
     const field = isJsonObject(fieldSchema) ? planField(fieldSchema) : null;
 
     if (name.trim() === "" || !isJsonObject(fieldSchema) || !field) {
@@ -343,8 +484,11 @@ export function planAcpElicitation(
       };
     }
 
+    const otherName = companionOtherByPrimary.get(name);
+
     planned.push({
       name,
+      ...(otherName !== undefined ? { otherName } : {}),
       field,
       question: questionFor(
         name,
@@ -352,6 +496,7 @@ export function planAcpElicitation(
         field,
         planned.length === 0 ? message : undefined,
         presentation,
+        otherName !== undefined,
       ),
     });
   }
@@ -372,16 +517,16 @@ export function planAcpElicitation(
       const content: Record<string, unknown> = {};
 
       for (const entry of planned) {
-        const decoded = decodeAnswer(
-          entry.field,
+        const encoded = encodeFieldAnswer(
+          entry,
           resolution.answers[entry.name],
         );
 
-        if (!decoded) {
+        if (!encoded) {
           return { action: "decline" };
         }
 
-        content[entry.name] = decoded.value;
+        Object.assign(content, encoded);
       }
 
       return { action: "accept", content };

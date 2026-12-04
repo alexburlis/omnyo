@@ -2254,6 +2254,67 @@ describe("acp bridge: questions the agent asks", () => {
       "cancel answer reaching the agent",
     );
   });
+
+  it("folds Antigravity companion *_other properties into inline Other free text", async () => {
+    const { appThreadId, providerThreadId } = await env.startThread();
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "ask-antigravity-form", mentions: [] }],
+    });
+
+    const forwarded = await env.waitFor(
+      () =>
+        env.session.messages.find(
+          (m) => m.method === "interaction/request" && m.id !== undefined,
+        ),
+      "forwarded Antigravity question",
+    );
+
+    expect(forwarded.params).toEqual({
+      providerThreadId,
+      threadId: appThreadId,
+      turnId: null,
+      payload: {
+        kind: "user_question",
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which surfaces should ship?",
+            shortLabel: "Which surfaces should ship?",
+            multiSelect: false,
+            options: [
+              { value: "1", label: "All surfaces" },
+              { value: "3", label: "Push to origin/main only" },
+            ],
+            allowFreeText: true,
+          },
+          {
+            id: "q2",
+            prompt: "How should we sequence it?",
+            shortLabel: "How should we sequence it?",
+            multiSelect: false,
+            options: [
+              { value: "1", label: "Wait for 1.0.254" },
+              { value: "2", label: "Supersede 1.0.254 now" },
+            ],
+            allowFreeText: true,
+          },
+        ],
+      },
+    });
+
+    env.respond(forwarded.id, {
+      kind: "user_answer",
+      answers: {
+        q1: { selected: ["3"] },
+        q2: { selected: [], freeText: "Wait until Monday" },
+      },
+    });
+    await env.waitForTurnCompleted();
+    expect(env.agentMessageTexts()).toContain(
+      'elicitation:{"action":"accept","content":{"q1":"3","q2_other":"Wait until Monday"}}',
+    );
+  });
 });
 
 describe("acp bridge: live session state", () => {

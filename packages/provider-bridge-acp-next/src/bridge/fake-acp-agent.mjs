@@ -760,6 +760,54 @@ async function handlePrompt(message) {
       availableCommands: fixtures.availableCommands,
     });
     notifyUpdate(messageChunk("commands advertised"));
+  } else if (text.includes("ask-antigravity-form")) {
+    const result = await requestClient("elicitation/create", {
+      sessionId: activeSessionId,
+      mode: "form",
+      message: "The agent has 2 questions.",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "string",
+            title: "Which surfaces should ship?",
+            oneOf: [
+              { const: "1", title: "All surfaces" },
+              { const: "3", title: "Push to origin/main only" },
+            ],
+          },
+          q1_other: {
+            type: "string",
+            title: "Other",
+            description:
+              "Optional free-form answer to: Which surfaces should ship?",
+          },
+          q2: {
+            type: "string",
+            title: "How should we sequence it?",
+            oneOf: [
+              { const: "1", title: "Wait for 1.0.254" },
+              { const: "2", title: "Supersede 1.0.254 now" },
+            ],
+          },
+          q2_other: {
+            type: "string",
+            title: "Other",
+            description:
+              "Optional free-form answer to: How should we sequence it?",
+          },
+        },
+      },
+    }).catch((error) => ({ error: String(error) }));
+
+    if (requestLog) {
+      appendFileSync(
+        requestLog,
+        `${JSON.stringify({ elicitationResult: result })}\n`,
+      );
+    }
+
+    notifyUpdate(messageChunk(`elicitation:${JSON.stringify(result)}`));
   } else if (text.includes("ask-form")) {
     const properties = text.includes("ask-form-too-large")
       ? Object.fromEntries(

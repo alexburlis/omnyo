@@ -118,9 +118,7 @@ describe("planAcpElicitation", () => {
   });
 
   it("declines when an answer does not fit its field", () => {
-    const plan = questions(
-      planGeneric(form({ retries: { type: "integer" } })),
-    );
+    const plan = questions(planGeneric(form({ retries: { type: "integer" } })));
 
     for (const freeText of ["many", "2.5"]) {
       expect(
@@ -270,9 +268,7 @@ describe("planAcpElicitation", () => {
   });
 
   it("refuses forms it cannot show, with the reason", () => {
-    expect(
-      planGeneric({ mode: "url", url: "https://example.com" }),
-    ).toEqual({
+    expect(planGeneric({ mode: "url", url: "https://example.com" })).toEqual({
       kind: "unsupported",
       reason: 'Omnyo does not offer the "url" elicitation mode',
     });
@@ -292,5 +288,400 @@ describe("planAcpElicitation", () => {
       kind: "unsupported",
       reason: 'Omnyo cannot show the field "nested"',
     });
+  });
+
+  it("folds Antigravity companion *_other fields into option questions and strips generic count boilerplate", () => {
+    const plan = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has 2 questions.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: {
+              type: "string",
+              title: "Which production surfaces should Omnyo 1.0.255 ship to?",
+              oneOf: [
+                {
+                  const: "1",
+                  title:
+                    "(Recommended) Private Omnyo runtime + Public macOS + Demo",
+                },
+                { const: "3", title: "Push to origin/main only" },
+              ],
+            },
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description:
+                "Optional free-form answer to: Which production surfaces should Omnyo 1.0.255 ship to?",
+            },
+            q2: {
+              type: "string",
+              title: "How should we sequence 1.0.255?",
+              oneOf: [
+                { const: "1", title: "Wait for 1.0.254" },
+                { const: "2", title: "Push and supersede 1.0.254 now" },
+              ],
+            },
+            q2_other: {
+              type: "string",
+              title: "Other",
+              description:
+                "Optional free-form answer to: How should we sequence 1.0.255?",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(plan.payload.questions).toEqual([
+      {
+        id: "q1",
+        prompt: "Which production surfaces should Omnyo 1.0.255 ship to?",
+        shortLabel: "Which production surfaces should Omnyo 1.0.255 ship to?",
+        multiSelect: false,
+        options: [
+          {
+            value: "1",
+            label: "(Recommended) Private Omnyo runtime + Public macOS + Demo",
+          },
+          { value: "3", label: "Push to origin/main only" },
+        ],
+        allowFreeText: true,
+      },
+      {
+        id: "q2",
+        prompt: "How should we sequence 1.0.255?",
+        shortLabel: "How should we sequence 1.0.255?",
+        multiSelect: false,
+        options: [
+          { value: "1", label: "Wait for 1.0.254" },
+          { value: "2", label: "Push and supersede 1.0.254 now" },
+        ],
+        allowFreeText: true,
+      },
+    ]);
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: {
+          q1: { selected: ["3"] },
+          q2: { selected: ["1"] },
+        },
+      }),
+    ).toEqual({
+      action: "accept",
+      content: { q1: "3", q2: "1" },
+    });
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: {
+          q1: { selected: [], freeText: "Staging only" },
+          q2: { selected: ["1"] },
+        },
+      }),
+    ).toEqual({
+      action: "accept",
+      content: { q1_other: "Staging only", q2: "1" },
+    });
+  });
+
+  it("folds companion *_other on multi-select questions and supports options, free text, or both", () => {
+    const plan = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has a question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: {
+              type: "array",
+              title: "Which environments?",
+              items: {
+                anyOf: [
+                  { const: "1", title: "Staging" },
+                  { const: "2", title: "Production" },
+                ],
+              },
+            },
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description: "Optional free-form answer to: Which environments?",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(plan.payload.questions).toEqual([
+      {
+        id: "q1",
+        prompt: "Which environments?",
+        shortLabel: "Which environments?",
+        multiSelect: true,
+        options: [
+          { value: "1", label: "Staging" },
+          { value: "2", label: "Production" },
+        ],
+        allowFreeText: true,
+      },
+    ]);
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: ["1", "2"] } },
+      }),
+    ).toEqual({ action: "accept", content: { q1: ["1", "2"] } });
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: [], freeText: "Custom target" } },
+      }),
+    ).toEqual({ action: "accept", content: { q1_other: "Custom target" } });
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: ["1"], freeText: "Custom target" } },
+      }),
+    ).toEqual({
+      action: "accept",
+      content: { q1: ["1"], q1_other: "Custom target" },
+    });
+
+    expect(
+      plan.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: [] } },
+      }),
+    ).toEqual({ action: "decline" });
+  });
+
+  it("counts folded questions against the 4-question limit instead of raw property pairs", () => {
+    const buildProperties = (count: number) => {
+      const properties: Record<string, unknown> = {};
+
+      for (let i = 1; i <= count; i++) {
+        properties[`q${i}`] = {
+          type: "string",
+          title: `Question ${i}`,
+          oneOf: [
+            { const: "a", title: "Option A" },
+            { const: "b", title: "Option B" },
+          ],
+        };
+        properties[`q${i}_other`] = {
+          type: "string",
+          title: "Other",
+          description: `Optional free-form answer to: Question ${i}`,
+        };
+      }
+
+      return properties;
+    };
+
+    const fourPlan = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has 4 questions.",
+        requestedSchema: { type: "object", properties: buildProperties(4) },
+      }),
+    );
+
+    expect(fourPlan.payload.questions).toHaveLength(4);
+    expect(fourPlan.payload.questions.map((q) => q.id)).toEqual([
+      "q1",
+      "q2",
+      "q3",
+      "q4",
+    ]);
+
+    expect(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has 5 questions.",
+        requestedSchema: { type: "object", properties: buildProperties(5) },
+      }),
+    ).toEqual({
+      kind: "unsupported",
+      reason: "the form has 5 fields and Omnyo shows at most 4",
+    });
+  });
+
+  it("keeps standalone free-text *_other fields and folds companions regardless of key order", () => {
+    const standalone = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has a question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1_other: {
+              type: "string",
+              title: "What should the release note say?",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(standalone.payload.questions).toEqual([
+      {
+        id: "q1_other",
+        prompt: "What should the release note say?",
+        shortLabel: "What should the release note say?",
+        multiSelect: false,
+        allowFreeText: true,
+      },
+    ]);
+    expect(
+      standalone.toResponse({
+        kind: "user_answer",
+        answers: { q1_other: { selected: [], freeText: "Ship fixes" } },
+      }),
+    ).toEqual({ action: "accept", content: { q1_other: "Ship fixes" } });
+
+    const reversed = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has a question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description: "Optional free-form answer to: Pick one",
+            },
+            q1: {
+              type: "string",
+              title: "Pick one",
+              oneOf: [{ const: "1", title: "One" }],
+            },
+          },
+        },
+      }),
+    );
+
+    expect(reversed.payload.questions).toHaveLength(1);
+    expect(reversed.payload.questions[0]?.id).toBe("q1");
+    expect(reversed.payload.questions[0]?.allowFreeText).toBe(true);
+  });
+
+  it("supports custom free-text fallback on typedChoice with companion *_other and respects required fields", () => {
+    const typedWithOther = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "The agent has a question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: {
+              type: "string",
+              title: "Target branch",
+              oneOf: ["main", "dev", "release", "hotfix", "next"].map(
+                (value) => ({ const: value, title: value.toUpperCase() }),
+              ),
+            },
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description: "Optional free-form answer to: Target branch",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(typedWithOther.payload.questions[0]).toMatchObject({
+      id: "q1",
+      allowFreeText: true,
+      prompt:
+        "Target branch\nOne of: MAIN, DEV, RELEASE, HOTFIX, NEXT (or enter your own answer).",
+    });
+    expect(
+      typedWithOther.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: [], freeText: "Hotfix" } },
+      }),
+    ).toEqual({ action: "accept", content: { q1: "hotfix" } });
+    expect(
+      typedWithOther.toResponse({
+        kind: "user_answer",
+        answers: { q1: { selected: [], freeText: "staging" } },
+      }),
+    ).toEqual({ action: "accept", content: { q1_other: "staging" } });
+
+    const requiredOther = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "Confirm",
+        requestedSchema: {
+          type: "object",
+          required: ["q1_other"],
+          properties: {
+            q1: {
+              type: "string",
+              title: "Option",
+              enum: ["a", "b"],
+            },
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description: "Optional free-form answer to: Option",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(requiredOther.payload.questions.map((q) => q.id)).toEqual([
+      "q1",
+      "q1_other",
+    ]);
+
+    const requiredPrimary = questions(
+      planGeneric({
+        sessionId: "s1",
+        mode: "form",
+        message: "Confirm",
+        requestedSchema: {
+          type: "object",
+          required: ["q1"],
+          properties: {
+            q1: {
+              type: "string",
+              title: "Option",
+              enum: ["a", "b"],
+            },
+            q1_other: {
+              type: "string",
+              title: "Other",
+              description: "Optional free-form answer to: Option",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(requiredPrimary.payload.questions.map((q) => q.id)).toEqual([
+      "q1",
+      "q1_other",
+    ]);
   });
 });
