@@ -1,4 +1,6 @@
 .mk {
+  --mk-panel: var(--fg);
+  --mk-on-panel: var(--paper);
   --mk-well: color-mix(in oklab, var(--fg) 4.5%, var(--paper));
   --mk-hair: color-mix(in oklab, var(--fg) 7%, transparent);
   --mk-faint: color-mix(in oklab, var(--fg) 45%, var(--paper));
@@ -8,6 +10,17 @@
   color: var(--fg);
   font-family: var(--sans);
   overflow-x: clip;
+}
+
+/* Inverted panels: ink on paper in light mode, a raised dark surface in dark
+   mode, matching the workflow pages' `.wf-stage`. */
+.dark .mk {
+  --mk-panel: color-mix(in oklab, var(--fg) 6%, var(--paper));
+  --mk-on-panel: var(--fg);
+}
+
+.dark :is(.mk-band, .mk-file, .mk-tile-editions, .mk-cli) {
+  box-shadow: 0 0 0 1px var(--soft);
 }
 
 .mk :where(a, button, input, select, summary):focus-visible {
@@ -643,8 +656,8 @@ a.mk-tile:hover {
   align-content: start;
   min-height: 330px;
   padding: 24px;
-  background: var(--fg);
-  color: var(--paper);
+  background: var(--mk-panel);
+  color: var(--mk-on-panel);
   box-shadow: none;
 }
 
@@ -653,7 +666,7 @@ a.mk-tile:hover {
 }
 
 .mk-tile-editions .mk-tile-text {
-  color: color-mix(in oklab, var(--paper) 68%, var(--fg));
+  color: color-mix(in oklab, var(--mk-on-panel) 68%, var(--mk-panel));
 }
 
 .mk-tile-editions .btn {
@@ -1354,8 +1367,8 @@ a.mk-tile:hover {
   margin: 0;
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--fg);
-  color: var(--paper);
+  background: var(--mk-panel);
+  color: var(--mk-on-panel);
   font: 12.5px/1.3 var(--mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1415,8 +1428,8 @@ a.mk-tile:hover {
   margin: 88px auto 72px;
   padding: clamp(28px, 5vw, 64px);
   border-radius: 28px;
-  background: var(--fg);
-  color: var(--paper);
+  background: var(--mk-panel);
+  color: var(--mk-on-panel);
 }
 
 @media (max-width: 1320px) {
@@ -1447,7 +1460,7 @@ a.mk-tile:hover {
 .mk-band p {
   max-width: 46ch;
   margin: 0 0 22px;
-  color: color-mix(in oklab, var(--paper) 70%, var(--fg));
+  color: color-mix(in oklab, var(--mk-on-panel) 70%, var(--mk-panel));
 }
 
 .mk-band ol {
@@ -1466,8 +1479,9 @@ a.mk-tile:hover {
   gap: 12px;
   padding: 14px 16px;
   border-radius: 14px;
-  background: color-mix(in oklab, var(--paper) 6%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--paper) 10%, transparent);
+  background: color-mix(in oklab, var(--mk-on-panel) 6%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, var(--mk-on-panel) 10%, transparent);
   font-size: 14.5px;
 }
 
@@ -1626,8 +1640,8 @@ a.mk-tile:hover {
   overflow: hidden;
   margin-top: 40px;
   border-radius: 22px;
-  background: var(--fg);
-  color: var(--paper);
+  background: var(--mk-panel);
+  color: var(--mk-on-panel);
 }
 
 .mk-file header {
@@ -1636,12 +1650,13 @@ a.mk-tile:hover {
   align-items: center;
   gap: 12px;
   padding: 14px 20px;
-  border-bottom: 1px solid color-mix(in oklab, var(--paper) 12%, transparent);
+  border-bottom: 1px solid
+    color-mix(in oklab, var(--mk-on-panel) 12%, transparent);
   font-size: 13.5px;
 }
 
 .mk-file header a {
-  color: color-mix(in oklab, var(--paper) 75%, var(--fg));
+  color: color-mix(in oklab, var(--mk-on-panel) 75%, var(--mk-panel));
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -1653,7 +1668,7 @@ a.mk-tile:hover {
 .mk-file-name small {
   margin-left: 8px;
   font-weight: 400;
-  color: color-mix(in oklab, var(--paper) 55%, var(--fg));
+  color: color-mix(in oklab, var(--mk-on-panel) 55%, var(--mk-panel));
 }
 
 .mk-file pre {
@@ -1664,11 +1679,11 @@ a.mk-tile:hover {
   font: 13px/1.65 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: color-mix(in oklab, var(--paper) 82%, var(--fg));
+  color: color-mix(in oklab, var(--mk-on-panel) 82%, var(--mk-panel));
 }
 
 .mk-file-heading {
-  color: var(--paper);
+  color: var(--mk-on-panel);
   font-weight: 650;
 }
 
@@ -1676,7 +1691,7 @@ a.mk-tile:hover {
   position: absolute;
   inset: auto 0 0;
   height: 120px;
-  background: linear-gradient(transparent, var(--fg));
+  background: linear-gradient(transparent, var(--mk-panel));
   pointer-events: none;
 }
 
