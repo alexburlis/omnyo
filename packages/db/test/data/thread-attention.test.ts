@@ -129,6 +129,12 @@ describe("native attention adoption", () => {
           },
           {
             pluginId: "needs-you",
+            key: "callbacks",
+            value: "false",
+            updatedAt: 1,
+          },
+          {
+            pluginId: "needs-you",
             key: "callbackLinks",
             value: "false",
             updatedAt: 1,
@@ -178,7 +184,7 @@ describe("native attention adoption", () => {
       expect(preferences()).toEqual(
         expect.arrayContaining([
           { key: "needsInput", value: "true" },
-          { key: "callbackLinks", value: "false" },
+          { key: "callbacks", value: "false" },
           { key: "intensity", value: '"bold"' },
         ]),
       );
@@ -199,7 +205,7 @@ describe("native attention adoption", () => {
           .from(pluginSettings)
           .where(eq(pluginSettings.pluginId, "needs-you"))
           .all(),
-      ).toHaveLength(5);
+      ).toHaveLength(6);
     } finally {
       db.$client.close();
     }

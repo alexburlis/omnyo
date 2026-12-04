@@ -213,6 +213,14 @@ export function newestFirst(a: ChatNode, b: ChatNode): number {
   return b.thread.createdAt - a.thread.createdAt || a.thread.id.localeCompare(b.thread.id);
 }
 
+/**
+ * Live child subchats always appear before historical earlier chats, with each
+ * group ordered newest first so recent work and latest predecessors come first.
+ */
+export function childOrder(a: ChatNode, b: ChatNode): number {
+  return Number(a.continuation) - Number(b.continuation) || newestFirst(a, b);
+}
+
 export interface ChatTree {
   roots: ChatNode[];
   shelf: ChatNode[];
@@ -226,9 +234,15 @@ function isNewerThread(candidate: GroupThread, current: GroupThread): boolean {
   );
 }
 
+function explicitParentOf(thread: GroupThread): string | null {
+  return (
+    thread.parentThreadId ?? (thread.originKind === "fork" ? thread.lifecycleOwnerThreadId : null)
+  );
+}
+
 function canContinueInto(source: GroupThread, continuation: GroupThread): boolean {
   return (
-    source.parentThreadId === null &&
+    explicitParentOf(source) === null &&
     !source.isPinned &&
     source.projectId === continuation.projectId &&
     (continuation.shelvedAt === null || source.shelvedAt !== null)
@@ -269,31 +283,66 @@ export function continuationHeads(
   return heads;
 }
 
+function handoffPredecessorsResolver(
+  allById: ReadonlyMap<string, GroupThread>,
+): (headId: string) => ReadonlySet<string> {
+  const cache = new Map<string, ReadonlySet<string>>();
+
+  return (headId: string) => {
+    const cached = cache.get(headId);
+
+    if (cached !== undefined) return cached;
+
+    const predecessors = new Set<string>();
+    const seen = new Set<string>([headId]);
+    let current = allById.get(headId);
+
+    while (
+      current !== undefined &&
+      current.originKind === "handoff" &&
+      current.sourceThreadId !== null &&
+      !seen.has(current.sourceThreadId)
+    ) {
+      seen.add(current.sourceThreadId);
+      predecessors.add(current.sourceThreadId);
+      current = allById.get(current.sourceThreadId);
+    }
+
+    cache.set(headId, predecessors);
+
+    return predecessors;
+  };
+}
+
 export function buildTree(threads: readonly GroupThread[]): ChatTree {
   const nodes = new Map<string, ChatNode>();
+  const allById = new Map<string, GroupThread>();
   const visible = new Map<string, GroupThread>();
 
   for (const thread of threads) {
+    allById.set(thread.id, thread);
+
     if (!thread.isHidden && !thread.isArchived) visible.set(thread.id, thread);
   }
 
   const heads = continuationHeads(visible);
+  const predecessorsOf = handoffPredecessorsResolver(allById);
 
   for (const thread of threads) {
     if (thread.isHidden || thread.isArchived) continue;
 
     const own = stateOfWork(thread.work);
 
-    const head = thread.parentThreadId === null ? heads.get(thread.id) : undefined;
-    const parent = thread.parentThreadId === null ? undefined : visible.get(thread.parentThreadId);
+    const explicitParentId = explicitParentOf(thread);
+    const head = explicitParentId === null ? heads.get(thread.id) : undefined;
+    const parent = explicitParentId === null ? undefined : visible.get(explicitParentId);
 
     const continuation =
-      head !== undefined ||
-      (parent?.originKind === "handoff" && parent.sourceThreadId === thread.id);
+      head !== undefined || (parent !== undefined && predecessorsOf(parent.id).has(thread.id));
 
     nodes.set(thread.id, {
       thread,
-      parentId: thread.parentThreadId ?? head ?? null,
+      parentId: explicitParentId ?? head ?? null,
       continuation,
       children: [],
       family: [thread],
@@ -344,7 +393,7 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
   }
 
   const settle = (node: ChatNode) => {
-    node.children.sort(newestFirst);
+    node.children.sort(childOrder);
 
     for (const child of node.children) {
       settle(child);

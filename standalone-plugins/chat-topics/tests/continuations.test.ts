@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildTree, continuationLabel, inboxSections } from "../lib/grouping.ts";
 import { familyChildCount } from "../lib/subagents.ts";
+import { childrenSummary, subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
 import { chat, work } from "./work-fixtures.ts";
 import { rowLine } from "../lib/feed.ts";
 
@@ -250,4 +251,81 @@ it("keeps an earlier optional choice out of the continuation's current family", 
   assert.equal(rowLine(continued).verb, "Working");
   assert.doesNotMatch(rowLine(continued).reason ?? "", /Earlier choice/u);
   assert.equal(tree.nodes.get("source")?.thread.work?.optionalInput[0]?.id, "old-choice");
+});
+
+describe("multi-hop continuations, child ordering, owned forks, and subchat labels", () => {
+  it("recognizes multi-hop server-reparented continuation chains as earlier history", () => {
+    const tree = buildTree([
+      chat("first", "failed", { parentThreadId: "third", createdAt: 1 }),
+      {
+        ...handoff("second", "first", 2, "failed"),
+        parentThreadId: "third",
+      },
+      handoff("third", "second", 3, "working"),
+      chat("helper", "working", { parentThreadId: "third", createdAt: 4 }),
+    ]);
+
+    const head = tree.nodes.get("third");
+    assert.ok(head);
+    assert.equal(tree.nodes.get("first")?.continuation, true);
+    assert.equal(tree.nodes.get("second")?.continuation, true);
+    assert.equal(tree.nodes.get("helper")?.continuation, false);
+    assert.equal(familyChildCount(head), 1);
+    assert.deepEqual(
+      head.family.map((thread) => thread.id),
+      ["third", "helper"],
+    );
+    assert.equal(continuationLabel(head), "Continues 2 earlier chats");
+  });
+
+  it("sorts live subchats ahead of earlier chats even when the live subchat is older", () => {
+    const tree = buildTree([
+      chat("earlier-older", "open", { parentThreadId: "head", createdAt: 1 }),
+      {
+        ...handoff("earlier-newer", "earlier-older", 5, "open"),
+        parentThreadId: "head",
+      },
+      handoff("head", "earlier-newer", 10, "working"),
+      chat("live-older", "open", { parentThreadId: "head", createdAt: 2 }),
+      chat("live-newer", "working", { parentThreadId: "head", createdAt: 8 }),
+    ]);
+
+    assert.deepEqual(childIds(tree, "head"), [
+      "live-newer",
+      "live-older",
+      "earlier-newer",
+      "earlier-older",
+    ]);
+  });
+
+  it("nests owned forks under their lifecycle owner when visible", () => {
+    const tree = buildTree([
+      chat("owner", "working", { createdAt: 1 }),
+      chat("forked", "open", {
+        originKind: "fork",
+        parentThreadId: null,
+        lifecycleOwnerThreadId: "owner",
+        createdAt: 2,
+      }),
+    ]);
+
+    assert.deepEqual(
+      tree.roots.map((node) => node.thread.id),
+      ["owner"],
+    );
+    assert.deepEqual(childIds(tree, "owner"), ["forked"]);
+    assert.equal(tree.nodes.get("forked")?.continuation, false);
+  });
+
+  it("formats subchat and earlier-chat progressive disclosure labels", () => {
+    assert.equal(childrenSummary(1, 0), "1 subchat");
+    assert.equal(childrenSummary(2, 0), "2 subchats");
+    assert.equal(childrenSummary(1, 1), "1 earlier chat");
+    assert.equal(childrenSummary(2, 2), "2 earlier chats");
+    assert.equal(childrenSummary(3, 1), "2 subchats · 1 earlier");
+
+    assert.equal(subchatHint(3, 1, false, 1), "Show 2 subchats · 1 earlier · 1 with new replies");
+    assert.equal(subchatHint(2, 0, true, 2), "Hide 2 earlier chats");
+    assert.equal(subchatAriaLabel(2, 0, false, "My chat", 2), "Show 2 earlier chats of My chat");
+  });
 });

@@ -11,7 +11,6 @@ export type NeedsYouSettings = {
   queued: boolean;
   working: boolean;
   callbacks: boolean;
-  callbackLinks: boolean;
   intensity: NeedsYouIntensity;
 };
 
@@ -22,7 +21,6 @@ export const NEEDS_YOU_DEFAULTS: NeedsYouSettings = {
   queued: true,
   working: true,
   callbacks: true,
-  callbackLinks: true,
   intensity: "subtle",
 };
 
@@ -33,7 +31,6 @@ export const NEEDS_YOU_KEYS = {
   queued: "queued",
   working: "working",
   callbacks: "callbacks",
-  callbackLinks: "callbackLinks",
   intensity: "intensity",
 } as const satisfies {
   [K in keyof NeedsYouSettings]: K;
@@ -79,13 +76,6 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       description:
         "Draw the native callback state with a dimmed title and dashed rail.",
       default: NEEDS_YOU_DEFAULTS.callbacks,
-    },
-    [NEEDS_YOU_KEYS.callbackLinks]: {
-      type: "boolean",
-      label: "Callback groups",
-      description:
-        "Mark chats linked by callbacks with a coloured dot and lane per group. Hover one to trace what it waits for and who it calls back, across projects.",
-      default: NEEDS_YOU_DEFAULTS.callbackLinks,
     },
     [NEEDS_YOU_KEYS.intensity]: {
       type: "select",

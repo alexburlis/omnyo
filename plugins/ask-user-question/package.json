@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Questions, attention highlights and callback relationships, using Omnyo’s native thread state.",
+  "description": "Questions and attention highlights, using Omnyo’s native thread state.",
   "author": {
     "name": "Omnyo",
     "url": "https://omnyohq.com"
@@ -19,7 +19,7 @@
   },
   "omnyo": {
     "name": "Needs You",
-    "description": "Questions, attention highlights and callback relationships, using Omnyo’s native thread state.",
+    "description": "Questions and attention highlights, using Omnyo’s native thread state.",
     "branding": {
       "icon": "MessageQuestion"
     },

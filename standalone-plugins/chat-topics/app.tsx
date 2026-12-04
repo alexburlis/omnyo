@@ -351,6 +351,7 @@ const ChatRow = memo(function ChatRow({
         data-asking={asking}
         data-unread={unread}
         data-depth={indent}
+        data-continuation={node.continuation ? "earlier" : undefined}
         data-chat-group={folder ?? undefined}
         data-tag={tag?.id}
         data-shelf-list={shelfList ?? undefined}
@@ -452,6 +453,7 @@ const ChatRow = memo(function ChatRow({
             node.children.length > 0 ? (
               <SubChatToggle
                 count={node.children.length}
+                earlier={node.children.filter((child) => child.continuation).length}
                 fresh={node.newChildren}
                 expanded={expanded}
                 title={title}

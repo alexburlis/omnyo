@@ -5,13 +5,6 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { HIGHLIGHT_CSS } from "./highlight-css";
-import { useCallbackWaits } from "./callback-ui";
-import { buildLinkGraph } from "./callback-links";
-import {
-  CallbackLinksDecorator,
-  type LinkData,
-  type LinkNodeInfo,
-} from "./callback-links-dom";
 import {
   NEEDS_YOU_DEFAULTS,
   NEEDS_YOU_INTENSITIES,
@@ -104,10 +97,6 @@ function readSettings(
     queued: bool(NEEDS_YOU_KEYS.queued, NEEDS_YOU_DEFAULTS.queued),
     working: bool(NEEDS_YOU_KEYS.working, NEEDS_YOU_DEFAULTS.working),
     callbacks: bool(NEEDS_YOU_KEYS.callbacks, NEEDS_YOU_DEFAULTS.callbacks),
-    callbackLinks: bool(
-      NEEDS_YOU_KEYS.callbackLinks,
-      NEEDS_YOU_DEFAULTS.callbackLinks,
-    ),
     intensity,
   };
 }
@@ -338,10 +327,6 @@ export function NeedsYouOverlay(): null {
   const sidebar = experimental_useSidebarThreads();
   const settings = useMemo(() => readSettings(values), [values]);
 
-  const callbacks = useCallbackWaits(
-    Boolean(settings?.callbacks && settings.callbackLinks),
-  );
-
   const marks = useMemo(
     () => visualMarks(sidebar.threads, settings),
     [sidebar.threads, settings],
@@ -395,51 +380,6 @@ export function NeedsYouOverlay(): null {
   useEffect(() => {
     decoratorRef.current?.setData(marks, settings?.intensity ?? null, mode);
   }, [marks, settings, mode]);
-
-  const links = useMemo((): LinkData | null => {
-    if (mode !== "apply" || !settings?.callbacks || !settings.callbackLinks)
-      return null;
-    const graph = buildLinkGraph(callbacks.waits);
-
-    const projects = new Map(
-      sidebar.projects.map((project) => [project.id, project.name]),
-    );
-
-    const info = new Map<string, LinkNodeInfo>();
-
-    for (const thread of sidebar.threads) {
-      if (graph.groupOf.has(thread.id))
-        info.set(thread.id, {
-          title: thread.displayTitle,
-          projectName: projects.get(thread.projectId) ?? null,
-        });
-    }
-
-    for (const wait of callbacks.waits) {
-      if (wait.sourceThreadId !== null && !info.has(wait.sourceThreadId))
-        info.set(wait.sourceThreadId, {
-          title: wait.sourceTitle,
-          projectName: null,
-        });
-    }
-
-    return { graph, info };
-  }, [mode, settings, callbacks, sidebar.threads, sidebar.projects]);
-
-  const linksRef = useRef<CallbackLinksDecorator | null>(null);
-  useEffect(() => {
-    const decorator = new CallbackLinksDecorator();
-    linksRef.current = decorator;
-    decorator.start();
-
-    return () => {
-      if (linksRef.current === decorator) linksRef.current = null;
-      decorator.stop();
-    };
-  }, []);
-  useEffect(() => {
-    linksRef.current?.setData(links);
-  }, [links]);
 
   return null;
 }

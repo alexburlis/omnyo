@@ -810,6 +810,33 @@
   margin-inline-start: 2px;
   color: var(--muted-foreground);
 }
+.ct-continuation[data-chat-continuation="earlier"] .ct-meta {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+.ct-row[data-continuation="earlier"]:not([data-state="run"]):not([data-active="true"]):not(
+    :hover
+  ):not(:focus-within)
+  .ct-row-title,
+.ctf-kid-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(
+    [data-menu-open="true"]
+  )
+  .ctf-kid,
+.ctf-row[data-continuation="earlier"]:not([data-active="true"]):not([data-menu-open="true"])
+  > .ctf-row-surface:not(:hover)
+  .ctf-title {
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+.ct-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(:focus-within)
+  .ct-dot,
+.ctf-kid-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(
+    [data-menu-open="true"]
+  )
+  .ct-dot,
+.ctf-row[data-continuation="earlier"]:not([data-active="true"]):not([data-menu-open="true"])
+  > .ctf-row-surface:not(:hover)
+  .ctf-row-project {
+  opacity: 0.72;
+}
 .ct-draft {
   display: inline-flex;
   align-items: center;
@@ -1362,6 +1389,22 @@
   margin: 0 0 6px 27px;
   padding-inline-start: 6px;
   border-inline-start: 1px solid var(--border);
+}
+.ctf-kids-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px;
+  padding: 0 6px 0 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ctf-label3);
+}
+.ctf-kids-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ctf-line);
 }
 .ctf-kid-row {
   display: flex;

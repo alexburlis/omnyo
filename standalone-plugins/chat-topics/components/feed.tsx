@@ -467,6 +467,7 @@ function RowMenu({
         node === undefined || node.children.length === 0 ? null : (
           <SubChatToggle
             count={node.children.length}
+            earlier={node.children.filter((child) => child.continuation).length}
             fresh={node.newChildren}
             expanded={context.expanded.has(thread.id)}
             title={thread.displayTitle}
@@ -492,16 +493,41 @@ function SubChats({ threadId, context }: { threadId: string; context: FeedContex
   if (node === undefined || node.children.length === 0 || !context.expanded.has(threadId))
     return null;
 
+  const isRenderable = (child: ChatNode) =>
+    context.memberItems.has(child.thread.id) || context.byId.has(child.thread.id);
+
+  const hasLiveChild = node.children.some((child) => !child.continuation && isRenderable(child));
+
+  const firstEarlierIndex = node.children.findIndex(
+    (child) => child.continuation && isRenderable(child),
+  );
+
+  const showEarlierDivider = hasLiveChild && firstEarlierIndex > 0;
+
   return (
     <div className="ctf-kids-list">
-      {node.children.map((child) => {
+      {node.children.map((child, index) => {
         const thread = context.byId.get(child.thread.id);
         const item = context.memberItems.get(child.thread.id);
 
-        return item !== undefined ? (
-          <FeedMember key={child.thread.id} item={item} context={context} />
-        ) : thread === undefined ? null : (
-          <KidRow key={thread.id} node={child} thread={thread} context={context} />
+        const row =
+          item !== undefined ? (
+            <FeedMember item={item} context={context} />
+          ) : thread === undefined ? null : (
+            <KidRow node={child} thread={thread} context={context} />
+          );
+
+        if (row === null) return null;
+
+        return (
+          <Fragment key={child.thread.id}>
+            {showEarlierDivider && index === firstEarlierIndex ? (
+              <p className="ctf-kids-divider" data-continuation-divider="">
+                <span>Earlier</span>
+              </p>
+            ) : null}
+            {row}
+          </Fragment>
         );
       })}
     </div>
@@ -534,6 +560,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
           data-state={node.state}
           data-active={active}
           data-menu-open={menuOpen}
+          data-continuation={node.continuation ? "earlier" : undefined}
         >
           <a
             href={thread.href}
@@ -571,6 +598,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
               node.children.length === 0 ? null : (
                 <SubChatToggle
                   count={node.children.length}
+                  earlier={node.children.filter((child) => child.continuation).length}
                   fresh={node.newChildren}
                   expanded={context.expanded.has(thread.id)}
                   title={thread.displayTitle}
@@ -871,6 +899,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
         data-cursor={focused}
         data-active={context.activeThreadId === threadId}
         data-menu-open={menuOpen}
+        data-continuation={node?.continuation ? "earlier" : undefined}
         data-tag={tag?.id}
         data-wait-lane={wait?.lane}
         data-wait-in={wait === null ? undefined : (wait.in ?? "")}
@@ -1081,6 +1110,7 @@ function FeedRow({
         data-cursor={context.cursorKey === item.key}
         data-active={context.activeThreadId === threadId}
         data-menu-open={menuOpen}
+        data-continuation={node?.continuation ? "earlier" : undefined}
         data-tag={tag?.id}
         data-shelf-list={shelfRoot ? SHELF_SECTION.key : undefined}
         data-shelf-row={shelfRoot ? threadId : undefined}
