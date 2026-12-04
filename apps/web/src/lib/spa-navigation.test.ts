@@ -44,7 +44,9 @@ describe("isSpaPath", () => {
       "/explore/plugins/browser-automation",
       "/workflows",
       "/workflows/weekly-content-feed",
-      "/plugin-guide",
+      "/docs",
+      "/docs/plugins",
+      "/docs/plugins/composer",
       "/privacy",
       "/terms",
       "/imprint",
@@ -101,7 +103,10 @@ describe("resolveSpaTarget", () => {
     ).toBeNull();
     expect(
       resolveSpaTarget(
-        fakeAnchor({ href: "/features?view=all#chapters", currentHref: current }),
+        fakeAnchor({
+          href: "/features?view=all#chapters",
+          currentHref: current,
+        }),
         current,
       ),
     ).toBeNull();

@@ -107,6 +107,26 @@ server.once("error", (error) => {
 
 const seenBodies = [];
 
+async function assertRedirects(pairs) {
+  for (const [path, location] of pairs) {
+    const response = await fetch(new URL(path, origin), {
+      redirect: "manual",
+      signal: AbortSignal.timeout(3000),
+    });
+
+    await response.arrayBuffer();
+    assert.equal(response.status, 301, `${path} must redirect permanently`);
+
+    const target = new URL(response.headers.get("location") ?? "", origin);
+
+    assert.equal(
+      target.pathname + target.search,
+      location,
+      `${path} must redirect to ${location}`,
+    );
+  }
+}
+
 async function fetchPath(path, method = "GET", headers = {}) {
   const response = await fetch(new URL(path, origin), {
     method,
@@ -562,7 +582,27 @@ try {
     /Sitemap: https:\/\/omnyohq\.com\/sitemap\.xml/,
   );
 
-  const pages = ["/plugin-guide", "/privacy", guide];
+  const pages = [
+    "/docs",
+    "/docs/plugins",
+    "/docs/plugins/composer",
+    "/privacy",
+    guide,
+  ];
+
+  for (const path of ["/docs", "/docs/plugins", "/docs/plugins/composer"])
+    assert.ok(sitemap.includes(`<loc>https://omnyohq.com${path}</loc>`));
+
+  assert.doesNotMatch(sitemap, /\/plugin-guide/);
+
+  await assertRedirects([
+    ["/plugin-guide", "/docs/plugins"],
+    ["/plugin-guide?slide=composer", "/docs/plugins/composer"],
+    ["/plugin-guide?slide=app-shell-panel", "/docs/plugins/app-window"],
+  ]);
+
+  const unknownArea = await fetchPath("/docs/plugins/unknown-area");
+  assert.equal(unknownArea.status, 404, "an unknown docs area must 404");
 
   const pageHtml = await Promise.all(
     pages.map(async (path) => {
@@ -620,29 +660,13 @@ try {
     );
     assert.match(indexText, /<title>[^<]*Prompts, guides and plugins/);
 
-    for (const [path, location] of [
+    await assertRedirects([
       ["/explore", "/skills"],
       ["/explore?q=review", "/skills?q=review"],
       ["/explore?type=workflow", "/workflows"],
       ["/explore?type=connector", "/connectors"],
       ["/explore/skills", "/skills"],
-    ]) {
-      const response = await fetch(new URL(path, origin), {
-        redirect: "manual",
-        signal: AbortSignal.timeout(3000),
-      });
-
-      await response.arrayBuffer();
-      assert.equal(response.status, 301, `${path} must redirect permanently`);
-
-      const target = new URL(response.headers.get("location") ?? "", origin);
-
-      assert.equal(
-        target.pathname + target.search,
-        location,
-        `${path} must redirect to ${location}`,
-      );
-    }
+    ]);
 
     for (const path of ["/skills", "/connectors"]) {
       const response = await get(path);
@@ -981,7 +1005,7 @@ try {
   }
 
   console.log(
-    `PASS readiness, home, indexable, consent default, analytics proxy, guides, plugin guide, privacy, sitemap, linked assets, static files, latest.json, removed routes, ${workflowState} workflows and ${exploreState} explore${absentMarker === undefined ? "" : " with the absent marker checked"}`,
+    `PASS readiness, home, indexable, consent default, analytics proxy, guides, docs, privacy, sitemap, linked assets, static files, latest.json, removed routes, ${workflowState} workflows and ${exploreState} explore${absentMarker === undefined ? "" : " with the absent marker checked"}`,
   );
 } finally {
   server.kill("SIGTERM");

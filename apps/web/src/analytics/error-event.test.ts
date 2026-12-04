@@ -174,6 +174,9 @@ describe("server error events", () => {
   it.each([
     ["/", "home"],
     ["/features/remote-access", "features"],
+    ["/skills", "skills"],
+    ["/connectors", "connectors"],
+    ["/docs/plugins/composer", "docs"],
     ["/w/abc", "other"],
     ["/unknown", "other"],
   ])("puts %s in the %s section", (path, section) => {

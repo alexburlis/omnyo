@@ -30,8 +30,8 @@ describe("canonicalHref", () => {
     },
     {
       name: "a leaf page",
-      matches: [match("/"), match("/plugin-guide")],
-      href: "https://web.test/plugin-guide",
+      matches: [match("/"), match("/privacy")],
+      href: "https://web.test/privacy",
     },
     {
       name: "a trailing slash",

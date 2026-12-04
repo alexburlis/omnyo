@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { developerLinks } from "../docs/docs-areas";
 import { WorkflowNavigation } from "../workflow-catalog/navigation";
 import { guideMenu } from "./content-links";
 import { GITHUB_URL, MACOS_DOWNLOAD_URL, REPO_URL } from "./site";
@@ -33,14 +34,14 @@ describe("site navigation", () => {
     "links" in item ? item.links.map((link) => link.href) : [item.href],
   );
 
-  it("links features, every guide, the Plugin Guide, GitHub and the macOS download", () => {
+  it("links features, every guide, GitHub and the macOS download", () => {
     const html = renderToStaticMarkup(<SiteNav />);
 
     for (const menu of ["site-nav-links", "site-nav-sheet"]) {
       expect(hrefs(section(html, menu))).toEqual(
         menu === "site-nav-links"
-          ? ["/features", ...guideHrefs, "/plugin-guide", REPO_URL]
-          : ["/features", "/plugin-guide", ...guideHrefs, GITHUB_URL],
+          ? ["/features", ...guideHrefs, REPO_URL]
+          : ["/features", ...guideHrefs, GITHUB_URL],
       );
     }
 
@@ -68,7 +69,6 @@ describe("site navigation", () => {
       "/features",
       ...guideHrefs,
       "/workflows",
-      "/plugin-guide",
       REPO_URL,
     ]);
     expect(html).toContain(
@@ -88,11 +88,11 @@ describe("site navigation", () => {
 
   it("marks the current section and page", () => {
     const html = renderToStaticMarkup(
-      <SiteNav current="plugin-guide" path="/plugin-guide" />,
+      <SiteNav current="features" path="/features" />,
     );
 
     expect(html).toContain(
-      'class="is-current" href="/plugin-guide" aria-current="page">Plugin Guide',
+      'class="is-current" href="/features" aria-current="page">Features',
     );
 
     const guide = guideHrefs[0] ?? "";
@@ -126,9 +126,15 @@ describe("site footer", () => {
     expect(footer).not.toContain("iubenda");
     expect(footer).not.toMatch(/open source/iu);
 
-    for (const title of ["Product", "Guides"]) {
+    for (const title of ["Product", "Guides", "Docs"]) {
       expect(footer).toContain(`<h2 class="footer-title">${title}</h2>`);
     }
+
+    for (const link of developerLinks) {
+      expect(footer).toContain(`href="${link.href}">${link.label}</a>`);
+    }
+
+    expect(footer).not.toContain("plugin-guide");
 
     for (const dropped of DROPPED_LINKS) {
       expect(footer).not.toContain(dropped);

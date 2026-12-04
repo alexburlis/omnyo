@@ -21,7 +21,9 @@ describe("sitemapXml", () => {
 
     for (const path of [
       "/",
-      "/plugin-guide",
+      "/docs",
+      "/docs/plugins",
+      "/docs/plugins/composer",
       "/privacy",
       "/cookies",
       "/terms",

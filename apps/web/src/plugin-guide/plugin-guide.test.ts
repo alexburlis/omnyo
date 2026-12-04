@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 
 import { plainSurfaceCopy } from "omnyo-plugin-plugin-api-docs/surface-copy";
 import { SURFACE_GROUPS } from "omnyo-plugin-plugin-api-docs/surfaces";
+import { pluginDocAreaForSlide, pluginDocPath } from "../docs/docs-areas";
 import { PluginSurfaceIndex } from "./plugin-surface-index";
+
+function groupHref(groupId: string): string {
+  const area = pluginDocAreaForSlide(groupId);
+
+  if (!area) throw new Error(`No docs page for plugin area ${groupId}`);
+
+  return pluginDocPath(area);
+}
 
 const pluginsDir = new URL("../../../../plugins/", import.meta.url);
 
@@ -127,8 +136,7 @@ describe("Plugin Guide on the web", () => {
 
     const missing = [
       ...SURFACE_GROUPS.map(
-        (group) =>
-          `href="/plugin-guide?slide=${group.id}">${escape(group.title)}</a>`,
+        (group) => `href="${groupHref(group.id)}">${escape(group.title)}</a>`,
       ),
       ...surfaces.map(
         (surface) =>

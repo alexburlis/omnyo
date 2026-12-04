@@ -5,6 +5,11 @@ import {
   GROUP_BY_SURFACE_ID,
   type PluginSurface,
 } from "omnyo-plugin-plugin-api-docs/surfaces";
+import {
+  pluginDocAreaForSlide,
+  pluginDocPath,
+  pluginDocsPath,
+} from "../docs/docs-areas";
 import { BRAND_ICON_URL_BY_NAME } from "./plugin-directory";
 
 function renderBrandIcon(displayName: string) {
@@ -29,17 +34,16 @@ export function pluginSurfaceAgentPrompt(
   origin: string,
 ): string {
   const group = GROUP_BY_SURFACE_ID.get(surface.id);
-  const guideUrl = new URL("/plugin-guide", origin);
-
-  if (group) guideUrl.searchParams.set("slide", group.id);
+  const area = group ? pluginDocAreaForSlide(group.id) : undefined;
+  const guideUrl = new URL(area ? pluginDocPath(area) : pluginDocsPath, origin);
 
   return [
     `Build an Omnyo plugin that uses ${surface.title}.`,
     plainSurfaceCopy(surface.summary.replace(/ With this, a plugin can:$/, "")),
-    `Plugin Guide surface: ${surface.title} (${surface.id}).`,
+    `Plugin docs surface: ${surface.title} (${surface.id}).`,
     `Relevant @omnyo/plugin-sdk symbols: ${surface.apiSymbols.join(", ")}.`,
     "Use the omnyo-plugin-authoring skill. Start the plugin with `omnyo plugin new <name>`, which pins the @omnyo/plugin-sdk declarations from your Omnyo install. In an existing plugin, run `omnyo plugin types` to sync them.",
-    `Plugin Guide: ${guideUrl.href}`,
+    `Plugin docs: ${guideUrl.href}`,
   ].join("\n");
 }
 

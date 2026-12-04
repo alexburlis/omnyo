@@ -86,7 +86,10 @@ export function siteRoute(
 
   if (pathname === "/abuse") return "abuse";
 
-  if (pathname === "/plugin-guide") return "plugin_guide";
+  if (pathname === "/docs/plugins" || pathname.startsWith("/docs/plugins/"))
+    return "plugin_guide";
+
+  if (pathname === "/docs") return "docs";
 
   return "other";
 }

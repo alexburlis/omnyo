@@ -8,6 +8,7 @@ import { exploreCatalog } from "../explore/entries.server.js";
 import { marketplaceConnectors } from "../explore/marketplace.server.js";
 import { publicSkills } from "../explore/public-skill-catalog.server.js";
 import { marketplacePaths } from "../explore/marketplace.js";
+import { docsPaths } from "../docs/docs-areas.js";
 import { contentPaths } from "../landing/content-links.js";
 import { workflowCatalog } from "../workflow-catalog/entries.server.js";
 
@@ -67,7 +68,7 @@ export function sitemapXml(
 ): string {
   const paths = [
     "/",
-    "/plugin-guide",
+    ...docsPaths,
     "/privacy",
     "/cookies",
     "/terms",

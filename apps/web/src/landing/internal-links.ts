@@ -1,4 +1,5 @@
 import { comparisonPaths } from "../compare/comparisons";
+import { docsPaths } from "../docs/docs-areas";
 import { featurePaths } from "../features/features";
 
 const GUIDE_FILES = Object.keys(import.meta.glob("../guides/pages/*.meta.ts"));
@@ -14,7 +15,7 @@ const SERVED = new Set([
   "/privacy",
   "/terms",
   "/imprint",
-  "/plugin-guide",
+  ...docsPaths,
   ...featurePaths(),
   ...comparisonPaths(),
   ...[...guideSlugs].map((slug) => `/guides/${slug}`),

@@ -1,0 +1,188 @@
+.docs-main {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: 0 clamp(16px, 4vw, 28px) 72px;
+}
+
+.docs-head {
+  max-width: 760px;
+  padding: clamp(40px, 6vw, 80px) 0 clamp(24px, 3vw, 40px);
+}
+
+.docs-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 18px;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.docs-crumbs a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+}
+
+.docs-crumbs a:hover {
+  color: var(--fg);
+}
+
+.docs-head h1 {
+  font-family: var(--display);
+  font-size: clamp(38px, 5.4vw, 62px);
+  line-height: 1;
+  font-weight: 720;
+  letter-spacing: -0.045em;
+  color: var(--heading);
+}
+
+.docs-lead {
+  margin-top: 16px;
+  max-width: 620px;
+  color: var(--dim);
+  font-size: clamp(17px, 1.5vw, 19px);
+  line-height: 1.5;
+}
+
+.docs-section {
+  margin-top: 48px;
+}
+
+.docs-section > h2 {
+  font-family: var(--display);
+  font-size: clamp(24px, 2.6vw, 32px);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--heading);
+}
+
+.docs-section > p {
+  margin-top: 8px;
+  max-width: 620px;
+  color: var(--dim);
+  font-size: 15px;
+}
+
+.docs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.docs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--fg);
+  transition: border-color 0.15s var(--ease);
+}
+
+.docs-card:hover {
+  border-color: var(--border);
+}
+
+.docs-card-title {
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--heading);
+}
+
+.docs-card-text {
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.docs-steps {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  max-width: 760px;
+  counter-reset: docs-step;
+}
+
+.docs-steps li {
+  counter-increment: docs-step;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.docs-steps li::before {
+  content: counter(docs-step);
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--surface-recessed);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.docs-steps p {
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 28px;
+}
+
+.docs-steps code,
+.docs-code {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+
+.docs-steps pre {
+  overflow-x: auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--surface-recessed);
+  color: var(--fg);
+}
+
+.docs-note {
+  margin-top: 18px;
+  max-width: 760px;
+  color: var(--dim);
+  font-size: 15px;
+}
+
+.docs-note code {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: var(--fg);
+}
+
+.docs-map {
+  margin-top: 20px;
+  scroll-margin-top: 24px;
+}
+
+.docs-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 16px;
+}
+
+.docs-links a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+}
+
+.docs-links a:hover {
+  text-decoration-color: currentColor;
+}

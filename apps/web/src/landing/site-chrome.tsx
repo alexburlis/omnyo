@@ -29,6 +29,7 @@ import { SWITCH_GUIDES, TOPIC_GUIDES } from "./site-links";
 import { ThemeToggle } from "./theme-toggle";
 
 import { comparisonMetas, comparisonPath } from "../compare/comparisons";
+import { developerLinks } from "../docs/docs-areas";
 import { marketplacePaths } from "../explore/marketplace";
 import { ExploreNavigation } from "../explore/navigation";
 import { featureGroups, getFeatureMeta } from "../features/features";
@@ -41,12 +42,9 @@ export type SiteSection =
   | "explore"
   | "skills"
   | "workflows"
-  | "connectors"
-  | "plugin-guide";
+  | "connectors";
 
 const FEATURES_PATH = "/features";
-
-const PLUGIN_GUIDE_PATH = "/plugin-guide";
 
 const NAV_HIDE_AFTER = 240;
 
@@ -249,12 +247,6 @@ function primaryLinks(
     label: "Workflows",
   };
 
-  const pluginGuide: SectionTarget = {
-    section: "plugin-guide",
-    href: PLUGIN_GUIDE_PATH,
-    label: "Plugin Guide",
-  };
-
   if (showExplore) {
     return [
       features,
@@ -265,13 +257,10 @@ function primaryLinks(
         href: marketplacePaths.connector,
         label: "Connectors",
       },
-      pluginGuide,
     ];
   }
 
-  return showWorkflows
-    ? [features, workflows, pluginGuide]
-    : [features, pluginGuide];
+  return showWorkflows ? [features, workflows] : [features];
 }
 
 function inCurrentSection(section: SiteSection, current?: SiteSection) {
@@ -679,6 +668,18 @@ export function SiteFooter({
               </div>
             )}
             <GuideAndSwitchCols headClass={headClass} />
+            <div>
+              <p className={headClass}>Docs</p>
+              {developerLinks.map((link) => (
+                <a
+                  href={link.href}
+                  key={link.href}
+                  aria-current={current === link.href ? "page" : undefined}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
             <LegalColumn
               headClass={headClass}
               buttonClass={variant === "feature" ? "fx-foot-button" : undefined}
@@ -727,6 +728,9 @@ export function SiteFooter({
           </FooterColumn>
           <FooterColumn title="Guides">
             <FooterLinks links={guideFooterLinks()} current={current} />
+          </FooterColumn>
+          <FooterColumn title="Docs">
+            <FooterLinks links={developerLinks} current={current} />
           </FooterColumn>
           <FooterColumn title="Legal">
             <FooterLinks links={SITE_LEGAL_LINKS} current={current} />

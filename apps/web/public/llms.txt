@@ -35,4 +35,4 @@
 - [Codex vs Claude Code](https://omnyohq.com/compare/codex-vs-claude-code)
 - [Use Claude Code and Codex together](https://omnyohq.com/guides/claude-code-and-codex-together)
 - [Keep working from anywhere](https://omnyohq.com/guides/work-from-anywhere)
-- [Plugin guide](https://omnyohq.com/plugin-guide)
+- [Build an Omnyo plugin](https://omnyohq.com/docs/plugins)

@@ -20,6 +20,7 @@ import { Route as SitemapDotxmlRouteImport } from "./routes/sitemap[.]xml";
 import { Route as TermsRouteImport } from "./routes/terms";
 import { Route as CompareSlugRouteImport } from "./routes/compare.$slug";
 import { Route as ConnectorsIndexRouteImport } from "./routes/connectors.index";
+import { Route as DocsIndexRouteImport } from "./routes/docs.index";
 import { Route as ExploreIndexRouteImport } from "./routes/explore.index";
 import { Route as ExploreCatalogDotjsonRouteImport } from "./routes/explore.catalog[.]json";
 import { Route as ExploreMarketplaceDotjsonRouteImport } from "./routes/explore.marketplace[.]json";
@@ -31,6 +32,8 @@ import { Route as WShareIdRouteImport } from "./routes/w.$shareId";
 import { Route as WorkflowsIndexRouteImport } from "./routes/workflows.index";
 import { Route as WorkflowsSlugRouteImport } from "./routes/workflows.$slug";
 import { Route as ApiV0HealthRouteImport } from "./routes/api.v0.health";
+import { Route as DocsPluginsIndexRouteImport } from "./routes/docs.plugins.index";
+import { Route as DocsPluginsAreaRouteImport } from "./routes/docs.plugins.$area";
 import { Route as ExplorePluginsSlugRouteImport } from "./routes/explore.plugins.$slug";
 import { Route as ExplorePromptsSlugRouteImport } from "./routes/explore.prompts.$slug";
 import { Route as ExploreSkillsIndexRouteImport } from "./routes/explore.skills.index";
@@ -99,6 +102,11 @@ const ConnectorsIndexRoute = ConnectorsIndexRouteImport.update({
   path: "/connectors/",
   getParentRoute: () => rootRouteImport,
 } as any);
+const DocsIndexRoute = DocsIndexRouteImport.update({
+  id: "/docs/",
+  path: "/docs/",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const ExploreIndexRoute = ExploreIndexRouteImport.update({
   id: "/explore/",
   path: "/explore/",
@@ -153,6 +161,16 @@ const WorkflowsSlugRoute = WorkflowsSlugRouteImport.update({
 const ApiV0HealthRoute = ApiV0HealthRouteImport.update({
   id: "/api/v0/health",
   path: "/api/v0/health",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const DocsPluginsIndexRoute = DocsPluginsIndexRouteImport.update({
+  id: "/docs/plugins/",
+  path: "/docs/plugins/",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const DocsPluginsAreaRoute = DocsPluginsAreaRouteImport.update({
+  id: "/docs/plugins/$area",
+  path: "/docs/plugins/$area",
   getParentRoute: () => rootRouteImport,
 } as any);
 const ExplorePluginsSlugRoute = ExplorePluginsSlugRouteImport.update({
@@ -239,16 +257,19 @@ export interface FileRoutesByFullPath {
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/connectors/": typeof ConnectorsIndexRoute;
+  "/docs/": typeof DocsIndexRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
   "/skills/": typeof SkillsIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
+  "/docs/plugins/$area": typeof DocsPluginsAreaRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
   "/explore/prompts/$slug": typeof ExplorePromptsSlugRoute;
   "/explore/skills/$slug": typeof ExploreSkillsSlugRoute;
   "/explore/skills/catalog.json": typeof ExploreSkillsCatalogDotjsonRoute;
   "/workflows/$slug/preview.png": typeof WorkflowsSlugPreviewDotpngRoute;
+  "/docs/plugins/": typeof DocsPluginsIndexRoute;
   "/explore/skills/": typeof ExploreSkillsIndexRoute;
   "/explore/prompts/$slug/text": typeof ExplorePromptsSlugTextRoute;
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
@@ -275,16 +296,19 @@ export interface FileRoutesByTo {
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/connectors": typeof ConnectorsIndexRoute;
+  "/docs": typeof DocsIndexRoute;
   "/explore": typeof ExploreIndexRoute;
   "/features": typeof FeaturesIndexRoute;
   "/skills": typeof SkillsIndexRoute;
   "/workflows": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
+  "/docs/plugins/$area": typeof DocsPluginsAreaRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
   "/explore/prompts/$slug": typeof ExplorePromptsSlugRoute;
   "/explore/skills/$slug": typeof ExploreSkillsSlugRoute;
   "/explore/skills/catalog.json": typeof ExploreSkillsCatalogDotjsonRoute;
   "/workflows/$slug/preview.png": typeof WorkflowsSlugPreviewDotpngRoute;
+  "/docs/plugins": typeof DocsPluginsIndexRoute;
   "/explore/skills": typeof ExploreSkillsIndexRoute;
   "/explore/prompts/$slug/text": typeof ExplorePromptsSlugTextRoute;
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
@@ -312,16 +336,19 @@ export interface FileRoutesById {
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/connectors/": typeof ConnectorsIndexRoute;
+  "/docs/": typeof DocsIndexRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
   "/skills/": typeof SkillsIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
+  "/docs/plugins/$area": typeof DocsPluginsAreaRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
   "/explore/prompts/$slug": typeof ExplorePromptsSlugRoute;
   "/explore/skills/$slug": typeof ExploreSkillsSlugRoute;
   "/explore/skills/catalog.json": typeof ExploreSkillsCatalogDotjsonRoute;
   "/workflows/$slug_/preview.png": typeof WorkflowsSlugPreviewDotpngRoute;
+  "/docs/plugins/": typeof DocsPluginsIndexRoute;
   "/explore/skills/": typeof ExploreSkillsIndexRoute;
   "/explore/prompts/$slug_/text": typeof ExplorePromptsSlugTextRoute;
   "/explore/skills/source/$slug": typeof ExploreSkillsSourceSlugRoute;
@@ -350,16 +377,19 @@ export interface FileRouteTypes {
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/connectors/"
+    | "/docs/"
     | "/explore/"
     | "/features/"
     | "/skills/"
     | "/workflows/"
     | "/api/v0/health"
+    | "/docs/plugins/$area"
     | "/explore/plugins/$slug"
     | "/explore/prompts/$slug"
     | "/explore/skills/$slug"
     | "/explore/skills/catalog.json"
     | "/workflows/$slug/preview.png"
+    | "/docs/plugins/"
     | "/explore/skills/"
     | "/explore/prompts/$slug/text"
     | "/explore/skills/source/$slug"
@@ -386,16 +416,19 @@ export interface FileRouteTypes {
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/connectors"
+    | "/docs"
     | "/explore"
     | "/features"
     | "/skills"
     | "/workflows"
     | "/api/v0/health"
+    | "/docs/plugins/$area"
     | "/explore/plugins/$slug"
     | "/explore/prompts/$slug"
     | "/explore/skills/$slug"
     | "/explore/skills/catalog.json"
     | "/workflows/$slug/preview.png"
+    | "/docs/plugins"
     | "/explore/skills"
     | "/explore/prompts/$slug/text"
     | "/explore/skills/source/$slug"
@@ -422,16 +455,19 @@ export interface FileRouteTypes {
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/connectors/"
+    | "/docs/"
     | "/explore/"
     | "/features/"
     | "/skills/"
     | "/workflows/"
     | "/api/v0/health"
+    | "/docs/plugins/$area"
     | "/explore/plugins/$slug"
     | "/explore/prompts/$slug"
     | "/explore/skills/$slug"
     | "/explore/skills/catalog.json"
     | "/workflows/$slug_/preview.png"
+    | "/docs/plugins/"
     | "/explore/skills/"
     | "/explore/prompts/$slug_/text"
     | "/explore/skills/source/$slug"
@@ -459,16 +495,19 @@ export interface RootRouteChildren {
   WShareIdRoute: typeof WShareIdRoute;
   WorkflowsSlugRoute: typeof WorkflowsSlugRoute;
   ConnectorsIndexRoute: typeof ConnectorsIndexRoute;
+  DocsIndexRoute: typeof DocsIndexRoute;
   ExploreIndexRoute: typeof ExploreIndexRoute;
   FeaturesIndexRoute: typeof FeaturesIndexRoute;
   SkillsIndexRoute: typeof SkillsIndexRoute;
   WorkflowsIndexRoute: typeof WorkflowsIndexRoute;
   ApiV0HealthRoute: typeof ApiV0HealthRoute;
+  DocsPluginsAreaRoute: typeof DocsPluginsAreaRoute;
   ExplorePluginsSlugRoute: typeof ExplorePluginsSlugRoute;
   ExplorePromptsSlugRoute: typeof ExplorePromptsSlugRoute;
   ExploreSkillsSlugRoute: typeof ExploreSkillsSlugRoute;
   ExploreSkillsCatalogDotjsonRoute: typeof ExploreSkillsCatalogDotjsonRoute;
   WorkflowsSlugPreviewDotpngRoute: typeof WorkflowsSlugPreviewDotpngRoute;
+  DocsPluginsIndexRoute: typeof DocsPluginsIndexRoute;
   ExploreSkillsIndexRoute: typeof ExploreSkillsIndexRoute;
   ExplorePromptsSlugTextRoute: typeof ExplorePromptsSlugTextRoute;
   ExploreSkillsSourceSlugRoute: typeof ExploreSkillsSourceSlugRoute;
@@ -557,6 +596,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ConnectorsIndexRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/docs/": {
+      id: "/docs/";
+      path: "/docs";
+      fullPath: "/docs/";
+      preLoaderRoute: typeof DocsIndexRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/explore/": {
       id: "/explore/";
       path: "/explore";
@@ -632,6 +678,20 @@ declare module "@tanstack/react-router" {
       path: "/api/v0/health";
       fullPath: "/api/v0/health";
       preLoaderRoute: typeof ApiV0HealthRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/docs/plugins/": {
+      id: "/docs/plugins/";
+      path: "/docs/plugins";
+      fullPath: "/docs/plugins/";
+      preLoaderRoute: typeof DocsPluginsIndexRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/docs/plugins/$area": {
+      id: "/docs/plugins/$area";
+      path: "/docs/plugins/$area";
+      fullPath: "/docs/plugins/$area";
+      preLoaderRoute: typeof DocsPluginsAreaRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/explore/plugins/$slug": {
@@ -739,16 +799,19 @@ const rootRouteChildren: RootRouteChildren = {
   WShareIdRoute: WShareIdRoute,
   WorkflowsSlugRoute: WorkflowsSlugRoute,
   ConnectorsIndexRoute: ConnectorsIndexRoute,
+  DocsIndexRoute: DocsIndexRoute,
   ExploreIndexRoute: ExploreIndexRoute,
   FeaturesIndexRoute: FeaturesIndexRoute,
   SkillsIndexRoute: SkillsIndexRoute,
   WorkflowsIndexRoute: WorkflowsIndexRoute,
   ApiV0HealthRoute: ApiV0HealthRoute,
+  DocsPluginsAreaRoute: DocsPluginsAreaRoute,
   ExplorePluginsSlugRoute: ExplorePluginsSlugRoute,
   ExplorePromptsSlugRoute: ExplorePromptsSlugRoute,
   ExploreSkillsSlugRoute: ExploreSkillsSlugRoute,
   ExploreSkillsCatalogDotjsonRoute: ExploreSkillsCatalogDotjsonRoute,
   WorkflowsSlugPreviewDotpngRoute: WorkflowsSlugPreviewDotpngRoute,
+  DocsPluginsIndexRoute: DocsPluginsIndexRoute,
   ExploreSkillsIndexRoute: ExploreSkillsIndexRoute,
   ExplorePromptsSlugTextRoute: ExplorePromptsSlugTextRoute,
   ExploreSkillsSourceSlugRoute: ExploreSkillsSourceSlugRoute,

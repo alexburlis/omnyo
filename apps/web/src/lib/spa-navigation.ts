@@ -18,6 +18,7 @@ const SPA_PREFIXES = [
   "/compare/",
   "/explore/",
   "/workflows/",
+  "/docs/",
 ] as const;
 
 const SPA_EXACT = new Set([
@@ -27,7 +28,7 @@ const SPA_EXACT = new Set([
   "/skills",
   "/workflows",
   "/connectors",
-  "/plugin-guide",
+  "/docs",
   "/privacy",
   "/terms",
   "/imprint",

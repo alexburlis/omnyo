@@ -17,6 +17,7 @@ export const siteUsageRoutes = [
   "imprint",
   "abuse",
   "plugin_guide",
+  "docs",
   "other",
 ] as const;
 

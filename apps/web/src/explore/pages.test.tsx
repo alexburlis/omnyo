@@ -578,7 +578,7 @@ describe("Explore navigation", () => {
     expect(nav).toContain('href="/skills"');
     expect(nav).toContain('href="/connectors"');
     expect(nav).not.toContain('href="/explore"');
-    expect(nav).toContain('href="/plugin-guide"');
+    expect(nav).not.toContain('href="/plugin-guide"');
     expect(footer).toContain('href="/skills" aria-current="page"');
     expect(footer).toContain('href="/workflows"');
     expect(footer).toContain('href="/connectors"');

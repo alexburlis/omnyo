@@ -976,7 +976,7 @@ body:has(.lab-open-5) {
 
 .lab-open-5 .foot-cols {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 32px;
 }
 
