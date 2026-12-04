@@ -1,4 +1,5 @@
-.sd-page {
+.sd-page,
+.sd-modal-backdrop {
   --sd-ink: var(--ink);
   --sd-canvas: var(--canvas);
   --sd-muted: var(--muted-foreground);
@@ -8,6 +9,9 @@
   --sd-selected: color-mix(in oklab, var(--sd-ink) 12%, transparent);
   --sd-side: color-mix(in oklch, var(--sd-ink) 2%, var(--sd-canvas));
   --sd-inverse: var(--sd-canvas);
+}
+
+.sd-page {
   container: skill-library / inline-size;
   position: relative;
   display: flex;
@@ -22,36 +26,36 @@
   font-size: var(--text-sm);
 }
 
-:where(.sd-page) *,
-:where(.sd-page) *::before,
-:where(.sd-page) *::after {
+:where(.sd-page, .sd-modal-backdrop) *,
+:where(.sd-page, .sd-modal-backdrop) *::before,
+:where(.sd-page, .sd-modal-backdrop) *::after {
   box-sizing: border-box;
 }
 
-:where(.sd-page) h2,
-:where(.sd-page) h3,
-:where(.sd-page) p,
-:where(.sd-page) dl {
+:where(.sd-page, .sd-modal-backdrop) h2,
+:where(.sd-page, .sd-modal-backdrop) h3,
+:where(.sd-page, .sd-modal-backdrop) p,
+:where(.sd-page, .sd-modal-backdrop) dl {
   margin: 0;
 }
 
-:where(.sd-page) :focus-visible {
+:where(.sd-page, .sd-modal-backdrop) :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 
-:where(.sd-page) [data-icon-root] {
+:where(.sd-page, .sd-modal-backdrop) [data-icon-root] {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
 }
 
-:where(.sd-page) button {
+:where(.sd-page, .sd-modal-backdrop) button {
   cursor: pointer;
 }
 
-:where(.sd-page) button:disabled,
-:where(.sd-page) select:disabled {
+:where(.sd-page, .sd-modal-backdrop) button:disabled,
+:where(.sd-page, .sd-modal-backdrop) select:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -642,7 +646,8 @@
 
 .sd-form input:not([type="checkbox"]),
 .sd-form textarea,
-.sd-page select {
+.sd-page select,
+.sd-modal-backdrop select {
   display: block;
   min-width: 0;
   width: 100%;
@@ -1402,4 +1407,138 @@
 
 .sd-pane[hidden] {
   display: none;
+}
+
+@keyframes sd-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sd-shimmer {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.sd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 0.44);
+  backdrop-filter: blur(4px);
+}
+
+.sd-modal-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(82dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--sd-line);
+  border-radius: 14px;
+  background: var(--sd-canvas);
+  color: var(--sd-ink);
+  font-size: var(--text-sm);
+  box-shadow: var(--material-shadow-float, 0 24px 64px -16px rgb(0 0 0 / 0.45));
+  overflow: hidden;
+  animation: sd-modal-in 140ms var(--motion-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.sd-modal-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sd-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--sd-faint);
+  background: var(--sd-canvas);
+  flex-shrink: 0;
+}
+
+.sd-modal-header .sd-pack-header {
+  min-width: 0;
+  flex: 1;
+}
+
+.sd-modal-header .sd-summary {
+  margin-bottom: 4px;
+}
+
+.sd-modal-close {
+  flex-shrink: 0;
+  margin-top: -2px;
+  margin-right: -4px;
+  color: var(--sd-muted);
+}
+
+.sd-modal-close:hover {
+  color: var(--sd-ink);
+}
+
+.sd-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+
+.sd-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--sd-faint);
+  background: var(--sd-side);
+  flex-shrink: 0;
+}
+
+.sd-modal-footer .sd-pack-cta {
+  width: 100%;
+  margin: 0;
+}
+
+.sd-pack-skeleton {
+  display: grid;
+  gap: 8px;
+}
+
+.sd-pack-skeleton-row {
+  height: 46px;
+  border: 1px solid var(--sd-faint);
+  border-radius: 8px;
+  background: var(--sd-hover);
+  animation: sd-shimmer 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-modal-dialog {
+    animation: none;
+  }
+
+  .sd-pack-skeleton-row {
+    animation: none;
+  }
 }

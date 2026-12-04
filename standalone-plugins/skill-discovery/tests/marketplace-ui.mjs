@@ -50,6 +50,9 @@ for (const name of [
   "HTMLButtonElement",
   "Node",
   "MutationObserver",
+  "Event",
+  "CustomEvent",
+  "KeyboardEvent",
   "getComputedStyle",
 ])
   Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
@@ -64,9 +67,19 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const { loadPluginApp, renderSlot } = await import("@omnyo/plugin-sdk/testing/app");
 
-const { fireEvent } = await import(pathToFileURL(testingLibraryPath).href);
+const { act, fireEvent } = await import(pathToFileURL(testingLibraryPath).href);
+
+const reactMod = await import("react");
+
+const reactDomMod = await import("react-dom");
 
 globalThis.__omnyoPluginRuntime = {
+  react: reactMod,
+  reactDom: {
+    ...reactDomMod,
+    default: reactDomMod.default ?? reactDomMod,
+    createPortal: reactDomMod.createPortal,
+  },
   jsxRuntime: await import("react/jsx-runtime"),
   sonner: await import("sonner"),
   zod: await import("zod"),
@@ -418,6 +431,100 @@ try {
   URL.revokeObjectURL = revokeObjectURL;
   window.HTMLAnchorElement.prototype.click = originalClick;
   library.lifecycle.unmount();
+}
+
+const overlayRegistration = app.appOverlays.find((entry) => entry.id === "skill-pack-import");
+
+assert.ok(
+  overlayRegistration,
+  "The actual built plugin registers the skill-pack-import app overlay.",
+);
+
+let desktopListener = null;
+
+window.omnyoDesktop = {
+  onOpenSkillPackImport(listener) {
+    desktopListener = listener;
+
+    return () => {
+      if (desktopListener === listener) desktopListener = null;
+    };
+  },
+};
+
+const overlaySlot = renderSlot(
+  overlayRegistration,
+  {},
+  {
+    rpc: {
+      packReview: (input) => ({
+        ...input,
+        scope: input.scope ?? "global",
+        reviewId: "84d391db-e26c-4dbe-94a9-92fbb92478ac",
+        digest: "b".repeat(64),
+        destination: "available",
+        receipt: null,
+        workspacePath: input.scope === "project" ? "/work" : "/omnyo-data/skills",
+        pack: {
+          schemaVersion: 1,
+          title: "SEO Skills",
+          description: "All 32 SEO skills from Illyism/seo-skills.",
+          publisher: "omnyo",
+          slug: "seo-skills",
+          version: "1.0.0",
+          license: "MIT",
+          skills: [{ id: "seo-audit", files: [{ path: "SKILL.md", content: markdown }] }],
+          prompts: [],
+        },
+      }),
+    },
+    sdk: {
+      projects: { list: async () => [personalProject, checkoutProject] },
+      environments: { list: async () => [] },
+      skills: { list: async () => ({ skills: [] }) },
+    },
+  },
+);
+
+try {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.ok(desktopListener, "Overlay subscribes to desktop skill pack import IPC.");
+  assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
+
+  await act(async () => {
+    desktopListener({ kind: "import", slug: "seo-skills", digest: "b".repeat(64) });
+  });
+
+  const dialog = await overlaySlot.findByRole("dialog");
+  assert.equal(dialog.getAttribute("aria-modal"), "true");
+  const portalBackdrop = dialog.parentElement;
+  assert.equal(portalBackdrop.hasAttribute("data-omnyo-portaled-overlay"), true);
+  assert.equal(portalBackdrop.getAttribute("data-omnyo-plugin"), "test-plugin");
+  assert.equal(window[Symbol.for("omnyo.browser-dimming-modal-count.v1")], 1);
+
+  await overlaySlot.findByRole("button", { name: "Install skill globally" });
+
+  const overlayReview = overlaySlot.inspection.rpcCalls.find(
+    (call) => call.method === "packReview",
+  );
+
+  assert.equal(overlayReview.input.projectId, "proj_personal");
+  assert.equal(overlayReview.input.scope, "global");
+
+  fireEvent.click(overlaySlot.getByRole("radio", { name: /^Project\b/iu }));
+  await overlaySlot.findByRole("button", { name: "Install skill in Test workspace" });
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
+  assert.equal(window[Symbol.for("omnyo.browser-dimming-modal-count.v1")], 0);
+  assert.equal(overlaySlot.inspection.navigateCalls.length, 0);
+} finally {
+  delete window.omnyoDesktop;
+  overlaySlot.lifecycle.unmount();
 }
 
 dom.window.close();

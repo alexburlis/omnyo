@@ -515,3 +515,83 @@ test("createPackService supports Personal global destinations without host RPC a
     /workspace changed/u,
   );
 });
+
+test("createPackService caches immutable published artifacts across destination switches and skips caching failures", async (t) => {
+  const globalDir = await workspace(t);
+  const projectDir = await workspace(t);
+  const personal = { id: "proj_personal", name: "Personal", kind: "personal", sources: [] };
+
+  const standard = {
+    id: "proj_standard",
+    name: "Workspace",
+    kind: "standard",
+    sources: [{ isDefault: true, path: projectDir, hostId: "test-host" }],
+  };
+
+  let fetchCalls = 0;
+  let shouldFail = true;
+
+  const mockFetch = async () => {
+    fetchCalls += 1;
+
+    if (shouldFail) {
+      return new Response("Unavailable", { status: 503 });
+    }
+
+    return new Response(artifact.text, { status: 200 });
+  };
+
+  const api = {
+    server: { experimental_dataDir: globalDir },
+    sdk: {
+      projects: {
+        get: async ({ projectId }) => (projectId === personal.id ? personal : standard),
+      },
+      environments: {
+        get: async () => {
+          throw new Error("unexpected environment lookup");
+        },
+      },
+    },
+    hosts: {
+      experimental_client: () => ({
+        call: async (method, input) =>
+          method === "inspect" ? inspectPackDestination(input) : installPackFiles(input),
+      }),
+    },
+  };
+
+  const packs = createPackService(api, mockFetch);
+
+  await assert.rejects(
+    packs.review({
+      projectId: personal.id,
+      environmentId: null,
+      scope: "global",
+      source: { kind: "published", slug: fixture.slug, digest: artifact.digest },
+    }),
+    /unavailable/u,
+  );
+  assert.equal(fetchCalls, 1);
+
+  shouldFail = false;
+
+  const [firstGlobal, secondProject] = await Promise.all([
+    packs.review({
+      projectId: personal.id,
+      environmentId: null,
+      scope: "global",
+      source: { kind: "published", slug: fixture.slug, digest: artifact.digest },
+    }),
+    packs.review({
+      projectId: standard.id,
+      environmentId: null,
+      scope: "project",
+      source: { kind: "published", slug: fixture.slug, digest: artifact.digest },
+    }),
+  ]);
+
+  assert.equal(fetchCalls, 2);
+  assert.equal(firstGlobal.scope, "global");
+  assert.equal(secondProject.scope, "project");
+});

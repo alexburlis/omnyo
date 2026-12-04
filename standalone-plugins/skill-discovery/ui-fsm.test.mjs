@@ -200,6 +200,7 @@ test("PackExplorer FSM enforces ticket and scope gating and preserves previous r
     error: "Stale error",
   });
   assert.equal(state.kind, "reviewing");
+  assert.equal(packFlowTransition(state, { type: "cancel", source }).kind, "awaiting_workspace");
 
   state = packFlowTransition(state, {
     type: "review_succeeded",

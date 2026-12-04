@@ -1,6 +1,7 @@
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
 import { SkillLibraryPage } from "./library-page";
 import { CuratedPicker, curatedPopupId } from "./curated-picker";
+import { SkillPackImportOverlay } from "./pack-import-popover";
 import "./app.css";
 
 type IconArtworkProps = { className?: string };
@@ -63,5 +64,9 @@ export default definePluginApp((app) => {
     icon: "skill-discovery-library",
     path: "browse",
     component: SkillLibraryPage,
+  });
+  app.slots.experimental_appOverlay({
+    id: "skill-pack-import",
+    component: SkillPackImportOverlay,
   });
 });

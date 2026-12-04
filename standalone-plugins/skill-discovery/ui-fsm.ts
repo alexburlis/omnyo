@@ -287,7 +287,7 @@ export function packFlowTransition(state: PackFlowState, event: PackFlowEvent): 
         error: event.error,
       };
     case "cancel":
-      if (state.kind === "installing" || state.kind === "reviewing") return state;
+      if (state.kind === "installing") return state;
 
       return initialPackFlow(event.source);
     default:

@@ -34,6 +34,7 @@ import {
 } from "./library-view";
 import type { InstalledSource, LibraryRow } from "./library-view";
 import { linkedReview, PackExplorer, PackExportForm, type PackInput } from "./pack-explorer";
+import { openCollectionDetailSchema, openCollectionEvent } from "./pack-import-popover";
 import { MarketplacePage } from "./marketplace-page";
 import { skillFileSource } from "./markdown-import";
 import { maxPackBytes } from "./pack";
@@ -763,6 +764,25 @@ export function SkillLibraryPage({ subPath }: PluginNavPanelProps) {
     dispatchFileImport({ type: "set_source", source });
   }
 
+  useEffect(() => {
+    const handleOpenCollection = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const parsed = openCollectionDetailSchema.safeParse(event.detail);
+
+      if (!parsed.success) return;
+      clearFileImport();
+      state.setWorkspace({
+        projectId: parsed.data.projectId,
+        environmentId: parsed.data.environmentId,
+      });
+      state.reload();
+    };
+
+    window.addEventListener(openCollectionEvent, handleOpenCollection);
+
+    return () => window.removeEventListener(openCollectionEvent, handleOpenCollection);
+  }, [state]);
+
   const initialMountKey = useRef<string | null>(null);
 
   if (state.workspace.projectId !== null && initialMountKey.current === null) {
@@ -974,6 +994,25 @@ function WorkspaceLibrary({
       console.warn("Could not save Skills preferences.");
     }
   }, [storageKey, preferences, projectId]);
+
+  useEffect(() => {
+    const handleOpenCollection = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const parsed = openCollectionDetailSchema.safeParse(event.detail);
+
+      if (!parsed.success) return;
+      setPreferences((current) => ({
+        ...current,
+        section: { kind: "collection", id: parsed.data.collectionId },
+        rowKey: null,
+      }));
+      setVersion((value) => value + 1);
+    };
+
+    window.addEventListener(openCollectionEvent, handleOpenCollection);
+
+    return () => window.removeEventListener(openCollectionEvent, handleOpenCollection);
+  }, []);
 
   useEffect(() => {
     if (projectId === null) return;

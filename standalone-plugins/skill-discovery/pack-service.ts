@@ -30,6 +30,18 @@ const reviewTtl = 15 * 60 * 1000;
 
 const maximumReviews = 24;
 
+const artifactCacheTtlMs = 15 * 60 * 1000;
+
+const maximumCachedArtifacts = 24;
+
+type CachedArtifactEntry = {
+  artifact: PackArtifact;
+  pack: SkillPack;
+  expires: number;
+};
+
+type RemotePackSource = Extract<ReviewRequest["source"], { kind: "published" | "marketplace" }>;
+
 type Workspace = { projectId: string; environmentId: string | null };
 
 type ReviewRequest = z.infer<typeof packReviewInput>;
@@ -233,16 +245,83 @@ function samePackTarget(left: PackTarget, right: PackTarget): boolean {
   return false;
 }
 
-export function createPackService(api: PluginApi) {
+export function createPackService(api: PluginApi, request: typeof fetch = fetch) {
   const host = api.hosts.experimental_client({ contract: packHostContract });
   const reviews = new Map<string, Review>();
+  const cachedArtifacts = new Map<string, CachedArtifactEntry>();
+  const inFlightArtifacts = new Map<string, Promise<CachedArtifactEntry>>();
+
+  async function resolveRemoteArtifact(source: RemotePackSource): Promise<CachedArtifactEntry> {
+    const cacheKey = `${source.kind}:${source.slug}:${source.digest}`;
+    const now = Date.now();
+    const cached = cachedArtifacts.get(cacheKey);
+
+    if (cached) {
+      if (cached.expires > now) {
+        cachedArtifacts.delete(cacheKey);
+        cachedArtifacts.set(cacheKey, cached);
+
+        return cached;
+      }
+
+      cachedArtifacts.delete(cacheKey);
+    }
+
+    const pending = inFlightArtifacts.get(cacheKey);
+
+    if (pending) return pending;
+
+    const load = (async (): Promise<CachedArtifactEntry> => {
+      const artifact = await loadPackArtifact(source, request);
+      const pack = decodeSkillPack(artifact);
+
+      if (
+        source.kind === "published" &&
+        (pack.slug !== source.slug || pack.publisher !== "omnyo")
+      ) {
+        throw new Error("The published pack identity does not match the selected listing.");
+      }
+
+      const loadedAt = Date.now();
+
+      for (const [key, item] of cachedArtifacts) {
+        if (item.expires <= loadedAt) cachedArtifacts.delete(key);
+      }
+
+      while (cachedArtifacts.size >= maximumCachedArtifacts) {
+        const oldestKey = cachedArtifacts.keys().next().value;
+
+        if (oldestKey === undefined) break;
+        cachedArtifacts.delete(oldestKey);
+      }
+
+      const entry: CachedArtifactEntry = {
+        artifact,
+        pack,
+        expires: loadedAt + artifactCacheTtlMs,
+      };
+
+      cachedArtifacts.set(cacheKey, entry);
+
+      return entry;
+    })();
+
+    inFlightArtifacts.set(cacheKey, load);
+
+    try {
+      return await load;
+    } finally {
+      if (inFlightArtifacts.get(cacheKey) === load) inFlightArtifacts.delete(cacheKey);
+    }
+  }
 
   async function reviewArtifactWithTarget(
     workspace: Workspace,
     artifact: PackArtifact,
     target: PackTarget,
+    decodedPack?: SkillPack,
   ) {
-    const pack = decodeSkillPack(artifact);
+    const pack = decodedPack ?? decodeSkillPack(artifact);
 
     const { workspaceIdentity, destination, receipt } =
       target.kind === "global"
@@ -345,20 +424,25 @@ export function createPackService(api: PluginApi) {
       const { projectId, environmentId, scope, source } = packReviewInput.parse(value);
       const workspace = { projectId, environmentId };
 
+      if (source.kind === "published" || source.kind === "marketplace") {
+        const [entry, target] = await Promise.all([
+          resolveRemoteArtifact(source),
+          resolvePackWorkspace(api.sdk, workspace, {
+            dataDir: serverDataDir(api),
+            scope,
+          }),
+        ]);
+
+        return reviewArtifactWithTarget(workspace, entry.artifact, target, entry.pack);
+      }
+
       const [artifact, target] = await Promise.all([
-        loadPackArtifact(source),
+        loadPackArtifact(source, request),
         resolvePackWorkspace(api.sdk, workspace, {
           dataDir: serverDataDir(api),
           scope,
         }),
       ]);
-
-      if (source.kind === "published") {
-        const pack = decodeSkillPack(artifact);
-
-        if (pack.slug !== source.slug || pack.publisher !== "omnyo")
-          throw new Error("The published pack identity does not match the selected listing.");
-      }
 
       return reviewArtifactWithTarget(workspace, artifact, target);
     },

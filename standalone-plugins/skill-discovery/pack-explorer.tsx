@@ -57,6 +57,56 @@ function readPack(input: string): SkillPack {
   return skillPackSchema.parse(JSON.parse(input));
 }
 
+const slugAcronyms = new Set([
+  "ai",
+  "api",
+  "cli",
+  "css",
+  "db",
+  "html",
+  "js",
+  "json",
+  "llm",
+  "mcp",
+  "os",
+  "pr",
+  "qa",
+  "sdk",
+  "seo",
+  "sql",
+  "ts",
+  "ui",
+  "url",
+  "ux",
+]);
+
+function formatPackSlugTitle(slug: string): string {
+  const words: string[] = [];
+
+  for (const part of slug.split("-")) {
+    if (!part) continue;
+    words.push(
+      slugAcronyms.has(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1),
+    );
+  }
+
+  return words.join(" ");
+}
+
+function initialPackTitle(source: PackInput | null): string {
+  if (!source) return "Import skills";
+
+  if (source.kind === "published" || source.kind === "marketplace") {
+    return formatPackSlugTitle(source.slug);
+  }
+
+  if (source.kind === "markdown") {
+    return source.filename.replace(/\.(?:md|markdown)$/iu, "") || source.filename;
+  }
+
+  return "Skill pack";
+}
+
 function skillSummary(skill: SkillPack["skills"][number]): string {
   const entry = skill.files.find((file) => file.path === "SKILL.md");
 
@@ -181,6 +231,8 @@ function PackContents({ pack, inspect }: { pack: SkillPack; inspect: boolean }) 
 export function PackExplorer({
   source,
   invalidLink,
+  presentation = "page",
+  headingId,
   onCancel,
   onChooseFile,
   state,
@@ -189,6 +241,8 @@ export function PackExplorer({
 }: {
   source: PackInput | null;
   invalidLink: boolean;
+  presentation?: "page" | "modal";
+  headingId?: string;
   onCancel(): void;
   onChooseFile(): void;
   state: SkillWorkspaceState;
@@ -451,13 +505,14 @@ export function PackExplorer({
   }
 
   function cancel() {
-    if (flow.kind === "reviewing" || flow.kind === "installing") return;
+    if (flow.kind === "installing") return;
     request.current += 1;
     activeTicket.current = null;
     dispatch({ type: "cancel", source });
     onCancel();
   }
 
+  const isModal = presentation === "modal";
   const receipt = flow.kind === "installed" ? flow.receipt : null;
 
   const currentReview: Review | null =
@@ -511,296 +566,379 @@ export function PackExplorer({
         ? previousReview.workspacePath
         : "~/.omnyo/skills";
 
+  const headerContent = (
+    <header className="sd-pack-header">
+      <p className="sd-kind">
+        <Icon name="Archive" aria-hidden="true" />{" "}
+        {source?.kind === "local" || source?.kind === "published" ? "Skill pack" : "Skill import"}
+      </p>
+      <h2 id={headingId} className="sd-title" data-sd-heading tabIndex={-1}>
+        {receipt
+          ? `${receipt.pack.title} installed`
+          : displayReview
+            ? displayReview.pack.title
+            : initialPackTitle(source)}
+      </h2>
+      {loadingInitial && !receipt && (
+        <p className="sd-summary sd-muted">Loading package details…</p>
+      )}
+      {displayReview && !receipt && (
+        <>
+          <p className="sd-summary">{displayReview.pack.description}</p>
+          <div className="sd-pack-pills">
+            {skillTotal > 0 && (
+              <span className="sd-pack-pill">
+                {skillTotal} {skillTotal === 1 ? "skill" : "skills"}
+              </span>
+            )}
+            {fileTotal > 0 && (
+              <span className="sd-pack-pill">
+                {fileTotal} {fileTotal === 1 ? "file" : "files"}
+              </span>
+            )}
+            {displayReview.pack.prompts.length > 0 && (
+              <span className="sd-pack-pill">
+                {displayReview.pack.prompts.length}{" "}
+                {displayReview.pack.prompts.length === 1 ? "prompt" : "prompts"}
+              </span>
+            )}
+            <span className="sd-pack-pill">v{displayReview.pack.version}</span>
+            <span className="sd-pack-pill">{displayReview.pack.license}</span>
+            <span className="sd-pack-pill">
+              {source?.kind === "marketplace" ? (
+                <UrlLink href={`https://omnyohq.com/explore/skills/source/${source.slug}`}>
+                  Marketplace
+                </UrlLink>
+              ) : source?.kind === "published" ? (
+                <UrlLink href={`https://omnyohq.com/explore/skills/${source.slug}`}>
+                  omnyohq.com
+                </UrlLink>
+              ) : source?.kind === "markdown" ? (
+                source.filename
+              ) : (
+                "Local file"
+              )}
+            </span>
+          </div>
+        </>
+      )}
+    </header>
+  );
+
+  const actionButtons = receipt ? (
+    <div className="sd-actions sd-pack-cta">
+      {isModal ? (
+        <>
+          <button className="sd-button sd-primary" type="button" onClick={cancel}>
+            Done
+          </button>
+          <button className="sd-button" type="button" onClick={() => onOpenCollection(receipt)}>
+            Open in Skills
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            className="sd-button sd-primary"
+            type="button"
+            onClick={() => onOpenCollection(receipt)}
+          >
+            Open collection
+          </button>
+          <button className="sd-button" type="button" onClick={cancel}>
+            Done
+          </button>
+        </>
+      )}
+    </div>
+  ) : source ? (
+    <div className="sd-actions sd-pack-cta">
+      {displayReview ? (
+        <button
+          className="sd-button sd-primary"
+          type="button"
+          disabled={!hasReadyReview || installing}
+          onClick={() => void confirm()}
+        >
+          {installLabel}
+        </button>
+      ) : (
+        <button
+          className="sd-button sd-primary"
+          type="button"
+          disabled={!canReview || loadingInitial}
+          onClick={() => void startReview()}
+        >
+          {loadingInitial ? "Loading pack…" : error ? "Retry" : "Review pack"}
+        </button>
+      )}
+      {displayReview && flow.kind === "review_failed" && (
+        <button
+          className="sd-button"
+          type="button"
+          disabled={!canReview}
+          onClick={() => void startReview()}
+        >
+          Retry check
+        </button>
+      )}
+      <button className="sd-button" type="button" onClick={cancel} disabled={installing}>
+        Cancel
+      </button>
+    </div>
+  ) : (
+    <div className="sd-actions sd-pack-cta">
+      <button className="sd-button sd-primary" type="button" onClick={onChooseFile}>
+        Choose file
+      </button>
+      <button className="sd-button" type="button" onClick={cancel}>
+        Cancel
+      </button>
+    </div>
+  );
+
+  const receiptSummary = receipt && (
+    <p className="sd-summary">
+      {skillCountText(receipt.pack.skills.length)} installed{" "}
+      {receipt.scope === "global"
+        ? "globally and ready across all projects."
+        : `in ${
+            state.projectList.find((project) => project.id === receipt.projectId)?.name ??
+            "the selected project"
+          }.`}
+    </p>
+  );
+
+  const receiptDetails = receipt && (
+    <details className="sd-pack-details">
+      <summary>Install receipt &amp; SHA-256</summary>
+      <dl className="sd-meta">
+        <dt>Receipt</dt>
+        <dd>
+          <code>{receipt.receipt}</code>
+        </dd>
+        <dt>SHA-256</dt>
+        <dd>
+          <code>{receipt.digest}</code>
+        </dd>
+      </dl>
+    </details>
+  );
+
+  const destinationCard = source && (
+    <section className="sd-dest-card" aria-label="Install destination">
+      <div className="sd-dest-head">
+        <span className="sd-dest-label">Destination</span>
+        <div className="sd-dest-segment" role="radiogroup" aria-label="Install destination">
+          <button
+            type="button"
+            role="radio"
+            aria-label="Global (All projects)"
+            aria-checked={targetScope === "global"}
+            className="sd-dest-option"
+            data-selected={targetScope === "global"}
+            disabled={destinationBusy}
+            onClick={() => setMode("global")}
+          >
+            <Icon name="Globe" aria-hidden="true" />
+            <span>Global</span>
+            <small>All projects</small>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-label={
+              checkoutProjects.length === 0 ? "Project (No checkouts)" : "Project (Single project)"
+            }
+            aria-checked={targetScope === "project"}
+            className="sd-dest-option"
+            data-selected={targetScope === "project"}
+            disabled={destinationBusy || checkoutProjects.length === 0}
+            onClick={() => setMode("project")}
+          >
+            <Icon name="Folder" aria-hidden="true" />
+            <span>Project</span>
+            <small>{checkoutProjects.length === 0 ? "No checkouts" : "Single project"}</small>
+          </button>
+        </div>
+      </div>
+
+      {targetScope === "global" ? (
+        <p className="sd-dest-note">
+          Available across every project and agent. Installs to <code>{globalPathHint}</code>.
+        </p>
+      ) : (
+        <div className="sd-dest-fields">
+          <label>
+            Project
+            <select
+              value={selectedProjectId}
+              disabled={destinationBusy}
+              onChange={(event) => {
+                setSelectedProjectId(event.target.value);
+                setSelectedEnvironmentId(null);
+              }}
+            >
+              {checkoutProjects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {environments.length > 0 && (
+            <label>
+              Environment
+              <select
+                value={selectedEnvironmentId ?? ""}
+                disabled={destinationBusy}
+                onChange={(event) => setSelectedEnvironmentId(event.target.value || null)}
+              >
+                <option value="">Source checkout</option>
+                {environments.map((environment) => (
+                  <option key={environment.id} value={environment.id}>
+                    {environment.name ?? environment.branchName ?? environment.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {projectPath && (
+            <p className="sd-dest-note">
+              Checkout path <code>{projectPath}</code>
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+
+  const notices = (
+    <>
+      {invalidLink && (
+        <p role="alert" className="sd-notice">
+          This link is missing a valid skill ID and revision.
+        </p>
+      )}
+
+      {hasReadyReview && currentReview.destination === "installed" && (
+        <p className="sd-notice">
+          <strong>Already installed</strong> This exact version is installed at this destination.
+        </p>
+      )}
+
+      {hasReadyReview && currentReview.destination === "recoverable" && (
+        <p className="sd-notice">Resume the previous installation with the same reviewed files.</p>
+      )}
+
+      {source?.kind === "marketplace" && displayReview?.pack.publisher === "local" && (
+        <p className="sd-notice">
+          This import contains only SKILL.md. Check the source for any required files or setup.
+        </p>
+      )}
+
+      {error && (
+        <p role="alert" className="sd-notice">
+          {error}
+        </p>
+      )}
+
+      {source && !canReview && state.projectsStatus === "loaded" && (
+        <p role="alert" className="sd-notice">
+          Global destination is unavailable because Personal project could not be found.
+        </p>
+      )}
+    </>
+  );
+
+  const loadingSkeleton = loadingInitial && (
+    <div className="sd-pack-skeleton" aria-hidden="true">
+      <div className="sd-pack-skeleton-row" />
+      <div className="sd-pack-skeleton-row" />
+      <div className="sd-pack-skeleton-row" />
+    </div>
+  );
+
+  const detailsAndContents = displayReview && (
+    <>
+      <details className="sd-pack-details">
+        <summary>Package details &amp; SHA-256</summary>
+        <dl className="sd-meta">
+          <dt>Publisher</dt>
+          <dd>{displayReview.pack.publisher}</dd>
+          <dt>Version</dt>
+          <dd>{displayReview.pack.version}</dd>
+          <dt>License</dt>
+          <dd>{displayReview.pack.license}</dd>
+          <dt>Destination</dt>
+          <dd>
+            <code>
+              {targetScope === "global"
+                ? globalPathHint
+                : (projectPath ?? displayReview.workspacePath)}
+            </code>
+          </dd>
+          <dt>SHA-256</dt>
+          <dd>
+            <code>{displayReview.digest}</code>
+          </dd>
+        </dl>
+      </details>
+      <PackContents pack={displayReview.pack} inspect />
+    </>
+  );
+
+  if (isModal) {
+    return (
+      <div className="sd-modal-surface" data-drop-zone={source === null}>
+        <div className="sd-modal-header">
+          {headerContent}
+          <button
+            type="button"
+            className="sd-icon-button sd-modal-close"
+            aria-label="Close skill installer"
+            onClick={cancel}
+            disabled={installing}
+          >
+            <Icon name="X" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="sd-modal-body">
+          {receipt ? (
+            <div className="sd-pack-done">
+              {receiptSummary}
+              {receiptDetails}
+            </div>
+          ) : (
+            <div className="sd-pack-review">
+              {destinationCard}
+              {notices}
+              {loadingSkeleton}
+              {detailsAndContents}
+            </div>
+          )}
+        </div>
+        <div className="sd-modal-footer">{actionButtons}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="sd-pack-review" data-drop-zone={source === null}>
-      <header className="sd-pack-header">
-        <p className="sd-kind">
-          <Icon name="Archive" aria-hidden="true" />{" "}
-          {source?.kind === "local" || source?.kind === "published" ? "Skill pack" : "Skill import"}
-        </p>
-        <h2 className="sd-title" data-sd-heading tabIndex={-1}>
-          {receipt
-            ? `${receipt.pack.title} installed`
-            : displayReview
-              ? displayReview.pack.title
-              : source
-                ? "Loading skill pack…"
-                : "Import skills"}
-        </h2>
-        {displayReview && !receipt && (
-          <>
-            <p className="sd-summary">{displayReview.pack.description}</p>
-            <div className="sd-pack-pills">
-              {skillTotal > 0 && (
-                <span className="sd-pack-pill">
-                  {skillTotal} {skillTotal === 1 ? "skill" : "skills"}
-                </span>
-              )}
-              {fileTotal > 0 && (
-                <span className="sd-pack-pill">
-                  {fileTotal} {fileTotal === 1 ? "file" : "files"}
-                </span>
-              )}
-              {displayReview.pack.prompts.length > 0 && (
-                <span className="sd-pack-pill">
-                  {displayReview.pack.prompts.length}{" "}
-                  {displayReview.pack.prompts.length === 1 ? "prompt" : "prompts"}
-                </span>
-              )}
-              <span className="sd-pack-pill">v{displayReview.pack.version}</span>
-              <span className="sd-pack-pill">{displayReview.pack.license}</span>
-              <span className="sd-pack-pill">
-                {source?.kind === "marketplace" ? (
-                  <UrlLink href={`https://omnyohq.com/explore/skills/source/${source.slug}`}>
-                    Marketplace
-                  </UrlLink>
-                ) : source?.kind === "published" ? (
-                  <UrlLink href={`https://omnyohq.com/explore/skills/${source.slug}`}>
-                    omnyohq.com
-                  </UrlLink>
-                ) : source?.kind === "markdown" ? (
-                  source.filename
-                ) : (
-                  "Local file"
-                )}
-              </span>
-            </div>
-          </>
-        )}
-      </header>
+      {headerContent}
 
       {receipt ? (
         <div className="sd-pack-done">
-          <p className="sd-summary">
-            {skillCountText(receipt.pack.skills.length)} installed{" "}
-            {receipt.scope === "global"
-              ? "globally and ready across all projects."
-              : `in ${
-                  state.projectList.find((project) => project.id === receipt.projectId)?.name ??
-                  "the selected project"
-                }.`}
-          </p>
-          <div className="sd-actions sd-pack-cta">
-            <button
-              className="sd-button sd-primary"
-              type="button"
-              onClick={() => onOpenCollection(receipt)}
-            >
-              Open collection
-            </button>
-            <button className="sd-button" type="button" onClick={onCancel}>
-              Done
-            </button>
-          </div>
-          <details className="sd-pack-details">
-            <summary>Install receipt &amp; SHA-256</summary>
-            <dl className="sd-meta">
-              <dt>Receipt</dt>
-              <dd>
-                <code>{receipt.receipt}</code>
-              </dd>
-              <dt>SHA-256</dt>
-              <dd>
-                <code>{receipt.digest}</code>
-              </dd>
-            </dl>
-          </details>
+          {receiptSummary}
+          {actionButtons}
+          {receiptDetails}
         </div>
       ) : source ? (
         <>
-          <section className="sd-dest-card" aria-label="Install destination">
-            <div className="sd-dest-head">
-              <span className="sd-dest-label">Destination</span>
-              <div className="sd-dest-segment" role="radiogroup" aria-label="Install destination">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-label="Global (All projects)"
-                  aria-checked={targetScope === "global"}
-                  className="sd-dest-option"
-                  data-selected={targetScope === "global"}
-                  disabled={destinationBusy}
-                  onClick={() => setMode("global")}
-                >
-                  <Icon name="Globe" aria-hidden="true" />
-                  <span>Global</span>
-                  <small>All projects</small>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-label={
-                    checkoutProjects.length === 0
-                      ? "Project (No checkouts)"
-                      : "Project (Single project)"
-                  }
-                  aria-checked={targetScope === "project"}
-                  className="sd-dest-option"
-                  data-selected={targetScope === "project"}
-                  disabled={destinationBusy || checkoutProjects.length === 0}
-                  onClick={() => setMode("project")}
-                >
-                  <Icon name="Folder" aria-hidden="true" />
-                  <span>Project</span>
-                  <small>{checkoutProjects.length === 0 ? "No checkouts" : "Single project"}</small>
-                </button>
-              </div>
-            </div>
-
-            {targetScope === "global" ? (
-              <p className="sd-dest-note">
-                Available across every project and agent. Installs to <code>{globalPathHint}</code>.
-              </p>
-            ) : (
-              <div className="sd-dest-fields">
-                <label>
-                  Project
-                  <select
-                    value={selectedProjectId}
-                    disabled={destinationBusy}
-                    onChange={(event) => {
-                      setSelectedProjectId(event.target.value);
-                      setSelectedEnvironmentId(null);
-                    }}
-                  >
-                    {checkoutProjects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {environments.length > 0 && (
-                  <label>
-                    Environment
-                    <select
-                      value={selectedEnvironmentId ?? ""}
-                      disabled={destinationBusy}
-                      onChange={(event) => setSelectedEnvironmentId(event.target.value || null)}
-                    >
-                      <option value="">Source checkout</option>
-                      {environments.map((environment) => (
-                        <option key={environment.id} value={environment.id}>
-                          {environment.name ?? environment.branchName ?? environment.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {projectPath && (
-                  <p className="sd-dest-note">
-                    Checkout path <code>{projectPath}</code>
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
-          {invalidLink && (
-            <p role="alert" className="sd-notice">
-              This link is missing a valid skill ID and revision.
-            </p>
-          )}
-
-          {hasReadyReview && currentReview.destination === "installed" && (
-            <p className="sd-notice">
-              <strong>Already installed</strong> This exact version is installed at this
-              destination.
-            </p>
-          )}
-
-          {hasReadyReview && currentReview.destination === "recoverable" && (
-            <p className="sd-notice">
-              Resume the previous installation with the same reviewed files.
-            </p>
-          )}
-
-          {source.kind === "marketplace" && displayReview?.pack.publisher === "local" && (
-            <p className="sd-notice">
-              This import contains only SKILL.md. Check the source for any required files or setup.
-            </p>
-          )}
-
-          {error && (
-            <p role="alert" className="sd-notice">
-              {error}
-            </p>
-          )}
-
-          {!canReview && state.projectsStatus === "loaded" && (
-            <p role="alert" className="sd-notice">
-              Global destination is unavailable because Personal project could not be found.
-            </p>
-          )}
-
-          <div className="sd-actions sd-pack-cta">
-            {displayReview ? (
-              <button
-                className="sd-button sd-primary"
-                type="button"
-                disabled={!hasReadyReview || installing}
-                onClick={() => void confirm()}
-              >
-                {installLabel}
-              </button>
-            ) : (
-              <button
-                className="sd-button sd-primary"
-                type="button"
-                disabled={!canReview || loadingInitial}
-                onClick={() => void startReview()}
-              >
-                {loadingInitial ? "Loading pack…" : error ? "Retry" : "Review pack"}
-              </button>
-            )}
-            {displayReview && flow.kind === "review_failed" && (
-              <button
-                className="sd-button"
-                type="button"
-                disabled={!canReview}
-                onClick={() => void startReview()}
-              >
-                Retry check
-              </button>
-            )}
-            <button
-              className="sd-button"
-              type="button"
-              onClick={cancel}
-              disabled={reviewing || installing}
-            >
-              Cancel
-            </button>
-          </div>
-
-          {displayReview && (
-            <>
-              <details className="sd-pack-details">
-                <summary>Package details &amp; SHA-256</summary>
-                <dl className="sd-meta">
-                  <dt>Publisher</dt>
-                  <dd>{displayReview.pack.publisher}</dd>
-                  <dt>Version</dt>
-                  <dd>{displayReview.pack.version}</dd>
-                  <dt>License</dt>
-                  <dd>{displayReview.pack.license}</dd>
-                  <dt>Destination</dt>
-                  <dd>
-                    <code>
-                      {targetScope === "global"
-                        ? globalPathHint
-                        : (projectPath ?? displayReview.workspacePath)}
-                    </code>
-                  </dd>
-                  <dt>SHA-256</dt>
-                  <dd>
-                    <code>{displayReview.digest}</code>
-                  </dd>
-                </dl>
-              </details>
-              <PackContents pack={displayReview.pack} inspect />
-            </>
-          )}
+          {destinationCard}
+          {notices}
+          {actionButtons}
+          {detailsAndContents}
         </>
       ) : (
         <>
@@ -810,14 +948,7 @@ export function PackExplorer({
             </p>
           )}
           <p className="sd-summary">Drop a Markdown file or skill pack here.</p>
-          <div className="sd-actions sd-pack-cta">
-            <button className="sd-button sd-primary" type="button" onClick={onChooseFile}>
-              Choose file
-            </button>
-            <button className="sd-button" type="button" onClick={cancel}>
-              Cancel
-            </button>
-          </div>
+          {actionButtons}
         </>
       )}
     </div>
