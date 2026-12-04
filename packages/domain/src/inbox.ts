@@ -44,6 +44,7 @@ export type InboxView = z.infer<typeof inboxViewSchema>;
 export const inboxStateValues = [
   "needs-you",
   "failed",
+  "blocked",
   "finished",
   "working",
   "waiting",
@@ -536,6 +537,7 @@ export interface InboxChatFacts {
   working: boolean;
   runningLabel: string | null;
   runningProgress: InboxRunningProgress | null;
+  blockedLabel?: string;
   waitingLabel: string | null;
   queuedOwnerWork: boolean;
   checkingWaitId: string | null;
@@ -1231,6 +1233,10 @@ function waitingRow(
   };
 }
 
+function workBlocker(facts: InboxFamilyFacts): InboxChatFacts | undefined {
+  return facts.chats.find((chat) => chat.blockedLabel !== undefined);
+}
+
 export function decideInboxState(
   facts: InboxFamilyFacts,
 ): Pick<
@@ -1383,6 +1389,11 @@ export function decideInboxState(
 
     return row ? waiting(row) : activity(running ?? working, true);
   }
+
+  const blocker = workBlocker(facts);
+
+  if (!running && blocker?.blockedLabel !== undefined)
+    return result("blocked", "ask", blocker.blockedLabel, blocker.threadId);
 
   const owesDelivery = facts.shelvedAt === null && facts.waiters.length > 0;
   const deliver = () => result("waiting", "deliver", deliverReason(facts));
@@ -1543,6 +1554,18 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       : runningEntry(facts, running ?? working);
   }
 
+  if (!running && workBlocker(facts) !== undefined)
+    return entry(facts, {
+      view: facts.shelvedAt === null ? "inbox" : "resting",
+      card: baseCard(
+        facts,
+        "problem",
+        { kind: "reply", waiterTitles: [] },
+        receipts,
+        firstAt,
+      ),
+    });
+
   if (receipts.length > 0) {
     const kind = cardKind(receipts);
     const primary = resultPrimary(facts, receipts);
@@ -1645,11 +1668,12 @@ function strongestMember(
   const rank: Record<InboxState, number> = {
     "needs-you": 0,
     failed: 1,
-    working: 2,
-    waiting: 3,
-    finished: 4,
-    resting: 5,
-    archive: 6,
+    blocked: 2,
+    working: 3,
+    waiting: 4,
+    finished: 5,
+    resting: 6,
+    archive: 7,
   };
 
   const strongest = members.reduce<InboxEntry | null>(

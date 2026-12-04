@@ -188,6 +188,7 @@ const NO_ENTRIES: readonly InboxEntry[] = [];
 const STATE_DOT: Readonly<Record<InboxEntry["state"], DotKind>> = {
   "needs-you": "need",
   failed: "failed",
+  blocked: "blk",
   finished: "done",
   working: "run",
   waiting: "que",
@@ -198,6 +199,7 @@ const STATE_DOT: Readonly<Record<InboxEntry["state"], DotKind>> = {
 const STATE_PRIORITY: Readonly<Record<InboxEntry["state"], number>> = {
   "needs-you": 0,
   failed: 0.5,
+  blocked: 0.75,
   working: 1,
   waiting: 2,
   finished: 3,
@@ -790,7 +792,7 @@ function CardOverlay({
 }
 
 function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  if (!finishedNotReady(entry)) return null;
+  if (entry.state !== "blocked" && !finishedNotReady(entry)) return null;
 
   return (
     <p className="ctf-row-detail" data-inbox-reason={entry.state}>
@@ -846,7 +848,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const mine = overlay !== null && overlay.kind !== "bulk" && overlay.key === item.key;
   const changedAt = context.changes.get(threadId);
   const project = context.projectNames.get(entry.projectId);
-  const kind = cardKind(card);
+  const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
 

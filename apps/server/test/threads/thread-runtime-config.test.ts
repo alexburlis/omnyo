@@ -1146,7 +1146,7 @@ describe("thread runtime config", () => {
     });
   });
 
-  it.each(["codex", "claude-code"])(
+  it.each(["codex", "claude-code", "acp-antigravity"])(
     "preserves portable received context on fresh and resumed %s sessions without personal instructions",
     async (providerId) => {
       await withTestHarness(async (harness) => {
@@ -1199,9 +1199,20 @@ describe("thread runtime config", () => {
           "Use omnyo question list --self --json to inspect questions.",
         );
         expect(start.instructions).not.toContain("This chat reports to");
-        expect(start.instructions).toContain(
-          "A wait does not start work or schedule a reply",
-        );
+
+        if (providerId === "acp-antigravity") {
+          expect(start.instructions).toContain(
+            "requires a direct user message",
+          );
+          expect(start.instructions).not.toContain(
+            "omnyo callback wait --self",
+          );
+        } else {
+          expect(start.instructions).toContain(
+            "A wait does not start work or schedule a reply",
+          );
+        }
+
         expect(start.instructions).not.toContain(
           "The following user instructions come from",
         );

@@ -515,6 +515,10 @@ export function collectInboxEntries(
         runningLabel:
           turn?.note ?? work?.activity[0]?.label ?? producer?.label ?? null,
         runningProgress: turn?.progress ?? null,
+        ...(work?.interactiveOnly &&
+          work.primary.label === "blocked" && {
+            blockedLabel: work.primary.reason.text,
+          }),
         waitingLabel: null,
         queuedOwnerWork: ownerQueued.length > scheduled,
         checkingWaitId,

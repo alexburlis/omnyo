@@ -367,7 +367,7 @@ export function toThreadResponseFromThread(
 
   const work =
     buildThreadWorkSummaries(
-      deps.db,
+      deps,
       [
         {
           ...threadWithRuntime,
@@ -637,7 +637,7 @@ export function toThreadListEntryResponses(
   );
 
   const summaries = buildThreadWorkSummaries(
-    deps.db,
+    deps,
     entries,
     threadWorkSourceResolver(deps),
     attentionFacts,

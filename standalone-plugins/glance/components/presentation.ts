@@ -87,6 +87,8 @@ export function serverStatus(view: ServerView): PresentationStatus {
   switch (view.state) {
     case "failed":
       return "failed";
+    case "blocked":
+      return "blocked";
     case "needs-you":
       return "needs-you";
     case "finished":

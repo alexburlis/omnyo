@@ -6,6 +6,7 @@ import {
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_PLUGIN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
+  threadWorkSummarySchema,
 } from "@omnyo/domain";
 import { describe, expect, it, vi } from "vitest";
 import { PLUGIN_RPC_CALLER_HEADER } from "../../src/services/plugins/plugin-rpc-caller.js";
@@ -54,6 +55,109 @@ async function seedWorkspace(harness: TestAppHarness) {
 }
 
 describe("public interactive-only provider enforcement", () => {
+  it("blocks work on a legacy wait that cannot wake an interactive-only chat", async () => {
+    await withTestHarness(async (harness) => {
+      const { agyThread, parentThread } = await seedWorkspace(harness);
+      const now = Date.now();
+
+      for (const thread of [agyThread, parentThread]) {
+        const { wait } = registerWait(
+          harness.db,
+          {
+            threadId: thread.id,
+            key: "legacy-check",
+            forText: "Build completion",
+            chats: [],
+            events: [],
+            check: { what: "Build completion", at: now + 60_000 },
+            report: null,
+            readiness: "all",
+            by: null,
+            resume: null,
+            after: null,
+          },
+          OWNER_ACTOR,
+          now,
+        );
+
+        const response = await harness.app.request(
+          `/api/v1/threads/${thread.id}/work`,
+        );
+
+        expect(response.status).toBe(200);
+        const work = threadWorkSummarySchema.parse(await response.json());
+        expect(work.primary.label).toBe(
+          thread.id === agyThread.id ? "blocked" : "waiting",
+        );
+
+        const detail = await harness.app.request(
+          `/api/v1/threads/${thread.id}`,
+        );
+
+        expect(detail.status).toBe(200);
+        expect(await readJson(detail)).toMatchObject({
+          work: { primary: work.primary },
+        });
+        expect(work.waits.map(({ id }) => id)).toEqual([wait.id]);
+        expect(work.archive.eligible).toBe(false);
+
+        if (thread.id === agyThread.id) {
+          expect(work.nextActors.map(({ kind }) => kind)).toEqual(["user"]);
+        }
+      }
+    });
+  });
+
+  it("requires manual follow-up when an interactive-only chat has an assessed dependency", async () => {
+    await withTestHarness(async (harness) => {
+      const { agyThread, parentThread } = await seedWorkspace(harness);
+
+      for (const thread of [agyThread, parentThread]) {
+        const path = `/api/v1/threads/${thread.id}/work`;
+
+        const before = threadWorkSummarySchema.parse(
+          await readJson(await harness.app.request(path)),
+        );
+
+        const response = await harness.app.request(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            pluginId: "composer-predictions",
+            contribution: {
+              kind: "assessment",
+              assessment: {
+                basis: before.basis,
+                contractVersion: 1,
+                availability: "available",
+                reason: "The build is still running.",
+                sourceSeq: null,
+                text: null,
+                noSuggestionReason: null,
+                waitingOn: "build completion",
+                archiveReady: false,
+              },
+            },
+          }),
+        });
+
+        expect(response.status).toBe(200);
+
+        const work = threadWorkSummarySchema.parse(
+          await readJson(await harness.app.request(path)),
+        );
+
+        if (thread.id === agyThread.id) {
+          expect(work.primary.label).toBe("blocked");
+          expect(work.nextActors.map(({ kind }) => kind)).toEqual(["user"]);
+          expect(work.archive.eligible).toBe(false);
+        } else {
+          expect(work.primary.label).toBe("external");
+        }
+      }
+    });
+  });
+
   it("blocks automated thread creation vectors with 403 while allowing direct owner and normal providers", async () => {
     await withTestHarness(async (harness) => {
       const { environment, project, parentThread } =
@@ -279,6 +383,27 @@ describe("public interactive-only provider enforcement", () => {
       );
 
       expect(waitRes.status).toBe(403);
+
+      const callbackRes = await harness.app.request(
+        `/api/v1/threads/${agyThread.id}/attention`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [INBOX_CALLER_THREAD_HEADER]: agyThread.id,
+          },
+          body: JSON.stringify({
+            action: "wait",
+            sourceThreadId: parentThread.id,
+            reason: "the result",
+          }),
+        },
+      );
+
+      expect(callbackRes.status).toBe(403);
+      expect(await readJson(callbackRes)).toMatchObject({
+        code: "interactive_only_provider",
+      });
 
       const seededWait = registerWait(
         harness.db,

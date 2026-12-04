@@ -46,6 +46,7 @@ export function projectLocalThreadWork(
   return projectThreadWork({
     revision,
     basis: revision,
+    interactiveOnly: previous?.interactiveOnly,
     activity: uniqueById([
       ...(lifecycle.turn === null ? [] : [lifecycle.turn]),
       ...queued.flatMap((fact) =>
