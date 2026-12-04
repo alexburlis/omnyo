@@ -1,4 +1,12 @@
 import { assertNever } from "./assert-never.js";
+import {
+  GithubAutoSolve,
+  githubAutoSolveInvocationSchema,
+  githubWorkflowAuthorizationSchema,
+  githubWorkflowLogSchema,
+  githubWorkflowObservationSchema,
+  type GithubRepoLocation,
+} from "./auto-solve.js";
 import { discoveryContract } from "./host-contract.js";
 import {
   CLOSED_ISSUE_PAGE,
@@ -399,6 +407,33 @@ export const githubRpcContract = defineRpcContract({
   listLinks: {
     input: z.null(),
     output: z.object({ links: z.record(z.string(), z.array(threadLinkSchema)) }).strict(),
+  },
+  autoSolveAuthorize: {
+    input: githubAutoSolveInvocationSchema,
+    output: githubWorkflowAuthorizationSchema,
+  },
+  autoSolveStart: {
+    input: githubAutoSolveInvocationSchema,
+    output: githubWorkflowObservationSchema,
+  },
+  autoSolveInspect: {
+    input: githubAutoSolveInvocationSchema,
+    output: githubWorkflowObservationSchema,
+  },
+  autoSolveCancel: {
+    input: githubAutoSolveInvocationSchema,
+    output: githubWorkflowObservationSchema,
+  },
+  autoSolveLog: {
+    input: githubAutoSolveInvocationSchema.extend({
+      cursor: z.number().int().nonnegative(),
+      limit: z.number().int().positive(),
+    }),
+    output: githubWorkflowLogSchema,
+  },
+  autoSolveCheckNow: {
+    input: z.object({ instanceId: z.string().min(1) }).strict(),
+    output: z.object({ signaled: z.boolean(), reason: z.string().nullable() }).strict(),
   },
 });
 
@@ -1174,6 +1209,7 @@ export default async function plugin(api: PluginApi) {
 
   type CatalogSnapshot = {
     repos: RepoInfo[];
+    repoLocations: GithubRepoLocation[];
     projectRepos: Map<string, string[]>;
     projects: { id: string; name: string }[];
     warnings: string[];
@@ -1183,6 +1219,7 @@ export default async function plugin(api: PluginApi) {
 
   const emptyCatalog: CatalogSnapshot = {
     repos: [],
+    repoLocations: [],
     projectRepos: new Map(),
     projects: [],
     warnings: [],
@@ -1268,6 +1305,7 @@ export default async function plugin(api: PluginApi) {
     const callSignal = combineSignals(signal);
     callSignal.throwIfAborted();
     const byRepo = new Map<string, RepoInfo>();
+    const locationsByRepo = new Map<string, GithubRepoLocation>();
     const projectRepos = new Map<string, string[]>();
     const warnings: string[] = [];
     const notices: string[] = [];
@@ -1348,12 +1386,17 @@ export default async function plugin(api: PluginApi) {
     const groups = [...sources].map(([hostId, roots]) => {
       roots.sort((a, b) => b.path.length - a.path.length);
 
-      return { roots, discovered: discoverHost(hostId, roots) };
+      return {
+        hostId,
+        hostStatus: hostById.get(hostId)?.status ?? "unknown",
+        roots,
+        discovered: discoverHost(hostId, roots),
+      };
     });
 
     const results = await Promise.all(groups.map(({ discovered }) => discovered));
 
-    for (const [index, { roots }] of groups.entries()) {
+    for (const [index, { hostId, hostStatus, roots }] of groups.entries()) {
       const result = results[index];
 
       warnings.push(...result.warnings);
@@ -1373,6 +1416,19 @@ export default async function plugin(api: PluginApi) {
         if (owner !== undefined) {
           if (!byRepo.has(repo.toLowerCase())) {
             byRepo.set(repo.toLowerCase(), { repo, projectId: owner.projectId });
+          }
+
+          const prevLoc = locationsByRepo.get(repo.toLowerCase());
+          const connected = hostStatus !== "disconnected";
+
+          if (!prevLoc || (prevLoc.hostStatus === "disconnected" && connected)) {
+            locationsByRepo.set(repo.toLowerCase(), {
+              repo,
+              projectId: owner.projectId,
+              hostId,
+              path: entry.path,
+              hostStatus,
+            });
           }
 
           for (const source of roots) {
@@ -1398,6 +1454,15 @@ export default async function plugin(api: PluginApi) {
       if (!byRepo.has(repo.toLowerCase())) {
         byRepo.set(repo.toLowerCase(), { repo, projectId: null });
       }
+
+      if (!locationsByRepo.has(repo.toLowerCase())) {
+        locationsByRepo.set(repo.toLowerCase(), {
+          repo,
+          projectId: null,
+          hostId: null,
+          path: null,
+        });
+      }
     }
 
     const ignoredKey = parsed.ignored.join(",");
@@ -1414,6 +1479,7 @@ export default async function plugin(api: PluginApi) {
 
     return {
       repos,
+      repoLocations: [...locationsByRepo.values()],
       projectRepos,
       projects: projectList,
       warnings,
@@ -1576,7 +1642,43 @@ export default async function plugin(api: PluginApi) {
     `ALTER TABLE items ADD COLUMN pull_merge TEXT`,
     `ALTER TABLE items ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`,
     `CREATE INDEX IF NOT EXISTS items_kind_state_updated_number ON items (kind, state, updated_at, number)`,
+    `CREATE TABLE IF NOT EXISTS github_auto_steps (
+       attempt_id TEXT PRIMARY KEY,
+       instance_id TEXT NOT NULL,
+       operation TEXT NOT NULL,
+       status TEXT NOT NULL,
+       payload TEXT NOT NULL,
+       log TEXT NOT NULL,
+       updated_at TEXT NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS github_auto_attempts (
+       id TEXT PRIMARY KEY,
+       instance_id TEXT NOT NULL,
+       project_id TEXT NOT NULL,
+       repo TEXT NOT NULL,
+       event_key TEXT NOT NULL,
+       day TEXT NOT NULL,
+       state TEXT NOT NULL,
+       payload TEXT NOT NULL,
+       created_at TEXT NOT NULL,
+       updated_at TEXT NOT NULL
+     )`,
+    `CREATE INDEX IF NOT EXISTS github_auto_attempts_instance_day ON github_auto_attempts (instance_id, day)`,
+    `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
   ]);
+
+  const autoSolve = new GithubAutoSolve({
+    api,
+    db,
+    gh,
+    discoveryHost: discovery,
+    getPrimaryHostId: () => ghHostId(),
+    getRepoLocations: async () =>
+      (await discoverCatalogSnapshot(false)).repoLocations.filter(
+        ({ repo }) => !isExcludedRepo(repo),
+      ),
+    isExcludedRepo,
+  });
 
   function parseStringArray(raw: string): string[] {
     return z.array(z.string()).parse(JSON.parse(raw));
@@ -3014,6 +3116,30 @@ export default async function plugin(api: PluginApi) {
 
     async listLinks() {
       return { links: await listAllLinks() };
+    },
+
+    async autoSolveAuthorize(input) {
+      return await autoSolve.authorize(input);
+    },
+
+    async autoSolveStart(input) {
+      return await autoSolve.start(input);
+    },
+
+    autoSolveInspect(input) {
+      return autoSolve.inspect(input);
+    },
+
+    autoSolveCancel(input) {
+      return autoSolve.cancel(input);
+    },
+
+    autoSolveLog(input) {
+      return autoSolve.log(input, input.cursor, input.limit);
+    },
+
+    async autoSolveCheckNow({ instanceId }) {
+      return await autoSolve.checkNow(instanceId);
     },
   });
 

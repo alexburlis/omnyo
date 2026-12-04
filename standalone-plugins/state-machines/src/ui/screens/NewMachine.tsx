@@ -7,6 +7,11 @@ import {
 import { type FormEvent, useEffect, useId, useState } from "react";
 
 import {
+  GITHUB_AUTO_SOLVE_CONFIG_META,
+  GITHUB_AUTO_SOLVE_DEFAULTS,
+  GITHUB_WATCHER_DEFAULTS,
+} from "../../../templates/github-auto-solve.js";
+import {
   SENTRY_AUTO_SOLVE_CONFIG_META,
   SENTRY_AUTO_SOLVE_DEFAULTS,
 } from "../../../templates/sentry-auto-solve.js";
@@ -24,6 +29,16 @@ const TEMPLATES: { value: MachineTemplate; title: string; body: string }[] = [
     value: "sentry-auto-solve",
     title: "Sentry Auto-Solve",
     body: "Watch Sentry every 10m or via webhook, replicate issues, solve them, and keep local or open/merge PRs.",
+  },
+  {
+    value: "github-watcher",
+    title: "GitHub Events Watcher",
+    body: "Watch tracked GitHub repos for CI failures or custom events and launch auto-fix runs in each failing project.",
+  },
+  {
+    value: "github-auto-solve",
+    title: "GitHub Auto-Solve",
+    body: "Investigate GitHub CI failures or notifications in a worktree, fix code or broken CI config, and open Draft PRs.",
   },
   {
     value: "release-loop",
@@ -279,6 +294,317 @@ function SentryAutoSolveSetup({
   );
 }
 
+function GithubAutoSolveSetup({
+  template,
+  projectId,
+  environmentId,
+  onEnvironmentChange,
+  execution,
+  onExecutionChange,
+  config,
+  onConfigChange,
+}: {
+  template: "github-watcher" | "github-auto-solve";
+  projectId: string | null;
+  environmentId: string | null;
+  onEnvironmentChange(next: string | null): void;
+  execution: Execution | null;
+  onExecutionChange(next: Execution | null): void;
+  config: {
+    triggers: string;
+    repoScope: string;
+    repoFilter: string;
+    branchScope: string;
+    ignoreDependabot: boolean;
+    reactionMode: string;
+    deliveryMode: string;
+    ciChangePolicy: string;
+    requireReview: boolean;
+    markNotificationRead: string;
+    onFailure: string;
+    customInstructions: string;
+    checkEveryMs: number;
+  };
+  onConfigChange(patch: Partial<typeof config>): void;
+}) {
+  const sdk = useSdk();
+  const environments = useEnvironments(projectId);
+  const providers = useProviders();
+
+  useEffect(() => {
+    if (environmentId !== null || !environments.data?.length) return;
+    const preferred = environments.data.find((item) => item.available && item.persistent);
+
+    if (preferred) onEnvironmentChange(preferred.environmentId);
+  }, [environmentId, environments.data, onEnvironmentChange]);
+
+  const firstProvider = providers.providers.find((item) => item.available);
+
+  useEffect(() => {
+    if (execution !== null || !firstProvider) return;
+    let cancelled = false;
+
+    void sdk.providers
+      .models(
+        environmentId !== null
+          ? { environmentId, providerId: firstProvider.id }
+          : { providerId: firstProvider.id },
+      )
+      .then((catalog) => {
+        if (cancelled) return;
+        const firstModel = catalog.models[0];
+
+        if (firstModel) {
+          onExecutionChange({
+            providerId: firstProvider.id,
+            model: firstModel.id,
+            reasoningLevel: firstModel.supportedReasoningEfforts[0]?.reasoningEffort ?? "high",
+          });
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
+
+  return (
+    <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-card p-3">
+      <h2 className="m-0 text-sm font-semibold">
+        {template === "github-watcher"
+          ? "GitHub Watcher Configuration"
+          : "GitHub Auto-Solve Configuration"}
+      </h2>
+      <p className="m-0 text-xs text-muted-foreground">
+        Configure defaults below. You can still customize triggers, prompts, or policies in the
+        graph afterward.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.triggers.label}
+          </span>
+          <input
+            type="text"
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.triggers.label}
+            placeholder="ci_activity (or actions_failure, mention, all)"
+            value={config.triggers}
+            onChange={(event) => onConfigChange({ triggers: event.target.value })}
+          />
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">Check schedule</span>
+          <select
+            className="stm-input"
+            aria-label="GitHub check schedule"
+            value={String(config.checkEveryMs)}
+            onChange={(event) => onConfigChange({ checkEveryMs: Number(event.target.value) })}
+          >
+            {POLL_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.label}
+            value={config.repoScope}
+            onChange={(event) => onConfigChange({ repoScope: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.label}
+            value={config.branchScope}
+            onChange={(event) => onConfigChange({ branchScope: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        {config.repoScope === "custom" || config.repoFilter.trim().length > 0 ? (
+          <label className="stm-field sm:col-span-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              {GITHUB_AUTO_SOLVE_CONFIG_META.repoFilter.label}
+            </span>
+            <input
+              type="text"
+              className="stm-input"
+              aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.repoFilter.label}
+              placeholder="alexburlis/omnyo, alexburlis/nest"
+              value={config.repoFilter}
+              onChange={(event) => onConfigChange({ repoFilter: event.target.value })}
+            />
+          </label>
+        ) : null}
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.label}
+            value={config.reactionMode}
+            onChange={(event) => onConfigChange({ reactionMode: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.label}
+            value={config.deliveryMode}
+            onChange={(event) => onConfigChange({ deliveryMode: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.label}
+            value={config.ciChangePolicy}
+            onChange={(event) => onConfigChange({ ciChangePolicy: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">
+            {GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.label}
+          </span>
+          <select
+            className="stm-input"
+            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.label}
+            value={config.markNotificationRead}
+            onChange={(event) => onConfigChange({ markNotificationRead: event.target.value })}
+          >
+            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.options ?? {}).map(
+              ([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <label className="stm-check">
+          <input
+            type="checkbox"
+            checked={config.ignoreDependabot}
+            onChange={(event) => onConfigChange({ ignoreDependabot: event.target.checked })}
+          />
+          <span>Ignore Dependabot runs</span>
+        </label>
+        <label className="stm-check">
+          <input
+            type="checkbox"
+            checked={config.requireReview}
+            onChange={(event) => onConfigChange({ requireReview: event.target.checked })}
+          />
+          <span>Run independent review before PR</span>
+        </label>
+      </div>
+      <label className="stm-field">
+        <span className="text-xs font-medium text-muted-foreground">
+          {GITHUB_AUTO_SOLVE_CONFIG_META.customInstructions.label}
+        </span>
+        <input
+          type="text"
+          className="stm-input"
+          aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.customInstructions.label}
+          placeholder="Optional guidance for investigating & fixing events"
+          value={config.customInstructions}
+          onChange={(event) => onConfigChange({ customInstructions: event.target.value })}
+        />
+      </label>
+      {environments.data && environments.data.length > 0 ? (
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">Workspace</span>
+          <select
+            className="stm-input"
+            aria-label="GitHub Workspace"
+            value={environmentId ?? ""}
+            onChange={(event) =>
+              onEnvironmentChange(event.target.value.length > 0 ? event.target.value : null)
+            }
+          >
+            <option value="">Choose workspace (can pick later)</option>
+            {environments.data.map((env) => (
+              <option key={env.environmentId} value={env.environmentId} disabled={!env.available}>
+                {env.label}
+                {env.available ? "" : " (offline)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {execution ? (
+        <div className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">Default model</span>
+          <ProviderModelPicker
+            value={execution}
+            onChange={onExecutionChange}
+            routing={environmentId !== null ? { kind: "environment", environmentId } : undefined}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTemplate }) {
   const context = experimental_useAppContext();
   const sdk = useSdk();
@@ -288,7 +614,13 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
   const [template, setTemplate] = useState<MachineTemplate>(startTemplate);
 
   const [name, setName] = useState(
-    startTemplate === "sentry-auto-solve" ? "Sentry Auto-Solve" : "",
+    startTemplate === "sentry-auto-solve"
+      ? "Sentry Auto-Solve"
+      : startTemplate === "github-watcher"
+        ? "GitHub Events Watcher"
+        : startTemplate === "github-auto-solve"
+          ? "GitHub Auto-Solve"
+          : "",
   );
 
   const [description, setDescription] = useState("");
@@ -318,6 +650,39 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
     checkEveryMs: 600_000,
   });
 
+  const [githubConfig, setGithubConfig] = useState<{
+    triggers: string;
+    repoScope: string;
+    repoFilter: string;
+    branchScope: string;
+    ignoreDependabot: boolean;
+    reactionMode: string;
+    deliveryMode: string;
+    ciChangePolicy: string;
+    requireReview: boolean;
+    markNotificationRead: string;
+    onFailure: string;
+    customInstructions: string;
+    checkEveryMs: number;
+  }>({
+    triggers: GITHUB_WATCHER_DEFAULTS.triggers,
+    repoScope:
+      startTemplate === "github-auto-solve"
+        ? GITHUB_AUTO_SOLVE_DEFAULTS.repoScope
+        : GITHUB_WATCHER_DEFAULTS.repoScope,
+    repoFilter: GITHUB_WATCHER_DEFAULTS.repoFilter,
+    branchScope: GITHUB_WATCHER_DEFAULTS.branchScope,
+    ignoreDependabot: GITHUB_WATCHER_DEFAULTS.ignoreDependabot,
+    reactionMode: GITHUB_WATCHER_DEFAULTS.reactionMode,
+    deliveryMode: GITHUB_WATCHER_DEFAULTS.deliveryMode,
+    ciChangePolicy: GITHUB_WATCHER_DEFAULTS.ciChangePolicy,
+    requireReview: GITHUB_WATCHER_DEFAULTS.requireReview,
+    markNotificationRead: GITHUB_WATCHER_DEFAULTS.markNotificationRead,
+    onFailure: GITHUB_WATCHER_DEFAULTS.onFailure,
+    customInstructions: GITHUB_WATCHER_DEFAULTS.customInstructions,
+    checkEveryMs: 600_000,
+  });
+
   const [error, setError] = useState<SmError | null>(null);
   const [pending, setPending] = useState(false);
   const [requestId] = useState(newRequestId);
@@ -337,7 +702,13 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
           const mapped = list.map((project) => ({ id: project.id, name: project.name }));
           setProjects(mapped);
 
-          if (initialTemplate === "sentry-auto-solve" && mapped.length > 0 && mapped[0]) {
+          if (
+            (initialTemplate === "sentry-auto-solve" ||
+              initialTemplate === "github-watcher" ||
+              initialTemplate === "github-auto-solve") &&
+            mapped.length > 0 &&
+            mapped[0]
+          ) {
             setProjectId(mapped[0].id);
           }
         }
@@ -363,6 +734,17 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
 
     if (next === "sentry-auto-solve" && name.trim().length === 0) {
       setName("Sentry Auto-Solve");
+    } else if (next === "github-watcher") {
+      setGithubConfig((current) => ({ ...current, repoScope: GITHUB_WATCHER_DEFAULTS.repoScope }));
+
+      if (name.trim().length === 0) setName("GitHub Events Watcher");
+    } else if (next === "github-auto-solve") {
+      setGithubConfig((current) => ({
+        ...current,
+        repoScope: GITHUB_AUTO_SOLVE_DEFAULTS.repoScope,
+      }));
+
+      if (name.trim().length === 0) setName("GitHub Auto-Solve");
     }
   };
 
@@ -404,6 +786,24 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
           requireReview: autoSolveConfig.requireReview,
           sentryTriage: autoSolveConfig.sentryTriage,
           onFailure: autoSolveConfig.onFailure,
+        };
+
+        if (execution !== null) payload.defaultExecution = execution;
+      } else if (template === "github-watcher" || template === "github-auto-solve") {
+        payload.checkEveryMs = githubConfig.checkEveryMs;
+        payload.initialContext = {
+          triggers: githubConfig.triggers.trim() || "ci_activity",
+          repoScope: githubConfig.repoScope,
+          repoFilter: githubConfig.repoFilter.trim(),
+          branchScope: githubConfig.branchScope,
+          ignoreDependabot: githubConfig.ignoreDependabot,
+          reactionMode: githubConfig.reactionMode,
+          deliveryMode: githubConfig.deliveryMode,
+          ciChangePolicy: githubConfig.ciChangePolicy,
+          requireReview: githubConfig.requireReview,
+          markNotificationRead: githubConfig.markNotificationRead,
+          onFailure: githubConfig.onFailure,
+          customInstructions: githubConfig.customInstructions.trim(),
         };
 
         if (execution !== null) payload.defaultExecution = execution;
@@ -467,6 +867,19 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
               ))}
             </select>
           </Field>
+        ) : null}
+        {(template === "github-watcher" || template === "github-auto-solve") &&
+        importedJson.trim().length === 0 ? (
+          <GithubAutoSolveSetup
+            template={template}
+            projectId={projectId}
+            environmentId={environmentId}
+            onEnvironmentChange={setEnvironmentId}
+            execution={execution}
+            onExecutionChange={setExecution}
+            config={githubConfig}
+            onConfigChange={(patch) => setGithubConfig((current) => ({ ...current, ...patch }))}
+          />
         ) : null}
         {template === "sentry-auto-solve" && importedJson.trim().length === 0 ? (
           <SentryAutoSolveSetup

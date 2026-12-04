@@ -4,7 +4,13 @@ export type Selection = { kind: "state"; id: string } | { kind: "transition"; id
 
 export type InstanceTab = "graph" | "outline" | "log";
 
-export type MachineTemplate = "blank" | "release-loop" | "local-check-loop" | "sentry-auto-solve";
+export type MachineTemplate =
+  | "blank"
+  | "release-loop"
+  | "local-check-loop"
+  | "sentry-auto-solve"
+  | "github-watcher"
+  | "github-auto-solve";
 
 export type Route =
   | { screen: "list" }
@@ -66,6 +72,8 @@ function parseTemplateRoute(segment: string | undefined): MachineTemplate | unde
     case "release-loop":
     case "local-check-loop":
     case "sentry-auto-solve":
+    case "github-watcher":
+    case "github-auto-solve":
       return segment;
     default:
       return undefined;

@@ -3,6 +3,10 @@ import { z } from "zod";
 
 function allowedGhArgs(args: string[]): boolean {
   if (args[0] === "api" && args[1] === "--method") {
+    if (args[2] === "PATCH") {
+      return args.length === 4 && /^notifications\/threads\/\d+$/.test(args[3] ?? "");
+    }
+
     return (
       args.length === 8 &&
       args[2] === "PUT" &&
@@ -39,7 +43,9 @@ function allowedGhArgs(args: string[]): boolean {
     return (
       endpoint === "user" ||
       endpoint === "graphql" ||
-      /^repos\/[\w.-]+\/[\w.-]+\/(?:assignees|labels|pulls\/\d+\/(?:comments|files))(?:\?[^\s]*)?$/.test(
+      /^notifications(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
+      /^repos\/[\w.-]+\/[\w.-]+(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
+      /^repos\/[\w.-]+\/[\w.-]+\/(?:assignees|labels|actions\/runs(?:\/\d+(?:\/jobs)?)?|issues\/\d+(?:\/comments)?|issues\/comments\/\d+|pulls(?:\/\d+(?:\/(?:comments|files))?)?)(?:\?[^\s]*)?$/.test(
         endpoint ?? "",
       )
     );
@@ -107,5 +113,89 @@ export const discoveryContract = defineRpcContract({
         problems: z.array(z.string()),
       })
       .strict(),
+  },
+  autoSolveWorktreePath: {
+    input: z.object({ pathKey: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(),
+    output: z.object({ path: z.string() }).strict(),
+  },
+  autoSolvePrepareWorktree: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        worktreePath: z.string().min(1),
+        branch: z.string().min(1),
+        baseBranch: z.string(),
+        expectedRepository: z.string().min(1),
+      })
+      .strict(),
+    output: z
+      .object({
+        path: z.string(),
+        branch: z.string(),
+        baseBranch: z.string(),
+        baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+      })
+      .strict(),
+  },
+  autoSolvePublishPr: {
+    input: z
+      .object({
+        path: z.string().min(1),
+        repository: z.string().min(1),
+        baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+        head: z.string().regex(/^[a-f0-9]{40}$/),
+        branch: z.string().min(1),
+        baseBranch: z.string().min(1),
+        runId: z.string().min(1),
+        title: z.string().min(1),
+        body: z.string().min(1),
+        draft: z.boolean(),
+        allowWorkflowEdits: z.boolean(),
+      })
+      .strict(),
+    output: z
+      .object({
+        url: z.string(),
+        number: z.number().int().positive(),
+        head: z.string(),
+        branch: z.string(),
+        baseBranch: z.string(),
+        draft: z.boolean(),
+      })
+      .strict(),
+  },
+  autoSolveMergePr: {
+    input: z
+      .object({
+        runId: z.string().min(1),
+        path: z.string().min(1),
+        repository: z.string().min(1),
+        prNumber: z.number().int().positive(),
+        head: z.string().regex(/^[a-f0-9]{40}$/),
+        branch: z.string().min(1),
+        baseBranch: z.string().min(1),
+        mergeMethod: z.enum(["squash", "merge", "rebase"]),
+      })
+      .strict(),
+    output: z
+      .object({
+        status: z.enum(["merged", "pending", "checks-failed", "blocked"]),
+        head: z.string(),
+        mergeCommit: z.string().nullable(),
+        prUrl: z.string(),
+        reason: z.string().nullable(),
+      })
+      .strict(),
+  },
+  autoSolveCleanupWorktree: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        path: z.string().min(1),
+        branch: z.string().min(1),
+        forceDiscard: z.boolean(),
+      })
+      .strict(),
+    output: z.object({ removed: z.literal(true), preservedSha: z.string().nullable() }).strict(),
   },
 });

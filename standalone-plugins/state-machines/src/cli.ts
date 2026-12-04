@@ -379,7 +379,14 @@ export function registerStateMachineCli(api: PluginApi, handlers?: StateMachineR
             description: { type: "string", default: "", description: "Machine description." },
             template: {
               type: "enum",
-              values: ["blank", "local-check-loop", "release-loop"],
+              values: [
+                "blank",
+                "local-check-loop",
+                "release-loop",
+                "sentry-auto-solve",
+                "github-watcher",
+                "github-auto-solve",
+              ],
               default: "blank",
               description: "Draft template; release effects remain subject to exact authority.",
             },

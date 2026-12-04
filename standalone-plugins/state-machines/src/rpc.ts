@@ -38,9 +38,9 @@ export interface RpcOptions {
 
 const actor: Actor = { kind: "client" };
 
-const SENTRY_WORKFLOW_PLUGINS = ["sentry"] as const;
+const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
 
-const MACHINE_LIST_PLUGINS = ["sentry", "automations"] as const;
+const MACHINE_LIST_PLUGINS = ["sentry", "workspace-github", "automations"] as const;
 
 type OptionalRpcHandlers<Contract extends typeof stateMachinesRpc> = {
   [Method in keyof Contract]: (

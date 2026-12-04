@@ -10,6 +10,12 @@ import type {
   StateMachineAdapter,
 } from "../runtime/adapter.js";
 import {
+  githubAutoSolveRequest,
+  githubWorkflowAuthorizationSchema,
+  githubWorkflowLogSchema,
+  githubWorkflowObservationSchema,
+} from "./github-workflow.js";
+import {
   sentryAutoSolveRequest,
   sentryWorkflowAuthorizationSchema,
   sentryWorkflowLogSchema,
@@ -127,6 +133,17 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     );
   }
 
+  function githubAutoSolve(invocation: ActionInvocation) {
+    if (invocation.state.kind !== "command") return null;
+
+    return githubAutoSolveRequest(
+      invocation,
+      invocation.state.action.argv.map((part) =>
+        "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
+      ),
+    );
+  }
+
   function authorizeWorkflow(input: NonNullable<ReturnType<typeof workflow>>) {
     return api.sdk.plugins.callRpc({
       pluginId: "sentry",
@@ -142,6 +159,15 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       method: "autoSolve.authorize",
       input,
       outputSchema: sentryWorkflowAuthorizationSchema,
+    });
+  }
+
+  function authorizeGithubAutoSolve(input: NonNullable<ReturnType<typeof githubAutoSolve>>) {
+    return api.sdk.plugins.callRpc({
+      pluginId: "workspace-github",
+      method: "autoSolveAuthorize",
+      input,
+      outputSchema: githubWorkflowAuthorizationSchema,
     });
   }
 
@@ -396,6 +422,10 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
 
       if (autoRequest) return authorizeAutoSolve(autoRequest);
 
+      const githubRequest = githubAutoSolve(input);
+
+      if (githubRequest) return authorizeGithubAutoSolve(githubRequest);
+
       return { allowed: input.state.effect !== "external-write" };
     },
     async start(invocation) {
@@ -437,6 +467,26 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           method: "autoSolve.start",
           input: autoRequest,
           outputSchema: sentryWorkflowObservationSchema,
+        });
+      }
+
+      const githubRequest = githubAutoSolve(invocation);
+
+      if (githubRequest) {
+        const authority = await authorizeGithubAutoSolve(githubRequest);
+
+        if (
+          !authority.allowed ||
+          (invocation.state.effect === "external-write" &&
+            (!authority.reference || !authority.scope))
+        )
+          throw new Error("AUTHORITY_REQUIRED: GitHub auto-solve authority is unavailable");
+
+        return api.sdk.plugins.callRpc({
+          pluginId: "workspace-github",
+          method: "autoSolveStart",
+          input: githubRequest,
+          outputSchema: githubWorkflowObservationSchema,
         });
       }
 
@@ -562,6 +612,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           outputSchema: sentryWorkflowObservationSchema,
         });
 
+      const githubRequest = githubAutoSolve(invocation);
+
+      if (githubRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "workspace-github",
+          method: "autoSolveInspect",
+          input: githubRequest,
+          outputSchema: githubWorkflowObservationSchema,
+        });
+
       if (invocation.state.kind === "agent") return inspectAgent(invocation);
       const target = binding(invocation);
 
@@ -574,7 +634,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return commandObservation(receipt, invocation);
     },
     async retire(invocation) {
-      if (workflow(invocation) || autoSolve(invocation)) return;
+      if (workflow(invocation) || autoSolve(invocation) || githubAutoSolve(invocation)) return;
 
       if (invocation.state.kind === "agent") {
         const threadId = await discover(invocation);
@@ -627,6 +687,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           method: "autoSolve.cancel",
           input: autoRequest,
           outputSchema: sentryWorkflowObservationSchema,
+        });
+
+      const githubRequest = githubAutoSolve(invocation);
+
+      if (githubRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "workspace-github",
+          method: "autoSolveCancel",
+          input: githubRequest,
+          outputSchema: githubWorkflowObservationSchema,
         });
 
       if (invocation.state.kind === "agent") {
@@ -682,6 +752,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           method: "autoSolve.log",
           input: { ...autoRequest, cursor: input.cursor, limit: input.limit },
           outputSchema: sentryWorkflowLogSchema,
+        });
+
+      const githubRequest = githubAutoSolve(input.invocation);
+
+      if (githubRequest)
+        return api.sdk.plugins.callRpc({
+          pluginId: "workspace-github",
+          method: "autoSolveLog",
+          input: { ...githubRequest, cursor: input.cursor, limit: input.limit },
+          outputSchema: githubWorkflowLogSchema,
         });
 
       if (input.invocation.state.kind === "agent")
