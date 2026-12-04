@@ -923,6 +923,109 @@ if [ "$package_status" -ge 200 ] && [ "$package_status" -lt 300 ]; then
       exit 1
     fi
   fi
+  if [ -z "$artifact_path" ]; then
+    sig_header_state=$(node -e '
+      const fs = require("node:fs");
+      const headers = fs.readFileSync(process.argv[1], "utf8");
+      const last = (name) => {
+        const re = new RegExp(`^${name}:\\s*([^\\r\\n]+)\\s*$`, "gimu");
+        return [...headers.matchAll(re)].at(-1)?.[1]?.trim() ?? "";
+      };
+      const signature = last("x-omnyo-artifact-signature");
+      const keyId = last("x-omnyo-artifact-signature-key-id");
+      const protocolVersion = last("x-omnyo-artifact-protocol-version");
+      process.stdout.write(JSON.stringify({ signature, keyId, protocolVersion }));
+    ' "$package_headers")
+    has_sig_headers=$(node -e 'const s = JSON.parse(process.argv[1]); process.stdout.write((s.signature || s.keyId) ? "yes" : "no");' "$sig_header_state")
+    if [ "$has_sig_headers" = yes ] || [ "${OMNYO_REQUIRE_HOST_ARTIFACT_SIGNATURE:-0}" = 1 ]; then
+      sig_meta_dir="$package_dir/signature-meta"
+      mkdir -p "$sig_meta_dir"
+      if ! tar -xzf "$package_file" -C "$sig_meta_dir" package/package.json; then
+        rm -rf "$package_dir"
+        fail_step "The downloaded Omnyo host artifact failed release signature verification."
+        exit 1
+      fi
+      sig_protocol_version=$(node -e 'const s = JSON.parse(process.argv[1]); process.stdout.write(s.protocolVersion);' "$sig_header_state")
+      sig_version_json=
+      if [ -z "$sig_protocol_version" ]; then
+        sig_version_json=$(curl --config "$access_config" --silent --show-error \
+          --max-redirs 0 \
+          --connect-timeout "$CURL_CONNECT_TIMEOUT_SECONDS" \
+          --max-time 30 \
+          "${server_url%/}/install/version" 2>/dev/null || true)
+      fi
+      if ! node -e '
+        const { createHash, createPublicKey, verify } = require("node:crypto");
+        const { lstatSync, readFileSync } = require("node:fs");
+        const [pkgDirPath, pkgJsonPath, expectedDigest, headerStateJson, versionJson] = process.argv.slice(1);
+        const HOST_ARTIFACT_SIGNING_PUBLIC_KEYS = [
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO7mX4VG4BJBYtyzrplzZLqkwR4wqpUBboDzocVR4Q1M",
+        ];
+        const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+        const DIGEST_RE = /^[a-f0-9]{64}$/u;
+        const KEY_ID_RE = /^[a-f0-9]{16}$/u;
+        const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+        const readStr = (blob, offset) => {
+          if (offset + 4 > blob.length) throw new Error("Malformed public key");
+          const len = blob.readUInt32BE(offset);
+          const end = offset + 4 + len;
+          if (end > blob.length) throw new Error("Malformed public key");
+          return { value: blob.subarray(offset + 4, end), next: end };
+        };
+        const parsePub = (line) => {
+          const [type, encoded] = line.trim().split(/\s+/u);
+          if (type !== "ssh-ed25519" || !encoded || !BASE64_RE.test(encoded)) throw new Error("Unsupported public key");
+          const blob = Buffer.from(encoded, "base64");
+          const bType = readStr(blob, 0);
+          const bKey = readStr(blob, bType.next);
+          if (bType.value.toString("utf8") !== "ssh-ed25519" || bKey.value.length !== 32 || bKey.next !== blob.length) throw new Error("Malformed public key");
+          return Buffer.from(bKey.value);
+        };
+        try {
+          const dirInfo = lstatSync(pkgDirPath);
+          if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) process.exit(1);
+          const pkgInfo = lstatSync(pkgJsonPath);
+          if (!pkgInfo.isFile() || pkgInfo.isSymbolicLink() || pkgInfo.nlink !== 1 || pkgInfo.size > 65536) process.exit(1);
+          const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+          if (pkg?.name !== "omnyo-app" || typeof pkg?.version !== "string" || pkg.version.length === 0 || /[\r\n]/u.test(pkg.version)) process.exit(1);
+          if (!DIGEST_RE.test(expectedDigest)) process.exit(1);
+          const { signature, keyId, protocolVersion: rawProto } = JSON.parse(headerStateJson);
+          let protocolVersion;
+          if (rawProto) {
+            if (!/^[1-9][0-9]*$/u.test(rawProto)) process.exit(1);
+            protocolVersion = Number(rawProto);
+          } else {
+            if (!versionJson) process.exit(1);
+            const meta = JSON.parse(versionJson);
+            if (meta?.version !== pkg.version || meta?.artifactDigest !== expectedDigest || !Number.isSafeInteger(meta?.protocolVersion) || meta.protocolVersion <= 0) process.exit(1);
+            if (meta.artifactSignature != null && meta.artifactSignature !== signature) process.exit(1);
+            if (meta.artifactSignatureKeyId != null && meta.artifactSignatureKeyId !== keyId) process.exit(1);
+            protocolVersion = meta.protocolVersion;
+          }
+          if (!KEY_ID_RE.test(keyId) || !BASE64_RE.test(signature)) process.exit(1);
+          const sigBytes = Buffer.from(signature, "base64");
+          if (sigBytes.length !== 64) process.exit(1);
+          const message = Buffer.from(`omnyo-host-artifact-v1\n${pkg.version}\n${protocolVersion}\n${expectedDigest}\n`, "utf8");
+          const ok = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS.some((keyLine) => {
+            try {
+              const raw = parsePub(keyLine);
+              if (createHash("sha256").update(raw).digest("hex").slice(0, 16) !== keyId) return false;
+              return verify(null, message, createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, raw]), format: "der", type: "spki" }), sigBytes);
+            } catch {
+              return false;
+            }
+          });
+          process.exit(ok ? 0 : 1);
+        } catch {
+          process.exit(1);
+        }
+      ' "$sig_meta_dir/package" "$sig_meta_dir/package/package.json" "$downloaded_digest" "$sig_header_state" "$sig_version_json"; then
+        rm -rf "$package_dir"
+        fail_step "The downloaded Omnyo host artifact failed release signature verification."
+        exit 1
+      fi
+    fi
+  fi
   admission_dir="$package_dir/admission"
   mkdir -p "$admission_dir"
   if ! tar -xzf "$package_file" -C "$admission_dir" package/dist/state-admission.mjs package/package.json; then

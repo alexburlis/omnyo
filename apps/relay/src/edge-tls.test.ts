@@ -45,7 +45,12 @@ import {
   RELAY_STRICT_TRANSPORT_SECURITY,
   type RelayLogger,
 } from "./contracts.js";
-import { RelayServerResponse, type RunningRelay, startRelay } from "./main.js";
+import {
+  RelayServerResponse,
+  type RunningRelay,
+  resolveRelayEcdhCurve,
+  startRelay,
+} from "./main.js";
 import { openRelayDatabase } from "./db.js";
 import { issueGateCookie } from "./gate/gate-cookie.js";
 import {
@@ -1428,5 +1433,35 @@ describe("HTTP/2 edge", () => {
 
     expect(code).toBe(0);
     expect(await sessionClosedWithin(client, OBSERVE_MS)).toBe(true);
+  });
+
+  it("enables hybrid post-quantum TLS 1.3 (X25519MLKEM768) when OpenSSL supports it", async () => {
+    const majorOpenSsl = Number(process.versions.openssl.split(".")[0]);
+    const minorOpenSsl = Number(process.versions.openssl.split(".")[1]);
+
+    if (majorOpenSsl > 3 || (majorOpenSsl === 3 && minorOpenSsl >= 5)) {
+      expect(resolveRelayEcdhCurve().startsWith("X25519MLKEM768:")).toBe(true);
+    }
+
+    await writeSelfSignedCertificate();
+    const port = await freePort();
+    relay = await start(port);
+
+    const raw = await openRaw(port);
+    raw.write(proxyV2Header("198.51.100.73", 50_000));
+
+    const secure = tlsConnect({
+      socket: raw,
+      servername: BASE_DOMAIN,
+      rejectUnauthorized: false,
+      minVersion: "TLSv1.3",
+      ecdhCurve: "X25519MLKEM768",
+      ALPNProtocols: ["http/1.1"],
+    });
+
+    clients.push(secure);
+    await once(secure, "secureConnect");
+
+    expect(secure.getProtocol()).toBe("TLSv1.3");
   });
 });

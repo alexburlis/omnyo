@@ -1,4 +1,4 @@
-FROM node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS build
+FROM node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS build
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates g++ make python3 \
@@ -29,7 +29,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@omnyo/relay..." -
   && cd /out \
   && npm rebuild better-sqlite3
 
-FROM node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+FROM node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends util-linux wget \

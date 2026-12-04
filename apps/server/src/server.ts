@@ -1592,6 +1592,9 @@ export function createApp(
         "cache-control": "public, max-age=300",
         "content-type": "application/gzip",
         etag,
+        "x-omnyo-artifact-protocol-version": String(
+          HOST_DAEMON_PROTOCOL_VERSION,
+        ),
         "x-omnyo-artifact-sha256": artifact.digest,
         ...(signature === null
           ? {}
