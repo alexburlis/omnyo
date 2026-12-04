@@ -1485,6 +1485,44 @@ describe("ThreadDetailPromptArea", () => {
     expect(queue.dataset.attachedToComposer).toBe("");
   });
 
+  it("sends a fresh owner message directly to an idle interactive-only chat after Stop", async () => {
+    const staging = await import("@/lib/send-outbox/stage-timeline-follow-up");
+
+    const stage = vi
+      .spyOn(staging, "stageTimelineFollowUp")
+      .mockResolvedValue(true);
+
+    try {
+      mocks.defaultExecutionOptions = {
+        model: "gpt-5",
+        permissionMode: "auto",
+        reasoningLevel: "medium",
+        serviceTier: "default",
+        source: "client/turn/requested",
+      };
+      mocks.promptDraft.text = "continue";
+      mocks.promptDraft.clearIfCurrentMatches.mockReturnValueOnce(true);
+      renderPromptArea({
+        thread: {
+          ...makeThread({ status: "idle", runtime: { displayStatus: "idle" } }),
+          work: makeThreadWorkSummary({ interactiveOnly: true }),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Submit composer" }));
+      await waitFor(() =>
+        expect(mocks.sendMessageMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: "thr_1",
+            input: [expect.objectContaining({ text: "continue" })],
+          }),
+        ),
+      );
+      expect(stage).not.toHaveBeenCalled();
+    } finally {
+      stage.mockRestore();
+    }
+  });
+
   it("shows Send now for the saved follow-up hidden by an idle manual stop", async () => {
     mocks.queuedMessages = [
       makeQueuedMessage({
