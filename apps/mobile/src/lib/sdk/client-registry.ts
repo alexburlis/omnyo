@@ -31,7 +31,9 @@ export interface CreateProfileClientRegistryOptions {
 
 export interface ProfileClientRegistry {
   getClientForProfile(
-    profile: Pick<ServerProfile, "id" | "serverUrl">,
+    profile: Pick<ServerProfile, "id" | "serverUrl"> & {
+      localAuthToken?: string;
+    },
   ): ProfileClient;
   disposeClient(profileId: string): void;
   disposeAll(): void;
@@ -43,7 +45,9 @@ export function createProfileClientRegistry(
   const clients = new Map<string, ProfileClient>();
 
   function build(
-    profile: Pick<ServerProfile, "id" | "serverUrl">,
+    profile: Pick<ServerProfile, "id" | "serverUrl"> & {
+      localAuthToken?: string;
+    },
   ): ProfileClient {
     const authFailureListeners = new Set<
       (failure: ProfileAuthFailure) => void

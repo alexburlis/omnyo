@@ -51,9 +51,10 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
       expect(installed?.status).toBe("running");
 
       const aliceHeaders = memberHeaders(server.tunnelProofToken, "usr_alice");
+      const ownerHeaders = { "x-omnyo-local-token": server.localAuthToken };
       const wsBase = server.baseUrl.replace(/^http/u, "ws");
 
-      const ownerWs = await openWs(`${wsBase}/ws`);
+      const ownerWs = await openWs(`${wsBase}/ws`, ownerHeaders);
       sockets.push(ownerWs);
 
       const aliceWs = await openWs(`${wsBase}/ws`, aliceHeaders);
@@ -97,6 +98,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
 
       const ownerPresence = await openWs(
         `${wsBase}/api/v1/plugins/team-chat/http/presence`,
+        ownerHeaders,
       );
 
       sockets.push(ownerPresence);
@@ -112,7 +114,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/rpc/bootstrap`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({
             profiles: [
               {
@@ -182,7 +184,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/rpc/messages.send`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({
             channelId: GENERAL_CHANNEL_ID,
             parentMessageId: rootMsg.id,
@@ -281,6 +283,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
 
       const pngDl = await fetch(
         `${server.baseUrl}/api/v1/plugins/team-chat/http/attachments/download?id=${encodeURIComponent(pngId)}`,
+        { headers: ownerHeaders },
       );
 
       expect(pngDl.status).toBe(200);
@@ -293,7 +296,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/http/attachments/upload-init`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({
             channelId: GENERAL_CHANNEL_ID,
             fileName: "payload.svg",
@@ -312,6 +315,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         {
           method: "POST",
           headers: {
+            ...ownerHeaders,
             "x-omnyo-upload": "1",
             "x-attachment-id": svgId,
             "content-type": "application/octet-stream",
@@ -324,7 +328,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/http/attachments/upload-complete`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({ attachmentId: svgId }),
         },
       );
@@ -333,7 +337,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/rpc/messages.send`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({
             channelId: GENERAL_CHANNEL_ID,
             body: "svg attachment",
@@ -359,7 +363,7 @@ describe("team-chat live two-user HTTP + WS E2E", () => {
         `${server.baseUrl}/api/v1/plugins/team-chat/rpc/channels.create`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...ownerHeaders, "content-type": "application/json" },
           body: JSON.stringify({
             kind: "private",
             name: "exec-private",

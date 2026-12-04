@@ -9,8 +9,16 @@ import {
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
-import { loadCliServerHeaders } from "@omnyo/config/cli";
+import {
+  loadCliConfig,
+  loadCliServerHeaders,
+} from "@omnyo/config/cli";
+import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
 import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk/node";
+import { createNodeWebsocketFactory } from "@omnyo/sdk/node-websocket";
 import { EnvHttpProxyAgent, type Dispatcher } from "undici";
 
 type CliRequestInit = RequestInit & { dispatcher?: Dispatcher };
@@ -46,15 +54,63 @@ function environmentProxyDispatcher(): Dispatcher | null {
   return proxyDispatcher;
 }
 
+function hasCaseInsensitiveHeader(
+  headers: Record<string, string>,
+  targetName: string,
+): boolean {
+  const targetLower = targetName.toLowerCase();
+
+  return Object.keys(headers).some(
+    (name) => name.toLowerCase() === targetLower,
+  );
+}
+
+export function resolveCliServerAuthHeaders(
+  targetUrl?: string,
+): Record<string, string> {
+  const headers: Record<string, string> = { ...loadCliServerHeaders() };
+
+  let resolvedUrl = targetUrl;
+
+  if (resolvedUrl === undefined) {
+    try {
+      resolvedUrl = loadCliConfig().OMNYO_SERVER_URL;
+    } catch {
+      resolvedUrl = undefined;
+    }
+  }
+
+  if (
+    resolvedUrl !== undefined &&
+    !hasCaseInsensitiveHeader(headers, LOCAL_AUTH_TOKEN_HEADER) &&
+    !hasCaseInsensitiveHeader(headers, "authorization")
+  ) {
+    const token = readLocalAuthTokenSync({ serverUrl: resolvedUrl });
+
+    if (token !== null) {
+      headers[LOCAL_AUTH_TOKEN_HEADER] = token;
+    }
+  }
+
+  return headers;
+}
+
 export function cliFetch(
   input: RequestInfo | URL,
   init?: CliRequestInit,
 ): Promise<Response> {
-  const serverHeaders = loadCliServerHeaders();
+  const rawUrl = input instanceof Request ? input.url : String(input);
+
+  const authHeaders = resolveCliServerAuthHeaders(
+    rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+      ? rawUrl
+      : undefined,
+  );
+
   let nextInit = init;
 
-  if (Object.keys(serverHeaders).length > 0) {
-    const headers = new Headers(serverHeaders);
+  if (Object.keys(authHeaders).length > 0) {
+    const headers = new Headers(authHeaders);
     new Headers(init?.headers).forEach((value, name) => {
       headers.set(name, value);
     });
@@ -136,9 +192,13 @@ export function createCliOmnyoSdk(baseUrl: string): OmnyoSdk {
   )
     headers.push([USER_ACTIVITY_HEADER, "1"]);
 
+  const authHeaders = resolveCliServerAuthHeaders(baseUrl);
+
   const sdk = createNodeOmnyoSdk({
     baseUrl,
     fetch: callerFetch(headers, baseUrl),
+    headers: authHeaders,
+    websocket: createNodeWebsocketFactory({ headers: authHeaders }),
   });
 
   return {

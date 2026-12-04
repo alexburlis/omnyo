@@ -26,6 +26,7 @@ import {
 } from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 
 import {
+  localAuthHeaders,
   readJsonIfPresent,
   seedHostPair,
   setDirectAccessSettings,
@@ -93,7 +94,7 @@ describe("local migration preparation through production owners", () => {
       try {
         const response = await fetch(
           `${server.baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-          { method: "POST" },
+          { method: "POST", headers: localAuthHeaders(server) },
         );
 
         expect(response.status).toBe(200);
@@ -272,7 +273,7 @@ describe("local migration preparation through production owners", () => {
 
         const response = await fetch(
           `${server.baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-          { method: "POST" },
+          { method: "POST", headers: localAuthHeaders(server) },
         );
 
         expect(response.status).toBe(409);
@@ -302,7 +303,7 @@ describe("local migration preparation through production owners", () => {
 
       const conversion = fetch(
         `${server.baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-        { method: "POST" },
+        { method: "POST", headers: localAuthHeaders(server) },
       );
 
       const reached = await Promise.race([

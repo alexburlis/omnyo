@@ -414,6 +414,9 @@ export async function executeScriptFile(
       scriptPathEnv(omnyoPath, inheritedEnv.PATH),
       dirname(process.execPath),
     ),
+    ...(sourceEnv.OMNYO_DATA_DIR === undefined
+      ? {}
+      : { OMNYO_DATA_DIR: sourceEnv.OMNYO_DATA_DIR }),
     OMNYO_SERVER_URL: args.serverUrl,
     OMNYO_PROJECT_ID: args.projectId,
     OMNYO_AUTOMATION_ID: args.automationId,

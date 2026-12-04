@@ -28,6 +28,7 @@ import {
 import {
   disableBundledOwners,
   launchOwnedServer,
+  localAuthHeaders,
   readJsonIfPresent,
   seedHostPair,
   writeInertPlugin,
@@ -249,6 +250,7 @@ describe("actual imported promotion and restart", () => {
 
           const maintenance = await fetch(
             `${promoted.baseUrl}/api/v1/server/maintenance`,
+            { headers: localAuthHeaders(promoted) },
           );
 
           expect(maintenance.status).toBe(200);
@@ -271,7 +273,10 @@ describe("actual imported promotion and restart", () => {
             `${promoted.baseUrl}/api/v1/server/maintenance/release`,
             {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...localAuthHeaders(promoted),
+              },
               body: JSON.stringify({
                 id: command.moveId,
                 ownerId: "wrong-owner",
@@ -286,7 +291,10 @@ describe("actual imported promotion and restart", () => {
             `${promoted.baseUrl}/api/v1/server/maintenance/release`,
             {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...localAuthHeaders(promoted),
+              },
               body: JSON.stringify({
                 id: command.moveId,
                 ownerId: command.moveId,

@@ -236,7 +236,9 @@ describe("GET /threads/:id/timeline?afterSequence (row-patch delta)", () => {
         baseUrl: server.baseUrl,
         runtime: "node",
         fetch: async (input, init) => {
-          const response = await fetch(input, init);
+          const headers = new Headers(init?.headers);
+          headers.set("x-omnyo-local-token", server.localAuthToken);
+          const response = await fetch(input, { ...init, headers });
           const body = await response.text();
           responseBytes = Buffer.byteLength(body);
 

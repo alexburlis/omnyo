@@ -123,12 +123,19 @@ import {
 } from "./internal/auth.js";
 import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
+  deriveLocalSessionCookieValue,
+  LOCAL_AUTH_COOKIE_NAME,
+  LOCAL_AUTH_TOKEN_HEADER,
+} from "@omnyo/config/local-auth";
+import {
   captureTrustedRemoteAddress,
   getGateAuthKind,
   getGateMachineId,
   getGateUserId,
   getGateUserRole,
+  getOptionalRequestPrincipal,
   getRawGateUserRoleHeader,
+  getRequestAuthSource,
   getRequestPrincipal,
   getTrustedRemoteAddress,
   getTunnelProofHeader,
@@ -136,11 +143,16 @@ import {
   guardAnonymousGateRequests,
   hasAnyGateHeader,
   isAutomationCallerHeaderStripped,
+  isMachineCredentialRequest,
   isMemberPermittedPath,
   isThreadCallerHeaderStripped,
   LOCAL_OWNER_USER_ID,
   markStrippedCallerHeaders,
+  requireOwnerRole,
+  setRequestAuthSource,
   setRequestPrincipal,
+  verifyLocalAuthToken,
+  verifyLocalSessionCookie,
   verifyTunnelProof,
   type RequestPrincipal,
 } from "./request-context.js";
@@ -231,6 +243,7 @@ interface ServerApp {
   app: Hono;
   closeWebSockets: CloseWebSockets;
   injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
+  localAuthToken: string;
   pluginService: PluginService;
   pluginCatalogService: PluginCatalogService;
   serverMove: ServerMoveCoordinator;
@@ -274,6 +287,7 @@ export interface ServerMoveAppOptions {
 
 interface CreateAppOptions {
   appArtifactService?: OmnyoAppArtifactService;
+  localAuthToken?: string;
   onActivity?: () => void;
   readProcessQos?: () => ProcessQosState | null;
   serverMove?: ServerMoveAppOptions;
@@ -793,6 +807,80 @@ export function createApp(
   const tunnelProofToken =
     options?.tunnelProofToken ?? randomBytes(32).toString("hex");
 
+  const localAuthToken =
+    options?.localAuthToken ?? `omnyolt_${randomBytes(32).toString("hex")}`;
+
+  const localSessionCookieValue = deriveLocalSessionCookieValue(localAuthToken);
+
+  const localAuthFailures = new Map<
+    string,
+    { count: number; resetAt: number }
+  >();
+
+  const LOCAL_AUTH_FAILURE_LIMIT = 10;
+
+  const LOCAL_AUTH_FAILURE_WINDOW_MS = 60_000;
+
+  const isLocalAuthRateLimited = (remoteAddress: string): boolean => {
+    const now = Date.now();
+    const record = localAuthFailures.get(remoteAddress);
+
+    if (record === undefined) {
+      return false;
+    }
+
+    if (now >= record.resetAt) {
+      localAuthFailures.delete(remoteAddress);
+
+      return false;
+    }
+
+    return record.count >= LOCAL_AUTH_FAILURE_LIMIT;
+  };
+
+  const recordLocalAuthFailure = (remoteAddress: string): void => {
+    const now = Date.now();
+
+    if (localAuthFailures.size >= 1024) {
+      for (const [key, entry] of localAuthFailures) {
+        if (now >= entry.resetAt) {
+          localAuthFailures.delete(key);
+        }
+      }
+    }
+
+    const existing = localAuthFailures.get(remoteAddress);
+
+    if (existing === undefined || now >= existing.resetAt) {
+      localAuthFailures.set(remoteAddress, {
+        count: 1,
+        resetAt: now + LOCAL_AUTH_FAILURE_WINDOW_MS,
+      });
+
+      return;
+    }
+
+    existing.count += 1;
+  };
+
+  const buildLocalSessionCookieHeader = (
+    context: Parameters<typeof requestHostProblem>[0],
+    value: string,
+    maxAgeSeconds: number,
+  ): string => {
+    const forwardedProto = context.req
+      .header("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+
+    const isHttps =
+      new URL(context.req.url).protocol === "https:" ||
+      forwardedProto === "https";
+
+    return `${LOCAL_AUTH_COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${isHttps ? "; Secure" : ""}`;
+  };
+
   registerThreadWorkRevisions(deps.db, deps.hub);
 
   deps.hub.setThreadListEntryResolver((threadId) =>
@@ -908,6 +996,14 @@ export function createApp(
       }
 
       setRequestPrincipal(context, principal);
+      setRequestAuthSource(
+        context,
+        gateAuth === "machine"
+          ? "gate-machine"
+          : gateAuth === "session"
+            ? "gate-session"
+            : "gate-anonymous",
+      );
 
       if (gateAuth === "machine") {
         markStrippedCallerHeaders(context, {
@@ -950,11 +1046,92 @@ export function createApp(
           stripAutomation: true,
         });
       }
-    } else {
+    } else if (
+      verifyLocalAuthToken(
+        context.req.header(LOCAL_AUTH_TOKEN_HEADER),
+        localAuthToken,
+      ) ||
+      verifyLocalSessionCookie(
+        context.req.header("cookie"),
+        localSessionCookieValue,
+      )
+    ) {
       setRequestPrincipal(context, {
         userId: LOCAL_OWNER_USER_ID,
         role: "owner",
       });
+      setRequestAuthSource(context, "local-owner");
+    } else {
+      const authorization = context.req.header("authorization");
+      const reqPath = context.req.path;
+
+      const allowsDaemonBearer =
+        reqPath.startsWith("/api/v1/") ||
+        reqPath === "/ws" ||
+        reqPath.startsWith("/ws/");
+
+      if (allowsDaemonBearer && authorization?.startsWith("Bearer ")) {
+        const bearerToken = authorization.slice("Bearer ".length).trim();
+
+        if (bearerToken.length > 0) {
+          const verified =
+            await deps.machineAuth.verifyDaemonHostKey(bearerToken);
+
+          if (verified !== null) {
+            const host = getHost(deps.db, verified.metadata.hostId);
+
+            if (host == null) {
+              throw new ApiError(403, "forbidden", "Unknown host credential");
+            }
+
+            const principal: RequestPrincipal =
+              host.ownerUserId === LOCAL_OWNER_USER_ID
+                ? { userId: LOCAL_OWNER_USER_ID, role: "owner" }
+                : {
+                    userId: host.ownerUserId,
+                    role: "member",
+                    relayUserId: host.ownerUserId,
+                  };
+
+            setRequestPrincipal(context, principal);
+            setRequestAuthSource(context, "daemon-machine");
+            markStrippedCallerHeaders(context, {
+              stripThread: false,
+              stripAutomation: true,
+            });
+
+            const threadId = context.req
+              .header(INBOX_CALLER_THREAD_HEADER)
+              ?.trim();
+
+            if (threadId) {
+              const thread = getThread(deps.db, threadId);
+
+              const environment = thread?.environmentId
+                ? getEnvironment(deps.db, thread.environmentId)
+                : undefined;
+
+              const threadHost = environment?.hostId
+                ? getHost(deps.db, environment.hostId)
+                : undefined;
+
+              if (
+                thread == null ||
+                thread.ownerUserId !== principal.userId ||
+                threadHost == null ||
+                threadHost.ownerUserId !== principal.userId ||
+                threadHost.id !== host.id
+              ) {
+                throw new ApiError(
+                  403,
+                  "invalid_thread_caller",
+                  "Thread caller identity does not match authenticated machine and user",
+                );
+              }
+            }
+          }
+        }
+      }
     }
 
     return next();
@@ -987,7 +1164,7 @@ export function createApp(
             (!context.req.header("x-omnyo-automation-id") &&
               !context.req.header("x-omnyo-automation-run-id"))) &&
           !context.req.header("x-omnyo-caller-plugin") &&
-          getGateAuthKind(context) !== "machine",
+          !isMachineCredentialRequest(context),
       },
       async () => {
         const operation =
@@ -1093,6 +1270,147 @@ export function createApp(
       ...(serverMove === null ? {} : { serverMove }),
       ...(processQos === null ? {} : { processQos }),
     });
+  });
+
+  app.get("/_omnyo/auth/local", (context) => {
+    if (getGateAuthKind(context) !== null) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Local access token exchange is unavailable via Omnyo Connect",
+      );
+    }
+
+    context.header("cache-control", "no-store");
+    context.header("referrer-policy", "no-referrer");
+
+    const remoteAddress = getTrustedRemoteAddress(context) ?? "unknown";
+
+    if (isLocalAuthRateLimited(remoteAddress)) {
+      return context.json(
+        {
+          code: "rate_limited",
+          message: "Too many invalid local access attempts; try again shortly",
+        },
+        429,
+      );
+    }
+
+    const presented = context.req.query("token");
+
+    if (!verifyLocalAuthToken(presented, localAuthToken)) {
+      recordLocalAuthFailure(remoteAddress);
+
+      return context.json(
+        {
+          code: "invalid_local_auth_token",
+          message: "Invalid local access token",
+        },
+        401,
+      );
+    }
+
+    localAuthFailures.delete(remoteAddress);
+    context.header(
+      "set-cookie",
+      buildLocalSessionCookieHeader(
+        context,
+        localSessionCookieValue,
+        31_536_000,
+      ),
+    );
+
+    return context.redirect("/", 302);
+  });
+
+  app.post("/_omnyo/auth/local", async (context) => {
+    if (getGateAuthKind(context) !== null) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Local access token exchange is unavailable via Omnyo Connect",
+      );
+    }
+
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
+    context.header("cache-control", "no-store");
+    const remoteAddress = getTrustedRemoteAddress(context) ?? "unknown";
+
+    if (isLocalAuthRateLimited(remoteAddress)) {
+      return context.json(
+        {
+          code: "rate_limited",
+          message: "Too many invalid local access attempts; try again shortly",
+        },
+        429,
+      );
+    }
+
+    const body = z
+      .object({ token: z.string().min(1) })
+      .strict()
+      .safeParse(await context.req.json().catch(() => null));
+
+    if (!body.success) {
+      throw new ApiError(400, "invalid_request", "Expected a non-empty token");
+    }
+
+    if (!verifyLocalAuthToken(body.data.token, localAuthToken)) {
+      recordLocalAuthFailure(remoteAddress);
+
+      return context.json(
+        {
+          code: "invalid_local_auth_token",
+          message: "Invalid local access token",
+        },
+        401,
+      );
+    }
+
+    localAuthFailures.delete(remoteAddress);
+    context.header(
+      "set-cookie",
+      buildLocalSessionCookieHeader(
+        context,
+        localSessionCookieValue,
+        31_536_000,
+      ),
+    );
+
+    return context.json({ ok: true });
+  });
+
+  app.post("/_omnyo/auth/logout", (context) => {
+    if (getGateAuthKind(context) !== null) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Local logout is unavailable via Omnyo Connect",
+      );
+    }
+
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
+    context.header("cache-control", "no-store");
+    context.header(
+      "set-cookie",
+      buildLocalSessionCookieHeader(context, "", 0),
+    );
+
+    return context.json({ ok: true });
   });
   app.get("/install.sh", async (context) => {
     const enrollment = readEnrollmentHeaderV1(context.req.raw.headers);
@@ -1274,6 +1592,9 @@ export function createApp(
         "cache-control": "public, max-age=300",
         "content-type": "application/gzip",
         etag,
+        "x-omnyo-artifact-protocol-version": String(
+          HOST_DAEMON_PROTOCOL_VERSION,
+        ),
         "x-omnyo-artifact-sha256": artifact.digest,
         ...(signature === null
           ? {}
@@ -1375,12 +1696,15 @@ export function createApp(
     }
 
     const normalizedPath = normalizeInternalAuthPath(context.req.path);
-    const principal = getRequestPrincipal(context);
+    const optionalPrincipal = getOptionalRequestPrincipal(context);
+
+    const isOwnerOnlyInternalRoute =
+      normalizedPath === "/internal/hosts/enroll-key" ||
+      normalizedPath === INTERNAL_SERVER_MOVE_PENDING_PATH;
 
     if (
-      principal.role === "member" &&
-      (normalizedPath === "/internal/hosts/enroll-key" ||
-        normalizedPath === INTERNAL_SERVER_MOVE_PENDING_PATH ||
+      optionalPrincipal?.role === "member" &&
+      (isOwnerOnlyInternalRoute ||
         normalizedPath.startsWith("/internal/server-move"))
     ) {
       throw new ApiError(
@@ -1390,7 +1714,9 @@ export function createApp(
       );
     }
 
-    if (normalizedPath === "/internal/hosts/enroll-key") {
+    if (isOwnerOnlyInternalRoute) {
+      requireOwnerRole(context, "access this internal owner route");
+
       return next();
     }
 
@@ -1399,10 +1725,6 @@ export function createApp(
     }
 
     if (normalizedPath === "/internal/ws") {
-      return next();
-    }
-
-    if (normalizedPath === INTERNAL_SERVER_MOVE_PENDING_PATH) {
       return next();
     }
 
@@ -1419,7 +1741,8 @@ export function createApp(
 
     if (
       getGateAuthKind(context) !== null &&
-      getHost(deps.db, daemon.hostId)?.ownerUserId !== principal.userId
+      getHost(deps.db, daemon.hostId)?.ownerUserId !==
+        getRequestPrincipal(context).userId
     ) {
       throw new ApiError(
         403,
@@ -1444,6 +1767,7 @@ export function createApp(
     vault: deps.vault,
     appVersion: deps.config.appVersion,
     getAppUrl: () => deps.config.appUrl ?? null,
+    localAuthToken,
     sharedPorts: deps.sharedPorts,
     providerRegistry: deps.providerRegistry,
     pluginHostArtifacts: deps.pluginHostArtifacts,
@@ -1611,9 +1935,22 @@ export function createApp(
 
   const publicApi = new Hono();
   publicApi.use("*", async (context, next) => {
-    const principal = getRequestPrincipal(context);
+    const isPluginWire = PLUGIN_WIRE_HTTP_PATH.test(context.req.path);
+
+    if (!isPluginWire) {
+      const problem = browserRequestProblem(context, deps);
+
+      if (problem !== null) {
+        throw new ApiError(problem.status, "forbidden_origin", problem.error);
+      }
+    }
+
+    const principal = isPluginWire
+      ? getOptionalRequestPrincipal(context)
+      : getRequestPrincipal(context);
 
     if (
+      principal !== null &&
       principal.role === "member" &&
       !isMemberPermittedPath(
         context.req.method,
@@ -1628,38 +1965,24 @@ export function createApp(
       );
     }
 
-    const runWithActorContext = () => {
-      const remoteAddress = getTrustedRemoteAddress(context);
+    const remoteAddress = getTrustedRemoteAddress(context);
 
-      const allowUnverifiedLocalPluginHeader =
-        getGateAuthKind(context) === null &&
-        context.req.header("origin") === undefined &&
-        context.req.header("sec-fetch-site") === undefined &&
-        remoteAddress !== undefined &&
-        isLoopbackAddress(remoteAddress);
+    const allowUnverifiedLocalPluginHeader =
+      getRequestAuthSource(context) === "local-owner" &&
+      context.req.header("origin") === undefined &&
+      context.req.header("sec-fetch-site") === undefined &&
+      remoteAddress !== undefined &&
+      isLoopbackAddress(remoteAddress);
 
-      return runWithInboxActorVerification(
-        {
-          resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
-          allowUnverifiedLocalPluginHeader,
-          stripThreadHeaders: isThreadCallerHeaderStripped(context),
-          stripAutomationHeaders: isAutomationCallerHeaderStripped(context),
-        },
-        () => next(),
-      );
-    };
-
-    if (PLUGIN_WIRE_HTTP_PATH.test(context.req.path)) {
-      return runWithActorContext();
-    }
-
-    const problem = browserRequestProblem(context, deps);
-
-    if (problem !== null) {
-      throw new ApiError(problem.status, "forbidden_origin", problem.error);
-    }
-
-    return runWithActorContext();
+    return runWithInboxActorVerification(
+      {
+        resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
+        allowUnverifiedLocalPluginHeader,
+        stripThreadHeaders: isThreadCallerHeaderStripped(context),
+        stripAutomationHeaders: isAutomationCallerHeaderStripped(context),
+      },
+      () => next(),
+    );
   });
 
   const pluginCatalogService = createPluginCatalogService({
@@ -2060,6 +2383,7 @@ export function createApp(
       });
     },
     injectWebSocket,
+    localAuthToken,
     pluginService,
     maintenance,
     pluginCatalogService,

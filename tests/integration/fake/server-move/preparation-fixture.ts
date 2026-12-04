@@ -1,4 +1,8 @@
 import { jsonObjectSchema, type JsonObject } from "@omnyo/domain";
+import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -143,8 +147,15 @@ export async function disableBundledOwners(
 export interface OwnedServerProcess {
   child: ChildProcess;
   baseUrl: string;
+  localAuthToken: string;
   output(): string;
   stop(): Promise<void>;
+}
+
+export function localAuthHeaders(
+  source: Pick<{ localAuthToken: string }, "localAuthToken">,
+): Record<string, string> {
+  return { [LOCAL_AUTH_TOKEN_HEADER]: source.localAuthToken };
 }
 
 export async function launchOwnedServer(args: {
@@ -249,5 +260,12 @@ export async function launchOwnedServer(args: {
     throw error;
   }
 
-  return { child, baseUrl, output: () => output, stop };
+  const localAuthToken = readLocalAuthTokenSync({ dataDir: args.dataDir });
+
+  if (localAuthToken === null) {
+    await stop();
+    throw new Error(`Owned fixture server did not create a local auth token`);
+  }
+
+  return { child, baseUrl, localAuthToken, output: () => output, stop };
 }

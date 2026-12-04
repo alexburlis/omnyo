@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readDesktopLocalAuthHeaders } from "./local-server-auth.js";
 
 const healthResponseSchema = z
   .object({
@@ -66,15 +67,19 @@ interface UnavailableServerProbeResult {
 }
 
 interface ProbeOmnyoServerArgs {
+  dataDir?: string | null;
   expectedAppVersion?: string;
   fetchImpl?: ServerProbeFetch;
+  headers?: Record<string, string>;
   serverUrl: string;
   timeoutMs: number;
 }
 
 interface WaitForCompatibleServerArgs {
+  dataDir?: string | null;
   expectedAppVersion?: string;
   fetchImpl?: ServerProbeFetch;
+  headers?: Record<string, string>;
   intervalMs: number;
   serverUrl: string;
   timeoutMs: number;
@@ -82,6 +87,7 @@ interface WaitForCompatibleServerArgs {
 
 interface FetchJsonArgs<TValue> {
   fetchImpl: ServerProbeFetch;
+  headers?: Record<string, string>;
   schema: z.ZodType<TValue>;
   timeoutMs: number;
   url: string;
@@ -143,6 +149,9 @@ async function fetchJson<TValue>(
 
   try {
     const response = await args.fetchImpl(args.url, {
+      ...(args.headers && Object.keys(args.headers).length > 0
+        ? { headers: args.headers }
+        : {}),
       signal: controller.signal,
     });
 
@@ -222,8 +231,18 @@ export async function probeOmnyoServer(
     };
   }
 
+  const configHeaders =
+    args.headers ??
+    (args.fetchImpl === undefined
+      ? readDesktopLocalAuthHeaders({
+          dataDir: args.dataDir,
+          serverUrl: args.serverUrl,
+        })
+      : undefined);
+
   const configResult = await fetchJson({
     fetchImpl,
+    ...(configHeaders === undefined ? {} : { headers: configHeaders }),
     schema: systemConfigResponseSchema,
     timeoutMs: args.timeoutMs,
     url: endpointUrl(args.serverUrl, "/api/v1/system/config"),
@@ -298,6 +317,14 @@ export async function waitForCompatibleServer(
 
     if (args.fetchImpl !== undefined) {
       probeArgs.fetchImpl = args.fetchImpl;
+    }
+
+    if (args.dataDir !== undefined) {
+      probeArgs.dataDir = args.dataDir;
+    }
+
+    if (args.headers !== undefined) {
+      probeArgs.headers = args.headers;
     }
 
     lastResult = await probeOmnyoServer(probeArgs);

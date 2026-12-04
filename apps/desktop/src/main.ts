@@ -79,6 +79,12 @@ import {
   APP_SURFACE_ENV_NAME,
 } from "@omnyo/config/app-surface";
 import { resolveProdDataDir } from "@omnyo/config/runtime";
+import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
+import {
+  buildDesktopLocalFetch,
+  installLocalServerSessionCookie,
+  readDesktopLocalAuthHeaders,
+} from "./local-server-auth.js";
 import { findMachineServiceFile } from "@omnyo/config/machine-service";
 import {
   deriveConnectBaseUrl,
@@ -1429,10 +1435,29 @@ async function fetchSystemConfig(args: SystemConfigRequestArgs) {
 }
 
 function createSystemConfigSync(serverUrl: string): SystemConfigSync {
-  const socketController = createDesktopRealtimeSocketFactory();
+  const socketController = createDesktopRealtimeSocketFactory({
+    getHeaders: () =>
+      readDesktopLocalAuthHeaders({
+        dataDir: builtinDataDir,
+        serverUrl,
+      }),
+  });
+
+  const localFetch = buildDesktopLocalFetch({
+    dataDir: builtinDataDir,
+    serverUrl,
+  });
 
   const sdk = createNodeOmnyoSdk({
     baseUrl: serverUrl,
+    ...(builtinDataDir === null
+      ? {}
+      : {
+          headers: readDesktopLocalAuthHeaders({
+            dataDir: builtinDataDir,
+            serverUrl,
+          }),
+        }),
     websocket: socketController.websocket,
   });
 
@@ -1440,7 +1465,7 @@ function createSystemConfigSync(serverUrl: string): SystemConfigSync {
     event: "realtime:connection",
     callback(event) {
       if (event.state === "connected") {
-        void refreshSystemConfig({ fetchImpl: fetch, serverUrl });
+        void refreshSystemConfig({ fetchImpl: localFetch, serverUrl });
       }
     },
   });
@@ -1448,7 +1473,7 @@ function createSystemConfigSync(serverUrl: string): SystemConfigSync {
   const unsubscribeConfig = sdk.subscribe({
     event: "system:config-changed",
     callback() {
-      void refreshSystemConfig({ fetchImpl: fetch, serverUrl });
+      void refreshSystemConfig({ fetchImpl: localFetch, serverUrl });
     },
   });
 
@@ -1542,11 +1567,20 @@ function watchDesktopPresence(): void {
 
 function startSystemNotifications(serverUrl: string): void {
   desktopNotifications?.stop();
+
+  const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
+    net.fetch(input as string | Request, { ...init, credentials: "include" });
+
   desktopNotifications = startDesktopNotifications({
     serverUrl,
     clientId: desktopNotificationClientId,
-    fetchImpl: (input, init) =>
-      net.fetch(input as string | Request, { ...init, credentials: "include" }),
+    fetchImpl: isLoopbackServerUrl(serverUrl)
+      ? buildDesktopLocalFetch({
+          dataDir: builtinDataDir,
+          fetchImpl: baseFetch,
+          serverUrl,
+        })
+      : baseFetch,
     async getCookie() {
       const cookies = await session.defaultSession.cookies.get({
         url: serverUrl,
@@ -1554,6 +1588,11 @@ function startSystemNotifications(serverUrl: string): void {
 
       return cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
     },
+    getHeaders: () =>
+      readDesktopLocalAuthHeaders({
+        dataDir: builtinDataDir,
+        serverUrl,
+      }),
     readPresence: () => readDesktopPresence(),
     isSupported: () => !quitting && Notification.isSupported(),
     createNotification: ({ title, body, threadId }) =>
@@ -1614,7 +1653,13 @@ function startSystemConfigSync(serverUrl: string): void {
   startSystemNotifications(serverUrl);
   systemConfigSync?.stop();
   systemConfigSync = createSystemConfigSync(serverUrl);
-  void refreshSystemConfig({ fetchImpl: fetch, serverUrl });
+  void refreshSystemConfig({
+    fetchImpl: buildDesktopLocalFetch({
+      dataDir: builtinDataDir,
+      serverUrl,
+    }),
+    serverUrl,
+  });
 }
 
 function startRemoteSystemConfigSync(serverUrl: string): void {
@@ -1703,6 +1748,7 @@ async function ensureBuiltinRuntimeAttached(): Promise<boolean> {
   }
 
   const existingProbe = await probeOmnyoServer({
+    dataDir: builtinDataDir,
     expectedAppVersion: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
     serverUrl: builtinServerUrl,
     timeoutMs: ATTACH_PROBE_TIMEOUT_MS,
@@ -1866,6 +1912,10 @@ async function authenticateConnectTarget(
   const localResult = await installConnectDesktopSession({
     cookieStore,
     mintCookie: createLocalServerCookieSource({
+      headers: readDesktopLocalAuthHeaders({
+        dataDir: builtinDataDir,
+        serverUrl: currentRuntime.serverUrl,
+      }),
       localServerUrl: currentRuntime.serverUrl,
     }),
     remoteServerUrl,
@@ -2068,7 +2118,13 @@ function ensureDesktopMachineEnrolled(): void {
   }
 
   enrollingDesktopMachine = (async () => {
-    const result = await enrollDesktopMachine({ localServerUrl });
+    const result = await enrollDesktopMachine({
+      headers: readDesktopLocalAuthHeaders({
+        dataDir: builtinDataDir,
+        serverUrl: localServerUrl,
+      }),
+      localServerUrl,
+    });
 
     if (!result.ok) {
       desktopLogger.info(
@@ -2830,6 +2886,12 @@ async function loadActionView(args: LoadStartupErrorArgs): Promise<void> {
 async function loadOmnyoApp(serverUrl: string): Promise<void> {
   omnyoAppLoaded = true;
   workflowImportServerUrl = serverUrl;
+  await installLocalServerSessionCookie({
+    cookies: session.defaultSession.cookies,
+    dataDir: builtinDataDir,
+    serverUrl: currentRuntime?.serverUrl ?? builtinServerUrl,
+    windowUrl: serverUrl,
+  });
   desktopBrowserBrokerClient?.retryIfDisconnected();
   await loadWindowUrl({
     url: workflowImports.pending
@@ -3304,6 +3366,7 @@ async function startOwnedRuntime(
 
   const raceResult = await Promise.race<StartupRaceResult>([
     waitForCompatibleServer({
+      dataDir: builtinDataDir,
       expectedAppVersion: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
       intervalMs: STARTUP_POLL_INTERVAL_MS,
       serverUrl: args.serverUrl,
@@ -3483,6 +3546,7 @@ async function decideOnExistingServer(
 
 async function initializeRuntime(args: InitializeRuntimeArgs): Promise<void> {
   const existingProbe = await probeOmnyoServer({
+    dataDir: builtinDataDir,
     expectedAppVersion: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
     serverUrl: args.serverUrl,
     timeoutMs: ATTACH_PROBE_TIMEOUT_MS,

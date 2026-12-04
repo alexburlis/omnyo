@@ -1,5 +1,4 @@
 import { createNodeOmnyoSdk } from "@omnyo/sdk/node";
-import { createNodeWebsocketFactory } from "@omnyo/sdk/node-websocket";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
@@ -24,7 +23,12 @@ function openWebSocket(
   headers?: Record<string, string>,
 ): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, { origin, headers });
+    const authHeaders =
+      server === null
+        ? headers
+        : { "x-omnyo-local-token": server.localAuthToken, ...headers };
+
+    const socket = new WebSocket(url, { origin, headers: authHeaders });
     sockets.add(socket);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
@@ -185,13 +189,29 @@ describe("browser WebSocket origin boundary", () => {
     const dev = await openWebSocket(realtimeUrl, devOrigin.origin);
     await closeSocket(dev);
 
-    const terminal = await openWebSocket(terminalUrl, server.baseUrl);
-    await closeSocket(terminal);
+    expect(
+      await rejectedWebSocketStatus(terminalUrl, server.baseUrl, {
+        "x-omnyo-local-token": server.localAuthToken,
+      }),
+    ).toBe(404);
   });
 
-  it("keeps absent-Origin Node SDK realtime and CLI terminal sockets working", async () => {
+  it("rejects unauthenticated sockets and keeps authenticated Node SDK realtime and CLI terminal sockets working", async () => {
     server = await startTestServer();
-    const sdk = createNodeOmnyoSdk({ baseUrl: server.baseUrl });
+
+    expect(
+      await rejectedWebSocketStatus(websocketUrl(server.baseUrl, "/ws")),
+    ).toBe(401);
+    expect(
+      await rejectedWebSocketStatus(
+        websocketUrl(server.baseUrl, "/ws/terminals/missing-terminal"),
+      ),
+    ).toBe(401);
+
+    const sdk = createNodeOmnyoSdk({
+      baseUrl: server.baseUrl,
+      localAuthToken: server.localAuthToken,
+    });
 
     let stopTarget = (): void => {};
 
@@ -216,15 +236,12 @@ describe("browser WebSocket origin boundary", () => {
     stopTarget();
     stopConnection();
 
-    const terminalSocket = createNodeWebsocketFactory()(
-      websocketUrl(server.baseUrl, "/ws/terminals/missing-terminal"),
-    );
-
-    await new Promise<void>((resolve, reject) => {
-      terminalSocket.onopen = () => resolve();
-      terminalSocket.onerror = () =>
-        reject(new Error("CLI terminal WebSocket handshake failed"));
-    });
-    terminalSocket.close();
+    expect(
+      await rejectedWebSocketStatus(
+        websocketUrl(server.baseUrl, "/ws/terminals/missing-terminal"),
+        undefined,
+        { "x-omnyo-local-token": server.localAuthToken },
+      ),
+    ).toBe(404);
   });
 });

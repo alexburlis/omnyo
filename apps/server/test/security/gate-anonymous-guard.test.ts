@@ -19,6 +19,7 @@ async function withGateApp(
   run: (args: {
     app: ReturnType<typeof createApp>["app"];
     harness: TestAppHarness;
+    localAuthToken: string;
     anonymousHeaders: Record<string, string>;
     proofHeaders: (headers: Record<string, string>) => Record<string, string>;
   }) => Promise<void>,
@@ -29,7 +30,7 @@ async function withGateApp(
   const artifactPath = join(staticDir, "omnyo-app.tgz");
   writeFileSync(artifactPath, "tarball");
 
-  const { app, tunnelProofToken } = createApp(harness.deps, {
+  const { app, localAuthToken, tunnelProofToken } = createApp(harness.deps, {
     appArtifactService: {
       getArtifact: async () => ({
         digest: ARTIFACT_DIGEST,
@@ -50,6 +51,7 @@ async function withGateApp(
     await run({
       app,
       harness,
+      localAuthToken,
       anonymousHeaders: proofHeaders(ANONYMOUS),
       proofHeaders,
     });
@@ -203,15 +205,18 @@ describe("anonymous gate forwards", () => {
     );
   });
 
-  it("leave requests without the gate header and owner gate kinds unchanged", async () => {
-    await withGateApp(async ({ app, harness, proofHeaders }) => {
+  it("requires local auth when no gate header is present while preserving owner gate kinds", async () => {
+    await withGateApp(async ({ app, harness, localAuthToken, proofHeaders }) => {
       const host = seedHost(harness.deps, {
         id: "host_anonymous_guard_owner",
         name: "Original name",
       });
 
+      const unauthenticated = await app.request(`/api/v1/hosts/${host.id}`);
+      expect(unauthenticated.status).toBe(401);
+
       const ownerHeaders: Array<Record<string, string>> = [
-        {},
+        { "x-omnyo-local-token": localAuthToken },
         proofHeaders({ "x-omnyo-gate-auth": "session" }),
       ];
 
@@ -232,7 +237,10 @@ describe("anonymous gate forwards", () => {
 
       const rename = await app.request(`/api/v1/hosts/${host.id}`, {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-omnyo-local-token": localAuthToken,
+        },
         body: JSON.stringify({ name: "Renamed by owner" }),
       });
 

@@ -8,7 +8,12 @@ import {
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createServerErrorHandler } from "../src/errors.js";
-import { TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY } from "../src/request-context.js";
+import {
+  LOCAL_OWNER_USER_ID,
+  TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY,
+  setRequestAuthSource,
+  setRequestPrincipal,
+} from "../src/request-context.js";
 import { registerInternalHostRoutes } from "../src/internal/hosts.js";
 import type { AppDeps } from "../src/types.js";
 import { readJson } from "./helpers/json.js";
@@ -32,6 +37,15 @@ function createInternalHostRouteApp(args: CreateHostRouteAppArgs): Hono {
   app.onError(createServerErrorHandler(testLogger));
   app.use("*", async (context, next) => {
     context.set(TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY, args.trustedRemoteAddress);
+
+    if (context.req.header("x-omnyo-gate-auth") === undefined) {
+      setRequestPrincipal(context, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+      setRequestAuthSource(context, "local-owner");
+    }
+
     await next();
   });
   registerInternalHostRoutes(app, args.deps);

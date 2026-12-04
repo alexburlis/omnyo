@@ -24,8 +24,16 @@ function decodeWsMessageData(data: RawData): string {
   return Buffer.from(new Uint8Array(data)).toString("utf8");
 }
 
-export function wrapNodeWsWebsocket(url: string): OmnyoRealtimeSocket {
-  const socket = new NodeWsWebSocket(url);
+export function wrapNodeWsWebsocket(
+  url: string,
+  options?: { headers?: Record<string, string> },
+): OmnyoRealtimeSocket {
+  const socket = new NodeWsWebSocket(
+    url,
+    options?.headers && Object.keys(options.headers).length > 0
+      ? { headers: options.headers }
+      : undefined,
+  );
   const adapter = createRealtimeSocketAdapter(socket);
   socket.on("open", () => adapter.onopen?.());
   socket.on("message", (data) =>
@@ -37,12 +45,19 @@ export function wrapNodeWsWebsocket(url: string): OmnyoRealtimeSocket {
   return adapter;
 }
 
-export function createNodeWebsocketFactory(): OmnyoRealtimeSocketFactory {
+export function createNodeWebsocketFactory(args?: {
+  headers?: Record<string, string>;
+}): OmnyoRealtimeSocketFactory {
+  const headers = args?.headers;
+
+  const hasHeaders =
+    headers !== undefined && Object.keys(headers).length > 0;
+
   return (url) => {
-    if (typeof WebSocket !== "undefined") {
+    if (!hasHeaders && typeof WebSocket !== "undefined") {
       return wrapStandardWebsocket(new WebSocket(url));
     }
 
-    return wrapNodeWsWebsocket(url);
+    return wrapNodeWsWebsocket(url, hasHeaders ? { headers } : undefined);
   };
 }

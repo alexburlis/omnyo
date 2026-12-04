@@ -17,6 +17,25 @@ interface RequestArgs {
   headers?: Record<string, string>;
   method?: string;
   path?: string;
+  skipLocalAuth?: boolean;
+}
+
+function withLocalAuthHeaders(
+  headers: Record<string, string> = {},
+  skipLocalAuth = false,
+): Record<string, string> {
+  if (
+    skipLocalAuth ||
+    server === null ||
+    "x-omnyo-local-token" in headers
+  ) {
+    return headers;
+  }
+
+  return {
+    "x-omnyo-local-token": server.localAuthToken,
+    ...headers,
+  };
 }
 
 async function statusFor(
@@ -27,7 +46,7 @@ async function statusFor(
     new URL(args.path ?? "/api/v1/threads", baseUrl),
     {
       method: args.method ?? "GET",
-      ...(args.headers === undefined ? {} : { headers: args.headers }),
+      headers: withLocalAuthHeaders(args.headers, args.skipLocalAuth),
     },
   );
 
@@ -48,7 +67,7 @@ function rawStatus(
         host: url.hostname,
         port: url.port,
         path: url.pathname,
-        headers,
+        headers: withLocalAuthHeaders(headers),
         method,
       },
       (response) => {
@@ -63,8 +82,18 @@ function rawStatus(
 }
 
 describe("/api/v1 browser origin guard", () => {
-  it("passes callers that send no Origin: curl, the omnyo CLI, and the SDK", async () => {
+  it("rejects unauthenticated requests and passes authenticated absent-Origin callers", async () => {
     server = await startTestServer();
+
+    expect(await statusFor(server.baseUrl, { skipLocalAuth: true })).toBe(401);
+    expect(
+      await statusFor(server.baseUrl, {
+        method: "POST",
+        path: "/api/v1/threads",
+        headers: { "content-type": "application/json" },
+        skipLocalAuth: true,
+      }),
+    ).toBe(401);
 
     expect(await statusFor(server.baseUrl)).toBe(200);
     expect(
@@ -83,7 +112,10 @@ describe("/api/v1 browser origin guard", () => {
       }),
     ).not.toBe(415);
 
-    const sdk = createNodeOmnyoSdk({ baseUrl: server.baseUrl });
+    const sdk = createNodeOmnyoSdk({
+      baseUrl: server.baseUrl,
+      localAuthToken: server.localAuthToken,
+    });
     await expect(sdk.threads.list()).resolves.toBeDefined();
   });
 

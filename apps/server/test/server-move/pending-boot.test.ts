@@ -770,7 +770,7 @@ describe("pending server mode", () => {
       upsertHost(harness.db, harness.hub, { id: "host-old", name: "Laptop" });
       upsertHost(harness.db, harness.hub, { id: "host-new", name: "Desktop" });
 
-      const pendingApp = createApp(harness.deps, {
+      const pendingCreated = createApp(harness.deps, {
         serverMove: {
           appSurface: "web",
           bindHost: null,
@@ -783,7 +783,9 @@ describe("pending server mode", () => {
           restoredRun: null,
           retireProcess() {},
         },
-      }).app;
+      });
+
+      const pendingApp = pendingCreated.app;
 
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
@@ -821,7 +823,10 @@ describe("pending server mode", () => {
 
       const write = await pendingApp.request("/api/v1/projects", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-omnyo-local-token": pendingCreated.localAuthToken,
+        },
         body: JSON.stringify({ name: "Blocked" }),
       });
 
@@ -831,7 +836,10 @@ describe("pending server mode", () => {
         retryable: true,
       });
 
-      const remote = await pendingApp.request("/internal/server-move/pending");
+      const remote = await pendingApp.request("/internal/server-move/pending", {
+        headers: { "x-omnyo-local-token": pendingCreated.localAuthToken },
+      });
+
       expect(remote.status).toBe(403);
       expect(await readJson(remote)).toMatchObject({ code: "loopback_only" });
 
@@ -859,6 +867,9 @@ describe("pending server mode", () => {
 
         const pending = await fetch(
           `${pendingServer}/internal/server-move/pending`,
+          {
+            headers: { "x-omnyo-local-token": pendingCreated.localAuthToken },
+          },
         );
 
         expect(pending.status).toBe(200);
@@ -870,6 +881,9 @@ describe("pending server mode", () => {
 
         const normal = await fetch(
           `${normalServer}/internal/server-move/pending`,
+          {
+            headers: { "x-omnyo-local-token": harness.localAuthToken },
+          },
         );
 
         expect(normal.status).toBe(404);
@@ -890,7 +904,7 @@ describe("pending server mode", () => {
 
   it("reports pending, activating, and ready on /health and lets any origin read only that route", () =>
     withTestHarness(async (harness) => {
-      const pendingApp = createApp(harness.deps, {
+      const pendingCreated = createApp(harness.deps, {
         serverMove: {
           appSurface: "web",
           bindHost: null,
@@ -903,7 +917,9 @@ describe("pending server mode", () => {
           restoredRun: null,
           retireProcess() {},
         },
-      }).app;
+      });
+
+      const pendingApp = pendingCreated.app;
 
       const foreignOrigin = { origin: "https://desk.example.test" };
 

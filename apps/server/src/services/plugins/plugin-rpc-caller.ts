@@ -55,9 +55,12 @@ export function createPluginRpcCallerRegistry(): PluginRpcCallerRegistry {
   };
 }
 
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
+
 export function createPluginRpcCallerSdk(args: {
   baseUrl: string;
   token: string;
+  localAuthToken?: string;
 }): OmnyoSdk {
   const timeoutFetch = createRequestTimeoutFetch({
     timeoutMs: PLUGIN_RPC_REQUEST_TIMEOUT_MS,
@@ -65,9 +68,19 @@ export function createPluginRpcCallerSdk(args: {
 
   return createNodeOmnyoSdk({
     baseUrl: args.baseUrl,
+    ...(args.localAuthToken === undefined
+      ? {}
+      : { localAuthToken: args.localAuthToken }),
     fetch: (input, init) => {
       const headers = new Headers(init?.headers);
       headers.set(PLUGIN_RPC_CALLER_HEADER, args.token);
+
+      if (
+        args.localAuthToken !== undefined &&
+        !headers.has(LOCAL_AUTH_TOKEN_HEADER)
+      ) {
+        headers.set(LOCAL_AUTH_TOKEN_HEADER, args.localAuthToken);
+      }
 
       return timeoutFetch(input, { ...init, headers });
     },

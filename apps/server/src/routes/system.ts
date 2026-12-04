@@ -673,6 +673,9 @@ export function registerSystemRoutes(
   );
 
   post(routes.reloadConfig, async (context) => {
+    assertNotMachineGate(context, "reload server configuration", {
+      forbidAuthorization: true,
+    });
     requireOwnerRole(context, "reload server configuration");
 
     try {

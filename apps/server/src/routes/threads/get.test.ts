@@ -10,6 +10,10 @@ import {
 } from "@omnyo/db";
 import { NotificationHub } from "../../ws/hub.js";
 import type { Thread } from "@omnyo/domain";
+import {
+  LOCAL_OWNER_USER_ID,
+  setRequestPrincipal,
+} from "../../request-context.js";
 import { registerThreadGetRoute } from "./get.js";
 
 it("returns plugin data in the public thread GET and rejects unknown threads before reading plugins", async () => {
@@ -45,6 +49,14 @@ it("returns plugin data in the public thread GET and rejects unknown threads bef
 
     const app = new Hono();
     const api = new Hono();
+    api.use("*", async (context, next) => {
+      setRequestPrincipal(context, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+
+      return next();
+    });
     registerThreadGetRoute(
       api,
       { db, hub: new NotificationHub() },

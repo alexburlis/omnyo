@@ -18,6 +18,7 @@ export interface ServerMovedResponse {
 }
 
 export interface MobileFetchOptions {
+  headers?: Record<string, string>;
   onAuthFailure?: (status: number) => void;
   onServerMoved?: (moved: ServerMovedResponse) => void;
 }
@@ -52,7 +53,14 @@ export function createMobileFetch(
   options: MobileFetchOptions = {},
 ): typeof fetch {
   return async (input, init) => {
-    const headers = new Headers(init?.headers);
+    const headers = new Headers(options.headers);
+
+    if (init?.headers !== undefined) {
+      new Headers(init.headers).forEach((value, name) => {
+        headers.set(name, value);
+      });
+    }
+
     headers.set(
       MOBILE_APP_SURFACE_HEADER.name,
       MOBILE_APP_SURFACE_HEADER.value,

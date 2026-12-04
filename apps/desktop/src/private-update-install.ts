@@ -5,6 +5,7 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { readDesktopLocalAuthHeaders } from "./local-server-auth.js";
 import {
   maintenanceStatusSchema,
   maintenanceAcquireResultSchema,
@@ -264,10 +265,20 @@ async function request<T>(
   );
 
   try {
+    const serverUrl = localBase(runtime);
+
+    const headers: Record<string, string> = {
+      ...readDesktopLocalAuthHeaders({
+        dataDir: runtime.dataDir,
+        serverUrl: serverUrl.href,
+      }),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    };
+
     const response = await fetch(url, {
       method: body ? "POST" : "GET",
       redirect: "error",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(
         body && "force" in body && body.force ? 35_000 : 5_000,

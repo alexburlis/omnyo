@@ -438,11 +438,22 @@ async function hostDaemonIsReady({ daemonPort, serverUrl }) {
   }
 }
 
-async function pluginStartupIsSettled(serverUrl) {
+async function pluginStartupIsSettled(serverUrl, dataDir) {
   try {
+    const token = (
+      await readFile(join(dataDir, "local-auth.token"), "utf8")
+    ).trim();
+
+    if (!token) {
+      return false;
+    }
+
     const response = await fetch(
       new URL("/api/v1/system/providers", serverUrl),
-      { signal: AbortSignal.timeout(2_000) },
+      {
+        headers: { "x-omnyo-local-token": token },
+        signal: AbortSignal.timeout(2_000),
+      },
     );
 
     return response.ok;
@@ -626,7 +637,7 @@ async function smokeLinuxAppImageLifecycle() {
           (await hostDaemonIsReady({
             daemonPort,
             serverUrl: runtime.serverUrl,
-          })) && (await pluginStartupIsSettled(runtime.serverUrl))
+          })) && (await pluginStartupIsSettled(runtime.serverUrl, dataDir))
         );
       },
       retryErrors: false,

@@ -455,6 +455,13 @@ export const OMNYO_HOST_ID_ENV = defineEnvVar<string | undefined>({
   parse: parseOptionalTrimmedStringEnvValue,
 });
 
+export const OMNYO_LOCAL_AUTH_TOKEN_ENV = defineEnvVar<string | undefined>({
+  description:
+    "Override token authenticating direct owner requests to the local Omnyo coordinator",
+  name: "OMNYO_LOCAL_AUTH_TOKEN",
+  parse: parseOptionalTrimmedStringEnvValue,
+});
+
 export const DEFAULT_OMNYO_APP_VERSION = DEFAULTS.appVersion;
 
 export const DEFAULT_OMNYO_APP_SURFACE = APP_SURFACE_WEB;

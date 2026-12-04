@@ -1374,7 +1374,10 @@ describe("plugin api.sdk against a running server", () => {
         `${server.baseUrl}/api/v1/plugins/callee/rpc/whoami`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "x-omnyo-local-token": server.localAuthToken,
+          },
           body: "null",
         },
       );
@@ -1392,6 +1395,7 @@ describe("plugin api.sdk against a running server", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-local-token": server.localAuthToken,
             "x-omnyo-plugin-caller": "not-a-real-token",
           },
           body: "null",
@@ -1647,6 +1651,7 @@ describe("plugin api.sdk against a running server", () => {
         `${server.baseUrl}/api/v1/plugins/binary-auth/http/upload`,
         {
           method: "POST",
+          headers: { "x-omnyo-local-token": server.localAuthToken },
           body: new Uint8Array([1, 2, 3]),
         },
       );
@@ -1657,7 +1662,10 @@ describe("plugin api.sdk against a running server", () => {
         `${server.baseUrl}/api/v1/plugins/binary-auth/http/upload`,
         {
           method: "POST",
-          headers: { "x-omnyo-upload": "1" },
+          headers: {
+            "x-omnyo-upload": "1",
+            "x-omnyo-local-token": server.localAuthToken,
+          },
           body: new Uint8Array([1, 2, 3]),
         },
       );
@@ -1669,7 +1677,10 @@ describe("plugin api.sdk against a running server", () => {
         `${server.baseUrl}/api/v1/plugins/binary-auth/token`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "x-omnyo-local-token": server.localAuthToken,
+          },
           body: "{}",
         },
       );
@@ -1686,6 +1697,7 @@ describe("plugin api.sdk against a running server", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-local-token": server.localAuthToken,
             origin: "https://evil.example",
           },
           body: "{}",

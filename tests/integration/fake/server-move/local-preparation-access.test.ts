@@ -20,9 +20,11 @@ import {
 } from "../../../../apps/server/test/helpers/test-app.js";
 import { registerFakeDaemon } from "../../../../apps/server/test/helpers/server-move.js";
 import { connectIssuedWorker } from "./access-fixture.js";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import {
   disableBundledOwners,
   launchOwnedServer,
+  localAuthHeaders,
   seedHostPair,
   setDirectAccessSettings,
   writeInertPlugin,
@@ -78,6 +80,7 @@ describe("same-ID authentication and durable retirement", () => {
 
         if (kind === "machine")
           headers.authorization = `Bearer ${await server.deps.machineAuth.issueDaemonHostKey({ hostId: WORKER })}`;
+        else headers[LOCAL_AUTH_TOKEN_HEADER] = server.localAuthToken;
 
         const response = await fetch(
           `${server.baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
@@ -106,7 +109,7 @@ describe("same-ID authentication and durable retirement", () => {
 
       const response = await fetch(
         `${server.baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-        { method: "POST" },
+        { method: "POST", headers: localAuthHeaders(server) },
       );
 
       expect(response.status).toBe(409);
@@ -195,7 +198,7 @@ describe("same-ID authentication and durable retirement", () => {
 
           const first = await fetch(
             `${baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-            { method: "POST" },
+            { method: "POST", headers: localAuthHeaders(child) },
           );
 
           expect(first.status).toBe(200);
@@ -238,7 +241,7 @@ describe("same-ID authentication and durable retirement", () => {
 
           const retry = await fetch(
             `${baseUrl}/api/v1/hosts/${WORKER}/direct-access`,
-            { method: "POST" },
+            { method: "POST", headers: localAuthHeaders(child) },
           );
 
           expect(retry.status).toBe(200);

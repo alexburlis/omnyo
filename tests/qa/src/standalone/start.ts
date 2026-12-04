@@ -99,8 +99,9 @@ async function main() {
     });
 
     serverProcess = qaServer.process;
+    const localAuthToken = qaServer.localAuthToken;
 
-    const enrollKey = await createHostEnrollKey(serverUrl);
+    const enrollKey = await createHostEnrollKey(serverUrl, localAuthToken);
 
     daemonProcess = spawnLoggedProcess({
       command: "node",
@@ -121,12 +122,16 @@ async function main() {
       logPath: daemonLogPath,
     });
 
-    const host = await waitForConnectedHost(serverUrl);
+    const host = await waitForConnectedHost(serverUrl, localAuthToken);
 
-    const project = await createProject(serverUrl, {
-      name: "Standalone QA Project",
-      source: { type: "local_path", hostId: host.id, path: projectRoot },
-    });
+    const project = await createProject(
+      serverUrl,
+      {
+        name: "Standalone QA Project",
+        source: { type: "local_path", hostId: host.id, path: projectRoot },
+      },
+      localAuthToken,
+    );
 
     const cleanupCommand =
       `pnpm --silent --dir ${shellSingleQuote(repoRoot)} --filter @omnyo/qa standalone:stop ` +
@@ -142,6 +147,7 @@ async function main() {
       envFilePath: envFile.path,
       hostId: host.id,
       instanceId,
+      localAuthToken,
       logPath: daemonLogPath,
       parentPid,
       pidPath: daemonRestartPidPath,
@@ -150,6 +156,7 @@ async function main() {
 
     const cliEnv = {
       OMNYO_HOST_DAEMON_PORT: String(daemonPort),
+      ...(localAuthToken ? { OMNYO_LOCAL_AUTH_TOKEN: localAuthToken } : {}),
       OMNYO_PROJECT_ID: project.id,
       OMNYO_SERVER_URL: serverUrl,
     };

@@ -19,6 +19,7 @@ import { startTestServer } from "../../../../apps/server/test/helpers/test-app.j
 import { registerServerMoveFixtureCleanup } from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import { connectIssuedWorker } from "./access-fixture.js";
 import {
+  localAuthHeaders,
   seedHostPair,
   setDirectAccessSettings,
   writeInertPlugin,
@@ -205,7 +206,7 @@ describe("online direct-access retirement", () => {
         const requests = Array.from({ length: completes ? 2 : 1 }, () =>
           fetch(
             `${server.baseUrl}/api/v1/hosts/host-online-worker/direct-access`,
-            { method: "POST" },
+            { method: "POST", headers: localAuthHeaders(server) },
           ),
         );
 
@@ -315,7 +316,7 @@ describe("online direct-access retirement", () => {
 
           const repeat = await fetch(
             `${server.baseUrl}/api/v1/hosts/host-online-worker/direct-access`,
-            { method: "POST" },
+            { method: "POST", headers: localAuthHeaders(server) },
           );
 
           expect(repeat.status).toBe(200);

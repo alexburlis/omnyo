@@ -18,6 +18,10 @@ import {
   type CommandProofLookupRequest,
 } from "@omnyo/server-contract";
 import { registerThreadCommandProofRoutes } from "../../src/routes/threads/command-proofs.js";
+import {
+  LOCAL_OWNER_USER_ID,
+  setRequestPrincipal,
+} from "../../src/request-context.js";
 
 type InsertEventInput = Parameters<typeof insertEvents>[2][number];
 
@@ -61,6 +65,14 @@ async function fixture(
     ]);
     const app = new Hono();
     const api = new Hono();
+    api.use("*", async (context, next) => {
+      setRequestPrincipal(context, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+
+      return next();
+    });
     registerThreadCommandProofRoutes(api, { db });
     app.route("/api/v1", api);
     await run({ db, app, threadId: thread.id, projectId: project.id });

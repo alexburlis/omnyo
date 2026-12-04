@@ -93,6 +93,9 @@ function openExportRequest(running: RunningTestServer): OpenExportRequest {
     port: url.port,
     path: url.pathname,
     method: "POST",
+    headers: {
+      "x-omnyo-local-token": running.localAuthToken,
+    },
   });
 
   const response = new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -115,6 +118,7 @@ async function downloadExport(
 ): Promise<{ bytes: Buffer; headers: Headers; status: number }> {
   const response = await fetch(new URL(EXPORT_PATH, running.baseUrl), {
     method: "POST",
+    headers: { "x-omnyo-local-token": running.localAuthToken },
   });
 
   return {

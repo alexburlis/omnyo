@@ -29,6 +29,11 @@ export default defineConfig({
         ws: true,
         xfwd: true,
       },
+      "/_omnyo": {
+        target: viteDevConfig.serverHttpOrigin,
+        changeOrigin: true,
+        xfwd: true,
+      },
       "/api": {
         target: viteDevConfig.serverHttpOrigin,
         changeOrigin: true,

@@ -16,6 +16,9 @@ export interface CreateDesktopRealtimeSocketFactoryArgs {
   origin?: string;
   handshakeTimeoutMs?: number;
   getCookie?: () => Promise<string>;
+  getHeaders?: () =>
+    | Record<string, string>
+    | Promise<Record<string, string>>;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
   onHeartbeatTick?: () => void;
@@ -168,7 +171,14 @@ export function createDesktopRealtimeSocketFactory(
           return;
         }
 
-        const headers: Record<string, string> = {};
+        const extraHeaders =
+          args.getHeaders === undefined ? {} : await args.getHeaders();
+
+        if (isTerminated()) {
+          return;
+        }
+
+        const headers: Record<string, string> = { ...extraHeaders };
 
         if (args.origin !== undefined && args.origin.length > 0) {
           headers.origin = args.origin;

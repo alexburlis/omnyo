@@ -1,4 +1,9 @@
 import { registerPluginUpdateJobRoutes } from "../../../src/routes/plugin-update-jobs.js";
+import {
+  LOCAL_OWNER_USER_ID,
+  setRequestAuthSource,
+  setRequestPrincipal,
+} from "../../../src/request-context.js";
 import { pluginUpdateJobResponseSchema } from "@omnyo/server-contract";
 import { createPluginUpdateJobs } from "../../../src/services/plugins/plugin-update-jobs.js";
 import { readPluginManifest } from "../../../src/services/plugins/manifest.js";
@@ -399,6 +404,15 @@ describe("plugin update service and routes", () => {
     });
     await service.install(`git:${repo}@main`, { kind: "root" });
     app = new Hono();
+    app.use("*", async (context, next) => {
+      setRequestPrincipal(context, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+      setRequestAuthSource(context, "local-owner");
+
+      return next();
+    });
     const updateJobs = createPluginUpdateJobs({ notifyChanged: () => {} });
     registerPluginUpdateJobRoutes(app, updateJobs);
     registerPluginRoutes(

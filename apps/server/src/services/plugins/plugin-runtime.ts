@@ -647,6 +647,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const handlerStats = new Map<string, PluginHandlerStats>();
   let boundSdk: OmnyoSdk | undefined;
   let boundLoopbackBaseUrl: string | undefined;
+  let boundLocalAuthToken: string | undefined;
   const rpcCallers = createPluginRpcCallerRegistry();
   let loadHold: PluginLoadHold | null = null;
   let pendingLoads = 0;
@@ -2779,6 +2780,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       },
       getAppUrl: deps.getAppUrl ?? (() => null),
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
+      getLocalAuthToken: () => boundLocalAuthToken,
       rpcCaller: rpcCallers.issue(row.id),
       publishSignal: (channel, payload, options) => {
         deps.hub.notifyPluginSignal(
@@ -3384,8 +3386,14 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return { outcome: "found", value, owner: plugin };
   }
 
-  function bindSdk(args: { baseUrl: string }): void {
-    boundSdk = createNodeOmnyoSdk({ baseUrl: args.baseUrl });
+  function bindSdk(args: { baseUrl: string; localAuthToken?: string }): void {
+    boundLocalAuthToken = args.localAuthToken ?? deps.localAuthToken;
+    boundSdk = createNodeOmnyoSdk({
+      baseUrl: args.baseUrl,
+      ...(boundLocalAuthToken === undefined
+        ? {}
+        : { localAuthToken: boundLocalAuthToken }),
+    });
     boundLoopbackBaseUrl = args.baseUrl;
   }
 

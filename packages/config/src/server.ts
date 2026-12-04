@@ -26,6 +26,7 @@ import {
   OMNYO_INHERITED_SKILLS_ROOTS_ENV,
   OMNYO_USAGE_COLLECTOR_URL_ENV,
   OMNYO_USAGE_COUNT_REGION_ENV,
+  OMNYO_LOCAL_AUTH_TOKEN_ENV,
   OMNYO_SENTRY_DSN_ENV,
   OMNYO_SERVER_BIND_HOST_ENV,
   OMNYO_SERVER_LAUNCH_ID_ENV,
@@ -71,6 +72,7 @@ export interface ServerConfig
   OMNYO_SERVER_BIND_HOST: ServerBindHost;
   OMNYO_SERVER_LAUNCH_ID?: string;
   OMNYO_SERVER_STARTUP_HOLD?: ServerStartupHold;
+  OMNYO_LOCAL_AUTH_TOKEN?: string;
   OMNYO_APP_UPDATE_MODE?: AppUpdateMode;
   OMNYO_TELEMETRY: boolean;
   OMNYO_PERF_DIAGNOSTICS: boolean;
@@ -275,6 +277,15 @@ export function loadServerConfig(
     value: readOptionalEnvVar({
       context: loader.context,
       definition: OMNYO_SERVER_STARTUP_HOLD_ENV,
+      env: loader.env,
+    }),
+  });
+  assignIfDefined({
+    key: "OMNYO_LOCAL_AUTH_TOKEN",
+    target: config,
+    value: readOptionalEnvVar({
+      context: loader.context,
+      definition: OMNYO_LOCAL_AUTH_TOKEN_ENV,
       env: loader.env,
     }),
   });

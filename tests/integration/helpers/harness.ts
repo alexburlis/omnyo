@@ -16,6 +16,7 @@ import {
   type HostDaemon,
   type HostDaemonApp,
 } from "@omnyo/host-daemon/test";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import { initDb } from "../../../apps/server/src/db.js";
 import { createLifecycleDedupers } from "../../../apps/server/src/lifecycle-dedupers.js";
 import { createApp } from "../../../apps/server/src/server.js";
@@ -89,6 +90,7 @@ export interface RunningTestServer {
   sweepEnvironments(): Promise<void>;
   pollEventSources(): Promise<void>;
   baseUrl: string;
+  localAuthToken: string;
   close(): Promise<void>;
   config: ServerRuntimeConfig;
   db: DbConnection;
@@ -335,7 +337,13 @@ async function startIntegrationServer(
   const commandCatalogs = new ProjectCommandCatalogs(baseDeps);
   const serverDeps: ServerAppDeps = { ...baseDeps, commandCatalogs };
 
-  const { app, closeWebSockets, injectWebSocket, pluginService } = createApp(
+  const {
+    app,
+    closeWebSockets,
+    injectWebSocket,
+    localAuthToken,
+    pluginService,
+  } = createApp(
     serverDeps,
     options.staticDir === undefined
       ? undefined
@@ -389,6 +397,7 @@ async function startIntegrationServer(
     sweepEnvironments: () => sweepProviderLifecycles(serverDeps),
     pollEventSources: () => runEventSourcePoll(serverDeps, Date.now()),
     baseUrl,
+    localAuthToken,
     config,
     db,
     hub,
@@ -589,7 +598,9 @@ export async function createIntegrationHarness(
     server = await startIntegrationServer(tmpRoot, options);
 
     const api = createPublicApiClient(server.baseUrl, {
-      fetch: createIntegrationFetch(),
+      fetch: createIntegrationFetch({
+        [LOCAL_AUTH_TOKEN_HEADER]: server.localAuthToken,
+      }),
     });
 
     daemonResources = await startHarnessDaemon(daemonDataDir, server);

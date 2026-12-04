@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -15,7 +15,14 @@ import {
 import { tmpdir } from "node:os";
 import { createServer as createNetServer } from "node:net";
 import { delimiter, dirname, join } from "node:path";
-import { HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES } from "@omnyo/host-daemon-contract";
+import {
+  HOST_DAEMON_PROTOCOL_VERSION,
+  HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES,
+} from "@omnyo/host-daemon-contract";
+import {
+  HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
+  hostArtifactSignatureMessage,
+} from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT_PATH = new URL(
@@ -2246,4 +2253,324 @@ describeOnPosix("installer admission", () => {
       expect(existsSync(requestLog)).toBe(false);
     },
   );
+});
+
+function createEphemeralSigningKey() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+
+  const encodeField = (value: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(value.length);
+
+    return Buffer.concat([length, value]);
+  };
+
+  const openSshBlob = Buffer.concat([
+    encodeField(Buffer.from("ssh-ed25519")),
+    encodeField(raw),
+  ]);
+
+  const publicKeyLine = `ssh-ed25519 ${openSshBlob.toString("base64")}`;
+  const keyId = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+
+  return {
+    keyId,
+    publicKeyLine,
+    signSubject(subject: {
+      version: string;
+      protocolVersion: number;
+      digest: string;
+    }) {
+      return sign(
+        null,
+        Buffer.from(hostArtifactSignatureMessage(subject), "utf8"),
+        privateKey,
+      ).toString("base64");
+    },
+  };
+}
+
+function writeSignedServerInstallTools(
+  fixture: Fixture,
+  options: {
+    headers: string[];
+    versionResponse?: Record<string, unknown>;
+  },
+): void {
+  const artifact = getRuntimeArtifactFixture();
+  const npmLog = join(fixture.binDir, "npm.log");
+  const headerLines = options.headers.join("\n");
+
+  const versionJson =
+    options.versionResponse === undefined
+      ? ""
+      : JSON.stringify(options.versionResponse);
+
+  writeExecutable(
+    join(fixture.binDir, "curl"),
+    `#!/bin/sh
+output=
+headers=
+url=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then output=$2; shift 2
+  elif [ "$1" = --dump-header ]; then headers=$2; shift 2
+  elif [ "$1" = --config ] || [ "$1" = --retry ] || [ "$1" = --max-redirs ] || [ "$1" = --connect-timeout ] || [ "$1" = --max-time ] || [ "$1" = --write-out ]; then shift 2
+  else url=$1; shift
+  fi
+done
+case "$url" in
+  */install/version)
+    if [ -n '${versionJson.replace(/'/gu, "")}' ]; then
+      printf '%s' '${versionJson.replace(/'/gu, "")}'
+      exit 0
+    fi
+    exit 22
+    ;;
+esac
+if [ -n "$headers" ]; then
+  printf '%s\n' 'HTTP/1.1 200' ${options.headers.map((h) => `'${h}'`).join(" ")} >"$headers"
+fi
+[ -z "$output" ] || printf '%s' '${artifact.bytes.toString("base64")}' | base64 --decode >"$output"
+printf '%s' '200'
+`,
+  );
+
+  const headerCheck = headerLines;
+
+  void headerCheck;
+
+  const runtimeTemplatePath = join(fixture.dataDir, "omnyo-app-template");
+  writeExecutable(
+    runtimeTemplatePath,
+    createRuntimeLauncherScript({ hostId: "host-test" }),
+  );
+  writeExecutable(
+    join(fixture.binDir, "npm"),
+    `#!/bin/sh
+printf '%s\n' "$*" >>"${npmLog}"
+prefix=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --prefix ]; then prefix=$2; shift 2; else shift; fi
+done
+[ -n "$prefix" ] || exit 2
+mkdir -p "$prefix/bin"
+cp "${runtimeTemplatePath}" "$prefix/bin/omnyo-app"
+chmod +x "$prefix/bin/omnyo-app"
+cp "${runtimeTemplatePath}" "$prefix/bin/omnyo"
+chmod +x "$prefix/bin/omnyo"
+mkdir -p "$prefix/lib/node_modules/omnyo-app/host-daemon/dist"
+printf '%s\n' 'fixture' >"$prefix/lib/node_modules/omnyo-app/host-daemon/dist/daemon-bundle.mjs"
+for module in node-pty @parcel/watcher; do
+  mkdir -p "$prefix/lib/node_modules/omnyo-app/node_modules/$module"
+  printf '%s\n' 'module.exports = {};' >"$prefix/lib/node_modules/omnyo-app/node_modules/$module/index.js"
+done
+`,
+  );
+}
+
+describeOnPosix("host artifact release signature verification", () => {
+  it("embeds the pinned HOST_ARTIFACT_SIGNING_PUBLIC_KEYS from host-daemon-contract", () => {
+    const scriptText = readFileSync(SCRIPT_PATH, "utf8");
+
+    for (const key of HOST_ARTIFACT_SIGNING_PUBLIC_KEYS) {
+      expect(scriptText).toContain(key);
+    }
+  });
+
+  it("rejects untrusted key, tampered signature, partial headers, and missing required signature before npm", () => {
+    const artifact = getRuntimeArtifactFixture();
+    const attacker = createEphemeralSigningKey();
+
+    const attackerSig = attacker.signSubject({
+      version: "0.0.0",
+      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      digest: artifact.digest,
+    });
+
+    const cases: Array<{
+      name: string;
+      headers: string[];
+      env?: Record<string, string>;
+    }> = [
+      {
+        name: "untrusted key",
+        headers: [
+          `x-omnyo-artifact-sha256: ${artifact.digest}`,
+          `x-omnyo-artifact-protocol-version: ${String(HOST_DAEMON_PROTOCOL_VERSION)}`,
+          `x-omnyo-artifact-signature: ${attackerSig}`,
+          `x-omnyo-artifact-signature-key-id: ${attacker.keyId}`,
+        ],
+      },
+      {
+        name: "tampered signature",
+        headers: [
+          `x-omnyo-artifact-sha256: ${artifact.digest}`,
+          `x-omnyo-artifact-protocol-version: ${String(HOST_DAEMON_PROTOCOL_VERSION)}`,
+          `x-omnyo-artifact-signature: ${Buffer.alloc(64, 1).toString("base64")}`,
+          `x-omnyo-artifact-signature-key-id: 0123456789abcdef`,
+        ],
+      },
+      {
+        name: "partial signature header",
+        headers: [
+          `x-omnyo-artifact-sha256: ${artifact.digest}`,
+          `x-omnyo-artifact-signature: ${attackerSig}`,
+        ],
+      },
+      {
+        name: "missing signature when required by env",
+        headers: [`x-omnyo-artifact-sha256: ${artifact.digest}`],
+        env: { OMNYO_REQUIRE_HOST_ARTIFACT_SIGNATURE: "1" },
+      },
+    ];
+
+    for (const scenario of cases) {
+      const fixture = createFixture();
+      writeExecutable(
+        join(fixture.binDir, "uname"),
+        "#!/bin/sh\necho Linux\n",
+      );
+      writeSignedServerInstallTools(fixture, { headers: scenario.headers });
+
+      const result = runScript(BOOTSTRAP_ARGS, fixture, {
+        OMNYO_INSTALL_SKIP_SERVICE: "1",
+        ...scenario.env,
+      });
+
+      expect(result.status, scenario.name).toBe(1);
+      expect(result.stderr, scenario.name).toContain(
+        "failed release signature verification",
+      );
+      expect(existsSync(join(fixture.binDir, "npm.log")), scenario.name).toBe(
+        false,
+      );
+    }
+  });
+
+  it("verifies valid signatures via protocol-version header or /install/version fallback and rejects mismatched protocolVersion", () => {
+    const artifact = getRuntimeArtifactFixture();
+    const testKey = createEphemeralSigningKey();
+    const scriptTemplate = readFileSync(SCRIPT_PATH, "utf8");
+    const [pinnedKey] = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS;
+
+    expect(pinnedKey).toBeDefined();
+
+    const patchedScript = scriptTemplate.replace(
+      pinnedKey ?? "",
+      testKey.publicKeyLine,
+    );
+
+    expect(patchedScript).not.toBe(scriptTemplate);
+
+    const validSignature = testKey.signSubject({
+      version: "0.0.0",
+      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      digest: artifact.digest,
+    });
+
+    const headerFixture = createFixture();
+    const headerScriptPath = join(headerFixture.dataDir, "install-test.sh");
+    writeFileSync(headerScriptPath, patchedScript, { mode: 0o755 });
+    writeExecutable(
+      join(headerFixture.binDir, "uname"),
+      "#!/bin/sh\necho Linux\n",
+    );
+    writeSignedServerInstallTools(headerFixture, {
+      headers: [
+        `x-omnyo-artifact-sha256: ${artifact.digest}`,
+        `x-omnyo-artifact-protocol-version: ${String(HOST_DAEMON_PROTOCOL_VERSION)}`,
+        `x-omnyo-artifact-signature: ${validSignature}`,
+        `x-omnyo-artifact-signature-key-id: ${testKey.keyId}`,
+      ],
+    });
+
+    const headerResult = spawnSync("sh", [headerScriptPath, ...BOOTSTRAP_ARGS], {
+      encoding: "utf8",
+      env: createScriptEnv(headerFixture, { OMNYO_INSTALL_SKIP_SERVICE: "1" }),
+    });
+
+    expect(headerResult.status).toBe(0);
+    expect(existsSync(join(headerFixture.binDir, "npm.log"))).toBe(true);
+
+    const fallbackFixture = createFixture();
+
+    const fallbackScriptPath = join(
+      fallbackFixture.dataDir,
+      "install-test.sh",
+    );
+
+    writeFileSync(fallbackScriptPath, patchedScript, { mode: 0o755 });
+    writeExecutable(
+      join(fallbackFixture.binDir, "uname"),
+      "#!/bin/sh\necho Linux\n",
+    );
+    writeSignedServerInstallTools(fallbackFixture, {
+      headers: [
+        `x-omnyo-artifact-sha256: ${artifact.digest}`,
+        `x-omnyo-artifact-signature: ${validSignature}`,
+        `x-omnyo-artifact-signature-key-id: ${testKey.keyId}`,
+      ],
+      versionResponse: {
+        version: "0.0.0",
+        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+        artifactDigest: artifact.digest,
+        artifactSignature: validSignature,
+        artifactSignatureKeyId: testKey.keyId,
+      },
+    });
+
+    const fallbackResult = spawnSync(
+      "sh",
+      [fallbackScriptPath, ...BOOTSTRAP_ARGS],
+      {
+        encoding: "utf8",
+        env: createScriptEnv(fallbackFixture, {
+          OMNYO_INSTALL_SKIP_SERVICE: "1",
+        }),
+      },
+    );
+
+    expect(fallbackResult.status).toBe(0);
+    expect(existsSync(join(fallbackFixture.binDir, "npm.log"))).toBe(true);
+
+    const mismatchFixture = createFixture();
+
+    const mismatchScriptPath = join(
+      mismatchFixture.dataDir,
+      "install-test.sh",
+    );
+
+    writeFileSync(mismatchScriptPath, patchedScript, { mode: 0o755 });
+    writeExecutable(
+      join(mismatchFixture.binDir, "uname"),
+      "#!/bin/sh\necho Linux\n",
+    );
+    writeSignedServerInstallTools(mismatchFixture, {
+      headers: [
+        `x-omnyo-artifact-sha256: ${artifact.digest}`,
+        `x-omnyo-artifact-protocol-version: ${String(HOST_DAEMON_PROTOCOL_VERSION + 1)}`,
+        `x-omnyo-artifact-signature: ${validSignature}`,
+        `x-omnyo-artifact-signature-key-id: ${testKey.keyId}`,
+      ],
+    });
+
+    const mismatchResult = spawnSync(
+      "sh",
+      [mismatchScriptPath, ...BOOTSTRAP_ARGS],
+      {
+        encoding: "utf8",
+        env: createScriptEnv(mismatchFixture, {
+          OMNYO_INSTALL_SKIP_SERVICE: "1",
+        }),
+      },
+    );
+
+    expect(mismatchResult.status).toBe(1);
+    expect(mismatchResult.stderr).toContain(
+      "failed release signature verification",
+    );
+    expect(existsSync(join(mismatchFixture.binDir, "npm.log"))).toBe(false);
+  });
 });

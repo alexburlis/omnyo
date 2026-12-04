@@ -43,7 +43,10 @@ async function check(
     `${harness.serverUrl}/api/v1/inbox/events/check`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-omnyo-local-token": harness.server.localAuthToken,
+      },
       body: JSON.stringify({ key }),
     },
   );
@@ -63,6 +66,7 @@ async function registerWait(
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "x-omnyo-local-token": harness.server.localAuthToken,
       ...(caller === "agent" ? { [INBOX_CALLER_THREAD_HEADER]: threadId } : {}),
     },
     body: JSON.stringify(body),

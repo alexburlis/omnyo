@@ -102,6 +102,41 @@ const HEALTH_HOST = "127.0.0.1";
 
 const IN_MEMORY_DATABASE = ":memory:";
 
+const RELAY_PQ_ECDH_CURVE = "X25519MLKEM768:X25519:P-256:P-384";
+
+const RELAY_CLASSICAL_ECDH_CURVE = "X25519:P-256:P-384";
+
+let resolvedRelayEcdhCurve: string | null = null;
+
+export function resolveRelayEcdhCurve(): string {
+  if (resolvedRelayEcdhCurve !== null) {
+    return resolvedRelayEcdhCurve;
+  }
+
+  try {
+    createSecureContext({
+      minVersion: "TLSv1.2",
+      ecdhCurve: RELAY_PQ_ECDH_CURVE,
+    });
+
+    resolvedRelayEcdhCurve = RELAY_PQ_ECDH_CURVE;
+  } catch {
+    resolvedRelayEcdhCurve = RELAY_CLASSICAL_ECDH_CURVE;
+  }
+
+  return resolvedRelayEcdhCurve;
+}
+
+export function createRelaySecureContext(
+  material: CertificateMaterial,
+): SecureContext {
+  return createSecureContext({
+    ...material,
+    minVersion: "TLSv1.2",
+    ecdhCurve: resolveRelayEcdhCurve(),
+  });
+}
+
 export type RelayHealthState = "starting" | "live" | "stopping";
 
 export interface SingleWriterLock {
@@ -466,12 +501,12 @@ export async function startRelay(
       });
 
       const current = await manager.ensure();
-      secureContext = createSecureContext(current.material);
+      secureContext = createRelaySecureContext(current.material);
       certificates = { manager, current };
     }
 
     const swapCertificate = (material: CertificateMaterial) => {
-      secureContext = createSecureContext(material);
+      secureContext = createRelaySecureContext(material);
     };
 
     const tunnels = createTunnelRegistry({

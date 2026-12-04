@@ -69,6 +69,8 @@ it("carries Connect HTTP and WebSocket requests through the host guard", async (
     ["Origin", "https://bee.example.test"],
     ["X-Forwarded-Host", "bee.example.test"],
     ["X-Forwarded-Proto", "https"],
+    ["X-Omnyo-Gate-Auth", "session"],
+    ["X-Omnyo-Gate-User-Role", "owner"],
   ];
 
   relay.send(
@@ -94,7 +96,11 @@ it("carries Connect HTTP and WebSocket requests through the host guard", async (
       streamId: 2,
       method: "GET",
       path: "/api/v1/threads",
-      headers: [["Host", "bee.example.test"]],
+      headers: [
+        ["Host", "bee.example.test"],
+        ["X-Omnyo-Gate-Auth", "session"],
+        ["X-Omnyo-Gate-User-Role", "owner"],
+      ],
       hasBody: false,
     }),
   );
@@ -130,6 +136,8 @@ it("carries Connect HTTP and WebSocket requests through the host guard", async (
       headers: [
         ["Host", "bee.example.test"],
         ["Origin", "https://attacker.example"],
+        ["X-Omnyo-Gate-Auth", "session"],
+        ["X-Omnyo-Gate-User-Role", "owner"],
       ],
       hasBody: false,
     }),

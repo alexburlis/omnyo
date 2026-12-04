@@ -1,5 +1,8 @@
-import { dirname } from "node:path";
-import { delimiter } from "node:path";
+import { delimiter, dirname } from "node:path";
+import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
 import {
   serverHealthResponseSchema,
   type ServerMoveHealth,
@@ -38,6 +41,7 @@ export type PendingServerLauncher = (
 ) => Promise<number>;
 
 export interface WaitForPendingServerArgs {
+  dataDir?: string;
   fetchFn: FetchFn;
   localServerUrl: string;
   moveId: string;
@@ -154,6 +158,7 @@ export async function stopProcessGroup(
 
 interface FetchJsonArgs {
   fetchFn: FetchFn;
+  headers?: Record<string, string>;
   url: string;
   signal: AbortSignal;
   timeoutMs: number;
@@ -162,6 +167,9 @@ interface FetchJsonArgs {
 async function fetchJson(args: FetchJsonArgs): Promise<unknown> {
   const response = await args.fetchFn(args.url, {
     method: "GET",
+    ...(args.headers && Object.keys(args.headers).length > 0
+      ? { headers: args.headers }
+      : {}),
     signal: AbortSignal.any([args.signal, AbortSignal.timeout(args.timeoutMs)]),
   });
 
@@ -176,7 +184,28 @@ function baseUrl(url: string): string {
   return url.replace(/\/+$/u, "");
 }
 
+function readPendingServerLocalAuthHeaders(args: {
+  dataDir?: string;
+  serverUrl: string;
+}): Record<string, string> {
+  if (args.dataDir === undefined) {
+    return {};
+  }
+
+  const token = readLocalAuthTokenSync({
+    dataDir: args.dataDir,
+    serverUrl: args.serverUrl,
+  });
+
+  if (token === null) {
+    return {};
+  }
+
+  return { [LOCAL_AUTH_TOKEN_HEADER]: token };
+}
+
 interface ReadServerMoveHealthArgs {
+  dataDir?: string;
   fetchFn: FetchFn;
   serverUrl: string;
   signal: AbortSignal;
@@ -208,6 +237,7 @@ export async function readPendingServerRuntime(args: ReadServerMoveHealthArgs) {
   return maintenanceStatusSchema.parse(
     await fetchJson({
       fetchFn: args.fetchFn,
+      headers: readPendingServerLocalAuthHeaders(args),
       url: `${baseUrl(args.serverUrl)}/api/v1/server/maintenance`,
       signal: args.signal,
       timeoutMs: args.timeoutMs,
@@ -248,6 +278,10 @@ export async function waitForPendingServer(
         const verification = pendingVerificationSchema.parse(
           await fetchJson({
             fetchFn: args.fetchFn,
+            headers: readPendingServerLocalAuthHeaders({
+              dataDir: args.dataDir,
+              serverUrl: args.localServerUrl,
+            }),
             url: `${baseUrl(args.localServerUrl)}/internal/server-move/pending`,
             signal: args.signal,
             timeoutMs: HEALTH_REQUEST_TIMEOUT_MS,

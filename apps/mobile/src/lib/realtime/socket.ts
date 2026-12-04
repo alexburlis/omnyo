@@ -23,27 +23,42 @@ function socketErrorMessage(event: unknown): string | null {
   return typeof message === "string" && message.length > 0 ? message : null;
 }
 
-export const defaultRealtimeSocketFactory: RealtimeSocketFactory = (url) => {
-  const socket = new WebSocket(url);
+export function createRealtimeSocketFactory(
+  headers?: Record<string, string>,
+): RealtimeSocketFactory {
+  const hasHeaders = headers !== undefined && Object.keys(headers).length > 0;
 
-  const adapter: RealtimeSocketLike = {
-    onclose: null,
-    onerror: null,
-    onmessage: null,
-    onopen: null,
-    get readyState() {
-      return socket.readyState;
-    },
-    send: (data) => socket.send(data),
-    close: (code, reason) => socket.close(code, reason),
+  return (url) => {
+    const socket: WebSocket = hasHeaders
+      ? (Reflect.construct(WebSocket, [
+          url,
+          undefined,
+          { headers },
+        ]) as WebSocket)
+      : new WebSocket(url);
+
+    const adapter: RealtimeSocketLike = {
+      onclose: null,
+      onerror: null,
+      onmessage: null,
+      onopen: null,
+      get readyState() {
+        return socket.readyState;
+      },
+      send: (data) => socket.send(data),
+      close: (code, reason) => socket.close(code, reason),
+    };
+
+    socket.onopen = () => adapter.onopen?.();
+    socket.onmessage = (event) => adapter.onmessage?.({ data: event.data });
+    socket.onclose = (event) =>
+      adapter.onclose?.({ code: event.code, reason: event.reason });
+    socket.onerror = (event) =>
+      adapter.onerror?.({ message: socketErrorMessage(event) });
+
+    return adapter;
   };
+}
 
-  socket.onopen = () => adapter.onopen?.();
-  socket.onmessage = (event) => adapter.onmessage?.({ data: event.data });
-  socket.onclose = (event) =>
-    adapter.onclose?.({ code: event.code, reason: event.reason });
-  socket.onerror = (event) =>
-    adapter.onerror?.({ message: socketErrorMessage(event) });
-
-  return adapter;
-};
+export const defaultRealtimeSocketFactory: RealtimeSocketFactory =
+  createRealtimeSocketFactory();

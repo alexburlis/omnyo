@@ -18,6 +18,7 @@ export function resolveCliExecution(
 
   if (process.env.NODE_ENV !== "production") {
     const devEnv = resolveCurrentDevProcessEnv(repoRoot, process.env);
+    env.OMNYO_DATA_DIR = process.env.OMNYO_DATA_DIR ?? devEnv.OMNYO_DATA_DIR;
     env.OMNYO_SERVER_URL =
       process.env.OMNYO_SERVER_URL ?? devEnv.OMNYO_SERVER_URL;
     env.OMNYO_HOST_DAEMON_PORT =

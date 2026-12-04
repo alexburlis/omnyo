@@ -14,6 +14,7 @@ import {
 import { isInsideNativeShell } from "@/lib/native-shell";
 import { serveBootRead } from "./boot-reads";
 import { reloadForGateReauth } from "./gate-reauth";
+import { checkLocalAuthRequired } from "./local-auth-prompt";
 
 const APP_SURFACE_MOBILE: RequestAppSurface = "mobile";
 
@@ -93,7 +94,9 @@ export async function fetchWithAppSurface(
   const response = await (serveBootRead(input, init, network) ?? network());
 
   if (getAppSurface() === APP_SURFACE_WEB) {
-    reloadForGateReauth(response);
+    if (!reloadForGateReauth(response)) {
+      void checkLocalAuthRequired(response);
+    }
   }
 
   return response;

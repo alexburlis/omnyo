@@ -354,7 +354,10 @@ describe("server skeleton", () => {
     );
 
     try {
-      const response = await serverApp.app.request("/api/v1/hosts");
+      const response = await serverApp.app.request("/api/v1/hosts", {
+        headers: { "x-omnyo-local-token": serverApp.localAuthToken },
+      });
+
       expect(response.status).toBe(200);
       expect(logger.debug).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -404,6 +407,9 @@ describe("server skeleton", () => {
 
       const response = await serverApp.app.request(
         `/api/v1/threads/${thread.id}/events/wait?type=turn%2Fstarted&waitMs=0`,
+        {
+          headers: { "x-omnyo-local-token": serverApp.localAuthToken },
+        },
       );
 
       expect(response.status).toBe(204);

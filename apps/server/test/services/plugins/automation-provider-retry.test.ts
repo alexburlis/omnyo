@@ -163,7 +163,10 @@ async function createFixture(options: { reuseTarget?: boolean } = {}) {
   });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-01-01T00:00:05.000Z"));
-  const sdk = createNodeOmnyoSdk({ baseUrl: server.baseUrl });
+  const sdk = createNodeOmnyoSdk({
+    baseUrl: server.baseUrl,
+    localAuthToken: server.localAuthToken,
+  });
   let nextThreadRead: (() => Promise<void>) | null = null;
 
   const sdkOverrides = {

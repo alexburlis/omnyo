@@ -5,6 +5,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { browserRequestProblem } from "../browser-request-guard.js";
 import { getRequestPrincipal } from "../request-context.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
 import type { AppDeps } from "../types.js";
@@ -28,6 +29,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.create, async (context, payload) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = await deps.terminalSessions.createTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
@@ -46,6 +55,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   patch(routes.update, (context, payload) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = deps.terminalSessions.renameTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
@@ -56,6 +73,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.restart, async (context) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = await deps.terminalSessions.restartTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       terminalId: context.req.param("terminalId"),
@@ -65,6 +90,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.close, async (context, payload) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = await deps.terminalSessions.closeTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
@@ -75,6 +108,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.input, (context, payload) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = deps.terminalSessions.sendTerminalInput({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
@@ -85,6 +126,14 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.resize, (context, payload) => {
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem !== null) {
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
     const session = deps.terminalSessions.resizeTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,

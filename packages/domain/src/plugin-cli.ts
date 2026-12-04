@@ -1,4 +1,5 @@
 export const RESERVED_CORE_CLI_COMMANDS: readonly string[] = [
+  "auth",
   "browser",
   "bug",
   "callback",

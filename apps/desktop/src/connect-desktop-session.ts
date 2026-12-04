@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readDesktopLocalAuthHeaders } from "./local-server-auth.js";
 import {
   ConnectListError,
   fetchDesktopSession,
@@ -80,10 +81,17 @@ function errorMessage(error: unknown): string {
 
 export function createLocalServerCookieSource(args: {
   fetchImpl?: typeof fetch;
+  headers?: Record<string, string>;
   localServerUrl: string;
 }): DesktopSessionCookieSource {
   return async () => {
     const fetchImpl = args.fetchImpl ?? globalThis.fetch;
+
+    const authHeaders =
+      args.headers ??
+      (args.fetchImpl === undefined
+        ? readDesktopLocalAuthHeaders({ serverUrl: args.localServerUrl })
+        : {});
 
     const rpcUrl = new URL(
       "/api/v1/plugins/connect/rpc/createDesktopSession",
@@ -95,7 +103,10 @@ export function createLocalServerCookieSource(args: {
     try {
       response = await fetchImpl(rpcUrl, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...authHeaders,
+        },
         body: "null",
       });
     } catch (error) {

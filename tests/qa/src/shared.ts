@@ -111,6 +111,7 @@ interface StartQaServerArgs {
 }
 
 interface StartQaServerResult {
+  localAuthToken: string | null;
   process: ChildProcess;
   serverUrl: string;
 }
@@ -124,6 +125,7 @@ interface BuildDaemonRestartCommandArgs {
   envFilePath: string | null;
   hostId: string;
   instanceId: string;
+  localAuthToken?: string | null;
   logPath: string;
   parentPid: number;
   pidPath: string;
@@ -309,14 +311,40 @@ export async function createTestGitRepo(repoDir: string): Promise<string> {
   return repoDir;
 }
 
+export async function readQaLocalAuthToken(
+  dataDir: string,
+): Promise<string | null> {
+  try {
+    const token = (
+      await fs.readFile(path.join(dataDir, "local-auth.token"), "utf8")
+    ).trim();
+
+    return token.length > 0 ? token : null;
+  } catch (error) {
+    if (isNodeError(error) && error.code === "ENOENT") {
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+function localAuthHeaders(
+  localAuthToken: string | null | undefined,
+): Record<string, string> {
+  return localAuthToken ? { "x-omnyo-local-token": localAuthToken } : {};
+}
+
 export async function createProject(
   serverUrl: string,
   project: CreateProjectRequest,
+  localAuthToken?: string | null,
 ): Promise<ProjectResponse> {
   const response = await fetch(`${serverUrl}/api/v1/projects`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      ...localAuthHeaders(localAuthToken),
     },
     body: JSON.stringify(project),
   });
@@ -332,11 +360,13 @@ export async function createProject(
 
 export async function createHostEnrollKey(
   serverUrl: string,
+  localAuthToken?: string | null,
 ): Promise<HostDaemonEnrollKeyResponse> {
   const response = await fetch(`${serverUrl}/internal/hosts/enroll-key`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      ...localAuthHeaders(localAuthToken),
     },
     body: JSON.stringify({}),
   });
@@ -532,7 +562,10 @@ export async function startQaServer(
     );
   }
 
+  const localAuthToken = await readQaLocalAuthToken(args.dataDir);
+
   return {
+    localAuthToken,
     process: serverProcess,
     serverUrl,
   };
@@ -827,9 +860,13 @@ export function buildDaemonRestartCommand(
 
   const startCommand = `(${startScript}) </dev/null >> ${shellSingleQuote(args.logPath)} 2>&1`;
 
+  const reconnectAuthFlag = args.localAuthToken
+    ? `-H ${shellSingleQuote(`x-omnyo-local-token: ${args.localAuthToken}`)} `
+    : "";
+
   const waitForReconnectCommand = [
     "connected=0",
-    `for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do if curl -fsS ${shellSingleQuote(`${args.serverUrl}/api/v1/hosts`)} | jq -e ${shellSingleQuote(`any(.[]; .id == ${JSON.stringify(args.hostId)} and .status == "connected")`)} >/dev/null; then connected=1; break; fi`,
+    `for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do if curl -fsS ${reconnectAuthFlag}${shellSingleQuote(`${args.serverUrl}/api/v1/hosts`)} | jq -e ${shellSingleQuote(`any(.[]; .id == ${JSON.stringify(args.hostId)} and .status == "connected")`)} >/dev/null; then connected=1; break; fi`,
     "sleep 1",
     "done",
     `[ "$connected" = 1 ]`,
@@ -864,13 +901,18 @@ async function waitFor<TResult>(
   throw new Error(`Timed out waiting for ${options.description}`);
 }
 
-export async function waitForConnectedHost(serverUrl: string): Promise<Host> {
+export async function waitForConnectedHost(
+  serverUrl: string,
+  localAuthToken?: string | null,
+): Promise<Host> {
   return waitFor(
     async () => {
       let response;
 
       try {
-        response = await fetch(`${serverUrl}/api/v1/hosts`);
+        response = await fetch(`${serverUrl}/api/v1/hosts`, {
+          headers: localAuthHeaders(localAuthToken),
+        });
       } catch {
         return null;
       }
@@ -894,7 +936,7 @@ async function waitForServerReady(serverUrl: string): Promise<boolean> {
   return waitFor(
     async () => {
       try {
-        const response = await fetch(`${serverUrl}/api/v1/system/config`);
+        const response = await fetch(`${serverUrl}/health`);
 
         return response.ok ? true : null;
       } catch {
