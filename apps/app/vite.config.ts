@@ -31,6 +31,14 @@ export const sharedViteConfig = {
     splitPrefetch(),
     webReleaseIdentity(appDir),
   ],
+  worker: {
+    rolldownOptions: {
+      output: {
+        // INVARIANT: Source-map preparation adds debug IDs after Vite hashes worker code.
+        entryFileNames: "assets/[name]-debugid-v1-[hash].js",
+      },
+    },
+  },
   cacheDir: "node_modules/.vite/app",
   build: {
     sourcemap: "hidden",
