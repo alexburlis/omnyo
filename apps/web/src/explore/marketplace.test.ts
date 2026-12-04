@@ -115,7 +115,7 @@ describe("Marketplace catalog", () => {
       ),
     ).toBe(true);
     expect(marketplaceHref(search)).toBe(
-      "/explore?type=skill&category=Coding+%26+architecture&page=2",
+      "/skills?category=Coding+%26+architecture&page=2",
     );
     expect(
       filterMarketplaceItems(marketplaceItems, {

@@ -19,12 +19,14 @@ import { Route as RobotsDottxtRouteImport } from "./routes/robots[.]txt";
 import { Route as SitemapDotxmlRouteImport } from "./routes/sitemap[.]xml";
 import { Route as TermsRouteImport } from "./routes/terms";
 import { Route as CompareSlugRouteImport } from "./routes/compare.$slug";
+import { Route as ConnectorsIndexRouteImport } from "./routes/connectors.index";
 import { Route as ExploreIndexRouteImport } from "./routes/explore.index";
 import { Route as ExploreCatalogDotjsonRouteImport } from "./routes/explore.catalog[.]json";
 import { Route as ExploreMarketplaceDotjsonRouteImport } from "./routes/explore.marketplace[.]json";
 import { Route as FeaturesIndexRouteImport } from "./routes/features.index";
 import { Route as FeaturesSlugRouteImport } from "./routes/features.$slug";
 import { Route as GuidesSlugRouteImport } from "./routes/guides.$slug";
+import { Route as SkillsIndexRouteImport } from "./routes/skills.index";
 import { Route as WShareIdRouteImport } from "./routes/w.$shareId";
 import { Route as WorkflowsIndexRouteImport } from "./routes/workflows.index";
 import { Route as WorkflowsSlugRouteImport } from "./routes/workflows.$slug";
@@ -92,6 +94,11 @@ const CompareSlugRoute = CompareSlugRouteImport.update({
   path: "/compare/$slug",
   getParentRoute: () => rootRouteImport,
 } as any);
+const ConnectorsIndexRoute = ConnectorsIndexRouteImport.update({
+  id: "/connectors/",
+  path: "/connectors/",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const ExploreIndexRoute = ExploreIndexRouteImport.update({
   id: "/explore/",
   path: "/explore/",
@@ -121,6 +128,11 @@ const FeaturesSlugRoute = FeaturesSlugRouteImport.update({
 const GuidesSlugRoute = GuidesSlugRouteImport.update({
   id: "/guides/$slug",
   path: "/guides/$slug",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const SkillsIndexRoute = SkillsIndexRouteImport.update({
+  id: "/skills/",
+  path: "/skills/",
   getParentRoute: () => rootRouteImport,
 } as any);
 const WShareIdRoute = WShareIdRouteImport.update({
@@ -226,8 +238,10 @@ export interface FileRoutesByFullPath {
   "/guides/$slug": typeof GuidesSlugRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
+  "/connectors/": typeof ConnectorsIndexRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
+  "/skills/": typeof SkillsIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -260,8 +274,10 @@ export interface FileRoutesByTo {
   "/guides/$slug": typeof GuidesSlugRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
+  "/connectors": typeof ConnectorsIndexRoute;
   "/explore": typeof ExploreIndexRoute;
   "/features": typeof FeaturesIndexRoute;
+  "/skills": typeof SkillsIndexRoute;
   "/workflows": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -295,8 +311,10 @@ export interface FileRoutesById {
   "/guides/$slug": typeof GuidesSlugRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
+  "/connectors/": typeof ConnectorsIndexRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
+  "/skills/": typeof SkillsIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -331,8 +349,10 @@ export interface FileRouteTypes {
     | "/guides/$slug"
     | "/w/$shareId"
     | "/workflows/$slug"
+    | "/connectors/"
     | "/explore/"
     | "/features/"
+    | "/skills/"
     | "/workflows/"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -365,8 +385,10 @@ export interface FileRouteTypes {
     | "/guides/$slug"
     | "/w/$shareId"
     | "/workflows/$slug"
+    | "/connectors"
     | "/explore"
     | "/features"
+    | "/skills"
     | "/workflows"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -399,8 +421,10 @@ export interface FileRouteTypes {
     | "/guides/$slug"
     | "/w/$shareId"
     | "/workflows/$slug"
+    | "/connectors/"
     | "/explore/"
     | "/features/"
+    | "/skills/"
     | "/workflows/"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -434,8 +458,10 @@ export interface RootRouteChildren {
   GuidesSlugRoute: typeof GuidesSlugRoute;
   WShareIdRoute: typeof WShareIdRoute;
   WorkflowsSlugRoute: typeof WorkflowsSlugRoute;
+  ConnectorsIndexRoute: typeof ConnectorsIndexRoute;
   ExploreIndexRoute: typeof ExploreIndexRoute;
   FeaturesIndexRoute: typeof FeaturesIndexRoute;
+  SkillsIndexRoute: typeof SkillsIndexRoute;
   WorkflowsIndexRoute: typeof WorkflowsIndexRoute;
   ApiV0HealthRoute: typeof ApiV0HealthRoute;
   ExplorePluginsSlugRoute: typeof ExplorePluginsSlugRoute;
@@ -524,6 +550,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof CompareSlugRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/connectors/": {
+      id: "/connectors/";
+      path: "/connectors";
+      fullPath: "/connectors/";
+      preLoaderRoute: typeof ConnectorsIndexRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/explore/": {
       id: "/explore/";
       path: "/explore";
@@ -564,6 +597,13 @@ declare module "@tanstack/react-router" {
       path: "/guides/$slug";
       fullPath: "/guides/$slug";
       preLoaderRoute: typeof GuidesSlugRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/skills/": {
+      id: "/skills/";
+      path: "/skills";
+      fullPath: "/skills/";
+      preLoaderRoute: typeof SkillsIndexRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/w/$shareId": {
@@ -698,8 +738,10 @@ const rootRouteChildren: RootRouteChildren = {
   GuidesSlugRoute: GuidesSlugRoute,
   WShareIdRoute: WShareIdRoute,
   WorkflowsSlugRoute: WorkflowsSlugRoute,
+  ConnectorsIndexRoute: ConnectorsIndexRoute,
   ExploreIndexRoute: ExploreIndexRoute,
   FeaturesIndexRoute: FeaturesIndexRoute,
+  SkillsIndexRoute: SkillsIndexRoute,
   WorkflowsIndexRoute: WorkflowsIndexRoute,
   ApiV0HealthRoute: ApiV0HealthRoute,
   ExplorePluginsSlugRoute: ExplorePluginsSlugRoute,

@@ -3,9 +3,10 @@ import { useEffect, type ReactNode } from "react";
 import { sendSiteUsage } from "../analytics/usage";
 import { MACOS_DOWNLOAD_URL } from "../landing/site";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
-import { explorePath, exploreSkillPath } from "./catalog";
+import { exploreSkillPath } from "./catalog";
 import {
   marketplaceHref,
+  marketplaceSections,
   type MarketplaceConnector,
   type MarketplaceItem,
 } from "./marketplace";
@@ -35,11 +36,11 @@ const typeHref = {
 function Crumbs({ item }: { item: MarketplaceItem }) {
   return (
     <nav className="mk-crumbs" aria-label="Breadcrumb">
-      <a href={explorePath}>Marketplace</a>
-      <span aria-hidden="true">/</span>
       <a href={typeHref[item.kind]}>{marketplaceSingular[item.kind]}s</a>
       <span aria-hidden="true">/</span>
-      <a href={marketplaceHref({ category: item.category })}>{item.category}</a>
+      <a href={marketplaceHref({ type: item.kind, category: item.category })}>
+        {item.category}
+      </a>
     </nav>
   );
 }
@@ -110,7 +111,7 @@ function Related({
         </div>
         <a
           className="btn btn-sm"
-          href={marketplaceHref({ category: item.category })}
+          href={marketplaceHref({ type: item.kind, category: item.category })}
         >
           See all
         </a>
@@ -476,7 +477,13 @@ function ConnectorHero({ item }: { item: MarketplaceConnector }) {
             ["Publisher", item.publisher],
             [
               "Category",
-              <a key="c" href={marketplaceHref({ category: item.category })}>
+              <a
+                key="c"
+                href={marketplaceHref({
+                  type: "connector",
+                  category: item.category,
+                })}
+              >
                 {item.category}
               </a>,
             ],
@@ -501,7 +508,10 @@ export function MarketplaceDetailPage({
 
   return (
     <>
-      <SiteNav current="explore" path={item.detailPath} />
+      <SiteNav
+        current={marketplaceSections[item.kind]}
+        path={item.detailPath}
+      />
       <main id="main-content" className="mk mk-page">
         <div className="mk-body">
           <Crumbs item={item} />

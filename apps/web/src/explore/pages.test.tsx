@@ -371,10 +371,9 @@ describe("Explore index", () => {
     expect(html).toContain('src="/workflows/weekly-content-feed/preview.png"');
 
     for (const href of [
-      "/explore",
       "/explore?type=prompt",
-      "/explore?type=workflow",
-      "/explore?type=skill",
+      "/workflows",
+      "/skills",
       "/explore?type=plugin",
       "/explore?type=guide",
     ])
@@ -561,7 +560,7 @@ describe("Explore details", () => {
 });
 
 describe("Explore navigation", () => {
-  it("adds Explore to the header and keeps Workflows in the footer", () => {
+  it("puts Skills, Workflows and Connectors in the header and footer", () => {
     const nav = withNavigation(
       <SiteNav current="workflows" path="/workflows" />,
       {
@@ -570,16 +569,19 @@ describe("Explore navigation", () => {
       },
     );
 
-    const footer = withNavigation(<SiteFooter current="/explore" />, {
+    const footer = withNavigation(<SiteFooter current="/skills" />, {
       workflows: true,
       explore: true,
     });
 
-    expect(nav).toContain('class="is-current" href="/explore"');
-    expect(nav).not.toContain('href="/workflows"');
+    expect(nav).toContain('class="is-current" href="/workflows"');
+    expect(nav).toContain('href="/skills"');
+    expect(nav).toContain('href="/connectors"');
+    expect(nav).not.toContain('href="/explore"');
     expect(nav).toContain('href="/plugin-guide"');
-    expect(footer).toContain('href="/explore" aria-current="page"');
+    expect(footer).toContain('href="/skills" aria-current="page"');
     expect(footer).toContain('href="/workflows"');
+    expect(footer).toContain('href="/connectors"');
   });
 
   it("keeps Workflows in the header and footer when Explore is inactive", () => {

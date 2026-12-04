@@ -1,4 +1,4 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
 
 import { explorePath } from "../explore/catalog";
 import exploreCss from "../explore/explore.css?url";
@@ -6,79 +6,58 @@ import { ExploreIndex } from "../explore/ExploreIndex";
 import { listExploreItems } from "../explore/loaders";
 import {
   isAuxiliaryExploreKind,
-  marketplaceHref,
+  marketplacePaths,
   validateMarketplaceSearch,
 } from "../explore/marketplace";
-import marketplaceCss from "../explore/marketplace.css?url";
-import {
-  loadMarketplace,
-  loadMarketplacePacks,
-} from "../explore/marketplace-loaders";
-import { MarketplaceIndex } from "../explore/MarketplaceIndex";
 import { pageMeta, siteHeadLinks } from "../landing/page-head";
 
+/**
+ * Skills, workflows and connectors moved to their own storefront paths;
+ * /explore keeps only prompts, guides and plugins.
+ */
 export const Route = createFileRoute("/explore/")({
   validateSearch: validateMarketplaceSearch,
-  loaderDeps: ({ search }) => ({
-    auxiliary: isAuxiliaryExploreKind(search.type),
-  }),
+  beforeLoad: ({ search }) => {
+    if (isAuxiliaryExploreKind(search.type)) return;
+
+    const { type = "skill", ...rest } = search;
+
+    throw redirect({
+      to: marketplacePaths[type],
+      search: rest,
+      statusCode: 301,
+    });
+  },
   headers: () => ({ "cache-control": "no-store" }),
-  loader: async ({ deps: { auxiliary } }) => {
-    if (auxiliary) {
-      const items = await listExploreItems();
-
-      if (!items.length) throw notFound();
-
-      return { mode: "auxiliary", items } as const;
-    }
-
-    const [items, packs] = await Promise.all([
-      loadMarketplace(),
-      loadMarketplacePacks(),
-    ]);
+  loader: async () => {
+    const items = await listExploreItems();
 
     if (!items.length) throw notFound();
 
-    return { mode: "marketplace", items, packs } as const;
+    return items;
   },
-  head: ({ loaderData }) =>
-    loaderData
-      ? {
-          meta: pageMeta(
-            "Explore the Omnyo Marketplace",
-            "Find curated skills, workflows, and connectors for Omnyo.",
-            explorePath,
-          ),
-          links:
-            loaderData.mode === "marketplace"
-              ? siteHeadLinks(exploreCss, marketplaceCss)
-              : siteHeadLinks(exploreCss),
-        }
-      : {},
+  head: () => ({
+    meta: pageMeta(
+      "Prompts, guides and plugins · Omnyo",
+      "Find prompts, guides and plugins for Omnyo.",
+      explorePath,
+    ),
+    links: siteHeadLinks(exploreCss),
+  }),
   component: ExploreRoute,
 });
 
 function ExploreRoute() {
-  const data = Route.useLoaderData();
+  const items = Route.useLoaderData();
   const search = Route.useSearch();
 
-  if (data.mode === "auxiliary")
-    return (
-      <ExploreIndex
-        items={data.items}
-        search={{
-          q: search.q,
-          type: isAuxiliaryExploreKind(search.type) ? search.type : undefined,
-        }}
-      />
-    );
-
   return (
-    <MarketplaceIndex
-      key={marketplaceHref(search)}
-      items={data.items}
-      packs={data.packs}
-      search={search}
+    <ExploreIndex
+      items={items}
+      search={{
+        q: search.q,
+        type: isAuxiliaryExploreKind(search.type) ? search.type : undefined,
+      }}
     />
   );
 }

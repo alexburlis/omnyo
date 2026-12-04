@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { MACOS_DOWNLOAD_URL } from "../landing/site";
-import { EXPLORE_QUERY_MAX_LENGTH, explorePath } from "./catalog";
+import { EXPLORE_QUERY_MAX_LENGTH } from "./catalog";
 import {
   filterMarketplaceItems,
   marketplaceHref,
+  marketplacePaths,
   type MarketplaceItem,
+  type MarketplaceKind,
   type MarketplacePackSummary,
   type MarketplaceSearch,
 } from "./marketplace";
@@ -39,11 +41,34 @@ const suggestions = [
 
 const hitLimits = { workflow: 2, connector: 2, skill: 5 } as const;
 
+const heroCopy = {
+  skill: {
+    pill: "free skills, each pinned to the source revision Omnyo checked",
+    title: ["Give every agent a ", "new skill."],
+    lead: "Find a skill for the work you do and install it in Omnyo with one click.",
+  },
+  workflow: {
+    pill: "free workflows you can open, edit and run",
+    title: ["Reuse a workflow that ", "already works."],
+    lead: "Open one in Omnyo, change the steps you need, and run it on your projects.",
+  },
+  connector: {
+    pill: "free connectors, built and maintained by Omnyo",
+    title: ["Connect your agents to ", "your tools."],
+    lead: "Each connector comes with Omnyo for Mac at no extra cost.",
+  },
+} as const satisfies Record<
+  MarketplaceKind,
+  { pill: string; title: readonly [string, string]; lead: string }
+>;
+
 export function MarketplaceHero({
+  kind,
   items,
   onApply,
   onPick,
 }: {
+  kind: MarketplaceKind;
   items: readonly MarketplaceItem[];
   onApply: (query: string) => void;
   onPick: (item: MarketplaceItem) => void;
@@ -114,19 +139,18 @@ export function MarketplaceHero({
   return (
     <section className="mk-hero" aria-labelledby="mk-title">
       <p className="mk-pill">
-        <em>{items.length}</em> listings, each pinned to the source revision
-        Omnyo checked
+        <em>{items.filter((item) => item.kind === kind).length}</em>{" "}
+        {heroCopy[kind].pill}
       </p>
       <h1 id="mk-title">
-        Give every agent a <span>new skill.</span>
+        {heroCopy[kind].title[0]}
+        <span>{heroCopy[kind].title[1]}</span>
       </h1>
-      <p className="mk-lead">
-        Find skills, workflows, and connectors for the work you do in Omnyo.
-      </p>
+      <p className="mk-lead">{heroCopy[kind].lead}</p>
       <form
         className="mk-search"
         role="search"
-        action={explorePath}
+        action={marketplacePaths[kind]}
         method="get"
         onSubmit={submit}
         onBlur={(event) => {
@@ -143,7 +167,7 @@ export function MarketplaceHero({
             type="search"
             autoComplete="off"
             maxLength={EXPLORE_QUERY_MAX_LENGTH}
-            placeholder={`Search ${items.length} listings`}
+            placeholder="Search skills, workflows and connectors"
             role="combobox"
             aria-expanded={expanded}
             aria-controls={listId}
@@ -355,9 +379,11 @@ export function MarketplaceStats({
 }
 
 export function FeaturedBento({
+  kind,
   items,
   onFilter,
 }: {
+  kind: MarketplaceKind;
   items: readonly MarketplaceItem[];
   onFilter: (search: MarketplaceSearch) => void;
 }) {
@@ -418,8 +444,12 @@ export function FeaturedBento({
         ) : null}
         <a
           className="mk-tile mk-tile-editions"
-          href={marketplaceHref({ source: "omnyo" })}
-          onClick={onPlainClick(() => onFilter({ source: "omnyo" }))}
+          href={marketplaceHref({ type: "skill", source: "omnyo" })}
+          onClick={
+            kind === "skill"
+              ? onPlainClick(() => onFilter({ source: "omnyo" }))
+              : undefined
+          }
         >
           <span className="mk-tile-kind">Omnyo editions</span>
           <span className="mk-tile-title">
@@ -591,7 +621,7 @@ export function CategoryCards({
         {counts.map(({ category, listings }) => (
           <li key={category}>
             <a
-              href={marketplaceHref({ category })}
+              href={marketplaceHref({ type: "skill", category })}
               aria-current={current === category ? "true" : undefined}
               onClick={onPlainClick(() =>
                 onFilter({

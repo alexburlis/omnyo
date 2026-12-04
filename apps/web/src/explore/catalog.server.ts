@@ -373,7 +373,6 @@ export function createExploreCatalog({
     unresolved,
     sitemapPaths: items.length
       ? [
-          "/explore",
           ...items
             .map(({ path }) => path)
             .filter((path) => path.startsWith("/explore/")),

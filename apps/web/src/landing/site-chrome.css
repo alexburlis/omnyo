@@ -648,6 +648,18 @@
   letter-spacing: -0.02em;
 }
 
+/* The five section links need about 1,040px; below that they move into the menu. */
+@media (max-width: 1060px) {
+  .site-nav-links {
+    display: none;
+  }
+
+  .site-nav-mobile {
+    display: block;
+    order: 3;
+  }
+}
+
 @media (max-width: 800px) {
   :root:has(.site-nav) {
     --site-nav-clearance: 72px;

@@ -11,7 +11,7 @@ import {
   type ExploreSearch,
 } from "./catalog";
 import { KindIcon, itemByline } from "./ExploreParts";
-import { publicSkillsPath } from "./public-skills";
+import { marketplaceHref } from "./marketplace";
 
 function ExploreCard({ item }: { item: ExploreItem }) {
   return (
@@ -88,26 +88,23 @@ export function ExploreIndex({
       <div className="wrap ex-page">
         <main id="main-content">
           <header className="ex-intro">
-            <p className="ex-eyebrow">Explore</p>
-            <h1>Explore for Omnyo</h1>
+            <p className="ex-eyebrow">More to browse</p>
+            <h1>Prompts, guides and plugins</h1>
             <p className="ex-lead">
-              Browse skill packs, prompts, workflows, plugins and guides.
+              Ready-made prompts, step-by-step guides and plugins for Omnyo.
             </p>
           </header>
           {featured ? <FeaturedCard item={featured} /> : null}
           <div className="ex-controls">
             <nav className="ex-filters" aria-label="Item types">
-              <a
-                href={exploreSearchHref({ q: search.q })}
-                aria-current={search.type === undefined ? "page" : undefined}
-              >
-                All
-              </a>
-              <a href={publicSkillsPath}>Skills</a>
               {kinds.map((kind) => (
                 <a
                   key={kind}
-                  href={exploreSearchHref({ type: kind, q: search.q })}
+                  href={
+                    kind === "skill" || kind === "workflow"
+                      ? marketplaceHref({ type: kind, q: search.q })
+                      : exploreSearchHref({ type: kind, q: search.q })
+                  }
                   aria-current={search.type === kind ? "page" : undefined}
                 >
                   {EXPLORE_KIND_LABELS[kind].many}

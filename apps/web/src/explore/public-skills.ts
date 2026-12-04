@@ -86,22 +86,6 @@ export function validatePublicSkillsSearch(
   };
 }
 
-export function publicSkillsHref(search: PublicSkillsSearch = {}): string {
-  const params = new URLSearchParams();
-
-  if (search.q) params.set("q", search.q);
-
-  if (search.category) params.set("category", search.category);
-
-  if (search.publisher) params.set("publisher", search.publisher);
-
-  if (search.page && search.page > 1) params.set("page", String(search.page));
-
-  const query = params.toString();
-
-  return query ? `${publicSkillsPath}?${query}` : publicSkillsPath;
-}
-
 export function filterPublicSkills(
   items: readonly PublicSkill[],
   search: PublicSkillsSearch,

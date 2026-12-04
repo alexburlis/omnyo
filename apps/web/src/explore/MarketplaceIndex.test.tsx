@@ -27,7 +27,13 @@ describe("Marketplace storefront", () => {
     });
 
     expect(marketplaceHref(search)).toBe(
-      "/explore?category=Design+%26+UI&source=omnyo&license=MIT",
+      "/skills?category=Design+%26+UI&source=omnyo&license=MIT",
+    );
+    expect(marketplaceHref({ type: "workflow", q: "sentry" })).toBe(
+      "/workflows?q=sentry",
+    );
+    expect(marketplaceHref({ type: "prompt", q: "review" })).toBe(
+      "/explore?type=prompt&q=review",
     );
     expect(
       validateMarketplaceSearch({ source: "npm", license: "<x>" }),
@@ -109,19 +115,26 @@ describe("Marketplace storefront", () => {
 
   it("server-renders working search, filters and pages without JavaScript", () => {
     const full = renderToStaticMarkup(
-      <MarketplaceIndex items={marketplaceItems} search={{}} />,
+      <MarketplaceIndex kind="skill" items={marketplaceItems} search={{}} />,
     );
 
-    expect(full).toContain('action="/explore"');
+    const skills = filterMarketplaceItems(marketplaceItems, { type: "skill" });
+
+    expect(full).toContain('action="/skills"');
     expect(rows(full)).toBe(24);
     expect(full).toContain(`href="${marketplaceHref({ page: 2 })}"`);
-    expect(full).toContain(`Show 24 more of ${marketplaceItems.length - 24}`);
-    expect(full).toContain('href="/explore?source=omnyo"');
+    expect(full).toContain(`Show 24 more of ${skills.length - 24}`);
+    expect(full).toContain('href="/skills?source=omnyo"');
+    expect(full).toContain(
+      'class="mk-type" href="/skills" aria-current="true"',
+    );
+    expect(full).toContain('class="mk-type" href="/workflows">');
     expect(full).not.toMatch(/Most installed|active this week/u);
     expect(full).toMatch(/<span class="mk-glyph" aria-hidden="true"><svg/u);
 
     const filtered = renderToStaticMarkup(
       <MarketplaceIndex
+        kind="skill"
         items={marketplaceItems}
         search={validateMarketplaceSearch({
           category: "Design & UI",
@@ -132,6 +145,7 @@ describe("Marketplace storefront", () => {
 
     expect(rows(filtered)).toBe(
       filterMarketplaceItems(marketplaceItems, {
+        type: "skill",
         category: "Design & UI",
         q: "review",
       }).length,
@@ -141,6 +155,7 @@ describe("Marketplace storefront", () => {
 
     const second = renderToStaticMarkup(
       <MarketplaceIndex
+        kind="skill"
         items={marketplaceItems}
         search={validateMarketplaceSearch({ page: "2" })}
       />,
@@ -157,7 +172,12 @@ describe("Marketplace storefront", () => {
     if (!seoPack) throw new Error("Missing seo-skills pack");
 
     const homeHtml = renderToStaticMarkup(
-      <MarketplaceIndex items={marketplaceItems} packs={packs} search={{}} />,
+      <MarketplaceIndex
+        kind="skill"
+        items={marketplaceItems}
+        packs={packs}
+        search={{}}
+      />,
     );
 
     expect(rows(homeHtml)).toBe(24);
@@ -171,6 +191,7 @@ describe("Marketplace storefront", () => {
 
     const publisherHtml = renderToStaticMarkup(
       <MarketplaceIndex
+        kind="skill"
         items={marketplaceItems}
         packs={packs}
         search={validateMarketplaceSearch({

@@ -1,13 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { resultCountBucket, sendSiteUsage } from "../analytics/usage";
 
-import {
-  EXPLORE_QUERY_MAX_LENGTH,
-  explorePath,
-  exploreSkillItemFilePath,
-} from "./catalog";
+import { EXPLORE_QUERY_MAX_LENGTH, exploreSkillItemFilePath } from "./catalog";
 import {
   filterMarketplaceItems,
+  isAuxiliaryExploreKind,
   marketplaceHref,
   marketplaceKinds,
   marketplaceLabels,
@@ -200,6 +197,11 @@ export function MarketplaceDirectory({
 
   const query = filters.q ?? "";
 
+  const kind =
+    filters.type && !isAuxiliaryExploreKind(filters.type)
+      ? filters.type
+      : "skill";
+
   const publisherPack = filters.publisher
     ? packs.find((pack) => pack.upstream?.repo === filters.publisher)
     : undefined;
@@ -212,7 +214,7 @@ export function MarketplaceDirectory({
     >
       <header className="mk-section-head">
         <span className="mk-kicker">Directory</span>
-        <h2 id="mk-directory">Everything in the Marketplace</h2>
+        <h2 id="mk-directory">All {marketplaceLabels[kind].toLowerCase()}</h2>
         <p>
           Filter, then open any listing for its source, license and install
           steps.
@@ -222,7 +224,7 @@ export function MarketplaceDirectory({
         <form
           className="mk-filterbar"
           role="search"
-          action={explorePath}
+          action={marketplaceHref({ type: kind })}
           method="get"
           onSubmit={(event) => event.preventDefault()}
         >
@@ -233,7 +235,7 @@ export function MarketplaceDirectory({
               name="q"
               type="search"
               maxLength={EXPLORE_QUERY_MAX_LENGTH}
-              placeholder={`Filter ${items.length} listings`}
+              placeholder={`Filter ${kinds.find(([type]) => type === kind)?.[1] ?? 0} ${marketplaceLabels[kind].toLowerCase()}`}
               value={query}
               onChange={(event) =>
                 change({
@@ -244,33 +246,29 @@ export function MarketplaceDirectory({
               }
             />
           </label>
-          {(
-            ["type", "category", "publisher", "source", "license"] as const
-          ).map((key) =>
-            filters[key] ? (
-              <input key={key} type="hidden" name={key} value={filters[key]} />
-            ) : null,
+          {(["category", "publisher", "source", "license"] as const).map(
+            (key) =>
+              filters[key] ? (
+                <input
+                  key={key}
+                  type="hidden"
+                  name={key}
+                  value={filters[key]}
+                />
+              ) : null,
           )}
         </form>
         <nav className="mk-types" aria-label="Listing types">
-          <FacetLink
-            className="mk-type"
-            label="All"
-            count={kinds.reduce((sum, [, count]) => sum + count, 0)}
-            current={!filters.type}
-            search={{ ...filters, type: undefined, page: undefined }}
-            onChange={change}
-          />
-          {kinds.map(([kind, count]) => (
-            <FacetLink
-              key={kind}
+          {kinds.map(([type, count]) => (
+            <a
+              key={type}
               className="mk-type"
-              label={marketplaceLabels[kind]}
-              count={count}
-              current={filters.type === kind}
-              search={toggled(filters, "type", kind)}
-              onChange={change}
-            />
+              href={marketplaceHref({ ...filters, type, page: undefined })}
+              aria-current={type === kind ? "true" : undefined}
+            >
+              <span>{marketplaceLabels[type]}</span>
+              <small>{count}</small>
+            </a>
           ))}
         </nav>
         <label className="mk-sort">
@@ -367,7 +365,7 @@ export function MarketplaceDirectory({
               {matches.length === 1 ? "listing" : "listings"}
               {query ? ` for “${query}”` : ""}
             </p>
-            {active.length || query || filters.type ? (
+            {active.length || query ? (
               <span className="mk-active">
                 {active.map(({ key, label }) => (
                   <a
@@ -385,7 +383,10 @@ export function MarketplaceDirectory({
                     <span className="mk-visually-hidden">Remove filter</span>
                   </a>
                 ))}
-                <a href={explorePath} onClick={onPlainClick(() => change({}))}>
+                <a
+                  href={marketplaceHref({ type: kind })}
+                  onClick={onPlainClick(() => change({ type: kind }))}
+                >
                   Clear all
                 </a>
               </span>
@@ -484,8 +485,8 @@ export function MarketplaceDirectory({
               <p>Try a shorter search or clear a filter.</p>
               <a
                 className="btn btn-ghost"
-                href={explorePath}
-                onClick={onPlainClick(() => change({}))}
+                href={marketplaceHref({ type: kind })}
+                onClick={onPlainClick(() => change({ type: kind }))}
               >
                 Clear filters
               </a>

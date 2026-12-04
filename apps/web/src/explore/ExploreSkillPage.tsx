@@ -3,12 +3,12 @@ import { useEffect } from "react";
 import { sendSiteUsage } from "../analytics/usage";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import {
-  explorePath,
   exploreSkillFilePath,
   exploreSkillItemFilePath,
   exploreSkillZipPath,
 } from "./catalog";
 import type { ExploreSkillDetail } from "./catalog.server";
+import { marketplacePaths } from "./marketplace";
 import { KindIcon, RelatedLinks, itemByline } from "./ExploreParts";
 
 export function ExploreSkillPage({
@@ -30,10 +30,10 @@ export function ExploreSkillPage({
 
   return (
     <>
-      <SiteNav current="explore" path={item.path} />
+      <SiteNav current="skills" path={item.path} />
       <div className="wrap ex-page">
         <main id="main-content">
-          <a className="ex-back" href={`${explorePath}?type=skill`}>
+          <a className="ex-back" href={marketplacePaths.skill}>
             ← Skills
           </a>
           <header className="ex-detail-header">

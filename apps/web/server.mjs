@@ -310,7 +310,9 @@ function isExploreOrWorkflowPath(pathname) {
     pathname === "/explore" ||
     pathname.startsWith("/explore/") ||
     pathname === "/workflows" ||
-    pathname.startsWith("/workflows/")
+    pathname.startsWith("/workflows/") ||
+    pathname === "/skills" ||
+    pathname === "/connectors"
   );
 }
 

@@ -435,7 +435,6 @@ describe("discovery", () => {
     const owned = [...workflowCatalog.sitemapPaths, ...contentPaths()];
 
     expect(catalog.sitemapPaths).toEqual([
-      "/explore",
       "/explore/prompts/review-a-product-update",
       "/explore/skills/product-update-review",
       "/explore/skills/customer-lab",

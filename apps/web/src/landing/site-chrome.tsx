@@ -29,7 +29,7 @@ import { SWITCH_GUIDES, TOPIC_GUIDES } from "./site-links";
 import { ThemeToggle } from "./theme-toggle";
 
 import { comparisonMetas, comparisonPath } from "../compare/comparisons";
-import { explorePath } from "../explore/catalog";
+import { marketplacePaths } from "../explore/marketplace";
 import { ExploreNavigation } from "../explore/navigation";
 import { featureGroups, getFeatureMeta } from "../features/features";
 import { workflowGalleryPath } from "../workflow-catalog/catalog";
@@ -39,7 +39,9 @@ export type SiteSection =
   | "features"
   | "guides"
   | "explore"
+  | "skills"
   | "workflows"
+  | "connectors"
   | "plugin-guide";
 
 const FEATURES_PATH = "/features";
@@ -256,7 +258,13 @@ function primaryLinks(
   if (showExplore) {
     return [
       features,
-      { section: "explore", href: explorePath, label: "Explore" },
+      { section: "skills", href: marketplacePaths.skill, label: "Skills" },
+      workflows,
+      {
+        section: "connectors",
+        href: marketplacePaths.connector,
+        label: "Connectors",
+      },
       pluginGuide,
     ];
   }
@@ -267,9 +275,7 @@ function primaryLinks(
 }
 
 function inCurrentSection(section: SiteSection, current?: SiteSection) {
-  return (
-    current === section || (section === "explore" && current === "workflows")
-  );
+  return current === section;
 }
 
 function glideTo(nav: HTMLElement, target: EventTarget | null) {
@@ -519,15 +525,10 @@ export function useSiteFooterProductLinks() {
   const showWorkflows = useContext(WorkflowNavigation);
   const showExplore = useContext(ExploreNavigation);
 
-  const product: ContentLink[] = primaryLinks(showWorkflows, showExplore).map(
-    ({ href, label }) => ({ href, label }),
-  );
-
-  if (showExplore && showWorkflows) {
-    product.push({ href: workflowGalleryPath, label: "Workflows" });
-  }
-
-  return product;
+  return primaryLinks(showWorkflows, showExplore).map(({ href, label }) => ({
+    href,
+    label,
+  }));
 }
 
 function GuideAndSwitchCols({ headClass }: { headClass: string }) {

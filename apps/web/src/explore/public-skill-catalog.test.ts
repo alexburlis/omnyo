@@ -10,7 +10,6 @@ import {
 } from "./public-skill-catalog.server";
 import {
   PUBLIC_SKILLS_PAGE_SIZE,
-  publicSkillsHref,
   validatePublicSkillsSearch,
 } from "./public-skills";
 
@@ -72,9 +71,6 @@ describe("public Explore skills", () => {
       page: 1,
       lastPage: 1,
     });
-    expect(publicSkillsHref(search)).toBe(
-      "/explore/skills?q=font+optimization&category=Design+%26+UI&publisher=Omnyo&page=50000",
-    );
     expect(getPublicSkillPage({}).items).toHaveLength(PUBLIC_SKILLS_PAGE_SIZE);
     expect(getPublicSkillPage({ q: "absent-b1bf2baf15" }).items).toEqual([]);
     expect(publicSkillBySlug("unknown-skill")).toBeUndefined();

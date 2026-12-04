@@ -63,7 +63,11 @@ export function siteRoute(
 
   if (pathname.startsWith("/compare/")) return "compare";
 
-  if (pathname === "/explore" || pathname === "/explore/skills")
+  if (
+    pathname === "/explore" ||
+    pathname === "/skills" ||
+    pathname === "/connectors"
+  )
     return "marketplace";
 
   if (pathname.startsWith("/explore/")) return "listing";

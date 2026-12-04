@@ -168,7 +168,11 @@ describe("first-party semantic usage", () => {
     const marker = "PRIVATE_QUERY_MARKER";
 
     const html = renderToStaticMarkup(
-      <MarketplaceIndex items={marketplaceItems} search={{ q: marker }} />,
+      <MarketplaceIndex
+        kind="skill"
+        items={marketplaceItems}
+        search={{ q: marker }}
+      />,
     );
 
     expect(html).toContain(marker);

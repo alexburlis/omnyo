@@ -7,21 +7,23 @@ import { featureMetas, featurePaths } from "../features/features.js";
 import { exploreCatalog } from "../explore/entries.server.js";
 import { marketplaceConnectors } from "../explore/marketplace.server.js";
 import { publicSkills } from "../explore/public-skill-catalog.server.js";
-import { publicSkillsPath } from "../explore/public-skills.js";
+import { marketplacePaths } from "../explore/marketplace.js";
 import { contentPaths } from "../landing/content-links.js";
 import { workflowCatalog } from "../workflow-catalog/entries.server.js";
 
 export const sitemapPaths = () => [
-  ...featurePaths(),
-  ...comparisonPaths(),
-  ...contentPaths(),
-  ...workflowCatalog.sitemapPaths,
-  ...exploreCatalog.sitemapPaths,
-  ...marketplaceConnectors.map(({ detailPath }) => detailPath),
-  publicSkillsPath,
-  ...publicSkills
-    .filter((skill) => skill.source === "omnyo")
-    .map((skill) => skill.detailPath),
+  ...new Set([
+    ...Object.values(marketplacePaths),
+    ...featurePaths(),
+    ...comparisonPaths(),
+    ...contentPaths(),
+    ...workflowCatalog.sitemapPaths,
+    ...exploreCatalog.sitemapPaths,
+    ...marketplaceConnectors.map(({ detailPath }) => detailPath),
+    ...publicSkills
+      .filter((skill) => skill.source === "omnyo")
+      .map((skill) => skill.detailPath),
+  ]),
 ];
 
 /**

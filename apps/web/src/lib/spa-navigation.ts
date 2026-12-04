@@ -24,7 +24,9 @@ const SPA_EXACT = new Set([
   "/",
   "/features",
   "/explore",
+  "/skills",
   "/workflows",
+  "/connectors",
   "/plugin-guide",
   "/privacy",
   "/terms",
@@ -170,8 +172,7 @@ function shouldSkipIdleWarm(): boolean {
   if (connection.saveData) return true;
 
   return (
-    connection.effectiveType === "2g" ||
-    connection.effectiveType === "slow-2g"
+    connection.effectiveType === "2g" || connection.effectiveType === "slow-2g"
   );
 }
 

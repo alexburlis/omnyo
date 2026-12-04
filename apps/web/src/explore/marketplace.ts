@@ -19,6 +19,20 @@ const auxiliaryKinds = ["prompt", "plugin", "guide"] as const;
 
 export type MarketplaceKind = (typeof marketplaceKinds)[number];
 
+/** Each listing type has its own storefront path; the path carries the type. */
+export const marketplacePaths = {
+  skill: "/skills",
+  workflow: "/workflows",
+  connector: "/connectors",
+} as const satisfies Record<MarketplaceKind, string>;
+
+/** Site navigation section for each storefront. */
+export const marketplaceSections = {
+  skill: "skills",
+  workflow: "workflows",
+  connector: "connectors",
+} as const satisfies Record<MarketplaceKind, string>;
+
 interface MarketplaceListing {
   slug: string;
   title: string;
@@ -124,7 +138,7 @@ export function isAuxiliaryExploreKind(
 export function marketplaceHref(search: MarketplaceSearch = {}): string {
   const params = new URLSearchParams();
 
-  if (search.type) params.set("type", search.type);
+  if (isAuxiliaryExploreKind(search.type)) params.set("type", search.type);
 
   if (search.q) params.set("q", search.q);
 
@@ -140,7 +154,11 @@ export function marketplaceHref(search: MarketplaceSearch = {}): string {
 
   const query = params.toString();
 
-  return query ? `${explorePath}?${query}` : explorePath;
+  const path = isAuxiliaryExploreKind(search.type)
+    ? explorePath
+    : marketplacePaths[search.type ?? "skill"];
+
+  return query ? `${path}?${query}` : path;
 }
 
 export function filterMarketplaceItems(

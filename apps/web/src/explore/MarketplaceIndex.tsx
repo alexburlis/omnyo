@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 import { sendSiteUsage } from "../analytics/usage";
 
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
-import { explorePath } from "./catalog";
 import {
-  isAuxiliaryExploreKind,
+  marketplacePaths,
+  marketplaceSections,
   type MarketplaceItem,
+  type MarketplaceKind,
   type MarketplacePackSummary,
   type MarketplaceSearch,
 } from "./marketplace";
@@ -22,22 +23,24 @@ import {
 } from "./MarketplaceStorefront";
 
 export function MarketplaceIndex({
+  kind,
   items,
   packs = [],
   search,
 }: {
+  kind: MarketplaceKind;
   items: readonly MarketplaceItem[];
   packs?: readonly MarketplacePackSummary[];
   search: MarketplaceSearch;
 }) {
-  const [filters, setFilters] = useState<MarketplaceSearch>(() =>
-    isAuxiliaryExploreKind(search.type)
-      ? { ...search, type: undefined }
-      : search,
-  );
+  const [filters, setFilters] = useState<MarketplaceSearch>(() => ({
+    ...search,
+    type: kind,
+  }));
 
   const [selectedKey, setSelectedKey] = useState(() => {
-    const first = items.find(isOmnyoEdition) ?? items[0];
+    const ofKind = items.filter((item) => item.kind === kind);
+    const first = ofKind.find(isOmnyoEdition) ?? ofKind[0];
 
     return first ? marketplaceItemKey(first) : undefined;
   });
@@ -76,28 +79,35 @@ export function MarketplaceIndex({
 
   return (
     <>
-      <SiteNav current="explore" path={explorePath} />
+      <SiteNav
+        current={marketplaceSections[kind]}
+        path={marketplacePaths[kind]}
+      />
       <main id="main-content" className="mk">
         <MarketplaceHero
+          kind={kind}
           items={items}
-          onApply={(q) => applyFilters({ q: q || undefined })}
+          onApply={(q) => applyFilters({ type: kind, q: q || undefined })}
           onPick={(item) => pick(item)}
         />
         <CatalogWall items={items} onPick={(item) => pick(item)} />
         <div className="mk-body">
           <MarketplaceStats items={items} />
           <FeaturedBento
+            kind={kind}
             items={items}
-            onFilter={(next) => applyFilters(next)}
+            onFilter={(next) => applyFilters({ type: kind, ...next })}
           />
-          <SkillPacksSection packs={packs} />
-          <CategoryCards
-            items={items}
-            current={filters.category}
-            onFilter={(next) =>
-              applyFilters({ ...filters, ...next, page: undefined })
-            }
-          />
+          {kind === "skill" ? <SkillPacksSection packs={packs} /> : null}
+          {kind === "skill" ? (
+            <CategoryCards
+              items={items.filter((item) => item.kind === "skill")}
+              current={filters.category}
+              onFilter={(next) =>
+                applyFilters({ ...filters, ...next, page: undefined })
+              }
+            />
+          ) : null}
           <div ref={directory} className="mk-anchor">
             <MarketplaceDirectory
               items={items}
@@ -110,8 +120,8 @@ export function MarketplaceIndex({
               onCloseSheet={() => setSheetOpen(false)}
             />
           </div>
-          <nav className="mk-resources" aria-label="More Explore resources">
-            <span>Also in Explore</span>
+          <nav className="mk-resources" aria-label="More to browse">
+            <span>More to browse</span>
             <a href="/explore?type=prompt">Prompts</a>
             <a href="/explore?type=guide">Guides</a>
             <a href="/explore?type=plugin">Plugins</a>
@@ -119,7 +129,7 @@ export function MarketplaceIndex({
         </div>
         <MarketplaceBand />
       </main>
-      <SiteFooter current={explorePath} />
+      <SiteFooter current={marketplacePaths[kind]} />
     </>
   );
 }
