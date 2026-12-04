@@ -4,7 +4,11 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { PlatformGlyph } from "../landing/download";
 import { platformHref } from "../landing/platforms";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
-import { explorePath, type ExploreItem, type ExploreLink } from "./catalog";
+import {
+  exploreSearchHref,
+  type ExploreItem,
+  type ExploreLink,
+} from "./catalog";
 import {
   CopyStatus,
   RelatedLinks,
@@ -39,8 +43,8 @@ export function ExplorePluginPage({
       <SiteNav current="explore" path={item.path} />
       <div className="wrap ex-page">
         <main id="main-content">
-          <a className="ex-back" href={explorePath}>
-            ← Explore
+          <a className="ex-back" href={exploreSearchHref({ type: "plugin" })}>
+            ← Plugins
           </a>
           <header className="ex-detail-header ex-plugin-header">
             <span className="ex-plugin-mark" aria-hidden="true">

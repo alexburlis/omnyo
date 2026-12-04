@@ -390,10 +390,10 @@ try {
 
   const sitemap = await (await get("/sitemap.xml")).text();
 
-  const exploreIndex = await fetchPath("/explore");
+  const exploreIndex = await fetchPath("/explore?type=prompt");
   assert.ok(
     [200, 404].includes(exploreIndex.status),
-    `/explore returned HTTP ${exploreIndex.status}`,
+    `/explore?type=prompt returned HTTP ${exploreIndex.status}`,
   );
   const exploreState = exploreIndex.status === 200 ? "active" : "inactive";
 
@@ -618,17 +618,58 @@ try {
       (exploreIndex.headers.get("cache-control") ?? "").toLowerCase(),
       "no-store",
     );
-    assert.match(indexText, /<title>[^<]*Explore/);
+    assert.match(indexText, /<title>[^<]*Prompts, guides and plugins/);
+
+    for (const [path, location] of [
+      ["/explore", "/skills"],
+      ["/explore?q=review", "/skills?q=review"],
+      ["/explore?type=workflow", "/workflows"],
+      ["/explore?type=connector", "/connectors"],
+      ["/explore/skills", "/skills"],
+    ]) {
+      const response = await fetch(new URL(path, origin), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(3000),
+      });
+
+      await response.arrayBuffer();
+      assert.equal(response.status, 301, `${path} must redirect permanently`);
+
+      const target = new URL(response.headers.get("location") ?? "", origin);
+
+      assert.equal(
+        target.pathname + target.search,
+        location,
+        `${path} must redirect to ${location}`,
+      );
+    }
+
+    for (const path of ["/skills", "/connectors"]) {
+      const response = await get(path);
+      assert.doesNotMatch(
+        response.headers.get("x-robots-tag") ?? "",
+        /noindex/,
+        `${path} must be indexable`,
+      );
+      const text = await response.text();
+      exploreHtml.push(text);
+      assert.ok(
+        text.includes(
+          `<link rel="canonical" href="https://omnyohq.com${path}"`,
+        ),
+        `${path} needs a self canonical`,
+      );
+    }
 
     for (const path of [
-      "/explore",
       "/explore?type=prompt",
-      "/explore?q=review",
       "/explore?type=plugin&q=browser",
-      "/explore?q=zz-no-explore-match",
+      "/explore?type=prompt&q=zz-no-explore-match",
     ]) {
       const text =
-        path === "/explore" ? indexText : await (await get(path)).text();
+        path === "/explore?type=prompt"
+          ? indexText
+          : await (await get(path)).text();
 
       assert.ok(
         text.includes(
@@ -649,12 +690,12 @@ try {
     );
 
     const emptyView = await (
-      await get("/explore?q=zz-no-explore-match")
+      await get("/explore?type=prompt&q=zz-no-explore-match")
     ).text();
 
     assert.match(emptyView, /data-explore-empty/);
     assert.ok(
-      emptyView.includes('href="/explore"'),
+      emptyView.includes('href="/explore?type=prompt"'),
       "the empty view must offer to clear filters",
     );
 
@@ -712,8 +753,8 @@ try {
           `${item.path} needs a self canonical`,
         );
         assert.ok(
-          text.includes('href="/explore"'),
-          `${item.path} must link back to Explore`,
+          text.includes(`href="/explore?type=${item.kind}"`),
+          `${item.path} must link back to its list`,
         );
       }
 
@@ -770,7 +811,13 @@ try {
       "sitemap locs must be unique",
     );
 
-    for (const path of ["/explore", ...exploreCatalogPaths])
+    assert.doesNotMatch(
+      sitemap,
+      /<loc>https:\/\/omnyohq\.com\/explore<\/loc>/,
+      "the /explore redirect must not be in the sitemap",
+    );
+
+    for (const path of ["/skills", "/connectors", ...exploreCatalogPaths])
       assert.equal(
         locs.filter((loc) => loc === `https://omnyohq.com${path}`).length,
         1,
@@ -784,8 +831,8 @@ try {
 
     for (const text of [html, pageHtml.at(0), pageHtml.at(2), ...workflowHtml])
       assert.ok(
-        text.includes('href="/explore"'),
-        "site navigation must link Explore",
+        text.includes('href="/skills"') && text.includes('href="/connectors"'),
+        "site navigation must link Skills and Connectors",
       );
   }
 

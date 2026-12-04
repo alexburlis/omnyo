@@ -149,8 +149,11 @@ export function ExploreIndex({
           {visible.length === 0 ? (
             <div className="ex-empty" data-explore-empty="">
               <h2>Nothing matches</h2>
-              <p>Try another word, or look through everything in Explore.</p>
-              <a className="btn btn-ghost" href={explorePath}>
+              <p>Try another word, or clear the search.</p>
+              <a
+                className="btn btn-ghost"
+                href={exploreSearchHref({ type: search.type })}
+              >
                 Clear filters
               </a>
             </div>

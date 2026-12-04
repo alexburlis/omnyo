@@ -1,7 +1,11 @@
 import { Fragment } from "react";
 
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
-import { explorePath, type ExploreItem, type ExploreLink } from "./catalog";
+import {
+  exploreSearchHref,
+  type ExploreItem,
+  type ExploreLink,
+} from "./catalog";
 import {
   CopyStatus,
   RelatedLinks,
@@ -47,8 +51,8 @@ export function ExplorePromptPage({
       <SiteNav current="explore" path={item.path} />
       <div className="wrap ex-page">
         <main id="main-content">
-          <a className="ex-back" href={explorePath}>
-            ← Explore
+          <a className="ex-back" href={exploreSearchHref({ type: "prompt" })}>
+            ← Prompts
           </a>
           <header className="ex-detail-header">
             <p className="ex-eyebrow">{itemByline(item)}</p>
