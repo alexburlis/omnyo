@@ -67,7 +67,13 @@ export function detectedOnboardingProviders(
 
   if (detected === undefined && healthy.length === 0) return undefined;
 
-  return [...new Set([...(detected ?? []), ...healthy])];
+  const names = new Map<string, string>();
+
+  for (const name of [...(detected ?? []), ...healthy]) {
+    names.set(name.toLowerCase(), name);
+  }
+
+  return [...names.values()];
 }
 
 export function onboardingProviderEnabled(

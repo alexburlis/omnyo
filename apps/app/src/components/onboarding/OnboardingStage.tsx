@@ -13,7 +13,12 @@ const STAGE_PROJECT_LIMIT = 5;
 
 const STAGE_CHAT_LIMIT = 2;
 
+/** The sidebar fits about nine whole rows above the Scheduled block. */
+const STAGE_ROW_BUDGET = 9;
+
 const STAGE_PLUGIN_LIMIT = 11;
+
+const STAGE_AGENT_LIMIT = 3;
 
 export interface OnboardingStageAgent {
   id: string;
@@ -65,7 +70,8 @@ type StageRegion =
   | "automations"
   | "devices";
 
-const STEP_REGION: Record<OnboardingStepId, StageRegion> = {
+/** Team Chat has no region of its own, so no region is focused for it. */
+const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
   agent: "composer",
   projects: "sidebar",
   chats: "sidebar",
@@ -74,7 +80,7 @@ const STEP_REGION: Record<OnboardingStepId, StageRegion> = {
   skills: "composer",
   automations: "automations",
   devices: "devices",
-  "team-chat": "devices",
+  "team-chat": null,
 };
 
 const ARRIVAL_CLASS =
@@ -91,11 +97,14 @@ function useArrivals(keys: readonly string[]): (key: string) => string {
 function Region({
   region,
   focus,
+  flush = false,
   className,
   children,
 }: {
   region: StageRegion;
-  focus: StageRegion;
+  focus: StageRegion | null;
+  /** The region touches the window frame or a divider, so its focus frame sits inset from its edges. */
+  flush?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -105,9 +114,10 @@ function Region({
     <div
       data-stage-region={region}
       data-active={active || undefined}
+      data-stage-flush={flush || undefined}
       className={cn(
         "relative transition-opacity duration-(--motion-duration-slow) ease-standard motion-reduce:transition-none",
-        active ? "opacity-100" : "opacity-35",
+        active || focus === null ? "opacity-100" : "opacity-35",
         className,
       )}
     >
@@ -115,7 +125,8 @@ function Region({
       <span
         aria-hidden
         className={cn(
-          "omnyo-onboarding-stage-focus pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-foreground/40 transition-opacity duration-(--motion-duration-slow) ease-standard motion-reduce:transition-none",
+          "omnyo-onboarding-stage-focus pointer-events-none absolute transition-opacity duration-(--motion-duration-slow) ease-standard motion-reduce:transition-none",
+          flush ? "inset-1 rounded-md" : "inset-0 rounded-[inherit]",
           active ? "opacity-100" : "opacity-0",
         )}
       />
@@ -140,7 +151,22 @@ function StageSidebar({
 }: {
   projects: readonly OnboardingStageProject[];
 }) {
-  const visible = projects.slice(0, STAGE_PROJECT_LIMIT);
+  let rowsLeft = STAGE_ROW_BUDGET;
+
+  const visible: {
+    project: OnboardingStageProject;
+    chats: readonly OnboardingStageChat[];
+  }[] = [];
+
+  for (const project of projects.slice(0, STAGE_PROJECT_LIMIT)) {
+    if (rowsLeft < 1) break;
+    rowsLeft -= 1;
+
+    const chats = project.chats.slice(0, Math.min(STAGE_CHAT_LIMIT, rowsLeft));
+    rowsLeft -= chats.length;
+    visible.push({ project, chats });
+  }
+
   const hidden = projects.length - visible.length;
 
   const arrival = useArrivals(
@@ -162,7 +188,7 @@ function StageSidebar({
           <Placeholder className="h-4 w-2/3" />
         </div>
       ) : (
-        visible.map((project) => (
+        visible.map(({ project, chats }) => (
           <div
             key={project.id}
             className={cn("flex flex-col", arrival(project.id))}
@@ -175,7 +201,7 @@ function StageSidebar({
               />
               <span className="truncate font-medium">{project.name}</span>
             </span>
-            {project.chats.slice(0, STAGE_CHAT_LIMIT).map((chat) => (
+            {chats.map((chat) => (
               <span
                 key={chat.id}
                 className={cn(
@@ -246,6 +272,8 @@ function StageComposer({
   agents: readonly OnboardingStageAgent[];
 }) {
   const lead = agents[0];
+  const others = agents.slice(1, STAGE_AGENT_LIMIT);
+  const hidden = agents.length - 1 - others.length;
   const arrival = useArrivals(agents.map((agent) => agent.id));
 
   return (
@@ -255,30 +283,48 @@ function StageComposer({
           ? "Connect an agent to start"
           : `Ask ${lead.name} to…`}
       </span>
-      <div className="flex items-center gap-1">
-        {agents.length === 0 ? (
+      <div className="flex min-w-0 items-center gap-1">
+        {lead === undefined ? (
           <Placeholder className="h-5 w-20 rounded-full" />
         ) : (
-          agents.map((agent) => (
-            <span
-              key={agent.id}
-              className={cn(
-                "flex h-5 items-center gap-1 rounded-full border border-border-hairline bg-surface-recessed pl-1 pr-1.5 text-2xs font-medium",
-                arrival(agent.id),
-              )}
-            >
-              <ProviderIcon
-                providerKind="agent"
-                provider={agent.provider}
-                className="size-3"
-              />
-              {agent.name}
-            </span>
-          ))
+          <span
+            key={lead.id}
+            className={cn(
+              "flex h-5 min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-border-hairline bg-surface-recessed pl-1 pr-1.5 text-2xs font-medium",
+              arrival(lead.id),
+            )}
+          >
+            <ProviderIcon
+              providerKind="agent"
+              provider={lead.provider}
+              className="size-3"
+            />
+            <span className="truncate">{lead.name}</span>
+          </span>
         )}
+        {others.map((agent) => (
+          <span
+            key={agent.id}
+            className={cn(
+              "flex size-5 shrink-0 items-center justify-center rounded-full border border-border-hairline bg-surface-recessed",
+              arrival(agent.id),
+            )}
+          >
+            <ProviderIcon
+              providerKind="agent"
+              provider={agent.provider}
+              className="size-3"
+            />
+          </span>
+        ))}
+        {hidden > 0 ? (
+          <span className="flex h-5 shrink-0 items-center rounded-full border border-border-hairline bg-surface-recessed px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
+            +{hidden}
+          </span>
+        ) : null}
         <span
           className={cn(
-            "ml-auto flex size-5 items-center justify-center rounded-full",
+            "ml-auto flex size-5 shrink-0 items-center justify-center rounded-full",
             lead === undefined
               ? "bg-state-active text-muted-foreground"
               : "bg-foreground text-background",
@@ -409,12 +455,18 @@ export function OnboardingStage({
           </div>
           <div className="flex min-h-0 flex-1">
             <div className="flex w-[38%] shrink-0 flex-col border-r border-border-hairline bg-sidebar">
-              <Region region="sidebar" focus={focus} className="min-h-0 flex-1">
+              <Region
+                region="sidebar"
+                focus={focus}
+                flush
+                className="min-h-0 flex-1"
+              >
                 <StageSidebar projects={projects} />
               </Region>
               <Region
                 region="automations"
                 focus={focus}
+                flush
                 className="border-t border-border-hairline"
               >
                 <StageScheduled scheduled={scheduled} />
@@ -454,6 +506,7 @@ export function OnboardingStage({
             <Region
               region="rail"
               focus={focus}
+              flush
               className="w-9 shrink-0 border-l border-border-hairline"
             >
               <StageRail plugins={plugins} />

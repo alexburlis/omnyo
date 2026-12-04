@@ -43,7 +43,9 @@
 }
 
 .omnyo-onboarding-stage-focus {
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--omnyo-brand) 14%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--ink) 40%, transparent),
+    0 0 0 4px color-mix(in oklab, var(--omnyo-brand) 14%, transparent);
 }
 
 .omnyo-onboarding-steps {

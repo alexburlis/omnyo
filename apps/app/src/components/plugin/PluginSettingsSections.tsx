@@ -5,7 +5,18 @@ import {
 import { PluginPageLoad } from "./PluginPageLoad";
 import { PluginSlotMount } from "./PluginSlotMount";
 
-export function PluginSettingsSections({ pluginId }: { pluginId: string }) {
+/**
+ * `embedded` renders the sections inside a surface that already introduces
+ * them, such as an onboarding step: it omits each section's title and
+ * description and the loading skeleton's page inset.
+ */
+export function PluginSettingsSections({
+  pluginId,
+  embedded = false,
+}: {
+  pluginId: string;
+  embedded?: boolean;
+}) {
   const { settingsSections } = usePluginSlots();
 
   const sections = settingsSections.filter(
@@ -15,7 +26,7 @@ export function PluginSettingsSections({ pluginId }: { pluginId: string }) {
 
   if (sections.length === 0) return null;
 
-  return <PluginSettingsSectionList sections={sections} />;
+  return <PluginSettingsSectionList sections={sections} embedded={embedded} />;
 }
 
 export function PluginMobileSettingsSections({
@@ -37,27 +48,29 @@ export function PluginMobileSettingsSections({
 
 function PluginSettingsSectionList({
   sections,
+  embedded = false,
 }: {
   sections: readonly PluginSettingsSectionSlot[];
+  embedded?: boolean;
 }) {
   const generationKey = JSON.stringify(
     sections.map(({ pluginId, id, generation }) => [pluginId, id, generation]),
   );
 
   return (
-    <PluginPageLoad key={generationKey}>
+    <PluginPageLoad key={generationKey} inline={embedded}>
       <div className="space-y-6" data-testid="plugin-settings-sections">
         {sections.map((section) => {
           const key = `${section.pluginId}/${section.id}/${section.generation}`;
 
           return (
             <div key={key} className="space-y-3">
-              {section.title === undefined ? null : (
+              {embedded || section.title === undefined ? null : (
                 <h3 className="text-xs font-medium text-foreground">
                   {section.title}
                 </h3>
               )}
-              {section.description === undefined ? null : (
+              {embedded || section.description === undefined ? null : (
                 <p className="text-xs leading-snug text-subtle-foreground">
                   {section.description}
                 </p>

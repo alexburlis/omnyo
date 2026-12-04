@@ -62,6 +62,7 @@ export function RecommendedSkillsStep({
 
   const showPotetoMode = potetoMode.isSuccess && !potetoMode.data;
   const showRtk = rtk.isSuccess && !rtk.data.installed;
+  const checking = hostId !== null && (potetoMode.isPending || rtk.isPending);
 
   return (
     <OnboardingLayout
@@ -74,7 +75,19 @@ export function RecommendedSkillsStep({
       onBack={onBack}
     >
       <div className="flex flex-col gap-4">
-        {showPotetoMode || showRtk ? (
+        {checking ? (
+          <ul
+            aria-hidden
+            className="divide-y divide-border-hairline overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+          >
+            <li className="flex items-center gap-3 px-4 py-3.5">
+              <span className="flex h-9 flex-1 flex-col justify-center gap-1.5">
+                <span className="h-3 w-24 rounded-sm bg-state-hover" />
+                <span className="h-2.5 w-56 rounded-sm bg-state-hover" />
+              </span>
+            </li>
+          </ul>
+        ) : showPotetoMode || showRtk ? (
           <ul className="divide-y divide-border-hairline overflow-hidden rounded-xl border border-border bg-card shadow-xs">
             {showPotetoMode ? (
               <Recommendation
@@ -120,14 +133,17 @@ function Recommendation({
   url: string;
 }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1 basis-48">
+    <li className="flex items-center gap-3 px-4 py-3.5">
+      <div className="min-w-0 flex-1">
         <h2 className="text-sm font-medium">{name}</h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p className="text-pretty text-xs text-muted-foreground">
+          {description}
+        </p>
       </div>
       <Button
         variant="outline"
         size="sm"
+        className="shrink-0"
         onClick={() => openUrlInExternalBrowser(url)}
       >
         {action}

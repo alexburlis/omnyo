@@ -102,7 +102,8 @@ describe("OnboardingBrowserStep", () => {
     const api = browser();
     const { onContinue } = renderStep(api);
 
-    expect(await screen.findByText("Dia · Work")).toBeDefined();
+    expect(await screen.findByText("Dia")).toBeDefined();
+    expect(screen.getByText(/^Work ·/u)).toBeDefined();
     expect(screen.getByText("Your default browser")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Connect Dia" }));
     await waitFor(() => expect(onContinue).toHaveBeenCalledOnce());
