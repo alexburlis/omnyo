@@ -320,6 +320,7 @@ describe("Sentry Auto-Solve template", () => {
       });
 
       await completeStep("reproduce", "reproduced", {
+        reproEnvironment: "Node/Vitest unit runtime",
         reproCommand: "pnpm test bug",
         rootCause: "Missing null check",
       });
@@ -327,6 +328,7 @@ describe("Sentry Auto-Solve template", () => {
       await completeStep("solve", "fixed", {
         commitSha: "b".repeat(40),
         summary: "Added null guard",
+        verificationReport: "Before: TypeError thrown; After: pnpm test passes",
       });
 
       await completeStep("review", "changes-required", {
@@ -336,6 +338,7 @@ describe("Sentry Auto-Solve template", () => {
       await completeStep("solve", "fixed", {
         commitSha: "c".repeat(40),
         summary: "Added guard and edge test",
+        verificationReport: "Before: TypeError thrown; After: unit + edge case pass",
       });
 
       await completeStep("review", "approved", {
@@ -447,6 +450,7 @@ describe("Sentry Auto-Solve template", () => {
       await completeStep("solve", "fixed", {
         commitSha: "e".repeat(40),
         summary: "Local commit",
+        verificationReport: "Verified locally without PR delivery",
       });
 
       await completeStep("cleanup", "cleaned");

@@ -113,10 +113,12 @@ function clearIssuePatches(): PatchOperation[] {
     { op: "set", path: ["baseBranch"], value: "" },
     { op: "set", path: ["baseSha"], value: "" },
     { op: "set", path: ["githubRepository"], value: "" },
+    { op: "set", path: ["reproEnvironment"], value: "" },
     { op: "set", path: ["reproCommand"], value: "" },
     { op: "set", path: ["rootCause"], value: "" },
     { op: "set", path: ["commitSha"], value: "" },
     { op: "set", path: ["fixSummary"], value: "" },
+    { op: "set", path: ["verificationReport"], value: "" },
     { op: "set", path: ["reviewSummary"], value: "" },
     { op: "set", path: ["reviewFeedback"], value: "" },
     { op: "set", path: ["reviewAttempted"], value: false },
@@ -149,10 +151,12 @@ function issueFoundPatches(): PatchOperation[] {
     fromResult("baseBranch"),
     fromResult("baseSha"),
     fromResult("githubRepository"),
+    { op: "set", path: ["reproEnvironment"], value: "" },
     { op: "set", path: ["reproCommand"], value: "" },
     { op: "set", path: ["rootCause"], value: "" },
     { op: "set", path: ["commitSha"], value: "" },
     { op: "set", path: ["fixSummary"], value: "" },
+    { op: "set", path: ["verificationReport"], value: "" },
     { op: "set", path: ["reviewSummary"], value: "" },
     { op: "set", path: ["reviewFeedback"], value: "" },
     { op: "set", path: ["reviewAttempted"], value: false },
@@ -242,6 +246,11 @@ export function createSentryAutoSolveDraft(input: {
       [
         {
           op: "set",
+          path: ["reproEnvironment"],
+          value: { root: "result", segments: ["reproEnvironment"] },
+        },
+        {
+          op: "set",
           path: ["reproCommand"],
           value: { root: "result", segments: ["reproCommand"] },
         },
@@ -279,6 +288,11 @@ export function createSentryAutoSolveDraft(input: {
       [
         { op: "set", path: ["commitSha"], value: { root: "result", segments: ["commitSha"] } },
         { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["summary"] } },
+        {
+          op: "set",
+          path: ["verificationReport"],
+          value: { root: "result", segments: ["verificationReport"] },
+        },
         { op: "set", path: ["lastOutcome"], value: "fixed" },
       ],
     ],
@@ -560,10 +574,12 @@ export function createSentryAutoSolveDraft(input: {
     baseBranch: "",
     baseSha: "",
     githubRepository: "",
+    reproEnvironment: "",
     reproCommand: "",
     rootCause: "",
     commitSha: "",
     fixSummary: "",
+    verificationReport: "",
     reviewSummary: "",
     reviewFeedback: "",
     reviewAttempted: false,
@@ -616,10 +632,12 @@ export function createSentryAutoSolveDraft(input: {
         baseBranch: { type: "string", maxLength: 200 },
         baseSha: { type: "string", maxLength: 64 },
         githubRepository: { type: "string", maxLength: 200 },
+        reproEnvironment: { type: "string", maxLength: 500 },
         reproCommand: { type: "string", maxLength: 2000 },
         rootCause: { type: "string", maxLength: 4000 },
         commitSha: { type: "string", maxLength: 64 },
         fixSummary: { type: "string", maxLength: 4000 },
+        verificationReport: { type: "string", maxLength: 4000 },
         reviewSummary: { type: "string", maxLength: 4000 },
         reviewFeedback: { type: "string", maxLength: 4000 },
         reviewAttempted: { type: "boolean" },
@@ -653,10 +671,12 @@ export function createSentryAutoSolveDraft(input: {
         "baseBranch",
         "baseSha",
         "githubRepository",
+        "reproEnvironment",
         "reproCommand",
         "rootCause",
         "commitSha",
         "fixSummary",
+        "verificationReport",
         "reviewSummary",
         "reviewFeedback",
         "reviewAttempted",
@@ -692,10 +712,10 @@ export function createSentryAutoSolveDraft(input: {
         id: "reproduce",
         kind: "agent",
         title: "Replicate bug",
-        subtitle: "prove failure first",
+        subtitle: "live runtime repro",
         action: {
           prompt:
-            "Replicate Sentry issue context.shortId (context.issueTitle) BEFORE editing any fix. Work ONLY inside the isolated worktree path in context.worktreePath on branch context.branch (never edit the primary checkout). Inspect context.issueSummary, context.issueUrl, and the code around the stacktrace. Write or run a deterministic failing test or harmless reproduction command that proves the trigger -> faulty state -> failure. Keep reproduction artifacts inside worktreePath (do not fix production logic yet). Submit omnyo_state_machine_result with 'reproduced' ({reproCommand, rootCause}), 'not-reproducible' ({reason}), or 'not-actionable' ({reason}).",
+            "Replicate Sentry issue context.shortId (context.issueTitle) BEFORE editing any production fix. Work ONLY inside the isolated worktree context.worktreePath on branch context.branch (never edit the primary checkout). Inspect context.issueSummary, context.issueUrl, and code around the stacktrace. If context.worktreePath is a Node/pnpm workspace missing node_modules, bootstrap dependencies offline inside context.worktreePath first with pnpm install --frozen-lockfile --offline. Reproduce the bug on the real matching runtime before fixing: for web/UI bugs, boot the app on a free localhost port in context.worktreePath, exercise the exact failing route/action in a real headless browser (omnyo browser-automation or Playwright/Chrome), inspect DOM/console/pageerror failure, and cleanly stop temporary browser/server processes; for iOS/macOS bugs, build and run on an available booted simulator or Xcode test runner; for server/CLI bugs, execute the real server/command against a safe local repro input. Fall back to a unit test only if no live runtime environment exists on this host. Keep any scratch screenshots under /tmp outside context.worktreePath so the worktree stays clean (do not commit the production fix here). Submit omnyo_state_machine_result with 'reproduced' ({reproEnvironment, reproCommand, rootCause}), 'not-reproducible' ({reason}), or 'not-actionable' ({reason}).",
           execution,
           permissionMode: DEFAULT_AGENT_PERMISSION_MODE,
           environmentId,
@@ -704,6 +724,11 @@ export function createSentryAutoSolveDraft(input: {
               {
                 name: "reproduced",
                 fields: [
+                  {
+                    name: "reproEnvironment",
+                    schema: { type: "string", minLength: 1, maxLength: 500 },
+                    required: true,
+                  },
                   {
                     name: "reproCommand",
                     schema: { type: "string", minLength: 1, maxLength: 2000 },
@@ -749,10 +774,10 @@ export function createSentryAutoSolveDraft(input: {
         id: "solve",
         kind: "agent",
         title: "Solve issue",
-        subtitle: "fix, test & commit",
+        subtitle: "fix, verify & commit",
         action: {
           prompt:
-            "Implement the smallest root-cause fix for Sentry issue context.shortId inside the isolated worktree context.worktreePath on branch context.branch. Use context.reproCommand, context.rootCause, and any context.reviewFeedback. Verify your regression test fails without the fix and passes with it, run the repository checks, and commit your exact changed files on branch context.branch in context.worktreePath. Do NOT push, open PRs, merge, deploy, or mutate Sentry state — downstream workflow steps handle those effects. Submit omnyo_state_machine_result with 'fixed' ({commitSha, summary}) or 'cannot-fix' ({reason}).",
+            "Implement the smallest root-cause fix for Sentry issue context.shortId inside context.worktreePath on branch context.branch. Use context.reproEnvironment, context.reproCommand, context.rootCause, and any context.reviewFeedback. Add a regression test that fails without the fix and passes with it, re-run the real runtime verification from context.reproCommand on your fixed build (and cleanly shut down any temporary server/browser), run repository checks, keep scratch files in /tmp so context.worktreePath has no stray untracked files, and commit your exact changed files on branch context.branch in context.worktreePath. Do NOT push, open PRs, merge, deploy, or mutate Sentry state — downstream workflow steps handle those effects. Submit omnyo_state_machine_result with 'fixed' ({commitSha, summary, verificationReport}) or 'cannot-fix' ({reason}).",
           execution,
           permissionMode: DEFAULT_AGENT_PERMISSION_MODE,
           environmentId,
@@ -768,6 +793,11 @@ export function createSentryAutoSolveDraft(input: {
                   },
                   {
                     name: "summary",
+                    schema: { type: "string", minLength: 1, maxLength: 4000 },
+                    required: true,
+                  },
+                  {
+                    name: "verificationReport",
                     schema: { type: "string", minLength: 1, maxLength: 4000 },
                     required: true,
                   },
@@ -805,7 +835,7 @@ export function createSentryAutoSolveDraft(input: {
         subtitle: "independent check",
         action: {
           prompt:
-            "Perform a read-only independent review inside context.worktreePath of git diff context.baseSha...context.commitSha for Sentry issue context.shortId. Verify the fix addresses the root cause, the regression test proves before/after behavior, and no unrelated changes, swallowed errors, or security issues exist. Do NOT modify files or push. Submit omnyo_state_machine_result with 'approved' ({summary}) or 'changes-required' ({feedback}).",
+            "Perform a read-only independent review inside context.worktreePath of git diff context.baseSha...context.commitSha along with context.reproEnvironment and context.verificationReport for Sentry issue context.shortId. Verify the fix addresses the root cause, the regression test and live runtime evidence prove before/after behavior, and no unrelated changes, temporary files, swallowed errors, or security issues exist. Do NOT modify files or push. Submit omnyo_state_machine_result with 'approved' ({summary}) or 'changes-required' ({feedback}).",
           execution,
           permissionMode: DEFAULT_AGENT_PERMISSION_MODE,
           environmentId,

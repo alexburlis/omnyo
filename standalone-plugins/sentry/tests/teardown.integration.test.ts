@@ -228,4 +228,55 @@ describe("owned worktree teardown preserves source independently of verification
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
     expect(f.persisted().preservedSha ?? null).toBeNull();
   });
+
+  it("autoSolveCleanupWorktree removes a clean committed worktree with ignored node_modules while preserving the branch", async () => {
+    const f = await fixture();
+    await writeFile(join(f.path, ".gitignore"), "ignored.txt\nnode_modules/\n");
+    git(f.path, "add", ".gitignore");
+    git(f.path, "commit", "-m", "ignore node_modules");
+    const ignoredHead = git(f.path, "rev-parse", "HEAD");
+    await mkdir(join(f.path, "node_modules/pkg"), { recursive: true });
+    await writeFile(join(f.path, "node_modules/pkg/index.js"), "module.exports = 1;\n");
+    await writeFile(join(f.path, "ignored.txt"), "ignored build artifact\n");
+    git(f.path, "check-ignore", "ignored.txt");
+    git(f.path, "check-ignore", "node_modules/pkg/index.js");
+
+    const native = experimental_createHostEntryHarness(entry, {
+      experimental_paths: { dataDir: f.root, tempDir: f.root },
+    });
+
+    cleanup.push(() => native.experimental_dispose());
+
+    const res = await native.experimental_call("autoSolveCleanupWorktree", {
+      sourcePath: f.source,
+      path: f.path,
+      branch: f.branch,
+      forceDiscard: false,
+    });
+
+    expect(res).toEqual({ removed: true, preservedSha: ignoredHead });
+    await expect(access(f.path)).rejects.toThrow();
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(ignoredHead);
+  });
+
+  it("autoSolveCleanupWorktree still refuses uncommitted tracked or untracked changes when forceDiscard is false", async () => {
+    const f = await fixture();
+    await writeFile(join(f.path, "untracked.txt"), "unsaved fix\n");
+
+    const native = experimental_createHostEntryHarness(entry, {
+      experimental_paths: { dataDir: f.root, tempDir: f.root },
+    });
+
+    cleanup.push(() => native.experimental_dispose());
+
+    await expect(
+      native.experimental_call("autoSolveCleanupWorktree", {
+        sourcePath: f.source,
+        path: f.path,
+        branch: f.branch,
+        forceDiscard: false,
+      }),
+    ).rejects.toThrow("uncommitted or untracked");
+    await access(join(f.path, "untracked.txt"));
+  });
 });

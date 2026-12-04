@@ -3,7 +3,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import type { Route } from "../contract";
 import { SentryClient } from "./intake";
-import { hasRunMarker } from "./publication-identity";
+import { hasRunMarker, runMarker } from "./publication-identity";
 import type { SentryRunner } from "./runner";
 import {
   autoSolveDeliveryModeSchema,
@@ -65,6 +65,7 @@ const smInstanceDetail = z.object({
   instanceId: id,
   entryId: id,
   stateId: id,
+  homeThreadId: z.string().nullable().optional(),
 });
 
 const smEventEntry = z.object({
@@ -477,8 +478,17 @@ export class SentryAutoSolve {
 
     const client = new SentryClient(conn.apiOrigin, conn.apiToken, this.transport);
     const issueSummary = await client.latestEventSummary(route, candidate.id);
-    const inspectRef = config.targetBranch || route.baseRef;
-    const baseBranch = inspectRef.replace(/^origin\//u, "");
+    const configuredTarget = config.targetBranch.trim();
+
+    const inspectRef = configuredTarget
+      ? configuredTarget.startsWith("origin/") || configuredTarget.startsWith("refs/")
+        ? configuredTarget
+        : route.baseRef.startsWith("origin/")
+          ? `origin/${configuredTarget}`
+          : configuredTarget
+      : route.baseRef;
+
+    const baseBranch = inspectRef.replace(/^(?:origin\/|refs\/heads\/)/u, "");
 
     const repo = await this.runner.host.call(
       "inspectRepository",
@@ -567,6 +577,16 @@ export class SentryAutoSolve {
     });
   }
 
+  private async resolveHomeThreadId(instanceId: string): Promise<string | null> {
+    try {
+      const detail = await this.callSm("sm_instance_inspect", { instanceId }, smInstanceDetail);
+
+      return detail.homeThreadId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   private async runCreatePr(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
     const config = readConfig(invocation.context);
     const runId = stringField.parse(invocation.context.runId);
@@ -580,8 +600,10 @@ export class SentryAutoSolve {
     const baseSha = stringField.parse(invocation.context.baseSha);
     const commitSha = stringField.parse(invocation.context.commitSha);
     const fixSummary = stringField.parse(invocation.context.fixSummary);
+    const reproEnvironment = stringField.default("").parse(invocation.context.reproEnvironment);
     const reproCommand = stringField.parse(invocation.context.reproCommand);
     const rootCause = stringField.parse(invocation.context.rootCause);
+    const verificationReport = stringField.default("").parse(invocation.context.verificationReport);
     const reviewSummary = stringField.parse(invocation.context.reviewSummary);
     const githubRepoCtx = stringField.parse(invocation.context.githubRepository);
 
@@ -592,20 +614,26 @@ export class SentryAutoSolve {
 
     const title = `fix(${shortId}): ${issueTitle || "Resolve Sentry issue"}`.slice(0, 190);
 
+    const reproSection = reproCommand
+      ? reproCommand.includes("\n") || reproCommand.includes("`")
+        ? `### Reproduction\n${reproCommand}`
+        : `### Reproduction\n\`${reproCommand}\``
+      : "";
+
     const rawBody = [
       `Automated fix for Sentry issue [${shortId}](${issueUrl}).`,
-      reproCommand ? `### Reproduction\n\`${reproCommand}\`` : "",
+      reproEnvironment ? `### Reproduction environment\n${reproEnvironment}` : "",
+      reproSection,
       rootCause ? `### Root cause\n${rootCause}` : "",
       fixSummary ? `### Fix summary\n${fixSummary}` : "",
+      verificationReport ? `### Before / after verification\n${verificationReport}` : "",
       reviewSummary ? `### Independent review\n${reviewSummary}` : "",
-      `[omnyo-sentry-run:${runId}]`,
+      runMarker(runId),
     ]
       .filter(Boolean)
       .join("\n\n");
 
-    const body = hasRunMarker(rawBody, runId)
-      ? rawBody
-      : `${rawBody}\n\n[omnyo-sentry-run:${runId}]`;
+    const body = hasRunMarker(rawBody, runId) ? rawBody : `${rawBody}\n\n${runMarker(runId)}`;
 
     const draft = config.deliveryMode === "draft-pr";
 
@@ -634,6 +662,49 @@ export class SentryAutoSolve {
     });
 
     logs.push(`Opened ${draft ? "draft " : ""}PR #${published.number}: ${published.url}`);
+
+    const homeThreadId = await this.resolveHomeThreadId(invocation.instanceId);
+
+    const ownerUserId = homeThreadId
+      ? (this.api.experimental_team?.getThreadOwnerUserId(homeThreadId) ?? null)
+      : null;
+
+    const notifyTitle = `${draft ? "Draft PR" : "PR"} #${published.number} ready: ${shortId}`.slice(
+      0,
+      80,
+    );
+
+    const notifyBody = [
+      issueTitle || "Sentry issue resolved",
+      reproEnvironment ? `Verified in ${reproEnvironment}` : "",
+      fixSummary,
+      published.url,
+    ]
+      .filter(Boolean)
+      .join(" — ")
+      .slice(0, 500);
+
+    const noticeOptions =
+      homeThreadId && ownerUserId
+        ? { routePath: `/threads/${homeThreadId}`, recipientUserIds: [ownerUserId] }
+        : homeThreadId
+          ? { routePath: `/threads/${homeThreadId}` }
+          : ownerUserId
+            ? { recipientUserIds: [ownerUserId] }
+            : undefined;
+
+    const receipt = await this.runner.notify(
+      `sentry-autosolve-pr-${runId}`,
+      notifyTitle,
+      notifyBody,
+      noticeOptions,
+    );
+
+    if (receipt)
+      logs.push(
+        `Sent Omnyo push notification (${receipt.status}, targets=${receipt.acceptedTargetCount}, id=${receipt.id})`,
+      );
+    else logs.push("Push notification route unavailable; PR status is retained");
 
     return stepResult("pr-created", {
       prNumber: published.number,
@@ -712,10 +783,15 @@ export class SentryAutoSolve {
     const route = this.runner.store.getRoute(activeRouteId);
     const client = new SentryClient(conn.apiOrigin, conn.apiToken, this.transport);
 
+    const reproEnvironment = stringField.default("").parse(invocation.context.reproEnvironment);
+    const verificationReport = stringField.default("").parse(invocation.context.verificationReport);
+
     const noteLines = [
       `Omnyo Sentry Auto-Solve processed this issue (run ${runId}).`,
       fixSummary ? `Fix: ${fixSummary}` : "",
+      reproEnvironment ? `Environment: ${reproEnvironment}` : "",
       reproCommand ? `Reproduction: ${reproCommand}` : "",
+      verificationReport ? `Verification: ${verificationReport}` : "",
       prUrl ? `PR: ${prUrl}` : "",
       mergeCommit ? `Merge commit: ${mergeCommit}` : "",
     ].filter(Boolean);
