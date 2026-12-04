@@ -1309,6 +1309,9 @@ export function ThreadDetailPromptArea({
           if (
             !options?.sendNow &&
             !compactFirst &&
+            !(
+              thread.work?.interactiveOnly && runtimeDisplayStatus === "idle"
+            ) &&
             (await stageTimelineFollowUp({
               queryClient,
               threadId: thread.id,
@@ -1382,6 +1385,7 @@ export function ThreadDetailPromptArea({
       sendMessage,
       setBottomAttachmentError,
       thread.id,
+      thread.work?.interactiveOnly,
       runtimeDisplayStatus,
     ],
   );
