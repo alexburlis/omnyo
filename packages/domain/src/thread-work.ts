@@ -119,6 +119,7 @@ const threadWorkPrimarySchema = z.object({
 export const threadWorkSummarySchema = z.object({
   revision: z.string(),
   basis: z.string(),
+  interactiveOnly: z.literal(true).optional(),
   primary: threadWorkPrimarySchema,
   experimental_ownState: z
     .object({
@@ -192,6 +193,7 @@ export type ThreadWorkSummary = z.infer<typeof threadWorkSummarySchema>;
 export interface ThreadWorkEvidence {
   revision: string;
   basis: string;
+  interactiveOnly?: true;
   activity: ThreadWorkActivity[];
   requiredInput: ThreadWorkInput[];
   optionalInput: ThreadWorkInput[];
@@ -440,16 +442,6 @@ export function projectThreadWork(
 
   const blockers = evidence.blockers ?? [];
 
-  const eligible =
-    !evidence.closed &&
-    evidence.coverageComplete &&
-    evidence.requiredInput.length === 0 &&
-    evidence.activity.length === 0 &&
-    evidence.failures.length === 0 &&
-    blockers.length === 0 &&
-    evidence.waits.length === 0 &&
-    evidence.postponement === null;
-
   const ownerAsk =
     fresh && candidate?.availability === "available"
       ? candidate.ask?.trim() || null
@@ -459,6 +451,20 @@ export function projectThreadWork(
     fresh && candidate?.availability === "available" && ownerAsk === null
       ? candidate.waitingOn
       : null;
+
+  const requiresManualFollowUp =
+    evidence.interactiveOnly === true && externalEvent !== null;
+
+  const eligible =
+    !evidence.closed &&
+    evidence.coverageComplete &&
+    evidence.requiredInput.length === 0 &&
+    evidence.activity.length === 0 &&
+    evidence.failures.length === 0 &&
+    blockers.length === 0 &&
+    evidence.waits.length === 0 &&
+    evidence.postponement === null &&
+    !requiresManualFollowUp;
 
   const recommended =
     eligible &&
@@ -493,8 +499,8 @@ export function projectThreadWork(
     code = blockers[0]?.code ?? "blocked";
     reason = blockers[0]?.reason ?? "Work is blocked and needs attention.";
   } else if (evidence.waits.length > 0) {
-    label = "waiting";
-    code = "external-wait";
+    label = evidence.interactiveOnly ? "blocked" : "waiting";
+    code = evidence.interactiveOnly ? "interactive-only-wait" : "external-wait";
     reason =
       evidence.waits[0]?.reason ?? "Waiting for the recorded dependency.";
   } else if (evidence.postponement !== null) {
@@ -505,9 +511,13 @@ export function projectThreadWork(
     code = "assessed-ask";
     reason = ownerAsk;
   } else if (externalEvent !== null) {
-    label = "external";
-    code = "predicted-external-wait";
-    reason = `Waiting on ${externalEvent}`;
+    label = requiresManualFollowUp ? "blocked" : "external";
+    code = requiresManualFollowUp
+      ? "manual-follow-up-required"
+      : "predicted-external-wait";
+    reason = requiresManualFollowUp
+      ? `Follow up in this chat when the dependency is ready (${externalEvent}).`
+      : `Waiting on ${externalEvent}`;
   } else if (recommended) {
     label = "ready-to-archive";
     code = "assessed-complete";
@@ -521,7 +531,7 @@ export function projectThreadWork(
   }
 
   const actors: ThreadWorkActor[] = [
-    ...(label === "needs-you"
+    ...(label === "needs-you" || code === "manual-follow-up-required"
       ? [{ kind: "user", id: null, label: "You" } satisfies ThreadWorkActor]
       : []),
     ...evidence.activity.map((activity) => activity.actor),
@@ -561,6 +571,7 @@ export function projectThreadWork(
   return {
     revision: evidence.revision,
     basis: evidence.basis,
+    ...(evidence.interactiveOnly && { interactiveOnly: true }),
     primary: { label, reason: { code, text: reason } },
     activity: evidence.activity,
     requiredInput: evidence.requiredInput,

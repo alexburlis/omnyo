@@ -27,6 +27,7 @@ import {
 import { conversationRow, turnRow } from "@/test/fixtures/thread-timeline-rows";
 import { displayedTimelineRows } from "@/test/displayed-timeline-rows";
 import { mergePendingComposerQueuedMessages } from "./pending-composer-cache-owner";
+import { projectLocalThreadWork } from "./local-thread-work";
 import {
   beginPendingSentMessageRead,
   getPendingSentMessages,
@@ -173,6 +174,20 @@ function withScheduledWork(
     }),
   };
 }
+
+it("preserves a manual-only blocker when projecting local thread work", () => {
+  const thread = withScheduledWork(idleThread(), makeQueuedMessage());
+  expect(projectLocalThreadWork(thread).primary.label).toBe("waiting");
+  expect(
+    projectLocalThreadWork({
+      ...thread,
+      work: {
+        ...makeThreadWorkSummary(thread.work ?? {}),
+        interactiveOnly: true,
+      },
+    }).primary.label,
+  ).toBe("blocked");
+});
 
 function seedRuntimeCache(
   queryClient: QueryClient,

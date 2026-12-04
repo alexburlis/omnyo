@@ -1660,7 +1660,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
   function buildThreadDto(thread: Thread) {
     return {
-      ...toThreadResponseFromThread({ db: deps.db, hub: deps.hub }, { thread }),
+      ...toThreadResponseFromThread(deps, { thread }),
       experimental_maintenance: activeMaintenanceKind(deps.db, thread),
     };
   }

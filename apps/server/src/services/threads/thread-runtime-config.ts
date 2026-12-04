@@ -62,6 +62,9 @@ function routedQuestionInstructions(ownerThreadId: string): string {
 const CALLBACK_INSTRUCTIONS =
   "Before yielding for an already-running or queued source chat, register omnyo callback wait --self --from <thread-id> --reason <reason>. Include the returned callbackMarker in the source's completion request and require its reply with omnyo thread tell <your-id> --mode auto. A wait does not start work or schedule a reply.";
 
+const INTERACTIVE_ONLY_CALLBACK_INSTRUCTIONS =
+  "This provider requires a direct user message to resume after the turn ends. Finish any checks you can in the current turn. If an outside dependency prevents completion, name it and tell the user what to follow up on in this chat.";
+
 const ROOT_HUMAN_INPUT_INSTRUCTIONS =
   "Human login, credentials, manual edits and approvals require the appropriate input UI; never register a callback for a human.";
 
@@ -350,15 +353,26 @@ export async function resolveThreadRuntimeCommandConfig(
   );
 
   const instructionSections: string[] = [];
+
+  const interactiveOnly = deps.providerRegistry.isInteractiveOnly(
+    args.thread.providerId,
+  );
+
   const questions = listThreadQuestions(deps.db, args.thread.id);
-  const callbacks = listThreadCallbacks(deps.db, args.thread.id);
+
+  const callbacks = interactiveOnly
+    ? []
+    : listThreadCallbacks(deps.db, args.thread.id);
+
   const questionOwnerThread = resolveQuestionOwnerThread(deps, args.thread);
   instructionSections.push(
     [
       questionOwnerThread === null
         ? ROOT_QUESTION_INSTRUCTIONS
         : routedQuestionInstructions(questionOwnerThread.id),
-      CALLBACK_INSTRUCTIONS,
+      interactiveOnly
+        ? INTERACTIVE_ONLY_CALLBACK_INSTRUCTIONS
+        : CALLBACK_INSTRUCTIONS,
       questionOwnerThread === null
         ? ROOT_HUMAN_INPUT_INSTRUCTIONS
         : CHILD_HUMAN_INPUT_INSTRUCTIONS,

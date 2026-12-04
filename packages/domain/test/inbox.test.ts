@@ -136,6 +136,22 @@ const failure = {
 };
 
 describe("inbox projection", () => {
+  it("keeps manual blockers actionable instead of presenting a finished result", () => {
+    const followUp = "Follow up here when the fixture build finishes.";
+
+    const projected = projectInboxFamily(
+      family({ chats: [chat({ blockedLabel: followUp })] }),
+    );
+
+    expect(projected).toMatchObject({
+      view: "inbox",
+      state: "blocked",
+      reason: { kind: "ask", text: followUp, threadId: "root" },
+      card: { primary: { kind: "reply" } },
+      archiveReady: false,
+    });
+  });
+
   it.each([
     ["check", "check"],
     ["join", "chat"],

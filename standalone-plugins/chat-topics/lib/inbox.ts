@@ -772,6 +772,7 @@ export function inboxSection(
     case "failed":
       return "failed";
     case "needs-you":
+    case "blocked":
       return "need";
     case "finished":
       return entry.archiveReady ? "ready" : "finished";

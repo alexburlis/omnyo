@@ -37,6 +37,7 @@ import {
   type ThreadWorkWait,
 } from "@omnyo/domain";
 import type { NotificationHub } from "../../ws/hub.js";
+import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   readBoundCompletionReports,
@@ -50,6 +51,7 @@ import {
 
 export interface ThreadWorkSource {
   id: string;
+  providerId: string;
   title: string | null;
   titleFallback: string | null;
   originPluginId: string | null;
@@ -579,7 +581,13 @@ function readInboxWaits(
 }
 
 export function buildThreadWorkSummaries(
-  db: DbConnection,
+  {
+    db,
+    providerRegistry,
+  }: {
+    db: DbConnection;
+    providerRegistry?: Pick<ProviderRegistryService, "isInteractiveOnly">;
+  },
   roots: readonly ThreadWorkSource[],
   resolveSources: ResolveThreadWorkSources,
   attentionFacts?: ReadonlyMap<string, ThreadAttentionFacts>,
@@ -693,6 +701,9 @@ export function buildThreadWorkSummaries(
     const evidence: ThreadWorkEvidence = {
       revision: "",
       basis: "",
+      ...(providerRegistry?.isInteractiveOnly(source.providerId) && {
+        interactiveOnly: true,
+      }),
       activity: [],
       requiredInput: [],
       optionalInput: [],
@@ -742,7 +753,20 @@ export function buildThreadWorkSummaries(
         kind: "permission",
       });
 
-    evidence.waits.push(...(inboxWaits.get(source.id) ?? []));
+    for (const wait of inboxWaits.get(source.id) ?? []) {
+      evidence.waits.push(
+        evidence.interactiveOnly
+          ? {
+              ...wait,
+              reason: `Resume this chat manually. ${wait.reason}`.slice(
+                0,
+                1000,
+              ),
+              actor: { kind: "user", id: null, label: "You" },
+            }
+          : wait,
+      );
+    }
 
     const lifecycle = threadLifecycleWork(source);
 
@@ -1031,6 +1055,7 @@ export function buildThreadWorkSummaries(
       evidence.assessment?.archiveReady,
       evidence.assessment?.reason,
       evidence.assessment?.recap,
+      ...(evidence.interactiveOnly ? [true] : []),
     ]);
     const work = projectThreadWork(evidence);
     result.set(
