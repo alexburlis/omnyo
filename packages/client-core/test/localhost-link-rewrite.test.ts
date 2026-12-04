@@ -1,24 +1,82 @@
 import { describe, expect, it } from "vitest";
 import {
   parseLoopbackPreviewUrl,
+  resolveOwnerLoopbackHref,
   rewriteLocalhostLinkHref,
 } from "../src/localhost-link-rewrite.js";
 
 describe("device-aware preview links", () => {
   const href = "http://localhost:4399/compare/superwhisper?debug=1#ready";
   const remoteBaseUrl = "/preview/prv_original_host";
-  it("preserves the exact original URL on a confirmed owner device", () => {
+  it.each([
+    [
+      "http://localhost:4399/compare/superwhisper?debug=1#ready",
+      "http://localhost:4399/compare/superwhisper?debug=1#ready",
+    ],
+    [
+      "http://127.0.0.1:4399/compare/superwhisper?debug=1#ready",
+      "http://localhost:4399/compare/superwhisper?debug=1#ready",
+    ],
+    [
+      "http://[::1]:4399/compare/superwhisper?debug=1#ready",
+      "http://localhost:4399/compare/superwhisper?debug=1#ready",
+    ],
+    [
+      "https://127.0.0.1:8443/compare/superwhisper?debug=1#ready",
+      "https://127.0.0.1:8443/compare/superwhisper?debug=1#ready",
+    ],
+    [
+      "https://[::1]:8443/compare/superwhisper?debug=1#ready",
+      "https://[::1]:8443/compare/superwhisper?debug=1#ready",
+    ],
+  ])(
+    "normalizes owner HTTP loopback links to localhost while preserving TLS hosts: %s",
+    (input, expected) => {
+      expect(
+        rewriteLocalhostLinkHref({
+          enabled: true,
+          href: input,
+          sourceHostId: "mac",
+          viewerHostId: "mac",
+          remoteBaseUrl,
+        }),
+      ).toBe(expected);
+      expect(
+        resolveOwnerLoopbackHref({
+          href: input,
+          sourceHostId: "mac",
+          viewerHostId: "mac",
+        }),
+      ).toBe(expected);
+    },
+  );
+  it("supports overriding route parts in resolveOwnerLoopbackHref and rejects unproven viewers", () => {
     expect(
-      rewriteLocalhostLinkHref({
-        enabled: true,
-        href,
+      resolveOwnerLoopbackHref({
+        href: "http://127.0.0.1:4399/initial?a=1#old",
         sourceHostId: "mac",
         viewerHostId: "mac",
-        remoteBaseUrl,
+        pathname: "/next/page",
+        search: "?b=2",
+        hash: "#new",
       }),
-    ).toBe(href);
+    ).toBe("http://localhost:4399/next/page?b=2#new");
+    expect(
+      resolveOwnerLoopbackHref({
+        href: "http://[::1]:4399/initial",
+        sourceHostId: "mac",
+        viewerHostId: "phone",
+      }),
+    ).toBeNull();
+    expect(
+      resolveOwnerLoopbackHref({
+        href: "https://example.com/initial",
+        sourceHostId: "mac",
+        viewerHostId: "mac",
+      }),
+    ).toBeNull();
   });
-  it.each(["phone", null, undefined])(
+  it.each(["phone", null, undefined, ""])(
     "uses Omnyo access for a different or unproven viewer %s",
     (viewerHostId) => {
       expect(

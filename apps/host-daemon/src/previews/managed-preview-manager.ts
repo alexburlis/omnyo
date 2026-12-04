@@ -236,25 +236,21 @@ export class ManagedPreviewManager {
     previewId: string,
     runId: string,
   ): Promise<Pick<ManagedPreviewLaunch, "hostname" | "port" | "protocol">> {
+    await this.validateSocketOwner(previewId, runId);
+
     const run = this.runs.get(previewId);
 
-    if (run === undefined || run.runId !== runId) {
-      throw new Error("Preview is not available");
-    }
-
-    const observed = await this.status(run.preview);
-
     if (
-      observed.state !== "online" ||
-      observed.runId !== runId ||
+      this.closed ||
+      run === undefined ||
+      run.runId !== runId ||
       !childIsRunning(run.child)
     ) {
       this.options.logger?.warn(
         {
           previewId,
           runId,
-          state: observed.state,
-          childRunning: childIsRunning(run.child),
+          childRunning: run !== undefined && childIsRunning(run.child),
         },
         "Preview target validation failed",
       );

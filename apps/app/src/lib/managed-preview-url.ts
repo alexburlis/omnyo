@@ -1,4 +1,4 @@
-import { parseLoopbackPreviewUrl } from "@omnyo/client-core";
+import { resolveOwnerLoopbackHref } from "@omnyo/client-core";
 import type { PreviewBinding } from "@omnyo/server-contract";
 
 export interface ManagedPreviewHref {
@@ -50,21 +50,16 @@ export function resolveManagedPreviewHref({
   binding: Pick<PreviewBinding, "id" | "hostId" | "url"> | undefined;
   viewerHostId: string | null;
 }): string {
-  if (
-    !binding ||
-    binding.id !== preview.previewId ||
-    binding.hostId !== viewerHostId
-  )
-    return href;
-  const local = parseLoopbackPreviewUrl(binding.url);
+  if (!binding || binding.id !== preview.previewId) return href;
 
-  if (!local) return href;
-
-  if (local.protocol === "http:" && local.hostname === "127.0.0.1")
-    local.hostname = "localhost";
-  local.pathname = preview.pathname;
-  local.search = preview.search;
-  local.hash = preview.hash;
-
-  return local.href;
+  return (
+    resolveOwnerLoopbackHref({
+      href: binding.url,
+      sourceHostId: binding.hostId,
+      viewerHostId,
+      pathname: preview.pathname,
+      search: preview.search,
+      hash: preview.hash,
+    }) ?? href
+  );
 }

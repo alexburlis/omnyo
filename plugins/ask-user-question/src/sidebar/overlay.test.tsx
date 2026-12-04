@@ -99,12 +99,6 @@ it("decorates native attention, respects settings, remounts with the sidebar and
           },
         ],
       },
-      sdk: {
-        experimental_attention: {
-          snapshot: async () => ({ questions: [], callbacks: [] }),
-        },
-        subscribe: () => () => {},
-      },
     },
   );
 
@@ -195,12 +189,6 @@ it("highlights live unread finished threads and live queued work when settings a
           },
         ],
       },
-      sdk: {
-        experimental_attention: {
-          snapshot: async () => ({ questions: [], callbacks: [] }),
-        },
-        subscribe: () => () => {},
-      },
     },
   );
 
@@ -229,6 +217,51 @@ it("highlights live unread finished threads and live queued work when settings a
         ) ?? "[]",
       ),
     ).toEqual(["unread-done"]);
+  } finally {
+    slot.unmount();
+    root.remove();
+  }
+});
+
+it("never mounts callback connecting lines, dots, or link attributes", async () => {
+  const root = document.createElement("aside");
+  root.dataset.sidebar = "content";
+  root.innerHTML =
+    '<div class="omnyo-sidebar-hover-actions-row"><a data-sidebar-thread-id="waiting"></a></div><div class="omnyo-sidebar-hover-actions-row"><a data-sidebar-thread-id="target"></a></div>';
+  document.body.append(root);
+  const overlay = app.appOverlays[0];
+
+  if (overlay === undefined) throw new Error("Missing sidebar overlay");
+
+  const slot = renderSlot(
+    overlay,
+    {
+      pluginId: "ask-user-question",
+      generation: 1,
+      signal: new AbortController().signal,
+    },
+    {
+      settings: { callbacks: true },
+      sidebarThreads: {
+        threads: [
+          { ...thread("waiting", "callback-waiting"), isUnread: false },
+          { ...thread("target", "runtime"), isUnread: false },
+        ],
+      },
+    },
+  );
+
+  try {
+    await waitFor(() =>
+      expect(
+        root
+          .querySelector('[data-sidebar-thread-id="waiting"]')
+          ?.getAttribute("data-needs-you"),
+      ).toBe("callback"),
+    );
+    expect(document.querySelector(".needs-you-links-layer")).toBeNull();
+    expect(document.getElementById("needs-you-callback-links")).toBeNull();
+    expect(root.querySelector("[data-needs-you-link]")).toBeNull();
   } finally {
     slot.unmount();
     root.remove();

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
+import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
 import { useHint } from "./hint.tsx";
 
 const MINUTE = 60_000;
@@ -54,6 +55,7 @@ export function RowAge({ at, verb }: { at: number; verb: string }) {
 
 interface SubChatToggleProps {
   count: number;
+  earlier?: number;
   fresh: number;
   expanded: boolean;
   title: string;
@@ -98,16 +100,19 @@ export function RowChip({
   );
 }
 
-export function subchatHint(count: number, fresh: number, expanded: boolean): string {
-  const noun = count === 1 ? "subchat" : "subchats";
-  const news = fresh === 0 ? "" : ` · ${fresh} with new replies`;
+export { subchatHint };
 
-  return `${expanded ? "Hide" : "Show"} ${count} ${noun}${news}`;
-}
-
-export function SubChatToggle({ count, fresh, expanded, title, onToggle }: SubChatToggleProps) {
-  const noun = count === 1 ? "subchat" : "subchats";
-  const { ref, trigger, hint } = useHint<HTMLButtonElement>(subchatHint(count, fresh, expanded));
+export function SubChatToggle({
+  count,
+  earlier = 0,
+  fresh,
+  expanded,
+  title,
+  onToggle,
+}: SubChatToggleProps) {
+  const { ref, trigger, hint } = useHint<HTMLButtonElement>(
+    subchatHint(count, fresh, expanded, earlier),
+  );
 
   return (
     <button
@@ -116,7 +121,7 @@ export function SubChatToggle({ count, fresh, expanded, title, onToggle }: SubCh
       type="button"
       className="ct-kids ct-meta"
       data-fresh={fresh > 0}
-      aria-label={`${expanded ? "Hide" : "Show"} ${count} ${noun} of ${title}${fresh > 0 ? `, ${fresh} with new replies` : ""}`}
+      aria-label={subchatAriaLabel(count, fresh, expanded, title, earlier)}
       aria-expanded={expanded}
       onClick={(event) => {
         event.preventDefault();

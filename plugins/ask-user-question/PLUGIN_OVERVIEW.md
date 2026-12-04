@@ -1,4 +1,4 @@
-Needs You combines questions, sidebar attention highlights and callback relationships in one Omnyo plugin. Omnyo owns the questions, pending interactions, callbacks and status; the plugin displays that state.
+Needs You combines questions and sidebar attention highlights in one Omnyo plugin. Omnyo owns the questions, pending interactions, callbacks and status; the plugin displays that state.
 
 ## Questions
 
@@ -8,7 +8,7 @@ The tool returns immediately. Questions stay open until answered, skipped or wit
 
 ## Sidebar attention
 
-Highlight chats that need input, have an unread result, have queued messages or wait for a callback. Working chats are dimmed. Callback groups show related chats with dots and lanes; hover or focus a chat to trace its dependencies.
+Highlight chats that need input, have an unread result, have queued messages or wait for a callback. Working chats are dimmed.
 
 Settings control each treatment and its intensity. Disabling a visual treatment preserves native questions, banners, indicators and callback records. The stable plugin ID remains `ask-user-question`, so CLI settings use `omnyo plugin config ask-user-question`.
 

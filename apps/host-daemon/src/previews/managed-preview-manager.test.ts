@@ -125,7 +125,7 @@ describe("ManagedPreviewManager", () => {
     });
   });
 
-  it("coalesces live readiness for concurrent assets without caching later checks", async () => {
+  it("validates owned port binding per resolveTarget without HTTP readiness probes while keeping status probes uncached", async () => {
     const preview = fixture(await freePort());
     const { instance } = manager();
     const started = await instance.ensure(preview, []);
@@ -154,8 +154,25 @@ describe("ManagedPreviewManager", () => {
     expect(targets).toHaveLength(8);
     expect(await checks()).toBe(before + 1);
     await instance.resolveTarget(preview.id, runId);
-    expect(await checks()).toBe(before + 2);
+    expect(await checks()).toBe(before + 1);
+
     await fetch(`http://127.0.0.1:${preview.port}/__fail`);
+    expect((await instance.status(preview)).state).toBe("starting");
+    expect(await checks()).toBe(before + 2);
+
+    await expect(
+      instance.resolveTarget(preview.id, runId),
+    ).resolves.toMatchObject({
+      hostname: "127.0.0.1",
+      port: preview.port,
+      protocol: "http:",
+    });
+    expect(await checks()).toBe(before + 2);
+
+    await fetch(`http://127.0.0.1:${preview.port}/__stop`).catch(
+      () => undefined,
+    );
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
 
     await expect(instance.resolveTarget(preview.id, runId)).rejects.toThrow(
       "not available",

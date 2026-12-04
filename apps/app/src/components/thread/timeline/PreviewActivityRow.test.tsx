@@ -17,8 +17,14 @@ import type { TimelinePreviewActivityRef } from "@omnyo/server-contract";
 import { PreviewActivityRow } from "./PreviewActivityRow.js";
 import { isTimelineLedgerRow } from "./timeline-nested-group-line.js";
 
+const hostIdentity = vi.hoisted(() => ({
+  localDaemonHostId: "host_phone" as string | null,
+}));
+
 vi.mock("@/hooks/useHostDaemon", () => ({
-  useHostDaemon: () => ({ localDaemonHostId: "host_phone" }),
+  useHostDaemon: () => ({
+    localDaemonHostId: hostIdentity.localDaemonHostId,
+  }),
 }));
 
 vi.mock("@/lib/localhost-link-rewrite-preference", () => ({
@@ -76,6 +82,7 @@ let state = "online";
 let registered = true;
 
 beforeEach(() => {
+  hostIdentity.localDaemonHostId = "host_phone";
   state = "online";
   registered = true;
   vi.stubGlobal(
@@ -158,6 +165,20 @@ describe("preview activity row", () => {
     expect(fireEvent.click(open)).toBe(false);
     expect(onOpenLink).toHaveBeenCalledWith({
       href: new URL("/preview/prv_lab/lab", window.location.href).href,
+    });
+  });
+
+  it("opens owner loopback previews as localhost on the hosting machine", async () => {
+    hostIdentity.localDaemonHostId = "host_mac";
+    const onOpenLink = show(vi.fn(() => true));
+
+    await waitFor(() => expect(meta()?.textContent).toBe("Running · Mac Pro"));
+
+    const open = screen.getByRole("link", { name: "Open localhost:4317/lab" });
+    expect(open.getAttribute("href")).toBe("http://localhost:4317/lab");
+    expect(fireEvent.click(open)).toBe(false);
+    expect(onOpenLink).toHaveBeenCalledWith({
+      href: "http://localhost:4317/lab",
     });
   });
 
