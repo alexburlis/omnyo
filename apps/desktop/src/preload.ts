@@ -16,6 +16,7 @@ import {
   omnyoDesktopInfoSchema,
   omnyoDesktopNativeFileClassificationsSchema,
   omnyoDesktopServerChoicesSchema,
+  omnyoDesktopSkillPackImportLinkSchema,
   omnyoDesktopWindowStateSchema,
   workflowImportReferenceSchema,
   type OmnyoDesktopApi,
@@ -27,6 +28,7 @@ import {
   type OmnyoDesktopInfoChangeHandler,
   type OmnyoDesktopInfoUnsubscribe,
   type OmnyoDesktopOpenNewTabHandler,
+  type OmnyoDesktopOpenSkillPackImportHandler,
   type OmnyoDesktopOpenThreadHandler,
   type OmnyoDesktopWindowFindRequest,
   type OmnyoDesktopWindowState,
@@ -104,6 +106,8 @@ import {
   OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_REQUEST_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
   OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL,
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
@@ -146,6 +150,14 @@ const openThreadRequestSchema = z.object({
   requestId: z.string(),
   threadId: z.string(),
 });
+
+const openSkillPackImportListeners =
+  new Set<OmnyoDesktopOpenSkillPackImportHandler>();
+
+const openSkillPackImportRequestSchema =
+  omnyoDesktopSkillPackImportLinkSchema.extend({
+    requestId: z.string(),
+  });
 
 const windowStateListeners = new Set<OmnyoDesktopWindowStateChangeHandler>();
 
@@ -569,6 +581,9 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   onOpenThread(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(openThreadListeners, listener);
   },
+  onOpenSkillPackImport(listener): OmnyoDesktopInfoUnsubscribe {
+    return addListener(openSkillPackImportListeners, listener);
+  },
   openWindowFind(request): void {
     ipcRenderer.send(OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL, {
       topOffset: Math.round(request.topOffset * webFrame.getZoomFactor()),
@@ -654,6 +669,29 @@ onParsed(
     }
 
     ipcRenderer.send(OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL, {
+      requestId: data.requestId,
+      handled,
+    });
+  },
+);
+
+onParsed(
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+  openSkillPackImportRequestSchema,
+  (data) => {
+    const handled = openSkillPackImportListeners.size > 0;
+
+    const link = {
+      kind: data.kind,
+      slug: data.slug,
+      digest: data.digest,
+    };
+
+    for (const listener of openSkillPackImportListeners) {
+      listener(link);
+    }
+
+    ipcRenderer.send(OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL, {
       requestId: data.requestId,
       handled,
     });

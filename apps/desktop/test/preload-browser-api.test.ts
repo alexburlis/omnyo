@@ -49,6 +49,8 @@ import {
   OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_REQUEST_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
   OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
 } from "../src/desktop-window-command-ipc.js";
 
@@ -678,6 +680,70 @@ describe("desktop preload browser API", () => {
     expect(electronMock.sendCalls).toContainEqual({
       channel: OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL,
       payload: { requestId: "request-2", handled: false },
+    });
+  });
+
+  it("hands skill pack import requests to the app and acknowledges them", () => {
+    const opened: Array<{ kind: string; slug: string; digest: string }> = [];
+
+    const unsubscribe = api.onOpenSkillPackImport?.((link) =>
+      opened.push(link),
+    );
+
+    const digest = "a".repeat(64);
+
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+      payload: { kind: "import", slug: "seo-skills", digest },
+    });
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+      payload: {
+        requestId: "pack-req-bad",
+        kind: "import",
+        slug: "../bad",
+        digest,
+      },
+    });
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+      payload: {
+        requestId: "pack-req-1",
+        kind: "import",
+        slug: "seo-skills",
+        digest,
+      },
+    });
+
+    expect(opened).toEqual([{ kind: "import", slug: "seo-skills", digest }]);
+    expect(
+      electronMock.sendCalls.filter(
+        (call) =>
+          call.channel ===
+          OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
+      ),
+    ).toEqual([
+      {
+        channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
+        payload: { requestId: "pack-req-1", handled: true },
+      },
+    ]);
+
+    unsubscribe?.();
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+      payload: {
+        requestId: "pack-req-2",
+        kind: "source",
+        slug: "seo-audit",
+        digest,
+      },
+    });
+
+    expect(opened).toEqual([{ kind: "import", slug: "seo-skills", digest }]);
+    expect(electronMock.sendCalls).toContainEqual({
+      channel: OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
+      payload: { requestId: "pack-req-2", handled: false },
     });
   });
 

@@ -146,6 +146,26 @@ export type OmnyoDesktopCloseWindowRequestHandler = () => boolean;
 
 export type OmnyoDesktopOpenThreadHandler = (threadId: string) => void;
 
+export const omnyoDesktopSkillPackImportLinkSchema = z
+  .object({
+    kind: z.enum(["import", "source"]),
+    slug: z
+      .string()
+      .min(1)
+      .max(160)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+    digest: z.string().regex(/^[a-f0-9]{64}$/u),
+  })
+  .strict();
+
+export type OmnyoDesktopSkillPackImportLink = z.infer<
+  typeof omnyoDesktopSkillPackImportLinkSchema
+>;
+
+export type OmnyoDesktopOpenSkillPackImportHandler = (
+  link: OmnyoDesktopSkillPackImportLink,
+) => void;
+
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
@@ -182,6 +202,9 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   ): OmnyoDesktopInfoUnsubscribe;
   onOpenThread?(
     listener: OmnyoDesktopOpenThreadHandler,
+  ): OmnyoDesktopInfoUnsubscribe;
+  onOpenSkillPackImport?(
+    listener: OmnyoDesktopOpenSkillPackImportHandler,
   ): OmnyoDesktopInfoUnsubscribe;
   openWindowFind?(request: OmnyoDesktopWindowFindRequest): void;
   openDataDirectory?(): Promise<void>;

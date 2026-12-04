@@ -151,10 +151,12 @@ type PopupCreateWindowOptions = BrowserWindowConstructorOptions & {
 function guardMainFrameNavigation(
   webContents: WebContents,
   isAllowedUrl: (url: string) => boolean,
+  onBlockedMainFrameNavigation?: (url: string) => void,
 ): void {
   webContents.on("will-frame-navigate", (event) => {
     if (event.isMainFrame && !isAllowedUrl(event.url)) {
       event.preventDefault();
+      onBlockedMainFrameNavigation?.(event.url);
     }
   });
   webContents.on("will-redirect", (event, url, _isInPlace, isMainFrame) => {
@@ -253,6 +255,10 @@ export interface CreateDesktopBrowserViewManagerArgs {
   dispatchAppCommand: (args: DispatchDesktopBrowserAppCommandArgs) => void;
   focusHostWebContents: (hostWebContentsId: number) => void;
   openExternalUrl?: (url: string) => void;
+  openImportLink?: (args: {
+    hostWebContentsId: number;
+    url: string;
+  }) => boolean;
   pagePreloadPath: string | null;
   partition?: string;
   resolveAppCommand: (
@@ -871,7 +877,12 @@ export function createDesktopBrowserViewManager(
       });
     }
 
-    guardMainFrameNavigation(webContents, isAllowedBrowserUrl);
+    guardMainFrameNavigation(webContents, isAllowedBrowserUrl, (url) => {
+      args.openImportLink?.({
+        hostWebContentsId: hostWindow.webContents.id,
+        url,
+      });
+    });
 
     webContents.setWindowOpenHandler((details) => {
       const opensPopup = details.disposition === "new-window";
@@ -886,6 +897,13 @@ export function createDesktopBrowserViewManager(
           popupWindows.size >= POPUP_MAX_OPEN_GLOBAL);
 
       if (!allowedUrl || popupCapReached) {
+        if (!allowedUrl && !opensPopup) {
+          args.openImportLink?.({
+            hostWebContentsId: hostWindow.webContents.id,
+            url: details.url,
+          });
+        }
+
         return { action: "deny" };
       }
 

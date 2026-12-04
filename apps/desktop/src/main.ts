@@ -1,6 +1,7 @@
 import {
   parseSkillPackImportLink,
   SkillPackImportQueue,
+  type SkillPackImportLink,
 } from "./skill-pack-import.js";
 import {
   WorkflowImportQueue,
@@ -268,6 +269,8 @@ import {
   OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_REQUEST_CHANNEL,
   OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
   OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL,
@@ -275,6 +278,7 @@ import {
   OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
   CLOSE_WINDOW_REQUEST_TIMEOUT_MS,
   OPEN_THREAD_REQUEST_TIMEOUT_MS,
+  OPEN_SKILL_PACK_IMPORT_REQUEST_TIMEOUT_MS,
 } from "./desktop-window-command-ipc.js";
 import {
   createDesktopBrowserViewManager,
@@ -343,14 +347,6 @@ import {
 
 const OWNED_RUNTIME_STOP_TIMEOUT_MS = 6_000;
 
-const OWNED_RUNTIME_KILL_TIMEOUT_MS = 1_000;
-
-const FOREIGN_RUNTIME_STOP_TIMEOUT_MS = 15_000;
-
-const FOREIGN_RUNTIME_KILL_TIMEOUT_MS = 3_000;
-
-const REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS = 5 * 60 * 1000;
-
 function openDesktopExternalUrl(rawUrl: string): void {
   const url = resolveDesktopExternalUrl(rawUrl);
 
@@ -358,6 +354,14 @@ function openDesktopExternalUrl(rawUrl: string): void {
     void shell.openExternal(url);
   }
 }
+
+const OWNED_RUNTIME_KILL_TIMEOUT_MS = 1_000;
+
+const FOREIGN_RUNTIME_STOP_TIMEOUT_MS = 15_000;
+
+const FOREIGN_RUNTIME_KILL_TIMEOUT_MS = 3_000;
+
+const REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 interface DesktopRuntime {
   appProcess: OmnyoAppProcess | null;
@@ -387,6 +391,7 @@ interface StartupErrorPage {
 
 interface LoadWindowUrlArgs {
   url: string;
+  webContentsId?: number;
 }
 
 interface CreateApplicationWindowArgs {
@@ -554,19 +559,50 @@ let workflowImportServerUrl: string | null = null;
 
 async function enqueueWorkflowImport(
   entry: WorkflowImportReference,
+  webContentsId?: number,
 ): Promise<void> {
   workflowImports.add(entry);
 
   if (omnyoAppLoaded && workflowImportServerUrl !== null) {
     await loadWindowUrl({
       url: workflowImportDestination(workflowImportServerUrl),
+      ...(webContentsId === undefined ? {} : { webContentsId }),
     });
   }
 }
 
-async function openSkillPackImport(serverUrl: string): Promise<void> {
+async function openSkillPackImport(
+  serverUrl: string,
+  webContentsId?: number,
+): Promise<void> {
   try {
-    await skillPackImports.open(serverUrl, (url) => loadWindowUrl({ url }));
+    await skillPackImports.open(serverUrl, async (url, entry) => {
+      const targetWindow = resolveSkillPackImportWindow(webContentsId);
+
+      if (targetWindow !== null) {
+        const handled = await requestRendererOpenSkillPackImport(
+          targetWindow,
+          entry,
+        );
+
+        if (handled) {
+          if (targetWindow.isMinimized()) {
+            targetWindow.restore();
+          }
+
+          targetWindow.show();
+          targetWindow.focus();
+          targetWindow.webContents.focus();
+
+          return;
+        }
+      }
+
+      await loadWindowUrl({
+        url,
+        ...(webContentsId === undefined ? {} : { webContentsId }),
+      });
+    });
   } catch {
     dialog.showErrorBox(
       "Skills",
@@ -575,35 +611,49 @@ async function openSkillPackImport(serverUrl: string): Promise<void> {
   }
 }
 
-function acceptImportArgument(argument: string): void {
-  if (process.platform !== "darwin") return;
-  const skillPack = parseSkillPackImportLink(argument);
+function acceptImportLink(url: string, webContentsId?: number): boolean {
+  const skillPack = parseSkillPackImportLink(url);
 
   if (skillPack !== null) {
     skillPackImports.add(skillPack);
 
     if (omnyoAppLoaded && workflowImportServerUrl !== null)
-      void openSkillPackImport(workflowImportServerUrl);
+      void openSkillPackImport(workflowImportServerUrl, webContentsId);
 
-    return;
+    return true;
   }
 
-  const reference = parseWorkflowImportLink(argument);
+  const reference = parseWorkflowImportLink(url);
 
-  const work =
-    reference !== null
-      ? enqueueWorkflowImport(reference)
-      : argument.toLowerCase().endsWith(".omnyoworkflow")
-        ? readWorkflowImportFile(argument).then(enqueueWorkflowImport)
-        : null;
+  if (reference === null) {
+    return false;
+  }
 
-  if (work !== null)
-    void work.catch(() =>
-      dialog.showErrorBox(
-        "Workflow import",
-        "The workflow could not be opened. Use a valid workflow file under 256 KiB.",
-      ),
-    );
+  void enqueueWorkflowImport(reference, webContentsId).catch(() =>
+    dialog.showErrorBox(
+      "Workflow import",
+      "The workflow could not be opened. Use a valid workflow file under 256 KiB.",
+    ),
+  );
+
+  return true;
+}
+
+function acceptImportArgument(argument: string): void {
+  if (process.platform !== "darwin") return;
+
+  if (acceptImportLink(argument)) return;
+
+  if (argument.toLowerCase().endsWith(".omnyoworkflow")) {
+    void readWorkflowImportFile(argument)
+      .then((reference) => enqueueWorkflowImport(reference))
+      .catch(() =>
+        dialog.showErrorBox(
+          "Workflow import",
+          "The workflow could not be opened. Use a valid workflow file under 256 KiB.",
+        ),
+      );
+  }
 }
 
 let startupErrorPage: StartupErrorPage | null = null;
@@ -649,6 +699,43 @@ let machineServiceNoticeStore: ServerMoveNoticeStore | null = null;
 let movedMachineConnection: Promise<void> | null = null;
 
 let localServerMove: DesktopServerMove | null = null;
+
+function activeServerOrigin(): string {
+  const target = serverTargetStore?.getTarget();
+
+  if (target?.kind === "connect") return target.server.url;
+
+  if (target?.kind === "custom") return target.url;
+
+  return currentRuntime?.serverUrl ?? builtinServerUrl;
+}
+
+let watchingBrokerCookies = false;
+
+function onSessionCookieChanged(
+  _event: Event,
+  cookie: Electron.Cookie,
+  _cause: string,
+  removed: boolean,
+): void {
+  if (removed) return;
+
+  const cookieHost = (cookie.domain ?? "").replace(/^\./u, "").toLowerCase();
+
+  if (cookieHost.length === 0) return;
+
+  let targetHost: string;
+
+  try {
+    targetHost = new URL(activeServerOrigin()).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+
+  if (targetHost === cookieHost || targetHost.endsWith(`.${cookieHost}`)) {
+    desktopBrowserBrokerClient?.retryIfDisconnected();
+  }
+}
 
 const serverMoveCoordinator = createDesktopServerMoveCoordinator({
   applyTarget: () => applyServerTarget(),
@@ -1046,6 +1133,68 @@ function requestRendererOpenThread(
       browserWindow,
       OMNYO_DESKTOP_OPEN_THREAD_REQUEST_CHANNEL,
       { requestId, threadId },
+    );
+  });
+}
+
+const pendingOpenSkillPackImportRequests = new Map<
+  string,
+  (handled: boolean) => void
+>();
+
+const openSkillPackImportResponseSchema = z.object({
+  requestId: z.string(),
+  handled: z.boolean(),
+});
+
+function resolveSkillPackImportWindow(
+  webContentsId?: number,
+): BrowserWindow | null {
+  if (webContentsId !== undefined) {
+    for (const browserWindow of BrowserWindow.getAllWindows()) {
+      if (
+        !browserWindow.isDestroyed() &&
+        applicationWindowWebContentsIds.has(browserWindow.webContents.id) &&
+        browserWindow.webContents.id === webContentsId
+      ) {
+        return browserWindow;
+      }
+    }
+  }
+
+  return getFocusedApplicationWindow();
+}
+
+function requestRendererOpenSkillPackImport(
+  browserWindow: BrowserWindow,
+  entry: SkillPackImportLink,
+): Promise<boolean> {
+  if (browserWindow.isDestroyed() || browserWindow.webContents.isLoading()) {
+    return Promise.resolve(false);
+  }
+
+  const requestId = randomUUID();
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingOpenSkillPackImportRequests.delete(requestId);
+      resolve(false);
+    }, OPEN_SKILL_PACK_IMPORT_REQUEST_TIMEOUT_MS);
+
+    pendingOpenSkillPackImportRequests.set(requestId, (handled) => {
+      clearTimeout(timer);
+      pendingOpenSkillPackImportRequests.delete(requestId);
+      resolve(handled);
+    });
+    sendToApplicationRenderer(
+      browserWindow,
+      OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL,
+      {
+        requestId,
+        kind: entry.kind,
+        slug: entry.slug,
+        digest: entry.digest,
+      },
     );
   });
 }
@@ -1501,6 +1650,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
         if (isMainFrame && !isInPlace) {
           splitNavigationEnabledWebContentsIds.delete(webContentsId);
           splitNavigationCommandsByWebContentsId.delete(webContentsId);
+          desktopBrowserViewManager?.prepareWindowReload(nativeWindow);
           desktopFindViewManager?.close(nativeWindow);
         }
       },
@@ -2222,6 +2372,7 @@ async function applyServerTarget(): Promise<void> {
       expiresAt: result.expiresAt,
       remoteServerUrl: target.server.url,
     });
+    desktopBrowserBrokerClient?.retryIfDisconnected();
     const loaded = await loadRemoteServerTarget(target.server.url, isCurrent);
 
     if (!isCurrent()) {
@@ -2333,6 +2484,7 @@ async function loadRemoteServerTarget(
 
   omnyoAppLoaded = true;
   workflowImportServerUrl = serverUrl;
+  desktopBrowserBrokerClient?.retryIfDisconnected();
 
   if (workflowImports.pending) {
     await loadWindowUrl({ url: workflowImportDestination(serverUrl) });
@@ -2627,7 +2779,7 @@ async function loadWindowUrl(args: LoadWindowUrlArgs): Promise<void> {
     return;
   }
 
-  await desktopWindowFactory.loadUrl({ url: args.url });
+  await desktopWindowFactory.loadUrl(args);
 }
 
 async function loadLoadingView(): Promise<void> {
@@ -2677,6 +2829,7 @@ async function loadActionView(args: LoadStartupErrorArgs): Promise<void> {
 async function loadOmnyoApp(serverUrl: string): Promise<void> {
   omnyoAppLoaded = true;
   workflowImportServerUrl = serverUrl;
+  desktopBrowserBrokerClient?.retryIfDisconnected();
   await loadWindowUrl({
     url: workflowImports.pending
       ? workflowImportDestination(serverUrl)
@@ -2684,6 +2837,7 @@ async function loadOmnyoApp(serverUrl: string): Promise<void> {
   });
 
   if (!workflowImports.pending) await openSkillPackImport(serverUrl);
+  desktopBrowserBrokerClient?.retryIfDisconnected();
 
   if (shouldOpenDevTools()) {
     desktopWindowFactory?.openDevTools();
@@ -2769,6 +2923,15 @@ function handleBeforeQuit(event: Event): void {
 
 async function finishQuit(): Promise<void> {
   serverMoveCoordinator.stopWatcher();
+
+  if (watchingBrokerCookies) {
+    session.defaultSession.cookies.removeListener(
+      "changed",
+      onSessionCookieChanged,
+    );
+    watchingBrokerCookies = false;
+  }
+
   desktopBrowserBrokerClient?.stop();
   desktopBrowserBroker?.dispose();
   stopSystemConfigSync();
@@ -2977,6 +3140,18 @@ function registerDesktopUpdateIpc(): void {
       }
     },
   );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL,
+    (_event, payload) => {
+      const parsed = openSkillPackImportResponseSchema.safeParse(payload);
+
+      if (parsed.success) {
+        pendingOpenSkillPackImportRequests.get(parsed.data.requestId)?.(
+          parsed.data.handled,
+        );
+      }
+    },
+  );
   bootstrapTrustedApplicationIpc.on(
     OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL,
     (event, payload) => {
@@ -2994,7 +3169,14 @@ function registerDesktopUpdateIpc(): void {
   );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
-    (_event, payload: unknown) => {
+    (event, payload: unknown) => {
+      if (
+        typeof payload === "string" &&
+        acceptImportLink(payload, event.sender.id)
+      ) {
+        return;
+      }
+
       openDesktopExternalUrl(typeof payload === "string" ? payload : "");
     },
   );
@@ -3932,6 +4114,8 @@ async function runDesktopApp(): Promise<void> {
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
     openExternalUrl: openDesktopExternalUrl,
+    openImportLink: ({ hostWebContentsId, url }) =>
+      acceptImportLink(url, hostWebContentsId),
     dispatchAppCommand({ command, hostWebContentsId }) {
       const browserWindow = BrowserWindow.getAllWindows().find(
         (candidate) => candidate.webContents.id === hostWebContentsId,
@@ -4086,16 +4270,19 @@ async function runDesktopApp(): Promise<void> {
     broker: desktopBrowserBroker,
     dataDir,
     homeDir: homedir(),
-    getServerUrl() {
-      const target = serverTargetStore?.getTarget();
-
-      if (target?.kind === "connect") return target.server.url;
-
-      if (target?.kind === "custom") return target.url;
-
-      return currentRuntime?.serverUrl ?? builtinServerUrl;
-    },
+    getServerUrl: activeServerOrigin,
+    fetchSelectedServer: (input, init) =>
+      net.fetch(input, { ...init, credentials: "include" }),
+    fetchBrokerServer: (input, init) =>
+      net.fetch(input, { ...init, credentials: "omit" }),
+    logInfo: (message) => desktopLogger.info(message),
+    logWarning: (message) => desktopLogger.warn(message),
   });
+
+  if (!watchingBrokerCookies) {
+    session.defaultSession.cookies.on("changed", onSessionCookieChanged);
+    watchingBrokerCookies = true;
+  }
 
   if (desktopUpdateSupport.autoUpdate) {
     desktopAutoUpdateService.start();
@@ -4150,6 +4337,8 @@ async function runDesktopApp(): Promise<void> {
     openExternalUrl(openArgs) {
       void shell.openExternal(openArgs.url);
     },
+    openImportLink: ({ url, webContentsId }) =>
+      acceptImportLink(url, webContentsId),
     preloadPath,
     userDataPath,
   });

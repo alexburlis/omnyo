@@ -83,14 +83,14 @@ describe("Skills handoff", () => {
         throw new Error("Loading failed");
       }),
     ).rejects.toThrow("Loading failed");
-    const opened: string[] = [];
+    const opened: Array<{ url: string; entry: unknown }> = [];
 
-    const load = async (url: string) => {
-      opened.push(url);
+    const load = async (url: string, linkEntry: unknown) => {
+      opened.push({ url, entry: linkEntry });
     };
 
     await queue.open("http://localhost:38886", load);
     await queue.open("http://localhost:38886", load);
-    expect(opened).toEqual(["http://localhost:38886" + route]);
+    expect(opened).toEqual([{ url: "http://localhost:38886" + route, entry }]);
   });
 });

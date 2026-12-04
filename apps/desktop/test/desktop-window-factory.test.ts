@@ -971,4 +971,84 @@ describe("desktop window navigation recovery", () => {
     expect(window.loadedUrls).toEqual(["https://omnyo.example.test"]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("navigates only the targeted window when webContentsId is provided", async () => {
+    const { createdWindows, factory } = await createFactoryHarness();
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886",
+      stateKey: "window-a",
+    });
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886",
+      stateKey: "window-b",
+    });
+
+    const first = createdWindows[0];
+    const second = createdWindows[1];
+
+    if (!first || !second) {
+      throw new Error("Expected two desktop windows");
+    }
+
+    await factory.loadUrl({
+      url:
+        "http://127.0.0.1:38886/plugins/skill-discovery/browse/import/seo-skills/" +
+        "b".repeat(64),
+      webContentsId: second.webContents.id,
+    });
+
+    expect(first.loadedUrls).toEqual(["http://127.0.0.1:38886"]);
+    expect(second.loadedUrls).toEqual([
+      "http://127.0.0.1:38886",
+      "http://127.0.0.1:38886/plugins/skill-discovery/browse/import/seo-skills/" +
+        "b".repeat(64),
+    ]);
+  });
+
+  it("routes omnyo:// import links through openImportLink without opening an external browser", async () => {
+    const openedExternalUrls: string[] = [];
+    const openedImportLinks: Array<{ url: string; webContentsId: number }> = [];
+
+    const { createdWindows, factory } = await createFactoryHarness({
+      openExternalUrl({ url }) {
+        openedExternalUrls.push(url);
+      },
+      openImportLink(payload) {
+        openedImportLinks.push(payload);
+
+        return true;
+      },
+    });
+
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886",
+      stateKey: null,
+    });
+
+    const browserWindow = createdWindows[0];
+
+    if (!browserWindow) {
+      throw new Error("Expected desktop window");
+    }
+
+    const importUrl = `omnyo://skills/import/seo-skills/${"c".repeat(64)}`;
+    let prevented = false;
+    browserWindow.webContents.emit("will-frame-navigate", {
+      url: importUrl,
+      isMainFrame: true,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+
+    expect(prevented).toBe(true);
+    expect(
+      browserWindow.webContents.windowOpenHandler?.({ url: importUrl }),
+    ).toEqual({ action: "deny" });
+    expect(openedImportLinks).toEqual([
+      { url: importUrl, webContentsId: browserWindow.webContents.id },
+      { url: importUrl, webContentsId: browserWindow.webContents.id },
+    ]);
+    expect(openedExternalUrls).toEqual([]);
+  });
 });

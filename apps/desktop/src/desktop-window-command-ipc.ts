@@ -35,6 +35,14 @@ export const OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL =
 
 export const OPEN_THREAD_REQUEST_TIMEOUT_MS = 1000;
 
+export const OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_REQUEST_CHANNEL =
+  "omnyo-desktop:open-skill-pack-import-request";
+
+export const OMNYO_DESKTOP_OPEN_SKILL_PACK_IMPORT_RESPONSE_CHANNEL =
+  "omnyo-desktop:open-skill-pack-import-response";
+
+export const OPEN_SKILL_PACK_IMPORT_REQUEST_TIMEOUT_MS = 1000;
+
 export const OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL =
   "omnyo-desktop:set-split-navigation-enabled";
 

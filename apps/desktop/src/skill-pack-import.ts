@@ -1,7 +1,7 @@
 const linkPattern =
   /^omnyo:\/\/skills\/(import|source)\/([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-f0-9]{64})$/u;
 
-interface SkillPackImportLink {
+export interface SkillPackImportLink {
   kind: "import" | "source";
   slug: string;
   digest: string;
@@ -61,7 +61,7 @@ export class SkillPackImportQueue {
 
   async open(
     serverUrl: string,
-    load: (url: string) => Promise<void>,
+    load: (url: string, entry: SkillPackImportLink) => Promise<void>,
   ): Promise<void> {
     const entry = this.pending;
 
@@ -69,7 +69,7 @@ export class SkillPackImportQueue {
     this.pending = null;
 
     try {
-      await load(skillPackImportDestination(serverUrl, entry));
+      await load(skillPackImportDestination(serverUrl, entry), entry);
     } catch (error) {
       this.pending ??= entry;
       throw error;

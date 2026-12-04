@@ -3505,4 +3505,54 @@ describe("DesktopBrowserViewManager", () => {
       }
     }
   });
+
+  it("forwards main-frame omnyo:// import navigations and blank opens without triggering on redirects or subframes", () => {
+    const openImportLink = vi.fn(() => true);
+    const manager = createDesktopBrowserViewManager({ openImportLink });
+
+    const hostWindow = new FakeHostWindow({
+      contentBounds: { width: 900, height: 600 },
+      webContentsId: 99,
+    });
+
+    manager.attach({
+      hostWindow,
+      request: {
+        threadId: "thread-1",
+        tabId: "browser:import",
+        url: "https://omnyohq.com/explore/skills/seo-skills",
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        visible: true,
+      },
+    });
+
+    const view = requireFakeView(0);
+    const importUrl = `omnyo://skills/import/seo-skills/${"b".repeat(64)}`;
+
+    expect(view.webContents.emitWillFrameNavigate(importUrl, true)).toBe(true);
+    expect(openImportLink).toHaveBeenCalledTimes(1);
+    expect(openImportLink).toHaveBeenLastCalledWith({
+      hostWebContentsId: 99,
+      url: importUrl,
+    });
+
+    expect(
+      view.webContents.emitWindowOpen(importUrl, {
+        disposition: "foreground-tab",
+      }),
+    ).toEqual({ action: "deny" });
+    expect(openImportLink).toHaveBeenCalledTimes(2);
+    expect(openImportLink).toHaveBeenLastCalledWith({
+      hostWebContentsId: 99,
+      url: importUrl,
+    });
+
+    expect(view.webContents.emitWillRedirect(importUrl, true)).toBe(true);
+    expect(openImportLink).toHaveBeenCalledTimes(2);
+
+    expect(view.webContents.emitWillFrameNavigate(importUrl, false)).toBe(
+      false,
+    );
+    expect(openImportLink).toHaveBeenCalledTimes(2);
+  });
 });

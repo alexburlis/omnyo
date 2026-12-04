@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { z } from "zod";
@@ -64,14 +64,25 @@ async function readBrokerDescriptor(dataDir: string) {
 
 const SERVER_IDENTITY_MISS_MS = 60_000;
 
+const MAX_MACHINE_BROKER_DIRS = 32;
+
 const serverHealthSchema = z.object({
   launchId: z.string().min(1).optional(),
 });
 
+type BrokerFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
 export async function readServerLaunchId(
   origin: string,
+  options?: {
+    credentials?: "include" | "omit";
+    fetchImpl?: BrokerFetch;
+  },
 ): Promise<string | null> {
-  const response = await fetch(new URL("/health", origin), {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+
+  const response = await fetchImpl(new URL("/health", origin).toString(), {
+    credentials: options?.credentials ?? "omit",
     redirect: "error",
     signal: AbortSignal.timeout(3000),
   });
@@ -81,7 +92,17 @@ export async function readServerLaunchId(
 
   if (!response.ok) return null;
 
-  return serverHealthSchema.parse(await response.json()).launchId ?? null;
+  let body: unknown;
+
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+
+  const parsed = serverHealthSchema.safeParse(body);
+
+  return parsed.success ? (parsed.data.launchId ?? null) : null;
 }
 
 type BrokerDescriptor = Awaited<ReturnType<typeof readBrokerDescriptor>>;
@@ -90,11 +111,34 @@ type BrokerServerIdentity =
   | { descriptor: BrokerDescriptor; known: true; launchId: string | null }
   | { descriptor: BrokerDescriptor; known: false };
 
+async function listMachineBrokerDirs(homeDir: string): Promise<string[]> {
+  const roots = [
+    join(homeDir, ".omnyo-machines"),
+    join(homeDir, ".bb-machines"),
+  ];
+
+  const listings = await Promise.all(
+    roots.map(async (root) => {
+      const entries = await readdir(root, { withFileTypes: true }).catch(
+        () => [],
+      );
+
+      return entries
+        .filter((entry) => entry.isDirectory())
+        .slice(0, MAX_MACHINE_BROKER_DIRS)
+        .map((entry) => join(root, entry.name));
+    }),
+  );
+
+  return listings.flat();
+}
+
 export async function readServerBrokerDescriptor(args: {
   dataDir: string;
   homeDir: string;
   serverOrigin: string;
   readLaunchId(origin: string): Promise<string | null>;
+  readBrokerLaunchId?: (origin: string) => Promise<string | null>;
   differentServers: Map<string, number>;
 }) {
   const serverHost = new URL(args.serverOrigin).host.replace(
@@ -102,15 +146,33 @@ export async function readServerBrokerDescriptor(args: {
     "-",
   );
 
+  const extraDirs = await listMachineBrokerDirs(args.homeDir);
+
   const dataDirs = new Set([
     args.dataDir,
     join(args.homeDir, ".omnyo-machines", serverHost),
     join(args.homeDir, ".bb-machines", serverHost),
+    ...extraDirs,
   ]);
+
+  const seenDescriptors = new Set<string>();
 
   const descriptors = (
     await Promise.allSettled([...dataDirs].map(readBrokerDescriptor))
-  ).flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  ).flatMap((result) => {
+    if (result.status !== "fulfilled") return [];
+
+    const descriptorKey = JSON.stringify([
+      result.value.hostId,
+      result.value.serverUrl,
+      result.value.url,
+    ]);
+
+    if (seenDescriptors.has(descriptorKey)) return [];
+    seenDescriptors.add(descriptorKey);
+
+    return [result.value];
+  });
 
   const sameOrigin = descriptors.find(
     (descriptor) => new URL(descriptor.serverUrl).origin === args.serverOrigin,
@@ -129,23 +191,27 @@ export async function readServerBrokerDescriptor(args: {
   );
 
   if (candidates.length > 0) {
-    const [selectedLaunchId, identities] = await Promise.all([
-      args.readLaunchId(args.serverOrigin),
-      Promise.all(
-        candidates.map((descriptor): Promise<BrokerServerIdentity> =>
-          args.readLaunchId(new URL(descriptor.serverUrl).origin).then(
-            (launchId) => ({ descriptor, known: true, launchId }),
-            () => ({ descriptor, known: false }),
-          ),
+    const selectedLaunchId = await args.readLaunchId(args.serverOrigin);
+
+    if (selectedLaunchId === null) {
+      throw new Error("Selected server did not report a launch identity");
+    }
+
+    const readBrokerLaunchId = args.readBrokerLaunchId ?? args.readLaunchId;
+
+    const identities = await Promise.all(
+      candidates.map((descriptor): Promise<BrokerServerIdentity> =>
+        readBrokerLaunchId(new URL(descriptor.serverUrl).origin).then(
+          (launchId) => ({ descriptor, known: true, launchId }),
+          () => ({ descriptor, known: false }),
         ),
       ),
-    ]);
+    );
 
     for (const identity of identities) {
       if (!identity.known) continue;
 
-      if (selectedLaunchId !== null && identity.launchId === selectedLaunchId)
-        return identity.descriptor;
+      if (identity.launchId === selectedLaunchId) return identity.descriptor;
 
       args.differentServers.set(
         identityKey(identity.descriptor),
@@ -162,6 +228,10 @@ export function createDesktopBrowserBrokerClient(args: {
   dataDir: string;
   homeDir: string;
   getServerUrl(): string;
+  fetchSelectedServer?: BrokerFetch;
+  fetchBrokerServer?: BrokerFetch;
+  logInfo?: (message: string) => void;
+  logWarning?: (message: string) => void;
 }) {
   type BrokerClientState =
     | { kind: "idle"; generation: number }
@@ -176,7 +246,18 @@ export function createDesktopBrowserBrokerClient(args: {
 
   let clientState: BrokerClientState = { kind: "idle", generation: 0 };
   let registryServerOrigin: string | null = null;
+  let lastError: string | null = null;
   const differentServers = new Map<string, number>();
+
+  function noteWarning(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (message === lastError) return;
+    lastError = message;
+    args.logWarning?.(
+      `[desktop] browser broker connection deferred: ${message}`,
+    );
+  }
 
   function currentState(): BrokerClientState {
     return clientState;
@@ -238,7 +319,16 @@ export function createDesktopBrowserBrokerClient(args: {
         dataDir: args.dataDir,
         homeDir: args.homeDir,
         serverOrigin,
-        readLaunchId: readServerLaunchId,
+        readLaunchId: (origin) =>
+          readServerLaunchId(origin, {
+            credentials: "include",
+            fetchImpl: args.fetchSelectedServer,
+          }),
+        readBrokerLaunchId: (origin) =>
+          readServerLaunchId(origin, {
+            credentials: "omit",
+            fetchImpl: args.fetchBrokerServer,
+          }),
         differentServers,
       });
 
@@ -305,6 +395,10 @@ export function createDesktopBrowserBrokerClient(args: {
         }
 
         sendRegistration();
+        lastError = null;
+        args.logInfo?.(
+          `[desktop] connected browser broker for ${descriptor.hostId} (${serverOrigin})`,
+        );
         args.broker.setHostId(descriptor.hostId);
       });
       connection.on("message", (data, binary) => {
@@ -361,7 +455,10 @@ export function createDesktopBrowserBrokerClient(args: {
           }
         });
       });
-      connection.on("error", () => connection.terminate());
+      connection.on("error", (error) => {
+        noteWarning(error);
+        connection.terminate();
+      });
       connection.on("close", () => {
         offInstances();
         offChanged();
@@ -374,7 +471,8 @@ export function createDesktopBrowserBrokerClient(args: {
         args.broker.setHostId(null);
         schedule();
       });
-    } catch {
+    } catch (error) {
+      noteWarning(error);
       const current = currentState();
 
       if (
@@ -392,8 +490,25 @@ export function createDesktopBrowserBrokerClient(args: {
   return {
     reconnect() {
       if (clientState.kind === "stopped") return;
+      differentServers.clear();
+      lastError = null;
       resetToIdle();
       void connect();
+    },
+    retryIfDisconnected() {
+      if (clientState.kind === "stopped") return;
+
+      if (clientState.kind === "retry-scheduled") {
+        clearTimeout(clientState.timer);
+        clientState = { kind: "idle", generation: clientState.generation };
+        void connect();
+
+        return;
+      }
+
+      if (clientState.kind === "idle") {
+        void connect();
+      }
     },
     stop() {
       if (clientState.kind === "retry-scheduled") {

@@ -6,6 +6,7 @@ import { DESKTOP_BROWSER_BROKER_DESCRIPTOR_FILE } from "@omnyo/host-daemon-contr
 import {
   isTrustedBrokerDescriptorFile,
   readServerBrokerDescriptor,
+  readServerLaunchId,
 } from "../src/desktop-browser-broker-client.js";
 
 const privateFile = {
@@ -220,6 +221,136 @@ describe("readServerBrokerDescriptor", () => {
     await expect(read()).rejects.toThrow("No desktop broker found");
     expect(identity.reads).toHaveLength(4);
     expect(differentServers.size).toBe(0);
+  });
+
+  it("does not cache a mismatch when the selected server reports null before auth, and separates selected vs broker readers", async () => {
+    const dataDir = await writeLoopbackBroker();
+    const differentServers = new Map<string, number>();
+
+    let selectedCalls = 0;
+    let brokerCalls = 0;
+
+    const read = () =>
+      readServerBrokerDescriptor({
+        dataDir,
+        homeDir: dataDir,
+        serverOrigin,
+        readLaunchId: async (origin) => {
+          expect(origin).toBe(serverOrigin);
+          selectedCalls += 1;
+
+          return selectedCalls === 1 ? null : "launch-1";
+        },
+        readBrokerLaunchId: async (origin) => {
+          expect(origin).toBe("http://127.0.0.1:38886");
+          brokerCalls += 1;
+
+          return "launch-1";
+        },
+        differentServers,
+      });
+
+    await expect(read()).rejects.toThrow(
+      "Selected server did not report a launch identity",
+    );
+    expect(differentServers.size).toBe(0);
+    expect(brokerCalls).toBe(0);
+
+    await expect(read()).resolves.toMatchObject({ hostId: "host_coordinator" });
+    expect(selectedCalls).toBe(2);
+    expect(brokerCalls).toBe(1);
+  });
+
+  it("discovers a machine broker stored in an alias subdirectory under .omnyo-machines", async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), "omnyo-broker-alias-"));
+    homes.push(homeDir);
+
+    const aliasDir = join(homeDir, ".omnyo-machines", "mac-pro-lan.local");
+    await mkdir(aliasDir, { recursive: true });
+    await writeFile(
+      join(aliasDir, DESKTOP_BROWSER_BROKER_DESCRIPTOR_FILE),
+      JSON.stringify({
+        version: 1,
+        hostId: "host_alias",
+        serverUrl: "http://127.0.0.1:38886",
+        url: "ws://127.0.0.1:4002/desktop-browser",
+        token: brokerValue,
+      }),
+      { mode: 0o600 },
+    );
+
+    const identity = launchIds({
+      [serverOrigin]: "launch-1",
+      "http://127.0.0.1:38886": "launch-1",
+    });
+
+    await expect(
+      readServerBrokerDescriptor({
+        dataDir: join(homeDir, "desktop-profile"),
+        homeDir,
+        serverOrigin,
+        readLaunchId: identity.read,
+        differentServers: new Map(),
+      }),
+    ).resolves.toMatchObject({ hostId: "host_alias" });
+  });
+});
+
+describe("readServerLaunchId", () => {
+  it("forwards credentials option and returns launchId on 200 JSON, null on 401 or HTML", async () => {
+    const seen: Array<{
+      url: string;
+      credentials: RequestCredentials | undefined;
+    }> = [];
+
+    const makeFetch =
+      (response: Response) =>
+      async (input: string, init?: RequestInit): Promise<Response> => {
+        seen.push({ url: input, credentials: init?.credentials });
+
+        return response;
+      };
+
+    await expect(
+      readServerLaunchId("https://alexb.omnyo.link", {
+        credentials: "include",
+        fetchImpl: makeFetch(
+          new Response(JSON.stringify({ ok: true, launchId: "launch-42" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      }),
+    ).resolves.toBe("launch-42");
+
+    await expect(
+      readServerLaunchId("https://alexb.omnyo.link", {
+        credentials: "include",
+        fetchImpl: makeFetch(
+          new Response(JSON.stringify({ error: "reauthentication_required" }), {
+            status: 401,
+          }),
+        ),
+      }),
+    ).resolves.toBeNull();
+
+    await expect(
+      readServerLaunchId("https://alexb.omnyo.link", {
+        credentials: "omit",
+        fetchImpl: makeFetch(
+          new Response("<!doctype html><html>Sign in</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+        ),
+      }),
+    ).resolves.toBeNull();
+
+    expect(seen).toEqual([
+      { url: "https://alexb.omnyo.link/health", credentials: "include" },
+      { url: "https://alexb.omnyo.link/health", credentials: "include" },
+      { url: "https://alexb.omnyo.link/health", credentials: "omit" },
+    ]);
   });
 });
 

@@ -111,6 +111,11 @@ interface OpenExternalUrlArgs {
   url: string;
 }
 
+interface OpenImportLinkArgs {
+  url: string;
+  webContentsId: number;
+}
+
 interface CreateDesktopWindowFactoryArgs {
   browserWindowCreator: DesktopBrowserWindowCreator;
   createWindowStateKey(): WindowStateKey;
@@ -124,6 +129,7 @@ interface CreateDesktopWindowFactoryArgs {
   logWarning(message: string): void;
   shouldUseDarkColors(): boolean;
   openExternalUrl(args: OpenExternalUrlArgs): void;
+  openImportLink?: (args: OpenImportLinkArgs) => boolean;
   preloadPath: string;
   userDataPath: string;
   getAllowedAppOrigin?: () => string | null;
@@ -140,6 +146,7 @@ interface RestoreDesktopWindowsArgs {
 
 interface LoadDesktopWindowsUrlArgs {
   url: string;
+  webContentsId?: number;
 }
 
 export interface DesktopWindowFactory {
@@ -342,6 +349,16 @@ export function createDesktopWindowFactory(
         }
 
         event.preventDefault();
+
+        if (
+          args.openImportLink?.({
+            url: event.url,
+            webContentsId: browserWindow.webContents.id,
+          }) === true
+        ) {
+          return;
+        }
+
         openDisallowedExternalNavigation(event.url);
       };
 
@@ -389,6 +406,15 @@ export function createDesktopWindowFactory(
         }
       });
       browserWindow.webContents.setWindowOpenHandler((details) => {
+        if (
+          args.openImportLink?.({
+            url: details.url,
+            webContentsId: browserWindow.webContents.id,
+          }) === true
+        ) {
+          return { action: "deny" };
+        }
+
         const url = resolveDesktopExternalUrl(details.url);
 
         if (url !== null) {
@@ -454,9 +480,21 @@ export function createDesktopWindowFactory(
       lastLoadedHttpOrigin = origin;
     }
 
+    const targetWindows =
+      args.webContentsId === undefined
+        ? [...activeWindows.values()]
+        : [...activeWindows.values()].filter(
+            ({ browserWindow }) =>
+              !browserWindow.isDestroyed() &&
+              browserWindow.webContents.id === args.webContentsId,
+          );
+
+    const entriesToLoad =
+      targetWindows.length > 0 ? targetWindows : [...activeWindows.values()];
+
     const loadPromises: Promise<void>[] = [];
 
-    for (const { browserWindow, navigation } of activeWindows.values()) {
+    for (const { browserWindow, navigation } of entriesToLoad) {
       browserWindow.webContents.setZoomFactor(1);
       loadPromises.push(navigation.load(args.url).then(() => undefined));
     }
