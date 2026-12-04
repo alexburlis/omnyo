@@ -8,9 +8,12 @@ describe("integration harness", () => {
   it("closes live WebSockets and cleans up the temp repo", async () => {
     const harness = await createIntegrationHarness();
 
-    const socket = new WebSocket(
+    const socket = Reflect.construct(WebSocket, [
       `${harness.serverUrl.replace("http:", "ws:")}/ws`,
-    );
+      {
+        headers: { "x-omnyo-local-token": harness.server.localAuthToken },
+      },
+    ]) as WebSocket;
 
     let cleanup: Promise<void> | null = null;
 
