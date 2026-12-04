@@ -574,6 +574,38 @@ describe("ThreadRow", () => {
     ]);
   });
 
+  it("marks a chat held by the concurrency limit beside its working glyph", () => {
+    const working = makeSidebarWork("working");
+    const heldLabel = "Waiting for a free slot under the concurrency limit";
+
+    renderThreadRow({
+      thread: createThread({ experimental_work: working }),
+    });
+
+    expect(screen.queryByLabelText(heldLabel)).toBeNull();
+    cleanup();
+
+    renderThreadRow({
+      thread: createThread({
+        experimental_work: {
+          ...working,
+          activity: [
+            {
+              id: "queued",
+              kind: "queue",
+              label: "3 of 3 running on all hosts",
+              phase: "queued",
+              actor: { kind: "agent", id: "thr_test", label: "Agent queue" },
+              heldBy: "concurrency-limit",
+            },
+          ],
+        },
+      }),
+    });
+
+    expect(screen.getByLabelText(heldLabel)).toBeTruthy();
+  });
+
   it("opens the thread in a split on meta-click of the explained status glyph", () => {
     const slot = renderThreadRow({
       thread: createThread({ experimental_work: makeSidebarWork("working") }),

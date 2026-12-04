@@ -45,6 +45,8 @@ export function getThreadListIndicatorLabel(
 export const hasThreadListWorkingActivity =
   experimental_threadIndicators.working;
 
+export const isThreadListWorkHeld = experimental_threadIndicators.held;
+
 export function strongestThreadWorkSummary(
   summaries: readonly (WorkSummary | null | undefined)[],
 ): WorkSummary | null {

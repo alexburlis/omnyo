@@ -33,6 +33,8 @@ export const threadWorkActivitySchema = z.object({
   label: text,
   phase: z.enum(["running", "queued"]),
   actor: threadWorkActorSchema,
+  /** The plugin, such as the concurrency limit, holding this queued work. */
+  heldBy: z.string().trim().min(1).max(120).optional(),
 });
 
 export const threadWorkInputSchema = z.object({
@@ -391,6 +393,7 @@ export function queuedMessageWork(
           : "A message is queued to continue the work.",
       phase: "queued",
       actor: { kind: "agent", id: context.threadId, label: "Agent queue" },
+      ...(waiting?.kind === "plugin" && { heldBy: waiting.pluginId }),
     },
   };
 }

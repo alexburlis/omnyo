@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SERVER_UPDATE_WAIT_COPY } from "../src/queued-message.js";
 import { threadQuestionInputSchema } from "../src/thread-attention.js";
-import { strongestThreadWorkSummary } from "../src/thread-indicator.js";
+import {
+  isThreadListWorkHeld,
+  strongestThreadWorkSummary,
+} from "../src/thread-indicator.js";
 import {
   projectThreadWork,
   queuedMessageWork,
@@ -154,6 +157,50 @@ describe("shared chat work projection", () => {
     );
 
     expect(failed.primary.label).toBe("failed");
+  });
+  it("marks a plugin-held message so the sidebar can show it is held, not running", () => {
+    const held = queuedMessageWork(
+      {
+        id: "held",
+        sendAt: null,
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "3 of 3 running on all hosts",
+        },
+      },
+      {
+        threadId: "thread",
+        threadStatus: "idle",
+        waitingForHost: false,
+        hasRequiredInput: false,
+        pluginAvailable: () => true,
+        now: 1,
+      },
+    );
+
+    expect(held).toMatchObject({
+      kind: "activity",
+      activity: { heldBy: "concurrency-limit", phase: "queued" },
+    });
+
+    if (held.kind !== "activity") throw new Error("expected activity");
+    const work = projectThreadWork(evidence({ activity: [held.activity] }));
+
+    expect(threadWorkSummarySchema.parse(work).activity[0]?.heldBy).toBe(
+      "concurrency-limit",
+    );
+    expect(isThreadListWorkHeld({ work, hasUnsubmittedDraft: false })).toBe(
+      true,
+    );
+    expect(
+      isThreadListWorkHeld({
+        work: projectThreadWork(
+          evidence({ activity: [activity, held.activity] }),
+        ),
+        hasUnsubmittedDraft: false,
+      }),
+    ).toBe(false);
   });
   it("does not roll a family up to Ready while another member's work is unknown", () => {
     const ready = projectThreadWork(evidence({ assessment }));

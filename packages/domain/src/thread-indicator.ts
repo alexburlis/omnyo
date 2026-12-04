@@ -44,6 +44,16 @@ export function hasThreadListWorkingActivity(
   return (state.work?.activity.length ?? 0) > 0;
 }
 
+/** Work waits only for a plugin hold, such as the concurrency limit. */
+export function isThreadListWorkHeld(state: ThreadListIndicatorState): boolean {
+  const activity = state.work?.activity ?? [];
+
+  return (
+    activity.some((item) => item.heldBy !== undefined) &&
+    activity.every((item) => item.phase === "queued")
+  );
+}
+
 export function resolveThreadListIndicator(
   state: ThreadListIndicatorState,
 ): ThreadListIndicatorKind {
@@ -112,5 +122,6 @@ export const threadIndicators = {
   resolve: resolveThreadListIndicator,
   label: getThreadListIndicatorLabel,
   working: hasThreadListWorkingActivity,
+  held: isThreadListWorkHeld,
   strongest: strongestThreadWorkSummary,
 };

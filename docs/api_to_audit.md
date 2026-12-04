@@ -5621,8 +5621,9 @@ coverage, child routing coverage for root, live-parent, archived-parent,
 grandchild and provider-native cases, public SDK/CLI parity and a private
 delivery receipt.
 
-`experimental_threadIndicators` exposes the shared native resolve, label, working
-and attention-merge functions. Core rows, collapsed activity and the bundled
+`experimental_threadIndicators` exposes the shared native resolve, label, working,
+held (work waits only for a plugin hold such as the concurrency limit) and
+attention-merge functions. Core rows, collapsed activity and the bundled
 Thread List use the same domain implementation; plugins do not maintain their
 own priority table. Stabilization requires the shared contract cases to pass
 through core, SDK and replacement-list consumers, including native attention

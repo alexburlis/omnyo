@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import {
   hasThreadListWorkingActivity,
+  isThreadListWorkHeld,
   strongestThreadWorkSummary,
   resolveThreadStatus,
   threadListIndicatorStateForThread,
@@ -346,7 +347,16 @@ function ThreadTrailingIndicator({
     accessibleLabel,
   } = resolveThreadStatus(state, rowStatus, stopping);
 
-  const tooltip = threadStatusTooltip(accessibleLabel, subagents);
+  const held =
+    (indicatorKind === "runtime" || indicatorKind === "working-draft") &&
+    isThreadListWorkHeld(state);
+
+  const tooltip = threadStatusTooltip(
+    held && accessibleLabel !== null
+      ? `Waiting for a free slot · ${accessibleLabel}`
+      : accessibleLabel,
+    subagents,
+  );
 
   const glyph = (
     <span
@@ -383,6 +393,13 @@ function ThreadTrailingIndicator({
 
   return (
     <>
+      {held ? (
+        <Icon
+          name="Clock"
+          className="pointer-events-none size-3 shrink-0 text-muted-foreground/75"
+          aria-label="Waiting for a free slot under the concurrency limit"
+        />
+      ) : null}
       {indicatorKind === "input-welcome" &&
       hasThreadListWorkingActivity(state) ? (
         <ThreadStatusGlyph
