@@ -4,10 +4,8 @@ import {
   type NewThreadComposerState,
 } from "@/components/promptbox/NewThreadComposer";
 import type { PromptBoxHandle } from "@/components/promptbox/PromptBoxInternal";
-import { useQuickCreateProjectConfig } from "@/hooks/useQuickCreateProject";
 import { useRootComposeProjectId } from "@/lib/root-compose-selection";
-import { useProjectMachineSetup } from "@/views/new-chat/useProjectMachineSetup";
-import { useProviderCliGate } from "@/views/new-chat/useProviderCliGate";
+import { useNewThreadSurfaceOptions } from "@/views/new-chat/useNewThreadSurfaceOptions";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import { usePendingChatSubmission } from "@/views/usePendingChatSubmission";
 
@@ -69,29 +67,20 @@ function LauncherSurface({
   composer: NewThreadComposerState;
   promptBoxRef: RefObject<PromptBoxHandle | null>;
 }) {
-  const providerCliGate = useProviderCliGate({
-    hostId: composer.projectHostId,
-    providerId: composer.selectedProviderId,
-  });
-
-  const machineSetup = useProjectMachineSetup(composer);
-  const createProject = useQuickCreateProjectConfig("select-only");
+  const { dialog, ...surfaceOptions } = useNewThreadSurfaceOptions(composer);
 
   return (
     <div data-new-chat-launcher="" className="p-2">
       {composer.renderPromptBox({
+        ...surfaceOptions,
         id: "new-chat-launcher-prompt",
         autoFocus: true,
         mentionMenuPlacement: "bottom",
-        banner: providerCliGate.banner,
-        blockedReason: providerCliGate.blockedReason,
         allowNoProject: true,
-        createProject,
-        onRequestMachineSetup: machineSetup.request,
         selectionLayout: "dock",
         promptBoxRef,
       })}
-      {machineSetup.dialog}
+      {dialog}
     </div>
   );
 }

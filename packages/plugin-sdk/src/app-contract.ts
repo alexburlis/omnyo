@@ -4145,6 +4145,13 @@ export interface NewThreadComposerProps {
    * "document" grows with its content and defers scrolling to the page.
    */
   layout?: "contained" | "document";
+  /**
+   * Where the project, environment, branch, permission and model choices sit.
+   * "footer" (default) puts the project and environment chips in a row under
+   * the prompt box; "dock" keeps every choice inside the prompt box, like the
+   * New chat launcher. Hosts without dock support render "footer".
+   */
+  experimental_selectionLayout?: "footer" | "dock";
   /** Bump to focus the editor. */
   focusRequest?: number;
   className?: string;

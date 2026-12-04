@@ -253,6 +253,8 @@ type ParsedEnvironment = ReturnType<typeof parseEnvironmentValue>;
 
 export interface NewThreadComposerState {
   projectId: string;
+  /** Changes the project as the project picker does, moving attachments along. */
+  selectProject: (projectId: string) => Promise<void>;
   isProjectless: boolean;
   projects: readonly SidebarProject[] | undefined;
   sidebarNavigationError: boolean;
@@ -2689,6 +2691,7 @@ export function NewThreadComposer({
       render={children}
       state={{
         projectId,
+        selectProject: handleProjectChange,
         isProjectless,
         projects,
         sidebarNavigationError: sidebarNavigationQuery.isError,

@@ -14,6 +14,7 @@ import { stubMatchMedia } from "@/test/mocks/browser-apis";
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
 import type { PromptDraftState } from "@omnyo/client-core";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   PluginComposerHostProvider,
@@ -79,10 +80,12 @@ function renderComposer(
     compactViewport = false,
     submission,
     send = async () => {},
+    inDialog = false,
   }: {
     compactViewport?: boolean;
     submission?: PromptBoxSubmissionConfig;
     send?: () => Promise<void>;
+    inDialog?: boolean;
   } = {},
 ) {
   const submitDraft = vi.fn((_draft: PromptDraftState) => send());
@@ -148,11 +151,22 @@ function renderComposer(
     );
   }
 
+  function DialogHarness() {
+    const [open, setOpen] = useState(true);
+
+    return (
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent onOpenAutoFocus={(event) => event.preventDefault()}>
+          <DialogTitle>Change this part of Omnyo</DialogTitle>
+          <Harness />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   render(
     <CompactViewportOverrideProvider isCompactViewport={compactViewport}>
-      <MemoryRouter>
-        <Harness />
-      </MemoryRouter>
+      <MemoryRouter>{inDialog ? <DialogHarness /> : <Harness />}</MemoryRouter>
     </CompactViewportOverrideProvider>,
     { wrapper: TooltipProvider },
   );
@@ -455,6 +469,44 @@ describe("composer suggestion", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
     expect(first.onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  it("dismisses with Escape inside a dialog without closing it, then lets the next Escape close it", async () => {
+    renderComposer("", { inDialog: true });
+    const suggestion = ready();
+
+    const dialog = () =>
+      screen.queryByRole("dialog", { name: "Change this part of Omnyo" });
+
+    publish(suggestion);
+    await screen.findByText("Update the README, then push.");
+
+    fireEvent.keyDown(editorElement(), { key: "Escape" });
+    expect(suggestion.onDismiss).toHaveBeenCalledTimes(1);
+    expect(dialog()).not.toBeNull();
+
+    publish(null);
+    fireEvent.keyDown(editorElement(), { key: "Escape" });
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(suggestion.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets Escape close a dialog while a hidden suggestion is still loading", async () => {
+    renderComposer("", { inDialog: true });
+    const onDismiss = vi.fn();
+
+    const dialog = () =>
+      screen.queryByRole("dialog", { name: "Change this part of Omnyo" });
+
+    publish({ status: "loading", onDismiss });
+    await screen.findByRole("status");
+
+    fireEvent.pointerDown(editorElement());
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+
+    fireEvent.keyDown(editorElement(), { key: "Escape" });
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("hides behind a typed draft, shows a shadow once cleared, and the tagged suggestion after blur", async () => {

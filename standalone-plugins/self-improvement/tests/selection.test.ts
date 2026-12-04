@@ -5,6 +5,7 @@ import {
   captureSelection,
   pickTarget,
   selectionName,
+  selectionSummary,
   visibleText,
   withSelectionContext,
 } from "../selection";
@@ -106,4 +107,153 @@ test("editable element itself never contributes its label or text", () => {
   const selected = captureSelection(editor, "/", null);
   assert.equal(selected.text, "");
   assert.equal(selected.label, "");
+  assert.equal(selected.role, "textbox");
+  assert.equal(selected.name, "");
+  assert.equal(selectionName(selected), "Text field");
+});
+
+function mount(html: string): Element {
+  const host = dom.window.document.createElement("div");
+  host.innerHTML = html;
+  dom.window.document.body.append(host);
+
+  for (const element of [host, ...host.querySelectorAll("*")])
+    element.getBoundingClientRect = () => rect;
+
+  return host;
+}
+
+function find(root: Element, selector: string): Element {
+  const element = root.querySelector(selector);
+  assert(element, selector);
+
+  return element;
+}
+
+test("selection names the role, accessible name and named landmarks around it", () => {
+  const host = mount(
+    '<nav aria-label="Sidebar" data-sidebar-root="" id="radix-:r4:"><section aria-labelledby="threads-heading" data-thread-list="" id="thread-list"><h2 id="threads-heading">Threads</h2><div data-row="" id="row-8f3a9c21d0"><button aria-label="Archive thread" data-archive-button="" data-state="closed"><svg aria-hidden="true"></svg></button></div></section></nav>',
+  );
+
+  const selected = captureSelection(find(host, "button"), "/", null);
+
+  assert.equal(selected.role, "button");
+  assert.equal(selected.name, "Archive thread");
+  assert.deepEqual(selected.context, ["Sidebar", "Threads"]);
+  assert.deepEqual(selected.hooks, [
+    "[data-archive-button]",
+    "[data-row]",
+    "[data-thread-list]",
+    "#thread-list",
+    "[data-sidebar-root]",
+  ]);
+  assert.equal(selectionName(selected), "Archive thread");
+  assert.deepEqual(selectionSummary(selected), {
+    role: "Button",
+    name: "Archive thread",
+    context: "Sidebar › Threads",
+  });
+  host.remove();
+});
+
+test("unnamed elements fall back to their role and nearest named context", () => {
+  const host = mount(
+    '<aside aria-label="Inspector"><section><h3>Details</h3><div class="grid"><div></div></div></section></aside><div id="lonely"></div>',
+  );
+
+  const grid = captureSelection(find(host, ".grid"), "/", null);
+
+  assert.equal(grid.role, "generic");
+  assert.equal(grid.name, "");
+  assert.deepEqual(grid.context, ["Inspector", "Details"]);
+  assert.equal(selectionName(grid), "Element in Details");
+  assert.deepEqual(selectionSummary(grid), {
+    role: "Element",
+    name: null,
+    context: "Inspector › Details",
+  });
+
+  const lonely = captureSelection(find(host, "#lonely"), "/", null);
+  assert.deepEqual(lonely.context, []);
+  assert.equal(selectionName(lonely), "Element");
+  host.remove();
+});
+
+test("context headings come from the element's own section, not from earlier content", () => {
+  const host = mount(
+    '<main aria-label="Thread"><div class="timeline"><div class="message"><div class="prose"><h2>Summary of changes</h2><p>Done.</p></div></div></div><div class="composer"><div class="toolbar"><button class="send">Send</button></div></div><header class="card"><h3>Appearance</h3><p>Theme</p></header><div class="row"><span class="control">Dark</span></div></main>',
+  );
+
+  assert.deepEqual(captureSelection(find(host, ".send"), "/", null).context, ["Thread"]);
+  assert.deepEqual(captureSelection(find(host, ".control"), "/", null).context, [
+    "Thread",
+    "Appearance",
+  ]);
+  host.remove();
+});
+
+test("names come from labelledby, title and alt but never from form values", () => {
+  const host = mount(
+    '<span id="caption">Workspace avatar</span><div role="img" aria-labelledby="caption"></div><img alt="Project icon" src="x.png"><a href="/docs" title="Open docs"></a><label for="search">Search chats</label><input id="search" value="secret query"><input type="checkbox" aria-label="Pinned">',
+  );
+
+  assert.equal(captureSelection(find(host, '[role="img"]'), "/", null).name, "Workspace avatar");
+  const image = captureSelection(find(host, "img"), "/", null);
+  assert.equal(image.role, "img");
+  assert.equal(image.name, "Project icon");
+  const link = captureSelection(find(host, "a"), "/", null);
+  assert.equal(link.role, "link");
+  assert.equal(link.name, "Open docs");
+  const field = captureSelection(find(host, "#search"), "/", null);
+  assert.equal(field.role, "textbox");
+  assert.equal(field.name, "Search chats");
+  assert.doesNotMatch(JSON.stringify(field), /secret query/);
+  assert.equal(captureSelection(find(host, '[type="checkbox"]'), "/", null).role, "checkbox");
+  host.remove();
+});
+
+test("names and context never read editable content through labelledby or headings", () => {
+  const host = mount(
+    '<section aria-labelledby="draft"><div contenteditable="" id="draft"><h2>secret heading</h2>secret draft</div><button class="send" aria-labelledby="draft">Send</button></section>',
+  );
+
+  const selected = captureSelection(find(host, ".send"), "/", null);
+
+  assert.equal(selected.name, "Send");
+  assert.doesNotMatch(JSON.stringify(selected), /secret/);
+  host.remove();
+});
+
+test("selection context sent to the agent includes role, name, context and hooks", () => {
+  const host = mount('<main aria-label="Thread"><button data-send-button="">Send</button></main>');
+
+  const selected = captureSelection(find(host, "button"), "/threads/t", "t");
+
+  const [, context] = withSelectionContext(
+    [{ type: "text", text: "Bigger", mentions: [] }],
+    selected,
+  );
+
+  assert(context?.type === "text");
+  assert(context.text.endsWith(JSON.stringify(selected, null, 2)));
+  assert.equal(selected.role, "button");
+  assert.equal(selected.name, "Send");
+  assert.deepEqual(selected.context, ["Thread"]);
+  assert.deepEqual(selected.hooks, ["[data-send-button]"]);
+  assert.match(context.text, /"role": "button"/);
+  assert.match(context.text, /"hooks": \[\s*"\[data-send-button\]"\s*\]/);
+  host.remove();
+});
+
+test("hooks skip plugin markup, generated ids and noisy state attributes, and stay bounded", () => {
+  const attributes = Array.from({ length: 20 }, (_, index) => `data-hook-${index}=""`).join(" ");
+
+  const host = mount(
+    `<div id=":r1:" data-self-improvement-dialog=""><div id="«r2»"><span ${attributes} data-state="open" id="a1b2c3d4e5f6">x</span></div></div>`,
+  );
+
+  const selected = captureSelection(find(host, "span"), "/", null);
+  assert.equal(selected.hooks.length, 12);
+  assert(selected.hooks.every((hook) => hook.startsWith("[data-hook-")));
+  host.remove();
 });

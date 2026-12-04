@@ -36,6 +36,7 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { EditorView } from "@tiptap/pm/view";
 import {
   createRef,
@@ -1710,12 +1711,15 @@ describe("PromptBoxInternal controlled value sync", () => {
         ownsWindowTopLeft: false,
         navigateInPane: () => undefined,
       });
+
       const props = createPromptBoxProps();
+
       const view = render(
         <PaneContext.Provider value={pane(false)}>
           <PromptBoxInternal {...props} />
         </PaneContext.Provider>,
       );
+
       await waitFor(() =>
         expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
       );
@@ -6626,87 +6630,67 @@ describe("native composer file ownership", () => {
 });
 
 describe("PromptBoxInternal launcher slots", () => {
-  function renderWithCommandMenu() {
+  function renderWithCommandMenuInDialog() {
     const onEscape = vi.fn();
     const promptBoxRef = createRef<PromptBoxHandle>();
 
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          onEscape,
-          value: "/re",
-          typeahead: buildTypeaheadConfig({
-            commandSuggestions: [
-              {
-                kind: "command",
-                name: "review",
-                source: "command",
-                origin: "user",
-                description: null,
-                argumentHint: null,
-              },
-            ],
-          }),
-        })}
-        promptBoxRef={promptBoxRef}
-      />,
-    );
+    function DialogHarness() {
+      const [open, setOpen] = useState(true);
+
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent onOpenAutoFocus={(event) => event.preventDefault()}>
+            <DialogTitle>Change this part of Omnyo</DialogTitle>
+            <PromptBoxInternal
+              {...createPromptBoxProps({
+                onEscape,
+                value: "/re",
+                typeahead: buildTypeaheadConfig({
+                  commandSuggestions: [
+                    {
+                      kind: "command",
+                      name: "review",
+                      source: "command",
+                      origin: "user",
+                      description: null,
+                      argumentHint: null,
+                    },
+                  ],
+                }),
+              })}
+              promptBoxRef={promptBoxRef}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+
+    render(<DialogHarness />);
 
     return { onEscape, promptBoxRef };
   }
 
-  it("dismisses an open menu through the handle and reports whether one was open", async () => {
-    const { promptBoxRef } = renderWithCommandMenu();
+  it("closes an open menu on Escape inside a dialog, then lets the next Escape close the dialog", async () => {
+    const { onEscape, promptBoxRef } = renderWithCommandMenuInDialog();
+
+    const dialog = () =>
+      screen.queryByRole("dialog", { name: "Change this part of Omnyo" });
 
     await focusPromptEnd(promptBoxRef);
     await screen.findByRole("button", { name: "review" });
 
-    let dismissed = false;
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
 
-    act(() => {
-      dismissed = promptBoxRef.current?.dismissMenu() ?? false;
-    });
-
-    expect(dismissed).toBe(true);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "review" })).toBeNull(),
     );
-    expect(promptBoxRef.current?.dismissMenu()).toBe(false);
-  });
+    expect(dialog()).not.toBeNull();
+    expect(document.activeElement).toBe(getPromptEditorElement());
 
-  it("closes only the menu when a dialog's Escape defers to it, then lets the dialog close", async () => {
-    const { onEscape, promptBoxRef } = renderWithCommandMenu();
-    const dialogDismissals = vi.fn();
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
 
-    const dialogEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-
-      if (promptBoxRef.current?.dismissMenu()) return;
-      dialogDismissals();
-    };
-
-    await focusPromptEnd(promptBoxRef);
-    await screen.findByRole("button", { name: "review" });
-    document.addEventListener("keydown", dialogEscape, { capture: true });
-
-    try {
-      fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
-
-      await waitFor(() =>
-        expect(screen.queryByRole("button", { name: "review" })).toBeNull(),
-      );
-      expect(dialogDismissals).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(getPromptEditorElement());
-
-      fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
-
-      expect(dialogDismissals).toHaveBeenCalledOnce();
-      expect(onEscape).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(getPromptEditorElement());
-    } finally {
-      document.removeEventListener("keydown", dialogEscape, { capture: true });
-    }
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(onEscape).not.toHaveBeenCalled();
   });
 
   it("renders the leading slot before the editor and can hide the inline plus menu", () => {

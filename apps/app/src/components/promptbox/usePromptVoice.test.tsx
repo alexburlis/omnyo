@@ -75,7 +75,6 @@ function createPromptRef() {
       insertTypedText: vi.fn(),
       sendVoiceTranscript: vi.fn(),
       playVoiceCompletionTransition: vi.fn(),
-      dismissMenu: vi.fn(() => false),
       openAttachmentPicker: vi.fn(),
       applyPromptAction: vi.fn(),
     } satisfies PromptBoxHandle,

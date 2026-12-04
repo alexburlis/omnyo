@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +8,7 @@ import {
 } from "react";
 import { ZoomableImage } from "./zoomable-image";
 import { createPortal } from "react-dom";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@omnyo/shared-ui/button";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { usePersistentOverlayFocus } from "@omnyo/shared-ui/responsive-overlay";
@@ -163,7 +163,6 @@ export function ImageLightbox({
     closeRef.current = onClose;
   }, [onClose]);
   const requestClose = useCallback(() => closeRef.current(), []);
-  const titleId = useId();
   const scopeProps = usePortalScopeProps();
   useBrowserDimmingOverlay(isVisible);
   usePersistentOverlayFocus({
@@ -256,99 +255,118 @@ export function ImageLightbox({
     );
   }
 
-  return createPortal(
-    <div
-      ref={panelRef}
-      {...scopeProps}
-      data-no-secondary-panel-swipe=""
-      data-no-sidebar-swipe=""
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex h-dvh w-full cursor-zoom-out overflow-hidden items-center justify-center bg-black/70 p-4 outline-none animate-in fade-in-0"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
+  return (
+    <DialogPrimitive.Root
+      open
+      modal={false}
+      onOpenChange={(open) => {
+        if (!open) {
+          requestClose();
         }
       }}
     >
-      <h2 id={titleId} className="sr-only">
-        {title}
-      </h2>
-      {imageSrc ? (
-        <ZoomableImage
-          key={imageSrc}
-          className={
-            hasSteppedImage
-              ? "animate-in fade-in-0 duration-(--motion-duration-fast)"
-              : "animate-in fade-in-0 zoom-in-97"
-          }
-          checkerStyle={IMAGE_TRANSPARENCY_CHECKER_STYLE}
-          placeholderSrc={placeholderSrc}
-          src={imageSrc}
-          alt={imageAlt}
-          onClose={onClose}
-        />
-      ) : (
-        <div
-          role="status"
-          aria-label="Loading image"
-          className="flex size-32 flex-col items-center justify-center gap-2 rounded-xl bg-black/35 text-sm text-white/60 sm:size-48"
+      <DialogPrimitive.Portal container={document.body}>
+        <DialogPrimitive.Content
+          asChild
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            panelRef.current?.focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onInteractOutside={(event) => event.preventDefault()}
         >
-          <Icon name="Loading" className="size-5 animate-spin" />
-          <span>Loading image…</span>
-        </div>
-      )}
-
-      {hasNavigation ? (
-        <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white disabled:pointer-events-auto"
-            onClick={onPrevious}
-            disabled={previousDisabled}
-            aria-label="Previous image"
+          <div
+            ref={panelRef}
+            {...scopeProps}
+            data-no-secondary-panel-swipe=""
+            data-no-sidebar-swipe=""
+            aria-modal="true"
+            tabIndex={-1}
+            className="fixed inset-0 z-50 flex h-dvh w-full cursor-zoom-out overflow-hidden items-center justify-center bg-black/70 p-4 outline-none animate-in fade-in-0"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                onClose();
+              }
+            }}
           >
-            <Icon name="ChevronLeft" className="size-5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white disabled:pointer-events-auto"
-            onClick={onNext}
-            disabled={nextDisabled}
-            aria-label="Next image"
-          >
-            <Icon name="ChevronRight" className="size-5" />
-          </Button>
-        </>
-      ) : null}
+            <DialogPrimitive.Title className="sr-only">
+              {title}
+            </DialogPrimitive.Title>
+            {imageSrc ? (
+              <ZoomableImage
+                key={imageSrc}
+                className={
+                  hasSteppedImage
+                    ? "animate-in fade-in-0 duration-(--motion-duration-fast)"
+                    : "animate-in fade-in-0 zoom-in-97"
+                }
+                checkerStyle={IMAGE_TRANSPARENCY_CHECKER_STYLE}
+                placeholderSrc={placeholderSrc}
+                src={imageSrc}
+                alt={imageAlt}
+                onClose={onClose}
+              />
+            ) : (
+              <div
+                role="status"
+                aria-label="Loading image"
+                className="flex size-32 flex-col items-center justify-center gap-2 rounded-xl bg-black/35 text-sm text-white/60 sm:size-48"
+              >
+                <Icon name="Loading" className="size-5 animate-spin" />
+                <span>Loading image…</span>
+              </div>
+            )}
 
-      {navigationStatus ? (
-        <p
-          role="status"
-          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] max-w-full px-4 text-center text-sm text-white"
-        >
-          {navigationStatus}
-        </p>
-      ) : null}
+            {hasNavigation ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white disabled:pointer-events-auto"
+                  onClick={onPrevious}
+                  disabled={previousDisabled}
+                  aria-label="Previous image"
+                >
+                  <Icon name="ChevronLeft" className="size-5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white disabled:pointer-events-auto"
+                  onClick={onNext}
+                  disabled={nextDisabled}
+                  aria-label="Next image"
+                >
+                  <Icon name="ChevronRight" className="size-5" />
+                </Button>
+              </>
+            ) : null}
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] size-11 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white"
-        onClick={onClose}
-        aria-label="Close image preview"
-      >
-        <Icon name="X" className="size-5" />
-      </Button>
-    </div>,
-    document.body,
-    "image-lightbox-dialog",
+            {navigationStatus ? (
+              <p
+                role="status"
+                className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] max-w-full px-4 text-center text-sm text-white"
+              >
+                {navigationStatus}
+              </p>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] size-11 rounded-full bg-black/45 text-white hover:bg-black/60 hover:text-white"
+              onClick={onClose}
+              aria-label="Close image preview"
+            >
+              <Icon name="X" className="size-5" />
+            </Button>
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

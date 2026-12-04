@@ -5,7 +5,7 @@ export default function plugin(api: PluginApi) {
   async function read(): Promise<Config | null> {
     const stored = await api.storage.kv.get<Config>("config");
 
-    return stored === null ? null : configSchema.parse(stored);
+    return stored === undefined ? null : configSchema.parse(stored);
   }
 
   async function save(config: Config): Promise<Config> {

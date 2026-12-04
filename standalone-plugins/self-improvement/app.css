@@ -24,3 +24,11 @@ html[data-self-improvement-picking] * {
   background: color-mix(in oklab, var(--primary) 10%, transparent);
   pointer-events: none;
 }
+.self-improvement-picked-ring {
+  position: fixed;
+  z-index: 49;
+  border-radius: 3px;
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  pointer-events: none;
+}

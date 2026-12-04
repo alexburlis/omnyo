@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   definePluginApp,
   experimental_NewThreadComposer as NewThreadComposer,
@@ -26,16 +27,27 @@ import {
 import {
   captureSelection,
   pickTarget,
-  selectionName,
+  selectionSummary,
   withSelectionContext,
   type Selection,
 } from "./selection";
 import { Button } from "@omnyo/shared-ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@omnyo/shared-ui/dialog";
+import { Card } from "@omnyo/shared-ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@omnyo/shared-ui/dialog";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import "./app.css";
 
 const icon = "self-improvement/improve";
+
+/** `getPluginConfigurationRoutePath({ pluginId: "self-improvement" })`, where Chat defaults lives. */
+const settingsPath = "/settings/plugins/self-improvement";
 
 const blockedEvents = ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"];
 
@@ -43,7 +55,13 @@ const gestureEvents = [...blockedEvents, "pointerup", "click"];
 
 type Picking = { kind: "picking"; hint: HTMLElement; trigger: Element | null };
 
-type Draft = { kind: "draft"; selection: Selection; pick: number; session: string };
+type Draft = {
+  kind: "draft";
+  selection: Selection;
+  element: Element;
+  pick: number;
+  session: string;
+};
 
 type PickerState = { kind: "idle" } | Picking | Draft;
 
@@ -86,7 +104,13 @@ function pickAgain() {
   footer?.open();
 }
 
+/** Escape, click outside, the X or "Open settings": the typed request and attachments stay for the next pick. */
 function closeDraft() {
+  publish({ kind: "idle" });
+}
+
+/** After a successful send the next pick starts with an empty draft. */
+function closeDraftAfterSend() {
   session = crypto.randomUUID();
   publish({ kind: "idle" });
 }
@@ -106,9 +130,10 @@ function swallowGesture() {
 
 function pick(element: Element, threadId: string | null) {
   try {
-    const selection = captureSelection(pickTarget(element), location.pathname, threadId);
+    const target = pickTarget(element);
+    const selection = captureSelection(target, location.pathname, threadId);
     picks += 1;
-    publish({ kind: "draft", selection, pick: picks, session });
+    publish({ kind: "draft", selection, element: target, pick: picks, session });
     footer?.close();
   } catch (cause) {
     toast.error(cause instanceof Error ? cause.message : "Could not select this element.");
@@ -273,9 +298,10 @@ function PickerLayer({ picking }: { picking: Picking }) {
   );
 }
 
-function useDefaults(active: boolean): DefaultsState {
+function useDefaults(active: boolean) {
   const rpc = useRpc<typeof rpcContract>();
   const [defaults, dispatch] = useReducer(transitionDefaults, active, initialDefaultsState);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!active) {
@@ -296,28 +322,71 @@ function useDefaults(active: boolean): DefaultsState {
     return () => {
       current = false;
     };
-  }, [active, rpc]);
+  }, [active, rpc, attempt]);
 
-  return defaults;
+  return { defaults, reload: () => setAttempt((count) => count + 1) };
 }
 
-function DraftComposer({ draft, defaults }: { draft: Draft; defaults: DefaultsState }) {
+type SelectionLayout = "footer" | "dock";
+
+function ComposerNotice({
+  message,
+  tone,
+  action,
+}: {
+  message: string;
+  tone: "muted" | "destructive";
+  action: { label: string; run: () => void } | null;
+}) {
+  return (
+    <div className="flex min-h-8 items-center gap-2 text-sm">
+      <p
+        role={tone === "destructive" ? "alert" : "status"}
+        className={tone === "destructive" ? "text-destructive-text" : "text-muted-foreground"}
+      >
+        {message}
+      </p>
+      {action && (
+        <Button size="xs" variant="soft" className="shrink-0" onClick={action.run}>
+          {action.label}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function DraftComposer({
+  draft,
+  defaults,
+  reload,
+  selectionLayout,
+}: {
+  draft: Draft;
+  defaults: DefaultsState;
+  reload: () => void;
+  selectionLayout: SelectionLayout;
+}) {
   const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
+  const navigateToPath = navigate.experimental_navigateToPath;
 
   switch (defaults.kind) {
     case "idle":
     case "loading":
       return (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading…
-        </p>
+        <div
+          role="status"
+          aria-label="Loading"
+          className={`border border-border bg-surface-recessed ${selectionLayout === "dock" ? "h-[120px] rounded-[14px]" : "h-[132px] rounded-[20px]"}`}
+        />
       );
     case "failed":
       return (
-        <p role="alert" className="text-sm text-destructive">
-          {defaults.error}
-        </p>
+        <ComposerNotice
+          tone="destructive"
+          message="Couldn’t load your Customizer defaults."
+          action={{ label: "Try again", run: reload }}
+        />
       );
     case "loaded": {
       const { config, targets } = defaults;
@@ -325,15 +394,28 @@ function DraftComposer({ draft, defaults }: { draft: Draft; defaults: DefaultsSt
 
       if (config !== null && !target)
         return (
-          <p role="alert" className="text-sm">
-            Choose an available folder in Settings → Plugins → Omnyo Customizer.
-          </p>
+          <ComposerNotice
+            tone="muted"
+            message="Choose an available folder for Customizer chats."
+            action={
+              navigateToPath
+                ? {
+                    label: "Open settings",
+                    run: () => {
+                      closeDraft();
+                      navigateToPath(settingsPath);
+                    },
+                  }
+                : null
+            }
+          />
         );
 
       return (
         <NewThreadComposer
           draftKey={`improve-${draft.session}`}
           layout="document"
+          experimental_selectionLayout={selectionLayout}
           defaultProjectId={target?.projectId}
           defaultEnvironment={target ? { type: "reuse", environmentId: target.id } : undefined}
           defaultProviderId={config?.providerId}
@@ -349,7 +431,7 @@ function DraftComposer({ draft, defaults }: { draft: Draft; defaults: DefaultsSt
                 input: withSelectionContext(request.input, draft.selection),
               });
 
-              closeDraft();
+              closeDraftAfterSend();
               navigate.toThread(result.id);
             } catch (cause) {
               toast.error("Could not start the chat. Try again.");
@@ -365,7 +447,95 @@ function DraftComposer({ draft, defaults }: { draft: Draft; defaults: DefaultsSt
   }
 }
 
-function ImproveDialog({ draft, defaults }: { draft: Draft | null; defaults: DefaultsState }) {
+function SelectionRow({ selection }: { selection: Selection }) {
+  const summary = selectionSummary(selection);
+
+  return (
+    <Card
+      variant="recessed"
+      title={`<${selection.tag}> · ${selection.rect.width}×${selection.rect.height}`}
+      className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-3 text-sm"
+    >
+      <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      {summary.name === null ? (
+        <span className="min-w-0 truncate text-foreground">{summary.role}</span>
+      ) : (
+        <>
+          <span className="shrink-0 text-xs text-muted-foreground">{summary.role}</span>
+          <span className="min-w-0 truncate text-foreground">{summary.name}</span>
+        </>
+      )}
+      {summary.context !== null && (
+        <span className="min-w-0 shrink-[100] truncate text-muted-foreground">
+          in {summary.context}
+        </span>
+      )}
+      <Button size="xs" variant="soft" className="ml-auto shrink-0" onClick={pickAgain}>
+        Pick again
+      </Button>
+    </Card>
+  );
+}
+
+/** Keeps the picked element outlined above the dialog scrim (z 48) and below the dialog (z 50). */
+function PickedElementRing({ element }: { element: Element }) {
+  const [rect, setRect] = useState<DOMRect | null>(null);
+
+  useEffect(() => {
+    let frame = 0;
+
+    const measure = () => {
+      frame = 0;
+      setRect(element.isConnected ? element.getBoundingClientRect() : null);
+    };
+
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(measure);
+    };
+
+    const controller = new AbortController();
+    const observer = new ResizeObserver(schedule);
+
+    observer.observe(element);
+    window.addEventListener("scroll", schedule, {
+      capture: true,
+      passive: true,
+      signal: controller.signal,
+    });
+    window.addEventListener("resize", schedule, { signal: controller.signal });
+    measure();
+
+    return () => {
+      observer.disconnect();
+      controller.abort();
+
+      if (frame !== 0) cancelAnimationFrame(frame);
+    };
+  }, [element]);
+
+  if (rect === null || (rect.width === 0 && rect.height === 0)) return null;
+
+  return createPortal(
+    <div
+      aria-hidden
+      className="self-improvement-picked-ring"
+      style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+    />,
+    document.body,
+  );
+}
+
+function ImproveDialog({
+  draft,
+  defaults,
+  reload,
+}: {
+  draft: Draft | null;
+  defaults: DefaultsState;
+  reload: () => void;
+}) {
+  const isCompact = useIsCompactViewport();
+
   return (
     <Dialog
       open={draft !== null}
@@ -374,43 +544,43 @@ function ImproveDialog({ draft, defaults }: { draft: Draft | null; defaults: Def
       }}
     >
       <DialogContent
-        aria-describedby={undefined}
-        className="max-w-2xl gap-3"
+        overlayClassName="z-[48]"
+        className={isCompact ? "gap-3" : "top-[16%] max-w-[620px] translate-y-0 gap-3 p-4"}
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>Change this part of Omnyo</DialogTitle>
+          <DialogTitle className="pr-8">Change this part of Omnyo</DialogTitle>
+          <DialogDescription>Sending starts a new chat that makes this change.</DialogDescription>
         </DialogHeader>
         {draft && (
           <>
-            <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pr-1 pl-3 text-sm">
-              <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <code className="shrink-0 font-mono text-xs text-muted-foreground">
-                {`<${draft.selection.tag}>`}
-              </code>
-              <span className="min-w-0 flex-1 truncate">
-                {selectionName(draft.selection) || "No visible text"}
-              </span>
-              <Button variant="ghost" size="sm" onClick={pickAgain}>
-                Pick again
-              </Button>
-            </div>
-            <DraftComposer draft={draft} defaults={defaults} />
+            <SelectionRow selection={draft.selection} />
+            <DraftComposer
+              draft={draft}
+              defaults={defaults}
+              reload={reload}
+              selectionLayout={isCompact ? "footer" : "dock"}
+            />
           </>
         )}
       </DialogContent>
+      {draft && !isCompact && <PickedElementRing element={draft.element} />}
     </Dialog>
   );
 }
 
 function Overlay() {
   const picker = usePicker();
-  const defaults = useDefaults(picker.kind !== "idle");
+  const { defaults, reload } = useDefaults(picker.kind !== "idle");
 
   return (
     <>
       {picker.kind === "picking" && <PickerLayer picking={picker} />}
-      <ImproveDialog draft={picker.kind === "draft" ? picker : null} defaults={defaults} />
+      <ImproveDialog
+        draft={picker.kind === "draft" ? picker : null}
+        defaults={defaults}
+        reload={reload}
+      />
     </>
   );
 }
@@ -548,7 +718,7 @@ function initialConfig(saved: Config | null, targets: Target[]): Config {
 }
 
 function Settings() {
-  const defaults = useDefaults(true);
+  const { defaults } = useDefaults(true);
 
   switch (defaults.kind) {
     case "idle":

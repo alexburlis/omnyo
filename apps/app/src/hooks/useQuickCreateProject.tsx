@@ -215,8 +215,14 @@ export function useQuickCreateProjectController(): QuickCreateProjectController 
   return quickCreateProject;
 }
 
+/**
+ * New-project entry for a project picker. `onCreated` runs after a
+ * "select-only" creation succeeds, for a picker whose selection is not the New
+ * chat selection that creation already updates.
+ */
 export function useQuickCreateProjectConfig(
   afterCreate: QuickCreateAfterCreate,
+  onCreated?: (project: Pick<ProjectResponse, "id" | "name">) => void,
 ): ProjectSelectorCreateProjectConfig {
   const {
     isAvailable,
@@ -229,7 +235,9 @@ export function useQuickCreateProjectConfig(
     () => ({
       onCreate:
         afterCreate === "select-only"
-          ? openCreateDialogSelectOnly
+          ? () => {
+              openCreateDialogSelectOnly(onCreated);
+            }
           : openCreateDialog,
       disabled: !isAvailable || isCreating,
       isCreating,
@@ -238,6 +246,7 @@ export function useQuickCreateProjectConfig(
       afterCreate,
       isAvailable,
       isCreating,
+      onCreated,
       openCreateDialog,
       openCreateDialogSelectOnly,
     ],

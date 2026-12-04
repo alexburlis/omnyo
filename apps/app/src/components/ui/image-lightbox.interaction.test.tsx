@@ -9,11 +9,13 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { ImageLightbox } from "./image-lightbox";
 import { useHorizontalDismissDrag } from "./use-horizontal-dismiss-drag";
 
-function Preview() {
+function Preview({ onClose }: { onClose?: () => void } = {}) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
 
@@ -29,7 +31,10 @@ function Preview() {
         hasMultipleImages
         onPrevious={() => setIndex(0)}
         onNext={() => setIndex(1)}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          onClose?.();
+          setOpen(false);
+        }}
       />
     </>
   );
@@ -311,3 +316,135 @@ it("renders placeholderSrc immediately behind the original until onLoad fires", 
   expect(dialog.querySelector('img[aria-hidden="true"]')).toBeNull();
   expect(fullImage.className).not.toContain("opacity-0");
 });
+
+function DialogWithLightbox({ onClose }: { onClose?: () => void }) {
+  const [dialogOpen, setDialogOpen] = useState(true);
+
+  return (
+    <>
+      <output data-testid="parent-dialog-state">
+        {dialogOpen ? "open" : "closed"}
+      </output>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent overlayClassName="test-parent-dialog-overlay">
+          <DialogTitle>Change this part</DialogTitle>
+          <Preview onClose={onClose} />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function renderInsideDialog(isCompactViewport: boolean, onClose?: () => void) {
+  return render(
+    <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
+      <DialogWithLightbox onClose={onClose} />
+    </CompactViewportOverrideProvider>,
+  );
+}
+
+function getEffectivePointerEvents(element: HTMLElement): string {
+  for (
+    let current: HTMLElement | null = element;
+    current !== null;
+    current = current.parentElement
+  ) {
+    if (current.style.pointerEvents !== "") {
+      return current.style.pointerEvents;
+    }
+  }
+
+  return "auto";
+}
+
+function clickAsBrowser(element: HTMLElement) {
+  const overlay = document.querySelector<HTMLElement>(
+    ".test-parent-dialog-overlay",
+  );
+
+  const target =
+    getEffectivePointerEvents(element) === "none" && overlay !== null
+      ? overlay
+      : element;
+
+  fireEvent.pointerDown(target);
+  fireEvent.mouseDown(target);
+  fireEvent.pointerUp(target);
+  fireEvent.mouseUp(target);
+  fireEvent.click(target);
+}
+
+async function openLightboxInsideDialog(
+  isCompactViewport: boolean,
+  onClose?: () => void,
+) {
+  renderInsideDialog(isCompactViewport, onClose);
+
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  });
+  const trigger = await screen.findByRole("button", { name: "Open image" });
+  trigger.focus();
+  clickAsBrowser(trigger);
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  });
+
+  return screen.getByRole("dialog", { name: "Image preview" });
+}
+
+it("closes only the lightbox when its controls are clicked inside a modal dialog", async () => {
+  const onClose = vi.fn();
+  const lightbox = await openLightboxInsideDialog(false, onClose);
+  clickAsBrowser(screen.getByRole("img", { name: "Image 0" }));
+  expect(screen.getByRole("dialog", { name: "Image preview" })).toBeTruthy();
+  clickAsBrowser(screen.getByRole("button", { name: "Next image" }));
+  expect(screen.getByRole("img", { name: "Image 1" })).toBeTruthy();
+  clickAsBrowser(screen.getByRole("button", { name: "Close image preview" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog", { name: "Image preview" })).toBeNull();
+  expect(screen.getByTestId("parent-dialog-state").textContent).toBe("open");
+  expect(getEffectivePointerEvents(lightbox)).not.toBe("none");
+
+  clickAsBrowser(screen.getByRole("button", { name: "Open image" }));
+  clickAsBrowser(screen.getByRole("dialog", { name: "Image preview" }));
+  expect(onClose).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog", { name: "Image preview" })).toBeNull();
+  expect(screen.getByTestId("parent-dialog-state").textContent).toBe("open");
+});
+
+it.each([
+  ["a modal dialog", false],
+  ["a compact drawer", true],
+])(
+  "keeps focus in the lightbox and closes only it on Escape inside %s",
+  async (_label, isCompactViewport) => {
+    const onClose = vi.fn();
+    const lightbox = await openLightboxInsideDialog(isCompactViewport, onClose);
+    expect(lightbox.contains(document.activeElement)).toBe(true);
+
+    for (const shiftKey of [false, false, false, true, true, true]) {
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Tab",
+        shiftKey,
+      });
+      expect(lightbox.contains(document.activeElement)).toBe(true);
+    }
+
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Image preview" })).toBeNull();
+    expect(screen.getByTestId("parent-dialog-state").textContent).toBe("open");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open image" }),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    expect(screen.getByTestId("parent-dialog-state").textContent).toBe(
+      "closed",
+    );
+  },
+);

@@ -547,7 +547,6 @@ export interface PromptBoxHandle {
   sendVoiceTranscript: (text: string) => void;
   getTextBeforeCursor: () => string | undefined;
   playVoiceCompletionTransition: () => Promise<void>;
-  dismissMenu: () => boolean;
   openAttachmentPicker: () => void;
   applyPromptAction: (action: PromptBoxAction) => void;
 }
@@ -3277,12 +3276,6 @@ export function PromptBoxInternal({
       sendVoiceTranscript,
       getTextBeforeCursor,
       playVoiceCompletionTransition,
-      dismissMenu: () => {
-        if (!composerMenuOpen) return false;
-        dismissComposerMenu(true);
-
-        return true;
-      },
       openAttachmentPicker: () => {
         if (onAttachFiles) attachmentInputRef.current?.click();
       },
@@ -3291,8 +3284,6 @@ export function PromptBoxInternal({
     [
       applyPromptAction,
       capturePromptBoxHeight,
-      composerMenuOpen,
-      dismissComposerMenu,
       focusEnd,
       getTextBeforeCursor,
       insertTextAtCursor,
@@ -4054,6 +4045,67 @@ export function PromptBoxInternal({
 
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [cancelVoiceInput, showVoiceActionGroup, voice]);
+
+  /**
+   * A surrounding Radix layer (dialog, sheet) dismisses itself on Escape from
+   * a document capture listener, before the editor's bubbling key handlers
+   * run. Window capture runs first, so an open composer menu or a visible
+   * suggestion takes this Escape and the layer takes the next one.
+   */
+  const suggestionTakesEscape = suggestion !== null && suggestionVisible;
+  const voiceTakesEscape = showVoiceActionGroup && voice !== undefined;
+
+  useEffect(() => {
+    if (voiceTakesEscape || (!composerMenuOpen && !suggestionTakesEscape)) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented ||
+        !(event.target instanceof Node)
+      ) {
+        return;
+      }
+
+      if (composerMenuOpen) {
+        if (!formRef.current?.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dismissComposerMenu(true);
+
+        return;
+      }
+
+      if (
+        suggestion === null ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !editorRef.current?.view.dom.contains(event.target)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      suggestion.onDismiss();
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [
+    composerMenuOpen,
+    dismissComposerMenu,
+    suggestion,
+    suggestionTakesEscape,
+    voiceTakesEscape,
+  ]);
 
   const suggestionCard =
     suggestionCardMode && suggestionVisible && suggestion !== null ? (

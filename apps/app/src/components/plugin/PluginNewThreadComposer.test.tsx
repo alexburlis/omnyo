@@ -56,6 +56,7 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { appQueryClient } from "@/lib/app-query-client";
+import { registerComposerFileDrop } from "@/lib/chat-file-drop";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { makeProjectWithThreadsResponse } from "@/test/fixtures/projects";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
@@ -131,6 +132,11 @@ const mocks = vi.hoisted(() => {
       | undefined,
     modelSessionOptions: undefined as ThreadSessionOption[] | undefined,
     localHostProbe: false,
+    providerCliStatus: undefined as Record<string, unknown> | undefined,
+    /** `onCreated` callbacks of opened New project dialogs, newest last. */
+    projectCreations: [] as Array<
+      ((project: { id: string; name: string }) => void) | undefined
+    >,
     defaultThreadMachineId: (): string | null => null,
     executionOptionsArgs: new Array<{
       enabled?: boolean;
@@ -349,7 +355,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemProviders: () => ({ data: undefined }),
   useSystemProviderStates: () => ({ data: undefined, isPending: false }),
   useKnownProviderModelCatalogScope: () => undefined,
-  useHostProviderCliStatus: () => ({ data: undefined }),
+  useHostProviderCliStatus: () => ({ data: mocks.providerCliStatus }),
   useSystemConfig: () => {
     useServerDataSubscription();
 
@@ -535,8 +541,13 @@ vi.mock("@/hooks/useCommandSuggestions", () => ({
 }));
 
 vi.mock("@/hooks/useQuickCreateProject", () => ({
-  useQuickCreateProjectConfig: () => ({
-    onCreate: vi.fn(),
+  useQuickCreateProjectConfig: (
+    _afterCreate: string,
+    onCreated?: (project: { id: string; name: string }) => void,
+  ) => ({
+    onCreate: () => {
+      mocks.projectCreations.push(onCreated);
+    },
     disabled: true,
     isCreating: false,
   }),
@@ -864,6 +875,7 @@ function resetComposerTestEnvironment(
   mocks.modelsLoading = false;
   mocks.permissionCeiling = undefined;
   mocks.localHostProbe = false;
+  mocks.providerCliStatus = undefined;
   mocks.defaultThreadMachineId = () => null;
   appQueryClient.clear();
   mocks.executionOptionsArgs = [];
@@ -3957,5 +3969,132 @@ describe("NewThreadComposer setSelection", () => {
     expect(
       window.localStorage.getItem("omnyo.promptbox.permission-mode"),
     ).toBeNull();
+  });
+});
+
+describe("PluginNewThreadComposer parity with the New chat launcher", () => {
+  beforeEach(() => {
+    resetComposerTestEnvironment();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function renderPluginComposer(
+    props: { experimental_selectionLayout?: "footer" | "dock" } = {},
+  ) {
+    return render(
+      <PluginNewThreadComposer
+        draftKey="launcher-parity"
+        defaultProjectId={STORED_REQUEST.projectId}
+        defaultProviderId="codex"
+        defaultEnvironment={STORED_REQUEST.environment}
+        onSubmit={() => undefined}
+        {...props}
+      />,
+      { router: true },
+    );
+  }
+
+  it("keeps the selection footer unless the plugin asks for the dock", () => {
+    renderPluginComposer();
+    expect(latestPromptBoxProps().dock).toBeUndefined();
+
+    cleanup();
+    mocks.promptBoxProps.length = 0;
+
+    renderPluginComposer({ experimental_selectionLayout: "dock" });
+    expect(latestPromptBoxProps().dock).toBeDefined();
+  });
+
+  it("shows the provider CLI install banner and blocks sending until it is installed", async () => {
+    mocks.providerCliStatus = {
+      codex: {
+        displayName: "Codex",
+        executableName: "codex",
+        executablePath: null,
+        installed: false,
+        installSource: "notInstalled",
+        currentVersion: null,
+        latestVersion: null,
+        minimumSupportedVersion: null,
+        npmPackageName: null,
+        npmGlobalPackageVersion: null,
+        installAction: null,
+        needsUpdate: false,
+        versionUnsupported: false,
+      },
+    };
+
+    renderPluginComposer();
+
+    await waitFor(() => {
+      expect(latestPromptBoxProps().disabledReason).toBe(
+        "Install Codex before starting a thread.",
+      );
+    });
+    expect(latestPromptBoxProps().disabled).toBe(true);
+    expect(screen.getByText("Codex not installed")).toBeTruthy();
+  });
+
+  it("offers a new project in the project picker and machine setup in the environment picker", async () => {
+    renderPluginComposer();
+
+    await waitFor(() => {
+      expect(
+        latestPromptBoxProps().modeConfig.environment.onRequestMachineSetup,
+      ).toBeTypeOf("function");
+    });
+    expect(latestPromptBoxProps().project.createProject).toMatchObject({
+      isCreating: false,
+    });
+  });
+
+  it("selects a project created from its project picker in this composer", async () => {
+    mocks.projectCreations.length = 0;
+    renderPluginComposer();
+
+    await waitFor(() => {
+      expect(latestPromptBoxProps().project.value).toBe("proj_1");
+    });
+    act(() => {
+      latestPromptBoxProps().project.createProject.onCreate();
+    });
+
+    const onCreated = mocks.projectCreations.at(-1);
+
+    expect(onCreated).toBeTypeOf("function");
+    await act(async () => {
+      onCreated?.({ id: "proj_2", name: "Second project" });
+    });
+    await waitFor(() => {
+      expect(latestPromptBoxProps().project.value).toBe("proj_2");
+    });
+  });
+
+  it("attaches a file dropped anywhere on the composer area to its prompt box", () => {
+    renderPluginComposer();
+    const surface = screen.getByTestId("new-thread-prompt-box").parentElement;
+    expect(surface).not.toBeNull();
+
+    const form = document.createElement("form");
+    form.setAttribute("data-promptbox", "");
+    surface!.append(form);
+    const dropped: File[][] = [];
+
+    const unregister = registerComposerFileDrop(form, (files) => {
+      dropped.push(files);
+    });
+
+    const file = new File(["shot"], "shot.png", { type: "image/png" });
+
+    fireEvent.drop(surface!, {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+
+    unregister();
+    expect(dropped).toEqual([[file]]);
   });
 });

@@ -1053,6 +1053,7 @@ function TestNewThreadComposer({
   initialPrompt,
   placeholder,
   layout = "contained",
+  experimental_selectionLayout: selectionLayout = "footer",
   focusRequest,
   className,
   draftKey,
@@ -1075,6 +1076,7 @@ function TestNewThreadComposer({
           : JSON.stringify(defaultEnvironment)
       }
       data-layout={layout}
+      data-selection-layout={selectionLayout}
       data-focus-request={focusRequest ?? 0}
       data-draft-key={draftKey ?? ""}
       className={className}

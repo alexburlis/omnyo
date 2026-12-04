@@ -25,7 +25,6 @@ import { NewChatLauncherOverlay } from "./NewChatLauncherOverlay";
 import { newChatLauncherAtom, openNewChatLauncher } from "./new-chat-launcher";
 
 const mocks = vi.hoisted(() => ({
-  dismissMenu: vi.fn(() => false),
   dispatch: vi.fn<
     (command: KeyboardCommandId, target: EventTarget | null) => boolean
   >(() => false),
@@ -55,7 +54,6 @@ vi.mock("./LazyLauncherComposer", () => {
       sendVoiceTranscript: vi.fn(),
       getTextBeforeCursor: vi.fn(),
       playVoiceCompletionTransition: vi.fn(async () => {}),
-      dismissMenu: mocks.dismissMenu,
       openAttachmentPicker: vi.fn(),
       applyPromptAction: vi.fn(),
     };
@@ -178,18 +176,12 @@ describe("NewChatLauncherOverlay", () => {
     ).not.toBeNull();
   });
 
-  it("closes an open composer menu on Escape before closing itself", () => {
+  it("closes on Escape from the editor", () => {
     const { store } = renderOverlay();
     const editor = screen.getByRole("textbox", { name: "Launcher editor" });
 
-    mocks.dismissMenu.mockReturnValueOnce(true);
     fireEvent.keyDown(editor, { key: "Escape" });
 
-    expect(store.get(newChatLauncherAtom).open).toBe(true);
-
-    fireEvent.keyDown(editor, { key: "Escape" });
-
-    expect(mocks.dismissMenu).toHaveBeenCalledTimes(2);
     expect(store.get(newChatLauncherAtom).open).toBe(false);
   });
 

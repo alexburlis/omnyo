@@ -226,15 +226,20 @@ className? }` —
   Never hand-roll a textarea + "Start thread" button. Props:
   `{ onSubmit, defaultProjectId?, defaultProviderId?, defaultModel?,
 defaultReasoningLevel?, defaultServiceTier?, defaultPermissionMode?,
-defaultEnvironment?, initialPrompt?, placeholder?, layout?, focusRequest?,
-className?, draftKey? }` — the `default*` props are SEEDS, not controlled
+defaultEnvironment?, initialPrompt?, placeholder?, layout?,
+experimental_selectionLayout?, focusRequest?, className?, draftKey? }` — the `default*` props are SEEDS, not controlled
   values: the user can change every one, and each takes precedence over the
   project's remembered defaults when provided. They are value-compared each
   render; changing any of them after mount re-seeds every selection
   (including ones the user touched), so switching between two saved records
   in one mounted composer reloads that record's values. `initialPrompt`
   seeds the draft only while it is still empty; `layout` is `"contained"`
-  (default) or `"document"` like `ThreadChat`; `focusRequest` is a
+  (default) or `"document"` like `ThreadChat`;
+  `experimental_selectionLayout` is `"footer"` (default: project and
+  environment chips in a row under the prompt box) or `"dock"` (every choice
+  inside the prompt box, like the New chat launcher; suits a dialog on a
+  regular viewport); the composer also shows the provider-CLI, machine-setup
+  and new-project controls the launcher shows; `focusRequest` is a
   change-detected nonce that focuses the editor; `draftKey` picks where the
   draft persists (default: a key scoped to your plugin).
 

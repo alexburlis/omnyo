@@ -110,7 +110,10 @@ export const chatFileDropSurfaceProps = {
     if (form === null) return;
 
     if (event.defaultPrevented) {
-      if (!(event.target instanceof Node && form.contains(event.target)))
+      if (
+        highlight?.element === form &&
+        !(event.target instanceof Node && form.contains(event.target))
+      )
         clearFileDropHighlight();
 
       return;

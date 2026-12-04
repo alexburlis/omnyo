@@ -171,9 +171,6 @@ export function NewChatLauncherOverlay() {
           promptBoxRef.current?.insertTypedText(typedAhead.current);
           typedAhead.current = "";
         }}
-        onEscapeKeyDown={(event) => {
-          if (promptBoxRef.current?.dismissMenu()) event.preventDefault();
-        }}
         onCloseAutoFocus={(event) => {
           if (closeReason.current === "opened") event.preventDefault();
         }}
