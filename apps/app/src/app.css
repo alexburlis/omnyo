@@ -1955,8 +1955,23 @@
   --omnyo-rail-surface: var(--material-drawer-surface);
 }
 
+/* Drags and the trigger drive this layer's opacity (marked by
+   data-vaul-animate="false"), so the blur fades in and out with it. A closed,
+   idle drawer drops the filter so no full-screen blur sits over the page. */
+[data-sidebar-mobile-backdrop]:is(
+  [data-state="open"],
+  [data-vaul-animate="false"]
+) {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
 @media (prefers-reduced-transparency: reduce) {
-  [data-sidebar="panel"][data-vaul-drawer-direction] {
+  [data-sidebar="panel"][data-vaul-drawer-direction],
+  [data-sidebar-mobile-backdrop]:is(
+    [data-state="open"],
+    [data-vaul-animate="false"]
+  ) {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }

@@ -54,3 +54,33 @@ describe("app.css sidebar drag cursor", () => {
     expect(block).toMatch(/cursor:\s*grabbing !important;/);
   });
 });
+
+describe("app.css mobile drawer backdrop", () => {
+  const flatCss = css.replace(/\s+/g, " ");
+
+  /**
+   * The trigger animates the backdrop with data-vaul-animate="false" before
+   * data-state turns "open", so both states must carry the blur.
+   */
+  const BLURRED_BACKDROP =
+    '[data-sidebar-mobile-backdrop]:is( [data-state="open"], [data-vaul-animate="false"] )';
+
+  it("blurs the page while the drawer is open or its opacity is being driven", () => {
+    const rule = flatCss
+      .split(`${BLURRED_BACKDROP} {`)[1]
+      ?.split("}")[0]
+      ?.replace(/\s+/g, "");
+
+    expect(rule).toContain("-webkit-backdrop-filter:blur(");
+    expect(rule).toMatch(/(^|;)backdrop-filter:blur\(/);
+  });
+
+  it("drops the backdrop blur under Reduce Transparency", () => {
+    const reduced = flatCss.match(
+      /@media \(prefers-reduced-transparency: reduce\) \{(.*?)\} \}/,
+    )?.[1];
+
+    expect(reduced).toContain(`, ${BLURRED_BACKDROP} {`);
+    expect(reduced).toContain("backdrop-filter: none;");
+  });
+});
