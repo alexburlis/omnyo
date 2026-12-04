@@ -72,7 +72,11 @@ describe("/api/v1/boot", () => {
 
     try {
       const responses = await Promise.all(
-        Array.from({ length: 4 }, () => fetch(`${server.baseUrl}/api/v1/boot`)),
+        Array.from({ length: 4 }, () =>
+          fetch(`${server.baseUrl}/api/v1/boot`, {
+            headers: { "x-omnyo-local-token": server.localAuthToken },
+          }),
+        ),
       );
 
       for (const response of responses) {

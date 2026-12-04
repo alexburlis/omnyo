@@ -5,6 +5,7 @@ import {
   toDevProcessEnv,
   type DevInstanceConfig,
 } from "@omnyo/config/runtime";
+import { readLocalAuthTokenSync } from "@omnyo/config/local-auth";
 import { runScriptProcess } from "../lib/process-helpers.js";
 import { repoRoot, runMainIfEntrypoint } from "../lib/script-entry.js";
 import {
@@ -130,10 +131,23 @@ function formatConfig(
       ? config.serverUrl
       : `http://localhost:${config.ports.appPort}`;
 
+  const localToken = process.stdout.isTTY
+    ? readLocalAuthTokenSync({
+        dataDir: config.dataDir,
+        serverUrl: config.serverUrl,
+      })
+    : null;
+
+  const signInLine =
+    localToken !== null
+      ? `${prefix} Sign-in ${appUrl}/_omnyo/auth/local?token=${encodeURIComponent(localToken)}`
+      : `${prefix} Sign-in Run 'omnyo auth url' for a browser sign-in link`;
+
   return [
     `${prefix} Instance ${config.instanceId}`,
     `${prefix} Data dir ${config.dataDir}`,
     `${prefix} App ${appUrl}`,
+    signInLine,
     `${prefix} Server ${config.serverUrl}`,
     `${prefix} Host daemon http://127.0.0.1:${config.ports.hostDaemonPort}`,
     ...(cloud === "staging"

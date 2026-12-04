@@ -273,7 +273,7 @@ export interface PluginService {
   serverAccessProviders: import("./plugin-server-access-registry.js").ServerAccessBridge;
   eventSources: import("./plugin-event-source-registry.js").PluginEventSourceBridge;
 
-  bindSdk(args: { baseUrl: string }): void;
+  bindSdk(args: { baseUrl: string; localAuthToken?: string }): void;
   reconcileFrozenBoot(): void;
   start(options?: PluginStartOptions): Promise<void>;
   stop(): Promise<void>;

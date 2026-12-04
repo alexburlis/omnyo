@@ -16,6 +16,10 @@ import {
   type HostDaemonEnrollKeyRequest,
 } from "@omnyo/host-daemon-contract";
 import { loadHostDaemonEntrypointConfig } from "@omnyo/config/host-daemon-entrypoint";
+import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
 import type { HostDaemonRuntimeEnvironment } from "../lib/host-daemon-runtime.js";
 import { toHostDaemonProcessEnv } from "../lib/host-daemon-runtime.js";
 import { resolveDevHostDaemonPort } from "../lib/dev-restart-utils.js";
@@ -194,12 +198,20 @@ export async function maybeAddAutoJoinEnv(
     env.OMNYO_HOST_ID?.trim() ||
     (await readPersistedHostId(env.OMNYO_DATA_DIR));
 
+  const localToken = readLocalAuthTokenSync({
+    dataDir: env.OMNYO_DATA_DIR,
+    serverUrl: env.OMNYO_SERVER_URL,
+  });
+
   const response = await fetch(
     `${env.OMNYO_SERVER_URL}/internal/hosts/enroll-key`,
     {
       body: JSON.stringify(createAutoJoinRequest({ requestedHostId })),
       headers: {
         "content-type": "application/json",
+        ...(localToken === null
+          ? {}
+          : { [LOCAL_AUTH_TOKEN_HEADER]: localToken }),
       },
       method: "POST",
     },

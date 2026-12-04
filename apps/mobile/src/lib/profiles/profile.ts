@@ -10,7 +10,10 @@ const profileBaseSchema = z.object({
 });
 
 const directServerProfileSchema = profileBaseSchema
-  .extend({ mode: z.literal("direct") })
+  .extend({
+    mode: z.literal("direct"),
+    localAuthToken: z.string().min(1).optional(),
+  })
   .strict();
 
 const connectServerProfileSchema = profileBaseSchema
@@ -37,5 +40,9 @@ export type NewServerProfile =
   | Omit<ConnectServerProfile, "id" | "createdAt">;
 
 export type ServerProfilePatch = Partial<
-  Pick<ConnectServerProfile, "label" | "serverUrl" | "handle" | "credential">
+  Pick<
+    ConnectServerProfile,
+    "label" | "serverUrl" | "handle" | "credential"
+  > &
+    Pick<DirectServerProfile, "localAuthToken">
 >;

@@ -154,6 +154,7 @@ export function registerPreviewTransport(
   let disposed = false;
 
   function authorize(context: Context): void {
+    options.resolveOwnerUserId?.(context);
     const problem = options.browserProblem(context);
 
     if (problem)

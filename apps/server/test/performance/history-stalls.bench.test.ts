@@ -377,6 +377,7 @@ it("measures history isolation, production heartbeats and compiled cold readers 
 
     const coldFailure = fetch(
       `${running.baseUrl}/api/v1/threads/${prepared.overlap.threadId}/conversation-outline`,
+      { headers: { "x-omnyo-local-token": running.localAuthToken } },
     ).then(async (response) => ({
       status: response.status,
       body: await response.json(),
@@ -452,7 +453,10 @@ it("measures history isolation, production heartbeats and compiled cold readers 
 
       const response = await fetch(
         `${running.baseUrl}/api/v1/threads/${fixture.threadId}/conversation-outline`,
-        { signal: AbortSignal.timeout(5_000) },
+        {
+          headers: { "x-omnyo-local-token": running.localAuthToken },
+          signal: AbortSignal.timeout(5_000),
+        },
       );
 
       const outline = threadConversationOutlineResponseSchema.parse(

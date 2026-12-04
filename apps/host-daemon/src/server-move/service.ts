@@ -2105,6 +2105,7 @@ export class ServerMoveService {
         throw new Error("Pending process start identity is unknown");
       await updateState({ pendingServer: { pid, localServerUrl, startedAt } });
       await waitForPendingServer({
+        dataDir: this.options.dataDir,
         fetchFn: this.options.fetchFn,
         localServerUrl,
         moveId: command.moveId,
@@ -2339,6 +2340,7 @@ export class ServerMoveService {
       throw new Error("Pending process ownership identity is unavailable");
 
     const args = {
+      dataDir: this.options.dataDir,
       fetchFn: this.options.fetchFn,
       serverUrl: pending.localServerUrl,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),

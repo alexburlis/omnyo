@@ -27,6 +27,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerConfig } from "@omnyo/config/server";
+import { readOrCreateLocalAuthToken } from "@omnyo/config/local-auth";
 import { isLoopbackHostname } from "@omnyo/config/loopback";
 import { toOptionalString } from "@omnyo/config/strings";
 import { createLogger } from "@omnyo/logger";
@@ -602,6 +603,17 @@ async function runServerWithDataDirLock(
     shrinkPluginDatabases: () => pluginServiceRef?.shrinkPluginDatabases() ?? 0,
   });
 
+  const localAuthToken = await readOrCreateLocalAuthToken({
+    dataDir: serverConfig.OMNYO_DATA_DIR,
+    env:
+      serverConfig.OMNYO_LOCAL_AUTH_TOKEN === undefined
+        ? process.env
+        : {
+            ...process.env,
+            OMNYO_LOCAL_AUTH_TOKEN: serverConfig.OMNYO_LOCAL_AUTH_TOKEN,
+          },
+  });
+
   const {
     app,
     closeWebSockets,
@@ -615,6 +627,7 @@ async function runServerWithDataDirLock(
   } = createApp(
     { ...appDeps, commandCatalogs },
     {
+      localAuthToken,
       onActivity: () => idleMemoryMaintenance.markActivity(),
       serverMove: {
         appSurface: serverConfig.OMNYO_APP_SURFACE,
@@ -747,7 +760,7 @@ async function runServerWithDataDirLock(
   if (!isLoopbackHostname(serverConfig.OMNYO_SERVER_BIND_HOST)) {
     logger.warn(
       { bindHost: serverConfig.OMNYO_SERVER_BIND_HOST },
-      "SECURITY WARNING: The public API is unauthenticated and permits command execution and file reads. Wildcard server binding must only be used behind a trusted network boundary.",
+      "Wildcard server binding is active; requests require a local access token or authenticated session over TLS.",
     );
   }
 
@@ -776,6 +789,7 @@ async function runServerWithDataDirLock(
 
   pluginService.bindSdk({
     baseUrl: loopbackBaseUrl,
+    localAuthToken,
   });
 
   if (pendingServerMove === null && !bootMaintenanceHeld) {

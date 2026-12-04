@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { loadHostDaemonStartConfig } from "@omnyo/config/host-daemon";
+import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
 import { admitConfiguredOmnyoStateWrites } from "@omnyo/config/omnyo-state-startup";
 import { createLogger } from "@omnyo/logger";
 import {
@@ -168,6 +169,11 @@ export async function startHostDaemon(
         serverHeaders: options.serverHeaders,
         serverUrl,
       });
+    } else if (!isLoopbackServerUrl(serverUrl)) {
+      machineAuthProxy = await startMachineAuthProxy({
+        serverHeaders: { authorization: `Bearer ${hostKey}` },
+        serverUrl,
+      });
     }
 
     const resolveUserShellPath = createUserShellPathResolver();
@@ -176,6 +182,9 @@ export async function startHostDaemon(
       prepareRuntimeShellEnv({
         cliExecutableDirectory: omnyoExecutableDirectory,
         cliExecutablePath: omnyoExecutablePath,
+        ...(machineAuthProxy === null && isLoopbackServerUrl(serverUrl)
+          ? { dataDir }
+          : {}),
         hostDaemonPort: localApiConfig.port,
         inheritedPath: (await resolveUserShellPath()) ?? process.env.PATH,
         powershellExecutionPolicy:

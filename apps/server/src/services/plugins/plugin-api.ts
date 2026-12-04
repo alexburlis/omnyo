@@ -130,6 +130,7 @@ import type {
   NormalizedPluginMachineProvider,
   NormalizedPluginProviderDeclaration,
 } from "@omnyo/plugin-sdk/internal/host-policy";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import type {
   OmnyoSdk,
   ThreadForkArgs,
@@ -383,6 +384,7 @@ function createPluginIdentifiedSdk(args: {
   logger: ServerLogger;
   sdk: OmnyoSdk;
   baseUrl: string;
+  localAuthToken?: string;
   pluginId: string;
 }): OmnyoSdk {
   const timeoutFetch = diagnosticRunningReadFetch(
@@ -395,10 +397,20 @@ function createPluginIdentifiedSdk(args: {
 
   const identified = createNodeOmnyoSdk({
     baseUrl: args.baseUrl,
+    ...(args.localAuthToken === undefined
+      ? {}
+      : { localAuthToken: args.localAuthToken }),
     fetch: (input, init) => {
       args.assertLive();
       const headers = new Headers(init?.headers);
       headers.set(INBOX_CALLER_PLUGIN_HEADER, args.pluginId);
+
+      if (
+        args.localAuthToken !== undefined &&
+        !headers.has(LOCAL_AUTH_TOKEN_HEADER)
+      ) {
+        headers.set(LOCAL_AUTH_TOKEN_HEADER, args.localAuthToken);
+      }
 
       return timeoutFetch(input, { ...init, headers });
     },
@@ -612,6 +624,7 @@ export function createPluginApi(options: {
   getMachineEnrollments: () => MachineEnrollments;
   getAppUrl: () => string | null;
   getLoopbackBaseUrl: () => string | undefined;
+  getLocalAuthToken?: () => string | undefined;
 
   rpcCaller: PluginRpcCallerCredential;
   publishSignal: (
@@ -675,6 +688,7 @@ export function createPluginApi(options: {
     getSdk,
     getAppUrl,
     getLoopbackBaseUrl,
+    getLocalAuthToken,
     rpcCaller,
     publishSignal,
     settingsChanged,
@@ -1729,6 +1743,7 @@ export function createPluginApi(options: {
       assertLive();
       const sdk = getSdk();
       const loopbackBaseUrl = getLoopbackBaseUrl();
+      const localAuthToken = getLocalAuthToken?.();
 
       if (!sdk || loopbackBaseUrl === undefined) {
         throw new Error(
@@ -1742,6 +1757,7 @@ export function createPluginApi(options: {
           assertLive,
           sdk,
           baseUrl: loopbackBaseUrl,
+          ...(localAuthToken === undefined ? {} : { localAuthToken }),
           pluginId,
           db: options.db,
           logger: options.logger,
@@ -1750,6 +1766,7 @@ export function createPluginApi(options: {
         createPluginRpcCallerSdk({
           baseUrl: loopbackBaseUrl,
           token: rpcCaller.token,
+          ...(localAuthToken === undefined ? {} : { localAuthToken }),
         }),
         assertLive,
       );

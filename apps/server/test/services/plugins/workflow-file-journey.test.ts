@@ -79,7 +79,10 @@ async function response(
 ) {
   return fetch(`${server.baseUrl}/api/v1/plugins/automations/rpc/${method}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      "x-omnyo-local-token": server.localAuthToken,
+    },
     body: JSON.stringify(input),
     signal: AbortSignal.timeout(5000),
   });

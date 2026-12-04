@@ -8,6 +8,7 @@ import { ApiError } from "../errors.js";
 import {
   getGateAuthKind,
   getTrustedRemoteAddress,
+  requireOwnerRole,
 } from "../request-context.js";
 import type {
   ServerMoveCoordinator,
@@ -104,6 +105,8 @@ export function registerInternalServerMoveRoutes(
         "This route is available only on the machine that runs the server",
       );
     }
+
+    requireOwnerRole(context, "read pending server move state");
 
     if (args.pending === null) {
       throw new ApiError(

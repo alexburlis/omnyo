@@ -347,7 +347,10 @@ describe("plugin instance lifecycle on a running server", () => {
     return fetch(`${server.baseUrl}/api/v1/plugins/lifecycle/rpc/${method}`, {
       method: "POST",
       body: "null",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-omnyo-local-token": server.localAuthToken,
+      },
       ...(signal ? { signal } : {}),
     });
   }
@@ -359,7 +362,9 @@ describe("plugin instance lifecycle on a running server", () => {
     );
 
     url.protocol = "ws:";
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, {
+      headers: { "x-omnyo-local-token": server.localAuthToken },
+    });
     sockets.add(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());

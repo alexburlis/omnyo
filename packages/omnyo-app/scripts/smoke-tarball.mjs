@@ -1202,11 +1202,20 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
     throw new Error("Timed out waiting for team-chat plugin to reach running");
   }
 
+  const localAuthToken = (
+    await readFile(join(cliEnv.OMNYO_DATA_DIR, "local-auth.token"), "utf8")
+  ).trim();
+
+  const authHeaders = { "x-omnyo-local-token": localAuthToken };
+
   const bootstrapRes = await fetch(
     `${serverUrl}/api/v1/plugins/team-chat/rpc/bootstrap`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({}),
     },
   );
@@ -1225,7 +1234,10 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
     `${serverUrl}/api/v1/plugins/team-chat/http/attachments/upload-init`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({
         channelId: "ch_general",
         fileName: "smoke.png",
@@ -1249,6 +1261,7 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
         "x-omnyo-upload": "1",
         "x-attachment-id": attachmentId,
         "content-type": "application/octet-stream",
+        ...authHeaders,
       },
       body: TEAM_CHAT_SMOKE_PNG,
     },
@@ -1262,7 +1275,10 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
     `${serverUrl}/api/v1/plugins/team-chat/http/attachments/upload-complete`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({ attachmentId }),
     },
   );
@@ -1275,7 +1291,10 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
     `${serverUrl}/api/v1/plugins/team-chat/rpc/messages.send`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({
         channelId: "ch_general",
         body: "tarballsmoketoken hello team",
@@ -1292,7 +1311,10 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
     `${serverUrl}/api/v1/plugins/team-chat/rpc/search.messages`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({ query: "tarballsmoketoken" }),
     },
   );
@@ -1311,6 +1333,7 @@ async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
 
   const downloadRes = await fetch(
     `${serverUrl}/api/v1/plugins/team-chat/http/attachments/download?id=${encodeURIComponent(attachmentId)}`,
+    { headers: authHeaders },
   );
 
   if (downloadRes.status !== 200) {
@@ -1417,6 +1440,7 @@ async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
       command: "node",
       cwd: sdkDir,
       env: {
+        OMNYO_DATA_DIR: dataDir,
         OMNYO_SERVER_URL: serverUrl,
       },
       label: "omnyo-app SDK status",

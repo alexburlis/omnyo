@@ -17,6 +17,7 @@ const PLATFORM_COOKIE_PREFIXES = [
   "__secure-omnyo",
   "__secure-__host-omnyo",
   "__host-__secure-omnyo",
+  "omnyo_local_session",
   "better-auth.",
   "__secure-better-auth.",
   "__host-better-auth.",

@@ -17,6 +17,10 @@ import {
   type StartMovedResponderArgs,
 } from "./moved-responder.js";
 import { mutateManagedJsonFile } from "@omnyo/config/managed-json-file";
+import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
 import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
@@ -1537,6 +1541,22 @@ function formatClientHost(host: ClientHost): string {
     : `${host.id} (${host.name})`;
 }
 
+function readLauncherLocalAuthHeaders(args: {
+  dataDir?: string;
+  serverUrl: string;
+}): Record<string, string> {
+  const token = readLocalAuthTokenSync({
+    ...(args.dataDir === undefined ? {} : { dataDir: args.dataDir }),
+    serverUrl: args.serverUrl,
+  });
+
+  if (token === null) {
+    return {};
+  }
+
+  return { [LOCAL_AUTH_TOKEN_HEADER]: token };
+}
+
 async function resolveClientSshTargetHostId(args: {
   requestedHostId?: string;
   serverOrigin: string;
@@ -1547,7 +1567,10 @@ async function resolveClientSshTargetHostId(args: {
 
   const serverOrigin = normalizeClientServerOrigin(args.serverOrigin);
   const hostsUrl = new URL("/api/v1/hosts", serverOrigin);
-  const response = await fetch(hostsUrl);
+
+  const response = await fetch(hostsUrl, {
+    headers: readLauncherLocalAuthHeaders({ serverUrl: serverOrigin }),
+  });
 
   if (!response.ok) {
     throw new Error(
@@ -1665,7 +1688,10 @@ async function refreshRunningServerConfig(args: {
   let response: Response;
 
   try {
-    response = await fetch(reloadUrl, { method: "POST" });
+    response = await fetch(reloadUrl, {
+      method: "POST",
+      headers: readLauncherLocalAuthHeaders({ serverUrl: args.serverUrl }),
+    });
   } catch {
     if (args.required) {
       throw new Error(`Could not reach Omnyo server at ${args.serverUrl}`);
@@ -2137,6 +2163,7 @@ async function requireExpectedHostDaemonId(args: {
 }
 
 async function requestMatchingHostEnrollKey(args: {
+  dataDir?: string;
   requestedHostId: string | null;
   serverUrl: string;
 }): Promise<HostEnrollKeyResponse> {
@@ -2148,6 +2175,10 @@ async function requestMatchingHostEnrollKey(args: {
     ),
     headers: {
       "content-type": "application/json",
+      ...readLauncherLocalAuthHeaders({
+        dataDir: args.dataDir,
+        serverUrl: args.serverUrl,
+      }),
     },
     method: "POST",
   });
@@ -2193,6 +2224,7 @@ async function maybeAddAutoJoinEnv(args: {
     (await readPersistedHostId(args.dataDir));
 
   const enrollKeyResponse = await requestMatchingHostEnrollKey({
+    dataDir: args.dataDir,
     requestedHostId,
     serverUrl: args.serverUrl,
   });
@@ -2689,6 +2721,7 @@ export async function createHostDaemonJoinEnv(args: {
   }
 
   const enrollKeyResponse = await requestMatchingHostEnrollKey({
+    dataDir: args.context.dataDir,
     requestedHostId,
     serverUrl: args.serverUrl,
   });
@@ -3966,7 +3999,35 @@ export async function superviseOmnyoAppStart(args: {
     process.stdout.write("\n");
     log(green("●"), bold("Omnyo is ready"));
     process.stdout.write("\n");
+
+    const localAuthToken = process.stdout.isTTY
+      ? readLocalAuthTokenSync({
+          dataDir: args.context.dataDir,
+          serverUrl: args.serverListenerUrl,
+        })
+      : null;
+
     log(" ", formatReadyOutputRow("app", cyan(args.serverListenerUrl)));
+
+    if (localAuthToken !== null) {
+      const normalizedUrl = args.serverListenerUrl.replace(/\/+$/u, "");
+
+      log(
+        " ",
+        formatReadyOutputRow(
+          "sign-in",
+          cyan(
+            `${normalizedUrl}/_omnyo/auth/local?token=${encodeURIComponent(localAuthToken)}`,
+          ),
+        ),
+      );
+    } else if (!process.stdout.isTTY) {
+      log(
+        " ",
+        formatReadyOutputRow("sign-in", dim("run 'omnyo auth url' to sign in")),
+      );
+    }
+
     log(" ", formatReadyOutputRow("daemon", String(args.context.daemonPort)));
     log(" ", formatReadyOutputRow("data", args.context.dataDir));
     log(" ", formatReadyOutputRow("db", args.context.dbPath));

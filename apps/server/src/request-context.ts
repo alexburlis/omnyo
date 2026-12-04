@@ -6,6 +6,7 @@ import {
   parseRequestAppSurface,
   type RequestAppSurface,
 } from "@omnyo/config/app-surface";
+import { LOCAL_AUTH_COOKIE_NAME } from "@omnyo/config/local-auth";
 import {
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
@@ -27,16 +28,20 @@ export interface RequestPrincipal {
 
 export const OMNYO_CALLER_USER_CONTEXT_KEY = "omnyoCallerUser";
 
+export const OMNYO_AUTH_SOURCE_CONTEXT_KEY = "omnyoAuthSource";
+
+export type RequestAuthSource =
+  | "gate-session"
+  | "gate-machine"
+  | "gate-anonymous"
+  | "local-owner"
+  | "daemon-machine";
+
 export const OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY =
   "omnyoStripThreadCallerHeader";
 
 export const OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY =
   "omnyoStripAutomationCallerHeader";
-
-const DEFAULT_OWNER_PRINCIPAL: RequestPrincipal = {
-  userId: LOCAL_OWNER_USER_ID,
-  role: "owner",
-};
 
 const GATE_AUTH_HEADER_NAME = "x-omnyo-gate-auth";
 
@@ -64,6 +69,7 @@ const GATE_ANONYMOUS_PREVIEW_PATH =
 
 export interface GateAuthHeaderReader {
   req: { header(name: string): string | undefined };
+  get?(key: string): unknown;
 }
 
 interface TrustedRemoteAddressReader {
@@ -74,6 +80,7 @@ declare module "hono" {
   interface ContextVariableMap {
     [TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY]: string | undefined;
     [OMNYO_CALLER_USER_CONTEXT_KEY]: RequestPrincipal | undefined;
+    [OMNYO_AUTH_SOURCE_CONTEXT_KEY]: RequestAuthSource | undefined;
     [OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY]: boolean | undefined;
     [OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY]: boolean | undefined;
   }
@@ -90,9 +97,24 @@ export function setRequestPrincipal(
   context.set(OMNYO_CALLER_USER_CONTEXT_KEY as never, principal as never);
 }
 
-export function getRequestPrincipal(
+export function setRequestAuthSource(
+  context: Context,
+  source: RequestAuthSource,
+): void {
+  context.set(OMNYO_AUTH_SOURCE_CONTEXT_KEY as never, source as never);
+}
+
+export function getRequestAuthSource(
   context: CallerUserContextReader,
-): RequestPrincipal {
+): RequestAuthSource | undefined {
+  const source = context.get(OMNYO_AUTH_SOURCE_CONTEXT_KEY);
+
+  return typeof source === "string" ? (source as RequestAuthSource) : undefined;
+}
+
+export function getOptionalRequestPrincipal(
+  context: CallerUserContextReader,
+): RequestPrincipal | null {
   const value = context.get(OMNYO_CALLER_USER_CONTEXT_KEY);
 
   if (
@@ -115,7 +137,77 @@ export function getRequestPrincipal(
     };
   }
 
-  return DEFAULT_OWNER_PRINCIPAL;
+  return null;
+}
+
+export function getRequestPrincipal(
+  context: CallerUserContextReader,
+): RequestPrincipal {
+  const principal = getOptionalRequestPrincipal(context);
+
+  if (principal !== null) {
+    return principal;
+  }
+
+  throw new ApiError(401, "local_auth_required", "Authentication required");
+}
+
+function constantTimeStringEqual(
+  presented: string | undefined,
+  expected: string,
+): boolean {
+  if (presented === undefined || presented.length === 0) {
+    return false;
+  }
+
+  const presentedBytes = Buffer.from(presented, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+
+  return (
+    presentedBytes.length === expectedBytes.length &&
+    timingSafeEqual(presentedBytes, expectedBytes)
+  );
+}
+
+export function verifyLocalAuthToken(
+  presented: string | undefined,
+  expected: string,
+): boolean {
+  return constantTimeStringEqual(presented, expected);
+}
+
+export function readCookieValue(
+  cookieHeader: string | undefined,
+  name: string,
+): string | null {
+  if (cookieHeader === undefined || cookieHeader.length === 0) {
+    return null;
+  }
+
+  let found: string | null = null;
+
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+
+    if (separator === -1) continue;
+
+    if (part.slice(0, separator).trim() !== name) continue;
+
+    if (found !== null) return null;
+
+    found = part.slice(separator + 1).trim();
+  }
+
+  return found;
+}
+
+export function verifyLocalSessionCookie(
+  cookieHeader: string | undefined,
+  expectedCookieValue: string,
+): boolean {
+  const presented = readCookieValue(cookieHeader, LOCAL_AUTH_COOKIE_NAME);
+
+  return constantTimeStringEqual(presented ?? undefined, expectedCookieValue);
 }
 
 export function hasAnyGateHeader(context: Context): boolean {
@@ -469,6 +561,7 @@ export function isMachineCredentialRequest(
 ): boolean {
   return (
     getGateAuthKind(context) === "machine" ||
+    context.get?.(OMNYO_AUTH_SOURCE_CONTEXT_KEY) === "daemon-machine" ||
     (options?.forbidAuthorization === true &&
       context.req.header("authorization") !== undefined)
   );

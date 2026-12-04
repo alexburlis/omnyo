@@ -23,6 +23,10 @@ import {
   resolveProdDataDir,
 } from "@omnyo/config/runtime";
 import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
+import {
   assertServerArchiveFormat,
   extractServerArchive,
   installImportedServerFiles,
@@ -119,7 +123,14 @@ export async function probeMovedServer(
   const headers =
     args.lock.mode === "connect"
       ? await readMovedServerHeaders(args.dataDir)
-      : null;
+      : (() => {
+          const token = readLocalAuthTokenSync({
+            dataDir: args.dataDir,
+            serverUrl,
+          });
+
+          return token === null ? null : { [LOCAL_AUTH_TOKEN_HEADER]: token };
+        })();
 
   if (headers === null) {
     return (await isHealthyServer(serverUrl))

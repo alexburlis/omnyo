@@ -54,6 +54,11 @@
       "types": "./src/loopback.ts",
       "default": "./src/loopback.ts"
     },
+    "./local-auth": {
+      "source": "./src/local-auth.ts",
+      "types": "./src/local-auth.ts",
+      "default": "./src/local-auth.ts"
+    },
     "./runtime": {
       "source": "./src/runtime.ts",
       "types": "./src/runtime.ts",

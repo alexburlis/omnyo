@@ -13,7 +13,10 @@ import {
   type TerminalSession,
 } from "@omnyo/server-contract";
 import { action, CliExitError, CliUsageError } from "../action.js";
-import { createCliOmnyoSdk } from "../client.js";
+import {
+  createCliOmnyoSdk,
+  resolveCliServerAuthHeaders,
+} from "../client.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
@@ -657,7 +660,9 @@ async function attachTerminal(args: {
     throw new Error("Attach requires an interactive terminal");
   }
 
-  const socket = createNodeWebsocketFactory()(
+  const socket = createNodeWebsocketFactory({
+    headers: resolveCliServerAuthHeaders(args.baseUrl),
+  })(
     terminalWebsocketUrl({
       baseUrl: args.baseUrl,
       terminalId: args.terminalId,

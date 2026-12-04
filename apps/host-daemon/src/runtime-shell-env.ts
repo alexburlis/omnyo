@@ -15,6 +15,7 @@ interface ResolveLocalOmnyoExecutablePathOptions {
 interface PrepareRuntimeShellEnvOptions {
   cliExecutableDirectory: string;
   cliExecutablePath?: string;
+  dataDir?: string;
   hostDaemonPort?: number;
   serverUrl: string;
   inheritedPath?: string;
@@ -728,6 +729,12 @@ export function prepareRuntimeShellEnv(
     OMNYO_CLI: omnyoExecutablePath,
     OMNYO_SERVER_URL: options.serverUrl,
   };
+
+  assignIfDefined({
+    key: "OMNYO_DATA_DIR",
+    target: shellEnv,
+    value: options.dataDir,
+  });
 
   assignIfDefined({
     key: "OMNYO_HOST_DAEMON_PORT",

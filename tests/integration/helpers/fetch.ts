@@ -54,9 +54,21 @@ function waitForRetryDelay(): Promise<void> {
   );
 }
 
-export function createIntegrationFetch(): typeof fetch {
+export function createIntegrationFetch(
+  defaultHeaders?: Record<string, string>,
+): typeof fetch {
   return async (input, init) => {
     const retryable = isRetryableFetch(input, init);
+
+    let nextInit = init;
+
+    if (defaultHeaders && Object.keys(defaultHeaders).length > 0) {
+      const merged = new Headers(defaultHeaders);
+      new Headers(init?.headers).forEach((value, name) => {
+        merged.set(name, value);
+      });
+      nextInit = { ...init, headers: merged };
+    }
 
     for (
       let attempt = 1;
@@ -64,7 +76,7 @@ export function createIntegrationFetch(): typeof fetch {
       attempt += 1
     ) {
       try {
-        return await fetch(input, init);
+        return await fetch(input, nextInit);
       } catch (error) {
         const shouldRetry =
           retryable &&

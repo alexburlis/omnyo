@@ -415,9 +415,9 @@ describe("internal session protocol version", () => {
           getLatestSessionForHost(server.db, { hostId: "host-protocol" }),
         ).toBeNull();
         await expect(
-          fetch(`${server.baseUrl}/api/v1/hosts/host-protocol`).then((result) =>
-            result.json(),
-          ),
+          fetch(`${server.baseUrl}/api/v1/hosts/host-protocol`, {
+            headers: { "x-omnyo-local-token": server.localAuthToken },
+          }).then((result) => result.json()),
         ).resolves.toMatchObject({
           lastRejectedProtocolVersion: protocolVersion,
         });
@@ -492,9 +492,9 @@ describe("internal session protocol version", () => {
         getHost(server.db, "host-protocol")?.lastRejectedProtocolVersion,
       ).toBeNull();
       await expect(
-        fetch(`${server.baseUrl}/api/v1/hosts/host-protocol`).then((result) =>
-          result.json(),
-        ),
+        fetch(`${server.baseUrl}/api/v1/hosts/host-protocol`, {
+          headers: { "x-omnyo-local-token": server.localAuthToken },
+        }).then((result) => result.json()),
       ).resolves.toMatchObject({ lastRejectedProtocolVersion: null });
     } finally {
       await server.close();

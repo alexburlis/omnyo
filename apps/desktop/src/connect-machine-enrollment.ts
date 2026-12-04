@@ -5,6 +5,7 @@ import {
   redeemMachineCredential,
   type ConnectCredential,
 } from "@omnyo/connect-client";
+import { readDesktopLocalAuthHeaders } from "./local-server-auth.js";
 
 const CREATE_MACHINE_CODE_RPC = "createMachineCode";
 
@@ -38,6 +39,7 @@ type EnrollDesktopMachineResult =
 
 interface EnrollDesktopMachineArgs {
   fetchImpl?: typeof fetch;
+  headers?: Record<string, string>;
   localServerUrl: string;
 }
 
@@ -65,12 +67,21 @@ export async function enrollDesktopMachine(
   const base = args.localServerUrl.replace(/\/$/u, "");
   const rpcUrl = `${base}/api/v1/plugins/connect/rpc/${CREATE_MACHINE_CODE_RPC}`;
 
+  const authHeaders =
+    args.headers ??
+    (args.fetchImpl === undefined
+      ? readDesktopLocalAuthHeaders({ serverUrl: args.localServerUrl })
+      : {});
+
   let response: Response;
 
   try {
     response = await fetchImpl(rpcUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+      },
       body: "null",
     });
   } catch (error) {

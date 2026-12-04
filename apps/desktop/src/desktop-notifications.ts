@@ -216,6 +216,9 @@ export function startDesktopNotifications(
     clientId: string;
     fetchImpl: typeof fetch;
     getCookie(): Promise<string>;
+    getHeaders?: () =>
+      | Record<string, string>
+      | Promise<Record<string, string>>;
     readPresence(): DesktopPresence;
   },
 ) {
@@ -343,6 +346,7 @@ export function startDesktopNotifications(
     origin: new URL(args.serverUrl).origin,
     handshakeTimeoutMs: 10_000,
     getCookie: args.getCookie,
+    ...(args.getHeaders === undefined ? {} : { getHeaders: args.getHeaders }),
     heartbeatIntervalMs: 30_000,
     heartbeatTimeoutMs: 10_000,
     onHeartbeatTick: () => reportPresence(),

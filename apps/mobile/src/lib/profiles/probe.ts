@@ -46,10 +46,12 @@ async function getJson(
   fetchImpl: ProbeFetch,
   url: string,
   timeoutMs: number,
+  extraHeaders?: Record<string, string>,
 ): Promise<{ ok: true; body: unknown } | { ok: false; error: string }> {
   try {
     const response = await fetchImpl(url, {
       headers: {
+        ...extraHeaders,
         [MOBILE_APP_SURFACE_HEADER.name]: MOBILE_APP_SURFACE_HEADER.value,
       },
       signal: AbortSignal.timeout(timeoutMs),
@@ -76,6 +78,7 @@ async function probeStep<T>(
   stage: ProbeStage,
   schema: z.ZodType<T>,
   invalidMessage: string,
+  extraHeaders?: Record<string, string>,
 ): Promise<
   | { ok: true; data: T }
   | { ok: false; serverUrl: string; stage: ProbeStage; error: string }
@@ -84,6 +87,7 @@ async function probeStep<T>(
     fetchImpl,
     `${base}${path}`,
     DEFAULT_PROBE_TIMEOUT_MS,
+    extraHeaders,
   );
 
   if (!response.ok) {
@@ -102,8 +106,13 @@ async function probeStep<T>(
 export async function probeServer(
   serverUrl: string,
   fetchImpl: ProbeFetch,
+  options?: { localAuthToken?: string },
 ): Promise<ProbeServerResult> {
   const base = serverUrl.replace(/\/+$/u, "");
+
+  const extraHeaders = options?.localAuthToken
+    ? { "x-omnyo-local-token": options.localAuthToken }
+    : undefined;
 
   const health = await probeStep(
     fetchImpl,
@@ -112,6 +121,7 @@ export async function probeServer(
     "health",
     healthSchema,
     "Not an Omnyo server (unexpected /health response)",
+    extraHeaders,
   );
 
   if (!health.ok) return health;
@@ -123,6 +133,7 @@ export async function probeServer(
     "config",
     probeConfigSchema,
     "Not an Omnyo server (unexpected /system/config response)",
+    extraHeaders,
   );
 
   if (!config.ok) return config;

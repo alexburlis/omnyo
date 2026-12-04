@@ -1,5 +1,9 @@
 import { createOmnyoSdk } from "@omnyo/sdk/core";
 import { createHttpTransport } from "@omnyo/sdk/node";
+import {
+  LOCAL_AUTH_COOKIE_NAME,
+  LOCAL_AUTH_TOKEN_HEADER,
+} from "@omnyo/config/local-auth";
 import { registerTunnelProof } from "@omnyo/tunnel-client";
 import type { z } from "zod";
 import { ServerCommandMetadata } from "../../src/services/skills/command-metadata.js";
@@ -71,6 +75,8 @@ const TEST_TERMINAL_RPC_TIMEOUT_MS = 10_000;
 
 export interface TestAppHarness {
   app: ReturnType<typeof createApp>["app"];
+  rawApp: ReturnType<typeof createApp>["app"];
+  localAuthToken: string;
   config: ServerRuntimeConfig;
   db: DbConnection;
   deps: ServerAppDeps;
@@ -150,6 +156,77 @@ function decodeTestDaemonKey(token: string): TestDaemonKeyParts | null {
   }
 
   return { hostId };
+}
+
+function shouldAttachDefaultLocalAuth(headers: Headers): boolean {
+  if (headers.has(LOCAL_AUTH_TOKEN_HEADER)) {
+    return false;
+  }
+
+  if (headers.get("cookie")?.includes(`${LOCAL_AUTH_COOKIE_NAME}=`)) {
+    return false;
+  }
+
+  for (const name of headers.keys()) {
+    if (name.toLowerCase().startsWith("x-omnyo-gate-")) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function wrapTestAppWithLocalAuth(
+  rawApp: ReturnType<typeof createApp>["app"],
+  localAuthToken: string,
+): ReturnType<typeof createApp>["app"] {
+  const originalRequest = rawApp.request.bind(rawApp);
+
+  const wrappedRequest: typeof rawApp.request = (input, requestInit, ...rest) => {
+    const merged = new Headers(
+      input instanceof Request ? input.headers : undefined,
+    );
+
+    if (requestInit?.headers !== undefined) {
+      const override = new Headers(requestInit.headers);
+
+      override.forEach((value, key) => {
+        merged.set(key, value);
+      });
+    }
+
+    if (shouldAttachDefaultLocalAuth(merged)) {
+      merged.set(LOCAL_AUTH_TOKEN_HEADER, localAuthToken);
+
+      if (input instanceof Request) {
+        return originalRequest(
+          new Request(input, { headers: merged }),
+          requestInit === undefined ? undefined : { ...requestInit, headers: merged },
+          ...rest,
+        );
+      }
+
+      return originalRequest(
+        input,
+        { ...requestInit, headers: merged },
+        ...rest,
+      );
+    }
+
+    return originalRequest(input, requestInit, ...rest);
+  };
+
+  return new Proxy(rawApp, {
+    get(target, prop, receiver) {
+      if (prop === "request") {
+        return wrappedRequest;
+      }
+
+      const value = Reflect.get(target, prop, receiver);
+
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 export function createTestDaemonHostKey(
@@ -400,18 +477,23 @@ export async function createTestAppHarness(
   const deps: ServerAppDeps = { ...baseDeps, commandCatalogs };
 
   const {
-    app,
+    app: rawApp,
+    localAuthToken,
     pluginCatalogService,
     pluginService,
     serverMove,
     tunnelProofToken,
   } = createApp(deps);
 
+  const app = wrapTestAppWithLocalAuth(rawApp, localAuthToken);
+
   await initializeTestPlugins(pluginService);
   installDefaultEnvironmentProviders();
 
   return {
     app,
+    rawApp,
+    localAuthToken,
     config,
     db,
     deps,
@@ -477,15 +559,18 @@ export async function startTestServer(
   let addressInfo: AddressInfo | null = null;
 
   const {
-    app,
+    app: rawApp,
     closeWebSockets,
     injectWebSocket,
     pluginService,
     serverMove,
     tunnelProofToken,
   } = createApp(harness.deps, {
+    localAuthToken: harness.localAuthToken,
     tunnelProofToken: harness.tunnelProofToken,
   });
+
+  const app = wrapTestAppWithLocalAuth(rawApp, harness.localAuthToken);
 
   await initializeTestPlugins(pluginService);
 
@@ -493,7 +578,7 @@ export async function startTestServer(
     {
       hostname: TEST_SERVER_HOST,
       port: 0,
-      fetch: app.fetch,
+      fetch: rawApp.fetch,
     },
     (info) => {
       addressInfo = info;
@@ -514,6 +599,7 @@ export async function startTestServer(
   return {
     ...harness,
     app,
+    rawApp,
     pluginService,
     serverMove,
     tunnelProofToken,
@@ -544,16 +630,27 @@ export async function startTestServer(
 type SdkFetch = NonNullable<Parameters<typeof createHttpTransport>[0]["fetch"]>;
 
 export function createTestSdk(
-  harness: Pick<TestAppHarness, "app">,
+  harness: Pick<TestAppHarness, "app"> & { localAuthToken?: string },
   fetchImpl?: SdkFetch,
 ) {
+  const defaultFetch: SdkFetch = async (input, init) => {
+    const request = new Request(input, init);
+
+    if (
+      harness.localAuthToken !== undefined &&
+      shouldAttachDefaultLocalAuth(request.headers)
+    ) {
+      request.headers.set(LOCAL_AUTH_TOKEN_HEADER, harness.localAuthToken);
+    }
+
+    return harness.app.fetch(request);
+  };
+
   return createOmnyoSdk({
     transport: createHttpTransport({
       baseUrl: "http://localhost",
       runtime: "node",
-      fetch:
-        fetchImpl ??
-        (async (input, init) => harness.app.fetch(new Request(input, init))),
+      fetch: fetchImpl ?? defaultFetch,
     }),
   });
 }

@@ -126,6 +126,7 @@ export interface PluginServiceDeps {
     | "setPluginDirectory"
   >;
   getAppUrl?: () => string | null;
+  localAuthToken?: string;
   dataDir: string;
   vault: SecretVault;
   appVersion: string;

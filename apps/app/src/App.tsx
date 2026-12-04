@@ -88,6 +88,7 @@ import {
 } from "./lib/route-paths";
 import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShortcutOverlay";
+import { LocalAuthUnlockOverlay } from "./components/LocalAuthUnlockOverlay";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
 import { GlobalLinkContextMenuHost } from "./components/ui/GlobalLinkContextMenuHost";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
@@ -658,6 +659,7 @@ export function App() {
               <ProviderCliInstallLogDialogHost />
               <TerminalCloseConfirmHost />
               <DesktopUpdatePromptHost />
+              <LocalAuthUnlockOverlay />
               <OwnerOnlyGlobalHosts />
             </AppFileExternalNavigationHost>
           </AppNavigationUrlHost>

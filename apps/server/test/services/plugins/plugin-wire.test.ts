@@ -372,7 +372,10 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
 
     const issued = await harness.app.request(
       `${BASE}/api/v1/plugins/wire/token`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+      },
     );
 
     expect(issued.status).toBe(200);
@@ -432,7 +435,10 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
 
     const unknownPlugin = await harness.app.request(
       `${BASE}/api/v1/plugins/ghost/token`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+      },
     );
 
     expect(unknownPlugin.status).toBe(404);
@@ -908,14 +914,18 @@ describe("plugin WebSocket routes", () => {
   });
 
   it("upgrades an exact path and preserves the ordinary HTTP route on it", async () => {
+    const authHeaders = { "x-omnyo-local-token": server.localAuthToken };
+
     const plainGet = await fetch(
       `${server.baseUrl}/api/v1/plugins/wire/http/socket`,
+      { headers: authHeaders },
     );
 
     expect(plainGet.status).toBe(404);
 
     const plainThrowingGet = await fetch(
       `${server.baseUrl}/api/v1/plugins/wire/http/boom-socket`,
+      { headers: authHeaders },
     );
 
     expect(plainThrowingGet.status).toBe(404);
@@ -924,7 +934,10 @@ describe("plugin WebSocket routes", () => {
       `${server.baseUrl}/api/v1/plugins/wire/http/socket`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({ value: 42 }),
       },
     );
@@ -933,7 +946,7 @@ describe("plugin WebSocket routes", () => {
 
     const connection = await openPluginWebSocketWithFirstMessage(
       pluginWebSocketUrl(server.baseUrl, "/socket"),
-      { headers: { "x-test-marker": "connected" } },
+      { headers: { "x-test-marker": "connected", ...authHeaders } },
     );
 
     const { socket } = connection;
@@ -957,12 +970,20 @@ describe("plugin WebSocket routes", () => {
   });
 
   it("applies local, token, and none auth modes to upgrade requests", async () => {
+    const authHeaders = { "x-omnyo-local-token": server.localAuthToken };
+
     await expect(
       rejectedPluginWebSocketStatus(
         pluginWebSocketUrl(server.baseUrl, "/socket"),
-        { origin: EVIL_ORIGIN },
+        { origin: EVIL_ORIGIN, headers: authHeaders },
       ),
     ).resolves.toBe(403);
+
+    await expect(
+      rejectedPluginWebSocketStatus(
+        pluginWebSocketUrl(server.baseUrl, "/socket"),
+      ),
+    ).resolves.toBe(401);
 
     const guardedUrl = pluginWebSocketUrl(server.baseUrl, "/guarded-socket");
     await expect(rejectedPluginWebSocketStatus(guardedUrl)).resolves.toBe(401);
@@ -999,14 +1020,18 @@ describe("plugin WebSocket routes", () => {
   });
 
   it("isolates factory and message-handler failures", async () => {
+    const authHeaders = { "x-omnyo-local-token": server.localAuthToken };
+
     await expect(
       rejectedPluginWebSocketStatus(
         pluginWebSocketUrl(server.baseUrl, "/boom-socket"),
+        { headers: authHeaders },
       ),
     ).resolves.toBe(500);
 
     const socket = await openPluginWebSocket(
       pluginWebSocketUrl(server.baseUrl, "/event-boom"),
+      { headers: authHeaders },
     );
 
     sockets.add(socket);
@@ -1026,6 +1051,7 @@ describe("plugin WebSocket routes", () => {
   it("closes sockets from the replaced generation with code 1012", async () => {
     const connection = await openPluginWebSocketWithFirstMessage(
       pluginWebSocketUrl(server.baseUrl, "/socket"),
+      { headers: { "x-omnyo-local-token": server.localAuthToken } },
     );
 
     const { socket } = connection;

@@ -1,5 +1,9 @@
 import { loadCliConfig, type CliConfig } from "@omnyo/config/cli";
 import {
+  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthTokenSync,
+} from "@omnyo/config/local-auth";
+import {
   createHostDaemonLocalClient,
   DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST,
 } from "@omnyo/host-daemon-contract";
@@ -22,6 +26,8 @@ export interface CreateNodeTransportArgs {
   baseUrl?: string;
   cliConfig?: CliConfig;
   fetch?: FetchImplementation;
+  headers?: Record<string, string>;
+  localAuthToken?: string;
   realtimeUrl?: string;
   timeoutMs?: number;
   websocket?: OmnyoRealtimeSocketFactory;
@@ -46,19 +52,82 @@ function resolveHostDaemonUrl(cliConfig?: CliConfig): string {
   return `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${config.OMNYO_HOST_DAEMON_PORT}`;
 }
 
+function hasCaseInsensitiveHeader(
+  headers: Record<string, string>,
+  targetName: string,
+): boolean {
+  const targetLower = targetName.toLowerCase();
+
+  return Object.keys(headers).some(
+    (name) => name.toLowerCase() === targetLower,
+  );
+}
+
+function resolveNodeAuthHeaders(
+  baseUrl: string,
+  args: CreateNodeTransportArgs,
+): Record<string, string> {
+  const resolved: Record<string, string> = { ...args.headers };
+
+  if (
+    args.localAuthToken !== undefined &&
+    !hasCaseInsensitiveHeader(resolved, LOCAL_AUTH_TOKEN_HEADER)
+  ) {
+    resolved[LOCAL_AUTH_TOKEN_HEADER] = args.localAuthToken;
+
+    return resolved;
+  }
+
+  if (
+    !hasCaseInsensitiveHeader(resolved, LOCAL_AUTH_TOKEN_HEADER) &&
+    !hasCaseInsensitiveHeader(resolved, "authorization")
+  ) {
+    const token = readLocalAuthTokenSync({ serverUrl: baseUrl });
+
+    if (token !== null) {
+      resolved[LOCAL_AUTH_TOKEN_HEADER] = token;
+    }
+  }
+
+  return resolved;
+}
+
 export function createNodeTransport(
   args: CreateNodeTransportArgs = {},
 ): OmnyoSdkTransport {
+  const baseUrl =
+    args.baseUrl ?? resolveCliConfig(args.cliConfig).OMNYO_SERVER_URL;
+
+  const authHeaders = resolveNodeAuthHeaders(baseUrl, args);
+
+  const baseFetch =
+    args.fetch ??
+    createRequestTimeoutFetch({
+      timeoutMs: args.timeoutMs ?? DEFAULT_CORE_REQUEST_TIMEOUT_MS,
+    });
+
+  const wrappedFetch: FetchImplementation =
+    Object.keys(authHeaders).length === 0
+      ? baseFetch
+      : (input, init) => {
+          const merged = new Headers(init?.headers);
+
+          for (const [name, value] of Object.entries(authHeaders)) {
+            if (!merged.has(name)) {
+              merged.set(name, value);
+            }
+          }
+
+          return baseFetch(input, { ...init, headers: merged });
+        };
+
   return createHttpTransport({
-    baseUrl: args.baseUrl ?? resolveCliConfig(args.cliConfig).OMNYO_SERVER_URL,
-    fetch:
-      args.fetch ??
-      createRequestTimeoutFetch({
-        timeoutMs: args.timeoutMs ?? DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-      }),
+    baseUrl,
+    fetch: wrappedFetch,
     realtimeUrl: args.realtimeUrl,
     runtime: "node",
-    websocket: args.websocket ?? createNodeWebsocketFactory(),
+    websocket:
+      args.websocket ?? createNodeWebsocketFactory({ headers: authHeaders }),
   });
 }
 

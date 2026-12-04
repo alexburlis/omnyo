@@ -195,7 +195,9 @@ function seedSenderThread(server: RunningTestServer, id: string): string {
 }
 
 async function readStoreId(server: RunningTestServer): Promise<string> {
-  const response = await fetch(`${server.baseUrl}/api/v1/submissions/contract`);
+  const response = await fetch(`${server.baseUrl}/api/v1/submissions/contract`, {
+    headers: { "x-omnyo-local-token": server.localAuthToken },
+  });
 
   return submissionContractSchema.parse(await response.json()).storeId;
 }
@@ -209,7 +211,10 @@ async function postSubmission(
 
   const response = await fetch(`${server.baseUrl}/api/v1/submissions`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      "x-omnyo-local-token": server.localAuthToken,
+    },
     body: JSON.stringify({
       version: 1,
       submissionId: submission.submissionId,
@@ -374,6 +379,9 @@ it("keeps health and browser pongs under one second during an ingress burst and 
       for (const source of sources) {
         const response = await fetch(
           `${server.baseUrl}/api/v1/threads/${source.threadId}`,
+          {
+            headers: { "x-omnyo-local-token": server.localAuthToken },
+          },
         );
 
         await response.arrayBuffer();

@@ -21,6 +21,7 @@ import {
   assertNotMachineGate,
   assertNotThreadCaller,
   getGateAuthKind,
+  getOptionalRequestPrincipal,
   getRequestPrincipal,
   requireOwnerRole,
 } from "../request-context.js";
@@ -395,6 +396,10 @@ function localAuthProblem(
   context: Context,
   deps: PluginRoutesDeps,
 ): WireAuthProblem | null {
+  if (getOptionalRequestPrincipal(context) === null) {
+    return { status: 401, error: "Authentication required" };
+  }
+
   return browserRequestProblem(context, deps, {
     requireJsonForMutation: true,
   });
@@ -404,6 +409,10 @@ function localBinaryAuthProblem(
   context: Context,
   deps: PluginRoutesDeps,
 ): WireAuthProblem | null {
+  if (getOptionalRequestPrincipal(context) === null) {
+    return { status: 401, error: "Authentication required" };
+  }
+
   return browserRequestProblem(context, deps, {
     requireJsonForMutation: false,
     requireUploadHeader: true,
@@ -414,9 +423,9 @@ function assertMultiUserPluginForMember(
   context: Context,
   owner: LoadedPlugin,
 ): void {
-  const principal = getRequestPrincipal(context);
+  const principal = getOptionalRequestPrincipal(context);
 
-  if (principal.role === "member" && !owner.manifest.multiUser) {
+  if (principal?.role === "member" && !owner.manifest.multiUser) {
     throw new ApiError(
       403,
       "forbidden",
