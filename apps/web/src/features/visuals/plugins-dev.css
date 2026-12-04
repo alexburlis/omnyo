@@ -68,7 +68,7 @@
 
 .fv-plugins-dev .fv-pd-lines em {
   font-style: normal;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-plugins-dev .fv-pd-lines .fv-pd-l1 {

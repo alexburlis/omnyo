@@ -137,7 +137,7 @@
 }
 
 .fv-goals-and-waits-loop .fv-gl-run.is-hit p {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-goals-and-waits-loop .fv-gl-bar {

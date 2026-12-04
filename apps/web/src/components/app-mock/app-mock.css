@@ -50,7 +50,7 @@
   --am-select: color-mix(in oklch, var(--am-ink) 12%, var(--am-canvas));
   --am-side-text: color-mix(in oklch, var(--am-ink) 76%, var(--am-canvas));
   --am-soft: oklch(0.78 0.008 267);
-  --am-dim: color-mix(in oklch, var(--am-ink) 52%, var(--am-canvas));
+  --am-dim: color-mix(in oklch, var(--am-ink) 64%, var(--am-canvas));
   --am-attn: oklch(0.8 0.15 80);
   --am-attn-text: var(--am-attn);
   --am-ok: oklch(0.74 0.15 155);

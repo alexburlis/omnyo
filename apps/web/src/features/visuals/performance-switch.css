@@ -132,7 +132,7 @@
 .fv-performance-switch .fv-psw-gauge b {
   font-size: 1.15em;
   font-weight: 650;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-variant-numeric: tabular-nums;
 }
 

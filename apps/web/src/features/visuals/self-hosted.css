@@ -65,7 +65,7 @@
 .fv-self-hosted-run {
   padding: 0.35em 1em;
   background: color-mix(in oklab, var(--fv-ok) 16%, var(--fv-canvas));
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-size: 1em;
   font-weight: 600;
 }

@@ -191,7 +191,7 @@
   border-radius: 0.55em;
   background: color-mix(in oklab, var(--fv-ok) 14%, transparent);
   font-size: 0.8em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-parallel-agents-cleanup

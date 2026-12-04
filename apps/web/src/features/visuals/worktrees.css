@@ -81,7 +81,7 @@
   height: 0.72em;
   margin-top: -0.36em;
   border: 0.12em solid color-mix(in oklab, var(--fv-ink) 30%, transparent);
-  border-top-color: var(--fv-ok);
+  border-top-color: var(--fv-ok-text);
   border-radius: 50%;
   transform: rotate(35deg);
 }

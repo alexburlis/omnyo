@@ -590,7 +590,7 @@ body:has(.lab-open-5) {
   background: color-mix(in oklab, var(--fg) 8%, var(--bg));
   font-size: 11px;
   letter-spacing: 0.02em;
-  color: color-mix(in oklab, var(--fg) 55%, transparent);
+  color: color-mix(in oklab, var(--fg) 66%, transparent);
 }
 
 .lab-open-5 .win-title {
@@ -628,11 +628,11 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .win-prompt {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .lab-open-5 .win-ok {
-  color: color-mix(in oklab, #28c840 78%, var(--fg));
+  color: color-mix(in oklab, #28c840 55%, var(--fg));
 }
 
 .lab-open-5 .win-type {
@@ -1267,6 +1267,10 @@ body:has(.lab-open-5) {
 .lab-open-5.is-reduced .win {
   border: 1px solid color-mix(in oklab, var(--fg) 22%, transparent);
   background: #fbfaf7;
+}
+
+.dark .lab-open-5.is-reduced .win {
+  background: color-mix(in oklab, var(--fg) 5%, var(--bg));
 }
 
 .lab-open-5 .hero-orbit,

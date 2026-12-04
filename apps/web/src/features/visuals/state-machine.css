@@ -2,6 +2,7 @@
   --sm-border: color-mix(in oklch, var(--fv-ink) 19.4%, var(--fv-canvas));
   --sm-edge: color-mix(in oklab, var(--fv-ink) 55%, transparent);
   --sm-warn: oklch(0.62 0.16 50);
+  --sm-warn-text: oklch(0.54 0.15 50);
   --sm-primary: var(--fv-ink);
   --sm-on-primary: var(--fv-canvas);
   --sm-recessed: color-mix(in oklab, var(--fv-ink) 6%, transparent);
@@ -14,6 +15,7 @@
 
 .dark .fv.fv-state-machine {
   --sm-warn: oklch(0.75 0.16 50);
+  --sm-warn-text: var(--sm-warn);
   --sm-primary: oklch(0.82 0.008 267);
   --sm-on-primary: oklch(0.2178 0.011 268);
 }
@@ -69,7 +71,7 @@
   border: 1px solid var(--sm-border);
   border-radius: 99em;
   background: color-mix(in oklab, var(--fv-ink) 2.5%, transparent);
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-size: 0.92em;
 }
 
@@ -369,7 +371,7 @@
   min-height: 1.3em;
   font-size: 0.76em;
   font-weight: 500;
-  color: var(--sm-warn);
+  color: var(--sm-warn-text);
   font-variant-numeric: tabular-nums;
   opacity: 0;
 }

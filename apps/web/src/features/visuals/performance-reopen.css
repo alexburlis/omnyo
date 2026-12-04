@@ -67,7 +67,7 @@
 }
 
 .fv-performance-reopen .is-now .fv-pro-done {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-size: 1.1em;
   animation-name: fv-pro-label-now;
 }

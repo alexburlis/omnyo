@@ -260,7 +260,7 @@
 
 .fv-terminal-shell p span,
 .fv-terminal-panel pre {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-terminal-panel {

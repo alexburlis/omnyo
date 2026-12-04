@@ -61,7 +61,7 @@
 
 .fv-goals-and-waits-judge .fv-gj-pill .is-met {
   background: color-mix(in oklab, var(--fv-ok) 18%, transparent);
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-goals-and-waits-judge .fv-gj-pill > :not(.is-met) {
@@ -179,7 +179,7 @@
 }
 
 .fv-goals-and-waits-judge .fv-gj-verdict .is-met {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-goals-and-waits-judge .fv-gj-verdict .is-spin {

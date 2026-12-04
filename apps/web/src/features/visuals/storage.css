@@ -319,7 +319,7 @@
   width: 1.2em;
   height: 1.2em;
   margin-top: 0.1em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-storage-toast p {

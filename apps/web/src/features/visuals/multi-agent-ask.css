@@ -97,7 +97,7 @@
 
 .fv-multi-agent-ask .fv-ma-cmd b {
   font-weight: 500;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-multi-agent-ask p.fv-ma-ok {

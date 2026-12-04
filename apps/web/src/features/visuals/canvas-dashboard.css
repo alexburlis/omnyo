@@ -132,7 +132,7 @@
 }
 
 .fv-canvas-dashboard .fv-canvas-dashboard-delta {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-size: 0.82em;
 }
 
@@ -150,7 +150,7 @@
   width: 0.9em;
   height: 0.9em;
   border: 1.5px solid var(--fv-hair);
-  border-top-color: var(--fv-ok);
+  border-top-color: var(--fv-ok-text);
   border-radius: 50%;
 }
 

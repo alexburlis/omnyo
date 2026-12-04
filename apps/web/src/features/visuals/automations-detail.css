@@ -129,7 +129,7 @@
 }
 
 .fv-automations-detail .fv-automations-detail-icon .is-ok {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-automations-detail .fv-automations-detail-icon .is-spin {

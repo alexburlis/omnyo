@@ -58,7 +58,7 @@
 }
 
 .fv-usage-tracking-retry .fv-utr-state .is-working {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   opacity: 0;
   animation-name: fv-utr-after;
 }

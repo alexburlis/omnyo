@@ -106,7 +106,7 @@
 
 .fv-storage-cleanup-worktree .fv-scw-disk .is-after {
   opacity: 0;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   animation: fv-scw-after var(--scw-loop) ease-in-out infinite both;
 }
 
@@ -158,7 +158,7 @@
 
 .fv-storage-cleanup-worktree .fv-scw-state .is-s3 {
   opacity: 0;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   animation: fv-scw-after var(--scw-loop) ease-in-out infinite both;
 }
 
@@ -190,7 +190,7 @@
 }
 
 .fv-storage-cleanup-worktree .fv-scw-state .is-kept {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 @keyframes fv-scw-press {

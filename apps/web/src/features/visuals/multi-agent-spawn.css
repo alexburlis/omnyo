@@ -60,7 +60,7 @@
 .fv-multi-agent-spawn .fv-ms-cmd i {
   flex: none;
   font-style: normal;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-multi-agent-spawn .fv-ms-cmd b {

@@ -68,7 +68,7 @@
 }
 
 .dark .fv-chat-import-cli .fv-ci-lines .is-cmd b {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-chat-import-cli .fv-ci-lines .is-gap {
@@ -92,7 +92,7 @@
 }
 
 .dark .fv-chat-import-cli .fv-ci-lines .is-ready {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .dark .fv-chat-import-cli .fv-ci-lines .is-missing {

@@ -108,7 +108,7 @@
   padding: 0.1em 0.8em;
   border: 1px solid color-mix(in oklch, var(--fv-ok) 45%, var(--fv-seam));
   border-radius: 0.5em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-inbox-shelf .fv-is-bulk {

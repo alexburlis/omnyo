@@ -142,7 +142,7 @@
 
 .fv-parallel-agents-setup .fv-ps-copy span::before {
   content: "→";
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-parallel-agents-setup

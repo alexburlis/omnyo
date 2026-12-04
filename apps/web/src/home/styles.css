@@ -40,7 +40,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .win--wait::after {

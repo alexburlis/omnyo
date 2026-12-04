@@ -230,7 +230,7 @@
 }
 
 .fv-voice-phone .fv-voice-phone-state .is-done {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 @media (prefers-reduced-motion: no-preference) {

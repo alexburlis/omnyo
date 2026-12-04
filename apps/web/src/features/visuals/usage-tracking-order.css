@@ -204,7 +204,7 @@
 
 .fv-usage-tracking-order .fv-uto-next .is-after {
   opacity: 0;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   animation: fv-uto-after var(--uto-loop) ease-in-out infinite both;
 }
 

@@ -54,7 +54,7 @@
   padding: 0.1em 0.6em;
   border-radius: 99em;
   background: color-mix(in oklab, var(--fv-ok) 18%, transparent);
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   font-size: 0.66em;
   font-weight: 600;
 }

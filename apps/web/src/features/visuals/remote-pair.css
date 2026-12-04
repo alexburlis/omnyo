@@ -218,7 +218,7 @@
 .fv-remote-pair .fv-remote-pair-done svg {
   width: 2.6em;
   height: 2.6em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-remote-pair .fv-remote-pair-server {

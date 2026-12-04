@@ -1,7 +1,7 @@
 .fv.fv-notifications {
   --n-attn: var(--fv-attn);
   --n-attn-word: var(--fv-attn-text);
-  --n-subtle: color-mix(in oklch, var(--fv-ink) 55%, var(--fv-canvas));
+  --n-subtle: color-mix(in oklch, var(--fv-ink) 72%, var(--fv-canvas));
   --n-ok: var(--fv-ok);
   --n-side: 1.3em;
   --n-loop: 8s;

@@ -84,7 +84,7 @@
 }
 
 .fv-glance-changed .fv-gc-change dd b.is-ok {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-changed .fv-gc-ready {

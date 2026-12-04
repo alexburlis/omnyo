@@ -127,7 +127,7 @@
 }
 
 .fv-multi-agent-subagents .fv-mu-state .is-done {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-multi-agent-subagents .fv-mu-nest {

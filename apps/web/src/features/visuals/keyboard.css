@@ -1,5 +1,5 @@
 .fv.fv-keyboard {
-  --k-subtle: color-mix(in oklch, var(--fv-ink) 55%, var(--fv-canvas));
+  --k-subtle: color-mix(in oklch, var(--fv-ink) 72%, var(--fv-canvas));
   --k-hover: color-mix(in oklab, var(--fv-ink) 13.8%, transparent);
   --k-border: color-mix(in oklch, var(--fv-ink) 19.4%, var(--fv-canvas));
   --k-ok: var(--fv-ok);

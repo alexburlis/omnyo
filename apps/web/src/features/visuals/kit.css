@@ -12,6 +12,7 @@
   --fv-attn: oklch(0.74 0.15 80);
   --fv-attn-text: oklch(0.52 0.11 75);
   --fv-ok: oklch(0.62 0.15 155);
+  --fv-ok-text: color-mix(in oklch, var(--fv-ok) 45%, var(--fv-ink));
   --fv-bad: oklch(0.56 0.2 25);
   --fv-info: oklch(0.55 0.1 250);
   --fv-accent: #ff4f17;
@@ -33,11 +34,12 @@
   --fv-raise: color-mix(in oklch, var(--fv-ink) 6%, var(--fv-canvas));
   --fv-select: color-mix(in oklch, var(--fv-ink) 12%, var(--fv-canvas));
   --fv-soft: oklch(0.78 0.008 267);
-  --fv-dim: color-mix(in oklch, var(--fv-ink) 52%, var(--fv-canvas));
+  --fv-dim: color-mix(in oklch, var(--fv-ink) 64%, var(--fv-canvas));
   --fv-attn: oklch(0.8 0.15 80);
   --fv-attn-text: oklch(0.8 0.15 80);
   --fv-accent-text: #ff4f17;
   --fv-ok: oklch(0.74 0.15 155);
+  --fv-ok-text: var(--fv-ok);
   --fv-bad: oklch(0.68 0.19 25);
   --fv-info: oklch(0.76 0.11 235);
   --fv-shade: rgb(0 0 0 / 0.55);

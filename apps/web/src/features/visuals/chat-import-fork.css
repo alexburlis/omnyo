@@ -206,7 +206,7 @@
 }
 
 .dark .fv-chat-import-fork .fv-cf-lock {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-chat-import-fork .fv-cf-lock svg {

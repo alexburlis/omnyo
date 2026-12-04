@@ -45,7 +45,7 @@
 
 .fv-storage-cleanup-processes .fv-scp-summary .is-after {
   opacity: 0;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   animation-name: fv-scp-after;
 }
 

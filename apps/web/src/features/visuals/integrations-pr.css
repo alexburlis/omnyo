@@ -67,7 +67,7 @@
 
 .fv-integrations-pr .fv-ipr-tally i {
   font-style: normal;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-integrations-pr .fv-ipr-tally s {
@@ -101,7 +101,7 @@
 }
 
 .fv-integrations-pr .fv-ipr-state.is-ready {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
   animation-name: fv-ipr-ready;
 }
 
@@ -195,7 +195,7 @@
 }
 
 .fv-integrations-pr .fv-ipr-files .is-ok {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-integrations-pr .fv-ipr-card {

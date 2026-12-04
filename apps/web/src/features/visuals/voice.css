@@ -72,7 +72,7 @@
 }
 
 .fv-voice-tool span {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-voice .fv-voice-say {

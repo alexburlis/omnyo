@@ -80,7 +80,7 @@
 
 .fv-glance-phases .fv-gp-chip .is-done {
   background: color-mix(in oklab, var(--fv-ok) 16%, transparent);
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-phases .fv-gp-chip i {
@@ -166,7 +166,7 @@
   padding: 0 0.6em;
   border: 1px solid color-mix(in oklch, var(--fv-ok) 45%, var(--fv-seam));
   border-radius: 0.45em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-phases

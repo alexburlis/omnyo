@@ -37,7 +37,7 @@
   border-radius: 99em;
   background: color-mix(in oklab, var(--fv-ok) 16%, transparent);
   font-size: 0.82em;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-details .fv-gd-done i {
@@ -122,7 +122,7 @@
 }
 
 .fv-glance-details .fv-gd-row.is-rep em {
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-details .fv-gd-row.is-hyp em {
@@ -155,7 +155,7 @@
 
 .fv-glance-details .fv-gd-open pre b {
   font-weight: 400;
-  color: var(--fv-ok);
+  color: var(--fv-ok-text);
 }
 
 .fv-glance-details :where(.fv-gd-toggle svg, .fv-gd-reveal, .fv-gd-open) {
