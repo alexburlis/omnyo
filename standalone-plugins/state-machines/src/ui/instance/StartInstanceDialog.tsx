@@ -1,5 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import {
+  GITHUB_AUTO_SOLVE_CONFIG_META,
+  GITHUB_WATCHER_CONFIG_META,
+} from "../../../templates/github-auto-solve.js";
 import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
 import type { JsonObject, JsonValue, StateDefinition, ValueSchema } from "../data/contract.js";
@@ -8,10 +12,16 @@ import { useQueryStore } from "../data/query.js";
 import { Button, Dialog, ErrorAlert, Field, Skeleton } from "../primitives.js";
 import { useGo } from "../shell.js";
 
-const CONFIG_META: Record<
+const CONFIG_META_MAP = new Map<
   string,
   { label: string; hint: string; options?: Record<string, string> }
-> = SENTRY_AUTO_SOLVE_CONFIG_META;
+>(
+  Object.entries({
+    ...GITHUB_WATCHER_CONFIG_META,
+    ...GITHUB_AUTO_SOLVE_CONFIG_META,
+    ...SENTRY_AUTO_SOLVE_CONFIG_META,
+  }),
+);
 
 function valueText(value: JsonValue | undefined): string {
   if (value === undefined || value === null) return "";
@@ -35,6 +45,23 @@ function isSentryDelegatedCommand(state: StateDefinition): boolean {
     c !== undefined &&
     "literal" in c &&
     (c.literal === "auto-solve" || c.literal === "workflow-step")
+  );
+}
+
+function isGithubDelegatedCommand(state: StateDefinition): boolean {
+  if (state.kind !== "command") return false;
+  const [a, b, c] = state.action.argv;
+
+  return (
+    a !== undefined &&
+    "literal" in a &&
+    a.literal === "omnyo" &&
+    b !== undefined &&
+    "literal" in b &&
+    b.literal === "workspace-github" &&
+    c !== undefined &&
+    "literal" in c &&
+    c.literal === "auto-solve"
   );
 }
 
@@ -179,7 +206,7 @@ export function StartInstanceDialog({
   };
 
   const renderField = ([key, schema]: [string, ValueSchema]) => {
-    const meta = CONFIG_META[key];
+    const meta = CONFIG_META_MAP.get(key);
     const currentText = overrides[key] ?? valueText(definition?.initialContext[key]);
 
     return (
@@ -349,7 +376,9 @@ export function StartInstanceDialog({
                 {state.title}:{" "}
                 {isSentryDelegatedCommand(state)
                   ? "Authorized through your Sentry plugin route & repository config."
-                  : "will stop and ask. Verifiable approval isn't available yet."}
+                  : isGithubDelegatedCommand(state)
+                    ? "Authorized through your GitHub plugin policy & repository config."
+                    : "will stop and ask. Verifiable approval isn't available yet."}
               </li>
             ))}
           </ul>

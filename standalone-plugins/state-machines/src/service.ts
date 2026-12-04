@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type Database from "better-sqlite3";
 import {
+  createGithubAutoSolveDraft,
+  createGithubWatcherDraft,
   createLocalCheckLoop,
   createReleaseLoopDraft,
   createSentryAutoSolveDraft,
@@ -441,7 +443,13 @@ export class StateMachineService {
       description?: string;
       requestId: string;
       document?: unknown;
-      template?: "blank" | "release-loop" | "local-check-loop" | "sentry-auto-solve";
+      template?:
+        | "blank"
+        | "release-loop"
+        | "local-check-loop"
+        | "sentry-auto-solve"
+        | "github-watcher"
+        | "github-auto-solve";
       environmentId?: string;
       defaultExecution?: {
         providerId: string;
@@ -465,8 +473,8 @@ export class StateMachineService {
           needString(input.environmentId ?? "", "environmentId");
 
         const document =
-          input.template === "sentry-auto-solve"
-            ? createSentryAutoSolveDraft({
+          input.template === "github-watcher"
+            ? createGithubWatcherDraft({
                 machineId,
                 name: input.name,
                 description:
@@ -476,23 +484,49 @@ export class StateMachineService {
                 checkEveryMs: input.checkEveryMs,
                 initialContext: input.initialContext,
               })
-            : input.template === "release-loop"
-              ? createReleaseLoopDraft({
+            : input.template === "github-auto-solve"
+              ? createGithubAutoSolveDraft({
                   machineId,
                   name: input.name,
+                  description:
+                    input.description && input.description.length > 0
+                      ? input.description
+                      : undefined,
                   environmentId: input.environmentId,
+                  defaultExecution: input.defaultExecution,
+                  checkEveryMs: input.checkEveryMs,
+                  initialContext: input.initialContext,
                 })
-              : input.template === "local-check-loop"
-                ? createLocalCheckLoop({
+              : input.template === "sentry-auto-solve"
+                ? createSentryAutoSolveDraft({
                     machineId,
                     name: input.name,
-                    environmentId: input.environmentId ?? "",
+                    description:
+                      input.description && input.description.length > 0
+                        ? input.description
+                        : undefined,
+                    environmentId: input.environmentId,
+                    defaultExecution: input.defaultExecution,
+                    checkEveryMs: input.checkEveryMs,
+                    initialContext: input.initialContext,
                   })
-                : createEmptyDraft({
-                    machineId,
-                    name: input.name,
-                    description: input.description,
-                  });
+                : input.template === "release-loop"
+                  ? createReleaseLoopDraft({
+                      machineId,
+                      name: input.name,
+                      environmentId: input.environmentId,
+                    })
+                  : input.template === "local-check-loop"
+                    ? createLocalCheckLoop({
+                        machineId,
+                        name: input.name,
+                        environmentId: input.environmentId ?? "",
+                      })
+                    : createEmptyDraft({
+                        machineId,
+                        name: input.name,
+                        description: input.description,
+                      });
 
         if (input.description !== undefined && input.description.length > 0)
           document.description = input.description;

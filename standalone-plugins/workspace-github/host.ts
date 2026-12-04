@@ -1,7 +1,8 @@
 import { execFile, spawn, type ExecFileException } from "node:child_process";
-import { lstat, readFile, readdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { experimental_defineHostEntry, type ExperimentalHostRpcContext } from "@omnyo/plugin-sdk";
+import { cleanupWorktree, mergePr, prepareWorktree, publishPr } from "./git-auto-solve.js";
 import { discoveryContract } from "./host-contract.js";
 
 const ignored = new Set([
@@ -325,6 +326,24 @@ export default experimental_defineHostEntry({
       }
 
       return { repos: [...repos.values()], problems };
+    },
+    async autoSolveWorktreePath({ pathKey }, context) {
+      const root = join(context.experimental_paths.dataDir, "worktrees");
+      await mkdir(root, { recursive: true });
+
+      return { path: join(root, pathKey) };
+    },
+    autoSolvePrepareWorktree(input, context) {
+      return prepareWorktree({ ...input, signal: requestSignal(context) });
+    },
+    autoSolvePublishPr(input, context) {
+      return publishPr({ ...input, signal: requestSignal(context) });
+    },
+    autoSolveMergePr(input, context) {
+      return mergePr({ ...input, signal: requestSignal(context) });
+    },
+    autoSolveCleanupWorktree(input, context) {
+      return cleanupWorktree({ ...input, signal: requestSignal(context) });
     },
   },
 });

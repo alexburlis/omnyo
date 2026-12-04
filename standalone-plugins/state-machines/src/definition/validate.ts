@@ -1,3 +1,4 @@
+import { githubWorkflowOutcomes } from "../contracts/github-workflow.js";
 import { sentryWorkflowOutcomes } from "../contracts/sentry-workflow.js";
 import {
   type ContextSchema,
@@ -242,7 +243,8 @@ export function validateDefinition(input: unknown): DefinitionValidation {
   definition.states.forEach((state, i) => {
     const at = `/states/${i}`;
     const outgoing = definition.transitions.filter((edge) => edge.from === state.id);
-    const integrationOutcomes = sentryWorkflowOutcomes(state);
+    const sentryOutcomes = sentryWorkflowOutcomes(state);
+    const integrationOutcomes = sentryOutcomes ?? githubWorkflowOutcomes(state);
 
     const hasRoute = (kind: string): boolean =>
       outgoing.some((edge) => triggerKey(edge.trigger) === kind && edge.guard === null);
@@ -275,7 +277,13 @@ export function validateDefinition(input: unknown): DefinitionValidation {
                 (edge) => edge.trigger.kind === "result" && edge.trigger.outcome === outcome,
               )
             )
-              add("missing-outcome-route", at, `Sentry workflow needs a route for ${outcome}`);
+              add(
+                "missing-outcome-route",
+                at,
+                sentryOutcomes
+                  ? `Sentry workflow needs a route for ${outcome}`
+                  : `GitHub workflow needs a route for ${outcome}`,
+              );
         } else if (!hasRoute("succeeded"))
           add("missing-outcome-route", at, "Command needs an unconditional success route");
         const first = state.action.argv[0];

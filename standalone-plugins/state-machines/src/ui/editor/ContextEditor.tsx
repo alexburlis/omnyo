@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { z } from "zod";
 
+import {
+  GITHUB_AUTO_SOLVE_CONFIG_META,
+  GITHUB_WATCHER_CONFIG_META,
+} from "../../../templates/github-auto-solve.js";
 import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
 import type { ContextSchema, EditorDraft, JsonValue, ValueSchema } from "../data/contract.js";
 import { type EditOperation, updateMachineOperation } from "../graph/edit-model.js";
@@ -9,10 +13,16 @@ import { Button } from "../primitives.js";
 
 type VarType = "string" | "number" | "boolean";
 
-const CONFIG_META: Record<
+const CONFIG_META_MAP = new Map<
   string,
   { label: string; hint: string; options?: Record<string, string> }
-> = SENTRY_AUTO_SOLVE_CONFIG_META;
+>(
+  Object.entries({
+    ...GITHUB_WATCHER_CONFIG_META,
+    ...GITHUB_AUTO_SOLVE_CONFIG_META,
+    ...SENTRY_AUTO_SOLVE_CONFIG_META,
+  }),
+);
 
 function typeOf(schema: ValueSchema): string {
   if (schema.type === "string" && schema.enum) return "choice";
@@ -42,7 +52,7 @@ function ValueControl({
   editable: boolean;
   onChange(next: JsonValue): void;
 }) {
-  const meta = CONFIG_META[fieldKey];
+  const meta = CONFIG_META_MAP.get(fieldKey);
   const label = meta?.label ?? fieldKey;
 
   if (schema.type === "boolean") {
@@ -220,7 +230,7 @@ export function ContextEditor({
         <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-muted-foreground">Configuration defaults</span>
           {configEntries.map(([key, propSchema]) => {
-            const meta = CONFIG_META[key];
+            const meta = CONFIG_META_MAP.get(key);
 
             return (
               <div key={key} className="stm-field">
