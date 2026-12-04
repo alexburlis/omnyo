@@ -464,4 +464,13 @@ Read [thread command index](thread-command-index.md) for this topic.
 - `omnyo browser cookie-sync disable`
 - `omnyo browser cookie-sync run`
 
+## auth
+
+- `omnyo auth`
+- `omnyo auth token`
+- `omnyo auth url`
+- `omnyo auth rotate-token`
+
+`omnyo auth` prints, exchanges, or rotates the local coordinator access token (`OMNYO_DATA_DIR/local-auth.token`).
+
 `omnyo inbox --json` includes server-owned state and reason, recap, archiveReady, optionalQuestion, pendingResults and counts.needsYou.

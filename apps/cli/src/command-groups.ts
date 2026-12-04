@@ -26,11 +26,6 @@ function group<Module>(
 
 export const CORE_COMMAND_GROUPS: readonly CommandGroup[] = [
   group(
-    "auth",
-    () => import("./commands/auth.js"),
-    (m) => (program, deps) => m.registerAuthCommands(program, deps.getUrl),
-  ),
-  group(
     "question",
     () => import("./commands/attention.js"),
     (m) => (program, deps) => m.registerAttentionCommands(program, deps.getUrl),
@@ -169,6 +164,11 @@ export const CORE_COMMAND_GROUPS: readonly CommandGroup[] = [
     "voice",
     () => import("./commands/voice.js"),
     (m) => (program, deps) => m.registerVoiceCommands(program, deps.getUrl),
+  ),
+  group(
+    "auth",
+    () => import("./commands/auth.js"),
+    (m) => (program, deps) => m.registerAuthCommands(program, deps.getUrl),
   ),
 ];
 
