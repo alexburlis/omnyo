@@ -2307,6 +2307,37 @@ describe("acp bridge", () => {
     });
   });
 
+  it("releases the exhausted Antigravity process and resumes the same chat on the next user turn", async () => {
+    const launchLog = join(env.workspaceDir, "quota-launches.log");
+
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+      envVars: { FAKE_ACP_RESUME_SESSION: "1", FAKE_ACP_LAUNCH_LOG: launchLog },
+    });
+
+    const launches = () => readFileSync(launchLog, "utf8").trim().split("\n");
+    const originalPid = Number(launches()[0]!.split(" ")[1]);
+    await env.completeTurnWith(providerThreadId, "antigravity-warning-quota");
+    expect(env.threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      status: "failed",
+    });
+    expect(env.threadEventsOfType("provider/error").at(-1)).toMatchObject({
+      errorInfo: { providerCode: "individual_quota_reached" },
+    });
+    await vi.waitFor(() =>
+      expect(() => process.kill(originalPid, 0)).toThrow(),
+    );
+    expect(launches()).toHaveLength(1);
+    expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+      "echo:follow-up",
+    );
+    expect(launches()).toHaveLength(2);
+    expect(env.notifications("session/replaced").at(-1)?.params).toMatchObject({
+      providerThreadId,
+      contextLost: false,
+    });
+  });
+
   it("completes an Antigravity turn that runs a tool call and quotes the quota notice", async () => {
     const { providerThreadId } = await env.startThread({
       dialectId: "antigravity",

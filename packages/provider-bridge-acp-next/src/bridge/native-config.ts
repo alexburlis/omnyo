@@ -41,13 +41,18 @@ export interface AcpNativeConfigState {
   models: AcpSessionModels | undefined;
 }
 
+export type AcpSessionRebuildCause =
+  | "cancel-error"
+  | "lost-session"
+  | "individual-quota";
+
 export interface AcpNativeConfigSession {
   appThreadId: string;
   connection: AcpAgentConnection;
   dialect: AcpDialect;
   model: AcpSessionModel;
   nativeConfig: AcpNativeConfigState;
-  rebuildBeforeNextPrompt: "cancel-error" | "lost-session" | null;
+  rebuildBeforeNextPrompt: AcpSessionRebuildCause | null;
 }
 
 export function isLostSessionError(error: unknown): boolean {

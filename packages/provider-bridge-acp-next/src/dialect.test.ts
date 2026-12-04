@@ -429,6 +429,7 @@ describe("ANTIGRAVITY_ACP_DIALECT.classifyStandaloneReply", () => {
     ["Individual quota reached\nResets in 1d 2h", 26 * 3_600_000],
     ["Individual quota reached, resets in 45m", 45 * 60_000],
     ["Individual quota reached. Resets in 30s.", 30_000],
+    ["⚠️ Individual quota reached. Resets in 30s.", 30_000],
     ["Individual quota reached. Resets in 1.5h.", 1.5 * 3_600_000],
     [
       "Individual quota reached. Resets in 3 hours, 10 minutes.",

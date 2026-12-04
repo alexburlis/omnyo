@@ -890,6 +890,12 @@ async function handlePrompt(message) {
       status: "completed",
     });
     notifyUpdate(messageChunk("Individual quota reached. Resets in 3h."));
+  } else if (text.includes("antigravity-warning-quota")) {
+    notifyUpdate(
+      messageChunk(
+        "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 98h59m59s.",
+      ),
+    );
   } else if (text.includes("antigravity-quota-reply")) {
     notifyUpdate(messageChunk("Individual quota reached. Resets in 3h."));
   } else {

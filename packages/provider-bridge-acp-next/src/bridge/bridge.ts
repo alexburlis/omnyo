@@ -181,6 +181,7 @@ import {
   selectAcpNativeModel,
   syncAntigravityNativeMode,
   type AcpNativeConfigState,
+  type AcpSessionRebuildCause,
 } from "./native-config.js";
 
 interface AcpSessionPolicy {
@@ -201,8 +202,6 @@ interface AcpPendingTurnInput {
   options: BridgeExecutionOptions;
   preserveActiveEnv?: boolean;
 }
-
-type AcpSessionRebuildCause = "cancel-error" | "lost-session";
 
 interface AcpThreadSession {
   appThreadId: string;
@@ -364,13 +363,31 @@ function emitForSession(
   method: string,
   params: Record<string, unknown>,
 ): void {
-  sendThreadDeltas(
-    session.appThreadId,
-    session.translator.translateAcpEvent(
-      { jsonrpc: "2.0", method, params },
-      { threadId: session.appThreadId },
-    ),
+  const deltas = session.translator.translateAcpEvent(
+    { jsonrpc: "2.0", method, params },
+    { threadId: session.appThreadId },
   );
+
+  if (
+    method === ACP_TURN_COMPLETED_METHOD &&
+    session.supportsLoadSession &&
+    session.dialect.id === "antigravity" &&
+    deltas.some(
+      (delta) =>
+        delta.kind === "provider.error" &&
+        delta.errorInfo?.providerCode === "individual_quota_reached",
+    )
+  ) {
+    session.rebuildBeforeNextPrompt = "individual-quota";
+    void session.connection.kill().catch((error: unknown) => {
+      emitSessionError(
+        session,
+        `Failed to release the quota-limited Antigravity process: ${String(error)}`,
+      );
+    });
+  }
+
+  sendThreadDeltas(session.appThreadId, deltas);
 }
 
 function emitSessionError(session: AcpThreadSession, message: string): void {
@@ -1150,6 +1167,8 @@ async function startAgentSessionWhilePending(
 
         return;
       }
+
+      if (session.rebuildBeforeNextPrompt === "individual-quota") return;
 
       void releaseCursorMcpApproval(session);
       emitSessionError(
@@ -2438,13 +2457,16 @@ async function rebuildAgentSession(
 ): Promise<AcpThreadSession> {
   const previousProviderThreadId = session.providerThreadId;
 
-  const reason = session.connection.exited
-    ? "The ACP agent exited unexpectedly; its session was rebuilt before continuing."
-    : session.rebuildBeforeNextPrompt === "cancel-error"
-      ? "The ACP agent failed during cancellation; its session was rebuilt before continuing."
-      : session.rebuildBeforeNextPrompt === "lost-session"
-        ? "The ACP agent lost its session; the session was rebuilt before continuing."
-        : "Execution settings changed; the ACP session was rebuilt to apply them.";
+  const reason =
+    session.rebuildBeforeNextPrompt === "individual-quota"
+      ? "Antigravity reached its individual quota. This chat reconnected using the current Antigravity sign-in."
+      : session.connection.exited
+        ? "The ACP agent exited unexpectedly; its session was rebuilt before continuing."
+        : session.rebuildBeforeNextPrompt === "cancel-error"
+          ? "The ACP agent failed during cancellation; its session was rebuilt before continuing."
+          : session.rebuildBeforeNextPrompt === "lost-session"
+            ? "The ACP agent lost its session; the session was rebuilt before continuing."
+            : "Execution settings changed; the ACP session was rebuilt to apply them.";
 
   const queuedInputs = session.queuedInputs.splice(0);
   const continuingTurn = session.activePromptKind === "turn";

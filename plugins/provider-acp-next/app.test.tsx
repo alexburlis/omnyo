@@ -199,7 +199,7 @@ describe("ACP agent registry settings", () => {
 
     expect(
       slot.getByText(
-        /Built into Omnyo as Antigravity \(runs agy acp\).*agy acp --login.*No Custom agents entry needed\./,
+        /Built into Omnyo as Antigravity \(runs agy acp\).*Google account signed in to Antigravity on the machine running the chat.*\/logout in agy.*agy acp --login.*No Custom agents entry needed\./,
       ),
     ).toBeTruthy();
     expect(

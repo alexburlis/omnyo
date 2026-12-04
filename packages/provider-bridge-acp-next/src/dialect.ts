@@ -1,7 +1,4 @@
-import type {
-  ProviderErrorInfo,
-  ProviderRateLimitState,
-} from "@omnyo/domain";
+import type { ProviderErrorInfo, ProviderRateLimitState } from "@omnyo/domain";
 import type { DeltaItemShape } from "@omnyo/provider-bridge-protocol";
 import { basename } from "node:path";
 import { z } from "zod";
@@ -590,7 +587,8 @@ function classifyAntigravityStandaloneReply(
   text: string,
   nowMs: number,
 ): AcpTurnReplyClassification | undefined {
-  const trimmed = text.trim();
+  const detail = text.trim();
+  const trimmed = detail.replace(/^⚠\uFE0F?[ \t]*/u, "");
 
   if (
     trimmed.length === 0 ||
@@ -627,7 +625,7 @@ function classifyAntigravityStandaloneReply(
 
   return {
     message: "Individual quota reached",
-    detail: trimmed,
+    detail,
     errorInfo: {
       category: "rate-limit",
       providerCode: "individual_quota_reached",
