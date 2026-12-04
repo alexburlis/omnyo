@@ -1,16 +1,16 @@
 ---
 name: inline-vis
-description: "Show an HTML chart, sortable or filterable table, diagram, comparison, mockup or report inline in Omnyo chat: write a small self-contained page in the reply as an inline-vis fenced block, or show a workspace or thread-storage HTML or Markdown file with the inline-vis directive."
+description: "Show an HTML chart, sortable or filterable table, diagram, timeline, comparison, mockup or report inline in Omnyo chat. Use it without being asked when a reply would chart a multi-point or multi-series measurement, list more rows or options than a Markdown table scans well, lay out a timeline, or propose or ask about a UI or layout design: write a small self-contained page in the reply as an inline-vis fenced block, or show a workspace or thread-storage HTML or Markdown file with the inline-vis directive."
 ---
 
 # Inline visualizations
 
 Use this when the reader should see an HTML page or a Markdown document
-**inside the assistant message**. Build dashboards and reports for the
-conversation inline instead of creating or opening a separate HTML file.
-Prefer Canvas (`omnyo canvas on`) with `html` nodes for an evolving
-interactive dashboard or visual workspace. Use a fenced `inline-vis` block for
-a small, self-contained visual.
+**inside the assistant message**. Reach for it without being asked when a page
+is clearer than Markdown (see [When to use it](#when-to-use-it)), and build
+dashboards and reports for the conversation inline instead of creating or
+opening a separate HTML file. Use Canvas (`omnyo canvas on`) with `html` nodes
+only for a dashboard or visual workspace revised across turns.
 
 Honor explicit HTML-only, file, download and standalone-website requests with
 the requested output. Open a separate page with `omnyo thread open <file.html>`
@@ -27,7 +27,47 @@ belongs. Do not announce the page, say where it is or restate it; write only
 what the page does not say.
 
 Check every draft block with the `inline_vis_validate` tool and fix each error
-before sending.
+before sending. The tool reports a problem inside a page at the line of its
+opening fence. It does not run or syntax-check the page's JavaScript, and it
+does not check that a directive's file exists or its size.
+
+## When to use it
+
+Do not wait to be asked. In an Omnyo reply, use a page when it is clearer than
+Markdown:
+
+- **Quantities** with more than one series or more than six points
+  (benchmarks, sizes, timings across runs): an SVG bar, line or scatter chart
+  with labelled axes and units.
+- **Flows and architecture** that need custom layout, grouping or interaction:
+  an SVG diagram. A plain flowchart, sequence or state diagram belongs in an
+  ordinary mermaid fenced block.
+- **Sequences** of five or more dated events (releases, incidents, deploy
+  steps): a timeline.
+- **Comparisons** of three or more options on four or more dimensions, or more
+  than about ten rows: a sortable or filterable table, or a chart.
+- **UI, layout, interaction or visual design** you propose, compare or ask
+  about: a mockup or clickable prototype that looks like the real product,
+  before any question about it. Put compared designs side by side in one page.
+- **Long results** (audits, log analysis, migrations, test runs with more than
+  about ten failures or cases worth filtering): a filterable report page, or a
+  Markdown file shown with the directive. A routine pass or fail summary stays
+  in Markdown.
+
+Keep the noise down:
+
+- Use at most one visual per reply unless the reader asks for more. Never add
+  a decorative one.
+- Show only real data from this work. Never invent, pad or round numbers to
+  make a chart look complete.
+- Write the answer and any recommendation as text before the block; the page
+  holds the evidence. Pair every colour with a text label.
+- Answer one-line questions and confirmations in plain text. Use Markdown or
+  native blocks for short status lists, two to four headline numbers, a single
+  short series of up to six values, routine change or test summaries, or a
+  single required action. Use a mermaid fenced block for a plain flowchart or
+  sequence diagram.
+- Keep a dashboard revised across turns in Canvas when it is on.
 
 ## Fenced block
 
@@ -46,10 +86,15 @@ either a fragment or a full document:
 - If the page contains three backticks, open and close the block with four.
 - The block takes no attributes. It must stay under 65,536 characters; a
   larger page shows as its source with a note. Every character is part of your
-  reply, so keep it small and move larger evolving dashboards to Canvas.
+  reply and the page appears only after the fence closes, so keep each page
+  small, write the lead sentence before the block, and show a large report as
+  a file with the directive.
 - There are no sibling files. Inline CSS, JavaScript and data, use `data:`
   URLs, or load scripts, styles, images and fonts from absolute `https://`
-  URLs.
+  URLs. Draw a simple chart as hand-written SVG. For anything larger,
+  SVG-based libraries such as D3 load the same way; give them inlined data,
+  because the page cannot fetch. Write a plain flowchart or sequence diagram as
+  an ordinary mermaid fenced block in the reply, not as a page.
 - The reader can reveal the HTML source from a button over the page. If the
   reply ends before the closing fence, or the block is empty, the reader sees
   an ordinary code block.
@@ -94,7 +139,10 @@ Each page runs in a sandboxed frame with an opaque origin and this policy:
   `sessionStorage`, IndexedDB and cookies (they throw); `alert`, `confirm`,
   `prompt`; pop-ups and downloads; form submission.
 - A link to another site opens in a browser tab when the reader clicks it. A
-  link to `#section` moves within the page.
+  link to `#section` moves within the page. Only `http(s)://` and `#section`
+  links work; put links to local files in the reply text, outside the page.
+- The page is display-only: it cannot send a choice or input back to you, so
+  ask any question in the reply text.
 - The page cannot read the Omnyo page, its cookies or its storage. Its
   `https://` loads still reach their servers, so never put secrets or private
   data in a page that loads from a third party.
@@ -116,9 +164,11 @@ desktop, about 360px on phones). Its left edge lines up with your reply text.
   corners.
 - Give charts fixed pixel heights rather than heights that scale with width.
 - Let content set the height. The frame fits the page, up to 2000 pixels and
-  70% of the viewport; a taller page scrolls inside it. Never put `100vh` or
-  `height: 100%` on `html` or `body`: the frame ignores growth that only
-  follows its own height.
+  70% of the viewport; a taller page scrolls inside it. Never use `100vh` on
+  any element, or `height: 100%` on `html` or `body`: the frame ignores growth
+  that only follows its own height.
+- Keep the top-right corner (about 52px square) free of your own controls:
+  the open and view-source button sits over it.
 - For a sortable or filterable table, keep the rows in a script array, render
   them into a `<tbody>`, and re-render on header clicks or input events.
 
@@ -146,6 +196,11 @@ the user's theme and light/dark mode live, without reloading the page:
 The base stylesheet sets the page's background, colour and font from these
 (14px system sans), sets `body` margin to 0 and hides the page's scrollbar.
 Your own CSS overrides it.
+
+A variable the theme leaves empty is absent, so write fallbacks such as
+`var(--success, #16a34a)`. CSS and SVG colours follow theme changes live; a
+chart drawn on a `<canvas>` keeps the colours it read when it drew, so prefer
+SVG or CSS for charts that must follow light and dark mode.
 
 If the Inline Visualizations plugin is disabled, readers see the directive
 source or an ordinary code block.

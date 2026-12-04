@@ -326,11 +326,11 @@ For review or fix pipelines, get the environment ID from
 - Pasting a bare thread URL from the current Omnyo origin into a composer creates
   the same thread pill after resolution. Undo restores the URL; Cmd/Ctrl+Shift+V
   keeps it literal. CLI prompts use `@thread:<id>` directly; they do not rewrite URLs.
-- Show dashboards and reports built for the conversation inline without
-  creating or opening a separate HTML file by default. Prefer Canvas
-  (`omnyo canvas on`) with `html` nodes for an evolving interactive dashboard or
-  visual workspace. While the Inline Visualizations plugin is enabled, a
-  fenced `inline-vis` block shows a small, self-contained visual.
+- Show dashboards, charts and reports built for the conversation inline
+  without creating or opening a separate HTML file by default. While the Inline
+  Visualizations plugin is enabled, its own instructions explain inline HTML
+  visuals. Use Canvas (`omnyo canvas on`) with `html` nodes for a dashboard or
+  visual workspace revised across turns.
 - Honor explicit HTML-only, file, download and standalone-website requests
   with the requested output. Existing file previews remain supported. Use
   `omnyo thread open <path>` inside an Omnyo thread when a separate file preview is

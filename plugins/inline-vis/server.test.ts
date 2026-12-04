@@ -718,7 +718,7 @@ describe("agent contract", () => {
     origin: { kind: null, pluginId: null },
   };
 
-  it("tells agents only what the renderer does, with its skill and validator", async () => {
+  it("tells agents what the renderer does and when to use it, with its skill and validator", async () => {
     const host = createFakePluginHost({
       pluginId: "inline-vis",
       sdk: {},
@@ -735,7 +735,13 @@ describe("agent contract", () => {
     expect(resolved.instructions).toBe(INLINE_VIS_AGENT_INSTRUCTIONS);
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("65,536 characters");
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain(INLINE_VIS_VALIDATE_TOOL);
-    expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(1_400);
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("unprompted");
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain(
+      "at most one visual per reply",
+    );
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("mermaid");
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain('source="thread-storage"');
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(2_400);
   });
 
   it("reports each problem in a draft by line", async () => {
