@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import type { EdgeRequest, EdgeResponse } from "../net/edge-responses.js";
 import {
+  customizerFeedbackReportSchema,
   productUsageReportSchema,
   productUsageErasureSchema,
   USAGE_RAW_RETENTION_DAYS,
@@ -11,6 +12,8 @@ import { siteUsageRequestSchema } from "@omnyo/domain/site-usage";
 const DAY_MS = 86_400_000;
 
 const MAX_BODY = 2048;
+
+const MAX_CUSTOMIZER_BODY = 8192;
 
 const MIN_COHORT = 10;
 
@@ -26,7 +29,10 @@ function digest(data: string | Buffer): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
+async function readBody(
+  request: EdgeRequest,
+  maxBody = MAX_BODY,
+): Promise<Buffer | undefined> {
   const chunks: Buffer[] = [];
   let length = 0;
 
@@ -34,7 +40,7 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += bytes.length;
 
-    if (length > MAX_BODY) {
+    if (length > maxBody) {
       request.resume();
 
       return undefined;
@@ -77,6 +83,17 @@ export function createUsageCollector(
       first_day TEXT NOT NULL, lag_days INTEGER NOT NULL, eligible INTEGER NOT NULL, returned INTEGER NOT NULL,
       PRIMARY KEY(first_day,lag_days)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS customizer_prompts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      route TEXT NOT NULL,
+      element_tag TEXT NOT NULL,
+      uses_custom_defaults INTEGER NOT NULL,
+      app_version TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS customizer_subject ON customizer_prompts(subject,day);
   `);
 
   const collectWeek = db.prepare(
@@ -90,14 +107,27 @@ export function createUsageCollector(
   const collectProduct = db.prepare(`INSERT INTO product_days VALUES(?,?,?,?,?)
     ON CONFLICT(day,subject,event,properties) DO UPDATE SET count=max(count,excluded.count)`);
 
+  const collectCustomizer = db.prepare(
+    "INSERT INTO customizer_prompts (day,subject,prompt,route,element_tag,uses_custom_defaults,app_version) VALUES(?,?,?,?,?,?,?)",
+  );
+
   const blocked = db.prepare("SELECT 1 FROM erased WHERE digest=?");
   const eraseEvents = db.prepare("DELETE FROM product_days WHERE subject=?");
+
+  const eraseCustomizer = db.prepare(
+    "DELETE FROM customizer_prompts WHERE subject=?",
+  );
 
   const recordErasure = db.prepare(
     "INSERT INTO erased VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET until_day=max(until_day,excluded.until_day)",
   );
 
   const expireEvents = db.prepare("DELETE FROM product_days WHERE day<?");
+
+  const expireCustomizer = db.prepare(
+    "DELETE FROM customizer_prompts WHERE day<?",
+  );
+
   const expireErasure = db.prepare("DELETE FROM erased WHERE until_day<=?");
 
   const summarize = db.prepare(`INSERT OR IGNORE INTO product_totals
@@ -141,6 +171,9 @@ export function createUsageCollector(
       }
 
       expireEvents.run(utcDay(now - (USAGE_RAW_RETENTION_DAYS - 1) * DAY_MS));
+      expireCustomizer.run(
+        utcDay(now - (USAGE_RAW_RETENTION_DAYS - 1) * DAY_MS),
+      );
       expireErasure.run(today);
     });
     lastMaintainedDay = today;
@@ -148,7 +181,7 @@ export function createUsageCollector(
 
   maintain();
 
-  async function handle(request: IncomingMessage): Promise<number> {
+  async function handle(request: EdgeRequest): Promise<number> {
     maintain();
     const now = clock();
     const today = utcDay(now);
@@ -176,10 +209,15 @@ export function createUsageCollector(
         "/metrics/site-events",
         "/metrics/product",
         "/metrics/product-erasure",
+        "/metrics/customizer",
       ].includes(path ?? "")
     )
       return 404;
-    const bytes = await readBody(request);
+
+    const bytes = await readBody(
+      request,
+      path === "/metrics/customizer" ? MAX_CUSTOMIZER_BODY : MAX_BODY,
+    );
 
     if (!bytes) return 413;
 
@@ -213,11 +251,43 @@ export function createUsageCollector(
       const subject = digest(Buffer.from(parsed.data.proof, "hex"));
       transaction(() => {
         eraseEvents.run(subject);
+        eraseCustomizer.run(subject);
         recordErasure.run(
           digest("erase:" + subject),
           utcDay(now + USAGE_RAW_RETENTION_DAYS * DAY_MS),
         );
       });
+
+      return 204;
+    }
+
+    if (path === "/metrics/customizer") {
+      const parsed = customizerFeedbackReportSchema.safeParse(body);
+
+      if (!parsed.success) return 400;
+
+      const {
+        subject,
+        day,
+        prompt,
+        route,
+        element_tag,
+        uses_custom_defaults,
+        app_version,
+      } = parsed.data;
+
+      if (day !== today && day !== utcDay(now - DAY_MS)) return 400;
+
+      if (blocked.get(digest("erase:" + subject))) return 204;
+      collectCustomizer.run(
+        day,
+        subject,
+        prompt,
+        route,
+        element_tag,
+        uses_custom_defaults ? 1 : 0,
+        app_version,
+      );
 
       return 204;
     }
@@ -237,10 +307,7 @@ export function createUsageCollector(
 
   return {
     maintain,
-    async respond(
-      request: IncomingMessage,
-      response: ServerResponse,
-    ): Promise<void> {
+    async respond(request: EdgeRequest, response: EdgeResponse): Promise<void> {
       try {
         response.statusCode = await handle(request);
       } catch {

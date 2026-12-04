@@ -40,6 +40,7 @@ import {
   DEFAULT_OMNYO_APP_VERSION,
   DEFAULT_OMNYO_EXTERNAL_URL,
   DEFAULT_OMNYO_SENTRY_DSN,
+  DEFAULT_OMNYO_USAGE_COLLECTOR_URL,
   PUBLIC_BETA_COLLECTION_DISABLED,
   DEFAULT_OMNYO_SERVER_BIND_HOST,
   DEFAULT_OMNYO_TELEMETRY,
@@ -164,16 +165,14 @@ export function loadServerConfig(
       definition: OMNYO_INHERITED_SKILLS_ROOTS_ENV,
       env: loader.env,
     }),
-    OMNYO_SENTRY_DSN:
-      PUBLIC_BETA_COLLECTION_DISABLED ||
-      loader.env.OMNYO_DESKTOP_RELEASE_CHANNEL === "public-beta"
-        ? ""
-        : readEnvVarWithDefault({
-            context: loader.context,
-            defaultValue: DEFAULT_OMNYO_SENTRY_DSN,
-            definition: OMNYO_SENTRY_DSN_ENV,
-            env: loader.env,
-          }),
+    OMNYO_SENTRY_DSN: PUBLIC_BETA_COLLECTION_DISABLED
+      ? ""
+      : readEnvVarWithDefault({
+          context: loader.context,
+          defaultValue: DEFAULT_OMNYO_SENTRY_DSN,
+          definition: OMNYO_SENTRY_DSN_ENV,
+          env: loader.env,
+        }),
     OMNYO_SERVER_BIND_HOST: readEnvVarWithDefault({
       context: loader.context,
       defaultValue: DEFAULT_OMNYO_SERVER_BIND_HOST,
@@ -188,7 +187,6 @@ export function loadServerConfig(
     }),
     OMNYO_TELEMETRY:
       !PUBLIC_BETA_COLLECTION_DISABLED &&
-      loader.env.OMNYO_DESKTOP_RELEASE_CHANNEL !== "public-beta" &&
       loader.env.OMNYO_POSTHOG_API_KEY !== "" &&
       readEnvVarWithDefault({
         context: loader.context,
@@ -206,11 +204,16 @@ export function loadServerConfig(
   assignIfDefined({
     key: "OMNYO_USAGE_COLLECTOR_URL",
     target: config,
-    value: readOptionalEnvVar({
-      context: loader.context,
-      definition: OMNYO_USAGE_COLLECTOR_URL_ENV,
-      env: loader.env,
-    }),
+    value:
+      loader.env.OMNYO_USAGE_COLLECTOR_URL === undefined
+        ? PUBLIC_BETA_COLLECTION_DISABLED
+          ? undefined
+          : DEFAULT_OMNYO_USAGE_COLLECTOR_URL
+        : readOptionalEnvVar({
+            context: loader.context,
+            definition: OMNYO_USAGE_COLLECTOR_URL_ENV,
+            env: loader.env,
+          }),
   });
   assignIfDefined({
     key: "OMNYO_USAGE_COUNT_REGION",

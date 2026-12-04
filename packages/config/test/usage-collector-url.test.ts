@@ -10,6 +10,13 @@ describe("collector configuration", () => {
         homeDir: "/fixture",
         env: { OMNYO_POSTHOG_API_KEY: "old-project" },
       }).OMNYO_USAGE_COLLECTOR_URL,
+    ).toBe("https://omnyo.link");
+    expect(
+      loadServerConfig({
+        mode: "prod",
+        homeDir: "/fixture",
+        env: { OMNYO_USAGE_COLLECTOR_URL: "" },
+      }).OMNYO_USAGE_COLLECTOR_URL,
     ).toBeUndefined();
     expect(
       loadServerConfig({

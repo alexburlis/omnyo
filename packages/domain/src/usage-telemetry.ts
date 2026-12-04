@@ -18,6 +18,7 @@ export const usageConsentSourceSchema = z.enum([
   "initial",
   "legacy-refusal",
   "settings",
+  "onboarding",
   "cli",
   "sdk",
 ]);
@@ -52,9 +53,184 @@ export const usageOnboardingStepSchema = z.enum([
   "automations",
   "devices",
   "team-chat",
+  "analytics",
 ]);
 
-export const publicUsageListingSchema = z.enum(["workspace-github", "sentry"]);
+export const OFFICIAL_USAGE_PLUGIN_IDS = [
+  "workspace-github",
+  "sentry",
+  "self-improvement",
+  "canvas",
+  "glance",
+  "inline-ui",
+  "inline-vis",
+  "automations",
+  "browser-automation",
+  "team-chat",
+  "skill-discovery",
+  "state-machines",
+  "pursue",
+  "tidy",
+  "stats",
+  "local-voice",
+  "chime-local",
+  "chat-topics",
+  "leftover-processes",
+  "project-actions",
+  "connect",
+  "account-pool",
+  "custom-instructions",
+  "drafts",
+  "scheduled-send",
+  "side-chat",
+  "workflows",
+  "agent-annotations",
+  "concurrency-limit",
+  "keep-awake",
+  "pdf-preview",
+  "provider-retry",
+  "push-notifications",
+  "secrets",
+  "thread-list",
+  "ask-user-question",
+  "monaco-editor",
+  "plugin-api-tester",
+  "plugin-api-docs",
+  "omnyo-account",
+  "omnyo-guide",
+  "omnyo--git",
+  "omnyo--chat-importer",
+  "omnyo--prompt-library",
+  "omnyo--composer-predictions",
+  "omnyo--account-usage",
+  "omnyo--storage-retention",
+  "omnyo--wait-sources",
+  "omnyo--provider-usage",
+  "omnyo--report-bug",
+  "provider-codex",
+  "provider-claude-code",
+  "provider-pi",
+  "omnyo--provider-acp-next",
+  "environment-project-checkout",
+  "environment-git-worktree",
+  "environment-personal-workspace",
+  "environment-temporary-copy",
+  "environment-modal-sandbox",
+  "simple-notes",
+  "memory",
+  "tasks",
+  "theme-preview",
+  "branch-tree",
+  "chat-groups",
+  "decisions",
+  "smart-queues",
+  "workdesk",
+] as const;
+
+const OFFICIAL_USAGE_PLUGIN_ID_SET = new Set<string>(OFFICIAL_USAGE_PLUGIN_IDS);
+
+export const publicUsageListingSchema = z.enum(OFFICIAL_USAGE_PLUGIN_IDS);
+
+export const pluginLifecycleTargetSchema = z.enum([
+  ...OFFICIAL_USAGE_PLUGIN_IDS,
+  "third_party",
+]);
+
+export type PluginLifecycleTarget = z.infer<typeof pluginLifecycleTargetSchema>;
+
+export function normalizeOfficialPluginId(
+  id: string | null | undefined,
+): PluginLifecycleTarget {
+  if (id && OFFICIAL_USAGE_PLUGIN_ID_SET.has(id)) {
+    return id as z.infer<typeof publicUsageListingSchema>;
+  }
+
+  return "third_party";
+}
+
+export const productFeatureSchema = z.enum([
+  "chat",
+  "queued_message",
+  "thread_fork",
+  "thread_stop",
+  "thread_compact",
+  "thread_clear_context",
+  "thread_retry",
+  "thread_edit_message",
+  "thread_pin",
+  "thread_shelve",
+  "thread_archive",
+  "interaction_respond",
+  "terminal",
+  "project_create",
+  "worktree",
+  "voice_input",
+  "file_attachment",
+  "diff_patch",
+  "machine_add",
+  "plugin",
+  "plugin_enable",
+  "plugin_disable",
+  "plugin_rpc",
+  "theme_change",
+  "keybinding_customize",
+  "settings_update",
+  "team_invite",
+  "native_import",
+  "customizer_pick",
+  "customizer_submit",
+  "command_palette",
+  "split_view",
+]);
+
+export const productOperationSchema = z.enum([
+  "new_chat",
+  "message",
+  "agent_sign_in",
+  "thread_fork",
+  "terminal_create",
+  "project_create",
+  "voice_transcribe",
+  "plugin_install",
+  "provider_cli_install",
+  "native_import",
+]);
+
+export const productViewSchema = z.enum([
+  "home",
+  "thread",
+  "settings_general",
+  "settings_appearance",
+  "settings_keyboard",
+  "settings_providers",
+  "settings_machines",
+  "settings_projects",
+  "settings_browser",
+  "settings_updates",
+  "settings_team",
+  "settings_plugins",
+  "plugins",
+  "plugin_panel",
+  "team_chat",
+  "onboarding",
+]);
+
+export const CUSTOMIZER_PROMPT_MAX_CHARS = 2_000;
+
+export const customizerRouteSchema = z.enum([
+  "home",
+  "thread",
+  "settings",
+  "plugins",
+  "plugin_panel",
+  "onboarding",
+  "team_chat",
+  "other",
+]);
+
+export const customizerElementTagSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 export const productUsageEventSchema = z.discriminatedUnion("event", [
   z
@@ -66,9 +242,7 @@ export const productUsageEventSchema = z.discriminatedUnion("event", [
   z
     .object({
       event: z.literal("feature_used"),
-      properties: z
-        .object({ feature: z.enum(["chat", "queued_message", "plugin"]) })
-        .strict(),
+      properties: z.object({ feature: productFeatureSchema }).strict(),
     })
     .strict(),
   z
@@ -88,7 +262,7 @@ export const productUsageEventSchema = z.discriminatedUnion("event", [
       event: z.literal("operation"),
       properties: z
         .object({
-          operation: z.enum(["new_chat", "message", "agent_sign_in"]),
+          operation: productOperationSchema,
           outcome: z.enum(["started", "accepted", "failed", "cancelled"]),
           failure_reason: z
             .enum(["nonzero_exit", "start_rejected", "unknown"])
@@ -125,6 +299,91 @@ export const productUsageEventSchema = z.discriminatedUnion("event", [
         .strict(),
     })
     .strict(),
+  z
+    .object({
+      event: z.literal("client_context"),
+      properties: z
+        .object({
+          surface: z.enum(["desktop", "web", "mobile", "cli", "unknown"]),
+          os: z.enum(["macos", "linux", "windows", "other"]),
+          arch: z.enum(["arm64", "x64", "other"]),
+          install_kind: z.enum(["desktop", "npm", "source", "unknown"]),
+          multi_machine: z.boolean(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("chat_config"),
+      properties: z
+        .object({
+          provider: z.enum(["claude-code", "codex", "pi", "acp", "other"]),
+          permission_mode: z.enum(["accept-edits", "auto", "full", "other"]),
+          workspace_kind: z.enum([
+            "checkout",
+            "worktree",
+            "personal",
+            "temporary",
+            "other",
+          ]),
+          has_attachments: z.boolean(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("onboarding_summary"),
+      properties: z
+        .object({
+          kind: z.enum(["started", "agent_state", "finished"]),
+          entry: z.enum(["first_run", "replay"]),
+          outcome: z.enum(["completed", "skipped"]).optional(),
+          last_step: usageOnboardingStepSchema.optional(),
+          agent_installed: z.enum(["yes", "no", "unknown"]).optional(),
+          agent_ready: z.enum(["yes", "no", "unknown"]).optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("plugin_lifecycle"),
+      properties: z
+        .object({
+          plugin: pluginLifecycleTargetSchema,
+          action: z.enum(["enabled", "disabled", "used"]),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("preference_changed"),
+      properties: z
+        .object({
+          kind: z.enum(["theme", "keybinding", "general_setting"]),
+          value: z.enum([
+            "default",
+            "nord",
+            "dracula",
+            "solarized",
+            "gruvbox",
+            "catppuccin",
+            "custom",
+            "updated",
+          ]),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("view_opened"),
+      properties: z.object({ view: productViewSchema }).strict(),
+    })
+    .strict(),
 ]);
 
 const reportFields = {
@@ -140,7 +399,29 @@ export const productUsageReportSchema = z.discriminatedUnion("event", [
   productUsageEventSchema.options[3].extend(reportFields),
   productUsageEventSchema.options[4].extend(reportFields),
   productUsageEventSchema.options[5].extend(reportFields),
+  productUsageEventSchema.options[6].extend(reportFields),
+  productUsageEventSchema.options[7].extend(reportFields),
+  productUsageEventSchema.options[8].extend(reportFields),
+  productUsageEventSchema.options[9].extend(reportFields),
+  productUsageEventSchema.options[10].extend(reportFields),
+  productUsageEventSchema.options[11].extend(reportFields),
 ]);
+
+export const customizerFeedbackReportSchema = z
+  .object({
+    subject: usageProofSchema,
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    prompt: z.string().trim().min(1).max(CUSTOMIZER_PROMPT_MAX_CHARS),
+    route: customizerRouteSchema,
+    element_tag: customizerElementTagSchema,
+    uses_custom_defaults: z.boolean(),
+    app_version: z.string().regex(/^[0-9A-Za-z._-]{1,32}$/),
+  })
+  .strict();
+
+export type CustomizerFeedbackReport = z.infer<
+  typeof customizerFeedbackReportSchema
+>;
 
 export const productUsageErasureSchema = z
   .object({ proof: usageProofSchema })
@@ -151,7 +432,7 @@ export const usageConsentRequestSchema = z
     purpose: z.enum(["count", "product", "notice"]),
     proof: usageProofSchema.optional(),
     choice: z.enum(["granted", "declined"]),
-    source: z.enum(["settings", "cli", "sdk"]),
+    source: z.enum(["settings", "onboarding", "cli", "sdk"]),
   })
   .strict();
 
@@ -162,6 +443,7 @@ export const usageStatusSchema = z
       effective: z.boolean(),
       reason: z.enum([
         "granted",
+        "default",
         "regional-default",
         "declined",
         "consent-required",
@@ -199,6 +481,7 @@ export const usagePreviewSchema = z
       body: z.literal(""),
     }),
     product: z.array(productUsageReportSchema),
+    customizer: customizerFeedbackReportSchema.optional(),
     destination: z.string().nullable(),
   })
   .strict();
@@ -221,16 +504,47 @@ export function usageRequestEligible(
   pathname: string,
   method: string,
 ): boolean {
-  if (method.toUpperCase() === "GET")
-    return pathname === "/api/v1/system/usage";
+  const upperMethod = method.toUpperCase();
 
-  if (method.toUpperCase() !== "POST") return false;
+  if (upperMethod === "GET") return pathname === "/api/v1/system/usage";
+
+  if (upperMethod === "PUT") {
+    return (
+      pathname === "/api/v1/settings/general" ||
+      pathname === "/api/v1/settings/appearance" ||
+      pathname === "/api/v1/settings/keyboard"
+    );
+  }
+
+  if (upperMethod !== "POST") return false;
 
   return (
-    pathname === "/api/v1/plugins/install" ||
-    pathname === "/api/v1/threads" ||
     pathname === "/api/v1/system/telemetry/events" ||
-    /^\/api\/v1\/threads\/[^/]+\/(send|queued-messages)$/.test(pathname)
+    pathname === "/api/v1/system/voice-transcription" ||
+    pathname === "/api/v1/threads" ||
+    pathname === "/api/v1/submissions" ||
+    pathname === "/api/v1/threads/fork" ||
+    pathname === "/api/v1/threads/import" ||
+    /^\/api\/v1\/threads\/[^/]+\/(send|queued-messages|stop|compact|context\/clear|retry|edit-message|pin|shelve|archive-all|archive-ready)$/.test(
+      pathname,
+    ) ||
+    /^\/api\/v1\/threads\/[^/]+\/queued-messages\/[^/]+\/send$/.test(
+      pathname,
+    ) ||
+    /^\/api\/v1\/threads\/[^/]+\/interactions\/[^/]+\/(resolve|respond)$/.test(
+      pathname,
+    ) ||
+    pathname === "/api/v1/terminals" ||
+    pathname === "/api/v1/projects" ||
+    /^\/api\/v1\/projects\/[^/]+\/attachments$/.test(pathname) ||
+    /^\/api\/v1\/environments\/[^/]+\/diff\/patch$/.test(pathname) ||
+    pathname === "/api/v1/hosts" ||
+    pathname === "/api/v1/hosts/join-codes" ||
+    /^\/api\/v1\/hosts\/[^/]+\/provider-clis\/install$/.test(pathname) ||
+    pathname === "/api/v1/plugins/install" ||
+    /^\/api\/v1\/plugins\/[^/]+\/(enable|disable)$/.test(pathname) ||
+    /^\/api\/v1\/plugins\/[^/]+\/rpc\/[^/]+$/.test(pathname) ||
+    pathname === "/api/v1/team/invites"
   );
 }
 
@@ -238,7 +552,7 @@ const usageActorSchema = z
   .object({
     subject: usageProofSchema,
     grantedAt: z.number().int(),
-    source: z.enum(["settings", "cli", "sdk"]),
+    source: z.enum(["settings", "onboarding", "cli", "sdk"]),
     activated: z.boolean(),
     withdrawnAt: z.number().int().nullable(),
     erasure: z.enum(["none", "pending", "complete"]),
@@ -253,7 +567,7 @@ const usageActorSchema = z
           })
           .strict(),
       )
-      .max(256),
+      .max(512),
   })
   .strict();
 

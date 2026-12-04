@@ -305,7 +305,7 @@ export const OMNYO_EXTERNAL_URL_ENV = defineEnvVar<string>({
 
 export const OMNYO_USAGE_COLLECTOR_URL_ENV = defineEnvVar<string | undefined>({
   description:
-    "Explicit first-party usage collector origin. Unset disables all usage uploads.",
+    "First-party usage collector origin. Defaults to https://omnyo.link in production builds. Set empty to disable all usage uploads.",
   name: "OMNYO_USAGE_COLLECTOR_URL",
   parse: ({ value }) => parseUsageCollectorOrigin(value),
 });
@@ -477,6 +477,7 @@ export const DEFAULT_OMNYO_TELEMETRY = true;
 
 export {
   DEFAULT_OMNYO_SENTRY_DSN,
+  DEFAULT_OMNYO_USAGE_COLLECTOR_URL,
   PUBLIC_BETA_COLLECTION_DISABLED,
 } from "./default-sentry.js";
 

@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   createInviteMutateAsync: vi.fn(),
   updateWorkspaceMutateAsync: vi.fn(),
   refetchPlugins: vi.fn(),
+  chooseUsagePrivacy: vi.fn(),
+  flushOnboardingHistory: vi.fn(),
+  usageConsentActive: false,
   plugins: [
     {
       id: "team-chat",
@@ -135,11 +138,46 @@ vi.mock("@/lib/team", () => ({
   }),
 }));
 
+vi.mock("@/components/settings/UsagePrivacyControls", () => ({
+  useUsagePrivacy: () => ({
+    data: {
+      count: {
+        choice: "unset",
+        effective: true,
+        reason: "default",
+        noticeRequired: false,
+        attemptedWeek: null,
+      },
+      product: {
+        choice: "unset",
+        effective: false,
+        reason: "consent-required",
+        erasure: "none",
+        rawRetentionDays: 30,
+      },
+    },
+    isError: false,
+    error: null,
+    busy: false,
+    choose: mocks.chooseUsagePrivacy,
+    erase: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/usage-consent", () => ({
+  readClientUsageConsent: () => ({
+    active: mocks.usageConsentActive ? "a".repeat(64) : null,
+    proofs: [],
+  }),
+}));
+
 vi.mock("./onboarding-telemetry", () => ({
   recordTelemetryEvent: vi.fn(),
 }));
 
 beforeEach(() => {
+  mocks.usageConsentActive = false;
+  mocks.chooseUsagePrivacy.mockResolvedValue(undefined);
   mocks.plugins = mocks.plugins.map((plugin) =>
     plugin.id === "team-chat" ? { ...plugin, enabled: false } : plugin,
   );
@@ -162,7 +200,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("OnboardingFlow Team Chat step", () => {
+describe("OnboardingFlow Team Chat & Analytics steps", () => {
   it("does not enable Team Chat or open Slack import when skipped", () => {
     const onClose = vi.fn();
 
@@ -177,6 +215,10 @@ describe("OnboardingFlow Team Chat step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
 
     expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -211,6 +253,10 @@ describe("OnboardingFlow Team Chat step", () => {
       "team-chat",
       false,
     );
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -247,7 +293,7 @@ describe("OnboardingFlow Team Chat step", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the Slack importer after finishing when Team Chat + Slack import are enabled", async () => {
+  it("opens the Slack importer after finishing on analytics when Team Chat + Slack import are enabled", async () => {
     const onClose = vi.fn();
 
     const view = render(
@@ -272,10 +318,18 @@ describe("OnboardingFlow Team Chat step", () => {
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Start and import from Slack" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
 
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Help us Improve" }));
+    });
+
+    expect(mocks.chooseUsagePrivacy).toHaveBeenCalledExactlyOnceWith(
+      "product",
+      true,
+      "onboarding",
+    );
     expect(mocks.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(
       "team-chat",
       true,
@@ -283,6 +337,48 @@ describe("OnboardingFlow Team Chat step", () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/plugins/team-chat/chat/import",
     );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("grants extended analytics and finishes when clicking Help us Improve", async () => {
+    const onClose = vi.fn();
+
+    render(
+      <OnboardingFlow
+        initialStep="analytics"
+        entry="first_run"
+        onClose={onClose}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Help us Improve" }));
+    });
+
+    expect(mocks.chooseUsagePrivacy).toHaveBeenCalledExactlyOnceWith(
+      "product",
+      true,
+      "onboarding",
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes onboarding without granting extended analytics when clicking Don't help", async () => {
+    const onClose = vi.fn();
+
+    render(
+      <OnboardingFlow
+        initialStep="analytics"
+        entry="first_run"
+        onClose={onClose}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
+    });
+
+    expect(mocks.chooseUsagePrivacy).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

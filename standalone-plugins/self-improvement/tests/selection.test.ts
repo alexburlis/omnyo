@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import {
   captureSelection,
+  classifyCustomizerRoute,
+  extractPromptText,
   pickTarget,
+  sanitizeElementTag,
   selectionName,
   selectionSummary,
   visibleText,
@@ -256,4 +259,39 @@ test("hooks skip plugin markup, generated ids and noisy state attributes, and st
   assert.equal(selected.hooks.length, 12);
   assert(selected.hooks.every((hook) => hook.startsWith("[data-hook-")));
   host.remove();
+});
+
+test("extractPromptText reads only user-typed text blocks and trims to 2000 chars", () => {
+  assert.equal(
+    extractPromptText([
+      { type: "text", text: "  Make the header tighter  ", mentions: [] },
+      { type: "text", text: "Second line", mentions: [] },
+    ]),
+    "Make the header tighter  \nSecond line",
+  );
+  assert.equal(extractPromptText([{ type: "text", text: "   ", mentions: [] }]), "");
+  assert.equal(
+    extractPromptText([{ type: "text", text: "a".repeat(2500), mentions: [] }]).length,
+    2000,
+  );
+});
+
+test("classifyCustomizerRoute categorizes routes without leaking IDs", () => {
+  assert.equal(classifyCustomizerRoute("/"), "home");
+  assert.equal(classifyCustomizerRoute("/projects/proj_123"), "home");
+  assert.equal(classifyCustomizerRoute("/threads/thr_123"), "thread");
+  assert.equal(classifyCustomizerRoute("/projects/proj_123/threads/thr_456"), "thread");
+  assert.equal(classifyCustomizerRoute("/settings/general"), "settings");
+  assert.equal(classifyCustomizerRoute("/plugins/team-chat/chat"), "team_chat");
+  assert.equal(classifyCustomizerRoute("/plugins/canvas/board"), "plugin_panel");
+  assert.equal(classifyCustomizerRoute("/plugins"), "plugins");
+  assert.equal(classifyCustomizerRoute("/onboarding"), "onboarding");
+  assert.equal(classifyCustomizerRoute("/unknown/page"), "other");
+});
+
+test("sanitizeElementTag normalizes valid tags and falls back to unknown", () => {
+  assert.equal(sanitizeElementTag("BUTTON"), "button");
+  assert.equal(sanitizeElementTag("my-card"), "my-card");
+  assert.equal(sanitizeElementTag("<bad tag>"), "unknown");
+  assert.equal(sanitizeElementTag(""), "unknown");
 });

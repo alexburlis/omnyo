@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AgentStep,
+  AnalyticsStep,
   DevicesStep,
   OnboardingLayout,
   TeamChatStep,
@@ -312,6 +313,7 @@ describe("OnboardingLayout stepper", () => {
       "Skills",
       "Devices",
       "Team Chat",
+      "Analytics",
     ]);
 
     expect(
@@ -329,6 +331,7 @@ describe("OnboardingLayout stepper", () => {
       "Skills",
       "Devices",
       "Team Chat",
+      "Analytics",
     ]);
   });
 
@@ -341,5 +344,38 @@ describe("OnboardingLayout stepper", () => {
     fireEvent.click(projects!.button);
 
     expect(onSelectStep).toHaveBeenCalledExactlyOnceWith("projects");
+  });
+});
+
+describe("AnalyticsStep", () => {
+  it("explains non-proprietary scope concisely without an inline switch", () => {
+    render(<AnalyticsStep />);
+
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByText("Extended analytics")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /App usage, setups, settings, and prompts you enter in Customize Omnyo/u,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Doesn’t collect your agent chats or project files/u),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Anonymous usage counts and crash reports are on by default/u,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("renders buildDisabled note and inline errors when present", () => {
+    render(<AnalyticsStep buildDisabled error="Could not save preference" />);
+
+    expect(
+      screen.getByText("Analytics collection is off in this build."),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Could not save preference",
+    );
   });
 });

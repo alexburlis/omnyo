@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AgentSignInGuide,
   AgentStep,
+  AnalyticsStep,
   AutomationsStep,
   BrowserStep,
   DevicesStep,
@@ -988,9 +989,7 @@ function TeamChatFrame({
       compact={chrome.compact}
       title="Set up Team Chat"
       description="Optional. Enable Team Chat to invite teammates over GitHub or import from Slack, or skip to keep Omnyo solo."
-      primaryLabel={
-        slackImportQueued ? "Start and import from Slack" : "Start using Omnyo"
-      }
+      primaryLabel="Continue"
       secondaryLabel="Skip"
       onPrimary={chrome.onPrimary ?? noop}
       onSecondary={onSecondary ?? noop}
@@ -1024,6 +1023,28 @@ function TeamChatFrame({
         onToggleSlackImport={onToggleSlackImport}
         onOpenSlackImportNow={chrome.onPrimary ?? noop}
       />
+    </OnboardingLayout>
+  );
+}
+
+function AnalyticsFrame({ ...chrome }: StepChromeProps) {
+  return (
+    <OnboardingLayout
+      step="analytics"
+      compact={chrome.compact}
+      title="Help improve Omnyo"
+      description="Optional. Share usage data so we can make Omnyo better."
+      primaryLabel="Help us Improve"
+      secondaryLabel="Don't help"
+      onPrimary={chrome.onPrimary ?? noop}
+      onSecondary={chrome.onSecondary ?? chrome.onPrimary ?? noop}
+      onBack={chrome.onBack ?? noop}
+      steps={ONBOARDING_STEPS}
+      onSelectStep={chrome.onSelectStep ?? noop}
+      onSkipAll={chrome.onSkipAll ?? noop}
+      previousStep={chrome.previousStep ?? null}
+    >
+      <AnalyticsStep />
     </OnboardingLayout>
   );
 }
@@ -1350,13 +1371,21 @@ function InteractiveFlowRun({
 
                 if (queued) setTeamChatEnabled(true);
               }}
-              onPrimary={() => setView("home")}
+              onPrimary={() => setView("analytics")}
               onSecondary={() => {
                 setTeamChatEnabled(false);
                 setSlackImportQueued(false);
-                setView("home");
+                setView("analytics");
               }}
               onBack={() => setView("devices")}
+            />
+          ) : null}
+          {view === "analytics" ? (
+            <AnalyticsFrame
+              {...chrome}
+              onPrimary={() => setView("home")}
+              onSecondary={() => setView("home")}
+              onBack={() => setView("team-chat")}
             />
           ) : null}
         </div>
@@ -2074,6 +2103,8 @@ function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
       return <DevicesFrame {...chrome} />;
     case "team-chat":
       return <TeamChatFrame {...chrome} />;
+    case "analytics":
+      return <AnalyticsFrame {...chrome} />;
   }
 }
 
@@ -2250,3 +2281,22 @@ export const WindowAutomations = () => <WindowScreen step="automations" />;
 export const WindowDevices = () => <WindowScreen step="devices" />;
 
 export const WindowTeamChat = () => <WindowScreen step="team-chat" />;
+
+export const WindowAnalytics = () => <WindowScreen step="analytics" />;
+
+export function Analytics() {
+  return (
+    <Gallery>
+      <Captioned label="Desktop" hint="Two-action opt-in footer.">
+        <StoryWindow>
+          <AnalyticsFrame />
+        </StoryWindow>
+      </Captioned>
+      <Captioned label="Phone width" hint="The same step at 390px.">
+        <StoryWindow compact>
+          <AnalyticsFrame compact />
+        </StoryWindow>
+      </Captioned>
+    </Gallery>
+  );
+}

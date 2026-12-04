@@ -3,6 +3,8 @@ import { defineSplit } from "@/lib/define-split";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
+import { readClientUsageConsent } from "@/lib/usage-consent";
 import {
   pluginCommandId,
   pluginCommandIdSchema,
@@ -71,6 +73,16 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
 
   const [open, setOpen] = useState(false);
   const [openCount, setOpenCount] = useState(0);
+
+  useEffect(() => {
+    if (!open || !readClientUsageConsent().active) return;
+
+    recordTelemetryEvent({
+      name: "ui_feature_used",
+      properties: { feature: "command_palette" },
+    });
+  }, [open]);
+
   const [query, setQuery] = useState("");
   const [actions, setActions] = useState<readonly PaletteAction[]>([]);
   const [searchingThreads, setSearchingThreads] = useState(false);

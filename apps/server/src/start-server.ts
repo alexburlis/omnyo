@@ -42,6 +42,7 @@ import {
 import {
   getAppSettings,
   getDisabledProviderIds,
+  listHosts,
   primeThreadUpdateActivity,
   getSessionById,
 } from "@omnyo/db";
@@ -389,6 +390,11 @@ async function runServerWithDataDirLock(
       serverConfig.OMNYO_TELEMETRY &&
       isProduction &&
       pendingServerMove === null,
+    installKind: serverConfig.OMNYO_APP_INSTALL_KIND ?? "unknown",
+    isMultiMachine: () =>
+      listHosts(db).filter(
+        (host) => host.destroyedAt === null && host.type === "persistent",
+      ).length > 1,
     logger,
   });
 

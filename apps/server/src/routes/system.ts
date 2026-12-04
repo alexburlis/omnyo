@@ -297,9 +297,7 @@ export function registerSystemRoutes(
             DEFAULT_APP_KEYBINDINGS,
             keybindingOverrides,
           ),
-      defaultKeybindings: omitDefaultKeybindings
-        ? []
-        : DEFAULT_APP_KEYBINDINGS,
+      defaultKeybindings: omitDefaultKeybindings ? [] : DEFAULT_APP_KEYBINDINGS,
       keybindingOverrides,
       experiments: getExperiments(deps.db),
       performanceDiagnosticsAvailable:
@@ -647,6 +645,17 @@ export function registerSystemRoutes(
     await requireKnownTheme(themeId);
     setStoredAppearance(deps.db, { themeId, faviconColor });
     deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
+    deps.telemetry.capture({
+      name: "feature_used",
+      properties: { feature: "theme_change" },
+    });
+    deps.telemetry.capture({
+      name: "preference_changed",
+      properties: {
+        kind: "theme",
+        value: isBuiltInThemeId(themeId) ? themeId : "custom",
+      },
+    });
 
     return context.json(await resolveSelectedTheme(themeId, faviconColor));
   });

@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo, Server as NetServer, Socket } from "node:net";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Duplex } from "node:stream";
 import { type SecureContext, TLSSocket, createSecureContext } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -81,6 +82,7 @@ import {
 import { startPruneJob } from "./prune.js";
 import { createRelayRateLimiters } from "./rate-limit.js";
 import { createTunnelRegistry } from "./tunnel/registry.js";
+import { createUsageCollector } from "./usage/collector.js";
 
 export { REVOCATION_JOURNAL_FILE } from "./gate/revocation.js";
 
@@ -101,6 +103,10 @@ const LOCK_PROBE_TIMEOUT_MS = 5_000;
 const HEALTH_HOST = "127.0.0.1";
 
 const IN_MEMORY_DATABASE = ":memory:";
+
+const USAGE_DATABASE_FILE = "usage-collector.db";
+
+const USAGE_MAINTAIN_INTERVAL_MS = 60 * 60 * 1_000;
 
 const RELAY_PQ_ECDH_CURVE = "X25519MLKEM768:X25519:P-256:P-384";
 
@@ -315,6 +321,7 @@ function createPublicHandlers(input: {
   config: RelayConfig;
   gate: Gate;
   accountFetch: (request: Request) => Response | Promise<Response>;
+  usageCollector: ReturnType<typeof createUsageCollector>;
   clientIp: ClientIpSource;
   log: RelayLogger;
   state: () => RelayHealthState;
@@ -358,6 +365,12 @@ function createPublicHandlers(input: {
 
       if (path === HEALTH_PATH) {
         writeHealth(incoming, outgoing, input.state());
+
+        return;
+      }
+
+      if (path.startsWith("/metrics/")) {
+        void input.usageCollector.respond(incoming, outgoing);
 
         return;
       }
@@ -434,6 +447,22 @@ export async function startRelay(
     );
 
     cleanup.push(() => database.close());
+
+    const usageDatabase = new DatabaseSync(
+      join(dataDirectory, USAGE_DATABASE_FILE),
+    );
+
+    cleanup.push(() => usageDatabase.close());
+    const usageCollector = createUsageCollector(usageDatabase, now);
+    usageCollector.maintain();
+
+    const usageMaintainTimer = setInterval(
+      () => usageCollector.maintain(),
+      USAGE_MAINTAIN_INTERVAL_MS,
+    );
+
+    usageMaintainTimer.unref();
+    cleanup.push(() => clearInterval(usageMaintainTimer));
     log.info("relay.migrations_applied", {
       connectDb: database.applied.connectDb.length,
       relayLocal: database.applied.relayLocal.length,
@@ -587,6 +616,7 @@ export async function startRelay(
       config,
       gate,
       accountFetch: (request) => account.fetch(request),
+      usageCollector,
       clientIp,
       log,
       state: () => state,

@@ -534,8 +534,8 @@ export function registerSettingsCommands(
       .command(`${purpose} <choice>`)
       .description(
         purpose === "count"
-          ? "Set the installation-wide weekly count: on or off"
-          : "Consent to product analytics for interactive use from this CLI: on or off",
+          ? "Set the installation-wide weekly count (opt-out): on or off"
+          : "Opt in to Extended analytics for this CLI: on or off",
       )
       .option("--json", "Print machine-readable JSON output")
       .action(

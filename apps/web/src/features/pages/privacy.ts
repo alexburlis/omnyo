@@ -25,7 +25,7 @@ export const page: FeaturePageBody = {
     },
     {
       heading: "Diagnostics you can switch off",
-      body: "Updated builds have separate controls for Weekly activity count, Product analytics for this client and Crash reports. Product analytics needs your explicit choice, and turning a purpose off stops new reports.",
+      body: "Updated builds have separate controls for Weekly activity count (opt-out), Extended analytics (opt-in) and Crash reports (opt-out). Turning any purpose off stops new reports.",
       bullets: ["Streamer mode hides custom model names on screen shares"],
       visual: "privacy-diagnostics",
     },

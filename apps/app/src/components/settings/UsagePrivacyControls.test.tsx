@@ -79,7 +79,7 @@ describe("usage privacy settings", () => {
     render(<UsagePrivacyControls disabled={false} />, { wrapper });
 
     const control = await screen.findByRole("switch", {
-      name: "Product analytics for this client",
+      name: "Extended analytics",
     });
 
     fireEvent.click(control);

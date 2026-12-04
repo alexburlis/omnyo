@@ -1,5 +1,5 @@
 export const label =
-  "Updated Omnyo Privacy & diagnostics settings: Weekly activity count, Product analytics for this client, Crash reports and Show diagnostic events, each with its own switch.";
+  "Updated Omnyo Privacy & diagnostics settings: Weekly activity count, Extended analytics, Crash reports and Show diagnostic events, each with its own switch.";
 
 const ROWS = [
   {
@@ -10,8 +10,8 @@ const ROWS = [
   },
   {
     id: "usage",
-    title: "Product analytics for this client",
-    body: "Optional measurements of setup, feature use and operation outcomes, only after your explicit choice.",
+    title: "Extended analytics",
+    body: "Optional setup, feature use, latencies, coarse runtime info, and Customize Omnyo prompts, only after your opt-in.",
     on: true,
   },
   {

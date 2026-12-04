@@ -478,6 +478,59 @@ export function selectionSummary(selection: Selection): SelectionSummary {
   };
 }
 
+export function extractPromptText(input: NewThreadRequest["input"]): string {
+  return input
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n")
+    .trim()
+    .slice(0, 2000)
+    .trim();
+}
+
+export type CustomizerRoute =
+  | "home"
+  | "thread"
+  | "settings"
+  | "plugins"
+  | "plugin_panel"
+  | "onboarding"
+  | "team_chat"
+  | "other";
+
+export function classifyCustomizerRoute(pathname: string): CustomizerRoute {
+  if (pathname === "/" || pathname === "" || /^\/projects\/[^/]+\/?$/.test(pathname)) {
+    return "home";
+  }
+
+  if (pathname.startsWith("/threads/") || /^\/projects\/[^/]+\/threads\/[^/]+/.test(pathname)) {
+    return "thread";
+  }
+
+  if (pathname.startsWith("/settings")) return "settings";
+
+  if (pathname.startsWith("/plugins/team-chat")) return "team_chat";
+
+  if (/^\/plugins\/[^/]+\/.+/.test(pathname)) return "plugin_panel";
+
+  if (
+    pathname === "/plugins" ||
+    pathname.startsWith("/plugins/") ||
+    pathname.startsWith("/extensions/plugins")
+  ) {
+    return "plugins";
+  }
+
+  if (pathname.startsWith("/onboarding")) return "onboarding";
+
+  return "other";
+}
+
+export function sanitizeElementTag(tag: string): string {
+  const normalized = tag.trim().toLowerCase();
+
+  return /^[a-z][a-z0-9-]{0,31}$/.test(normalized) ? normalized : "unknown";
+}
+
 export function withSelectionContext(
   input: NewThreadRequest["input"],
   selection: Selection,

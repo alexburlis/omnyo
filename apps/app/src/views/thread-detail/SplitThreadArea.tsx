@@ -1,4 +1,6 @@
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
+import { readClientUsageConsent } from "@/lib/usage-consent";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -337,6 +339,22 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   );
 
   const isSplitActive = splitWorkspaceActive && panes.length > 1;
+  const wasSplitRef = useRef(isSplitActive);
+
+  useEffect(() => {
+    if (
+      isSplitActive &&
+      !wasSplitRef.current &&
+      readClientUsageConsent().active
+    ) {
+      recordTelemetryEvent({
+        name: "ui_feature_used",
+        properties: { feature: "split_view" },
+      });
+    }
+
+    wasSplitRef.current = isSplitActive;
+  }, [isSplitActive]);
 
   const maximizedPane =
     layout !== null && maximizedPaneId !== null

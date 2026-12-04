@@ -116,17 +116,19 @@ it("makes no upstream bb claims about Omnyo", () => {
   expect(policy).not.toContain("edge cache");
 });
 
-it("discloses crash reports and the public beta that sends neither kind of data", () => {
+it("discloses crash reports and default collector configuration accurately", () => {
   const html = renderPrivacyPage();
 
   expect(html).toContain(
     "Settings → General → Privacy &amp; diagnostics → Crash reports",
   );
   expect(html).toContain("<code>OMNYO_SENTRY_DSN</code>");
+  expect(html).toContain("<code>OMNYO_USAGE_COLLECTOR_URL</code>");
+  expect(html).toContain("<code>https://omnyo.link</code>");
   expect(html).toContain("The switch covers the app, the server");
   expect(html).toContain("<strong>Sentry</strong> (Functional Software, Inc.)");
   expect(html).toContain(
-    "Earlier beta packages contained production collector configuration",
+    "Production and public desktop builds default to our first-party collector",
   );
   expect(html).not.toContain(
     "The iOS and Android apps send no analytics, no telemetry, and no crash reports",
@@ -161,10 +163,11 @@ it("describes verified public installs, capped counts and raw retention accurate
     .replace(/\s+/gu, " ");
 
   expect(text).toContain("listing: workspace-github, sentry");
-  expect(text).toContain("feature: chat, queued_message, plugin");
+  expect(text).toContain("feature: chat, queued_message, thread_fork");
   expect(text).not.toContain(
     "feature: chat, queued_message, plugin, automation",
   );
+  expect(text).toContain("/metrics/customizer");
   expect(text).toContain("completed, verified public connector installations");
   expect(text).toContain("cumulative count from 1 to 100");
   expect(text).toContain("Daily activity is capped at one");

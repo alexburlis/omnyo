@@ -1,4 +1,8 @@
-import { usageRequestEligible } from "@omnyo/domain/usage-telemetry";
+import {
+  productFeatureSchema,
+  productOperationSchema,
+  usageRequestEligible,
+} from "@omnyo/domain/usage-telemetry";
 import { promisify } from "node:util";
 import {
   brotliCompress,
@@ -206,7 +210,12 @@ const PLUGIN_WIRE_HTTP_PATH = /^\/api\/v1\/plugins\/[^/]+\/http(?:\/|$)/u;
 
 import { rankAcceptedAssetEncodings } from "./asset-content-encoding.js";
 import { apiJsonCompression } from "./api-response-compression.js";
-import { APP_SURFACE_WEB, type AppSurface } from "@omnyo/config/app-surface";
+import {
+  APP_SURFACE_HEADER_NAME,
+  APP_SURFACE_WEB,
+  parseRequestAppSurface,
+  type AppSurface,
+} from "@omnyo/config/app-surface";
 import type { ServerBindHost } from "@omnyo/config/server";
 import { registerServerMoveRoutes } from "./routes/server-move.js";
 import {
@@ -1147,13 +1156,30 @@ export function createApp(
     return next();
   });
   app.use("*", async (context, next) => {
+    const rawSurface = context.req.header(APP_SURFACE_HEADER_NAME)?.trim();
+    const parsedSurface = parseRequestAppSurface(rawSurface);
+
+    const surface: "desktop" | "web" | "mobile" | "cli" | "unknown" =
+      parsedSurface === "desktop" ||
+      parsedSurface === "web" ||
+      parsedSurface === "mobile"
+        ? parsedSurface
+        : parsedSurface === "api" || rawSurface === "cli"
+          ? "cli"
+          : "unknown";
+
     return runWithUsageRequest(
       {
         proof: context.req.header("x-omnyo-analytics-consent"),
+        surface,
         activity:
           context.req.method === "POST" &&
           (context.req.path === "/api/v1/threads" ||
+            context.req.path === "/api/v1/submissions" ||
             /^\/api\/v1\/threads\/[^/]+\/(send|queued-messages)$/.test(
+              context.req.path,
+            ) ||
+            /^\/api\/v1\/threads\/[^/]+\/queued-messages\/[^/]+\/send$/.test(
               context.req.path,
             )),
         interactive:
@@ -1167,16 +1193,38 @@ export function createApp(
           !isMachineCredentialRequest(context),
       },
       async () => {
-        const operation =
-          context.req.method === "POST" &&
-          context.req.path === "/api/v1/threads"
-            ? "new_chat"
-            : context.req.method === "POST" &&
-                /^\/api\/v1\/threads\/[^/]+\/(send|queued-messages)$/.test(
-                  context.req.path,
-                )
-              ? "message"
-              : null;
+        const method = context.req.method;
+        const path = context.req.path;
+
+        const operation: z.infer<typeof productOperationSchema> | null =
+          method !== "POST"
+            ? null
+            : path === "/api/v1/threads"
+              ? "new_chat"
+              : /^\/api\/v1\/threads\/[^/]+\/(send|queued-messages)$/.test(
+                    path,
+                  ) ||
+                  /^\/api\/v1\/threads\/[^/]+\/queued-messages\/[^/]+\/send$/.test(
+                    path,
+                  )
+                ? "message"
+                : path === "/api/v1/threads/fork"
+                  ? "thread_fork"
+                  : path === "/api/v1/threads/import"
+                    ? "native_import"
+                    : path === "/api/v1/terminals"
+                      ? "terminal_create"
+                      : path === "/api/v1/projects"
+                        ? "project_create"
+                        : path === "/api/v1/system/voice-transcription"
+                          ? "voice_transcribe"
+                          : path === "/api/v1/plugins/install"
+                            ? "plugin_install"
+                            : /^\/api\/v1\/hosts\/[^/]+\/provider-clis\/install$/.test(
+                                  path,
+                                )
+                              ? "provider_cli_install"
+                              : null;
 
         const startedAt = performance.now();
 
@@ -1200,6 +1248,79 @@ export function createApp(
                         : "over_30s",
               },
             });
+          }
+
+          if (context.res.status < 400) {
+            let feature: z.infer<typeof productFeatureSchema> | null = null;
+
+            if (method === "POST") {
+              if (path === "/api/v1/threads/fork") feature = "thread_fork";
+              else if (path === "/api/v1/threads/import")
+                feature = "native_import";
+              else if (/^\/api\/v1\/threads\/[^/]+\/stop$/.test(path))
+                feature = "thread_stop";
+              else if (/^\/api\/v1\/threads\/[^/]+\/compact$/.test(path))
+                feature = "thread_compact";
+              else if (/^\/api\/v1\/threads\/[^/]+\/context\/clear$/.test(path))
+                feature = "thread_clear_context";
+              else if (/^\/api\/v1\/threads\/[^/]+\/retry$/.test(path))
+                feature = "thread_retry";
+              else if (/^\/api\/v1\/threads\/[^/]+\/edit-message$/.test(path))
+                feature = "thread_edit_message";
+              else if (/^\/api\/v1\/threads\/[^/]+\/pin$/.test(path))
+                feature = "thread_pin";
+              else if (/^\/api\/v1\/threads\/[^/]+\/shelve$/.test(path))
+                feature = "thread_shelve";
+              else if (
+                /^\/api\/v1\/threads\/[^/]+\/(archive-all|archive-ready)$/.test(
+                  path,
+                )
+              )
+                feature = "thread_archive";
+              else if (
+                /^\/api\/v1\/threads\/[^/]+\/interactions\/[^/]+\/(resolve|respond)$/.test(
+                  path,
+                )
+              )
+                feature = "interaction_respond";
+              else if (path === "/api/v1/terminals") feature = "terminal";
+              else if (path === "/api/v1/projects") feature = "project_create";
+              else if (/^\/api\/v1\/projects\/[^/]+\/attachments$/.test(path))
+                feature = "file_attachment";
+              else if (
+                /^\/api\/v1\/environments\/[^/]+\/diff\/patch$/.test(path)
+              )
+                feature = "diff_patch";
+              else if (
+                path === "/api/v1/hosts" ||
+                path === "/api/v1/hosts/join-codes"
+              )
+                feature = "machine_add";
+              else if (path === "/api/v1/system/voice-transcription")
+                feature = "voice_input";
+              else if (path === "/api/v1/team/invites") feature = "team_invite";
+            } else if (method === "PUT") {
+              if (path === "/api/v1/settings/keyboard") {
+                feature = "keybinding_customize";
+                deps.telemetry.capture({
+                  name: "preference_changed",
+                  properties: { kind: "keybinding", value: "updated" },
+                });
+              } else if (path === "/api/v1/settings/general") {
+                feature = "settings_update";
+                deps.telemetry.capture({
+                  name: "preference_changed",
+                  properties: { kind: "general_setting", value: "updated" },
+                });
+              }
+            }
+
+            if (feature !== null) {
+              deps.telemetry.capture({
+                name: "feature_used",
+                properties: { feature },
+              });
+            }
           }
         }
       },
@@ -1405,10 +1526,7 @@ export function createApp(
     }
 
     context.header("cache-control", "no-store");
-    context.header(
-      "set-cookie",
-      buildLocalSessionCookieHeader(context, "", 0),
-    );
+    context.header("set-cookie", buildLocalSessionCookieHeader(context, "", 0));
 
     return context.json({ ok: true });
   });

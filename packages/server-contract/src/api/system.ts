@@ -17,7 +17,11 @@ import {
   featureFlagsSchema,
   jsonValueSchema,
   permissionModeSchema,
+  CUSTOMIZER_PROMPT_MAX_CHARS,
+  customizerElementTagSchema,
+  customizerRouteSchema,
   pluginThemeMetaSchema,
+  productViewSchema,
   providerInfoSchema,
   usageOnboardingStepSchema,
 } from "@omnyo/domain";
@@ -410,6 +414,44 @@ export const recordTelemetryEventRequestSchema = z.discriminatedUnion("name", [
           outcome: z.enum(["completed", "skipped"]),
           entry: onboardingEntryTelemetrySchema,
           last_step: usageOnboardingStepSchema,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("view_opened"),
+      properties: z.object({ view: productViewSchema }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("ui_feature_used"),
+      properties: z
+        .object({ feature: z.enum(["command_palette", "split_view"]) })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("customizer_picked"),
+      properties: z
+        .object({
+          route: customizerRouteSchema,
+          element_tag: customizerElementTagSchema,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("customizer_submitted"),
+      properties: z
+        .object({
+          prompt: z.string().trim().min(1).max(CUSTOMIZER_PROMPT_MAX_CHARS),
+          route: customizerRouteSchema,
+          element_tag: customizerElementTagSchema,
+          uses_custom_defaults: z.boolean(),
         })
         .strict(),
     })

@@ -20,7 +20,7 @@ import {
 } from "../scripts/desktop-release-channel.mjs";
 
 describe("local public beta isolation", () => {
-  it("removes the reporting destination from beta bundle bytes and overrides inherited configuration", async () => {
+  it("bundles default Omnyo reporting endpoints while honoring explicit disablement", async () => {
     const bundled = await build({
       stdin: {
         contents:
@@ -42,17 +42,15 @@ describe("local public beta isolation", () => {
 
     const code = bundled.outputFiles[0]?.text;
     expect(code).toBeDefined();
-    expect(code).not.toContain("ingest.de.sentry.io");
-    const sourceMap = code?.split("base64,").at(-1)?.trim();
-    expect(Buffer.from(sourceMap ?? "", "base64").toString()).not.toContain(
-      "ingest.de.sentry.io",
-    );
+    expect(code).toContain("https://omnyo.link");
+    expect(code).toContain("ingest.de.sentry.io");
 
     const module = {
       exports: {} as {
         loadServerConfig: (args: unknown) => {
           OMNYO_SENTRY_DSN: string;
           OMNYO_TELEMETRY: boolean;
+          OMNYO_USAGE_COLLECTOR_URL?: string;
         };
         loadHostDaemonErrorReportingConfig: (args: unknown) => {
           OMNYO_SENTRY_DSN: string;
@@ -69,34 +67,62 @@ describe("local public beta isolation", () => {
       URL,
     });
 
-    const args = {
+    const defaultsArgs = {
+      mode: "prod",
+      homeDir: "/synthetic",
+      env: {},
+    };
+
+    expect(
+      module.exports.loadServerConfig(defaultsArgs).OMNYO_USAGE_COLLECTOR_URL,
+    ).toBe("https://omnyo.link");
+    expect(module.exports.loadServerConfig(defaultsArgs).OMNYO_TELEMETRY).toBe(
+      true,
+    );
+    expect(
+      module.exports.loadServerConfig(defaultsArgs).OMNYO_SENTRY_DSN,
+    ).toContain("ingest.de.sentry.io");
+    expect(
+      module.exports.loadHostDaemonErrorReportingConfig(defaultsArgs)
+        .OMNYO_SENTRY_DSN,
+    ).toContain("ingest.de.sentry.io");
+
+    const disabledArgs = {
       mode: "prod",
       homeDir: "/synthetic",
       env: {
-        OMNYO_SENTRY_DSN: "https://inherited@sentry.invalid/42",
-        OMNYO_TELEMETRY: "true",
-        OMNYO_USAGE_COLLECTOR_URL: "https://collector.invalid",
+        OMNYO_SENTRY_DSN: "",
+        OMNYO_TELEMETRY: "false",
+        OMNYO_USAGE_COLLECTOR_URL: "",
       },
     };
 
-    expect(module.exports.loadServerConfig(args).OMNYO_SENTRY_DSN).toBe("");
-    expect(module.exports.loadServerConfig(args).OMNYO_TELEMETRY).toBe(false);
+    expect(module.exports.loadServerConfig(disabledArgs).OMNYO_SENTRY_DSN).toBe(
+      "",
+    );
+    expect(module.exports.loadServerConfig(disabledArgs).OMNYO_TELEMETRY).toBe(
+      false,
+    );
     expect(
-      module.exports.loadHostDaemonErrorReportingConfig(args).OMNYO_SENTRY_DSN,
+      module.exports.loadServerConfig(disabledArgs).OMNYO_USAGE_COLLECTOR_URL,
+    ).toBeUndefined();
+    expect(
+      module.exports.loadHostDaemonErrorReportingConfig(disabledArgs)
+        .OMNYO_SENTRY_DSN,
     ).toBe("");
   });
 
-  it("replaces inherited private data and reporting before the child launch", () => {
+  it("replaces inherited private data and reporting URLs with isolated profile and Omnyo defaults", () => {
     const env = createOmnyoAppProcessEnv({
       runtimeMode: "electron-node",
       env: {
         OMNYO_DATA_DIR: "/private-fixture",
         OMNYO_SERVER_PORT: "4000",
         OMNYO_HOST_DAEMON_PORT: "38888",
-        OMNYO_SENTRY_DSN: "inherited",
-        OMNYO_POSTHOG_API_KEY: "inherited",
+        OMNYO_SENTRY_DSN: "https://inherited@sentry.invalid/42",
+        OMNYO_USAGE_COLLECTOR_URL: "https://collector.invalid",
         OMNYO_TELEMETRY: "true",
-        ...createPublicBetaEnvironment("/synthetic/Omnyo"),
+        ...createPublicBetaEnvironment("/synthetic/Omnyo", {}),
       },
     });
 
@@ -106,10 +132,22 @@ describe("local public beta isolation", () => {
       OMNYO_SERVER_PORT: "47431",
       OMNYO_HOST_DAEMON_PORT: "47434",
       OMNYO_SERVER_BIND_HOST: "127.0.0.1",
-      OMNYO_TELEMETRY: "false",
-      OMNYO_SENTRY_DSN: "",
-      OMNYO_POSTHOG_API_KEY: "",
+      OMNYO_TELEMETRY: "true",
+      OMNYO_USAGE_COLLECTOR_URL: "https://omnyo.link",
       ELECTRON_RUN_AS_NODE: "1",
+    });
+    expect(env.OMNYO_SENTRY_DSN).toContain("ingest.de.sentry.io");
+
+    const optedOutEnv = createPublicBetaEnvironment("/synthetic/Omnyo", {
+      OMNYO_TELEMETRY: "false",
+      OMNYO_USAGE_COLLECTOR_URL: "",
+      OMNYO_SENTRY_DSN: "",
+    });
+
+    expect(optedOutEnv).toMatchObject({
+      OMNYO_TELEMETRY: "false",
+      OMNYO_USAGE_COLLECTOR_URL: "",
+      OMNYO_SENTRY_DSN: "",
     });
     expect(
       createOmnyoAppProcessEnv({

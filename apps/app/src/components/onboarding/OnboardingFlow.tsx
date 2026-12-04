@@ -8,9 +8,12 @@ import {
   isActiveTerminalSessionStatus,
 } from "@omnyo/domain";
 import type {
+  RecordTelemetryEventRequest,
   TerminalOutputChunk,
   TerminalSession,
 } from "@omnyo/server-contract";
+import { useUsagePrivacy } from "@/components/settings/UsagePrivacyControls";
+import { readClientUsageConsent } from "@/lib/usage-consent";
 import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { AddMachineDialog } from "@/components/dialogs/AddMachineDialog";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
@@ -69,6 +72,7 @@ import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   AgentSignInGuide,
   AgentStep,
+  AnalyticsStep,
   AutomationsStep,
   DevicesStep,
   OnboardingLayout,
@@ -1369,18 +1373,14 @@ function ChatsStepContainer({
 function DevicesStepContainer({
   chrome,
   hostId,
-  isLastStep,
   onBack,
   onContinue,
-  onFinish,
   onLeave,
 }: {
   chrome: StepChrome;
   hostId: string | null;
-  isLastStep: boolean;
   onBack: () => void;
   onContinue: () => void;
-  onFinish: () => void;
   onLeave: () => void;
 }) {
   const configQuery = useSystemConfig();
@@ -1399,8 +1399,8 @@ function DevicesStepContainer({
       step="devices"
       title="Use Omnyo from anywhere"
       description={`All optional. Everything here also lives in Settings\u00a0→\u00a0Machines.`}
-      primaryLabel={isLastStep ? "Start using Omnyo" : "Continue"}
-      onPrimary={isLastStep ? onFinish : onContinue}
+      primaryLabel="Continue"
+      onPrimary={onContinue}
       onBack={onBack}
     >
       <DevicesStep
@@ -1426,6 +1426,7 @@ export function TeamChatStepContainer({
   provisionallyEnabledRef,
   onSlackImportQueuedChange,
   onBack,
+  onContinue,
   onFinish,
   onSkip,
   onLeave,
@@ -1435,6 +1436,7 @@ export function TeamChatStepContainer({
   provisionallyEnabledRef: { current: boolean };
   onSlackImportQueuedChange: (queued: boolean) => void;
   onBack: () => void;
+  onContinue: () => void;
   onFinish: (options?: { openSlackImport?: boolean }) => void;
   onSkip: () => void;
   onLeave: () => void;
@@ -1564,7 +1566,19 @@ export function TeamChatStepContainer({
   const handleSkip = () => {
     setTeamError(null);
     onSlackImportQueuedChange(false);
+
+    if (provisionallyEnabledRef.current) {
+      provisionallyEnabledRef.current = false;
+      void setPluginEnabled(TEAM_CHAT_PLUGIN_ID, false);
+    }
+
     onSkip();
+  };
+
+  const handleContinue = () => {
+    setTeamError(null);
+    provisionallyEnabledRef.current = false;
+    onContinue();
   };
 
   return (
@@ -1573,12 +1587,10 @@ export function TeamChatStepContainer({
       step="team-chat"
       title="Set up Team Chat"
       description="Optional. Enable Team Chat to invite teammates over GitHub or import from Slack, or skip to keep Omnyo solo."
-      primaryLabel={
-        slackImportQueued ? "Start and import from Slack" : "Start using Omnyo"
-      }
+      primaryLabel="Continue"
       primaryBusy={teamBusy}
       secondaryLabel="Skip"
-      onPrimary={() => onFinish()}
+      onPrimary={handleContinue}
       onSecondary={handleSkip}
       onBack={onBack}
     >
@@ -1609,6 +1621,75 @@ export function TeamChatStepContainer({
           void handleOpenSlackImportNow();
         }}
       />
+    </OnboardingLayout>
+  );
+}
+
+function AnalyticsStepContainer({
+  chrome,
+  onOptInFlush,
+  onBack,
+  onFinish,
+}: {
+  chrome: StepChrome;
+  onOptInFlush: () => void;
+  onBack: () => void;
+  onFinish: () => void;
+}) {
+  const usage = useUsagePrivacy();
+  const [pending, setPending] = useState(false);
+
+  const reason = usage.data?.product.reason;
+  const buildDisabled = reason === "disabled" || reason === "not-configured";
+
+  const handleOptIn = async () => {
+    if (!buildDisabled) {
+      setPending(true);
+
+      try {
+        await usage.choose("product", true, "onboarding");
+        onOptInFlush();
+      } finally {
+        setPending(false);
+      }
+    }
+
+    onFinish();
+  };
+
+  const handleDecline = async () => {
+    if (!buildDisabled && usage.data?.product.effective === true) {
+      setPending(true);
+
+      try {
+        await usage.choose("product", false, "onboarding");
+      } finally {
+        setPending(false);
+      }
+    }
+
+    onFinish();
+  };
+
+  return (
+    <OnboardingLayout
+      {...chrome}
+      step="analytics"
+      title="Help improve Omnyo"
+      description="Optional. Share usage data so we can make Omnyo better."
+      primaryLabel="Help us Improve"
+      secondaryLabel="Don't help"
+      primaryBusy={pending}
+      primaryDisabled={pending}
+      onPrimary={() => {
+        void handleOptIn();
+      }}
+      onSecondary={() => {
+        void handleDecline();
+      }}
+      onBack={onBack}
+    >
+      <AnalyticsStep buildDisabled={buildDisabled} error={usage.error} />
     </OnboardingLayout>
   );
 }
@@ -1696,6 +1777,45 @@ export function OnboardingFlow({
     ...(hostId === null ? {} : { hostId }),
   });
 
+  const sessionFunnelRef = useRef<{
+    started?: RecordTelemetryEventRequest;
+    agentState?: RecordTelemetryEventRequest;
+    events: RecordTelemetryEventRequest[];
+  }>({ events: [] });
+
+  const emitOnboardingEvent = useCallback(
+    (event: RecordTelemetryEventRequest) => {
+      if (!readClientUsageConsent().active) {
+        if (event.name === "onboarding_started") {
+          sessionFunnelRef.current.started = event;
+        } else if (event.name === "onboarding_agent_state") {
+          sessionFunnelRef.current.agentState = event;
+        } else {
+          sessionFunnelRef.current.events.push(event);
+        }
+      }
+
+      recordTelemetryEvent(event);
+    },
+    [],
+  );
+
+  const flushOnboardingHistory = useCallback(() => {
+    if (!readClientUsageConsent().active) return;
+
+    const funnel = sessionFunnelRef.current;
+
+    if (funnel.started) recordTelemetryEvent(funnel.started);
+
+    if (funnel.agentState) recordTelemetryEvent(funnel.agentState);
+
+    for (const event of funnel.events) {
+      recordTelemetryEvent(event);
+    }
+
+    sessionFunnelRef.current = { events: [] };
+  }, []);
+
   const agentStates = agentStatesQuery.data?.providers;
   const agentStateRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1725,13 +1845,13 @@ export function OnboardingFlow({
 
     if (agentStateRef.current === key) return;
     agentStateRef.current = key;
-    recordTelemetryEvent({ name: "onboarding_agent_state", properties });
-  }, [agentStates, agentStatesQuery.isError, entry]);
+    emitOnboardingEvent({ name: "onboarding_agent_state", properties });
+  }, [agentStates, agentStatesQuery.isError, emitOnboardingEvent, entry]);
   const startReportedRef = useRef(entry !== "first_run");
   useEffect(() => {
     if (startReportedRef.current || agentStates === undefined) return;
     startReportedRef.current = true;
-    recordTelemetryEvent({
+    emitOnboardingEvent({
       name: "onboarding_started",
       properties: {
         agent_installed: agentStates.some(
@@ -1741,16 +1861,16 @@ export function OnboardingFlow({
         agent_ready: hasReadyAgent(agentStates),
       },
     });
-  }, [agentStates]);
+  }, [agentStates, emitOnboardingEvent]);
   const reachedStepsRef = useRef(new Set<OnboardingStepId>());
   useEffect(() => {
     if (reachedStepsRef.current.has(step)) return;
     reachedStepsRef.current.add(step);
-    recordTelemetryEvent({
+    emitOnboardingEvent({
       name: "onboarding_step_reached",
       properties: { step, entry },
     });
-  }, [entry, step]);
+  }, [emitOnboardingEvent, entry, step]);
   const finishedRef = useRef(false);
 
   const close = (
@@ -1768,13 +1888,13 @@ export function OnboardingFlow({
         void setPluginEnabled(TEAM_CHAT_PLUGIN_ID, false);
       }
 
-      recordTelemetryEvent({
+      emitOnboardingEvent({
         name: "onboarding_step_skipped",
         properties: { step, entry },
       });
     } else {
       teamChatProvisionallyEnabledRef.current = false;
-      recordTelemetryEvent({
+      emitOnboardingEvent({
         name: "onboarding_step_completed",
         properties: { step, entry },
       });
@@ -1861,7 +1981,7 @@ export function OnboardingFlow({
   };
 
   const advance = (outcome: "completed" | "skipped") => () => {
-    recordTelemetryEvent({
+    emitOnboardingEvent({
       name:
         outcome === "completed"
           ? "onboarding_step_completed"
@@ -1965,16 +2085,8 @@ export function OnboardingFlow({
           <DevicesStepContainer
             chrome={chrome}
             hostId={hostId}
-            isLastStep={
-              adjacentOnboardingStep({
-                steps,
-                step: "devices",
-                direction: 1,
-              }) === null
-            }
             onBack={goTo(-1)}
             onContinue={advance("completed")}
-            onFinish={() => close("completed")}
             onLeave={() => close("skipped")}
           />
         );
@@ -1986,9 +2098,19 @@ export function OnboardingFlow({
             provisionallyEnabledRef={teamChatProvisionallyEnabledRef}
             onSlackImportQueuedChange={setSlackImportQueued}
             onBack={goTo(-1)}
+            onContinue={advance("completed")}
             onFinish={(options) => close("completed", options)}
-            onSkip={() => close("skipped")}
+            onSkip={advance("skipped")}
             onLeave={() => close("skipped")}
+          />
+        );
+      case "analytics":
+        return (
+          <AnalyticsStepContainer
+            chrome={chrome}
+            onOptInFlush={flushOnboardingHistory}
+            onBack={goTo(-1)}
+            onFinish={() => close("completed")}
           />
         );
     }

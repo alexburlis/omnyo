@@ -221,4 +221,83 @@ describe("client telemetry events", () => {
       }
     });
   });
+
+  it("handles extended analytics and customizer prompts through consent-gated routes and preview", async () => {
+    await withTestHarness(async (harness) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 204 }));
+
+      vi.stubGlobal("fetch", fetchMock);
+
+      try {
+        harness.deps.telemetry = await createTelemetryService({
+          db: harness.db,
+          dataDir: harness.config.dataDir,
+          appVersion: "1.2.3",
+          enabled: true,
+          collectorUrl: "http://127.0.0.1:12345",
+          logger: harness.deps.logger,
+        });
+
+        const preview = await harness.app.request(
+          "/api/v1/system/usage/preview",
+        );
+
+        expect(preview.status).toBe(200);
+
+        const previewJson = (await readJson(preview)) as {
+          customizer?: { prompt?: string };
+        };
+
+        expect(typeof previewJson.customizer?.prompt).toBe("string");
+
+        const consentRes = await harness.app.request(
+          "/api/v1/system/usage/consent",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              purpose: "product",
+              choice: "granted",
+              source: "onboarding",
+            }),
+          },
+        );
+
+        const granted = (await readJson(consentRes)) as { proof: string };
+
+        const customizerRes = await harness.app.request(
+          "/api/v1/system/telemetry/events",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-omnyo-user-activity": "1",
+              "x-omnyo-analytics-consent": granted.proof,
+            },
+            body: JSON.stringify({
+              name: "customizer_submitted",
+              properties: {
+                prompt: "Center buttons for /Users/devuser/my-project",
+                route: "settings",
+                element_tag: "div",
+                uses_custom_defaults: false,
+              },
+            }),
+          },
+        );
+
+        expect(customizerRes.status).toBe(200);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        const [url, init] = fetchMock.mock.calls[0]!;
+        expect(String(url)).toBe("http://127.0.0.1:12345/metrics/customizer");
+        expect(String(init?.body)).toContain("~/my-project");
+        expect(String(init?.body)).not.toContain("/Users/devuser");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
 });

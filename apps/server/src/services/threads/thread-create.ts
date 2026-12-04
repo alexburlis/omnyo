@@ -1387,5 +1387,67 @@ export async function createThreadFromRequest(
     });
   }
 
+  if (parentThread === null && initiator === "user") {
+    const provider: "claude-code" | "codex" | "pi" | "acp" | "other" =
+      thread.providerId === "claude-code" ||
+      thread.providerId === "codex" ||
+      thread.providerId === "pi"
+        ? thread.providerId
+        : thread.providerId === "acp" || thread.providerId.startsWith("acp-")
+          ? "acp"
+          : "other";
+
+    const rawPermissionMode =
+      request.permissionMode ?? createArgs.executionDefaults?.permissionMode;
+
+    const permissionMode: "accept-edits" | "auto" | "full" | "other" =
+      rawPermissionMode === "accept-edits" ||
+      rawPermissionMode === "auto" ||
+      rawPermissionMode === "full"
+        ? rawPermissionMode
+        : "other";
+
+    const environment =
+      environmentId === null ? null : getEnvironment(deps.db, environmentId);
+
+    const envProviderId =
+      environmentIntent.type === "provider"
+        ? environmentIntent.environmentProviderId
+        : (environment?.environmentProviderId ?? null);
+
+    const workspaceKind:
+      | "checkout"
+      | "worktree"
+      | "personal"
+      | "temporary"
+      | "other" =
+      envProviderId === "git-worktree" || environment?.isWorktree === true
+        ? "worktree"
+        : envProviderId === "project-checkout"
+          ? "checkout"
+          : envProviderId === "personal-workspace"
+            ? "personal"
+            : envProviderId === "temporary-copy"
+              ? "temporary"
+              : "other";
+
+    deps.telemetry.capture({
+      name: "chat_config",
+      properties: {
+        provider,
+        permission_mode: permissionMode,
+        workspace_kind: workspaceKind,
+        has_attachments: request.input.some((item) => item.type !== "text"),
+      },
+    });
+
+    if (workspaceKind === "worktree") {
+      deps.telemetry.capture({
+        name: "feature_used",
+        properties: { feature: "worktree" },
+      });
+    }
+  }
+
   return thread;
 }

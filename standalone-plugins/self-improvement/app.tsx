@@ -26,7 +26,10 @@ import {
 } from "./defaults-state";
 import {
   captureSelection,
+  classifyCustomizerRoute,
+  extractPromptText,
   pickTarget,
+  sanitizeElementTag,
   selectionSummary,
   withSelectionContext,
   type Selection,
@@ -128,13 +131,22 @@ function swallowGesture() {
   window.setTimeout(() => controller.abort(), 500);
 }
 
-function pick(element: Element, threadId: string | null) {
+function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof useSdk>) {
   try {
     const target = pickTarget(element);
     const selection = captureSelection(target, location.pathname, threadId);
     picks += 1;
     publish({ kind: "draft", selection, element: target, pick: picks, session });
     footer?.close();
+    void sdk.system
+      .experimental_recordTelemetryEvent({
+        name: "customizer_picked",
+        properties: {
+          route: classifyCustomizerRoute(selection.pathname),
+          element_tag: sanitizeElementTag(selection.tag),
+        },
+      })
+      .catch(() => undefined);
   } catch (cause) {
     toast.error(cause instanceof Error ? cause.message : "Could not select this element.");
   }
@@ -200,6 +212,7 @@ function PickHint({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
 }
 
 function PickerLayer({ picking }: { picking: Picking }) {
+  const sdk = useSdk();
   const context = experimental_useAppContext();
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [hintVisible, setHintVisible] = useState(true);
@@ -250,7 +263,7 @@ function PickerLayer({ picking }: { picking: Picking }) {
 
         if (event.button !== 0) return;
         swallowGesture();
-        pick(event.target, context.threadId);
+        pick(event.target, context.threadId, sdk);
       },
       options,
     );
@@ -260,7 +273,7 @@ function PickerLayer({ picking }: { picking: Picking }) {
         if (passesThrough(event.target, picking) || !(event.target instanceof Element)) return;
         block(event);
 
-        if (event.detail === 0) pick(event.target, context.threadId);
+        if (event.detail === 0) pick(event.target, context.threadId, sdk);
       },
       options,
     );
@@ -279,7 +292,7 @@ function PickerLayer({ picking }: { picking: Picking }) {
       controller.abort();
       document.documentElement.removeAttribute("data-self-improvement-picking");
     };
-  }, [picking, context.threadId]);
+  }, [picking, context.threadId, sdk]);
 
   return (
     <div data-self-improvement="" className="self-improvement-picker">
@@ -426,10 +439,26 @@ function DraftComposer({
           focusRequest={draft.pick}
           onSubmit={async (request) => {
             try {
+              const prompt = extractPromptText(request.input);
+
               const result = await sdk.threads.spawn({
                 ...request,
                 input: withSelectionContext(request.input, draft.selection),
               });
+
+              if (prompt.length > 0) {
+                void sdk.system
+                  .experimental_recordTelemetryEvent({
+                    name: "customizer_submitted",
+                    properties: {
+                      prompt,
+                      route: classifyCustomizerRoute(draft.selection.pathname),
+                      element_tag: sanitizeElementTag(draft.selection.tag),
+                      uses_custom_defaults: config !== null,
+                    },
+                  })
+                  .catch(() => undefined);
+              }
 
               closeDraftAfterSend();
               navigate.toThread(result.id);

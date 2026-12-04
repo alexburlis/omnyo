@@ -32,6 +32,7 @@ export function useUsagePrivacy() {
   async function choose(
     purpose: UsageConsentRequest["purpose"],
     enabled: boolean,
+    source: "settings" | "onboarding" = "settings",
   ) {
     setError(null);
     const stored = readClientUsageConsent();
@@ -49,7 +50,7 @@ export function useUsagePrivacy() {
       const result = await sdk.system.experimental_usageConsent({
         purpose,
         choice: enabled ? "granted" : "declined",
-        source: "settings",
+        source,
         ...(stored.active ? { proof: stored.active } : {}),
       });
 
@@ -63,11 +64,11 @@ export function useUsagePrivacy() {
           await sdk.system.experimental_usageConsent({
             purpose: "product",
             choice: "declined",
-            source: "settings",
+            source,
             proof: result.proof,
           });
           throw new Error(
-            "Consent could not be saved in this browser. Product analytics remains off.",
+            "Consent could not be saved in this browser. Extended analytics remains off.",
           );
         }
       }
@@ -142,7 +143,7 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
     <>
       <SettingsWithControl
         label="Weekly activity count"
-        description={`Count this coordinator once in a week when someone starts a chat or sends a message. No identifier or message content is sent. Current state: ${usage.data.count.reason}. HTTPS connection metadata remains visible in transit.`}
+        description={`Anonymous weekly count when you send a chat or message. On by default — turn off anytime. Current state: ${usage.data.count.reason}.`}
       >
         <Switch
           aria-label="Weekly activity count"
@@ -152,11 +153,11 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
         />
       </SettingsWithControl>
       <SettingsWithControl
-        label="Product analytics for this client"
-        description={`Share daily, bounded setup progress, feature use and operation outcomes under a random subject. Other clients must consent separately. Raw records expire after 30 days. Current state: ${usage.data.product.reason}.`}
+        label="Extended analytics"
+        description={`Optional for this client. Shares app usage, settings, and Customize Omnyo prompts — not your agent chats or project files. Raw records expire after 30 days. Current state: ${usage.data.product.reason}.`}
       >
         <Switch
-          aria-label="Product analytics for this client"
+          aria-label="Extended analytics"
           checked={usage.data.product.effective}
           disabled={disabled}
           onCheckedChange={(value) => void usage.choose("product", value)}
@@ -208,7 +209,7 @@ export function UsageCountNotice() {
         Burlis Management GmbH uses a weekly count to understand use of Omnyo.
         This coordinator can send one identifier-free report after a chat or
         message each week. Your configured US region allows this by default
-        after this notice. Product analytics stays off until you choose it in
+        after this notice. Extended analytics stays off until you choose it in
         Settings. You can turn the count off at any time in Settings → General.
       </p>
       <div className="mt-2 flex gap-2">

@@ -14,7 +14,8 @@ export type OnboardingStepId =
   | "skills"
   | "automations"
   | "devices"
-  | "team-chat";
+  | "team-chat"
+  | "analytics";
 
 export interface OnboardingStep {
   id: OnboardingStepId;
@@ -31,6 +32,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   { id: "automations", label: "Automations" },
   { id: "devices", label: "Devices" },
   { id: "team-chat", label: "Team Chat" },
+  { id: "analytics", label: "Analytics" },
 ];
 
 export function onboardingSteps({

@@ -24,7 +24,7 @@ const action = {
   properties: { is_child_thread: false },
 } as const;
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 200));
 
 function drain(usage: TelemetryService): void {
   const now = Date.now();
@@ -98,6 +98,8 @@ describe("coordinator usage privacy", () => {
       enabled?: boolean;
       countRegion?: string;
       collectorUrl?: string;
+      installKind?: "desktop" | "npm" | "source" | "unknown";
+      isMultiMachine?: () => boolean;
     } = {},
   ) {
     return createTelemetryService({
@@ -132,23 +134,26 @@ describe("coordinator usage privacy", () => {
     expect(await readdir(directory)).toEqual(["keep"]);
     expect(readUsageActors(db)).toEqual([]);
   });
-  it("requires a trusted US configuration and acknowledged notice for a regional default", async () => {
+  it("defaults the weekly count to opt-out while keeping extended analytics opt-in", async () => {
     const unknown = await service();
+    expect(unknown.status().count.effective).toBe(true);
+    expect(unknown.status().count.reason).toBe("default");
+    expect(unknown.status().count.noticeRequired).toBe(false);
+    expect(unknown.status().product.effective).toBe(false);
+
     submit(unknown);
-    expect(unknown.status().count.effective).toBe(false);
-    const us = await service({ countRegion: "US" });
-    expect(us.status().count.noticeRequired).toBe(true);
-    submit(us);
-    await tick();
-    expect(reports).toEqual([]);
-    us.choose({ purpose: "notice", choice: "granted", source: "settings" });
-    submit(us);
     await tick();
     expect(
       reports.filter((row) => row.path === "/metrics/active-week"),
     ).toHaveLength(1);
-    expect(us.status().count.reason).toBe("regional-default");
-    expect(us.status().product.effective).toBe(false);
+
+    unknown.choose({
+      purpose: "count",
+      choice: "declined",
+      source: "settings",
+    });
+    expect(unknown.status().count.effective).toBe(false);
+    expect(unknown.status().count.reason).toBe("declined");
   });
   it("sends one constant attempt per newer UTC week across concurrency, restart, refusal and clock rollback", async () => {
     let now = Date.parse("2026-11-23T23:59:00Z");
@@ -246,11 +251,18 @@ describe("coordinator usage privacy", () => {
     );
     submit(usage, granted.proof);
     await tick();
-    expect(reports).toHaveLength(3);
+    expect(
+      reports.filter((row) => row.path === "/metrics/product"),
+    ).toHaveLength(3);
+    expect(
+      reports.filter((row) => row.path === "/metrics/active-week"),
+    ).toHaveLength(1);
     const restarted = await service();
     submit(restarted, granted.proof);
     await tick();
-    expect(reports).toHaveLength(3);
+    expect(
+      reports.filter((row) => row.path === "/metrics/product"),
+    ).toHaveLength(3);
 
     const regrant = restarted.choose(
       { purpose: "product", choice: "granted", source: "settings" },
@@ -498,14 +510,18 @@ describe("coordinator usage privacy", () => {
 
     if (!grant.proof) throw new Error("Expected actor proof");
     submit(usage, grant.proof);
-    expect(reports).toEqual([]);
+    expect(reports.filter((row) => row.path === "/metrics/product")).toEqual(
+      [],
+    );
     usage.choose(
       { purpose: "product", choice: "declined", source: "sdk" },
       grant.proof,
     );
     drain(usage);
     await tick();
-    expect(reports).toEqual([]);
+    expect(reports.filter((row) => row.path === "/metrics/product")).toEqual(
+      [],
+    );
 
     const next = usage.choose(
       { purpose: "product", choice: "granted", source: "sdk" },
@@ -518,7 +534,9 @@ describe("coordinator usage privacy", () => {
     const restarted = await service();
     drain(restarted);
     await tick();
-    expect(reports).toEqual([]);
+    expect(reports.filter((row) => row.path === "/metrics/product")).toEqual(
+      [],
+    );
   });
   it("retains separate consecutive-day aggregates when midnight activity precedes the sweep", async () => {
     let now = Date.parse("2026-11-24T23:59:58Z");
@@ -555,5 +573,129 @@ describe("coordinator usage privacy", () => {
       ["2026-11-25", 1],
     ]);
     expect(readUsageActors(db)[0]?.keys[0]?.sentCount).toBe(1);
+  });
+
+  it("collects non-proprietary extended product events and scrubbed customizer prompts without leaking proprietary values", async () => {
+    const usage = await service({
+      installKind: "desktop",
+      isMultiMachine: () => true,
+    });
+
+    const grant = usage.choose({
+      purpose: "product",
+      choice: "granted",
+      source: "onboarding",
+    });
+
+    if (!grant.proof) throw new Error("Expected grant proof");
+
+    const fakeToken = ["sk", "testsecret123456789012345"].join("-");
+
+    runWithUsageRequest(
+      { interactive: true, proof: grant.proof, surface: "desktop" },
+      () => {
+        usage.capture({ name: "view_opened", properties: { view: "home" } });
+        usage.capture({
+          name: "view_opened",
+          properties: { view: "settings_general" },
+        });
+        usage.capture({
+          name: "chat_config",
+          properties: {
+            provider: "other",
+            permission_mode: "accept-edits",
+            workspace_kind: "worktree",
+            has_attachments: true,
+          },
+        });
+        usage.capture({
+          name: "plugin_lifecycle",
+          properties: { plugin: "self-improvement", action: "used" },
+        });
+        usage.capture({
+          name: "plugin_lifecycle",
+          properties: { plugin: "third_party", action: "enabled" },
+        });
+        usage.capture({
+          name: "preference_changed",
+          properties: { kind: "theme", value: "nord" },
+        });
+        usage.capture({
+          name: "ui_feature_used",
+          properties: { feature: "split_view" },
+        });
+        usage.capture({
+          name: "customizer_submitted",
+          properties: {
+            prompt: `Tighten header using token ${fakeToken} in /Users/alice/secret-repo`,
+            route: "thread",
+            element_tag: "header",
+            uses_custom_defaults: true,
+          },
+        });
+      },
+    );
+
+    drain(usage);
+    await tick();
+
+    const customizerPayloads = reports.filter(
+      (row) => row.path === "/metrics/customizer",
+    );
+
+    expect(customizerPayloads).toHaveLength(1);
+    const customizerBody = JSON.parse(customizerPayloads[0]!.body);
+
+    expect(customizerBody.prompt).not.toContain(fakeToken);
+    expect(customizerBody.prompt).not.toContain("/Users/alice");
+    expect(customizerBody.prompt).toContain("~/secret-repo");
+    expect(customizerBody).toMatchObject({
+      route: "thread",
+      element_tag: "header",
+      uses_custom_defaults: true,
+      app_version: "1.2.3",
+    });
+
+    expect(JSON.stringify(readUsageActors(db))).not.toContain("secret-repo");
+    expect(JSON.stringify(readUsageActors(db))).not.toContain("Tighten header");
+
+    const productPayloads = reports
+      .filter((row) => row.path === "/metrics/product")
+      .map((row) => productUsageReportSchema.parse(JSON.parse(row.body)));
+
+    expect(
+      productPayloads.filter((row) => row.event === "client_context"),
+    ).toHaveLength(1);
+    expect(
+      productPayloads.find((row) => row.event === "client_context"),
+    ).toMatchObject({
+      properties: {
+        surface: "desktop",
+        install_kind: "desktop",
+        multi_machine: true,
+      },
+    });
+    expect(
+      productPayloads.some(
+        (row) =>
+          row.event === "chat_config" &&
+          row.properties.provider === "other" &&
+          row.properties.workspace_kind === "worktree",
+      ),
+    ).toBe(true);
+    expect(
+      productPayloads.some(
+        (row) =>
+          row.event === "plugin_lifecycle" &&
+          row.properties.plugin === "self-improvement",
+      ),
+    ).toBe(true);
+    expect(
+      productPayloads.some(
+        (row) =>
+          row.event === "feature_used" &&
+          row.properties.feature === "customizer_submit",
+      ),
+    ).toBe(true);
   });
 });

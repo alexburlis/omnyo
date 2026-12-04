@@ -539,9 +539,12 @@ Inspect the local packaging contract without signing or publishing:
 
 The public profile owns `local-instance` data beneath its desktop profile and binds
 only to `127.0.0.1:47431`. It refuses an occupied local address and explicit profile
-reuse. Inherited private data paths, ports and diagnostics destinations are
-replaced before child launch. Usage telemetry and crash reporting are disabled
-for this channel. Existing coding-provider connections can send task data to
+reuse. Inherited private data paths, ports and custom diagnostics destinations are
+replaced before child launch: packaged public builds default to opt-out weekly
+counts (`https://omnyo.link`), opt-in Extended analytics, and opt-out Sentry EU
+crash reports (honoring `OMNYO_TELEMETRY=false`, `OMNYO_USAGE_COLLECTOR_URL=""`,
+or `OMNYO_SENTRY_DSN=""` pre-start overrides, and in-app Settings → General
+controls). Existing coding-provider connections can send task data to
 the selected provider; optional integrations have their own network behavior.
 No Omnyo account is required to complete setup or use the local server.
 

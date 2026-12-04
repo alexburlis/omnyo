@@ -133,16 +133,14 @@ export function loadHostDaemonErrorReportingConfig(
       configuredAppVersion === undefined || configuredAppVersion === ""
         ? DEFAULT_OMNYO_APP_VERSION
         : configuredAppVersion,
-    OMNYO_SENTRY_DSN:
-      PUBLIC_BETA_COLLECTION_DISABLED ||
-      loader.env.OMNYO_DESKTOP_RELEASE_CHANNEL === "public-beta"
-        ? ""
-        : readEnvVarWithDefault({
-            context: loader.context,
-            defaultValue: DEFAULT_OMNYO_SENTRY_DSN,
-            definition: OMNYO_SENTRY_DSN_ENV,
-            env: loader.env,
-          }),
+    OMNYO_SENTRY_DSN: PUBLIC_BETA_COLLECTION_DISABLED
+      ? ""
+      : readEnvVarWithDefault({
+          context: loader.context,
+          defaultValue: DEFAULT_OMNYO_SENTRY_DSN,
+          definition: OMNYO_SENTRY_DSN_ENV,
+          env: loader.env,
+        }),
   };
 }
 

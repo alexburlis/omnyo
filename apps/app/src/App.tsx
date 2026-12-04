@@ -4,6 +4,7 @@ import {
 } from "./lib/plugin-portal-retention";
 import { usePluginPageSession } from "./lib/plugin-session";
 import { UsageCountNotice } from "./components/settings/UsagePrivacyControls";
+import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { LazyThreadDetailView } from "./views/thread-detail/LazyThreadDetailView";
 import { LazyRootComposeView } from "./views/LazyRootComposeView";
@@ -637,6 +638,7 @@ export function App() {
               <HashNavigationScroll />
               <NativeShellReporter />
               <UiPreferencesSync />
+              <ExtendedAnalyticsViewTracker />
               <OwnerOnlyUsageCountNotice />
               <Routes>
                 <Route

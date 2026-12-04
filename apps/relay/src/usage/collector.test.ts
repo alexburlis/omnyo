@@ -212,4 +212,84 @@ describe("first-party usage collector", () => {
       ).status,
     ).toBe(400);
   });
+
+  it("stores, validates, erases, and expires customizer feedback prompts", async () => {
+    const proof = randomBytes(32);
+    const subject = createHash("sha256").update(proof).digest("hex");
+
+    expect(
+      (
+        await post("customizer", {
+          subject,
+          day: "2026-01-05",
+          prompt: "Make the command palette wider",
+          route: "thread",
+          element_tag: "div",
+          uses_custom_defaults: false,
+          app_version: "1.2.3",
+        })
+      ).status,
+    ).toBe(204);
+
+    expect(
+      db.prepare("SELECT prompt, route FROM customizer_prompts").all(),
+    ).toEqual([
+      {
+        prompt: "Make the command palette wider",
+        route: "thread",
+      },
+    ]);
+
+    expect(
+      (
+        await post("customizer", {
+          subject,
+          day: "2026-01-05",
+          prompt: "x".repeat(2001),
+          route: "thread",
+          element_tag: "div",
+          uses_custom_defaults: false,
+          app_version: "1.2.3",
+        })
+      ).status,
+    ).toBe(400);
+
+    expect(
+      (await post("product-erasure", { proof: proof.toString("hex") })).status,
+    ).toBe(204);
+    expect(db.prepare("SELECT * FROM customizer_prompts").all()).toEqual([]);
+
+    expect(
+      (
+        await post("customizer", {
+          subject,
+          day: "2026-01-05",
+          prompt: "Late retry",
+          route: "home",
+          element_tag: "button",
+          uses_custom_defaults: true,
+          app_version: "1.2.3",
+        })
+      ).status,
+    ).toBe(204);
+    expect(db.prepare("SELECT * FROM customizer_prompts").all()).toEqual([]);
+
+    const otherSubject = randomBytes(32).toString("hex");
+    expect(
+      (
+        await post("customizer", {
+          subject: otherSubject,
+          day: "2026-01-05",
+          prompt: "Compact sidebar",
+          route: "settings",
+          element_tag: "aside",
+          uses_custom_defaults: false,
+          app_version: "1.2.3",
+        })
+      ).status,
+    ).toBe(204);
+    time += 30 * dayMillis;
+    collector.maintain();
+    expect(db.prepare("SELECT * FROM customizer_prompts").all()).toEqual([]);
+  });
 });

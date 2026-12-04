@@ -37,6 +37,7 @@ describe("onboardingSteps", () => {
       "skills",
       "devices",
       "team-chat",
+      "analytics",
     ]);
     expect(
       onboardingSteps({
@@ -51,6 +52,7 @@ describe("onboardingSteps", () => {
       "skills",
       "devices",
       "team-chat",
+      "analytics",
     ]);
   });
 
@@ -62,7 +64,14 @@ describe("onboardingSteps", () => {
         automationsEnabled: false,
         teamChatAvailable: false,
       }).map((step) => step.id),
-    ).toEqual(["agent", "projects", "plugins", "skills", "devices"]);
+    ).toEqual([
+      "agent",
+      "projects",
+      "plugins",
+      "skills",
+      "devices",
+      "analytics",
+    ]);
   });
 });
 
@@ -581,6 +590,7 @@ describe("onboardingSteps with the chat importer", () => {
       "skills",
       "devices",
       "team-chat",
+      "analytics",
     ]);
   });
 
@@ -600,6 +610,7 @@ describe("onboardingSteps with the chat importer", () => {
       "skills",
       "devices",
       "team-chat",
+      "analytics",
     ]);
   });
 
@@ -617,6 +628,7 @@ describe("onboardingSteps with the chat importer", () => {
       "skills",
       "devices",
       "team-chat",
+      "analytics",
     ]);
   });
 });
@@ -701,6 +713,14 @@ describe("adjacentOnboardingStep", () => {
       adjacentOnboardingStep({
         steps: withChats,
         step: "team-chat",
+        direction: 1,
+      }),
+    ).toBe("analytics");
+
+    expect(
+      adjacentOnboardingStep({
+        steps: withChats,
+        step: "analytics",
         direction: 1,
       }),
     ).toBeNull();
@@ -796,6 +816,7 @@ describe("automations step", () => {
       "automations",
       "devices",
       "team-chat",
+      "analytics",
     ]);
     expect(ids(false)).not.toContain("automations");
   });

@@ -314,21 +314,43 @@ describe("port helpers", () => {
 });
 
 describe("consumer-specific config", () => {
-  it("ignores inherited collection configuration for public beta coordinator and daemon", () => {
+  it("defaults public beta coordinator and daemon to Omnyo endpoints while honoring explicit vetoes", () => {
     const args = {
       mode: "prod" as const,
       homeDir: "/synthetic",
       env: {
         OMNYO_DESKTOP_RELEASE_CHANNEL: "public-beta",
-        OMNYO_TELEMETRY: "true",
-        OMNYO_USAGE_COLLECTOR_URL: "https://collector.invalid",
-        OMNYO_SENTRY_DSN: "https://inherited@sentry.invalid/42",
       },
     };
 
-    expect(loadServerConfig(args).OMNYO_SENTRY_DSN).toBe("");
-    expect(loadServerConfig(args).OMNYO_TELEMETRY).toBe(false);
-    expect(loadHostDaemonErrorReportingConfig(args).OMNYO_SENTRY_DSN).toBe("");
+    expect(loadServerConfig(args).OMNYO_USAGE_COLLECTOR_URL).toBe(
+      "https://omnyo.link",
+    );
+    expect(loadServerConfig(args).OMNYO_TELEMETRY).toBe(true);
+    expect(loadServerConfig(args).OMNYO_SENTRY_DSN).toContain(
+      "ingest.de.sentry.io",
+    );
+    expect(loadHostDaemonErrorReportingConfig(args).OMNYO_SENTRY_DSN).toContain(
+      "ingest.de.sentry.io",
+    );
+
+    const vetoed = {
+      mode: "prod" as const,
+      homeDir: "/synthetic",
+      env: {
+        OMNYO_DESKTOP_RELEASE_CHANNEL: "public-beta",
+        OMNYO_TELEMETRY: "false",
+        OMNYO_USAGE_COLLECTOR_URL: "",
+        OMNYO_SENTRY_DSN: "",
+      },
+    };
+
+    expect(loadServerConfig(vetoed).OMNYO_SENTRY_DSN).toBe("");
+    expect(loadServerConfig(vetoed).OMNYO_TELEMETRY).toBe(false);
+    expect(loadServerConfig(vetoed).OMNYO_USAGE_COLLECTOR_URL).toBeUndefined();
+    expect(loadHostDaemonErrorReportingConfig(vetoed).OMNYO_SENTRY_DSN).toBe(
+      "",
+    );
   });
 
   it("treats an empty or blank host daemon release as a development run", () => {

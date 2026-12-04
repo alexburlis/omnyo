@@ -43,6 +43,8 @@ import {
   prefersRespondAsync,
   respondWithInstallJob,
 } from "./plugin-install-jobs.js";
+import { normalizeOfficialPluginId } from "@omnyo/domain/usage-telemetry";
+import type { TelemetryService } from "../services/system/telemetry.js";
 import {
   createPluginAppAssetCompressionCache,
   type AppAssetCompressionCache,
@@ -124,6 +126,7 @@ interface PluginRoutesDeps {
   config: Pick<ServerRuntimeConfig, "serverPort" | "appUrl" | "devAppPort">;
   db: import("@omnyo/db").DbConnection;
   hub: Pick<import("@omnyo/db").DbNotifier, "notifyThread">;
+  telemetry?: Pick<TelemetryService, "capture">;
 }
 
 type WireAuthProblem = BrowserRequestProblem | { status: 401; error: string };
@@ -1277,6 +1280,18 @@ export function registerPluginRoutes(
     if (!plugin)
       return context.json({ ok: false, error: "unknown plugin" }, 404);
 
+    deps.telemetry?.capture({
+      name: "feature_used",
+      properties: { feature: "plugin_enable" },
+    });
+    deps.telemetry?.capture({
+      name: "plugin_lifecycle",
+      properties: {
+        plugin: normalizeOfficialPluginId(plugin.id),
+        action: "enabled",
+      },
+    });
+
     return context.json({ ok: true, plugin });
   });
 
@@ -1288,6 +1303,18 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: "unknown plugin" }, 404);
 
     clearPluginHomeThreads(deps.db, deps.hub, context.req.param("id"));
+
+    deps.telemetry?.capture({
+      name: "feature_used",
+      properties: { feature: "plugin_disable" },
+    });
+    deps.telemetry?.capture({
+      name: "plugin_lifecycle",
+      properties: {
+        plugin: normalizeOfficialPluginId(plugin.id),
+        action: "disabled",
+      },
+    });
 
     return context.json({ ok: true, plugin });
   });
@@ -1600,6 +1627,18 @@ export function registerPluginRoutes(
         outcome.error.code === "invalid_input" ? 400 : 500,
       );
     }
+
+    deps.telemetry?.capture({
+      name: "feature_used",
+      properties: { feature: "plugin_rpc" },
+    });
+    deps.telemetry?.capture({
+      name: "plugin_lifecycle",
+      properties: {
+        plugin: normalizeOfficialPluginId(id),
+        action: "used",
+      },
+    });
 
     return context.json({ ok: true, result: outcome.result });
   });

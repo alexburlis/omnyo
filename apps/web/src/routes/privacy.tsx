@@ -88,9 +88,9 @@ function PrivacyRoute() {
           your traffic as described below.
         </li>
         <li>
-          Updated Omnyo builds separate a weekly activity count, optional
-          product analytics and crash reports. Older installed versions can
-          continue sending their earlier data until they update.
+          Updated Omnyo builds separate an opt-out weekly activity count, opt-in
+          extended analytics and opt-out crash reports. Older installed versions
+          can continue sending their earlier data until they update.
         </li>
         <li>
           Omnyo connect is optional. If you use it, we keep your GitHub account
@@ -124,25 +124,27 @@ function PrivacyRoute() {
       <LegalHeading section={SECTIONS.apps} />
 
       <p>
-        The macOS public beta is intended to keep usage collection and automatic
-        crash reports off. Earlier beta packages contained production collector
-        configuration; a beta connected to an older host daemon needs that
-        daemon updated too. The updated implementation disables these purposes
-        across the coordinator, browser and enrolled hosts. Downloading source
-        changes does not update an already installed app or host. To find and
-        install updates, it downloads them from{" "}
-        <a href={GITHUB_URL}>our releases on GitHub</a>, so GitHub receives your
-        IP address with each update check. The rest of this section covers
-        builds we give out directly.
+        The macOS desktop build and other direct releases default to sending
+        opt-out weekly activity counts, optional Extended analytics when you opt
+        in, and opt-out crash reports, using the same controls described below.
+        Earlier beta packages shipped with collection disabled or pointed at a
+        legacy collector; an app connected to an older host daemon needs that
+        daemon updated too. Downloading source changes does not update an
+        already installed app or host. To find and install updates, it downloads
+        them from <a href={GITHUB_URL}>our releases on GitHub</a>, so GitHub
+        receives your IP address with each update check. The rest of this
+        section covers builds we give out directly.
       </p>
 
       <p>
         The Omnyo apps are the desktop app, the CLI, and the iOS app, which is
         coming soon (and the Android app once it ships). They talk to an Omnyo
         server that you run. We do not operate that server. The usage reports
-        described here do not include your prompts, agent conversations, source
-        code, files, terminal output or provider API keys. The optional relay
-        carries your traffic separately, as described below.
+        described here do not include your chat prompts, agent conversations,
+        source code, files, terminal output or provider API keys (only Customize
+        Omnyo feedback prompts are shared when you opt in to Extended
+        analytics). The optional relay carries your traffic separately, as
+        described below.
       </p>
 
       <h3>Reply suggestions</h3>
@@ -158,12 +160,12 @@ function PrivacyRoute() {
         off in the plugin’s settings.
       </p>
 
-      <h3>Weekly activity count and optional product analytics</h3>
+      <h3>Weekly activity count and optional extended analytics</h3>
 
       <p>
         Updated builds offer separate controls under Settings → General →
-        Privacy &amp; diagnostics: <strong>Weekly activity count</strong> and
-        <strong> Product analytics for this client</strong>. The weekly count
+        Privacy &amp; diagnostics: <strong>Weekly activity count</strong> (opt
+        out) and <strong> Extended analytics</strong> (opt in). The weekly count
         belongs to your coordinator installation. A successful, human-initiated
         chat or message can attempt one report per UTC week, with no identifier,
         platform, version or message content. Starting the app, automated jobs
@@ -173,17 +175,25 @@ function PrivacyRoute() {
       </p>
 
       <p>
-        The weekly count stays off until you enable it when the region or notice
-        is unavailable. Product analytics stays off until you explicitly allow
-        it for the browser or CLI client you use. It measures fixed onboarding
-        steps, core feature use, operation outcomes and coarse duration buckets,
-        and return use with a new random analytics subject. Other clients and
-        automated actions do not inherit your grant. It excludes prompts, search
-        text, private plugin names, custom provider names, file paths, exact
-        system versions and account identifiers. A completed, explicitly
-        requested public connector installation can include only the reviewed
-        catalog keys listed in the dictionary below. The website never shares
-        its data with this subject.
+        The weekly count is enabled by default unless you turn it off in
+        Settings → General, via the CLI, or at startup. Extended analytics stays
+        off until you explicitly opt in (during onboarding, in Settings →
+        General, or via the CLI). It measures fixed onboarding steps and funnel
+        summaries, core and UI feature use, operation outcomes and coarse
+        duration buckets, coarse runtime context, allowlisted public chat
+        configuration categories, official built-in plugin lifecycle, UX
+        preference changes, coarse view navigation, and return use with a new
+        random analytics subject, plus prompts you type into Customize Omnyo
+        (with best-effort redaction of common credential patterns and home
+        paths, excluding DOM text, labels, selectors, and thread identifiers,
+        capped at 50 per day — avoid entering secrets in Customize Omnyo
+        prompts). Other clients and automated actions do not inherit your grant.
+        It excludes chat prompts, agent conversations, search text, private
+        plugin names, custom provider names, file paths, exact system versions
+        and account identifiers. A completed, explicitly requested public
+        connector installation can include only the reviewed catalog keys listed
+        in the dictionary below. The website never shares its data with this
+        subject.
       </p>
 
       <p>
@@ -197,16 +207,18 @@ function PrivacyRoute() {
       </p>
 
       <p>
-        Set <code>OMNYO_TELEMETRY=false</code> before startup to disable both
+        Set <code>OMNYO_TELEMETRY=false</code> or{" "}
+        <code>OMNYO_USAGE_COLLECTOR_URL=</code> before startup to disable both
         usage purposes. The CLI also exposes <code>omnyo settings usage</code>
-        for status, choices, a payload preview and erasure. Collection needs an
-        explicitly configured Omnyo collector; the updated implementation has no
-        default external analytics destination. Withdrawal stops new sends and
-        discards pending product data. Regranting creates a new subject. You can
-        separately request erasure of earlier product events using the client’s
-        retained proof, even after withdrawal. Raw product events expire after
-        30 days in the new collector. Aggregates cannot be separated back into
-        one installation’s contributions.
+        for status, choices, a payload preview and erasure. Production and
+        public desktop builds default to our first-party collector at{" "}
+        <code>https://omnyo.link</code> (source and development runs stay
+        disabled). Withdrawal stops new sends and discards pending product data.
+        Regranting creates a new subject. You can separately request erasure of
+        earlier product events using the client’s retained proof, even after
+        withdrawal. Raw product events expire after 30 days in the collector.
+        Aggregates cannot be separated back into one installation’s
+        contributions.
       </p>
 
       <p>
@@ -576,18 +588,22 @@ function PrivacyRoute() {
         An enabled weekly count sends one empty{" "}
         <code>POST /metrics/active-week</code>
         request per attempted active week. The recipient adds one to that UTC
-        week’s counter; the body contains no fields. Optional product analytics
-        uses <code>/metrics/product</code>. Each report adds an analytics-only
-        subject, a UTC day and a cumulative count from 1 to 100 for that
-        subject, day, event and property combination. Daily activity is capped
-        at one. The subject is a hash of the random client grant, with no
-        account, machine, provider or website identifier as an input. These raw
-        records expire after 30 UTC calendar days. Long-lived product rollups
-        require at least 10 contributing subjects for the group; smaller groups
-        are not retained in those rollups. Return-use cohorts are calculated
-        only after their measurement window has matured. The erasure control
-        uses
-        <code> /metrics/product-erasure</code> with a possession proof,
+        week’s counter; the body contains no fields. Optional extended analytics
+        uses <code>/metrics/product</code> and, when you submit a prompt inside
+        Customize Omnyo, <code>/metrics/customizer</code> (with best-effort
+        redaction of common credential patterns and home paths, omitting DOM
+        text, labels, and selectors, capped at 50 per day). Each product report
+        adds an analytics-only subject, a UTC day and a cumulative count from 1
+        to 100 for that subject, day, event and property combination. Daily
+        activity is capped at one. The subject is a hash of the random client
+        grant, with no account, machine, provider or website identifier as an
+        input. These raw records expire after 30 UTC calendar days. Long-lived
+        product rollups require at least 10 contributing subjects for the group;
+        smaller groups are not retained in those rollups. Return-use cohorts are
+        calculated only after their measurement window has matured. The erasure
+        control uses
+        <code> /metrics/product-erasure</code> with a possession proof across
+        both <code>/metrics/product</code> and <code>/metrics/customizer</code>,
         independently of collection consent; it sends no analytics
         acknowledgement event. To stop already in-flight deliveries restoring
         erased data, the collector retains a one-way, domain-separated
@@ -799,12 +815,14 @@ function PrivacyRoute() {
       <h3>New collection and historical records</h3>
 
       <p>
-        The new collector expires raw pseudonymous product events after 30 days.
-        Weekly activity reports and website events become counters rather than
-        retained individual records. This describes the new collector’s storage,
-        not a verified retention promise for every production ingress, backup or
-        export. New streams stay disabled without explicit collector
-        configuration.
+        The collector expires raw pseudonymous product and Customize Omnyo
+        feedback events after 30 days. Weekly activity reports and website
+        events become counters rather than retained individual records. This
+        describes the collector’s storage, not a verified retention promise for
+        every production ingress, backup or export. Website{" "}
+        <code>/metrics/site-events</code> streams stay disabled unless the
+        website server explicitly sets <code>OMNYO_USAGE_COLLECTOR_URL</code>,
+        and development app runs never upload usage telemetry.
       </p>
 
       <p>
@@ -882,8 +900,10 @@ function PrivacyRoute() {
           plugins.
         </li>
         <li>
-          We do not read, store, or train on your prompts, your code, or your
-          agent conversations.
+          We do not read, store, or train on your chat prompts, your code, or
+          your agent conversations (only prompts explicitly typed into Customize
+          Omnyo are shared when you opt in to Extended analytics, with
+          best-effort redaction of common credential patterns and home paths).
         </li>
         <li>
           We make no automated decisions about you that have legal or similarly

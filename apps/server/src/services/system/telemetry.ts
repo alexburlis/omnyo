@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { deleteSecretFile } from "../secret-storage/index.js";
 import { join } from "node:path";
 import { DEFAULTS } from "@omnyo/config/defaults";
+import { redactCredentialText } from "@omnyo/domain";
 import type { RecordTelemetryEventRequest } from "@omnyo/server-contract";
 import {
   claimUsageWeek,
@@ -16,12 +17,15 @@ import {
   type UsageActor,
 } from "@omnyo/db";
 import {
+  CUSTOMIZER_PROMPT_MAX_CHARS,
+  customizerFeedbackReportSchema,
   publicUsageListingSchema,
   productUsageEventSchema,
   productUsageReportSchema,
   usageProofSchema,
   USAGE_RAW_RETENTION_DAYS,
   USAGE_REQUEST_AGENT,
+  type PluginLifecycleTarget,
   type ProductUsageEvent,
   type ProductUsageReport,
   type UsageConsentRequest,
@@ -29,23 +33,77 @@ import {
   type UsagePreview,
   type UsageStatus,
 } from "@omnyo/domain/usage-telemetry";
+import type { z } from "zod";
+import type {
+  productFeatureSchema,
+  productOperationSchema,
+} from "@omnyo/domain/usage-telemetry";
 import type { ServerLogger } from "../../types.js";
+
+const HOME_DIRECTORY_PATTERN =
+  /(?:\/Users\/|\/home\/)[^/\s"'`]+|[A-Za-z]:\\Users\\[^\\\s"'`]+/g;
+
+const MAX_DAILY_CUSTOMIZER_PROMPTS = 50;
 
 const context = new AsyncLocalStorage<{
   proof?: string;
   interactive: boolean;
   activity?: boolean;
+  surface?: "desktop" | "web" | "mobile" | "cli" | "unknown";
 }>();
 
 export type TelemetryEvent =
   | {
       name: "operation_finished";
       properties: {
-        operation: "new_chat" | "message";
+        operation: z.infer<typeof productOperationSchema>;
         outcome: "accepted" | "failed";
         latency: "under_1s" | "1_to_5s" | "5_to_30s" | "over_30s";
       };
     }
+  | {
+      name: "feature_used";
+      properties: {
+        feature: z.infer<typeof productFeatureSchema>;
+      };
+    }
+  | {
+      name: "chat_config";
+      properties: {
+        provider: "claude-code" | "codex" | "pi" | "acp" | "other";
+        permission_mode: "accept-edits" | "auto" | "full" | "other";
+        workspace_kind:
+          | "checkout"
+          | "worktree"
+          | "personal"
+          | "temporary"
+          | "other";
+        has_attachments: boolean;
+      };
+    }
+  | {
+      name: "plugin_lifecycle";
+      properties: {
+        plugin: PluginLifecycleTarget;
+        action: "enabled" | "disabled" | "used";
+      };
+    }
+  | {
+      name: "preference_changed";
+      properties: {
+        kind: "theme" | "keybinding" | "general_setting";
+        value:
+          | "default"
+          | "nord"
+          | "dracula"
+          | "solarized"
+          | "gruvbox"
+          | "catppuccin"
+          | "custom"
+          | "updated";
+      };
+    }
+  | { name: "client_context" }
   | { name: "app_started" | "telemetry_disabled" }
   | {
       name: "thread_created";
@@ -87,11 +145,18 @@ interface CreateTelemetryServiceArgs {
   appVersion: string;
   dataDir: string;
   enabled: boolean;
+  installKind?: "desktop" | "npm" | "source" | "unknown";
+  isMultiMachine?: () => boolean;
   logger: ServerLogger;
 }
 
 export function runWithUsageRequest<T>(
-  request: { proof?: string; interactive: boolean; activity?: boolean },
+  request: {
+    proof?: string;
+    interactive: boolean;
+    activity?: boolean;
+    surface?: "desktop" | "web" | "mobile" | "cli" | "unknown";
+  },
   callback: () => T,
 ): T {
   return context.run(request, callback);
@@ -145,13 +210,72 @@ export function createNoopTelemetryService(): TelemetryService {
   };
 }
 
+function coarseOs(): "macos" | "linux" | "windows" | "other" {
+  switch (process.platform) {
+    case "darwin":
+      return "macos";
+    case "linux":
+      return "linux";
+    case "win32":
+      return "windows";
+    default:
+      return "other";
+  }
+}
+
+function coarseArch(): "arm64" | "x64" | "other" {
+  switch (process.arch) {
+    case "arm64":
+      return "arm64";
+    case "x64":
+      return "x64";
+    default:
+      return "other";
+  }
+}
+
+function coarseAppVersion(appVersion: string): string {
+  const match = /^\d+\.\d+\.\d+/u.exec(appVersion.trim());
+
+  return match ? match[0] : "unknown";
+}
+
+function scrubCustomizerPrompt(prompt: string): string {
+  return redactCredentialText(prompt)
+    .replace(HOME_DIRECTORY_PATTERN, "~")
+    .trim()
+    .slice(0, CUSTOMIZER_PROMPT_MAX_CHARS)
+    .trim();
+}
+
 function productEvent(event: TelemetryEvent): ProductUsageEvent | null {
   switch (event.name) {
     case "thread_created":
+    case "client_context":
       return null;
     case "operation_finished":
       return {
         event: "operation",
+        properties: event.properties,
+      };
+    case "feature_used":
+      return {
+        event: "feature_used",
+        properties: event.properties,
+      };
+    case "chat_config":
+      return {
+        event: "chat_config",
+        properties: event.properties,
+      };
+    case "plugin_lifecycle":
+      return {
+        event: "plugin_lifecycle",
+        properties: event.properties,
+      };
+    case "preference_changed":
+      return {
+        event: "preference_changed",
         properties: event.properties,
       };
     case "user_message_sent":
@@ -168,6 +292,46 @@ function productEvent(event: TelemetryEvent): ProductUsageEvent | null {
           };
     case "plugin_installed":
       return { event: "feature_used", properties: { feature: "plugin" } };
+    case "onboarding_started":
+      return {
+        event: "onboarding_summary",
+        properties: {
+          kind: "started",
+          entry: "first_run",
+          agent_installed: event.properties.agent_installed ? "yes" : "no",
+          agent_ready: event.properties.agent_ready ? "yes" : "no",
+        },
+      };
+    case "onboarding_agent_state":
+      return {
+        event: "onboarding_summary",
+        properties: {
+          kind: "agent_state",
+          entry: event.properties.entry,
+          agent_installed:
+            event.properties.agent_installed === null
+              ? "unknown"
+              : event.properties.agent_installed
+                ? "yes"
+                : "no",
+          agent_ready:
+            event.properties.agent_ready === null
+              ? "unknown"
+              : event.properties.agent_ready
+                ? "yes"
+                : "no",
+        },
+      };
+    case "onboarding_finished":
+      return {
+        event: "onboarding_summary",
+        properties: {
+          kind: "finished",
+          entry: event.properties.entry,
+          outcome: event.properties.outcome,
+          last_step: event.properties.last_step,
+        },
+      };
     case "onboarding_step_reached":
     case "onboarding_step_completed":
     case "onboarding_step_skipped":
@@ -184,7 +348,34 @@ function productEvent(event: TelemetryEvent): ProductUsageEvent | null {
         },
       };
     case "new_thread_submit":
-      return null;
+      return {
+        event: "operation",
+        properties: {
+          operation: "new_chat",
+          outcome: event.properties.outcome,
+          latency: "unknown",
+        },
+      };
+    case "view_opened":
+      return {
+        event: "view_opened",
+        properties: event.properties,
+      };
+    case "ui_feature_used":
+      return {
+        event: "feature_used",
+        properties: { feature: event.properties.feature },
+      };
+    case "customizer_picked":
+      return {
+        event: "feature_used",
+        properties: { feature: "customizer_pick" },
+      };
+    case "customizer_submitted":
+      return {
+        event: "feature_used",
+        properties: { feature: "customizer_submit" },
+      };
     case "onboarding_sign_in":
       return {
         event: "operation",
@@ -262,10 +453,8 @@ export async function createTelemetryService(
     const actor = actorFor(proof);
     const hardDisabled = !allowed || !legacyEnabled;
     const configured = args.collectorUrl !== undefined;
-    const regional = args.countRegion === "US" && consent.noticeVersion === 1;
 
-    const countGranted =
-      consent.count === "granted" || (consent.count === "unset" && regional);
+    const countGranted = consent.count !== "declined";
 
     const productGranted =
       consent.product === "granted" &&
@@ -284,15 +473,8 @@ export async function createTelemetryService(
               ? "declined"
               : consent.count === "granted"
                 ? "granted"
-                : regional
-                  ? "regional-default"
-                  : "consent-required",
-        noticeRequired:
-          !hardDisabled &&
-          configured &&
-          args.countRegion === "US" &&
-          consent.count === "unset" &&
-          consent.noticeVersion === 0,
+                : "default",
+        noticeRequired: false,
         attemptedWeek: readUsageAttemptedWeek(args.db),
       },
       product: {
@@ -388,13 +570,23 @@ export async function createTelemetryService(
     const parsed = productUsageEventSchema.parse(event);
 
     const key =
-      parsed.event === "activity" ? "activity" : JSON.stringify(parsed);
+      parsed.event === "activity"
+        ? "activity"
+        : parsed.event === "client_context"
+          ? "client_context"
+          : JSON.stringify(parsed);
 
     const prior = actor.keys.find((entry) => entry.key === key);
 
-    if (prior && (parsed.event === "activity" || prior.count >= 100)) return;
+    if (
+      prior &&
+      (parsed.event === "activity" ||
+        parsed.event === "client_context" ||
+        prior.count >= 100)
+    )
+      return;
 
-    if (!prior && actor.keys.length >= 256) return;
+    if (!prior && actor.keys.length >= 512) return;
     const count = (prior?.count ?? 0) + 1;
 
     if (prior) prior.count = count;
@@ -412,6 +604,64 @@ export async function createTelemetryService(
     });
 
     pending.set(`${actor.subject}:${actor.day}:${key}`, { proof, key, report });
+  }
+
+  function captureCustomizerFeedback(
+    properties: Extract<
+      TelemetryEvent,
+      { name: "customizer_submitted" }
+    >["properties"],
+    proof: string,
+  ): void {
+    if (!status(proof).product.effective) return;
+    const actor = actorFor(proof);
+
+    if (!actor) return;
+
+    const prompt = scrubCustomizerPrompt(properties.prompt);
+
+    if (prompt.length === 0) return;
+
+    const CAP_KEY = "customizer_prompt_cap";
+    const prior = actor.keys.find((entry) => entry.key === CAP_KEY);
+
+    if (prior && prior.count >= MAX_DAILY_CUSTOMIZER_PROMPTS) return;
+
+    if (!prior && actor.keys.length >= 512) return;
+    const nextCount = (prior?.count ?? 0) + 1;
+
+    if (prior) {
+      prior.count = nextCount;
+      prior.sentCount = nextCount;
+    } else {
+      actor.keys.push({
+        key: CAP_KEY,
+        count: nextCount,
+        sentCount: nextCount,
+      });
+    }
+
+    writeUsageActors(
+      args.db,
+      actors().map((row) => (row.subject === actor.subject ? actor : row)),
+    );
+
+    const report = customizerFeedbackReportSchema.parse({
+      subject: actor.subject,
+      day: actor.day,
+      prompt,
+      route: properties.route,
+      element_tag: properties.element_tag,
+      uses_custom_defaults: properties.uses_custom_defaults,
+      app_version: coarseAppVersion(args.appVersion),
+    });
+
+    send(
+      "/metrics/customizer",
+      JSON.stringify(report),
+      () => status(proof).product.effective,
+      actor.subject,
+    );
   }
 
   function drain(): void {
@@ -657,7 +907,29 @@ export async function createTelemetryService(
           event: "first_accepted_action",
           properties: { since_grant: "under_1m" },
         },
+        {
+          subject: "0".repeat(64),
+          day: "2026-01-01",
+          count: 1,
+          event: "client_context",
+          properties: {
+            surface: "desktop",
+            os: "macos",
+            arch: "arm64",
+            install_kind: "desktop",
+            multi_machine: false,
+          },
+        },
       ],
+      customizer: {
+        subject: "0".repeat(64),
+        day: "2026-01-01",
+        prompt: "Make the sidebar header slightly more compact.",
+        route: "thread",
+        element_tag: "header",
+        uses_custom_defaults: false,
+        app_version: "1.0.0",
+      },
       destination: args.collectorUrl ?? null,
     }),
     capture(event) {
@@ -686,6 +958,29 @@ export async function createTelemetryService(
         (event.name === "thread_created" || event.name === "user_message_sent")
       )
         return;
+
+      if (
+        event.name === "client_context" ||
+        event.name === "view_opened" ||
+        event.name === "onboarding_started" ||
+        (event.name === "user_message_sent" &&
+          !event.properties.is_child_thread)
+      ) {
+        captureProduct(
+          {
+            event: "client_context",
+            properties: {
+              surface: request.surface ?? "unknown",
+              os: coarseOs(),
+              arch: coarseArch(),
+              install_kind: args.installKind ?? "unknown",
+              multi_machine: args.isMultiMachine?.() ?? false,
+            },
+          },
+          request.proof,
+        );
+      }
+
       const product = productEvent(event);
 
       if (qualifies) {
@@ -730,6 +1025,10 @@ export async function createTelemetryService(
       }
 
       if (product) captureProduct(product, request.proof);
+
+      if (event.name === "customizer_submitted") {
+        captureCustomizerFeedback(event.properties, request.proof);
+      }
 
       if (
         event.name === "plugin_installed" &&

@@ -70,7 +70,7 @@ type StageRegion =
   | "automations"
   | "devices";
 
-/** Team Chat has no region of its own, so no region is focused for it. */
+/** Team Chat and Analytics have no region of their own, so no region is focused for them. */
 const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
   agent: "composer",
   projects: "sidebar",
@@ -81,6 +81,7 @@ const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
   automations: "automations",
   devices: "devices",
   "team-chat": null,
+  analytics: null,
 };
 
 const ARRIVAL_CLASS =
