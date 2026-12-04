@@ -33,6 +33,10 @@ async function fixture(accessTtlMs = 30000) {
   };
 
   const calls: PreviewTransportCommand[] = [];
+  let resolveBindingCalls = 0;
+  let validateBindingCalls = 0;
+  let resolveBindingError: Error | null = null;
+  let validateBindingError: Error | null = null;
 
   let response = {
     status: 200,
@@ -48,6 +52,12 @@ async function fixture(accessTtlMs = 30000) {
     {
       accessTtlMs,
       validateBinding: async (expected) => {
+        validateBindingCalls += 1;
+
+        if (validateBindingError !== null) {
+          throw validateBindingError;
+        }
+
         if (
           binding === null ||
           expected.id !== binding.id ||
@@ -59,6 +69,12 @@ async function fixture(accessTtlMs = 30000) {
           throw new Error("Changed binding");
       },
       resolveBinding: async (id) => {
+        resolveBindingCalls += 1;
+
+        if (resolveBindingError !== null) {
+          throw resolveBindingError;
+        }
+
         if (id !== binding.id)
           throw new ApiError(404, "not_found", "Not found");
 
@@ -106,6 +122,14 @@ async function fixture(accessTtlMs = 30000) {
     mint,
     contentBase: access.contentBase,
     calls,
+    getResolveBindingCalls: () => resolveBindingCalls,
+    getValidateBindingCalls: () => validateBindingCalls,
+    setResolveBindingError(error: Error | null) {
+      resolveBindingError = error;
+    },
+    setValidateBindingError(error: Error | null) {
+      validateBindingError = error;
+    },
     setResponse(value: typeof response) {
       response = value;
     },
@@ -244,5 +268,28 @@ describe("private preview transport access", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect((await f.app.request(f.contentBase + "/")).status).toBe(403);
     expect(f.calls).toHaveLength(0);
+  });
+
+  it("validates binding per asset request without re-running resolveBinding under module fan-out", async () => {
+    const f = await fixture();
+    expect(f.getResolveBindingCalls()).toBe(1);
+    expect(f.getValidateBindingCalls()).toBe(0);
+
+    f.setResolveBindingError(
+      new ApiError(503, "preview_not_ready", "The server did not become ready"),
+    );
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        f.app.request(`${f.contentBase}/src/mod-${index}.js`, {
+          headers: { origin: "null" },
+        }),
+      ),
+    );
+
+    expect(responses.map((res) => res.status)).toEqual(Array(20).fill(200));
+    expect(f.getResolveBindingCalls()).toBe(1);
+    expect(f.getValidateBindingCalls()).toBe(20);
+    expect(f.calls).toHaveLength(20);
   });
 });

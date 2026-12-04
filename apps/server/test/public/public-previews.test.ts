@@ -181,4 +181,93 @@ describe("managed preview registration", () => {
       responder.unregister();
     }
   });
+
+  it("serves concurrent module fan-out requests without re-running host.preview.status", async () => {
+    const binding = previewBindingSchema.parse(await (await register()).json());
+    let statusCalls = 0;
+
+    const responder = registerHostRpcResponder(harness, {
+      hostId: fixture.host.id,
+      sessionId: fixture.session.id,
+      handle(request) {
+        if (request.command.type === "host.preview.status") {
+          statusCalls += 1;
+
+          if (statusCalls === 1) {
+            return {
+              ok: true,
+              result: {
+                state: "online",
+                checkedAt: Date.now(),
+                detail: null,
+                runId: "run_fanout",
+              },
+            };
+          }
+
+          return {
+            ok: true,
+            result: {
+              state: "error",
+              checkedAt: Date.now(),
+              detail: "The server did not become ready within 30 seconds.",
+              runId: "run_fanout",
+            },
+          };
+        }
+
+        if (request.command.type === "preview.http") {
+          return {
+            ok: true,
+            result: {
+              status: 200,
+              headers: [["content-type", "application/javascript"]],
+              bodyBase64: Buffer.from(
+                `export const modulePath = ${JSON.stringify(request.command.path)};`,
+              ).toString("base64"),
+            },
+          };
+        }
+
+        return { ok: false, errorCode: "unexpected", errorMessage: "" };
+      },
+    });
+
+    try {
+      const origin = `http://127.0.0.1:${harness.config.serverPort}`;
+
+      const accessResponse = await harness.app.request(
+        `${origin}/preview/${binding.id}/access`,
+        {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+
+      expect(accessResponse.status).toBe(200);
+
+      const accessBody = (await accessResponse.json()) as {
+        contentBase: string;
+      };
+
+      expect(statusCalls).toBe(1);
+
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, (_, index) =>
+          harness.app.request(
+            `${origin}${accessBody.contentBase}/src/mod-${index}.ts`,
+            { headers: { origin: "null" } },
+          ),
+        ),
+      );
+
+      expect(responses.map((response) => response.status)).toEqual(
+        Array(20).fill(200),
+      );
+      expect(statusCalls).toBe(1);
+    } finally {
+      responder.unregister();
+    }
+  });
 });

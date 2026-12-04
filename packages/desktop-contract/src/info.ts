@@ -1,5 +1,6 @@
 import type { WorkflowImportReference } from "./workflow-import.js";
 import type { OmnyoDesktopServerChoice } from "./servers.js";
+import type { StatusResponse } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
 import type { OmnyoDesktopBrowserApi } from "./browser.js";
 import type { OmnyoDesktopWindowFindRequest } from "./find.js";
@@ -166,6 +167,12 @@ export type OmnyoDesktopOpenSkillPackImportHandler = (
   link: OmnyoDesktopSkillPackImportLink,
 ) => void;
 
+export const omnyoDesktopLocalDaemonStatusPortSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(65_535);
+
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
@@ -221,4 +228,5 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   resolveNativeFiles?(
     files: readonly File[],
   ): Promise<readonly OmnyoDesktopNativeFileClassification[]>;
+  getLocalDaemonStatus?(port: number): Promise<StatusResponse | null>;
 }

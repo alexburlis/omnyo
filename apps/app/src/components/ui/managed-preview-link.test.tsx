@@ -96,7 +96,7 @@ afterEach(() => {
   complete = null;
 });
 
-function show() {
+function show(href = original) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -108,7 +108,7 @@ function show() {
         <PreviewAnnouncementsProvider>
           <p>
             Open{" "}
-            <ManagedPreviewLink href={original} threadId="thr_fixture" enabled>
+            <ManagedPreviewLink href={href} threadId="thr_fixture" enabled>
               comparison preview
             </ManagedPreviewLink>
             .
@@ -120,23 +120,52 @@ function show() {
 }
 
 describe("inline managed preview", () => {
-  it("keeps the owner URL exactly and routes unproven viewers through Omnyo", async () => {
-    viewerHostId = "host_mac";
-    state = "online";
-    show();
-    await waitFor(() =>
-      expect(screen.getByRole("link").getAttribute("href")).toBe(original),
-    );
-    expect(screen.queryByRole("button")).toBeNull();
-    cleanup();
-    viewerHostId = null;
-    show();
-    await waitFor(() =>
-      expect(screen.getByRole("link").getAttribute("href")).toBe(
-        binding.remoteUrl,
-      ),
-    );
-  });
+  it.each([
+    "http://localhost:4399/compare/superwhisper?fixture=1#ready",
+    "http://127.0.0.1:4399/compare/superwhisper?fixture=1#ready",
+    "http://[::1]:4399/compare/superwhisper?fixture=1#ready",
+  ])(
+    "normalizes owner URL %s to localhost and routes unproven viewers through Omnyo",
+    async (inputHref) => {
+      viewerHostId = "host_mac";
+      state = "online";
+      const isIpv6 = inputHref.includes("[::1]");
+
+      if (isIpv6) registered = false;
+      show(inputHref);
+      await waitFor(() =>
+        expect(screen.getByRole("link").getAttribute("href")).toBe(original),
+      );
+      expect(screen.queryByRole("button")).toBeNull();
+      cleanup();
+      registered = true;
+      viewerHostId = null;
+      show(inputHref);
+
+      if (isIpv6) {
+        await screen.findAllByText("Only on Mac Pro");
+        expect(screen.queryByRole("link")).toBeNull();
+      } else {
+        await waitFor(() =>
+          expect(screen.getByRole("link").getAttribute("href")).toBe(
+            binding.remoteUrl,
+          ),
+        );
+      }
+
+      cleanup();
+      viewerHostId = "host_phone";
+
+      if (!isIpv6) {
+        show(inputHref);
+        await waitFor(() =>
+          expect(screen.getByRole("link").getAttribute("href")).toBe(
+            binding.remoteUrl,
+          ),
+        );
+      }
+    },
+  );
   it("recovers in place by one tap and returns keyboard focus to the original link", async () => {
     show();
 

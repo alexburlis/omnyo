@@ -7,6 +7,7 @@ import {
   type WorkspaceOpenTarget,
 } from "@omnyo/host-daemon-contract/local";
 import { z } from "zod";
+import { getOmnyoDesktopInfo } from "./omnyo-desktop";
 
 let client: ReturnType<typeof createHostDaemonLocalClient> | null = null;
 
@@ -32,6 +33,16 @@ function getHostDaemonClient(port: number) {
 export async function fetchHostStatus(
   port: number,
 ): Promise<HostDaemonStatusSnapshot | null> {
+  const desktop = getOmnyoDesktopInfo();
+
+  if (desktop?.getLocalDaemonStatus !== undefined) {
+    try {
+      return await desktop.getLocalDaemonStatus(port);
+    } catch {
+      return null;
+    }
+  }
+
   try {
     const daemon = getHostDaemonClient(port);
     const res = await daemon.status.$get();

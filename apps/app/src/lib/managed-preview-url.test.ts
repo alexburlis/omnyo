@@ -55,6 +55,7 @@ describe("managed preview URL routing", () => {
   });
   it.each([
     ["http://127.0.0.1:3237/", "http://localhost:3237/next/path?q=2#ready"],
+    ["http://[::1]:3237/", "http://localhost:3237/next/path?q=2#ready"],
     ["https://127.0.0.1:8443/", "https://127.0.0.1:8443/next/path?q=2#ready"],
   ])("resolves the registered loopback origin %s", (url, expected) => {
     const preview = parseManagedPreviewHref(href, origin)!;

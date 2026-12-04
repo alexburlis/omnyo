@@ -37,7 +37,10 @@ interface PreviewTransportOptions {
     id: string,
     ownerUserId?: string,
   ): Promise<PreviewTransportBinding>;
-  validateBinding(expected: PreviewTransportBinding): Promise<void>;
+  validateBinding(
+    expected: PreviewTransportBinding,
+    ownerUserId?: string,
+  ): Promise<void>;
   call(
     binding: PreviewTransportBinding,
     command: PreviewTransportCommand,
@@ -80,19 +83,6 @@ const CONTENT_HEADERS = new Set([
   "accept-ranges",
   "content-range",
 ]);
-
-function sameBinding(
-  a: PreviewTransportBinding,
-  b: PreviewTransportBinding,
-): boolean {
-  return (
-    a.id === b.id &&
-    a.hostId === b.hostId &&
-    a.sessionId === b.sessionId &&
-    a.runId === b.runId &&
-    new URL(a.localUrl).origin === new URL(b.localUrl).origin
-  );
-}
 
 function safePath(value: string): string {
   return previewTransportPathSchema.parse(value);
@@ -195,12 +185,17 @@ export function registerPreviewTransport(
       );
     }
 
-    const current = await options.resolveBinding(
-      grant.binding.id,
-      grant.ownerUserId,
-    );
+    try {
+      await options.validateBinding(grant.binding, grant.ownerUserId);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.status === 404 || error.status === 409) {
+          grants.delete(token);
+        }
 
-    if (!sameBinding(grant.binding, current)) {
+        throw error;
+      }
+
       grants.delete(token);
       throw new ApiError(
         409,
@@ -387,7 +382,10 @@ export function registerPreviewTransport(
                 }
 
                 phase = "binding";
-                await options.validateBinding(grant.binding);
+                await options.validateBinding(
+                  grant.binding,
+                  grant.ownerUserId,
+                );
 
                 phase = "read-rpc";
                 phaseStartedAt = performance.now();
@@ -495,7 +493,7 @@ export function registerPreviewTransport(
 
               if (grant.expiresAt <= Date.now())
                 throw new Error("Preview expired");
-              await options.validateBinding(grant.binding);
+              await options.validateBinding(grant.binding, grant.ownerUserId);
               phase = "write-rpc";
               phaseStartedAt = performance.now();
               await options.call(

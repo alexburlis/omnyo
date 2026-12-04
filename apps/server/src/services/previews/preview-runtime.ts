@@ -309,6 +309,14 @@ function escapeAttribute(value: string): string {
     .replaceAll("<", "&lt;");
 }
 
+/**
+ * Same-port WebSockets on `target.port` are rewritten through `/preview-content/`
+ * so standard Vite/Next.js HMR works remotely. Auxiliary HMR sockets on a
+ * separate port (such as Ladle's Vite middleware on 24678) are intentionally not
+ * proxied so capability grants stay pinned to the registered preview port and
+ * cannot pivot to arbitrary loopback services; opening on the owner uses
+ * `http://localhost:<port>/` directly with native HMR intact.
+ */
 export function previewBootstrap(context: PreviewContentContext): string {
   return `(${String.raw`function(config) {
   const nativeLocation=window.location;

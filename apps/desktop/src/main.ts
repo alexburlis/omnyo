@@ -115,6 +115,7 @@ import {
 import { openDesktopNotificationThread } from "./desktop-notification-target.js";
 import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ipc.js";
 import { registerDesktopClipboardIpc } from "./desktop-clipboard.js";
+import { registerDesktopLocalDaemonStatusIpc } from "./desktop-local-daemon-status.js";
 import { registerDesktopNativeFilesIpc } from "./desktop-native-files.js";
 import { registerDesktopWindowFocusIpc } from "./desktop-window-focus.js";
 import { registerDesktopAttentionIpc } from "./desktop-attention.js";
@@ -2955,6 +2956,7 @@ function registerDesktopUpdateIpc(): void {
   });
   registerDesktopWindowFocusIpc(applicationIpcSenderOptions);
   registerDesktopClipboardIpc(applicationIpcSenderOptions);
+  registerDesktopLocalDaemonStatusIpc(applicationIpcSenderOptions);
   registerDesktopNativeFilesIpc({
     applicationWindowWebContentsIds,
     getApplicationNavigation(webContentsId) {

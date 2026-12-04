@@ -182,7 +182,9 @@ describe("local host daemon access atoms", () => {
             hostId: "host-recovered",
           });
         });
-        await expect(routedHref()).resolves.toBe(href);
+        await expect(routedHref()).resolves.toBe(
+          "http://localhost:4175/preview/flux-edit",
+        );
       } finally {
         unsubscribe();
       }
