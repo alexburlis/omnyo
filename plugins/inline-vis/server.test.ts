@@ -2,6 +2,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import plugin, {
+  INLINE_VIS_AGENT_INSTRUCTIONS,
+  INLINE_VIS_VALIDATE_TOOL,
   MAX_PREVIEW_BYTES,
   requireRelativePreviewFile,
   resolveContainedPreviewPath,
@@ -681,5 +683,80 @@ describe("inlineAssets", () => {
       }),
     ).rejects.toThrow(/traversal|escape/);
     expect(harness.sdk.calls).toHaveLength(0);
+  });
+});
+
+describe("agent contract", () => {
+  const context = {
+    pluginMetadata: {},
+    thread: {
+      id: "thr_1",
+      title: null,
+      parentThreadId: null,
+      sourceThreadId: null,
+      experimental_visibility: "visible" as const,
+    },
+    project: {
+      id: "proj_1",
+      kind: "standard" as const,
+      name: "p",
+      gitRemoteUrl: null,
+    },
+    environment: {
+      id: "env_1",
+      name: null,
+      path: ROOT,
+      branchName: null,
+      workspaceProvisionType: null,
+    },
+    host: { id: HOST_ID, name: "host" },
+    provider: {
+      id: "claude-code",
+      model: "m",
+      capabilities: { supportsNativeUserQuestion: true },
+    },
+    origin: { kind: null, pluginId: null },
+  };
+
+  it("tells agents only what the renderer does, with its skill and validator", async () => {
+    const host = createFakePluginHost({
+      pluginId: "inline-vis",
+      sdk: {},
+      agentSkillIds: ["inline-vis"],
+    });
+
+    await plugin(host.api);
+    const resolved = await host.harness.resolveAgentConfiguration(context);
+
+    expect(resolved.skills).toEqual(["inline-vis"]);
+    expect(resolved.tools.map((tool) => tool.name)).toEqual([
+      INLINE_VIS_VALIDATE_TOOL,
+    ]);
+    expect(resolved.instructions).toBe(INLINE_VIS_AGENT_INSTRUCTIONS);
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("65,536 characters");
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain(INLINE_VIS_VALIDATE_TOOL);
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(1_400);
+  });
+
+  it("reports each problem in a draft by line", async () => {
+    const host = createFakePluginHost({ pluginId: "inline-vis", sdk: {} });
+    await plugin(host.api);
+
+    await expect(
+      host.harness.callAgentTool(INLINE_VIS_VALIDATE_TOOL, {
+        markdown: "Intro\n\n```inline-vis\n<p>ok</p>\n```\n",
+      }),
+    ).resolves.toBe("Checked 1 fence: no problems.");
+
+    const report = await host.harness.callAgentTool(INLINE_VIS_VALIDATE_TOOL, {
+      markdown:
+        '```inline-vis\n<script>fetch("/api")</script>\n```\n::inline-vis{file="/etc/a.html"}',
+    });
+
+    expect(report).toMatch(
+      /^Checked 1 fence and 1 directive: 2 errors, 0 warnings\./,
+    );
+    expect(report).toContain("error (line 1): Network requests");
+    expect(report).toContain('error (line 4): "file" must be source-relative');
   });
 });

@@ -32,11 +32,13 @@ For a directive, the plugin checks the path, confirms the file exists in the sel
 
 An HTML frame fits its page: the page reports its content height and the frame follows it, from 80 to 2000 pixels. A `height` on the directive caps the frame, and a taller page then scrolls inside it. A Markdown card uses `height` for its preview, 256px by default. Both previews stay within 70% of the viewport height, including in landscape; expanded Markdown scrolls inside the card. Wheel and touch input over an HTML frame count as the reader scrolling the chat, so scrolling up over a frame leaves the bottom instead of snapping back.
 
-HTML runs in a sandboxed iframe with an opaque origin. Scripts in the page cannot read the Omnyo page, its cookies, or its storage. A page cannot open windows. When the reader clicks a link to another site, the app opens it in a new tab. Markdown uses Omnyo's renderer with sanitized HTML support.
+HTML runs in a sandboxed iframe with an opaque origin. Scripts in the page cannot read the Omnyo page, its cookies, or its storage. The page can load scripts, styles, images, fonts and media from `https://` addresses, but cannot make network requests (fetch, WebSockets), load plain `http://` resources, embed other pages, open windows or submit forms. An `https://` image or script address can still carry data to a server, so a page only ever holds what the agent wrote into it. When the reader clicks a link to another site, the app opens it in a new tab. Markdown uses Omnyo's renderer with sanitized HTML support.
+
+Long chats stay light: a page loads only as it scrolls near the screen, and pages far out of view are unloaded once more than a few are idle. An unloaded page keeps its space and reloads at the same size when you scroll back, so the chat never jumps; in-page state such as a sort order starts over. A page that has been shown before opens at its final size at once; a new page appears in one step after the "Writing visualization…" line.
 
 ## For agents
 
-The bundled `inline-vis` skill teaches the agent when to use a fenced block and when to use the directive, how to lay a page out so it reads as part of the reply, and which theme variables to style with. No account or external service is required.
+While the plugin is on, agents get a short instruction, the bundled `inline-vis` skill and an `inline_vis_validate` tool. The skill teaches when to use a fenced block and when to use the directive, how to lay a page out so it reads as part of the reply, and which theme variables to style with. The tool checks a draft for blocks that would not render or would break in the frame, such as an unclosed fence or a blocked request. When the plugin is off, agents are not told about it. No account or external service is required.
 
 ## Credits
 

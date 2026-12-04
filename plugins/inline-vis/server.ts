@@ -7,75 +7,16 @@ import {
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { inlineLocalAssets, type ReadLocalAsset } from "./assets.js";
+import { MAX_FENCE_CHARACTERS } from "./frame.js";
+import { previewKind, requireRelativePreviewFile } from "./preview-path.js";
+import { formatInlineVisReport, validateInlineVis } from "./validate.js";
+
+export { requireRelativePreviewFile };
 
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 
-type PreviewKind = "html" | "markdown";
-
-const PREVIEW_KIND_BY_EXTENSION: ReadonlyMap<string, PreviewKind> = new Map([
-  [".html", "html"],
-  [".htm", "html"],
-  [".md", "markdown"],
-  [".markdown", "markdown"],
-]);
-
-function requireNonEmptyString(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`"${field}" must be a non-empty string`);
-  }
-
-  return value.trim();
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function previewKind(file: string): PreviewKind {
-  const extension = path.posix.extname(file).toLowerCase();
-  const kind = PREVIEW_KIND_BY_EXTENSION.get(extension);
-
-  if (kind === undefined) {
-    throw new Error(
-      `"file" must end with .html, .htm, .md, or .markdown, got ${JSON.stringify(file)}`,
-    );
-  }
-
-  return kind;
-}
-
-export function requireRelativePreviewFile(value: unknown): string {
-  const file = requireNonEmptyString(value, "file");
-
-  if (path.posix.isAbsolute(file) || path.win32.isAbsolute(file)) {
-    throw new Error(`"file" must be source-relative, not absolute: ${file}`);
-  }
-
-  if (/^[a-zA-Z]:/.test(file)) {
-    throw new Error(`"file" must be source-relative, not absolute: ${file}`);
-  }
-
-  const slashNormalized = file.replace(/\\/g, "/");
-
-  if (slashNormalized.split("/").includes("..")) {
-    throw new Error(`"file" must not contain traversal segments: ${file}`);
-  }
-
-  const normalized = path.posix.normalize(slashNormalized);
-
-  if (
-    normalized === ".." ||
-    normalized.startsWith("../") ||
-    normalized.includes("/../") ||
-    normalized === "." ||
-    normalized.startsWith("/")
-  ) {
-    throw new Error(`"file" must not escape its source: ${file}`);
-  }
-
-  previewKind(normalized);
-
-  return normalized;
 }
 
 export function resolveContainedPreviewPath(
@@ -188,7 +129,34 @@ export const inlineVisRpcContract = defineRpcContract({
   },
 });
 
+export const INLINE_VIS_VALIDATE_TOOL = "inline_vis_validate";
+
+export const INLINE_VIS_AGENT_INSTRUCTIONS = `Inline Visualizations is on. To show a chart, sortable or filterable table, diagram, comparison or UI mockup inside your reply, write a self-contained HTML page in a fenced code block whose language is inline-vis; it needs no file or tool. The page runs in a sandboxed frame: https:// scripts, styles, images and fonts load, but fetch, WebSockets, storage, dialogs and pop-ups are blocked, so embed its data in the page. Keep it under ${MAX_FENCE_CHARACTERS.toLocaleString("en-US")} characters, let its content set the height (never 100vh on html or body), style it with the injected theme variables (--background, --foreground, --muted-foreground, --border, --card, --brand, --chart-1 to --chart-6, --radius, --font-sans, --font-mono), and close the fence. Show an existing workspace or thread-storage HTML or Markdown file with ::inline-vis{file="path"} on its own line. When a reply proposes, compares or asks about UI, layout, interaction or visual design, show that design in the same reply as an inline-vis mockup or clickable prototype that looks like the real product, before any question about it; never ask the reader to choose between designs described only in words. Check every draft fence or directive with ${INLINE_VIS_VALIDATE_TOOL} and fix each error before sending; read the inline-vis skill for layout rules.`;
+
 export default async function plugin(api: PluginApi) {
+  api.agents.registerTool({
+    name: INLINE_VIS_VALIDATE_TOOL,
+    description:
+      "Check draft inline-vis fenced blocks and ::inline-vis directives before sending: closed fences, size limit, blocked network, storage and frames, sibling-file references, script balance and directive attributes. Returns each problem with its line.",
+    parameters: z
+      .object({
+        markdown: z
+          .string()
+          .min(1)
+          .max(MAX_FENCE_CHARACTERS * 4)
+          .describe("The draft reply, or just its inline-vis blocks."),
+      })
+      .strict(),
+    execute: ({ markdown }) =>
+      formatInlineVisReport(validateInlineVis(markdown)),
+  });
+
+  api.agents.configure(() => ({
+    tools: [INLINE_VIS_VALIDATE_TOOL],
+    skills: ["inline-vis"],
+    instructions: INLINE_VIS_AGENT_INSTRUCTIONS,
+  }));
+
   const settings = api.settings.define({
     embedAssets: {
       type: "boolean",

@@ -67,7 +67,8 @@ openWorkspaceFile }` — register a leaf
   rather than trusting paths. Reference implementation:
   `plugins/inline-vis` (a workspace or thread-storage HTML file shown in a
   borderless, sandboxed frame that follows the page's height and Omnyo's theme,
-  including relative assets and normal web loading).
+  including relative assets; its policy loads inline and `https:` resources
+  and blocks network requests, storage, nested frames and forms).
 - `experimental_codeFenceRenderer` → `{ code, language, status, index,
 message, Original }` — render fenced code blocks of chosen languages in
   assistant-message Markdown with a plugin component (e.g. a ` ```ui `

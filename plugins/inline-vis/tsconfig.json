@@ -18,6 +18,12 @@
   },
   "include": [
     "assets.ts",
+    "directive-attributes.ts",
+    "frame-runtime.ts",
+    "frame-runtime.test.tsx",
+    "preview-path.ts",
+    "validate.ts",
+    "validate.test.ts",
     "assets.test.ts",
     "server.ts",
     "server.test.ts",

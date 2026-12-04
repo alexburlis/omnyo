@@ -1,10 +1,10 @@
 # Inline UI
 
-Native React blocks, HTML visualizations and Markdown document previews inside Omnyo messages, with consistent assistant typography. Native charts inherit Omnyo's theme and need no HTML file or external library.
+Native React blocks inside Omnyo messages, with consistent assistant typography. Native charts inherit Omnyo's theme and need no HTML file or external library.
 
-Supported message directives: `status-table`, `file-card`, `metric-row`, `mini-chart`, `comparison-bars`, `ordered-steps`, `callout`, `inline-badge`, `progress`. Place each on its own line and interleave normal Markdown. See [the native-block skill](skills/inline-ui/SKILL.md) for exact syntax. HTML and Markdown previews use the bundled [inline-vis skill](skills/inline-vis/SKILL.md).
+Supported message directives: `status-table`, `file-card`, `metric-row`, `mini-chart`, `comparison-bars`, `ordered-steps`, `callout`, `inline-badge`, `progress`. Place each on its own line and interleave normal Markdown. See [the native-block skill](skills/inline-ui/SKILL.md) for exact syntax.
 
-Agent instructions ask for glanceable replies by default: the answer first in bold, then status tables for results and scope, file cards for deliverables and at most one callout for the required action. Proposed UI, layout or interaction designs appear as an inline mockup or clickable prototype in the same reply, before any question about them.
+Agent instructions ask for glanceable replies by default: the answer first in bold, then status tables for results and scope, file cards for deliverables and at most one callout for the required action.
 
 Status tables color each value by meaning (positive, warning, negative, info, muted or neutral). File cards resolve local paths against the containing message's machine/workspace, check that the file exists there, and use Omnyo's semantic file link to open the preview. A missing file shows **File not found** with the checked path, no link and no plan actions; cards check again when the window regains focus. Web URLs use Omnyo's Markdown renderer. Unavailable file locations stay visibly unavailable instead of navigating to a website path.
 
@@ -34,34 +34,15 @@ Without Pursue, file cards show no plan actions and no error. Pursue owns reads,
 
 ## HTML and Markdown previews
 
-Inline UI 0.4.0 includes the original Inline Visualizations renderer. Existing
-`inline-vis` fences and directives keep their syntax and render alongside native
-blocks in the same plugin. A fenced block contains a self-contained HTML page:
-
-````text
-```inline-vis
-<div>A visualization</div>
-```
-````
-
-A directive reads a source-relative HTML or Markdown file from the current
-workspace or the thread's storage:
-
-```text
-::inline-vis{file="charts/out.html"}
-::inline-vis{file="reports/summary.md"}
-::inline-vis{source="thread-storage" file="reports/result.html" height="480"}
-```
-
-Files must be UTF-8 text, at most 5 MiB. Relative assets resolve beside the HTML
-file. HTML remains inside an opaque-origin `allow-scripts` sandbox, with the
-existing theme, content-height, scroll-input and user-clicked HTTP(S) link
-bridges. Markdown keeps Omnyo's document renderer, copy, expand and sidebar
-preview actions. Unclosed or empty fences retain their original code.
+`inline-vis` fences and `::inline-vis{file="…"}` directives are rendered by
+Omnyo's builtin Inline Visualizations plugin (`plugins/inline-vis`), which also
+gives agents its own instructions, skill and validator while it is enabled.
+Inline UI 0.4 carried a copy of that renderer; 0.5 removed it, so the two
+plugins never register the same directive or fence language.
 
 ## Credits
 
-The HTML and Markdown renderer comes from the
+Inline UI 0.4 carried the HTML and Markdown renderer from the
 [inline-vis plugin in bb](https://github.com/get-bb/bb/tree/main/plugins/inline-vis),
 created by Michael Yong and the bb contributors and extended by Omnyo. The
 original MIT copyright and permission notice are preserved in [LICENSE](LICENSE)

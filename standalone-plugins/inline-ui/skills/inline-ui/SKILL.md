@@ -11,7 +11,7 @@ The reader is a busy owner deciding between many chats. They should get the answ
 4. **One callout at most**, for the thing the reader must act on.
 5. **Say each fact once.** Prose between blocks is one or two short sentences. Bold the lead term of list items.
 
-A one-line answer stays plain text. Use the `inline-vis` skill for diagrams, mockups or anything these blocks cannot show.
+A one-line answer stays plain text.
 
 Text inside a block is plain: Markdown, links and `@thread` mentions show literally, so put them in ordinary Markdown beside the block. A status-table row holds one label, one value and an optional detail; when rows need links, mentions or more cells, use a Markdown table instead. Never emit an empty or placeholder block to fit this shape.
 

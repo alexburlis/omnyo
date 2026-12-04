@@ -6,6 +6,7 @@ import {
   FRAME_MIN_HEIGHT,
   FRAME_THEME_TOKENS,
   clampFrameHeight,
+  frameContentSecurityPolicy,
   frameDocument,
   frameHeight,
   frameResult,
@@ -13,6 +14,7 @@ import {
   frameThemeMessage,
   frameThemesEqual,
   readFrameContentHeight,
+  readFrameContentWidth,
   readFrameLinkRequest,
   readFrameScrollInput,
 } from "./frame";
@@ -41,12 +43,12 @@ it("reads every variable from an app token and adds the chart series", () => {
   expect(frameThemesEqual(theme, missing)).toBe(false);
 });
 
-it("puts the theme, the base URL and the bootstrap first in the head", () => {
+it("puts the policy, the base URL, the theme and the bootstrap right after the doctype", () => {
   const page =
-    "<!doctype html><html><head><title>t</title><style>:root{--x:1}</style></head><body>hi</body></html>";
+    "<!doctype html><html lang=en><head><title>t</title><style>:root{--x:1}</style></head><body>hi</body></html>";
 
   const framed = frameDocument(page, options);
-  const head = framed.indexOf("<head>") + "<head>".length;
+  const policy = framed.indexOf('<meta http-equiv="Content-Security-Policy"');
 
   const base = framed.indexOf(
     '<base href="http://omnyo.test/api/v1/files/charts/a.html">',
@@ -55,58 +57,111 @@ it("puts the theme, the base URL and the bootstrap first in the head", () => {
   const themeStyle = framed.indexOf('<style id="omnyo-theme">');
   const script = framed.indexOf("<script>");
   const own = framed.indexOf("<style>:root{--x:1}</style>");
-  expect(framed.indexOf('<meta charset="utf-8">')).toBe(head);
-  expect(base).toBeGreaterThan(head);
+  expect(policy).toBe("<!doctype html>".length);
+  expect(base).toBeGreaterThan(policy);
   expect(themeStyle).toBeGreaterThan(base);
   expect(script).toBeGreaterThan(themeStyle);
   expect(own).toBeGreaterThan(script);
   expect(framed).toContain(
     ":root{color-scheme:dark;--background:oklch(0.2 0 0);",
   );
-  expect(framed.endsWith("<body>hi</body></html>")).toBe(true);
-});
-
-it("gives a page without a head one, and keeps a page's own base", () => {
-  expect(frameDocument("<p>hi</p>", options)).toMatch(
-    /^<!doctype html><head>.*<\/head><p>hi<\/p>$/s,
-  );
-  expect(frameDocument("<!DOCTYPE html>\n<p>hi</p>", options)).toMatch(
-    /^<!DOCTYPE html><head>.*<\/head>\n<p>hi<\/p>$/s,
-  );
-  expect(frameDocument("<html lang=en><body>x</body></html>", options)).toMatch(
-    /^<html lang=en><head>.*<\/head><body>x<\/body><\/html>$/s,
-  );
-  const own = '<head><base href="/elsewhere/"></head>';
-  expect(frameDocument(own, options).match(/<base /g)).toHaveLength(1);
-});
-
-it("is not fooled by a head tag inside a comment, script or template", () => {
-  const page =
-    "<!-- <head> --><script>var s = '<head>';</script><template><head></head></template><html><body>x</body></html>";
-
-  const framed = frameDocument(page, options);
   expect(
-    framed.startsWith("<!-- <head> --><script>var s = '<head>';</script>"),
+    framed.endsWith(
+      "<html lang=en><head><title>t</title><style>:root{--x:1}</style></head><body>hi</body></html>",
+    ),
   ).toBe(true);
-  expect(framed).toContain('<html><head><meta charset="utf-8">');
-  expect(framed.match(/id="omnyo-theme"/g)).toHaveLength(1);
+
+  const parsed = new DOMParser().parseFromString(framed, "text/html");
+  expect(parsed.documentElement.getAttribute("lang")).toBe("en");
+  expect(parsed.head.firstElementChild?.getAttribute("http-equiv")).toBe(
+    "Content-Security-Policy",
+  );
+  expect(parsed.title).toBe("t");
+  expect(parsed.body.textContent).toBe("hi");
 });
 
-it("keeps a theme value or a font rule from closing the style element", () => {
+it("always puts the policy first, whatever comes before the page's own doctype", () => {
+  const theme = { theme: options.theme };
+  expect(frameDocument("<p>hi</p>", theme)).toMatch(
+    /^<!doctype html><meta http-equiv="Content-Security-Policy"[^>]*><style id="omnyo-theme">.*<\/script><p>hi<\/p>$/s,
+  );
+  expect(frameDocument("<p>hi</p>", theme)).not.toContain("<base");
+
+  const pages = [
+    "<!doctype html><html lang=en><body>x</body></html>",
+    "<!-- note -->\n<!DOCTYPE html>\n<p>x</p>",
+    "\uFEFF<!doctype html><p>x</p>",
+    "\u00A0<!doctype html><p>x</p>",
+    "<!--><script>window.early=1</script><!doctype html><p>x</p>",
+    "<!-- a --!><script>window.early=1</script><!-- b --><!doctype html><p>x</p>",
+    "<!-- <head> --><template><head></head></template><main>x</main>",
+    '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN"><p>x</p>',
+  ];
+
+  for (const page of pages) {
+    const parsed = new DOMParser().parseFromString(
+      frameDocument(page, theme),
+      "text/html",
+    );
+
+    expect(parsed.compatMode, page).toBe("CSS1Compat");
+    expect(
+      parsed.head.firstElementChild?.getAttribute("http-equiv"),
+      page,
+    ).toBe("Content-Security-Policy");
+    expect(parsed.head.querySelector("#omnyo-theme"), page).not.toBeNull();
+    expect(parsed.querySelector("script")?.textContent, page).toContain(
+      "omnyo-theme",
+    );
+    expect(parsed.body.textContent, page).toContain("x");
+  }
+});
+
+it("allows https and embedded data: subresources but no requests, frames or forms", () => {
+  const directives = new Map(
+    frameContentSecurityPolicy()
+      .split("; ")
+      .map((directive) => {
+        const [name = "", ...values] = directive.split(" ");
+
+        return [name, values.join(" ")] as const;
+      }),
+  );
+
+  expect(directives.get("default-src")).toBe("'none'");
+  expect(directives.get("script-src")).toBe(
+    "'unsafe-inline' 'unsafe-eval' data: blob: https:",
+  );
+  expect(directives.get("style-src")).toBe("'unsafe-inline' data: https:");
+  expect(directives.get("img-src")).toBe("data: blob: https:");
+  expect(directives.get("font-src")).toBe("data: https:");
+  expect(directives.get("media-src")).toBe("data: blob: https:");
+  expect(directives.get("base-uri")).toBe("'none'");
+  expect(directives.get("form-action")).toBe("'none'");
+  expect(directives.has("connect-src")).toBe(false);
+  expect(directives.has("frame-src")).toBe(false);
+
+  expect(frameContentSecurityPolicy("http://localhost:3000")).toContain(
+    "img-src data: blob: https: http://localhost:3000;",
+  );
+  expect(frameContentSecurityPolicy("http://localhost:3000")).toContain(
+    "base-uri http://localhost:3000;",
+  );
+  expect(frameContentSecurityPolicy("https://a.test; script-src *")).toBe(
+    frameContentSecurityPolicy(),
+  );
+});
+
+it("keeps a theme value from closing the style element", () => {
   const hostile = {
     appearance: "light" as const,
     variables: { "--background": "red;}</style><script>alert(1)</script>" },
   };
 
-  const framed = frameDocument("<p>x</p>", {
-    ...options,
-    theme: hostile,
-    fontCss: "@font-face{}</style><script>alert(2)</script>",
-  });
+  const framed = frameDocument("<p>x</p>", { ...options, theme: hostile });
 
   expect(framed).not.toContain("alert(1)</script>");
-  expect(framed).not.toContain("</style><script>alert(2)");
-  expect(framed.match(/<script>/g)).toHaveLength(2);
+  expect(framed.match(/<script>/g)).toHaveLength(1);
 });
 
 it("fits the frame to the page, under the agent's cap", () => {
@@ -141,6 +196,28 @@ it("reads a page's messages and ignores anything else", () => {
   });
 
   expect(readFrameContentHeight(size(420))).toBe(420);
+  expect(readFrameContentWidth(size(420))).toBeUndefined();
+  expect(
+    readFrameContentWidth({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: 420, width: 710 },
+    }),
+  ).toBe(710);
+  expect(
+    readFrameContentWidth({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: 0, width: 710 },
+    }),
+  ).toBeUndefined();
+  expect(
+    readFrameContentWidth({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: 420, width: 0 },
+    }),
+  ).toBe(0);
 
   for (const data of [size(0), size("420"), size(Infinity), null, "x", {}]) {
     expect(readFrameContentHeight(data)).toBeUndefined();
@@ -203,7 +280,12 @@ it("ships a bootstrap that reports the page size and applies a theme sent by the
   const page = new DOMParser().parseFromString(framed, "text/html");
   const posted: unknown[] = [];
   const host = { postMessage: (data: unknown) => posted.push(data) };
-  const pageWindow = Object.assign(new EventTarget(), { parent: host });
+
+  const pageWindow = Object.assign(new EventTarget(), {
+    parent: host,
+    innerWidth: 710,
+  });
+
   new Function("window", "document", script)(pageWindow, page);
 
   const themeStyle = () =>
@@ -220,7 +302,7 @@ it("ships a bootstrap that reports the page size and applies a theme sent by the
     {
       jsonrpc: "2.0",
       method: "ui/notifications/size-changed",
-      params: { height: expect.any(Number) },
+      params: { height: expect.any(Number), width: 710 },
     },
   ]);
 
@@ -337,31 +419,7 @@ it("clamps frame heights and validates frame message payloads strictly", () => {
   expect(frameResult("r1")).toEqual({ jsonrpc: "2.0", id: "r1", result: {} });
 });
 
-it("injects theme head markup accurately across html, doctype, and fragment inputs", () => {
-  const fragment = frameDocument("<main>chart</main>", options);
-  const withDoctype = frameDocument("<!doctype html><body>x</body>", options);
-  const withHtml = frameDocument("<html><body>x</body></html>", options);
-
-  const withHead = frameDocument(
-    "<html><head><title>x</title></head></html>",
-    options,
-  );
-
-  const withTemplate = frameDocument(
-    "<template><head></head></template><body>real</body>",
-    options,
-  );
-
-  expect(fragment.startsWith("<!doctype html><head>")).toBe(true);
-  expect(fragment).toContain("<main>chart</main>");
-  expect(withDoctype.startsWith("<!doctype html><head>")).toBe(true);
-  expect(withDoctype).toContain("<body>x</body>");
-  expect(withHtml.startsWith("<html><head>")).toBe(true);
-  expect(withHead).toContain("<title>x</title>");
-  expect(withHead.match(/<head/gi)).toHaveLength(1);
-  expect(withTemplate.indexOf("<template>")).toBeGreaterThan(
-    withTemplate.indexOf('<style id="omnyo-theme">'),
-  );
+it("compares themes and clamps heights at the edges", () => {
   expect(
     frameThemesEqual(
       { appearance: "dark", variables: { "--a": "1" } },
@@ -394,4 +452,133 @@ it("injects theme head markup accurately across html, doctype, and fragment inpu
     frameHeight({ requested: 500, contentHeight: 120, remembered: 999 }),
   ).toBe(120);
   expect(frameThemeMessage(theme).jsonrpc).toBe("2.0");
+});
+
+function runHeightReporter() {
+  const script =
+    /<script>([\s\S]*?)<\/script>/.exec(
+      frameDocument("<p>x</p>", { theme }),
+    )?.[1] ?? "";
+
+  const posted: number[] = [];
+  const widths: (number | undefined)[] = [];
+
+  const host = {
+    postMessage: (data: unknown) => {
+      const height = readFrameContentHeight(data);
+
+      if (height === undefined) return;
+      posted.push(height);
+      widths.push(readFrameContentWidth(data));
+    },
+  };
+
+  const pageWindow = Object.assign(new EventTarget(), {
+    parent: host,
+    innerHeight: 224,
+    innerWidth: 710,
+  });
+
+  const state = { content: 300, tiedOffset: null as number | null };
+
+  const contentHeight = () =>
+    state.tiedOffset === null
+      ? state.content
+      : pageWindow.innerHeight + state.tiedOffset;
+
+  const page = Object.assign(new EventTarget(), {
+    body: null,
+    getElementById: () => ({ textContent: "" }),
+    documentElement: {
+      get scrollHeight() {
+        return Math.max(Math.round(contentHeight()), pageWindow.innerHeight);
+      },
+      get clientHeight() {
+        return pageWindow.innerHeight;
+      },
+      getBoundingClientRect: () => ({ height: contentHeight() }),
+    },
+  });
+
+  new Function("window", "document", script)(pageWindow, page);
+
+  const measure = () => pageWindow.dispatchEvent(new Event("load"));
+
+  const hostResizes = (height: number, width = pageWindow.innerWidth) => {
+    pageWindow.innerHeight = height;
+    pageWindow.innerWidth = width;
+    pageWindow.dispatchEvent(new Event("resize"));
+    measure();
+  };
+
+  return { posted, widths, state, measure, hostResizes };
+}
+
+it("reports each content height once and stops chasing a page tied to the frame's height", () => {
+  const { posted, state, measure, hostResizes } = runHeightReporter();
+
+  measure();
+  expect(posted).toEqual([300]);
+  hostResizes(300);
+  measure();
+  expect(posted).toEqual([300]);
+
+  state.content = 120;
+  measure();
+  expect(posted).toEqual([300, 120]);
+  hostResizes(120);
+
+  state.tiedOffset = 20;
+  measure();
+  expect(posted).toEqual([300, 120, 140]);
+  hostResizes(140);
+  expect(posted).toEqual([300, 120, 140, 160]);
+  hostResizes(160);
+  hostResizes(160);
+  expect(posted).toEqual([300, 120, 140, 160]);
+
+  state.tiedOffset = 70;
+  measure();
+  expect(posted).toEqual([300, 120, 140, 160, 230]);
+  hostResizes(230);
+  expect(posted).toEqual([300, 120, 140, 160, 230]);
+});
+
+it("still reports real growth that lands together with the host's resize", () => {
+  const { posted, state, measure, hostResizes } = runHeightReporter();
+
+  measure();
+  hostResizes(300);
+  state.content = 500;
+  measure();
+  expect(posted).toEqual([300, 500]);
+
+  state.content = 700;
+  hostResizes(500);
+  expect(posted).toEqual([300, 500, 700]);
+  hostResizes(700);
+  expect(posted).toEqual([300, 500, 700]);
+});
+
+it("reports the same height for fractional content whether or not it overflows the frame", () => {
+  const { posted, state, measure, hostResizes } = runHeightReporter();
+
+  state.content = 574.4;
+  measure();
+  expect(posted).toEqual([575]);
+  hostResizes(575);
+  expect(posted).toEqual([575]);
+});
+
+it("waits for the frame's width and reports again when the width changes at the same height", () => {
+  const { posted, widths, hostResizes } = runHeightReporter();
+
+  hostResizes(224, 0);
+  expect(posted).toEqual([]);
+  hostResizes(224, 710);
+  hostResizes(300, 300);
+  expect(posted).toEqual([300, 300]);
+  expect(widths).toEqual([710, 300]);
+  hostResizes(300, 300);
+  expect(posted).toEqual([300, 300]);
 });

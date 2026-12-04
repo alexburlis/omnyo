@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -21,19 +22,31 @@ import {
   type MarkdownProps,
 } from "@omnyo/plugin-sdk/app";
 import {
+  resolveDirectiveAttributes,
+  type DirectiveAttributes,
+} from "./directive-attributes";
+import {
   FRAME_HEIGHT_BEFORE_FIRST_REPORT,
   FRAME_MAX_HEIGHT,
   FRAME_MIN_HEIGHT,
+  MAX_FENCE_CHARACTERS,
   frameDocument,
   frameHeight,
   frameResult,
   frameThemeMessage,
   readFrameContentHeight,
+  readFrameContentWidth,
   readFrameLinkRequest,
   readFrameScrollInput,
 } from "./frame";
+import {
+  listenToFrame,
+  rememberFrameHeight,
+  rememberedFrameHeight,
+  useFrameLive,
+} from "./frame-runtime";
 import type { inlineVisRpcContract } from "./server.js";
-import { appFontCss, useFrameTheme } from "./theme";
+import { useFrameTheme } from "./theme";
 
 type PreviewSource = "workspace" | "thread-storage";
 
@@ -75,8 +88,6 @@ const MAX_CACHED_PREVIEWS = 8;
 const INLINE_VIS_REVALIDATE_MS = 5 * 60_000;
 
 const previewFetchedAt = new WeakMap<object, number>();
-
-const MAX_REMEMBERED_FRAME_HEIGHTS = 200;
 
 const MAX_REMEMBERED_EXPANDED_DOCUMENTS = 200;
 
@@ -402,131 +413,146 @@ function OpenPreviewAction({
   );
 }
 
-const FRAME_HEIGHTS_STORAGE_KEY = "omnyo.inline-vis.frame-heights.v1";
-
-function isStoredFrameHeight(entry: unknown): entry is [string, number] {
-  return (
-    Array.isArray(entry) &&
-    entry.length === 2 &&
-    typeof entry[0] === "string" &&
-    typeof entry[1] === "number"
-  );
-}
-
-function readStoredFrameHeights(): Map<string, number> {
-  try {
-    const stored = window.localStorage.getItem(FRAME_HEIGHTS_STORAGE_KEY);
-    const parsed: unknown = stored === null ? [] : JSON.parse(stored);
-
-    return new Map(
-      Array.isArray(parsed)
-        ? parsed
-            .filter(isStoredFrameHeight)
-            .slice(-MAX_REMEMBERED_FRAME_HEIGHTS)
-        : [],
-    );
-  } catch {
-    return new Map();
-  }
-}
-
-const rememberedFrameHeights = readStoredFrameHeights();
-
-let newestFrameHeightKey: string | undefined = [
-  ...rememberedFrameHeights.keys(),
-].at(-1);
-
-function rememberFrameHeight(key: string, height: number): void {
-  if (
-    newestFrameHeightKey === key &&
-    rememberedFrameHeights.get(key) === height
-  ) {
-    return;
-  }
-
-  rememberBounded(
-    rememberedFrameHeights,
-    key,
-    height,
-    MAX_REMEMBERED_FRAME_HEIGHTS,
-  );
-  newestFrameHeightKey = key;
-
-  try {
-    window.localStorage.setItem(
-      FRAME_HEIGHTS_STORAGE_KEY,
-      JSON.stringify([...rememberedFrameHeights]),
-    );
-  } catch {}
-}
+const FRAME_REVEAL_FALLBACK_MS = 400;
 
 function HtmlFrame({
   title,
   content,
   baseHref,
+  assetOrigin,
   heightKey,
   requested,
+  pending,
+  pendingHeight,
   action,
 }: {
   title: string;
   content: string;
-  baseHref: string;
+  baseHref?: string;
+  assetOrigin?: string;
   heightKey: string;
   requested: number | null;
+  pending?: ReactNode;
+  pendingHeight?: number;
   action: ReactNode;
 }) {
   const theme = useFrameTheme();
+  const boxRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const live = useFrameLive(boxRef);
   const latestTheme = useRef(theme);
+  const [remembered] = useState(() => rememberedFrameHeight(heightKey));
+  const [revealed, setRevealed] = useState(remembered !== undefined);
+  const [measured, setMeasured] = useState(false);
+  const [srcDoc, setSrcDoc] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const revealedRef = useRef(revealed);
+  const measuredRef = useRef(false);
+  const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRevealTimer = useCallback(() => {
+    if (revealTimer.current === null) return;
+    clearTimeout(revealTimer.current);
+    revealTimer.current = null;
+  }, []);
+
+  useEffect(() => clearRevealTimer, [clearRevealTimer]);
+
   useLayoutEffect(() => {
     latestTheme.current = theme;
   }, [theme]);
-  const [srcDoc, setSrcDoc] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void appFontCss().then((fontCss) => {
-      if (!live) return;
-      const options = { theme: latestTheme.current, baseHref, fontCss };
-      setSrcDoc(frameDocument(content, options));
-    });
-
-    return () => {
-      live = false;
-    };
-  }, [content, baseHref]);
-  const [loaded, setLoaded] = useState(false);
-  const [contentHeight, setContentHeight] = useState<number>();
-
-  const height = frameHeight({
-    requested,
-    contentHeight,
-    remembered: rememberedFrameHeights.get(heightKey),
-  });
-
-  const postTheme = () => {
-    const message = frameThemeMessage(theme);
-    frameRef.current?.contentWindow?.postMessage(message, "*");
-  };
-
-  useEffect(postTheme, [theme]);
 
   useLayoutEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      const frame = frameRef.current;
+    const box = boxRef.current;
 
-      if (frame === null || event.source !== frame.contentWindow) return;
-      const reported = readFrameContentHeight(event.data);
+    if (box === null) return;
+
+    if (remembered !== undefined) {
+      box.style.height = `${frameHeight({ requested, contentHeight: undefined, remembered })}px`;
+    } else if (pendingHeight !== undefined && !revealedRef.current) {
+      box.style.height = `${pendingHeight}px`;
+    }
+  }, [remembered, requested, pendingHeight]);
+
+  useLayoutEffect(() => {
+    clearRevealTimer();
+    measuredRef.current = false;
+    setMeasured(false);
+    setLoaded(false);
+    setSrcDoc(
+      live
+        ? frameDocument(content, {
+            theme: latestTheme.current,
+            ...(baseHref === undefined ? {} : { baseHref }),
+            ...(assetOrigin === undefined ? {} : { assetOrigin }),
+          })
+        : null,
+    );
+  }, [live, content, baseHref, assetOrigin, clearRevealTimer]);
+
+  const show = useCallback(
+    (contentHeight: number | undefined) => {
+      const box = boxRef.current;
+
+      clearRevealTimer();
+      measuredRef.current = true;
+      setMeasured(true);
+
+      if (box === null) return;
+
+      if (contentHeight !== undefined || !revealedRef.current) {
+        const height = frameHeight({
+          requested,
+          contentHeight,
+          remembered: undefined,
+        });
+
+        if (box.style.height !== `${height}px`) {
+          box.style.height = `${height}px`;
+        }
+      }
+
+      revealedRef.current = true;
+      setRevealed(true);
+    },
+    [requested, clearRevealTimer],
+  );
+
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage(frameThemeMessage(theme), "*");
+  }, [theme]);
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const contentWindow = frame?.contentWindow;
+
+    if (frame === null || contentWindow === null || contentWindow === undefined)
+      return;
+
+    return listenToFrame(contentWindow, (data) => {
+      const reported = readFrameContentHeight(data);
 
       if (reported !== undefined) {
+        const measuredWidth = readFrameContentWidth(data);
+
+        if (
+          measuredWidth !== undefined &&
+          frame.clientWidth > 0 &&
+          Math.abs(measuredWidth - frame.clientWidth) > 1
+        ) {
+          return;
+        }
+
         rememberFrameHeight(heightKey, reported);
-        setContentHeight(reported);
+        show(reported);
 
         return;
       }
 
-      const scrollInput = readFrameScrollInput(event.data);
+      const scrollInput = readFrameScrollInput(data);
 
       if (scrollInput !== undefined) {
+        if (scrollInput.kind === "wheel" && !frame.matches(":hover")) return;
         frame.dispatchEvent(
           scrollInput.kind === "wheel"
             ? new WheelEvent("wheel", {
@@ -539,7 +565,7 @@ function HtmlFrame({
         return;
       }
 
-      const link = readFrameLinkRequest(event.data);
+      const link = readFrameLinkRequest(data);
 
       if (
         link === undefined ||
@@ -550,20 +576,18 @@ function HtmlFrame({
       }
 
       window.open(link.url, "_blank", "noopener,noreferrer");
-      frame.contentWindow?.postMessage(frameResult(link.id), "*");
-    };
-
-    window.addEventListener("message", onMessage);
-
-    return () => window.removeEventListener("message", onMessage);
-  }, [heightKey]);
+      contentWindow.postMessage(frameResult(link.id), "*");
+    });
+  }, [srcDoc, heightKey, show]);
 
   return (
     <div
+      ref={boxRef}
       data-inline-vis-frame=""
-      className="group/inline-vis relative my-2 max-h-[70svh] min-w-0 max-w-full"
-      style={{ height }}
+      data-inline-vis-state={revealed ? "shown" : "measuring"}
+      className="group/inline-vis relative my-2 max-h-[70svh] min-w-0 max-w-full overflow-hidden"
     >
+      {revealed || srcDoc === null ? null : pending}
       {srcDoc === null ? null : (
         <iframe
           ref={frameRef}
@@ -572,10 +596,26 @@ function HtmlFrame({
           sandbox="allow-scripts"
           onLoad={() => {
             setLoaded(true);
-            postTheme();
+            frameRef.current?.contentWindow?.postMessage(
+              frameThemeMessage(latestTheme.current),
+              "*",
+            );
+
+            if (measuredRef.current || revealTimer.current !== null) return;
+            revealTimer.current = setTimeout(() => {
+              revealTimer.current = null;
+
+              if (!measuredRef.current) show(undefined);
+            }, FRAME_REVEAL_FALLBACK_MS);
           }}
-          className="block size-full border-0"
-          style={{ colorScheme: loaded ? theme.appearance : "light" }}
+          className={cn(
+            "absolute inset-x-0 top-0 block w-full border-0",
+            measured ? "h-full" : "pointer-events-none opacity-0",
+          )}
+          style={{
+            colorScheme: loaded ? theme.appearance : "light",
+            ...(measured ? {} : { height: FRAME_HEIGHT_BEFORE_FIRST_REPORT }),
+          }}
         />
       )}
       <div className="absolute right-2 top-2 opacity-0 transition-opacity duration-(--motion-duration-fast) focus-within:opacity-100 group-hover/inline-vis:opacity-100 pointer-coarse:opacity-100">
@@ -590,7 +630,10 @@ function InlineVisDirective({
   source,
   message,
   previewCache,
-}: PluginMessageDirectiveProps & { previewCache: PreviewCache }) {
+}: Omit<PluginMessageDirectiveProps, "attributes"> & {
+  attributes: DirectiveAttributes;
+  previewCache: PreviewCache;
+}) {
   const rpc = useRpc<typeof inlineVisRpcContract>();
   const navigate = experimental_useAppNavigate();
   const { values: settingsValues } = useSettings();
@@ -792,14 +835,18 @@ function InlineVisDirective({
   };
 
   if (state.kind === "html") {
+    const pageUrl = new URL(state.url, window.location.href);
+
     return (
       <HtmlFrame
         key={state.sha256}
         title={`inline-vis: ${state.file}`}
         content={state.content}
-        baseHref={new URL(state.url, window.location.href).href}
+        baseHref={pageUrl.href}
+        assetOrigin={pageUrl.origin}
         heightKey={state.sha256}
         requested={requestedHeight}
+        pendingHeight={requestedHeight ?? FRAME_HEIGHT_BEFORE_FIRST_REPORT}
         action={
           <OpenPreviewAction
             file={state.file}
@@ -841,6 +888,8 @@ function InlineVisDirective({
   );
 }
 
+const FENCE_STATUS_CLASS = "text-xs leading-5 text-muted-foreground";
+
 function InlineVisFence({
   code,
   status,
@@ -849,10 +898,13 @@ function InlineVisFence({
   Original,
 }: ExperimentalCodeFenceRendererProps) {
   const [sourceShown, setSourceShown] = useState(false);
+  const [sawStreaming, setSawStreaming] = useState(status === "streaming");
+
+  if (status === "streaming" && !sawStreaming) setSawStreaming(true);
 
   if (status === "streaming") {
     return (
-      <div role="status" className="my-2 text-xs text-muted-foreground">
+      <div role="status" className={cn("my-2", FENCE_STATUS_CLASS)}>
         Writing visualization…
       </div>
     );
@@ -862,6 +914,19 @@ function InlineVisFence({
     return <Original />;
   }
 
+  if (code.length > MAX_FENCE_CHARACTERS) {
+    return (
+      <>
+        <Original />
+        <p className={cn("my-1", FENCE_STATUS_CLASS)}>
+          Not shown as a visualization: the page is{" "}
+          {code.length.toLocaleString()} characters, over the{" "}
+          {MAX_FENCE_CHARACTERS.toLocaleString()}-character limit.
+        </p>
+      </>
+    );
+  }
+
   const sourceLabel = sourceShown ? "Hide source" : "Show source";
 
   return (
@@ -869,9 +934,17 @@ function InlineVisFence({
       <HtmlFrame
         title="inline-vis"
         content={code}
-        baseHref={new URL("/", window.location.href).href}
         heightKey={`fence:${message.id}:${index}`}
         requested={null}
+        {...(sawStreaming
+          ? {
+              pending: (
+                <div role="status" className={FENCE_STATUS_CLASS}>
+                  Writing visualization…
+                </div>
+              ),
+            }
+          : { pendingHeight: FRAME_HEIGHT_BEFORE_FIRST_REPORT })}
         action={
           <button
             type="button"
@@ -888,133 +961,6 @@ function InlineVisFence({
       {sourceShown ? <Original /> : null}
     </>
   );
-}
-
-const attributeKey = /^[A-Za-z_:][\w:.-]*/u;
-
-const unquotedAttributeValue = /^[^\s"'<=>`}]+/u;
-
-const leadingSpace = /^[ \t]*/u;
-
-const nextAttribute = /^[ \t]+[A-Za-z_:][\w:.-]*[ \t]*=/u;
-
-const bracketDirectiveSource = /^::([A-Za-z][\w-]*)\[(.*)\]$/su;
-
-function decodeDirectiveEntities(value: string): string {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'");
-}
-
-function isQuotedValueClose(rest: string): boolean {
-  return /^[ \t]*$/u.test(rest) || nextAttribute.test(rest);
-}
-
-/**
- * Parses key="value", key='value', or key=value pairs from a directive's
- * attribute body. When `requireAssignments` is true, bare tokens without `=`
- * or empty bodies are rejected so plain labels are not mistaken for attributes.
- */
-export function parseDirectiveAttributeBody(
-  body: string,
-  requireAssignments = false,
-): Record<string, string> | null {
-  const parsed: Record<string, string> = {};
-  let index = 0;
-  let count = 0;
-
-  while (index < body.length) {
-    const space = leadingSpace.exec(body.slice(index))?.[0] ?? "";
-    index += space.length;
-
-    if (index >= body.length) break;
-
-    const key = attributeKey.exec(body.slice(index))?.[0];
-
-    if (key === undefined) return null;
-    index += key.length;
-
-    if (body[index] !== "=") {
-      if (requireAssignments) return null;
-
-      if (index < body.length && !/[ \t]/u.test(body[index] ?? "")) {
-        return null;
-      }
-
-      parsed[key] = "";
-      count += 1;
-      continue;
-    }
-
-    index += 1;
-    const marker = body[index];
-
-    if (marker !== '"' && marker !== "'") {
-      const value = unquotedAttributeValue.exec(body.slice(index))?.[0];
-
-      if (value === undefined) return null;
-      parsed[key] = decodeDirectiveEntities(value);
-      index += value.length;
-      count += 1;
-      continue;
-    }
-
-    index += 1;
-    let value = "";
-    let closed = false;
-
-    while (index < body.length) {
-      const character = body[index];
-
-      if (character === "\\" && index + 1 < body.length) {
-        const next = body[index + 1];
-
-        if (next === marker || next === "\\") {
-          value += next;
-          index += 2;
-          continue;
-        }
-      }
-
-      if (character === marker) {
-        if (isQuotedValueClose(body.slice(index + 1))) {
-          index += 1;
-          closed = true;
-          break;
-        }
-      }
-
-      value += character;
-      index += 1;
-    }
-
-    if (!closed) return null;
-    parsed[key] = decodeDirectiveEntities(value);
-    count += 1;
-  }
-
-  if (requireAssignments && count === 0) return null;
-
-  return parsed;
-}
-
-/**
- * Recovers directive attributes from `::name[key="value" ...]` source when the
- * host markdown parser treated square brackets as directive text instead of attributes.
- */
-export function resolveDirectiveAttributes(
-  expectedName: string,
-  attributes: PluginMessageDirectiveProps["attributes"],
-  source: string,
-): PluginMessageDirectiveProps["attributes"] {
-  if (Object.keys(attributes).length > 0) return attributes;
-
-  const match = bracketDirectiveSource.exec(source.trim());
-
-  if (!match || match[1] !== expectedName) return attributes;
-
-  return parseDirectiveAttributeBody(match[2] ?? "", true) ?? attributes;
 }
 
 export default definePluginApp((app) => {

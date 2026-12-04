@@ -4,6 +4,8 @@ export const FRAME_MAX_HEIGHT = 2000;
 
 export const FRAME_HEIGHT_BEFORE_FIRST_REPORT = 224;
 
+export const MAX_FENCE_CHARACTERS = 64 * 1024;
+
 export interface FrameTheme {
   appearance: "light" | "dark";
   variables: Readonly<Record<string, string>>;
@@ -123,6 +125,15 @@ export function readFrameContentHeight(data: unknown): number | undefined {
     : undefined;
 }
 
+export function readFrameContentWidth(data: unknown): number | undefined {
+  if (readFrameContentHeight(data) === undefined) return undefined;
+  const width = field(field(data, "params"), "width");
+
+  return typeof width === "number" && Number.isFinite(width) && width >= 0
+    ? width
+    : undefined;
+}
+
 export type FrameScrollInput =
   | { kind: "wheel"; deltaY: number }
   | { kind: "touch" };
@@ -212,94 +223,59 @@ function rootRule(theme: FrameTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("omnyo-theme"),n=0;if(!s||window.parent===window)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;var r=l.getAttribute("href");if(r.charAt(0)==="#"){e.preventDefault();location.hash=r;return;}try{u=new URL(r,document.baseURI);}catch(x){return;}e.preventDefault();if(!/^https?:$/.test(u.protocol))return;window.parent.postMessage({jsonrpc:"2.0",id:"omnyo-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href}},"*");},true);var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);var g=function(p){window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SCROLL_INPUT_METHOD)},params:p},"*");};window.addEventListener("wheel",function(e){g({kind:"wheel",deltaY:e.deltaY});},{passive:true});window.addEventListener("touchmove",function(){g({kind:"touch"});},{passive:true});})();`;
+const THEME_LISTENER = `window.addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source===p&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&q&&q.styles)a({appearance:q.theme,variables:q.styles.variables});});`;
+
+const LINK_HANDLER = `document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;var r=l.getAttribute("href");if(r.charAt(0)==="#"){e.preventDefault();location.hash=r;return;}try{u=new URL(r,document.baseURI);}catch(x){return;}e.preventDefault();if(!/^https?:$/.test(u.protocol))return;p.postMessage({jsonrpc:"2.0",id:"omnyo-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href}},"*");},true);`;
+
+const HEIGHT_REPORTER = `var h=-1,W=-1,v=0,t=0,x=null,m=function(){if(!(window.innerWidth>0))return;var r=document.documentElement,c=Math.ceil(r.getBoundingClientRect().height),w=r.scrollHeight,y=window.innerHeight;if(w>r.clientHeight&&w>c)c=w;if(y!==v){if(h>0&&c>h&&c-y===h-v){if(++t>1)x=c-y;}else t=0;v=y;}if(x!==null&&c-y===x)return;x=null;var z=window.innerWidth;if(c===h&&z===W)return;h=c;W=z;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:c,width:z}},"*");},o;if(window.ResizeObserver){o=new ResizeObserver(function(){m();});o.observe(document.documentElement);}window.addEventListener("resize",m);document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);m();});window.addEventListener("load",m);`;
+
+const SCROLL_FORWARDER = `var g=function(q){p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SCROLL_INPUT_METHOD)},params:q},"*");};window.addEventListener("wheel",function(e){g({kind:"wheel",deltaY:e.deltaY});},{passive:true});window.addEventListener("touchmove",function(){g({kind:"touch"});},{passive:true});`;
+
+const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("omnyo-theme"),p=window.parent,n=0;if(!s||p===window)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}${THEME_LISTENER}${LINK_HANDLER}${HEIGHT_REPORTER}${SCROLL_FORWARDER}})();`;
 
 const attribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-export interface FrameDocumentOptions {
-  theme: FrameTheme;
-  baseHref: string;
-  fontCss?: string;
-}
+const ASSET_ORIGIN = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?$/i;
 
-function headMarkup(scan: string, options: FrameDocumentOptions): string {
-  const fonts = (options.fontCss ?? "").replace(/<\/?style/gi, "");
+export function frameContentSecurityPolicy(assetOrigin?: string): string {
+  const origin =
+    assetOrigin !== undefined && ASSET_ORIGIN.test(assetOrigin)
+      ? assetOrigin
+      : undefined;
+
+  const assets = origin === undefined ? "" : ` ${origin}`;
 
   return [
-    /<meta\s[^>]*charset/i.test(scan.slice(0, 4096))
-      ? ""
-      : '<meta charset="utf-8">',
-    /<meta\s[^>]*name\s*=\s*["']?viewport/i.test(scan)
-      ? ""
-      : '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    /<base\s/i.test(scan) ? "" : `<base href="${attribute(options.baseHref)}">`,
-    fonts.length > 0 ? `<style>${fonts}</style>` : "",
-    `<style id="omnyo-theme">${rootRule(options.theme)}${BASE_CSS}</style>`,
-    `<script>${BOOTSTRAP_SCRIPT}</script>`,
-  ].join("");
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' data: blob: https:${assets}`,
+    `style-src 'unsafe-inline' data: https:${assets}`,
+    `img-src data: blob: https:${assets}`,
+    `font-src data: https:${assets}`,
+    `media-src data: blob: https:${assets}`,
+    `base-uri ${origin ?? "'none'"}`,
+    "form-action 'none'",
+  ].join("; ");
 }
 
-function blankNonMarkup(html: string): string {
-  const scan = html.replace(
-    /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
-    (match) => " ".repeat(match.length),
-  );
-
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  let at = 0;
-
-  for (const match of scan.matchAll(/<(\/?)template(?:\s[^>]*)?\/?>/gi)) {
-    if (!match[1]) {
-      if (depth++ === 0) start = match.index;
-    } else if (depth > 0 && --depth === 0) {
-      const end = match.index + match[0].length;
-      parts.push(scan.slice(at, start), " ".repeat(end - start));
-      at = end;
-    }
-  }
-
-  if (depth > 0) {
-    parts.push(scan.slice(at, start), " ".repeat(scan.length - start));
-    at = scan.length;
-  }
-
-  parts.push(scan.slice(at));
-
-  return parts.join("");
+export interface FrameDocumentOptions {
+  theme: FrameTheme;
+  baseHref?: string;
+  assetOrigin?: string;
 }
 
 export function frameDocument(
   html: string,
   options: FrameDocumentOptions,
 ): string {
-  const scan = blankNonMarkup(html);
-  const markup = headMarkup(scan, options);
-  const headOpen = /<head(?:\s[^>]*)?>/i.exec(scan);
+  const markup = [
+    `<meta http-equiv="Content-Security-Policy" content="${attribute(frameContentSecurityPolicy(options.assetOrigin))}">`,
+    options.baseHref === undefined
+      ? ""
+      : `<base href="${attribute(options.baseHref)}">`,
+    `<style id="omnyo-theme">${rootRule(options.theme)}${BASE_CSS}</style>`,
+    `<script>${BOOTSTRAP_SCRIPT}</script>`,
+  ].join("");
 
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-
-    return html.slice(0, at) + markup + html.slice(at);
-  }
-
-  const htmlOpen = /<html(?:\s[^>]*)?>/i.exec(scan);
-
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-
-  if (doctype) {
-    const at = doctype[0].length;
-
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-
-  return `<!doctype html><head>${markup}</head>${html}`;
+  return `<!doctype html>${markup}${html}`;
 }

@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { parseDirectiveAttributeBody, resolveDirectiveAttributes } from "./app";
+import {
+  parseDirectiveAttributeBody,
+  resolveDirectiveAttributes,
+} from "./directive-attributes";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 
@@ -136,11 +139,11 @@ function documentBody(slot: { container: HTMLElement }): HTMLElement {
   return body;
 }
 
-function sizeChanged(height: number) {
+function sizeChanged(height: number, width?: number) {
   return {
     jsonrpc: "2.0",
     method: "ui/notifications/size-changed",
-    params: { height },
+    params: width === undefined ? { height } : { height, width },
   };
 }
 
@@ -637,7 +640,7 @@ describe("InlineVisDirective", () => {
     expect(frameBox(cappedFrame).style.height).toBe("120px");
   });
 
-  it("hands wheel and touch input inside the page to the chat scroller", async () => {
+  it("hands wheel input under the pointer and touch input inside the page to the chat scroller", async () => {
     const slot = renderSlot(
       app.messageDirectives[0]!,
       directiveProps({ file: "scroll.html" }),
@@ -663,8 +666,15 @@ describe("InlineVisDirective", () => {
     });
 
     postMessageFrom(window, scrollInput({ kind: "wheel", deltaY: -40 }));
+    postMessageFrom(
+      iframe.contentWindow,
+      scrollInput({ kind: "wheel", deltaY: -40 }),
+    );
     expect(received).toEqual([]);
 
+    vi.spyOn(iframe, "matches").mockImplementation(
+      (selector) => selector === ":hover",
+    );
     postMessageFrom(
       iframe.contentWindow,
       scrollInput({ kind: "wheel", deltaY: -40 }),
@@ -1066,7 +1076,7 @@ describe("InlineVisFence", () => {
     expect(app.codeFenceRenderers[0]!.languages).toEqual(["inline-vis"]);
   });
 
-  it("shows a quiet status line while the page streams, then frames the finished page", async () => {
+  it("keeps one quiet status line from streaming until the finished page reports its height", async () => {
     const Fence = app.codeFenceRenderers[0]!.component;
 
     const slot = renderSlot(
@@ -1081,17 +1091,114 @@ describe("InlineVisFence", () => {
     slot.rerender(<Fence {...fenceProps()} />);
 
     const iframe = await findFrame(slot);
-    expect(slot.queryByRole("status")).toBeNull();
+    expect(slot.getByRole("status").textContent).toBe("Writing visualization…");
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("measuring");
+    expect(iframe.className).toContain("opacity-0");
     expect(iframe.title).toBe("inline-vis");
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
     const srcDoc = iframe.getAttribute("srcdoc") ?? "";
     expect(srcDoc).toContain("<p>Fenced chart</p>");
+    expect(srcDoc).toContain('<meta http-equiv="Content-Security-Policy"');
     expect(srcDoc).toContain(
       '<style id="omnyo-theme">:root{color-scheme:light;',
     );
-    expect(srcDoc).toContain(`<base href="${window.location.origin}/">`);
+    expect(srcDoc).not.toContain("<base");
+
+    postMessageFrom(iframe.contentWindow, sizeChanged(333));
+    expect(slot.queryByRole("status")).toBeNull();
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("shown");
+    expect(frameBox(iframe).style.height).toBe("333px");
+    expect(iframe.className).not.toContain("opacity-0");
+    expect(slot.container.querySelector("iframe")).toBe(iframe);
     expect(slot.queryByTestId("original")).toBeNull();
     expect(slot.rpcCalls).toEqual([]);
+  });
+
+  it("shows a page that never reports its height shortly after it loads", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+
+    const slot = renderSlot(
+      app.codeFenceRenderers[0]!,
+      fenceProps({ messageId: "msg_fence_silent" }),
+    );
+
+    const iframe = await findFrame(slot);
+    fireEvent.load(iframe);
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("measuring");
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("shown");
+    expect(frameBox(iframe).style.height).toBe("224px");
+    expect(iframe.className).not.toContain("opacity-0");
+
+    postMessageFrom(iframe.contentWindow, sizeChanged(390));
+    expect(frameBox(iframe).style.height).toBe("390px");
+    vi.useRealTimers();
+  });
+
+  it("ignores a height the page measured before the frame had its width", async () => {
+    const slot = renderSlot(
+      app.codeFenceRenderers[0]!,
+      fenceProps({ messageId: "msg_fence_width" }),
+    );
+
+    const iframe = await findFrame(slot);
+    Object.defineProperty(iframe, "clientWidth", { value: 710 });
+
+    postMessageFrom(iframe.contentWindow, sizeChanged(1510, 0));
+    postMessageFrom(iframe.contentWindow, sizeChanged(1490, 300));
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("measuring");
+    expect(frameBox(iframe).style.height).toBe("224px");
+
+    postMessageFrom(iframe.contentWindow, sizeChanged(575, 710));
+    expect(frameBox(iframe).dataset.inlineVisState).toBe("shown");
+    expect(frameBox(iframe).style.height).toBe("575px");
+  });
+
+  it("never lets the load fallback replace a height the page already reported", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+
+    const slot = renderSlot(
+      app.codeFenceRenderers[0]!,
+      fenceProps({ messageId: "msg_fence_reported_first" }),
+    );
+
+    const iframe = await findFrame(slot);
+    postMessageFrom(iframe.contentWindow, sizeChanged(512));
+    fireEvent.load(iframe);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(frameBox(iframe).style.height).toBe("512px");
+
+    const later = renderSlot(
+      app.codeFenceRenderers[0]!,
+      fenceProps({ messageId: "msg_fence_reported_later" }),
+    );
+
+    const laterFrame = await findFrame(later);
+    fireEvent.load(laterFrame);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    postMessageFrom(laterFrame.contentWindow, sizeChanged(640));
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(frameBox(laterFrame).style.height).toBe("640px");
+    vi.useRealTimers();
+  });
+
+  it("shows the source with a note instead of framing a page over the size limit", () => {
+    const slot = renderSlot(
+      app.codeFenceRenderers[0]!,
+      fenceProps({ code: `<p>${"x".repeat(70_000)}</p>` }),
+    );
+
+    expect(slot.getByTestId("original")).toBeTruthy();
+    expect(slot.container.querySelector("iframe")).toBeNull();
+    expect(slot.container.textContent).toContain("65,536-character limit");
   });
 
   it.each([
@@ -1130,6 +1237,7 @@ describe("InlineVisFence", () => {
     const first = renderSlot(app.codeFenceRenderers[0]!, props);
     const iframe = await findFrame(first);
     expect(frameBox(iframe).style.height).toBe("224px");
+    expect(first.queryByRole("status")).toBeNull();
 
     postMessageFrom(window, sizeChanged(512));
     expect(frameBox(iframe).style.height).toBe("224px");
@@ -1139,7 +1247,16 @@ describe("InlineVisFence", () => {
     first.unmount();
 
     const again = renderSlot(app.codeFenceRenderers[0]!, props);
-    expect(frameBox(await findFrame(again)).style.height).toBe("512px");
+    const reopenedFrame = await findFrame(again);
+    const reopened = frameBox(reopenedFrame);
+    expect(reopened.style.height).toBe("512px");
+    expect(reopened.dataset.inlineVisState).toBe("shown");
+    expect(reopenedFrame.className).toContain("opacity-0");
+    expect(reopenedFrame.style.height).toBe("224px");
+
+    postMessageFrom(reopenedFrame.contentWindow, sizeChanged(512));
+    expect(reopenedFrame.className).not.toContain("opacity-0");
+    expect(reopenedFrame.style.height).toBe("");
     again.unmount();
 
     const sibling = renderSlot(
@@ -1147,7 +1264,9 @@ describe("InlineVisFence", () => {
       fenceProps({ messageId: "msg_fence_resize", index: 2 }),
     );
 
-    expect(frameBox(await findFrame(sibling)).style.height).toBe("224px");
+    const unmeasured = frameBox(await findFrame(sibling));
+    expect(unmeasured.style.height).toBe("224px");
+    expect(unmeasured.dataset.inlineVisState).toBe("measuring");
   });
 
   it("starts a reopened page's frame at the height it last reported", async () => {
@@ -1155,6 +1274,7 @@ describe("InlineVisFence", () => {
     const first = renderSlot(app.codeFenceRenderers[0]!, props);
     postMessageFrom((await findFrame(first)).contentWindow, sizeChanged(456));
     first.unmount();
+    window.dispatchEvent(new Event("pagehide"));
 
     expect(
       window.localStorage.getItem("omnyo.inline-vis.frame-heights.v1"),

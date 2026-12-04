@@ -329,8 +329,8 @@ For review or fix pipelines, get the environment ID from
 - Show dashboards and reports built for the conversation inline without
   creating or opening a separate HTML file by default. Prefer Canvas
   (`omnyo canvas on`) with `html` nodes for an evolving interactive dashboard or
-  visual workspace. Use a fenced `inline-vis` block for a small,
-  self-contained visual.
+  visual workspace. While the Inline Visualizations plugin is enabled, a
+  fenced `inline-vis` block shows a small, self-contained visual.
 - Honor explicit HTML-only, file, download and standalone-website requests
   with the requested output. Existing file previews remain supported. Use
   `omnyo thread open <path>` inside an Omnyo thread when a separate file preview is
