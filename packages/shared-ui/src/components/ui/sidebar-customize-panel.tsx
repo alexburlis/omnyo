@@ -94,7 +94,7 @@ export function SidebarCustomizePanel({
           variant="ghost"
           size="sm"
           autoFocus={autoFocusDone}
-          className="h-6 shrink-0 px-2 text-xs text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2"
+          className="h-6 shrink-0 rounded-sm px-2 text-xs text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2"
           onClick={onDone}
         >
           Done

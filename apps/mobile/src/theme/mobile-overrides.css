@@ -65,6 +65,7 @@
   /* systemOrange darkened to clear AA on white (4.6:1). */
   --warning-text: #b84d00;
   --attention: #ffcc00;
+  --attention-text: #8f6500;
 }
 
 .dark {
@@ -116,6 +117,7 @@
   --warning: #ff9f0a;
   --warning-text: #ff9f0a;
   --attention: #ffd60a;
+  --attention-text: #ffd60a;
 }
 
 /*

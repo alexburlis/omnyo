@@ -404,7 +404,7 @@ export const MessageRow = memo(function MessageRow({
         )}
 
         {actionError ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="text-xs text-destructive-text" role="alert">
             {actionError}
           </p>
         ) : null}
@@ -654,7 +654,7 @@ export const MessageRow = memo(function MessageRow({
           >
             <Icon
               name={copiedLink ? "Check" : "Link"}
-              className={`size-3.5 ${copiedLink ? "text-success" : ""}`}
+              className={`size-3.5 ${copiedLink ? "text-success-foreground" : ""}`}
             />
           </button>
           {onTogglePin ? (
@@ -691,7 +691,7 @@ export const MessageRow = memo(function MessageRow({
               aria-label="Delete message"
               title="Delete"
               onClick={() => setConfirmingDelete(true)}
-              className="rounded p-1 text-destructive hover:bg-destructive/10"
+              className="rounded p-1 text-destructive-text hover:bg-destructive/10"
             >
               <Icon name="Trash2" className="size-3.5" />
             </button>
@@ -1043,7 +1043,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
                   </div>
                 ) : null}
                 {showNewDivider ? (
-                  <div className="my-2 flex items-center gap-3 text-[11px] font-semibold text-destructive">
+                  <div className="my-2 flex items-center gap-3 text-[11px] font-semibold text-destructive-text">
                     <div className="h-px flex-1 bg-destructive/40" />
                     <span>New messages</span>
                     <div className="h-px flex-1 bg-destructive/40" />

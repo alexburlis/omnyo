@@ -297,7 +297,7 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
         ) : null}
         <Lightbox attachment={lightbox} onClose={() => setLightbox(null)} />
         {comment.kind === "user" && comment.notifiedCount > 0 ? (
-          <div className="mt-1 flex items-center gap-1 text-2xs font-medium text-success">
+          <div className="mt-1 flex items-center gap-1 text-2xs font-medium text-success-foreground">
             <HugeiconsIcon icon={Notification02Icon} className="size-2.5" />
             Sent to the agent that last replied
           </div>
@@ -462,7 +462,7 @@ export function CommentComposer({
         </div>
       ) : null}
       {error ? (
-        <div className="mt-2 text-xs text-destructive">{error}</div>
+        <div className="mt-2 text-xs text-destructive-text">{error}</div>
       ) : null}
       <div className="mt-2 flex items-center gap-1.5">
         <AgentNotificationControl
@@ -650,7 +650,7 @@ export function TaskActivity({ taskId }: TaskActivityProps) {
         )}
       >
         {feed.error ? (
-          <div className="text-xs text-destructive">{feed.error}</div>
+          <div className="text-xs text-destructive-text">{feed.error}</div>
         ) : null}
         {entries.length === 0 && !feed.isLoading && !feed.error ? (
           <div className="text-xs text-muted-foreground">No activity yet.</div>

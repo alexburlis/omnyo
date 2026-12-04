@@ -191,7 +191,7 @@ const DropdownMenuItem = React.forwardRef<
           aria-disabled={disabled || undefined}
           aria-checked={ariaChecked}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] max-md:pointer-coarse:py-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-[0.3125rem] max-md:pointer-coarse:py-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
             LIST_HOVER_TRANSITION,
             inset && "pl-8",
             variant === "destructive" && MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
@@ -284,7 +284,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           disabled={disabled}
           aria-disabled={disabled || undefined}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-sm py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            "relative flex w-full cursor-default select-none items-center rounded-lg py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
             LIST_HOVER_TRANSITION,
             className,
           )}
@@ -307,7 +307,10 @@ const DropdownMenuCheckboxItem = React.forwardRef<
             )}
           >
             {(checked === true || checked === "indeterminate") && (
-              <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+              <Icon
+                name={checked === "indeterminate" ? "Minus" : "Check"}
+                className={COARSE_POINTER_CHECK_SLOT_CLASS}
+              />
             )}
           </span>
           {children}
@@ -334,7 +337,10 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           )}
         >
           <DropdownMenuPrimitive.ItemIndicator>
-            <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+            <Icon
+              name={checked === "indeterminate" ? "Minus" : "Check"}
+              className={COARSE_POINTER_CHECK_SLOT_CLASS}
+            />
           </DropdownMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -345,18 +351,33 @@ const DropdownMenuCheckboxItem = React.forwardRef<
 
 DropdownMenuCheckboxItem.displayName = "DropdownMenuCheckboxItem";
 
+const CompactRadioGroupContext = React.createContext<{
+  value?: string;
+  onValueChange?: (value: string) => void;
+} | null>(null);
+
 function DropdownMenuRadioGroup({
   children,
+  value,
+  onValueChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>) {
   const { isCompactViewport } = useResponsiveMenu();
 
   if (isCompactViewport) {
-    return null;
+    return (
+      <CompactRadioGroupContext.Provider value={{ value, onValueChange }}>
+        <div role="radiogroup">{children}</div>
+      </CompactRadioGroupContext.Provider>
+    );
   }
 
   return (
-    <DropdownMenuPrimitive.RadioGroup {...props}>
+    <DropdownMenuPrimitive.RadioGroup
+      value={value}
+      onValueChange={onValueChange}
+      {...props}
+    >
       {children}
     </DropdownMenuPrimitive.RadioGroup>
   );
@@ -370,13 +391,17 @@ const DropdownMenuRadioItem = React.forwardRef<
     {
       className,
       children,
+      value,
+      disabled,
+      onSelect,
       onPointerEnter: callerPointerEnter,
       onKeyDown: callerKeyDown,
       ...props
     },
     ref,
   ) => {
-    const { isCompactViewport } = useResponsiveMenu();
+    const { isCompactViewport, onOpenChange } = useResponsiveMenu();
+    const compactRadio = React.useContext(CompactRadioGroupContext);
 
     const { hoverProps } = useMenuItemHover({
       onPointerEnter: callerPointerEnter,
@@ -384,13 +409,50 @@ const DropdownMenuRadioItem = React.forwardRef<
     });
 
     if (isCompactViewport) {
-      return null;
+      const checked = compactRadio?.value === value;
+
+      return (
+        <button
+          ref={ref as React.RefCallback<HTMLButtonElement> | null}
+          type="button"
+          role="menuitemradio"
+          aria-checked={checked}
+          disabled={disabled}
+          aria-disabled={disabled || undefined}
+          className={cn(
+            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg py-[0.3125rem] max-md:pointer-coarse:py-2 pl-8 pr-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            LIST_HOVER_TRANSITION,
+            className,
+          )}
+          data-disabled={disabled ? "" : undefined}
+          onClick={() => {
+            if (disabled) return;
+            const event = createSelectEvent();
+            onSelect?.(event);
+            compactRadio?.onValueChange?.(value);
+
+            if (!event.defaultPrevented) {
+              onOpenChange(false);
+            }
+          }}
+        >
+          <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+            {checked ? (
+              <Icon name="Circle" className="h-2 w-2 fill-current" />
+            ) : null}
+          </span>
+          {children}
+        </button>
+      );
     }
 
     return (
       <DropdownMenuPrimitive.RadioItem
         ref={ref}
         className={cn(MENU_RADIO_ITEM_BASE_CLASS, className)}
+        value={value}
+        disabled={disabled}
+        onSelect={onSelect}
         {...props}
         {...hoverProps}
       >
@@ -453,7 +515,7 @@ const DropdownMenuSeparator = React.forwardRef<
     return (
       <hr
         ref={ref as React.RefCallback<HTMLHRElement> | null}
-        className={cn("-mx-1 my-1 h-px border-0 bg-muted", className)}
+        className={cn("mx-2 my-1 h-px border-0 bg-border-hairline", className)}
       />
     );
   }

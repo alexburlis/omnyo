@@ -8,12 +8,12 @@ export const THREAD_STATUS_META: Record<
   starting: {
     label: "Starting",
     dotClassName: "bg-attention animate-pulse motion-reduce:animate-none",
-    textClassName: "text-attention",
+    textClassName: "text-attention-text",
   },
   working: {
     label: "Working",
     dotClassName: "bg-success animate-pulse motion-reduce:animate-none",
-    textClassName: "text-success",
+    textClassName: "text-success-foreground",
   },
   idle: {
     label: "Idle",
@@ -28,7 +28,7 @@ export const THREAD_STATUS_META: Record<
   failed: {
     label: "Failed",
     dotClassName: "bg-destructive",
-    textClassName: "text-destructive",
+    textClassName: "text-destructive-text",
   },
 };
 
@@ -39,7 +39,7 @@ export const PR_STATE_META: Record<
   open: {
     label: "Open",
     icon: "GitPullRequestArrow",
-    textClassName: "text-success",
+    textClassName: "text-success-foreground",
   },
   draft: {
     label: "Draft",
@@ -54,7 +54,7 @@ export const PR_STATE_META: Record<
   closed: {
     label: "Closed",
     icon: "GitPullRequestClosed",
-    textClassName: "text-destructive",
+    textClassName: "text-destructive-text",
   },
 };
 

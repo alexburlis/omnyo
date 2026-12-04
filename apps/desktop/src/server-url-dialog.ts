@@ -46,7 +46,7 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     [data-error] {
-      color: #c0392b;
+      color: light-dark(#c0392b, #ff7a6b);
       font-size: 12px;
       line-height: 1.4;
       margin: 8px 0 0;

@@ -84,7 +84,7 @@ function renderOverviewContent(
       );
     case "load_failed":
       return (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {view.error}
         </p>
       );
@@ -92,7 +92,7 @@ function renderOverviewContent(
       return (
         <>
           {view.partialError === null ? null : (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive-text">
               {view.partialError}
             </p>
           )}
@@ -105,7 +105,7 @@ function renderOverviewContent(
       return (
         <>
           {view.partialError === null ? null : (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive-text">
               {view.partialError}
             </p>
           )}

@@ -21,7 +21,7 @@ export function ScopedProjectTitle({ className }: { className?: string }) {
       data-testid="window-title-project"
       title={entry.project.name}
       className={cn(
-        "min-w-0 truncate text-sm font-semibold text-sidebar-foreground/85 select-none",
+        "min-w-0 truncate text-sm font-semibold text-sidebar-foreground select-none",
         className,
       )}
     >

@@ -94,7 +94,7 @@ const TONES = {
   "needs-you": {
     label: "Needs you",
     word: "text-[color-mix(in_oklch,var(--attention)_72%,var(--foreground))]",
-    tile: "bg-attention/17 text-attention",
+    tile: "bg-attention/17 text-attention-text",
     ring: "stroke-attention",
     glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--attention)_15%,transparent),transparent_62%)]",
     edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--attention)_70%,transparent)_30%,transparent)]",
@@ -103,7 +103,7 @@ const TONES = {
   failed: {
     label: "Failed",
     word: "text-destructive-text",
-    tile: "bg-destructive/17 text-destructive",
+    tile: "bg-destructive/17 text-destructive-text",
     ring: "stroke-destructive",
     glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--destructive)_15%,transparent),transparent_62%)]",
     edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--destructive)_70%,transparent)_30%,transparent)]",
@@ -490,7 +490,7 @@ function QuestionBody({
 
   return (
     <>
-      <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground/92 [overflow-wrap:anywhere]">
+      <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground [overflow-wrap:anywhere]">
         {question.question.prompt}
       </p>
       <NoticeOutcome phase={phase} indent={!stacked}>
@@ -593,7 +593,7 @@ function FailedBody({
   return (
     <>
       <div className="relative ml-9 mt-2 shrink-0">
-        <p className="line-clamp-4 whitespace-pre-wrap break-words rounded-lg bg-foreground/6 px-2 py-1.5 font-mono text-xs leading-normal text-foreground/82">
+        <p className="line-clamp-4 whitespace-pre-wrap break-words rounded-lg bg-foreground/6 px-2 py-1.5 font-mono text-xs leading-normal text-muted-foreground">
           {state?.message ?? notice.body}
         </p>
       </div>
@@ -624,7 +624,7 @@ function FailedBody({
 
 function NoticeText({ children }: { children: ReactNode }) {
   return (
-    <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground/92 [overflow-wrap:anywhere]">
+    <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground [overflow-wrap:anywhere]">
       {children}
     </p>
   );
@@ -643,7 +643,7 @@ function NoticeOutcome({
     return (
       <p
         role="status"
-        className="relative ml-9 mt-2.5 flex shrink-0 items-start gap-1.5 text-xs font-semibold leading-snug text-success"
+        className="relative ml-9 mt-2.5 flex shrink-0 items-start gap-1.5 text-xs font-semibold leading-snug text-success-foreground"
       >
         <Icon name="Check" className="mt-0.5 size-2.5 shrink-0" aria-hidden />
         <span className="min-w-0 [overflow-wrap:anywhere]">{phase.detail}</span>

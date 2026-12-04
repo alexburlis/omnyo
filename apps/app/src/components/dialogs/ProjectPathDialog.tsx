@@ -457,7 +457,7 @@ export function ProjectPathDialogContent({
             {nativePickerError ? (
               <p
                 role="alert"
-                className="max-w-full break-words text-center text-sm text-destructive"
+                className="max-w-full break-words text-center text-sm text-destructive-text"
               >
                 {nativePickerError}
               </p>
@@ -510,7 +510,7 @@ export function ProjectPathDialogContent({
           />
         )}
         {validationMessage ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-destructive-text">
             {validationMessage}
           </p>
         ) : null}

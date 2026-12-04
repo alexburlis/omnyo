@@ -97,7 +97,7 @@ function UpdatePluginDialogContent({
           <div className="flex items-start gap-2 text-sm">
             <Icon
               name="CircleX"
-              className="mt-0.5 size-4 shrink-0 text-destructive"
+              className="mt-0.5 size-4 shrink-0 text-destructive-text"
               aria-hidden
             />
             <span>
@@ -227,7 +227,7 @@ function UpdatePluginDialogContent({
           <div className="flex items-center gap-2 text-sm">
             <Icon
               name="AlertTriangle"
-              className="size-4 shrink-0 text-warning"
+              className="size-4 shrink-0 text-warning-text"
               aria-hidden
             />
             <span>

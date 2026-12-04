@@ -127,7 +127,7 @@ export function PluginDetailReleaseStatus({
       >
         <Icon
           name="CircleX"
-          className="mt-0.5 size-4 shrink-0 text-destructive"
+          className="mt-0.5 size-4 shrink-0 text-destructive-text"
           aria-hidden
         />
         <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
@@ -150,7 +150,7 @@ export function PluginDetailReleaseStatus({
       >
         <Icon
           name="AlertTriangle"
-          className="mt-0.5 size-4 shrink-0 text-warning"
+          className="mt-0.5 size-4 shrink-0 text-warning-text"
           aria-hidden
         />
         <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
@@ -181,7 +181,7 @@ export function PluginDetailReleaseStatus({
     >
       <Icon
         name="AlertTriangle"
-        className="mt-0.5 size-4 shrink-0 text-warning"
+        className="mt-0.5 size-4 shrink-0 text-warning-text"
         aria-hidden
       />
       <div className="min-w-0">

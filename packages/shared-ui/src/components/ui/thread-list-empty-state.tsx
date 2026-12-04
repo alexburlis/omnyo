@@ -16,7 +16,7 @@ export function ThreadListEmptyState({
       message={message}
       icon={showIcon ? "MessageSquare" : undefined}
       className={className}
-      iconClassName="size-3.5 text-subtle-foreground/50"
+      iconClassName="size-3.5 text-subtle-foreground"
       messageClassName="text-xs leading-4 text-subtle-foreground"
     />
   );

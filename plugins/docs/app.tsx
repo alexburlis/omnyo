@@ -1217,7 +1217,7 @@ function InlineDocument({
         </header>
         {(state.error || askError) && (
           <div
-            className="flex items-center gap-2 px-4 py-2 text-xs text-destructive"
+            className="flex items-center gap-2 px-4 py-2 text-xs text-destructive-text"
             role="alert"
           >
             <span>{state.error || askError}</span>
@@ -1319,7 +1319,7 @@ function DocsDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
 
   if (!document) {
     return (
-      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive-text">
         Invalid Docs link. Expected a vault and a Markdown or HTML path.
       </div>
     );
@@ -1414,7 +1414,7 @@ function HtmlPreview({
   if ("error" in state)
     return (
       <div
-        className={`text-sm text-destructive ${panel ? "" : "min-w-0 flex-1 p-6"}`}
+        className={`text-sm text-destructive-text ${panel ? "" : "min-w-0 flex-1 p-6"}`}
       >
         {state.error}
       </div>
@@ -1515,7 +1515,7 @@ function SavedDocumentEditor({
 
   if (!state.loaded)
     return state.error ? (
-      <div className="min-w-0 flex-1 p-6 text-sm text-destructive">
+      <div className="min-w-0 flex-1 p-6 text-sm text-destructive-text">
         {state.error}
         {errorHint}
       </div>
@@ -1545,7 +1545,7 @@ function SavedDocumentEditor({
         </div>
       )}
       {state.error && !state.conflict && (
-        <div className="border-b border-border px-4 py-2 text-xs text-destructive">
+        <div className="border-b border-border px-4 py-2 text-xs text-destructive-text">
           {state.error}
         </div>
       )}
@@ -2120,7 +2120,7 @@ function Tree({
         className="relative min-h-0 flex-1 overflow-y-auto p-1.5"
       >
         {data.error ? (
-          <div className="p-3 text-xs text-destructive">{data.error}</div>
+          <div className="p-3 text-xs text-destructive-text">{data.error}</div>
         ) : null}
         {visible.map((entry) => {
           const depth = entry.path.split("/").length - 1;
@@ -2292,7 +2292,7 @@ function Tree({
         </div>
         {hostUnavailable ? (
           <div
-            className="flex items-center gap-1.5 px-1 text-xs text-destructive"
+            className="flex items-center gap-1.5 px-1 text-xs text-destructive-text"
             role="status"
           >
             <HugeiconsIcon icon={AlertCircleIcon} className="size-4 shrink-0" />
@@ -2376,7 +2376,7 @@ function NotesWorkspace({
     if (error)
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm">
-          <p className="text-destructive">Could not load vaults: {error}</p>
+          <p className="text-destructive-text">Could not load vaults: {error}</p>
           <Button size="sm" variant="outline" onClick={refresh}>
             Retry
           </Button>
@@ -2617,7 +2617,7 @@ function NotesWorkspace({
                 />
               </label>
               {folderError ? (
-                <p className="text-xs text-destructive">{folderError}</p>
+                <p className="text-xs text-destructive-text">{folderError}</p>
               ) : null}
               <DialogFooter>
                 <Button
@@ -2685,7 +2685,7 @@ function NotesWorkspace({
                 </Select>
               </label>
               {vaultError ? (
-                <p className="text-xs text-destructive">{vaultError}</p>
+                <p className="text-xs text-destructive-text">{vaultError}</p>
               ) : null}
               <DialogFooter>
                 <Button

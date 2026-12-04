@@ -150,7 +150,7 @@
 }
 
 .cnv-verification[data-state="verified"] {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 
 .cnv-verification[data-state="failed"] {
@@ -306,7 +306,7 @@
 }
 
 .cnv-module-state[data-state="fresh"] {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 
 .cnv-semantic {

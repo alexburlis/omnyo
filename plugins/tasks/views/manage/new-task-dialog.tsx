@@ -511,7 +511,7 @@ export function NewTaskDialog({
             </div>
           ) : null}
           {hasOversized ? (
-            <p className="mt-2 shrink-0 text-xs text-destructive">
+            <p className="mt-2 shrink-0 text-xs text-destructive-text">
               Remove attachments over the 25 MB limit before creating the task.
             </p>
           ) : null}
@@ -649,7 +649,7 @@ export function NewTaskDialog({
         {error || labels.error ? (
           <p
             role="alert"
-            className="shrink-0 px-4 pt-2 text-xs text-destructive"
+            className="shrink-0 px-4 pt-2 text-xs text-destructive-text"
           >
             {error ?? labels.error}
           </p>

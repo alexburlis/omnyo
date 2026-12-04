@@ -306,7 +306,7 @@ export function createDesktopWindowFactory(
 
       const browserWindow = args.browserWindowCreator.create(
         createWindowOptions({
-          backgroundColor: args.shouldUseDarkColors() ? "#151515" : "#ffffff",
+          backgroundColor: args.shouldUseDarkColors() ? "#0f1116" : "#ffffff",
           bounds: restoredState.bounds,
           icon: args.icon,
           isLinuxTransparent: args.isLinuxTransparent,

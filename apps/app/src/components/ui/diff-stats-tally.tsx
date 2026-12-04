@@ -18,7 +18,7 @@ export function DiffStatsTally({
   const showDeletions = !hideZero || deletions > 0;
 
   return (
-    <span className={cn("whitespace-nowrap", className)}>
+    <span className={cn("whitespace-nowrap tabular-nums", className)}>
       {showInsertions ? (
         <span className="text-diff-added">+{formatDiffCount(insertions)}</span>
       ) : null}

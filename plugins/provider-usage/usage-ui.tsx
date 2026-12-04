@@ -71,11 +71,11 @@ export function usageValueToneClass(
   if (usedPercent >= 95) {
     return variant === "settings"
       ? "text-destructive-text"
-      : "text-destructive";
+      : "text-destructive-text";
   }
 
   if (usedPercent >= 80) {
-    return variant === "settings" ? "text-warning-text" : "text-warning";
+    return variant === "settings" ? "text-warning-text" : "text-warning-text";
   }
 
   return variant === "settings"

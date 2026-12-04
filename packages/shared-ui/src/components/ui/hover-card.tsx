@@ -17,7 +17,7 @@ const HoverCardContent = React.forwardRef<
     align={align}
     sideOffset={sideOffset}
     className={cn(
-      "z-50 w-64 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none origin-(--radix-hover-card-content-transform-origin)",
+      "z-50 w-64 rounded-xl bg-(--material-raised) p-4 text-popover-foreground shadow-(--material-shadow-raised) outline-none origin-(--radix-hover-card-content-transform-origin)",
       FLOATING_POPOVER_MOTION,
       className,
     )}

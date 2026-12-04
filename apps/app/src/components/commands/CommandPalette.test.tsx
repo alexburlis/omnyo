@@ -728,8 +728,8 @@ describe("CommandPalette", () => {
     expectClasses(
       screen.getByTestId("command-palette"),
       "max-w-[640px]",
-      "shadow-lg",
-      "sm:rounded-xl",
+      "rounded-2xl",
+      "shadow-(--material-shadow-float)",
     );
     expectClasses(searchField().closest("[data-palette-input-frame]"), "h-10");
     expectNoClasses(

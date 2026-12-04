@@ -505,7 +505,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 <button
                   type="button"
                   onClick={() => openChannelDetails("about")}
-                  className="block text-left text-[11px] text-muted-foreground/75 transition-colors hover:text-foreground"
+                  className="block text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                 >
                   Add a topic
                 </button>
@@ -642,7 +642,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             {panelError ? (
               <div
                 role="alert"
-                className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
               >
                 <span>{panelError}</span>
                 <button
@@ -953,7 +953,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             </div>
             <div className="space-y-4">
               {channelDetailsError ? (
-                <p className="text-xs text-destructive" role="alert">
+                <p className="text-xs text-destructive-text" role="alert">
                   {channelDetailsError}
                 </p>
               ) : null}
@@ -1215,7 +1215,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           </div>
                           <button
                             type="button"
-                            className="shrink-0 text-muted-foreground hover:text-destructive"
+                            className="shrink-0 text-muted-foreground hover:text-destructive-text"
                             onClick={() => {
                               const channelId = activeChannel.id;
                               const bookmarkId = bm.id;

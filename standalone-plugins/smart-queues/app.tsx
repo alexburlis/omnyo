@@ -26,7 +26,7 @@ function renderBody(
       return <p role="status">Loading routes…</p>;
     case "load_failed":
       return (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {state.error}
         </p>
       );
@@ -34,7 +34,7 @@ function renderBody(
       return (
         <>
           {state.actionError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive-text">
               {state.actionError}
             </p>
           ) : null}

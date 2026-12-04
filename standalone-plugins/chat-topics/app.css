@@ -509,7 +509,7 @@
   color: var(--foreground);
 }
 .ct-row[data-state="run"] .ct-row-title {
-  color: color-mix(in oklab, var(--foreground) 64%, transparent);
+  color: var(--muted-foreground);
 }
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
@@ -689,7 +689,7 @@
   font-weight: 650;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: color-mix(in oklab, var(--foreground) 82%, transparent);
+  color: var(--foreground);
 }
 .ct-dot-count[data-wide="true"] {
   font-size: 7.5px;
@@ -707,7 +707,7 @@
 .ct-dot-check {
   width: 7px;
   height: 7px;
-  color: var(--success);
+  color: var(--success-foreground);
 }
 .ct-dot[data-dot="done"] .ct-dot-check {
   opacity: 1;
@@ -2355,7 +2355,7 @@
 .ct-section[data-section="failed"] .ct-section-name,
 .ct-roll-item[data-state="failed"],
 .ct-tags-error {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 .ct-row:has(> [data-chat-selected="true"]),

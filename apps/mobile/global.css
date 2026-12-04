@@ -42,10 +42,12 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-text: var(--destructive-text);
   --color-attention: var(--attention);
+  --color-attention-text: var(--attention-text);
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-surface-elevated: var(--surface-elevated);
   --color-diff-added: var(--diff-added);
   --color-pr-merged: var(--pr-merged);
   --color-brand-discord: var(--brand-discord);

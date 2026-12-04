@@ -173,7 +173,7 @@ export function TerminalOutputBlock({
         {exitCode !== null ? (
           <span
             className={
-              exitCode === 0 ? "text-success" : "text-destructive-text"
+              exitCode === 0 ? "text-success-foreground" : "text-destructive-text"
             }
           >
             exit code {exitCode}

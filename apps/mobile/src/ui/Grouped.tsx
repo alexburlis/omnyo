@@ -199,17 +199,38 @@ export interface GroupedSectionProps {
   testID?: string;
 }
 
-function rowTextInset(child: ReactNode): number {
+export type GroupedRowInset = "badge" | "leading" | number;
+
+const BADGE_ROW_TEXT_INSET =
+  GROUPED_ROW_PADDING_X + ICON_BADGE_SIZE + GROUPED_ROW_GAP;
+
+const LEADING_ROW_TEXT_INSET =
+  GROUPED_ROW_PADDING_X + LIST_ROW_ICON_SIZE + GROUPED_ROW_GAP;
+
+export function rowTextInset(child: ReactNode): number {
   if (!isValidElement<{ badge?: unknown; leading?: unknown }>(child)) {
     return GROUPED_ROW_PADDING_X;
   }
 
-  if (child.props.badge) {
-    return GROUPED_ROW_PADDING_X + ICON_BADGE_SIZE + GROUPED_ROW_GAP;
+  const declaredInset =
+    typeof child.type === "function" ||
+    (typeof child.type === "object" && child.type !== null)
+      ? (child.type as { rowInset?: GroupedRowInset }).rowInset
+      : undefined;
+
+  if (typeof declaredInset === "number") {
+    return declaredInset;
   }
 
-  if (child.props.leading !== undefined && child.props.leading !== null) {
-    return GROUPED_ROW_PADDING_X + LIST_ROW_ICON_SIZE + GROUPED_ROW_GAP;
+  if (declaredInset === "badge" || child.props.badge) {
+    return BADGE_ROW_TEXT_INSET;
+  }
+
+  if (
+    declaredInset === "leading" ||
+    (child.props.leading !== undefined && child.props.leading !== null)
+  ) {
+    return LEADING_ROW_TEXT_INSET;
   }
 
   return GROUPED_ROW_PADDING_X;

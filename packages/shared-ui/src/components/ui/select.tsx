@@ -434,7 +434,7 @@ const SelectContent = React.forwardRef<
         ref={compact === null ? ref : undefined}
         {...scopeProps}
         className={cn(
-          "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md",
+          "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-xl bg-(--material-raised) text-popover-foreground shadow-(--material-shadow-raised)",
           FLOATING_MENU_MOTION,
           position === "popper" &&
             "origin-(--radix-select-content-transform-origin) data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
@@ -540,7 +540,7 @@ const SelectItem = React.forwardRef<
           onClick={onClick}
           onKeyDown={onKeyDown}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            "relative flex w-full cursor-default select-none items-center rounded-lg py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
             className,
           )}
           {...props}
@@ -572,7 +572,7 @@ const SelectItem = React.forwardRef<
         data-text-value={textValue}
         tabIndex={disabled ? undefined : 0}
         className={cn(
-          "relative flex w-full cursor-default select-none items-center rounded-sm py-2 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+          "relative flex w-full cursor-default select-none items-center rounded-lg py-2 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
           LIST_HOVER_TRANSITION,
           className,
         )}
@@ -617,7 +617,7 @@ const SelectSeparator = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Separator>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
 >(({ className, ...props }, ref) => {
-  const separatorClassName = cn("-mx-1 my-1 h-px bg-border", className);
+  const separatorClassName = cn("mx-2 my-1 h-px bg-border-hairline", className);
 
   if (useCompactSelectList() === null) {
     return (

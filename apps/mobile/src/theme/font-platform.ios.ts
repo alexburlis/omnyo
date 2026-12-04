@@ -14,4 +14,4 @@ export const SANS_WEIGHTS: Record<FontWeightName, FontWeightValue> = {
   bold: "700",
 };
 
-export const MONO_FAMILY: string = "Menlo";
+export const MONO_FAMILY: string = "ui-monospace";

@@ -138,10 +138,19 @@ describe("generate-native-theme", () => {
       describe(`${id} ${mode}`, () => {
         const tokens = nativeThemes[id][mode];
 
-        it("keeps card and popover flush with the canvas", () => {
+        it("keeps card flush and lifts dark floating surfaces", () => {
           expect(tokens.card).toBe(tokens.canvas);
-          expect(tokens.popover).toBe(tokens.canvas);
           expect(tokens.background).toBe(tokens.canvas);
+
+          if (mode === "light") {
+            expect(tokens.popover).toBe(tokens.canvas);
+            expect(tokens.surfaceElevated).toBe(tokens.canvas);
+          } else {
+            expect(contrastFromCanvas(tokens, "popover")).toBeGreaterThan(0);
+            expect(
+              contrastFromCanvas(tokens, "surfaceElevated"),
+            ).toBeGreaterThan(contrastFromCanvas(tokens, "popover"));
+          }
         });
 
         it("orders the ink ramp: sidebar < fills < border <= input", () => {

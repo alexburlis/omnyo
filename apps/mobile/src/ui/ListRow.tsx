@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { useTheme } from "@/theme/ThemeProvider";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
@@ -50,6 +50,7 @@ export function ListRow({
   testID,
 }: ListRowProps) {
   const { tokens } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const titleColor = destructive ? tokens.destructiveText : tokens.foreground;
 
   return (
@@ -69,7 +70,7 @@ export function ListRow({
       <View className="min-w-0 flex-1">
         <Text
           variant="bodyLarge"
-          numberOfLines={1}
+          numberOfLines={fontScale > 1 ? undefined : 1}
           style={{ color: titleColor }}
         >
           {title}

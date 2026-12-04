@@ -208,7 +208,7 @@ export function ArchiveRow({
       aria-label={readyLabel}
       className={`${className} grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl bg-surface-recessed py-3 pr-2.5 pl-3.5`}
     >
-      <span className="grid h-5 place-items-center text-success" aria-hidden="true">
+      <span className="grid h-5 place-items-center text-success-foreground" aria-hidden="true">
         <Icon name="CircleCheck" className="size-[15px]" />
       </span>
       <div className="min-w-0">

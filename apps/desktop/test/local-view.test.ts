@@ -104,7 +104,7 @@ describe("local desktop views", () => {
     });
 
     expect(actionHtml).toContain(
-      '<div class="actions"><button type="button" data-startup-action="retry">Try again</button><button type="button" data-startup-action="choose-server">Choose server…</button></div>',
+      '<div class="actions"><button type="button" class="primary" data-startup-action="retry">Try again</button><button type="button" class="secondary" data-startup-action="choose-server">Choose server…</button></div>',
     );
     expect(fatalHtml).not.toContain("<button");
   });

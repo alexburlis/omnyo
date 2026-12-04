@@ -772,7 +772,7 @@ function CodeContent({ body, language }: { body: string; language: string | null
               key={index}
               className={
                 row.startsWith("+")
-                  ? "text-success"
+                  ? "text-success-foreground"
                   : row.startsWith("-")
                     ? "text-destructive-text"
                     : ""

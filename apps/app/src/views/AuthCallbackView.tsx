@@ -22,7 +22,7 @@ export function AuthCallbackView() {
       <div className="w-full max-w-sm rounded-lg border border-border bg-card px-4 py-3">
         <div className="flex items-center gap-2">
           {status === "error" ? (
-            <Icon name="CircleX" className="size-4 shrink-0 text-destructive" />
+            <Icon name="CircleX" className="size-4 shrink-0 text-destructive-text" />
           ) : (
             <Icon name="CircleCheck" className="size-4 shrink-0" />
           )}

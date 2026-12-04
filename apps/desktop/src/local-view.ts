@@ -62,8 +62,8 @@ function renderErrorView(viewModel: StartupErrorViewModel): string {
 
   const buttons = viewModel.actions
     .map(
-      (action) =>
-        `<button type="button" data-startup-action="${action.id}">${escapeHtmlText(action.label)}</button>`,
+      (action, index) =>
+        `<button type="button" class="${index === 0 ? "primary" : "secondary"}" data-startup-action="${action.id}">${escapeHtmlText(action.label)}</button>`,
     )
     .join("");
 
@@ -159,18 +159,6 @@ function renderLocalView(viewModel: LocalViewModel): string {
       margin: 0;
     }
 
-    button {
-      background: CanvasText;
-      border: 0;
-      border-radius: 6px;
-      color: Canvas;
-      cursor: pointer;
-      font: inherit;
-      font-size: 14px;
-      font-weight: 600;
-      padding: 8px 14px;
-    }
-
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -178,9 +166,56 @@ function renderLocalView(viewModel: LocalViewModel): string {
       margin: 18px 0 0;
     }
 
-    .actions button + button {
-      background: color-mix(in srgb, CanvasText 10%, transparent);
+    .actions button {
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      height: 28px;
+      justify-content: center;
+      padding: 0 12px;
+      transition: background-color 150ms ease, opacity 150ms ease;
+    }
+
+    .actions button.primary {
+      background: AccentColor;
+      color: AccentColorText;
+    }
+
+    .actions button.primary:hover:not(:disabled) {
+      background: color-mix(in srgb, AccentColor 88%, CanvasText);
+    }
+
+    .actions button.primary:active:not(:disabled) {
+      background: color-mix(in srgb, AccentColor 92%, black);
+    }
+
+    .actions button.secondary {
+      background: color-mix(in srgb, CanvasText 8%, transparent);
+      box-shadow: inset 0 0 0 0.5px color-mix(in srgb, CanvasText 18%, transparent);
       color: CanvasText;
+    }
+
+    .actions button.secondary:hover:not(:disabled) {
+      background: color-mix(in srgb, CanvasText 14%, transparent);
+    }
+
+    .actions button.secondary:active:not(:disabled) {
+      background: color-mix(in srgb, CanvasText 20%, transparent);
+    }
+
+    .actions button:focus-visible {
+      outline: 3px solid color-mix(in srgb, AccentColor 50%, transparent);
+      outline-offset: 0;
+    }
+
+    .actions button:disabled {
+      cursor: default;
+      opacity: 0.5;
     }
 
     pre {

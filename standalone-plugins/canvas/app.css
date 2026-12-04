@@ -528,7 +528,7 @@
 }
 
 .cnv-state[data-state="done"] {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 
 .cnv-state[data-state="failed"],
@@ -1205,7 +1205,7 @@
 }
 
 .cnv-conversation :where(a[href^="#canvas-node-"]) {
-  color: var(--brand);
+  color: var(--canvas-accent, var(--timeline-accent));
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;

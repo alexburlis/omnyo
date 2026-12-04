@@ -4,9 +4,9 @@ import { cn } from "@/lib/utils";
 const STATUS_CLASS: Record<TaskStatus, string> = {
   backlog: "text-muted-foreground",
   todo: "text-muted-foreground",
-  in_progress: "text-attention",
+  in_progress: "text-attention-text",
   in_review: "text-timeline-accent",
-  done: "text-success",
+  done: "text-success-foreground",
   canceled: "text-muted-foreground",
 };
 

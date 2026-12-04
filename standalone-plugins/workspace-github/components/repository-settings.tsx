@@ -218,7 +218,7 @@ export function RepositorySettings() {
         onChange={(event) => setQuery(event.target.value)}
       />
       {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       )}

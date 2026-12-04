@@ -19,8 +19,8 @@
 
 :root {
   color-scheme: light;
-  --bg: oklch(1 0 0);
-  --ink: oklch(0.3211 0 0);
+  --bg: oklch(0.997 0.002 268);
+  --ink: oklch(0.3211 0.012 268);
   --dim: oklch(0.44 0 0);
   --subtle: oklch(0.5 0 0);
   --label-muted: color-mix(in oklch, var(--subtle) 90%, var(--bg));
@@ -52,8 +52,8 @@
 
 .dark {
   color-scheme: dark;
-  --bg: oklch(0.195 0 0);
-  --ink: oklch(0.81 0 0);
+  --bg: oklch(0.178 0.011 268);
+  --ink: oklch(0.897 0.01 267);
   --dim: oklch(0.75 0 0);
   --subtle: oklch(0.68 0 0);
   --label-muted: color-mix(in oklch, var(--subtle) 90%, var(--bg));
@@ -99,7 +99,7 @@
 
 html {
   overflow-x: clip;
-  scrollbar-gutter: stable both-edges;
+  scrollbar-gutter: stable;
 }
 
 body {

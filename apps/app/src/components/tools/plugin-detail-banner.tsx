@@ -6,8 +6,8 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 type PluginBannerTone = "destructive" | "warning" | "muted";
 
 const TONE_ICON: Record<PluginBannerTone, string> = {
-  destructive: "text-destructive",
-  warning: "text-warning",
+  destructive: "text-destructive-text",
+  warning: "text-warning-text",
   muted: "text-muted-foreground",
 };
 

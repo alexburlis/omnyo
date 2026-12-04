@@ -292,7 +292,7 @@ export function ProjectsSettingsSection() {
         }
       >
         {sidebarNavigationQuery.isError ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="text-sm text-destructive-text" role="alert">
             Couldn't load projects.
           </p>
         ) : projects === undefined ? (

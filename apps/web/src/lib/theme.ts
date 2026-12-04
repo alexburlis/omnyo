@@ -7,8 +7,8 @@ export const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 export const THEME_STORAGE_KEY = "omnyo.theme";
 
 export const THEME_COLORS: Readonly<Record<Theme, string>> = {
-  light: "#ffffff",
-  dark: "#151515",
+  light: "#f2f1ec",
+  dark: "#131312",
 };
 
 export const THEME_INIT = `(${themeInitSource})(${[

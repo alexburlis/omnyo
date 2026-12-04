@@ -296,7 +296,7 @@ export function NewProjectDialog({
           </Field>
         </div>
         {error ? (
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="text-xs text-destructive-text">
             {error}
           </p>
         ) : null}

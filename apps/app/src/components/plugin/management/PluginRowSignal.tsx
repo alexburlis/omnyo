@@ -102,7 +102,7 @@ export function PluginRowSignalView({
                 ? "size-4 bg-card ring-2 ring-card hover:bg-card"
                 : "size-7",
               signal.tone === "error"
-                ? "text-destructive hover:text-destructive"
+                ? "text-destructive-text hover:text-destructive-text"
                 : signal.tone === "warning"
                   ? "text-warning-text hover:text-warning-text"
                   : "text-muted-foreground hover:text-muted-foreground",

@@ -27,7 +27,7 @@ const isDevApp = Constants.expoConfig?.extra?.omnyoMobileVariant === "dev";
 const launchArt =
   Appearance.getColorScheme() === "dark"
     ? {
-        background: Platform.OS === "android" ? "#151515" : "#000000",
+        background: Platform.OS === "android" ? "#0f1116" : "#000000",
         logo: isDevApp ? splashLogoDev : splashLogoDark,
       }
     : { background: "#ffffff", logo: isDevApp ? splashLogoDev : splashLogo };

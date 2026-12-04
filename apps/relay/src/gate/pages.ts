@@ -1,7 +1,7 @@
 import { escapeHtml } from "../account/html.js";
 
 const GATE_STYLE = `
-  :root{--canvas:oklch(1 0 0);--ink:oklch(0.3211 0 0);
+  :root{--canvas:oklch(0.997 0.002 268);--ink:oklch(0.3211 0.012 268);
     --muted:color-mix(in oklch,var(--ink) 55%,var(--canvas));
     --subtle:color-mix(in oklch,var(--ink) 40%,var(--canvas));
     --border:color-mix(in oklch,var(--ink) 14%,var(--canvas));
@@ -9,7 +9,7 @@ const GATE_STYLE = `
     --warn:oklch(0.72 0.15 66);
     --warn-bg:color-mix(in oklch,var(--warn) 14%,var(--canvas));
     --warn-border:color-mix(in oklch,var(--warn) 38%,var(--canvas));}
-  @media (prefers-color-scheme:dark){:root{--canvas:oklch(0.195 0 0);--ink:oklch(0.81 0 0)}}
+  @media (prefers-color-scheme:dark){:root{--canvas:oklch(0.178 0.011 268);--ink:oklch(0.897 0.01 267)}}
   *{box-sizing:border-box}
   body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;
     background:var(--canvas);color:var(--ink);
@@ -41,6 +41,7 @@ export function gatePage(cardBody: string, options: GatePageOptions): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 ${refresh}<title>Omnyo</title><style>${GATE_STYLE}</style></head>
 <body><div class="wrap"><div class="brand">Omnyo</div><div class="card">${cardBody}</div></div></body></html>`,
     {

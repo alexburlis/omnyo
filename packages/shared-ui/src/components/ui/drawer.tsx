@@ -69,14 +69,14 @@ const DrawerContent = React.forwardRef<
       ref={ref}
       {...usePortalScopeProps()}
       className={cn(
-        "fixed inset-x-0 bottom-0 z-50 mt-24 flex max-h-[85dvh] flex-col rounded-t-xl border bg-background",
+        "fixed inset-x-0 bottom-0 z-50 mt-24 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-elevated shadow-[0_-12px_36px_-8px_color-mix(in_oklab,var(--ink)_18%,transparent),0_-2px_10px_-2px_color-mix(in_oklab,var(--ink)_8%,transparent)] dark:shadow-(--material-shadow-float)",
         DRAWER_SHEET_TIMING_CLASS,
         "motion-reduce:data-[state=open]:[animation-name:fadeIn]! motion-reduce:data-[state=closed]:[animation-name:fadeOut]!",
         className,
       )}
       {...props}
     >
-      <DrawerPrimitive.Handle className="mx-auto mt-3 mb-1 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/20" />
+      <DrawerPrimitive.Handle className="mx-auto mt-3 mb-1 h-[5px] w-9 shrink-0 rounded-full bg-foreground/30 dark:bg-foreground/40" />
       {children}
     </DrawerPrimitive.Content>
   </DrawerPortal>

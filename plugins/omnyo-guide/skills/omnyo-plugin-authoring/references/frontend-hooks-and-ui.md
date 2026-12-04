@@ -312,7 +312,7 @@ payloads in params.
 
 Styling: Tailwind classes compile against the host theme's live CSS
 variables — use host token classes (`bg-card`, `text-foreground`,
-`text-muted-foreground`, `border-border`, `text-destructive`, …). Never
+`text-muted-foreground`, `border-border`, `text-destructive-text`, …). Never
 define custom `@theme` colors and never hand-set `oklch(...)`/gray
 literals: the build's Tailwind pass emits default-theme utilities only, and
 hardcoded colors break custom palettes.

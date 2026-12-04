@@ -155,14 +155,7 @@
 
 .omnyo-inline-comparison__swatch[data-series="1"],
 .omnyo-inline-comparison__bar[data-series="1"] .omnyo-inline-comparison__fill {
-  background-color: color-mix(in srgb, var(--foreground) 85%, var(--accent));
-  background-image: repeating-linear-gradient(
-    135deg,
-    transparent 0,
-    transparent 3px,
-    color-mix(in srgb, var(--accent) 65%, transparent) 3px,
-    color-mix(in srgb, var(--accent) 65%, transparent) 5px
-  );
+  background-color: color-mix(in oklab, var(--ink) 45%, transparent);
 }
 
 .omnyo-inline-comparison__bar:focus-visible {

@@ -75,7 +75,7 @@ export function VoiceInputButton({
                 {visibleWarning ? (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute bottom-0 right-0 flex size-4 items-center justify-center rounded-full bg-background text-destructive"
+                    className="pointer-events-none absolute bottom-0 right-0 flex size-4 items-center justify-center rounded-full bg-background text-destructive-text"
                   >
                     <Icon name="AlertTriangle" className="size-3" />
                   </span>

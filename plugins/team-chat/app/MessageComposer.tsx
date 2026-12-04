@@ -681,7 +681,7 @@ export const MessageComposer = memo(function MessageComposer({
       {sendError ? (
         <div
           role="alert"
-          className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+          className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-text"
         >
           <span>{sendError}</span>
           <Button
@@ -754,7 +754,7 @@ export const MessageComposer = memo(function MessageComposer({
                     %
                   </p>
                 ) : up.status === "error" ? (
-                  <p className="text-[10px] text-destructive">
+                  <p className="text-[10px] text-destructive-text">
                     {up.errorMessage ?? "Failed"}
                   </p>
                 ) : (

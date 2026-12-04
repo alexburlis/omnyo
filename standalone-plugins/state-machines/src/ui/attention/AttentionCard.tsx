@@ -179,7 +179,7 @@ function StopRunAction({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {control.error === null ? null : (
-        <span className="text-xs text-destructive" role="status">
+        <span className="text-xs text-destructive-text" role="status">
           {control.error.message}
         </span>
       )}

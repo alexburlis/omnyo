@@ -308,8 +308,8 @@ export function WorkflowDraftReader({
                   className={cn(
                     "size-3.5",
                     draft.review.outcome === "rejected"
-                      ? "text-destructive"
-                      : "text-success",
+                      ? "text-destructive-text"
+                      : "text-success-foreground",
                   )}
                   aria-hidden
                 />

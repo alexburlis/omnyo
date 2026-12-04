@@ -67,7 +67,7 @@ export function messageFor(key: string | null | undefined): string | null {
 
 const STYLE = `
 :root { color-scheme: light dark; --ink: #1d1d1f; --canvas: #fbfbfd; --surface: #ffffff; --line: #d9d9de; --muted: #6e6e73; --accent: #2f5bea; --danger: #c4321b; --focus: #2f5bea; }
-@media (prefers-color-scheme: dark) { :root { --ink: #f2f2f5; --canvas: #141416; --surface: #1c1c1f; --line: #34343a; --muted: #a1a1a8; --accent: #7c9bff; --danger: #ff7a66; --focus: #7c9bff; } }
+@media (prefers-color-scheme: dark) { :root { --ink: #f2f2f5; --canvas: #0f1116; --surface: #181a20; --line: #34343a; --muted: #a1a1a8; --accent: #7c9bff; --danger: #ff7a66; --focus: #7c9bff; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }

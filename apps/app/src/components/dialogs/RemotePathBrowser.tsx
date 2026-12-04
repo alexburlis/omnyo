@@ -376,7 +376,7 @@ export function RemotePathBrowser({
             error,
             fallbackMessage: "Couldn't read this folder.",
           })}
-          messageClassName="break-words text-destructive"
+          messageClassName="break-words text-destructive-text"
           className="min-w-0 p-0"
         />
         <Button
@@ -712,7 +712,7 @@ export function RemotePathBrowser({
               </Button>
             </div>
             {editor.error ? (
-              <p role="alert" className="text-xs text-destructive">
+              <p role="alert" className="text-xs text-destructive-text">
                 {editor.error}
               </p>
             ) : null}

@@ -428,7 +428,7 @@ const ChatRow = memo(function ChatRow({
         {rowFailure !== null ? (
           <span
             role="alert"
-            className="inline-flex shrink-0 text-destructive"
+            className="inline-flex shrink-0 text-destructive-text"
             data-ct-trailing=""
             title={rowFailure}
             aria-label={rowFailure}

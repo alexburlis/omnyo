@@ -79,7 +79,6 @@ import MailOpen01Icon from "@hugeicons/core-free-icons/MailOpen01Icon";
 import Menu02Icon from "@hugeicons/core-free-icons/Menu02Icon";
 import MessageAdd02Icon from "@hugeicons/core-free-icons/MessageAdd02Icon";
 import Mic02Icon from "@hugeicons/core-free-icons/Mic02Icon";
-import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
 import MoveToIcon from "@hugeicons/core-free-icons/MoveToIcon";
 import News01Icon from "@hugeicons/core-free-icons/News01Icon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
@@ -324,7 +323,6 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   MailOpen: MailOpen01Icon,
   Maximize2: ExpandIcon,
   Mic: Mic02Icon,
-  Minus: MinusSignIcon,
   Minimize2: CollapseIcon,
   MoveTo: MoveToIcon,
   NewTab: DashedLine02Icon,

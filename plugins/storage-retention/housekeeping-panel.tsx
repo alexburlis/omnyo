@@ -142,7 +142,7 @@ export function HousekeepingPanel({
       {open && (
         <div className="space-y-3">
           {error !== null && (
-            <div role="alert" className="space-y-2 text-sm text-destructive">
+            <div role="alert" className="space-y-2 text-sm text-destructive-text">
               <p>{error}</p>
               <Button
                 variant="outline"
@@ -162,7 +162,7 @@ export function HousekeepingPanel({
             <p
               key={failure.hostId}
               role="alert"
-              className="break-words text-xs text-destructive"
+              className="break-words text-xs text-destructive-text"
             >
               {machineName(failure.hostId)}: {failure.message}
             </p>

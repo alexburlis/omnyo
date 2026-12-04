@@ -14,6 +14,7 @@ export const solarizedThemeCss = `
   --warning: #cb4b16;
   --warning-text: #a53c12;
   --attention: #b58900;
+  --attention-text: #7a5c00;
   --success: #718c00;
   --diff-added: #718c00;
   --diff-removed: #dc322f;
@@ -60,10 +61,11 @@ export const solarizedThemeCss = `
   --timeline-accent: #2aa198;
   --file-accent: var(--timeline-accent);
   --destructive: #dc322f;
-  --destructive-text: #e8645f;
+  --destructive-text: #f0746f;
   --warning: #cb4b16;
   --warning-text: #e07a4e;
   --attention: #b58900;
+  --attention-text: #d4a61e;
   --success: #859900;
   --diff-added: #859900;
   --diff-removed: #dc322f;

@@ -1623,7 +1623,7 @@ describe("ThreadRow", () => {
       .getByRole("link", { name: /^Open / })
       .closest("[data-sidebar-rename-row]");
 
-    expect(row?.classList.contains("opacity-70")).toBe(dimmed);
+    expect(row?.classList.contains("opacity-70")).toBe(false);
     expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(dimmed);
   });
 

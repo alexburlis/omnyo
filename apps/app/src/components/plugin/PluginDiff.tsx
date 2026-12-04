@@ -22,7 +22,7 @@ export function PluginDiff({
     return (
       <pre
         className={cn(
-          "overflow-x-auto px-3 py-2 font-mono text-xs leading-5 text-foreground/80",
+          "overflow-x-auto px-3 py-2 font-mono text-xs leading-5 text-foreground",
           className,
         )}
       >

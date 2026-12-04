@@ -569,7 +569,7 @@
   height: 10px;
   font-size: 8px;
   line-height: 10px;
-  color: var(--success);
+  color: var(--success-foreground);
   background: var(--stats-fabric-canvas);
 }
 .stats-facet-footer {

@@ -12,7 +12,7 @@ const Checkbox = React.forwardRef<
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(
-      `peer size-4 shrink-0 rounded-sm border border-input shadow-xs transition-colors duration-(--motion-duration-base) ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-background`,
+      `group peer size-4 shrink-0 rounded-sm border border-input shadow-xs transition-colors duration-(--motion-duration-base) ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-background data-[state=indeterminate]:border-foreground data-[state=indeterminate]:bg-foreground data-[state=indeterminate]:text-background`,
       className,
     )}
     {...props}
@@ -21,7 +21,14 @@ const Checkbox = React.forwardRef<
       forceMount
       className="flex items-center justify-center text-current transition-[opacity,scale] duration-(--motion-duration-base) ease-(--motion-ease-snappy) motion-reduce:transition-opacity data-[state=unchecked]:scale-95 data-[state=unchecked]:opacity-0"
     >
-      <Icon name="Check" className="size-3.5" />
+      <Icon
+        name="Check"
+        className="size-3.5 group-data-[state=indeterminate]:hidden"
+      />
+      <Icon
+        name="Minus"
+        className="hidden size-3.5 group-data-[state=indeterminate]:block"
+      />
     </CheckboxPrimitive.Indicator>
   </CheckboxPrimitive.Root>
 ));

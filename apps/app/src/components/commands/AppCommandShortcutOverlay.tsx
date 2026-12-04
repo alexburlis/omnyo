@@ -948,7 +948,7 @@ function ShortcutEditorPopover({
         )}
       </div>
       {error !== null ? (
-        <p className="mt-2 text-xs text-destructive" role="alert">
+        <p className="mt-2 text-xs text-destructive-text" role="alert">
           {error}
         </p>
       ) : null}

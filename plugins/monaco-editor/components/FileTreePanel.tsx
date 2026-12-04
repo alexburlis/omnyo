@@ -467,7 +467,7 @@ function Message({
     <p
       className={cn(
         "px-3 py-2 text-sm",
-        tone === "error" ? "text-destructive" : "text-muted-foreground",
+        tone === "error" ? "text-destructive-text" : "text-muted-foreground",
       )}
     >
       {children}

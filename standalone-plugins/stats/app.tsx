@@ -429,7 +429,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
         </nav>
         <div className="h-6 overflow-hidden -my-2 text-xs" aria-live="polite">
           {(error || liveError || report?.health.error) && (
-            <p role="alert" className="line-clamp-2 text-sm text-destructive">
+            <p role="alert" className="line-clamp-2 text-sm text-destructive-text">
               {error ?? liveError ?? report?.health.error}
             </p>
           )}

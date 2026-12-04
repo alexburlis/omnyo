@@ -15,12 +15,12 @@ export function DialogStage({ className, children }: DialogStageProps) {
     <DialogPrimitive.Root open onOpenChange={noop}>
       <div
         className={cn(
-          "relative grid w-full max-w-lg grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border bg-background p-6 shadow-lg",
+          "relative grid w-full max-w-lg grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float)",
           className,
         )}
       >
         {children}
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
+        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
           <Icon name="X" className="h-4 w-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

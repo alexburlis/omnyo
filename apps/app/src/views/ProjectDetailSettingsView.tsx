@@ -316,7 +316,7 @@ export function ProjectDetailSettingsView() {
   if (sidebarNavigationQuery.isError || hostsQuery.isError) {
     return (
       <LoadingShell>
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-sm text-destructive-text" role="alert">
           Couldn't load this project.
         </p>
       </LoadingShell>
@@ -485,7 +485,7 @@ export function ProjectDetailSettingsView() {
           description={DEFAULTS_DESCRIPTION}
         >
           {defaultsQuery.isError ? (
-            <p className="text-sm text-destructive" role="alert">
+            <p className="text-sm text-destructive-text" role="alert">
               Couldn't load thread defaults.
             </p>
           ) : defaultsQuery.isPending ? (

@@ -593,7 +593,7 @@ function SaveFeedback({ status }: { status: SaveStatus }) {
     case "saved":
       return (
         <p role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Icon name="CircleCheck" aria-hidden="true" className="size-4 text-success" />
+          <Icon name="CircleCheck" aria-hidden="true" className="size-4 text-success-foreground" />
           Defaults saved.
         </p>
       );

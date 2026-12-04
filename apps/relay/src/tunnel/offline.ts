@@ -16,7 +16,7 @@ const OFFLINE_PAGE = `<!doctype html>
 <title>Server offline</title>
 <style>
 :root { color-scheme: light dark; --canvas: #f7f7f5; --ink: #1c1c1a; --muted: #5f5f5a; }
-@media (prefers-color-scheme: dark) { :root { --canvas: #161615; --ink: #ececea; --muted: #a3a39e; } }
+@media (prefers-color-scheme: dark) { :root { --canvas: #0f1116; --ink: #ececea; --muted: #a3a39e; } }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 28rem; padding: 0 16px; text-align: center; }
 h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
@@ -71,7 +71,7 @@ const TEAM_SERVER_TOO_OLD_PAGE = `<!doctype html>
 <title>Team server needs an update</title>
 <style>
 :root { color-scheme: light dark; --canvas: #f7f7f5; --ink: #1c1c1a; --muted: #5f5f5a; }
-@media (prefers-color-scheme: dark) { :root { --canvas: #161615; --ink: #ececea; --muted: #a3a39e; } }
+@media (prefers-color-scheme: dark) { :root { --canvas: #0f1116; --ink: #ececea; --muted: #a3a39e; } }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 28rem; padding: 0 16px; text-align: center; }
 h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }

@@ -530,7 +530,7 @@ function AutosavingPluginSetting({
           onChange={changeDraft}
         />
         {saveError !== null ? (
-          <p id={messageId} className="text-xs text-destructive" role="alert">
+          <p id={messageId} className="text-xs text-destructive-text" role="alert">
             {saveError}
           </p>
         ) : null}

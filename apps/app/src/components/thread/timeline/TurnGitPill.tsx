@@ -85,7 +85,7 @@ function PillPush({ label }: { label: string }) {
     <span className="inline-flex min-w-0 items-center gap-1">
       <Icon
         name="ArrowUp"
-        className="size-3 shrink-0 text-success"
+        className="size-3 shrink-0 text-success-foreground"
         aria-hidden="true"
       />
       <span className="truncate">{label}</span>
@@ -214,7 +214,7 @@ function TurnGitPushRow({ activity, push }: TurnGitPushRowProps) {
       <div className="flex min-w-0 items-center gap-1.5">
         <Icon
           name="ArrowUp"
-          className="size-3 shrink-0 text-success"
+          className="size-3 shrink-0 text-success-foreground"
           aria-hidden="true"
         />
         <span className="shrink-0 font-mono text-foreground">

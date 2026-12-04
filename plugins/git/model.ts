@@ -16,7 +16,7 @@ export type ReadyThreadGit = Extract<
 export type GitTone = "success" | "warning" | "danger" | "merged" | "muted";
 
 export const GIT_TONE_TEXT_CLASS: Record<GitTone, string> = {
-  success: "text-success",
+  success: "text-success-foreground",
   warning: "text-warning-text",
   danger: "text-destructive-text",
   merged: "text-pr-merged",

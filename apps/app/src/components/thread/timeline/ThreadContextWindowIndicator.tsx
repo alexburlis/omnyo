@@ -53,7 +53,7 @@ export function ThreadContextWindowCard({
 
   const toneClass =
     usedPercent >= 90
-      ? "text-destructive"
+      ? "text-destructive-text"
       : usedPercent >= 75
         ? "text-warning-text"
         : "text-muted-foreground";
@@ -221,7 +221,7 @@ export function ThreadContextWindowIndicator({
 
   const toneClass =
     usedPercent >= 90
-      ? "text-destructive"
+      ? "text-destructive-text"
       : usedPercent >= 75
         ? "text-warning-text"
         : "text-muted-foreground";

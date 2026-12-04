@@ -241,7 +241,7 @@ function BrowserChrome({
                 name="Lock"
                 className={cn(
                   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
-                  "text-success",
+                  "text-success-foreground",
                 )}
                 aria-label="Secure connection"
               />
@@ -250,7 +250,7 @@ function BrowserChrome({
                 name="AlertTriangle"
                 className={cn(
                   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
-                  "text-warning",
+                  "text-warning-text",
                 )}
                 aria-label="Connection not secure"
               />

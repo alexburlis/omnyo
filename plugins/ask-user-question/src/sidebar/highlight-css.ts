@@ -18,12 +18,12 @@ export const HIGHLIGHT_CSS = `
   --needs-you-rail-width: 2px;
   --needs-you-rail: var(--subtle-foreground);
   --needs-you-tint: transparent;
-  --needs-you-working-opacity: 0.55;
+  --needs-you-working-color: var(--muted-foreground);
 }
 
 html[data-needs-you-intensity="bold"] {
   --needs-you-rail-width: 4px;
-  --needs-you-working-opacity: 0.4;
+  --needs-you-working-color: var(--subtle-foreground);
 }
 
 /* Queued first: the per-thread states below override it on the rare row that
@@ -132,22 +132,17 @@ html[data-needs-you-intensity="bold"] ${ROW}:has(${A}[data-needs-you="unread-suc
 }
 
 /* "Still working" — the one state that wants nothing from you. It gets no rail,
-   no tint and no recoloured indicator: it is drawn by taking contrast AWAY, so
-   the handful of rows that do want you stand out against the ones that are
-   simply busy. Omnyo's own spinner keeps saying what the row is doing.
-
-   Opacity, not a grey colour, because the row's content is a title, a
-   cross-project icon and a collapse chevron in three different tokens; fading
-   the group keeps their relationships and needs no per-element palette. It is
-   applied to the content span only — not the row — so the trailing indicator
-   stays crisp and Omnyo's hover/selected background is untouched underneath.
+   no tint and no recoloured indicator: it is drawn by shifting title contrast
+   through colour tokens (never opacity), so the handful of rows that do want
+   you stand out against the ones that are simply busy while keeping WCAG AA
+   legibility. Omnyo's own spinner keeps saying what the row is doing.
 
    Like the tint, it steps aside while Omnyo is painting the row itself: the row
    you are hovering, the thread you have open and the row whose menu is open
    read at full strength, so dimming never fights Omnyo's own feedback or makes the
    thread you are reading look disabled. */
 ${ROW}:has(${A}[data-needs-you="working"])${NOT_APP_BACKGROUND} ${CONTENT} {
-  opacity: var(--needs-you-working-opacity);
+  color: var(--needs-you-working-color);
 }
 
 /* A callback remains in progress without claiming the agent is executing.

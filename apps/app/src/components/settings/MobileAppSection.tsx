@@ -115,7 +115,7 @@ function MemberMobilePairingSection() {
           mobile app and receive push notifications.
         </p>
         {error ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="text-xs text-destructive-text" role="alert">
             {error}
           </p>
         ) : null}

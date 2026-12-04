@@ -269,10 +269,10 @@
   color: var(--muted-foreground);
 }
 .cg-row-status[data-tone="success"] {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 .cg-row-status[data-tone="error"] {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .cg-archive-suggestion {
   border-radius: 4px;

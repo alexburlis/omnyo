@@ -84,7 +84,7 @@ function PaletteFrame({ initialQuery }: { initialQuery: string }) {
 
   return (
     <div className="flex min-h-[560px] items-start justify-center p-10">
-      <div className="grid w-[640px] overflow-hidden rounded-xl border border-border bg-background shadow-lg">
+      <div className="grid w-[640px] overflow-hidden rounded-2xl bg-surface-elevated shadow-(--material-shadow-float)">
         <CommandPaletteBody
           actions={ACTIONS}
           installedPlugins={[]}

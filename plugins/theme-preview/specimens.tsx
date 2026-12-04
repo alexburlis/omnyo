@@ -91,7 +91,7 @@ const TONE_CLASSES: Record<Tone, string> = {
   outline: "border-border text-foreground",
   primary: "border-transparent bg-primary text-primary-foreground",
   secondary: "border-transparent bg-secondary text-secondary-foreground",
-  success: "border-transparent bg-success/15 text-success",
+  success: "border-transparent bg-success/15 text-success-foreground",
   warning: "border-transparent bg-warning/15 text-warning-text",
   destructive: "border-transparent bg-destructive/15 text-destructive-text",
   merged: "border-transparent bg-pr-merged/15 text-pr-merged",
@@ -799,7 +799,7 @@ export function OverlaySpecimens() {
           <DropdownMenuItem>Open in split</DropdownMenuItem>
           <DropdownMenuItem>Copy link</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-destructive focus:text-destructive">
+          <DropdownMenuItem className="text-destructive-text focus:text-destructive-text">
             Archive
           </DropdownMenuItem>
         </DropdownMenuContent>

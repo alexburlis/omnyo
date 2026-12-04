@@ -54,7 +54,7 @@ const TONE_BADGE_CLASS: Record<AppToastTone, string> = {
   error: "bg-destructive/10 text-destructive-text",
   loading: "bg-state-hover text-muted-foreground",
   message: "bg-state-hover text-muted-foreground",
-  success: "bg-success/12 text-success",
+  success: "bg-success/12 text-success-foreground",
   warning: "bg-warning/15 text-warning-text",
 };
 

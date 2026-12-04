@@ -79,9 +79,9 @@ function RunGlyph({ tone }: { tone: RunTone }) {
       }
       className={cn(
         "size-4",
-        tone === "ready" && "text-success",
-        tone === "failed" && "text-destructive",
-        tone === "partial" && "text-warning",
+        tone === "ready" && "text-success-foreground",
+        tone === "failed" && "text-destructive-text",
+        tone === "partial" && "text-warning-text",
         tone === "muted" && "text-muted-foreground",
       )}
       aria-hidden

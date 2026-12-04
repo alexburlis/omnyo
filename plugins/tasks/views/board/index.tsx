@@ -302,7 +302,7 @@ function WorkingAgentsChip({ threads }: { threads: TaskThread[] }) {
   if (threads.length === 0) return null;
 
   return (
-    <span className="flex min-w-0 items-center gap-1 font-medium text-success">
+    <span className="flex min-w-0 items-center gap-1 font-medium text-success-foreground">
       <TaskWorkingDot />
       <span className="truncate">
         {threads.length === 1

@@ -722,7 +722,7 @@ function AnnotationTabAction({
           state.active
             ? "bg-state-active text-foreground"
             : CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-          error !== null && "text-destructive",
+          error !== null && "text-destructive-text",
         )}
       >
         <Icon name="MessageSquarePlus" aria-hidden />
@@ -828,7 +828,7 @@ function AnnotationTabAction({
       {error !== null ? (
         <span
           role="alert"
-          className="max-w-64 truncate px-2 text-xs text-destructive"
+          className="max-w-64 truncate px-2 text-xs text-destructive-text"
           title={error}
         >
           {error}

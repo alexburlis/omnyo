@@ -38,7 +38,7 @@ describe("font platform modules", () => {
     expect(defaultPlatform.MONO_FAMILY).toBe("monospace");
   });
 
-  it("iOS leaves sans unset for the system font with exact weights, and uses Menlo for mono", () => {
+  it("iOS leaves sans unset for the system font with exact weights, and uses ui-monospace for mono", () => {
     for (const weight of WEIGHTS) {
       expect(iosPlatform.SANS_FAMILIES[weight]).toBeUndefined();
     }
@@ -49,7 +49,7 @@ describe("font platform modules", () => {
       semibold: "600",
       bold: "700",
     });
-    expect(iosPlatform.MONO_FAMILY).toBe("Menlo");
+    expect(iosPlatform.MONO_FAMILY).toBe("ui-monospace");
   });
 });
 

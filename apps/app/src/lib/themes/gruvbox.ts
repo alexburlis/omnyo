@@ -14,6 +14,7 @@ export const gruvboxThemeCss = `
   --warning: #d65d0e;
   --warning-text: #af3a03;
   --attention: #b57614;
+  --attention-text: #8f5900;
   --success: #79740e;
   --diff-added: #79740e;
   --diff-removed: #9d0006;
@@ -60,10 +61,11 @@ export const gruvboxThemeCss = `
   --timeline-accent: #83a598;
   --file-accent: var(--timeline-accent);
   --destructive: #fb4934;
-  --destructive-text: #fb4934;
+  --destructive-text: #ff7a68;
   --warning: #fe8019;
   --warning-text: #fe8019;
   --attention: #fabd2f;
+  --attention-text: #fabd2f;
   --success: #b8bb26;
   --diff-added: #b8bb26;
   --diff-removed: #fb4934;

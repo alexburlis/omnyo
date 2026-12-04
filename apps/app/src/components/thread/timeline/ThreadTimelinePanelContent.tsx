@@ -231,7 +231,7 @@ export function ThreadTimelinePanelContent({
       resolveMentionLink={resolveMentionLink}
       showOngoingIndicator={showOngoingIndicator && conversationActive}
       ongoingIndicatorLabel={ongoingIndicatorLabel}
-      timelineErrorClassName="mx-2 mt-4 text-destructive"
+      timelineErrorClassName="mx-2 mt-4 text-destructive-text"
       timelineRows={timelineRows}
       threadId={threadId}
       threadRuntimeDisplayStatus={displayStatus}

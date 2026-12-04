@@ -331,7 +331,7 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
         aria-describedby={undefined}
         compactContentClassName="h-[min(32rem,80dvh)]"
         overlayClassName="omnyo-spotlight-backdrop"
-        className={`omnyo-spotlight top-[12%] max-w-[640px] translate-y-0 gap-0 p-0 shadow-lg sm:rounded-xl ${isCompact ? "min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]" : ""}`}
+        className={`omnyo-spotlight top-[12%] max-w-[640px] translate-y-0 gap-0 p-0 ${isCompact ? "min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]" : ""}`}
         onCloseAutoFocus={handleCloseAutoFocus}
         onAfterCloseAutoFocus={handleAfterCloseAutoFocus}
         onKeyDownCapture={(event) => {

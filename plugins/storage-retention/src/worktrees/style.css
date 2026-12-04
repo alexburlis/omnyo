@@ -347,7 +347,7 @@
   background: color-mix(in oklab, var(--wt-purple) 9%, var(--canvas));
 }
 .wt-unavailable {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .wt-purge {
   border: 1px solid var(--border);
@@ -370,7 +370,7 @@
 }
 .wt-error {
   padding-block: 10px;
-  color: var(--destructive);
+  color: var(--destructive-text);
   overflow-wrap: anywhere;
 }
 .wt-issues {
@@ -479,7 +479,7 @@ details[open]
 }
 .wt-cleanup-kind {
   grid-row: span 2;
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .wt-cleanup-item strong {
   font-weight: 500;
@@ -674,10 +674,9 @@ details[open]
   max-width: 30%;
   min-width: 0;
   margin-inline-start: auto;
-  opacity: 0.72;
   font-size: 10px;
   line-height: 12px;
-  color: var(--muted-foreground);
+  color: var(--subtle-foreground);
 }
 .wt-sidebar-project-status button {
   display: flex;

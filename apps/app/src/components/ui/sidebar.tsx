@@ -680,8 +680,10 @@ const SidebarProvider = React.forwardRef<
                     } as React.CSSProperties
                   }
                   className={cn(
-                    "group/sidebar-wrapper flex h-full min-h-0 w-full pb-(--omnyo-app-footer-height) max-md:overflow-clip",
-                    isFramed && SIDEBAR_FRAME_CLASS,
+                    "group/sidebar-wrapper flex h-full min-h-0 w-full max-md:overflow-clip",
+                    isFramed
+                      ? SIDEBAR_FRAME_CLASS
+                      : "pb-(--omnyo-app-footer-height)",
                     className,
                   )}
                   ref={ref}

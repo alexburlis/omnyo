@@ -22,7 +22,7 @@ const Progress = React.forwardRef<
         PROGRESS_FILL_TRANSITION,
       )}
       style={{
-        transform: `scaleX(${Math.min(100, Math.max(0, value ?? 0)) / 100})`,
+        transform: `translateX(-${100 - Math.min(100, Math.max(0, value ?? 0))}%)`,
       }}
     />
   </ProgressPrimitive.Root>

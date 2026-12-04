@@ -95,11 +95,11 @@ type AppToastMethod = (
 const DEFAULT_TOAST_DURATION = 4000;
 
 const TONE_ICON_CLASS: Record<AppToastTone, string> = {
-  error: "text-destructive",
+  error: "text-destructive-text",
   loading: "text-muted-foreground",
   message: "text-muted-foreground",
-  success: "text-success",
-  warning: "text-warning",
+  success: "text-success-foreground",
+  warning: "text-warning-text",
 };
 
 export function iconForTone(tone: AppToastTone): IconName {

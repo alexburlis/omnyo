@@ -117,7 +117,7 @@ export function InlineRenameEditor({
         autoCapitalize="sentences"
         autoCorrect="off"
         className={cn(
-          "min-w-0 flex-1 appearance-none border-0 bg-transparent px-0 py-0 [font:inherit] outline-none",
+          "-mx-1 min-w-0 flex-1 appearance-none rounded-sm border-0 bg-background px-1 py-0 [font:inherit] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_22%,transparent)] outline-none focus-visible:outline-2 focus-visible:outline-ring/60 dark:bg-popover",
           fitContent && "field-sizing-content",
           isPending && "animate-shine motion-reduce:opacity-60",
         )}
@@ -158,7 +158,7 @@ export function InlineRenameEditor({
         <span
           id={errorId}
           role="alert"
-          className="absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-md border border-border bg-popover px-2 py-1 text-xs text-destructive shadow-md whitespace-normal"
+          className="absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-lg bg-(--material-raised) px-2 py-1 text-xs text-destructive-text shadow-(--material-shadow-raised) whitespace-normal"
         >
           {session.error}
         </span>

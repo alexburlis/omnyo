@@ -155,7 +155,7 @@ function ImageUploadPreview({
           <Icon
             name={retry ? "AlertCircle" : "Loading"}
             className={
-              retry ? "size-3 text-destructive" : "size-3 animate-spin"
+              retry ? "size-3 text-destructive-text" : "size-3 animate-spin"
             }
           />
           {retry ? "Failed" : "Uploading"}

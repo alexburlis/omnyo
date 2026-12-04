@@ -93,7 +93,7 @@ function MachineRenameDialogContent({
             onChange={(event) => setNextName(event.target.value)}
           />
           {errorMessage !== null ? (
-            <p className="text-sm text-destructive">{errorMessage}</p>
+            <p className="text-sm text-destructive-text">{errorMessage}</p>
           ) : null}
         </div>
         <DialogFooter>

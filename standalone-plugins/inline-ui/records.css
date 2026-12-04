@@ -98,13 +98,13 @@
   display: none;
 }
 .omnyo-inline-status td[data-tone="positive"] .omnyo-inline-status__value {
-  --inline-status-tone: var(--success);
+  --inline-status-tone: var(--success-foreground);
 }
 .omnyo-inline-status td[data-tone="warning"] .omnyo-inline-status__value {
-  --inline-status-tone: var(--warning);
+  --inline-status-tone: var(--warning-text);
 }
 .omnyo-inline-status td[data-tone="negative"] .omnyo-inline-status__value {
-  --inline-status-tone: var(--destructive);
+  --inline-status-tone: var(--destructive-text);
 }
 .omnyo-inline-status td[data-tone="info"] .omnyo-inline-status__value {
   --inline-status-tone: var(--primary);

@@ -144,7 +144,7 @@
 }
 
 .stm-pill--success {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 
 .stm-pill--warning {
@@ -200,7 +200,7 @@
 }
 
 .stm-chip--success {
-  color: var(--success);
+  color: var(--success-foreground);
 }
 
 .stm-table {
@@ -1096,7 +1096,7 @@
 
 .stm-badge--authority,
 .stm-badge--uncertain {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .stm-node--current-waiting,

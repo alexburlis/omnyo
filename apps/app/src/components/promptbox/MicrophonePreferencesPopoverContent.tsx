@@ -38,7 +38,7 @@ export function MicrophonePreferencesPopoverContent({
           </Button>
         </div>
         {warning ? (
-          <p role="status" className="text-sm text-destructive">
+          <p role="status" className="text-sm text-destructive-text">
             {warning}
           </p>
         ) : null}

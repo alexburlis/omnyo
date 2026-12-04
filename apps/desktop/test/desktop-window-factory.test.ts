@@ -377,9 +377,9 @@ describe("desktop window factory", () => {
       const [first, second] = createdWindows;
 
       if (!first || !second) throw new Error("Expected two windows");
-      expect(first.backgroundColor).toBe(dark ? "#151515" : "#ffffff");
+      expect(first.backgroundColor).toBe(dark ? "#0f1116" : "#ffffff");
 
-      for (const color of ["#151515", "#ffffff", "#29344a", null]) {
+      for (const color of ["#0f1116", "#ffffff", "#29344a", null]) {
         first.webContents.emit(
           "did-change-theme-color",
           new Event("theme"),
@@ -387,7 +387,7 @@ describe("desktop window factory", () => {
         );
 
         expect(first.backgroundColor).toBe(color ?? "#29344a");
-        expect(second.backgroundColor).toBe(dark ? "#151515" : "#ffffff");
+        expect(second.backgroundColor).toBe(dark ? "#0f1116" : "#ffffff");
       }
     },
   );

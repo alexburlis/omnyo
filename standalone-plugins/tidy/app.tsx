@@ -316,7 +316,7 @@ function EntryOverview({ summary, reason }: { summary: string | null; reason: st
 
   return (
     <div className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
-      <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+      <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success-foreground" aria-hidden />
       <div className="min-w-0">
         {summary === null ? null : (
           <p className="line-clamp-2 text-sm leading-5 font-medium text-foreground" title={summary}>

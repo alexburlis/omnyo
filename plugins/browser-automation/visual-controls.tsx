@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { FIELD_FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useComposers,
   useRpc,
@@ -17,9 +20,6 @@ type FrozenImage = {
   observation: import("./contracts.js").VisualObservation;
   image: import("./contracts.js").VisualImage;
 };
-
-const buttonClass =
-  "min-h-9 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50";
 
 export function VisualControls({
   threadId,
@@ -217,39 +217,43 @@ export function VisualControls({
         aria-label="Visual preview controls"
       >
         {(["phone", "tablet", "desktop"] as const).map((value) => (
-          <button
+          <Button
             key={value}
             type="button"
-            className={buttonClass}
+            size="sm"
+            variant={preset === value ? "secondary" : "outline"}
             disabled={busy || !frame}
             aria-pressed={preset === value}
             onClick={() => void changePreset(value)}
           >
             {value[0].toUpperCase() + value.slice(1)}
-          </button>
+          </Button>
         ))}
         {preset ? (
-          <button
+          <Button
             type="button"
-            className={buttonClass}
+            size="sm"
+            variant="outline"
             disabled={busy || !frame}
             onClick={() => void changePreset("original")}
           >
             Restore viewport
-          </button>
+          </Button>
         ) : null}
-        <button
+        <Button
           type="button"
-          className={buttonClass}
+          size="sm"
+          variant="outline"
           disabled={busy || !frame}
           onClick={() => void freeze()}
         >
           {frozen ? "Refresh selection" : "Annotate"}
-        </button>
+        </Button>
         {frozen ? (
-          <button
+          <Button
             type="button"
-            className={buttonClass}
+            size="sm"
+            variant="outline"
             disabled={busy}
             onClick={() => {
               setFrozen(null);
@@ -257,14 +261,14 @@ export function VisualControls({
             }}
           >
             Live view
-          </button>
+          </Button>
         ) : null}
       </div>
       {frozen ? (
         <>
           <button
             type="button"
-            className="block max-h-[60dvh] w-full overflow-hidden rounded-md border border-border bg-background"
+            className="block max-h-[60dvh] w-full overflow-hidden rounded-md border border-border bg-background outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60"
             aria-label="Select an element in the frozen image"
             disabled={busy}
             onClick={(event) => {
@@ -295,7 +299,7 @@ export function VisualControls({
               aria-label="Element to annotate"
               value={selected?.id ?? ""}
               disabled={busy}
-              className="min-h-9 rounded-md border border-border bg-background px-2"
+              className={`h-8 rounded-md border border-input bg-surface-raised px-2.5 text-sm shadow-xs ${FIELD_FOCUS_RING_CLASS}`}
               onChange={(event) =>
                 setSelected(
                   frozen.observation.elements.find(
@@ -312,22 +316,23 @@ export function VisualControls({
               ))}
             </select>
           </label>
-          <textarea
+          <Textarea
             aria-label="Visual note"
-            className="min-h-20 w-full resize-y rounded-md border border-border bg-background p-2 text-sm"
+            className="min-h-20 resize-y"
             maxLength={2000}
             value={comment}
             onChange={(event) => setComment(event.target.value)}
             placeholder="What should change?"
           />
-          <button
+          <Button
             type="button"
-            className={buttonClass}
+            size="sm"
+            variant="default"
             disabled={busy || !selected || !comment.trim()}
             onClick={() => void addNote()}
           >
             {busy ? "Saving…" : "Add note to chat"}
-          </button>
+          </Button>
         </>
       ) : null}
       {added.length ? (
@@ -337,7 +342,7 @@ export function VisualControls({
         </div>
       ) : null}
       {error ? (
-        <div role="alert" className="text-sm text-destructive">
+        <div role="alert" className="text-sm text-destructive-text">
           {error}
         </div>
       ) : null}

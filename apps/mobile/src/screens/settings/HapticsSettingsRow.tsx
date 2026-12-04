@@ -2,6 +2,8 @@ import { useHapticsEnabled } from "@/lib/haptics";
 import { useBadgeColors } from "./settings-badges";
 import { SettingsSwitchRow } from "./SettingsRows";
 
+HapticsSettingsRow.rowInset = "badge" as const;
+
 export function HapticsSettingsRow() {
   const [enabled, setEnabled] = useHapticsEnabled();
   const colors = useBadgeColors();

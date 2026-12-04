@@ -21,9 +21,9 @@ const recheckMs = 15_000;
 const changedSchema = z.object({ sourceThreadId: z.string() });
 
 const presentation: Record<Run["kind"], { label: string; icon: string; tone: string }> = {
-  running: { label: "Running", icon: "Loading", tone: "text-success" },
+  running: { label: "Running", icon: "Loading", tone: "text-success-foreground" },
   "in-progress": { label: "Waiting", icon: "ListTodo", tone: "text-muted-foreground" },
-  blocked: { label: "Blocked", icon: "AlertCircle", tone: "text-warning" },
+  blocked: { label: "Blocked", icon: "AlertCircle", tone: "text-warning-text" },
   pending: { label: "Starting", icon: "Loading", tone: "text-muted-foreground" },
 };
 

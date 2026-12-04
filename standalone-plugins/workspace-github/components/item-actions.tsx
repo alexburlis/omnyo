@@ -244,7 +244,7 @@ export function ItemActions({
               variant="outline"
               className={
                 actions?.canMerge === true
-                  ? "h-8 gap-1.5 border-success/45 text-success-foreground dark:text-success hover:bg-success/10"
+                  ? "h-8 gap-1.5 border-success/45 text-success-foreground hover:bg-success/10"
                   : "h-8 gap-1.5"
               }
               aria-label="Merge pull request"
@@ -498,7 +498,7 @@ export function StateChangeDialog({
           </p>
         ) : null}
         {errorMessage !== null ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-destructive-text">
             {errorMessage}
           </p>
         ) : null}

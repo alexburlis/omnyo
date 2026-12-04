@@ -1491,7 +1491,7 @@ function ReconnectingContent({
         <span className="shrink-0 text-sm font-semibold text-warning-text">
           Reconnecting…
         </span>
-        <span className="min-w-0 truncate text-xs text-warning-text/80">
+        <span className="min-w-0 truncate text-xs text-warning-text">
           {why}
         </span>
       </div>
@@ -1772,7 +1772,7 @@ function ConnectSettingsSection() {
           role="status"
           className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2 text-xs text-foreground"
         >
-          <Icon name="Check" className="size-3.5 text-success" />
+          <Icon name="Check" className="size-3.5 text-success-foreground" />
           {flash}
         </div>
       ) : null}

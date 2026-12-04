@@ -297,7 +297,7 @@ function UsageNotice({
         aria-hidden="true"
         className={cn(
           "mt-px size-3 shrink-0",
-          notice.icon === "AlertTriangle" && "text-warning",
+          notice.icon === "AlertTriangle" && "text-warning-text",
         )}
       />
       <span className="min-w-0 flex-1 leading-4">{notice.message}</span>

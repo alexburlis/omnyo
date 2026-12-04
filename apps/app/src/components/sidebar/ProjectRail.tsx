@@ -383,7 +383,7 @@ function inboxTriageRows(triage: InboxTriageCounts): InboxTriageRow[] {
 
 function InboxTriageGlyph({ kind }: { kind: InboxTriageKind }) {
   if (kind === "ready") {
-    return <Icon name="Check" className="size-3 text-success" />;
+    return <Icon name="Check" className="size-3 text-success-foreground" />;
   }
 
   return (

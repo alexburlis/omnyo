@@ -92,7 +92,6 @@ export const EXTENDED_ICON_NAMES = [
   "MailOpen",
   "Maximize2",
   "Mic",
-  "Minus",
   "Minimize2",
   "MoveTo",
   "NewTab",

@@ -106,7 +106,7 @@ function ThreadSectionDialogContent({
             }}
           />
           {displayedMessage ? (
-            <p className="text-sm text-destructive">{displayedMessage}</p>
+            <p className="text-sm text-destructive-text">{displayedMessage}</p>
           ) : null}
         </div>
         <DialogFooter>

@@ -33,7 +33,7 @@ export function Pill({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded border text-xs",
+        "inline-flex items-center rounded-full border text-xs",
         PILL_SIZE_CLASS[size],
         PILL_VARIANT_CLASS[variant],
         className,
