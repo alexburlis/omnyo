@@ -22,14 +22,16 @@ afterEach(async () => {
 
 async function startRawServer(): Promise<{
   harness: TestAppHarness;
+  localAuthToken: string;
   port: number;
   server: Server;
   sockets: Socket[];
 }> {
   const harness = await createTestAppHarness();
-  const { closeWebSockets, injectWebSocket, pluginService } = createApp(
-    harness.deps,
-  );
+
+  const { closeWebSockets, injectWebSocket, localAuthToken, pluginService } =
+    createApp(harness.deps);
+
   const sockets: Socket[] = [];
   const server = createServer((_request, response) => {
     response.statusCode = 404;
@@ -59,7 +61,8 @@ async function startRawServer(): Promise<{
     await pluginService.stop();
     await harness.cleanup();
   });
-  return { harness, port: address.port, server, sockets };
+
+  return { harness, localAuthToken, port: address.port, server, sockets };
 }
 
 function upgradeRequest(
@@ -87,8 +90,13 @@ function daemonUpgradeRequest(port: number): string {
   ]);
 }
 
-async function expectWebSocketOpens(port: number): Promise<void> {
-  const healthy = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+async function expectWebSocketOpens(
+  port: number,
+  localAuthToken: string,
+): Promise<void> {
+  const healthy = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+    headers: { "x-omnyo-local-token": localAuthToken },
+  });
   cleanups.push(
     () =>
       new Promise<void>((resolve) => {
@@ -106,7 +114,7 @@ async function expectWebSocketOpens(port: number): Promise<void> {
 
 describe("WebSocket upgrade requests", () => {
   it("survives a TCP reset while an async upgrade is still authenticating", async () => {
-    const { harness, port, sockets } = await startRawServer();
+    const { harness, localAuthToken, port, sockets } = await startRawServer();
     const enteredAuth = createDeferredPromise<void>();
     const releaseAuth = createDeferredPromise<null>();
     vi.spyOn(
@@ -137,11 +145,11 @@ describe("WebSocket upgrade requests", () => {
     releaseAuth.resolve(null);
     await new Promise((resolve) => setTimeout(resolve, 25));
 
-    await expectWebSocketOpens(port);
+    await expectWebSocketOpens(port, localAuthToken);
   });
 
   it("answers an upgrade with an unparseable request target instead of crashing", async () => {
-    const { port } = await startRawServer();
+    const { localAuthToken, port } = await startRawServer();
     const client = createConnection({ host: "127.0.0.1", port });
     cleanups.push(async () => {
       client.destroy();
@@ -157,6 +165,6 @@ describe("WebSocket upgrade requests", () => {
 
     expect(response).toMatch(/^HTTP\/1\.1 \d{3} /u);
     expect(response).not.toMatch(/^HTTP\/1\.1 101 /u);
-    await expectWebSocketOpens(port);
+    await expectWebSocketOpens(port, localAuthToken);
   });
 });
