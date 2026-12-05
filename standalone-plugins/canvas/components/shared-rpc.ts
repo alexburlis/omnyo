@@ -15,6 +15,10 @@ const workspaceCaches = new WeakMap<object, Map<string, CachedEntry<NodeWorkspac
 
 const projectInfoCaches = new WeakMap<object, Map<string, CachedEntry<{ name: string | null }>>>();
 
+export type CanvasViewer = { userId: string; role: "owner" | "member" };
+
+const viewerCache = new WeakMap<object, Promise<CanvasViewer>>();
+
 function readFromCache<Value>(
   store: WeakMap<object, Map<string, CachedEntry<Value>>>,
   rpc: Rpc,
@@ -65,4 +69,19 @@ export function readCachedProjectInfo(
   return readFromCache(projectInfoCaches, rpc, projectId, () =>
     rpc.call("project.info", { projectId }),
   );
+}
+
+export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
+  const existing = viewerCache.get(rpc);
+
+  if (existing) return existing;
+
+  const viewer = rpc.call("access.viewer", {}).catch((error) => {
+    viewerCache.delete(rpc);
+    throw error;
+  });
+
+  viewerCache.set(rpc, viewer);
+
+  return viewer;
 }

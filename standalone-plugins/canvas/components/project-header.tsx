@@ -9,11 +9,12 @@ import {
 import type { CanvasRpcContract } from "../contract";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { readProjectRoute } from "./project-route";
+import { AudienceButton } from "./share";
 import { readCachedProjectInfo } from "./shared-rpc";
 
 const headerAction = z.object({
   projectId: z.string(),
-  action: z.enum(["save", "contents", "jump", "changes", "sources", "fit", "fullscreen"]),
+  action: z.enum(["save", "contents", "jump", "changes", "sources", "fit", "fullscreen", "share"]),
 });
 
 type HeaderState = {
@@ -102,7 +103,7 @@ function headerCommand(projectId: string, action: z.infer<typeof headerAction>["
 }
 
 export function ProjectCanvasHeader({ subPath }: PluginNavPanelProps) {
-  return subPath === "" ? (
+  return readProjectRoute(subPath).projectId === "" ? (
     <span className="px-2 text-foreground text-sm font-semibold">Canvas</span>
   ) : (
     <ProjectTools subPath={subPath} />
@@ -182,86 +183,111 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
     });
 
   return (
-    <div
-      className="cnv-project-toolbar"
-      data-compact={compact}
-      role="toolbar"
-      aria-label="Canvas tools"
+    <AudienceButton
+      key={projectId}
+      projectId={projectId}
+      canvasName={name ?? "Canvas"}
+      compact={compact}
     >
-      <button
-        type="button"
-        className="cnv-tool"
-        title="Canvas overview"
-        aria-label="Canvas overview"
-        onClick={() => navigate.toPluginPanel("p")}
-      >
-        <Icon name="ArrowLeft" className="cnv-project-icon" aria-hidden />
-      </button>
-      <button
-        type="button"
-        className="cnv-project-crumb"
-        title="Jump to a section or view"
-        aria-label={`${name ?? "Project"} canvas${place ? `, ${place}` : ""}. Jump to a section or view`}
-        disabled={projectId === ""}
-        onClick={() => headerCommand(projectId, "jump")}
-      >
-        <Icon name="GridView" className="cnv-project-icon" aria-hidden />
-        {compact ? null : (
-          <>
-            <span className="cnv-project-crumb-project">{name ?? "Canvas"}</span>
-            {place ? (
-              <>
-                <Icon name="ChevronRight" className="cnv-project-crumb-separator" aria-hidden />
-                <span className="cnv-project-crumb-place">{place}</span>
-              </>
-            ) : null}
-            <Icon name="ChevronDown" className="flex-none w-3.5 h-3.5 opacity-60" aria-hidden />
-          </>
-        )}
-      </button>
-      <span className="flex-1 min-w-1" />
-      <button
-        type="button"
-        className="cnv-tool"
-        data-labelled={!compact}
-        aria-pressed={state.contents}
-        aria-label="Contents"
-        title="Contents (C)"
-        disabled={projectId === ""}
-        onClick={() => headerCommand(projectId, "contents")}
-      >
-        <Icon name="ListView" className="cnv-project-icon" aria-hidden />
-        {compact ? null : <span>Contents</span>}
-      </button>
-      {compact ? null : (
-        <button
-          type="button"
-          className="cnv-tool"
-          data-labelled
-          aria-label="Save view"
-          title="Save what you see as a view (B)"
-          disabled={projectId === ""}
-          onClick={() => headerCommand(projectId, "save")}
-        >
-          <Icon name="Pin" className="cnv-project-icon" aria-hidden />
-          <span>Save view</span>
-        </button>
-      )}
-      <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
-      {tools.map((tool) => (
-        <button
-          key={tool.action}
-          type="button"
-          className="cnv-tool"
-          aria-pressed={tool.pressed}
-          aria-label={tool.label}
-          title={tool.title}
-          disabled={projectId === "" || tool.disabled}
-          onClick={() => headerCommand(projectId, tool.action)}
-        >
-          <Icon name={tool.icon} className="cnv-project-icon" aria-hidden />
-        </button>
-      ))}
-    </div>
+      {({ audienceButton, shareButton, level }) => {
+        const canEdit = level === "owner" || level === "edit";
+
+        return (
+          <div
+            className="cnv-project-toolbar"
+            data-compact={compact}
+            role="toolbar"
+            aria-label="Canvas tools"
+          >
+            <button
+              type="button"
+              className="cnv-tool"
+              title="Canvas overview"
+              aria-label="Canvas overview"
+              onClick={() => navigate.toPluginPanel("p")}
+            >
+              <Icon name="ArrowLeft" className="cnv-project-icon" aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="cnv-project-crumb"
+              title="Jump to a section or view"
+              aria-label={`${name ?? "Project"} canvas${place ? `, ${place}` : ""}. Jump to a section or view`}
+              disabled={projectId === ""}
+              onClick={() => headerCommand(projectId, "jump")}
+            >
+              <Icon name="GridView" className="cnv-project-icon" aria-hidden />
+              {compact ? null : (
+                <>
+                  <span className="cnv-project-crumb-project">{name ?? "Canvas"}</span>
+                  {place ? (
+                    <>
+                      <Icon
+                        name="ChevronRight"
+                        className="cnv-project-crumb-separator"
+                        aria-hidden
+                      />
+                      <span className="cnv-project-crumb-place">{place}</span>
+                    </>
+                  ) : null}
+                  <Icon
+                    name="ChevronDown"
+                    className="flex-none w-3.5 h-3.5 opacity-60"
+                    aria-hidden
+                  />
+                </>
+              )}
+            </button>
+            {audienceButton}
+            <span className="flex-1 min-w-1" />
+            <button
+              type="button"
+              className="cnv-tool"
+              data-labelled={!compact}
+              aria-pressed={state.contents}
+              aria-label="Contents"
+              title="Contents (C)"
+              disabled={projectId === ""}
+              onClick={() => headerCommand(projectId, "contents")}
+            >
+              <Icon name="ListView" className="cnv-project-icon" aria-hidden />
+              {compact ? null : <span>Contents</span>}
+            </button>
+            {compact || !canEdit ? null : (
+              <button
+                type="button"
+                className="cnv-tool"
+                data-labelled
+                aria-label="Save view"
+                title="Save what you see as a view (B)"
+                disabled={projectId === ""}
+                onClick={() => headerCommand(projectId, "save")}
+              >
+                <Icon name="Pin" className="cnv-project-icon" aria-hidden />
+                <span>Save view</span>
+              </button>
+            )}
+            <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
+            {tools.map((tool) =>
+              tool.action === "sources" && !canEdit ? null : (
+                <button
+                  key={tool.action}
+                  type="button"
+                  className="cnv-tool"
+                  aria-pressed={tool.pressed}
+                  aria-label={tool.label}
+                  title={tool.title}
+                  disabled={projectId === "" || tool.disabled}
+                  onClick={() => headerCommand(projectId, tool.action)}
+                >
+                  <Icon name={tool.icon} className="cnv-project-icon" aria-hidden />
+                </button>
+              ),
+            )}
+            {shareButton}
+          </div>
+        );
+      }}
+    </AudienceButton>
   );
 }
