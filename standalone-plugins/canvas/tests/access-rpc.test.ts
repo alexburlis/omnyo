@@ -197,6 +197,7 @@ async function fixture(ownerState = true) {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 const deniedInputs = {
+  "members.prune": () => ({ userId: "u_priya" }),
   "access.viewer": () => ({}),
   "access.list": () => ({}),
   "access.get": () => ({ projectId }),
@@ -329,6 +330,7 @@ function viewerError(rule: AccessRule) {
       return "Only the workspace owner can change data sources.";
     case "sharing":
       return "Only the canvas owner can change sharing.";
+    case "coreTeam":
     case "ownerChat":
       return "Canvas not found";
     case "read":
@@ -370,14 +372,38 @@ afterEach(async () => {
 });
 
 describe("Canvas RPC access boundary", () => {
+  it("prunes only the revoked member's explicit shares, including on retry", async () => {
+    const test = await fixture();
+    await test.call("access.set", {
+      projectId,
+      visibility: "people",
+      members: [
+        { userId: "u_priya", level: "edit" },
+        { userId: "u_sam", level: "view" },
+      ],
+    });
+
+    const core = {
+      experimental_caller: { kind: "plugin", pluginId: "__omnyo_core_team__" },
+    } as const;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await test.call("members.prune", { userId: "u_priya" }, core)).toEqual({ ok: true });
+    }
+
+    await expect(test.call("project.get", { projectId }, priya)).rejects.toThrow(
+      "Canvas not found",
+    );
+    await expect(test.call("project.get", { projectId }, asMember("u_sam"))).resolves.toBeDefined();
+  });
   it("opens protected Canvas endpoints to workspace members", () => {
     expect(manifest.omnyo.multiUser).toBe(true);
   });
-  it("enumerates all 59 registered methods with schema-valid denial inputs", async () => {
+  it("enumerates all registered methods with schema-valid denial inputs", async () => {
     const test = await fixture();
     const registered = test.host.harness.registrations.rpcMethods;
     expect(registered.sort()).toEqual(Object.keys(rpcAccess).sort());
-    expect(registered).toHaveLength(59);
+    expect(registered).toHaveLength(60);
     expect([...inputsByMethod.keys()].sort()).toEqual(Object.keys(rpcContract).sort());
 
     for (const [method, definition] of Object.entries(rpcContract))

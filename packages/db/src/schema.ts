@@ -1770,6 +1770,16 @@ export const teamMembers = sqliteTable(
     userId: text("user_id").primaryKey(),
     relayUserId: text("relay_user_id"),
     membershipGeneration: integer("membership_generation").notNull().default(0),
+    relayGenerationSynced: integer("relay_generation_synced", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
+    removalState: text("removal_state", {
+      enum: ["active", "removal_pending", "removed"],
+    })
+      .notNull()
+      .default("active"),
     role: text("role", { enum: ["owner", "admin", "member"] })
       .notNull()
       .default("member"),

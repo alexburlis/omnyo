@@ -386,6 +386,20 @@ export class CanvasAccess {
       ];
     });
   }
+  pruneMember(userId: string) {
+    const projects = this.db
+      .prepare<[string], { project_id: string }>(
+        "DELETE FROM canvas_members WHERE user_id = ? RETURNING project_id",
+      )
+      .all(userId);
+
+    for (const { project_id: projectId } of projects) {
+      const audience = this.projectAudience(projectId);
+      publishTo(this.api, accessRealtimeChannel, { projectId }, audience);
+    }
+
+    return { ok: true } as const;
+  }
   set(actor: Actor, raw: AccessSet): CanvasAccessResult {
     const scope = this.scope.getStore();
 
@@ -471,10 +485,23 @@ export function guardRpc(
     method,
     async (input: RpcInput, context: ExperimentalPluginRpcHandlerContext) =>
       access.withCall(async () => {
+        if (
+          method === "members.prune" &&
+          context.experimental_caller.kind === "plugin" &&
+          context.experimental_caller.pluginId === "__omnyo_core_team__"
+        ) {
+          return handlers["members.prune"](
+            rpcContract["members.prune"].input.parse(input),
+            context,
+          );
+        }
+
         const actor = access.resolveActor({ kind: "rpc", context });
         // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- Object.entries enumerates only the typed handler keys.
         const methodKey = method as keyof typeof rpcAccess;
         const rule: AccessRule = rpcAccess[methodKey];
+
+        if (rule.kind === "coreTeam") throw new CanvasError("Canvas not found");
         let target: AccessTarget | undefined;
 
         if ("target" in rule)

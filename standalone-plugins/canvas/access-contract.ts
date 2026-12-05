@@ -55,6 +55,10 @@ export const accessSetSchema = z
   .strict();
 
 export const accessRpc = defineRpcContract({
+  "members.prune": {
+    input: z.object({ userId: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
   "access.viewer": {
     input: z.object({}),
     output: z.object({ userId: z.string(), role: z.enum(["owner", "admin", "member"]) }),
@@ -78,9 +82,10 @@ export type AccessRule =
   | { kind: "read" | "write" | "canvasOwner"; target: "project" | "board" }
   | { kind: "replay"; target: "project" }
   | { kind: "workspaceOwner"; target: "board" }
-  | { kind: "ownerChat" | "filter" | "signedIn" | "sharing" };
+  | { kind: "ownerChat" | "filter" | "signedIn" | "sharing" | "coreTeam" };
 
 export const rpcAccess = {
+  "members.prune": { kind: "coreTeam" },
   "project.get": { kind: "read", target: "project" },
   "project.journal": { kind: "read", target: "project" },
   "project.info": { kind: "read", target: "project" },

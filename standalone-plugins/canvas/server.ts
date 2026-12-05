@@ -485,6 +485,7 @@ export default function plugin(api: PluginApi): void {
 
   const rpcHandlers: ExperimentalPluginRpcHandlersWithContext<typeof rpcContract> = {
     ...project.rpc,
+    "members.prune": ({ userId }) => access.pruneMember(userId),
     "access.viewer": (_input, context) => {
       const { userId, role } = access.resolveActor({ kind: "rpc", context });
 

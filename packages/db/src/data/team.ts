@@ -14,6 +14,7 @@ export interface TeamMemberRow {
   userId: string;
   relayUserId: string | null;
   membershipGeneration: number;
+  removalState: "active" | "removal_pending" | "removed";
   role: "owner" | "admin" | "member";
   githubLogin: string | null;
   displayName: string;
@@ -28,6 +29,7 @@ export function listTeamMembers(db: DbConnection): TeamMemberRow[] {
   return db
     .select()
     .from(teamMembers)
+    .where(eq(teamMembers.removalState, "active"))
     .orderBy(asc(teamMembers.createdAt), asc(teamMembers.userId))
     .all();
 }
@@ -39,8 +41,77 @@ export function getTeamMember(
   return db
     .select()
     .from(teamMembers)
-    .where(eq(teamMembers.userId, userId))
+    .where(
+      and(
+        eq(teamMembers.userId, userId),
+        eq(teamMembers.removalState, "active"),
+      ),
+    )
     .get();
+}
+
+export function getTeamMemberRemoval(
+  db: DbConnection,
+  userId: string,
+): TeamMemberRow | undefined {
+  return db
+    .select()
+    .from(teamMembers)
+    .where(
+      and(
+        eq(teamMembers.userId, userId),
+        ne(teamMembers.removalState, "active"),
+      ),
+    )
+    .get();
+}
+
+export function listPendingTeamMemberRemovals(
+  db: DbConnection,
+): TeamMemberRow[] {
+  return db
+    .select()
+    .from(teamMembers)
+    .where(eq(teamMembers.removalState, "removal_pending"))
+    .all();
+}
+
+export function beginTeamMemberRemoval(
+  db: DbConnection,
+  userId: string,
+): TeamMemberRow | undefined {
+  if (userId === LOCAL_OWNER_USER_ID) return undefined;
+  db.update(teamMembers)
+    .set({ removalState: "removal_pending", updatedAt: Date.now() })
+    .where(
+      and(
+        eq(teamMembers.userId, userId),
+        eq(teamMembers.removalState, "active"),
+      ),
+    )
+    .run();
+
+  return getTeamMemberRemoval(db, userId);
+}
+
+export function completeTeamMemberRemoval(
+  db: DbConnection,
+  userId: string,
+  membershipGeneration: number,
+): boolean {
+  return (
+    db
+      .update(teamMembers)
+      .set({ removalState: "removed", updatedAt: Date.now() })
+      .where(
+        and(
+          eq(teamMembers.userId, userId),
+          eq(teamMembers.membershipGeneration, membershipGeneration),
+          eq(teamMembers.removalState, "removal_pending"),
+        ),
+      )
+      .run().changes > 0
+  );
 }
 
 export function ensureLocalOwnerTeamMember(
@@ -90,6 +161,7 @@ export function ensureLocalOwnerTeamMember(
     userId: LOCAL_OWNER_USER_ID,
     relayUserId: defaults?.relayUserId ?? null,
     membershipGeneration: 0,
+    removalState: "active",
     role: "owner",
     githubLogin: defaults?.githubLogin ?? null,
     displayName: defaults?.displayName?.trim() || "Owner",
@@ -123,6 +195,8 @@ export function upsertTeamMember(
     throw new Error("The local owner identifier is reserved for the owner");
   }
 
+  if (getTeamMemberRemoval(db, input.userId))
+    throw new Error("Membership is revoked");
   const now = Date.now();
 
   const membershipGeneration =
@@ -219,6 +293,7 @@ export function syncRelayTeamRoster(
     userId: string;
     role: "owner" | "admin" | "member";
     joinedAt?: number;
+    membershipGeneration?: number;
     githubLogin: string | null;
     displayName: string;
     handle: string;
@@ -235,9 +310,11 @@ export function syncRelayTeamRoster(
         throw new Error("The local owner identifier is reserved for the owner");
       }
 
+      const generation = member.membershipGeneration ?? member.joinedAt;
+
       if (
-        member.joinedAt !== undefined &&
-        (!Number.isSafeInteger(member.joinedAt) || member.joinedAt < 0)
+        generation !== undefined &&
+        (!Number.isSafeInteger(generation) || generation < 0)
       ) {
         throw new Error(
           "Membership generation must be a nonnegative safe integer",
@@ -288,14 +365,33 @@ export function syncRelayTeamRoster(
         continue;
       }
 
+      const current = tx
+        .select()
+        .from(teamMembers)
+        .where(eq(teamMembers.userId, member.userId))
+        .get();
+
       activeNonOwnerIds.push(member.userId);
+
+      if (
+        current &&
+        (current.removalState === "removal_pending" ||
+          (current.removalState === "removed" &&
+            (generation === undefined ||
+              generation <= current.membershipGeneration)) ||
+          (current.relayGenerationSynced &&
+            generation !== undefined &&
+            generation < current.membershipGeneration))
+      )
+        continue;
       tx.insert(teamMembers)
         .values({
           userId: member.userId,
           relayUserId: member.userId,
+          relayGenerationSynced: generation !== undefined,
           membershipGeneration:
-            member.joinedAt ??
-            getMembershipGeneration(tx, member.userId) ??
+            generation ??
+            current?.membershipGeneration ??
             nextMembershipGeneration(tx),
           role: member.role,
           githubLogin: member.githubLogin,
@@ -310,9 +406,13 @@ export function syncRelayTeamRoster(
           target: teamMembers.userId,
           set: {
             relayUserId: member.userId,
-            ...(member.joinedAt === undefined
+            removalState: "active",
+            ...(generation === undefined
               ? {}
-              : { membershipGeneration: member.joinedAt }),
+              : {
+                  membershipGeneration: generation,
+                  relayGenerationSynced: true,
+                }),
             role: member.role,
             githubLogin: member.githubLogin,
             displayName: member.displayName,
@@ -327,20 +427,29 @@ export function syncRelayTeamRoster(
     const existingMembers = tx
       .select({ userId: teamMembers.userId })
       .from(teamMembers)
-      .where(ne(teamMembers.userId, LOCAL_OWNER_USER_ID))
+      .where(
+        and(
+          ne(teamMembers.userId, LOCAL_OWNER_USER_ID),
+          eq(teamMembers.removalState, "active"),
+        ),
+      )
       .all();
 
     const activeSet = new Set(activeNonOwnerIds);
 
     for (const row of existingMembers) {
       if (!activeSet.has(row.userId)) {
-        tx.delete(teamMembers).where(eq(teamMembers.userId, row.userId)).run();
+        tx.update(teamMembers)
+          .set({ removalState: "removed", updatedAt: now })
+          .where(eq(teamMembers.userId, row.userId))
+          .run();
       }
     }
 
     return tx
       .select()
       .from(teamMembers)
+      .where(eq(teamMembers.removalState, "active"))
       .orderBy(asc(teamMembers.createdAt), asc(teamMembers.userId))
       .all();
   });
@@ -460,7 +569,7 @@ export function userHasExecutionHost(
 export function hasNonOwnerTeamMembers(db: DbConnection): boolean {
   return (
     db.get<{ present: number } | undefined>(
-      sql`SELECT 1 AS present FROM team_members WHERE user_id <> ${LOCAL_OWNER_USER_ID} LIMIT 1`,
+      sql`SELECT 1 AS present FROM team_members WHERE user_id <> ${LOCAL_OWNER_USER_ID} AND removal_state = 'active' LIMIT 1`,
     ) !== undefined
   );
 }
@@ -472,7 +581,12 @@ export function getMembershipGeneration(
   return db
     .select({ generation: teamMembers.membershipGeneration })
     .from(teamMembers)
-    .where(eq(teamMembers.userId, userId))
+    .where(
+      and(
+        eq(teamMembers.userId, userId),
+        eq(teamMembers.removalState, "active"),
+      ),
+    )
     .get()?.generation;
 }
 

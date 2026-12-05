@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createResourceGrant,
+  beginTeamMemberRemoval,
+  completeTeamMemberRemoval,
+  listPendingTeamMemberRemovals,
   getResourceGrant,
   updateResourceGrantPermission,
   ensureLocalOwnerTeamMember,
@@ -237,6 +240,7 @@ describe("resource grants", () => {
         githubLogin: null,
       } as const;
 
+      upsertTeamMember(db, { ...member, membershipGeneration: 800 });
       expect(syncRelayTeamRoster(db, [member])[0]).toMatchObject({
         role: "admin",
         membershipGeneration: 123,
@@ -256,6 +260,38 @@ describe("resource grants", () => {
         syncRelayTeamRoster(db, [{ ...member, joinedAt: 456 }])[0]
           ?.membershipGeneration,
       ).toBe(456);
+    });
+  });
+  it("retains pending removals across stale snapshots and admits only a newer confirmed membership", () => {
+    withDb(createMigratedConnection(), (db) => {
+      const member = {
+        userId: "member_a",
+        role: "member",
+        joinedAt: 10,
+        membershipGeneration: 20,
+        githubLogin: null,
+        avatarUrl: null,
+        displayName: "Member",
+        handle: "member",
+      } as const;
+
+      syncRelayTeamRoster(db, [member]);
+      beginTeamMemberRemoval(db, member.userId);
+      expect(getTeamMember(db, member.userId)).toBeUndefined();
+      expect(syncRelayTeamRoster(db, [])).toEqual([]);
+      expect(syncRelayTeamRoster(db, [member])).toEqual([]);
+      expect(listPendingTeamMemberRemovals(db)).toMatchObject([
+        { membershipGeneration: 20 },
+      ]);
+      expect(completeTeamMemberRemoval(db, member.userId, 10)).toBe(false);
+      expect(completeTeamMemberRemoval(db, member.userId, 20)).toBe(true);
+      expect(syncRelayTeamRoster(db, [member])).toEqual([]);
+      expect(
+        syncRelayTeamRoster(db, [{ ...member, membershipGeneration: 21 }]),
+      ).toMatchObject([{ membershipGeneration: 21 }]);
+      expect(syncRelayTeamRoster(db, [member])).toMatchObject([
+        { membershipGeneration: 21 },
+      ]);
     });
   });
   it("rejects non-owner use of the reserved owner identifier without changing membership", () => {
