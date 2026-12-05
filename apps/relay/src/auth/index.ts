@@ -9,17 +9,17 @@ import {
   createMailwerkEmailSender,
   type RelayEmailSender,
 } from "./mailwerk.js";
-import {
-  parseRelayAuthEnvironment,
-  type RelayAuthEnvironment,
-} from "./environment.js";
 import { createOtpRateLimiter } from "./verified-email.js";
 
 export type RelayAuthConfig = Pick<
   RelayConfig,
-  "appUrl" | "betterAuthSecret" | "github"
-> &
-  RelayAuthEnvironment;
+  | "appUrl"
+  | "betterAuthSecret"
+  | "github"
+  | "emailProvider"
+  | "google"
+  | "allowedEmails"
+>;
 
 export interface RelayAuth {
   keys: RelayKeys;
@@ -28,21 +28,15 @@ export interface RelayAuth {
 }
 
 export function createRelayAuth(
-  baseConfig: RelayAuthConfig,
+  config: RelayAuthConfig,
   database: Pick<RelayDatabase, "db">,
   adapters: { emailSender?: RelayEmailSender } = {},
 ): RelayAuth {
-  const config = {
-    ...parseRelayAuthEnvironment(process.env, baseConfig.appUrl),
-    ...baseConfig,
-  };
-
   const keys = deriveRelayKeys(config.betterAuthSecret);
 
-  if (
-    config.emailProvider?.kind === "local" &&
-    !isReservedTestDomain(new URL(config.appUrl).hostname)
-  )
+  const local = isReservedTestDomain(new URL(config.appUrl).hostname);
+
+  if (config.emailProvider?.kind === "local" && !local)
     throw new Error("Local email delivery requires a reserved test host");
 
   const emailSender =
@@ -52,7 +46,7 @@ export function createRelayAuth(
           db: database.db,
           config: config.emailProvider,
         })
-      : config.emailProvider?.kind === "local"
+      : local
         ? createLocalEmailSender()
         : undefined);
 
@@ -75,7 +69,6 @@ export function createRelayAuth(
     betterAuth: auth,
     service: {
       googleEnabled: config.google !== undefined,
-      ...(config.allowedEmails ? { allowedEmails: config.allowedEmails } : {}),
       ...createAuthService({
         auth,
         db: database.db,

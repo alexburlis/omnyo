@@ -1,4 +1,3 @@
-import { isReservedTestDomain } from "../config.js";
 import type { RelayEmailProviderConfig } from "./mailwerk.js";
 import { normalizeVerifiedEmail } from "./verified-email.js";
 
@@ -10,7 +9,6 @@ export interface RelayAuthEnvironment {
 
 export function parseRelayAuthEnvironment(
   env: Readonly<Record<string, string | undefined>>,
-  appUrl: string,
 ): RelayAuthEnvironment {
   function setting(name: string): string | undefined {
     const value = env[name]?.trim();
@@ -73,8 +71,6 @@ export function parseRelayAuthEnvironment(
       apiKey,
       projectSlug: projectSlug ?? "omnyo",
     };
-  } else if (isReservedTestDomain(new URL(appUrl).hostname)) {
-    result.emailProvider = { kind: "local" };
   }
 
   return result;

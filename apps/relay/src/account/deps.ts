@@ -29,9 +29,7 @@ export function serverUrlTemplateFor(
 
 export function accountDepsFrom(input: {
   config: Pick<RelayConfig, "appUrl" | "baseDomain"> &
-    Partial<Pick<RelayConfig, "github">> & {
-      allowedEmails?: readonly string[];
-    };
+    Partial<Pick<RelayConfig, "github" | "allowedEmails">>;
   database: Pick<RelayDatabase, "db">;
   tunnels: AccountTunnels;
   revocations: AccountRevocations;

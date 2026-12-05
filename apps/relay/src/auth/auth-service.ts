@@ -68,7 +68,6 @@ export interface ResolvedApexSession extends AuthenticatedSession {
 }
 
 export interface RelayAuthService extends AuthService {
-  allowedEmails?: readonly string[];
   googleEnabled?: boolean;
   emailSender?: RelayEmailSender;
   emailChallenge?: ReturnType<typeof createAuthenticatedEmailChallenge>;

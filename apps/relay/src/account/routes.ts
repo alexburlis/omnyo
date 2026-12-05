@@ -147,7 +147,10 @@ export interface AccountAppDeps {
     Partial<
       Pick<
         RelayConfig,
-        "betterAuthSecret" | "github" | "publicAssetUploadToken"
+        | "betterAuthSecret"
+        | "github"
+        | "allowedEmails"
+        | "publicAssetUploadToken"
       >
     >;
   database: Pick<RelayDatabase, "db">;
@@ -277,15 +280,7 @@ function linkApprovalTarget(
 }
 
 export function createAccountApp(input: AccountAppDeps): Hono {
-  const deps: Deps = accountDepsFrom({
-    ...input,
-    config: {
-      ...input.config,
-      ...(input.auth.allowedEmails
-        ? { allowedEmails: input.auth.allowedEmails }
-        : {}),
-    },
-  });
+  const deps: Deps = accountDepsFrom(input);
 
   const { auth, rateLimits, log, now } = input;
   const appOrigin = new URL(input.config.appUrl).origin;

@@ -27,13 +27,10 @@ it("loads a private Mailwerk transport and normalizes the creator email list", (
   };
 
   expect(
-    parseRelayAuthEnvironment(
-      {
-        ...mail,
-        RELAY_ALLOWED_EMAILS: " First@example.com,first@example.com ",
-      },
-      origin,
-    ),
+    parseRelayAuthEnvironment({
+      ...mail,
+      RELAY_ALLOWED_EMAILS: " First@example.com,first@example.com ",
+    }),
   ).toEqual({
     allowedEmails: ["first@example.com"],
     emailProvider: {
@@ -44,37 +41,31 @@ it("loads a private Mailwerk transport and normalizes the creator email list", (
     },
   });
   expect(() =>
-    parseRelayAuthEnvironment({ MAILWERK_URL: mail.MAILWERK_URL }, origin),
+    parseRelayAuthEnvironment({ MAILWERK_URL: mail.MAILWERK_URL }),
   ).toThrow("MAILWERK_API_KEY");
+  expect(() => parseRelayAuthEnvironment({ GOOGLE_CLIENT_ID: "test" })).toThrow(
+    "GOOGLE_CLIENT_SECRET",
+  );
   expect(() =>
-    parseRelayAuthEnvironment({ GOOGLE_CLIENT_ID: "test" }, origin),
-  ).toThrow("GOOGLE_CLIENT_SECRET");
-  expect(() =>
-    parseRelayAuthEnvironment({ RELAY_ALLOWED_EMAILS: "incomplete" }, origin),
+    parseRelayAuthEnvironment({ RELAY_ALLOWED_EMAILS: "incomplete" }),
   ).toThrow("RELAY_ALLOWED_EMAILS");
 });
 
 it("returns an OTP browser session to the requested page and offers Google when configured", async () => {
-  const config = {
-    ...parseRelayConfig({
-      BASE_DOMAIN: "relay.example",
-      APP_URL: origin,
-      BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-      GITHUB_CLIENT_ID: "test",
-      GITHUB_CLIENT_SECRET: randomBytes(16).toString("hex"),
-      DATABASE_PATH: ":memory:",
-      PORT: "0",
-      HEALTH_PORT: "0",
-      RELAY_CLIENT_IP_SOURCE: "xff-rightmost",
-    }),
-    ...parseRelayAuthEnvironment(
-      {
-        GOOGLE_CLIENT_ID: "test",
-        GOOGLE_CLIENT_SECRET: randomBytes(16).toString("hex"),
-      },
-      origin,
-    ),
-  };
+  const config = parseRelayConfig({
+    BASE_DOMAIN: "relay.example",
+    APP_URL: origin,
+    RELAY_ALLOWED_EMAILS: "teammate@example.com",
+    BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+    GITHUB_CLIENT_ID: "test",
+    GITHUB_CLIENT_SECRET: randomBytes(16).toString("hex"),
+    GOOGLE_CLIENT_ID: "test",
+    GOOGLE_CLIENT_SECRET: randomBytes(16).toString("hex"),
+    DATABASE_PATH: ":memory:",
+    PORT: "0",
+    HEALTH_PORT: "0",
+    RELAY_CLIENT_IP_SOURCE: "xff-rightmost",
+  });
 
   const database = openRelayDatabase(
     ":memory:",
@@ -137,4 +128,19 @@ it("returns an OTP browser session to the requested page and offers Google when 
   expect(
     verify.headers.getSetCookie().some((cookie) => cookie.includes("HttpOnly")),
   ).toBe(true);
+
+  const cookie = verify.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .join("; ");
+
+  const claimed = await app.request(origin + "/dashboard/claim-handle", {
+    method: "POST",
+    headers: { ...headers, cookie },
+    body: new URLSearchParams({ handle: "email-teammate" }),
+  });
+
+  expect(claimed.headers.get("location")).toBe(
+    "/dashboard?notice=server-claimed",
+  );
 });

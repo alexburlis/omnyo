@@ -1,5 +1,9 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import {
+  parseRelayAuthEnvironment,
+  type RelayAuthEnvironment,
+} from "./auth/environment.js";
 
 export const CLIENT_IP_SOURCES = ["proxy-protocol", "xff-rightmost"] as const;
 
@@ -82,7 +86,7 @@ export interface GitHubConfig {
   allowedUserIds?: readonly string[];
 }
 
-export interface RelayConfig {
+export interface RelayConfig extends RelayAuthEnvironment {
   baseDomain: string;
   appUrl: string;
   betterAuthSecret: string;
@@ -488,6 +492,15 @@ export function parseRelayConfig(
   const values = shared.data;
   problems.push(...appUrlProblems(values.APP_URL, values.BASE_DOMAIN));
 
+  let auth: RelayAuthEnvironment = {};
+
+  try {
+    auth = parseRelayAuthEnvironment(env);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    problems.push(error.message);
+  }
+
   const signUp: SignUpMode = values.RELAY_SIGNUP ?? "allowlist";
 
   if (signUp === "open" && values.RELAY_ALLOWED_GITHUB_IDS !== null) {
@@ -496,13 +509,20 @@ export function parseRelayConfig(
     );
   }
 
+  if (signUp === "open" && auth.allowedEmails !== undefined) {
+    problems.push(
+      "RELAY_ALLOWED_EMAILS must be empty when RELAY_SIGNUP is open",
+    );
+  }
+
   if (
     signUp === "allowlist" &&
     values.RELAY_ALLOWED_GITHUB_IDS === null &&
+    auth.allowedEmails === undefined &&
     !isReservedTestDomain(values.BASE_DOMAIN)
   ) {
     problems.push(
-      `RELAY_ALLOWED_GITHUB_IDS is required outside the reserved test domains ${reservedTestDomainList()}, unless RELAY_SIGNUP is open`,
+      `RELAY_ALLOWED_GITHUB_IDS or RELAY_ALLOWED_EMAILS is required outside the reserved test domains ${reservedTestDomainList()}, unless RELAY_SIGNUP is open`,
     );
   }
 
@@ -548,7 +568,11 @@ export function parseRelayConfig(
   if (problems.length > 0 || references.length > 0 || edge === null)
     throw configError();
 
+  const allowedGitHubIds =
+    values.RELAY_ALLOWED_GITHUB_IDS ?? (auth.allowedEmails ? [] : undefined);
+
   return {
+    ...auth,
     baseDomain: values.BASE_DOMAIN,
     appUrl: new URL(values.APP_URL).origin,
     betterAuthSecret: values.BETTER_AUTH_SECRET,
@@ -556,9 +580,9 @@ export function parseRelayConfig(
       clientId: values.GITHUB_CLIENT_ID,
       clientSecret: values.GITHUB_CLIENT_SECRET,
       ...(signUp === "open" ? { openSignUp: true as const } : {}),
-      ...(values.RELAY_ALLOWED_GITHUB_IDS === null
+      ...(allowedGitHubIds === undefined
         ? {}
-        : { allowedUserIds: values.RELAY_ALLOWED_GITHUB_IDS }),
+        : { allowedUserIds: allowedGitHubIds }),
     },
     databasePath: values.DATABASE_PATH,
     port: values.PORT,

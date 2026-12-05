@@ -35,6 +35,29 @@ function problems(env: Record<string, string | undefined>): readonly string[] {
 }
 
 describe("parseRelayConfig", () => {
+  it("starts a public relay with email-only admission and keeps GitHub restricted", () => {
+    const env = {
+      ...proxyEnv,
+      BASE_DOMAIN: "example.com",
+      APP_URL: "https://example.com",
+      RELAY_ALLOWED_EMAILS: " Teammate@example.com,teammate@example.com ",
+    };
+
+    expect(parseRelayConfig(env)).toMatchObject({
+      allowedEmails: ["teammate@example.com"],
+      github: { allowedUserIds: [] },
+    });
+    expect(
+      parseRelayConfig({ ...env, RELAY_ALLOWED_GITHUB_IDS: "42" }),
+    ).toMatchObject({
+      allowedEmails: ["teammate@example.com"],
+      github: { allowedUserIds: ["42"] },
+    });
+    expect(problems({ ...env, RELAY_SIGNUP: "open" }).join(" ")).toContain(
+      "RELAY_ALLOWED_EMAILS",
+    );
+  });
+
   it("parses option R with the documented defaults", () => {
     const config = parseRelayConfig(xffEnv);
     expect(config.edge).toEqual({ clientIpSource: "xff-rightmost" });
@@ -276,7 +299,7 @@ describe("parseRelayConfig", () => {
     ).toBe("http://omnyo.localhost:8787");
   });
 
-  it("requires a GitHub user ID allowlist on a public domain", () => {
+  it("requires an admission allowlist on a public domain", () => {
     const publicEnv = {
       ...proxyEnv,
       BASE_DOMAIN: "stg.omnyo.link",
@@ -284,7 +307,7 @@ describe("parseRelayConfig", () => {
     };
 
     expect(problems(publicEnv)).toEqual([
-      "RELAY_ALLOWED_GITHUB_IDS is required outside the reserved test domains .test, .example, .invalid and .localhost, unless RELAY_SIGNUP is open",
+      "RELAY_ALLOWED_GITHUB_IDS or RELAY_ALLOWED_EMAILS is required outside the reserved test domains .test, .example, .invalid and .localhost, unless RELAY_SIGNUP is open",
     ]);
     expect(
       parseRelayConfig({
@@ -332,7 +355,7 @@ describe("parseRelayConfig", () => {
     ]);
     expect(
       problems({ ...publicEnv, RELAY_SIGNUP: "allowlist" }).join("\n"),
-    ).toContain("RELAY_ALLOWED_GITHUB_IDS is required");
+    ).toContain("RELAY_ALLOWED_GITHUB_IDS or RELAY_ALLOWED_EMAILS is required");
     expect(
       problems({ ...publicEnv, RELAY_SIGNUP: "everyone" }).join("\n"),
     ).toContain("RELAY_SIGNUP");
@@ -489,8 +512,6 @@ describe("parseRelayConfig", () => {
         ...xffEnv,
         PUBLIC_ASSET_UPLOAD_TOKEN: "op://Agent/item/field",
       }),
-    ).toEqual([
-      "PUBLIC_ASSET_UPLOAD_TOKEN is an unresolved op:// reference",
-    ]);
+    ).toEqual(["PUBLIC_ASSET_UPLOAD_TOKEN is an unresolved op:// reference"]);
   });
 });
