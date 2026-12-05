@@ -296,7 +296,7 @@ function FailureIndicator({
   onOpen?: () => void;
 }) {
   const iconClassName =
-    "flex size-6 shrink-0 items-center justify-center rounded-sm text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+    "flex size-6 shrink-0 items-center justify-center rounded-sm text-destructive-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
   const icon = <Icon aria-hidden name="AlertTriangle" className="size-3.5" />;
 
@@ -413,7 +413,7 @@ function RowStateControl({
                   (state === "up-to-date"
                     ? "text-input"
                     : "text-subtle-foreground"),
-                presentation.tone === "error" && "text-destructive",
+                presentation.tone === "error" && "text-destructive-text",
               )}
             />
             <span className="sr-only">{srLabel}</span>
@@ -1254,7 +1254,7 @@ function ProviderDetailRow({
           {status.displayName}
         </span>
         {status.startupUpdateError === undefined ? null : (
-          <span role="alert" className="text-xs text-destructive">
+          <span role="alert" className="text-xs text-destructive-text">
             {status.startupUpdateError}
           </span>
         )}

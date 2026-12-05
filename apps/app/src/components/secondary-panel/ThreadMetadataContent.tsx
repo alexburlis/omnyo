@@ -767,7 +767,7 @@ export function GitStatusRow({
                 >
                   <Icon
                     name="AlertTriangle"
-                    className="size-3 text-warning"
+                    className="size-3 text-warning-text"
                     aria-hidden
                   />
                 </span>
@@ -797,7 +797,7 @@ export function GitStatusRow({
       <span className="flex min-w-0 items-center gap-1.5">
         <Icon
           name="AlertTriangle"
-          className="size-3 shrink-0 text-warning"
+          className="size-3 shrink-0 text-warning-text"
           aria-hidden
         />
         <span

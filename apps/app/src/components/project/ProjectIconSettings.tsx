@@ -103,7 +103,7 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">Project icon</p>
         {error === null ? null : (
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="text-xs text-destructive-text">
             {error}
           </p>
         )}

@@ -181,7 +181,7 @@
   color: var(--muted-foreground);
 }
 .bt-status[data-tone="destructive"] {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .bt-status[data-tone="accent"] {
   color: var(--foreground);

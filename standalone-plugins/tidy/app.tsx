@@ -359,7 +359,11 @@ function EntryCard({
         </div>
       </div>
       <p className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
-        <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+        <Icon
+          name="CircleCheck"
+          className="mt-0.5 size-4 shrink-0 text-success-foreground"
+          aria-hidden
+        />
         <span className="min-w-0">{entry.reason}</span>
       </p>
       <CaveatList caveats={entry.caveats} />

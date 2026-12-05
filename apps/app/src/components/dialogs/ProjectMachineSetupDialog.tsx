@@ -325,11 +325,11 @@ function ProjectMachineSetupDialogContent({
           </p>
         ) : null}
         {validationMessage ? (
-          <p className="text-sm text-destructive">{validationMessage}</p>
+          <p className="text-sm text-destructive-text">{validationMessage}</p>
         ) : null}
         {errorMessage ? (
           <div className="space-y-1">
-            <p className="whitespace-pre-wrap break-words text-sm text-destructive">
+            <p className="whitespace-pre-wrap break-words text-sm text-destructive-text">
               {errorMessage}
             </p>
             {isTargetNotEmptyError ? (

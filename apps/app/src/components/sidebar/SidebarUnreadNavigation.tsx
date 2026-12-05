@@ -329,7 +329,7 @@ export function SidebarUnreadNavigation({
         aria-hidden={!visible}
         inert={!visible}
         className={cn(
-          "absolute inset-x-2 z-[60] flex h-8 cursor-pointer items-center justify-center rounded-md border border-success/25 bg-sidebar text-success/60 shadow-sm hover:border-success/50 hover:text-success focus-visible:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring max-md:pointer-coarse:h-10",
+          "absolute inset-x-2 z-[60] flex h-8 cursor-pointer items-center justify-center rounded-md border border-success/25 bg-sidebar text-success-foreground shadow-sm hover:border-success/50 hover:text-success-foreground focus-visible:text-success-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring max-md:pointer-coarse:h-10",
           direction === "up" ? "top-1" : "bottom-1",
           visible ? UNREAD_PILL_OPEN_CLASS : UNREAD_PILL_CLOSED_CLASS,
         )}

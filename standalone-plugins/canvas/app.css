@@ -542,16 +542,16 @@
 }
 
 .cnv-state[data-state="done"] {
-  color: var(--success);
+  color: var(--foreground);
 }
 
 .cnv-state[data-state="failed"],
 .cnv-state[data-state="blocked"] {
-  color: var(--destructive-text);
+  color: var(--foreground);
 }
 
 .cnv-state[data-state="waiting"] {
-  color: var(--warning-text);
+  color: var(--foreground);
 }
 
 .cnv-overlay-toast {

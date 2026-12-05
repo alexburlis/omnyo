@@ -524,7 +524,7 @@
   color: var(--foreground);
 }
 .ct-row[data-state="run"] .ct-row-title {
-  color: color-mix(in oklab, var(--foreground) 64%, transparent);
+  color: var(--muted-foreground);
 }
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
@@ -710,7 +710,7 @@
   font-weight: 650;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: color-mix(in oklab, var(--foreground) 82%, transparent);
+  color: var(--foreground);
 }
 .ct-dot-count[data-wide="true"] {
   font-size: 7.5px;
@@ -731,7 +731,7 @@
 .ct-dot-check {
   width: 7px;
   height: 7px;
-  color: var(--success);
+  color: var(--success-foreground);
 }
 .ct-dot[data-dot="done"] .ct-dot-check {
   opacity: 1;
@@ -1460,10 +1460,10 @@
   width: 28px;
   height: 28px;
   margin-bottom: 4px;
-  color: var(--success-foreground, var(--success));
+  color: var(--success-foreground);
 }
 .ctf-empty-glyph[data-tone="error"] {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .ctf-empty-title {
   margin: 0;
@@ -1792,7 +1792,7 @@
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row[data-wait-lane="retry"] > .ctf-row-surface::before {
-  background: var(--warning-text, var(--warning));
+  background: var(--warning-text);
 }
 .ctf-row[data-wait-in=""] > .ctf-row-surface::before {
   border: 1.5px solid var(--brand, var(--muted-foreground));
@@ -1847,7 +1847,7 @@
 }
 .ctf-wait-chip[data-warning] {
   background: color-mix(in oklab, var(--warning) 13%, transparent);
-  color: var(--warning-text, var(--warning));
+  color: var(--warning-text);
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
@@ -2408,7 +2408,7 @@
 .ct-section[data-section="failed"] .ct-section-name,
 .ct-roll-item[data-state="failed"],
 .ct-tags-error {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 .ct-row:has(> [data-chat-selected="true"]),

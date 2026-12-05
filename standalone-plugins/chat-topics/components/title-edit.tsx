@@ -145,7 +145,7 @@ export function RenameAlert({ edit }: { edit: InlineTitleEdit }) {
   return (
     <span
       role="alert"
-      className="inline-flex shrink-0 text-destructive"
+      className="inline-flex shrink-0 text-destructive-text"
       title={edit.error}
       aria-label={edit.error}
     >

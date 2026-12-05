@@ -1488,7 +1488,7 @@ function TimelineDetailLoadError({
         variant="outline"
         size="sm"
         onClick={onRetry}
-        className="h-7 cursor-pointer border-destructive px-2 text-destructive hover:text-destructive"
+        className="h-7 cursor-pointer border-destructive px-2 text-destructive-text hover:text-destructive-text"
       >
         <Icon name="RotateCcw" />
         Retry

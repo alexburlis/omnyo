@@ -243,7 +243,7 @@ function useParentSectionAriaLabel(
 }
 
 const PARENT_THREAD_TITLE_CLASS =
-  "text-foreground/90 underline underline-offset-2";
+  "text-foreground underline underline-offset-2";
 
 function ParentThreadInlineSegment({
   section,
@@ -405,12 +405,12 @@ function ChildThreadsBody({
         <li key={item.id} className="text-xs">
           <NavLink
             to={item.href}
-            className="flex min-w-0 items-center gap-2 py-0.5 text-foreground/90 underline-offset-2 hover:underline"
+            className="flex min-w-0 items-center gap-2 py-0.5 text-foreground underline-offset-2 hover:underline"
           >
             {item.hasPendingInteraction ? (
               <Icon
                 name="CircleQuestion"
-                className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
+                className="size-3.5 shrink-0 text-subtle-foreground no-underline"
                 aria-hidden="true"
               />
             ) : (
@@ -525,7 +525,7 @@ function ActiveChildThreadsCard({
             name={needsApproval ? "CircleQuestion" : "UserRound"}
             className={
               needsApproval
-                ? "size-3.5 shrink-0 text-muted-foreground/75"
+                ? "size-3.5 shrink-0 text-subtle-foreground"
                 : activityIconClass("active", "size-3.5 shrink-0")
             }
             aria-hidden="true"
@@ -536,7 +536,7 @@ function ActiveChildThreadsCard({
             </span>
             <ThreadTitle
               title={primary.title}
-              className="font-medium text-foreground/80"
+              className="font-medium text-foreground"
               inline
             />
           </span>

@@ -18,7 +18,7 @@ import { usePreferredTheme } from "@/hooks/useTheme";
 import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 
 export const UPDATE_ICON_STYLE = {
-  color: "color-mix(in oklab, var(--success) 72%, var(--ink))",
+  color: "var(--success-foreground)",
 } as const;
 
 export function isReadablePluginVersion(version: string): boolean {
@@ -30,7 +30,7 @@ export function displayPluginVersion(version: string): string {
 }
 
 export const SUCCESS_TEXT_STYLE = {
-  color: "color-mix(in oklab, var(--success) 80%, var(--ink))",
+  color: "var(--foreground)",
 } as const;
 
 export type PluginInstallCountPresentation = {

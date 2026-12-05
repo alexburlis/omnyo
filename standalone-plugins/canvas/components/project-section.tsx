@@ -315,7 +315,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     <>
       {loadError ? (
         <div
-          className="absolute z-[4] p-2 bg-card text-destructive"
+          className="absolute z-[4] p-2 bg-card text-destructive-text"
           role="alert"
           style={{ left: section.x, top: section.y }}
         >

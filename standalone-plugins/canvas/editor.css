@@ -150,11 +150,11 @@
 }
 
 .cnv-verification[data-state="verified"] {
-  color: var(--success);
+  color: var(--foreground);
 }
 
 .cnv-verification[data-state="failed"] {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--foreground);
 }
 
 .cnv-history-list,
@@ -297,16 +297,16 @@
 }
 
 .cnv-module-state[data-state="failed"] {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--foreground);
 }
 
 .cnv-module-state[data-state="stale"],
 .cnv-module-state[data-state="review"] {
-  color: var(--warning-text);
+  color: var(--foreground);
 }
 
 .cnv-module-state[data-state="fresh"] {
-  color: var(--success);
+  color: var(--foreground);
 }
 
 .cnv-semantic {

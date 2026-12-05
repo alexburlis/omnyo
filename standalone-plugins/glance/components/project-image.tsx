@@ -141,7 +141,7 @@ export function ProjectImagePreview({ image, title }: { image: ProjectImage; tit
           className="max-h-64 max-w-full"
         />
       ) : current.kind === "failed" ? (
-        <div role="alert" className="text-sm text-destructive">
+        <div role="alert" className="text-sm text-destructive-text">
           <p>{current.error}</p>
           <button type="button" className="underline" onClick={startLoad}>
             Retry image

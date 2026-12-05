@@ -51,7 +51,7 @@ type RowState = "rest" | "hover" | "selected" | "split";
 
 const MOCK_SIDEBAR_ROW_CLASS = cn(
   COARSE_POINTER_ROW_HEIGHT_CLASS,
-  "w-full min-w-0 justify-start gap-2 overflow-hidden rounded-md px-2 text-sm font-normal text-sidebar-foreground/85 ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 dark:text-sidebar-foreground",
+  "w-full min-w-0 justify-start gap-2 overflow-hidden rounded-md px-2 text-sm font-normal text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2",
 );
 
 function MockSidebarPanel({

@@ -166,7 +166,7 @@ export function BrowserFindBar({
             aria-live="polite"
             className={cn(
               "shrink-0 tabular-nums",
-              noMatches ? "text-destructive" : "text-muted-foreground",
+              noMatches ? "text-destructive-text" : "text-muted-foreground",
               COARSE_POINTER_TEXT_SM_CLASS,
             )}
           >

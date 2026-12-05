@@ -1,4 +1,11 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
@@ -249,7 +256,7 @@ export const ThreadPane = memo(function ThreadPane({
         {displayError ? (
           <div
             role="alert"
-            className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+            className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-text"
           >
             <span>{displayError}</span>
             <button

@@ -158,7 +158,7 @@ export function InlineRenameEditor({
         <span
           id={errorId}
           role="alert"
-          className="absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-md border border-border bg-popover px-2 py-1 text-xs text-destructive shadow-md whitespace-normal"
+          className="absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-md border border-border bg-popover px-2 py-1 text-xs text-destructive-text shadow-md whitespace-normal"
         >
           {session.error}
         </span>

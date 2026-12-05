@@ -44,7 +44,7 @@ export const FILE_STATUS_GLYPHS: Record<
   U: {
     icon: "DiffConflict",
     label: "Conflict",
-    className: "text-destructive",
+    className: "text-destructive-text",
   },
   "?": {
     icon: "CircleQuestion",

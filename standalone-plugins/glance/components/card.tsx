@@ -494,7 +494,7 @@ export function NotReadyButton({
         )}
       </button>
       {state.kind === "failed" ? (
-        <span role="alert" className="text-xs text-destructive">
+        <span role="alert" className="text-xs text-destructive-text">
           {state.error}
         </span>
       ) : null}

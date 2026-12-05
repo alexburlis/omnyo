@@ -18,16 +18,16 @@ export const statusLabels: Record<PresentationStatus, string> = {
 };
 
 const statusClasses: Record<PresentationStatus, string> = {
-  "needs-you": "bg-warning/10 text-warning-text",
-  blocked: "bg-destructive/10 text-destructive",
-  working: "bg-timeline-accent/10 text-timeline-accent",
-  done: "bg-success/10 text-success-foreground",
+  "needs-you": "bg-warning/10 text-foreground",
+  blocked: "bg-destructive/10 text-foreground",
+  working: "bg-timeline-accent/10 text-foreground",
+  done: "bg-success/10 text-foreground",
   finished: "bg-muted text-muted-foreground",
   waiting: "bg-muted text-muted-foreground",
   open: "bg-muted text-muted-foreground",
   idle: "bg-muted text-muted-foreground",
   unknown: "bg-muted text-muted-foreground",
-  failed: "bg-destructive/10 text-destructive",
+  failed: "bg-destructive/10 text-foreground",
 };
 
 export const statusDots: Record<PresentationStatus, string> = {
@@ -47,7 +47,7 @@ export const toneClasses: Record<FactTone, string> = {
   neutral: "text-foreground",
   positive: "text-success-foreground",
   warning: "text-warning-text",
-  negative: "text-destructive",
+  negative: "text-destructive-text",
   info: "text-primary",
   muted: "text-muted-foreground",
 };

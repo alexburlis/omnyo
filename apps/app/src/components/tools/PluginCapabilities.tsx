@@ -66,13 +66,17 @@ function pluginActivityIcon(state: "running" | "ok" | "error" | null): {
   if (state === "ok") {
     return {
       name: "CircleCheck",
-      className: "text-success",
+      className: "text-success-foreground",
       label: "Succeeded",
     };
   }
 
   if (state === "error") {
-    return { name: "CircleX", className: "text-destructive", label: "Failed" };
+    return {
+      name: "CircleX",
+      className: "text-destructive-text",
+      label: "Failed",
+    };
   }
 
   return {

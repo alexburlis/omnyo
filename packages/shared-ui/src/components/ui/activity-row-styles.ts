@@ -13,12 +13,12 @@ const ACTIVITY_ROW_CLASS: Record<ActivityRowState, string> = {
   pending: "rounded-md px-2 py-0.5",
   completed: "rounded-md px-2 py-0.5",
   failed: "rounded-md bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20",
-  muted: "rounded-md px-2 py-0.5 opacity-60",
+  muted: "rounded-md px-2 py-0.5",
 };
 
 const ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {
   active: "animate-shine-icon text-foreground",
-  pending: "text-muted-foreground/45",
+  pending: "text-subtle-foreground",
   completed: "text-subtle-foreground",
   failed: "text-destructive-text",
   muted: "text-subtle-foreground",

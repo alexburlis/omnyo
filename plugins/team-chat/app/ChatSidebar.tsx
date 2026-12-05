@@ -477,7 +477,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       {sidebarError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive-text"
         >
           <span className="min-w-0 flex-1 truncate">{sidebarError}</span>
           <button
@@ -789,7 +789,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
                         active
                           ? "bg-state-active text-foreground"
-                          : "text-muted-foreground/80 hover:bg-state-hover hover:text-foreground"
+                          : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
                       }`}
                     >
                       <Icon

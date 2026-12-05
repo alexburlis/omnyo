@@ -513,7 +513,7 @@ export function SecondaryPanelTabStrip({
     <div
       ref={stripRef}
       data-testid="secondary-panel-tab-strip"
-      className="group relative flex min-w-0 items-center [&_[data-tab-pill-close]]:text-muted-foreground/70 [&_[data-tab-pill-close]:hover]:text-foreground [&_[data-tab-pill-close]_[data-icon-root]]:size-3"
+      className="group relative flex min-w-0 items-center [&_[data-tab-pill-close]]:text-subtle-foreground [&_[data-tab-pill-close]:hover]:text-foreground [&_[data-tab-pill-close]_[data-icon-root]]:size-3"
     >
       <TabStripScrollButton
         tone={tone}
@@ -695,7 +695,7 @@ function TabStripScrollButton({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "z-20 shrink-0 text-muted-foreground/70 shadow-none hover:bg-surface-raised-solid hover:text-foreground",
+        "z-20 shrink-0 text-subtle-foreground shadow-none hover:bg-surface-raised-solid hover:text-foreground",
         tone === "background"
           ? "bg-background focus-visible:bg-background"
           : "bg-sidebar focus-visible:bg-sidebar",

@@ -145,7 +145,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
             {pending.status === "failed" ? (
               <TimelineStatusIndicator
                 label={START_FAILED_MESSAGE}
-                className="mt-4 text-destructive"
+                className="mt-4 text-destructive-text"
               />
             ) : (
               <TimelineWorkingStatus

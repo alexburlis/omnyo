@@ -128,7 +128,7 @@ function ManagedBranchPrefixSetting({
         valid ? (
           `Omnyo puts this in front of every branch it creates for a worktree, such as ${draft}${MANAGED_BRANCH_PREFIX_EXAMPLE_SLUG}. Leave it empty for no prefix.`
         ) : (
-          <span className="text-destructive" role="alert">
+          <span className="text-destructive-text" role="alert">
             This prefix cannot start a valid git branch name.
           </span>
         )

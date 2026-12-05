@@ -119,7 +119,7 @@
 .pa-stop:hover,
 .pa-danger,
 .pa-danger:hover {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .pa-confirm {
   gap: 2px;
@@ -133,11 +133,11 @@
   white-space: nowrap;
 }
 .pa-done .pa-glyph {
-  color: var(--success, var(--foreground));
+  color: var(--success-foreground);
 }
 .pa-failed .pa-glyph,
 .pa-menu summary .pa-glyph-failed {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 .pa-dot {
   width: 7px;

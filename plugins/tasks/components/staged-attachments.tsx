@@ -163,7 +163,7 @@ export function AttachmentChip({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs",
         broken
-          ? "border-destructive/50 bg-destructive/10 text-destructive"
+          ? "border-destructive/50 bg-destructive/10 text-destructive-text"
           : "border-border bg-background",
       )}
       title={entry.error}
@@ -180,7 +180,7 @@ export function AttachmentChip({
       <span
         className={cn(
           "text-2xs",
-          broken ? "text-destructive/80" : "text-muted-foreground",
+          broken ? "text-destructive-text" : "text-muted-foreground",
         )}
       >
         {formatFileSize(entry.file.size)}

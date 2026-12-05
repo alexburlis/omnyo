@@ -150,11 +150,11 @@
 }
 
 .stm-pill--success {
-  color: var(--success);
+  color: var(--foreground);
 }
 
 .stm-pill--warning {
-  color: var(--warning-text);
+  color: var(--foreground);
 }
 
 .stm-pill--muted {
@@ -162,7 +162,7 @@
 }
 
 .stm-pill--danger {
-  color: var(--destructive-text);
+  color: var(--foreground);
   background: var(--surface-destructive);
 
   --muted-foreground: var(--muted-foreground-on-fill);
@@ -224,7 +224,7 @@
 }
 
 .stm-chip--success {
-  color: var(--success);
+  color: var(--foreground);
 }
 
 .stm-table {
@@ -1139,12 +1139,12 @@
 
 .stm-badge--problem,
 .stm-badge--failed {
-  color: var(--destructive-text);
+  color: var(--foreground);
 }
 
 .stm-badge--authority,
 .stm-badge--uncertain {
-  color: var(--attention);
+  color: var(--foreground);
 }
 
 .stm-node--current-waiting,

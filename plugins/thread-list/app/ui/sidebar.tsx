@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 export const SIDEBAR_CONTENT_SELECTOR = '[data-sidebar="content"]';
 
 const SIDEBAR_GROUP_LABEL_BASE_CLASS =
-  "flex shrink-0 items-center rounded-md px-1 text-xs font-medium text-sidebar-foreground/75 outline-none ring-sidebar-ring focus-visible:ring-2 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0";
+  "flex shrink-0 items-center rounded-md px-1 text-xs font-medium text-sidebar-foreground outline-none ring-sidebar-ring focus-visible:ring-2 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0";
 
 export function useSidebarContentElement(
   anchorRef: React.RefObject<HTMLElement | null>,
@@ -164,11 +164,14 @@ export const SidebarMenuSkeleton = React.forwardRef<
     <div
       ref={ref}
       data-sidebar="menu-skeleton"
-      className={cn("rounded-md h-8 flex gap-2 px-2 items-center", className)}
+      className={cn(
+        "rounded-md h-(--omnyo-sidebar-row-height) flex gap-2 px-2 items-center",
+        className,
+      )}
       {...props}
     >
       <Skeleton
-        className="h-4 flex-1 max-w-[--skeleton-width]"
+        className="h-4 flex-1 max-w-(--skeleton-width)"
         data-sidebar="menu-skeleton-text"
         style={skeletonStyle}
       />

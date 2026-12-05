@@ -11,7 +11,7 @@ function stateParts(kind: StateKind, state: string, draft: boolean) {
     return state === "OPEN"
       ? {
           icon: "Circle",
-          tone: "text-success-foreground dark:text-success",
+          tone: "text-success-foreground",
           label: "Open issue",
         }
       : { icon: "CircleCheck", tone: "text-pr-merged", label: "Closed issue" };
@@ -29,7 +29,7 @@ function stateParts(kind: StateKind, state: string, draft: boolean) {
 
   return {
     icon: "GitPullRequest",
-    tone: "text-success-foreground dark:text-success",
+    tone: "text-success-foreground",
     label: "Open",
   };
 }
@@ -63,11 +63,7 @@ export function itemIsDraft(item: Item): boolean {
 export function ChecksGlyph({ checks }: { checks: Item["checks"] }) {
   if (checks === "success") {
     return (
-      <Icon
-        name="Check"
-        aria-label="Checks passing"
-        className="size-3.5 text-success-foreground dark:text-success"
-      />
+      <Icon name="Check" aria-label="Checks passing" className="size-3.5 text-success-foreground" />
     );
   }
 
@@ -82,7 +78,7 @@ export function ChecksGlyph({ checks }: { checks: Item["checks"] }) {
       <Icon
         name="Clock"
         aria-label="Checks running"
-        className="size-3.5 text-warning-text dark:text-attention"
+        className="size-3.5 text-warning-text dark:text-attention-text"
       />
     );
   }
@@ -121,7 +117,7 @@ export function DiffBar({
 export function DiffNumbers({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span className="tabular-nums">
-      <span className="text-success-foreground dark:text-success">+{additions}</span>{" "}
+      <span className="text-success-foreground">+{additions}</span>{" "}
       <span className="text-destructive-text">−{deletions}</span>
     </span>
   );

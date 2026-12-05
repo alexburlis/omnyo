@@ -1906,7 +1906,7 @@ it("keeps a red failed exclamation under a project scope", () => {
   });
   const mark = document.querySelector("[data-sidebar-scoped-failure]");
   expect(mark?.textContent).toBe("!");
-  expect(mark?.className).toContain("text-destructive");
+  expect(mark?.className).toContain("text-destructive-text");
 });
 
 describe("coarse row swipes", () => {

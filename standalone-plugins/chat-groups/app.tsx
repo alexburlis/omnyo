@@ -454,7 +454,7 @@ const ChatRow = memo(function ChatRow({
       {failed ? (
         <span
           role="alert"
-          className="text-destructive"
+          className="text-destructive-text"
           title={
             archiveSuggested
               ? "Could not archive this chat. Try again."

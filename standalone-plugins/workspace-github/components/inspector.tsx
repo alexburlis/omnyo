@@ -158,7 +158,7 @@ function pullVerdict(pull: PullDetail): PullVerdict {
 const VERDICT_ICON: Record<VerdictTone, { icon: string; tone: string }> = {
   ready: {
     icon: "CircleCheck",
-    tone: "text-success-foreground dark:text-success",
+    tone: "text-success-foreground",
   },
   blocked: { icon: "CircleX", tone: "text-destructive-text" },
   attention: { icon: "AlertCircle", tone: "text-warning-text" },
@@ -169,11 +169,11 @@ const VERDICT_ICON: Record<VerdictTone, { icon: string; tone: string }> = {
 const CHECK_GLYPH: Record<PullCheck["status"], { icon: string; tone: string; label: string }> = {
   success: {
     icon: "Check",
-    tone: "text-success-foreground dark:text-success",
+    tone: "text-success-foreground",
     label: "Passed",
   },
   failure: { icon: "CircleX", tone: "text-destructive-text", label: "Failing" },
-  pending: { icon: "Clock", tone: "text-warning-text dark:text-attention", label: "Running" },
+  pending: { icon: "Clock", tone: "text-warning-text dark:text-attention-text", label: "Running" },
   neutral: { icon: "Minus", tone: "text-subtle-foreground", label: "Skipped" },
 };
 
@@ -637,9 +637,9 @@ const REVIEW_STATE_LABELS = new Map<string, string>(
 );
 
 function reviewStateClass(state: string): string {
-  if (state === "APPROVED") return "text-success-foreground dark:text-success";
+  if (state === "APPROVED") return "text-foreground";
 
-  if (state === "CHANGES_REQUESTED") return "text-warning-text";
+  if (state === "CHANGES_REQUESTED") return "text-foreground";
 
   return "text-muted-foreground";
 }

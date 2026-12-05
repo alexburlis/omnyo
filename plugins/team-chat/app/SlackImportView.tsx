@@ -927,7 +927,7 @@ export function SlackImportView({
         {error ? (
           <div
             role="alert"
-            className="flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+            className="flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive-text"
           >
             <div className="flex items-start gap-2">
               <Icon name="AlertCircle" className="mt-0.5 size-4 shrink-0" />
@@ -946,7 +946,7 @@ export function SlackImportView({
 
         {notice ? (
           <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
-            <Icon name="Check" className="size-4 shrink-0 text-success" />
+            <Icon name="Check" className="size-4 shrink-0 text-success-foreground" />
             <span>{notice}</span>
           </div>
         ) : null}
@@ -1626,7 +1626,7 @@ export function SlackImportView({
                                 @{person.slackUsername}
                               </span>
                               {person.claimState === "verified" ? (
-                                <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                                <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
                                   Joined & Verified
                                 </span>
                               ) : person.claimState === "public_only" ? (

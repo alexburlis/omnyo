@@ -673,7 +673,7 @@ const SIDEBAR_SECTION_RENDERERS: Record<string, () => ReactNode> = {
           <span className="block space-y-1.5 p-2">
             <span className="flex items-center justify-between text-2xs">
               <span>5-hour limit</span>
-              <span className="text-warning">18% left</span>
+              <span className="text-muted-foreground">18% left</span>
             </span>
             <span className="block h-1 overflow-hidden rounded-full bg-muted">
               <span className="block h-full w-4/5 rounded-full bg-warning" />
@@ -1798,12 +1798,12 @@ export function AppShellRightPanel({
                 <span></span>
                 <span>− sharedMock.reset()</span>
               </div>
-              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-success">
+              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-foreground">
                 <span></span>
                 <span>19</span>
                 <span>+ stripeMock.reset()</span>
               </div>
-              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-success">
+              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-foreground">
                 <span></span>
                 <span>20</span>
                 <span>+ inventoryMock.reset()</span>
@@ -2443,7 +2443,7 @@ export function ExtensionsPluginPageWireframe({
           className="flex items-center gap-2 border-b border-border bg-surface-recessed/55 px-5 py-1.5 text-xs"
           chip="corner-inset"
         >
-          <MiniIcon icon="Settings" className="size-3.5 text-warning" />
+          <MiniIcon icon="Settings" className="size-3.5 text-warning-text" />
           <span className="min-w-0 flex-1 font-medium text-foreground">
             Needs configuration
           </span>

@@ -86,7 +86,11 @@ function SidebarRenameDialogContent({
             onChange={(event) => controller.change(event.target.value)}
           />
           {session.error ? (
-            <p id={errorId} role="alert" className="text-sm text-destructive">
+            <p
+              id={errorId}
+              role="alert"
+              className="text-sm text-destructive-text"
+            >
               {session.error}
             </p>
           ) : null}

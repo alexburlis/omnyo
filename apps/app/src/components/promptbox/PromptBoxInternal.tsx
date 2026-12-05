@@ -4330,7 +4330,7 @@ export function PromptBoxInternal({
                 />
 
                 {attachmentError || hasUnclearImages ? (
-                  <div className="mx-3 mb-1 mt-1 text-xs text-destructive">
+                  <div className="mx-3 mb-1 mt-1 text-xs text-destructive-text">
                     {attachmentError ?? UNCLEAR_IMAGE_MESSAGE}
                   </div>
                 ) : null}

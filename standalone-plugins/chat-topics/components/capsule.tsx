@@ -334,7 +334,7 @@ export function LiveCapsule({
         {alert === null ? null : (
           <Fold>
             <span className="ctl-alert-face">
-              <span className="inline-flex text-success" aria-hidden>
+              <span className="inline-flex text-success-foreground" aria-hidden>
                 <StateDot kind={DOT_OF_STATE[alert.state]} label={null} />
               </span>
               <ProjectIcon projectId={alert.projectId} className="ctl-face" />

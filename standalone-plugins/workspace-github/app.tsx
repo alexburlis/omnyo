@@ -255,8 +255,7 @@ function InspectorSummary({
     {
       groups: ["ready"],
       icon: "GitMerge",
-      tone:
-        sum(["ready"]) > 0 ? "text-success-foreground dark:text-success" : "text-subtle-foreground",
+      tone: sum(["ready"]) > 0 ? "text-success-foreground" : "text-subtle-foreground",
       text: `${sum(["ready"])} pull requests can be merged`,
     },
     {

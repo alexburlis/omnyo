@@ -247,7 +247,7 @@ function LabelsSection() {
                   size="icon"
                   variant="ghost"
                   className={cn(
-                    "size-6 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100",
+                    "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100 group-focus-within:opacity-100",
                     HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
                   )}
                   aria-label={`Delete label ${label.name}`}
@@ -302,7 +302,7 @@ function LabelsSection() {
         }}
       />
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-text">
           {error}
         </p>
       ) : null}
@@ -524,7 +524,7 @@ function PresetsSection() {
         ) : null}
       </ConfirmDeleteDialog>
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-text">
           {error}
         </p>
       ) : null}
@@ -646,7 +646,7 @@ function FolderRow({
           <Button
             size="icon"
             variant="ghost"
-            className="size-6 text-muted-foreground hover:text-destructive"
+            className="size-6 text-muted-foreground hover:text-destructive-text"
             aria-label={`Delete folder ${folder.name}`}
             onClick={onDelete}
           >
@@ -785,7 +785,7 @@ function FoldersSection() {
         </div>
       )}
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-text">
           {error}
         </p>
       ) : null}

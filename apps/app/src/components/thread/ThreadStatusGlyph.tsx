@@ -110,7 +110,7 @@ function PluginThreadRowStatusIndicator({
         status.tone === "success"
           ? SIDEBAR_SUCCESS_STATUS_COLOR_CLASS
           : status.tone === "error"
-            ? "text-destructive"
+            ? "text-destructive-text"
             : "text-muted-foreground",
       )}
       aria-label={status.label}
@@ -193,7 +193,7 @@ export function ThreadStatusGlyph({
       return (
         <Icon
           name="CircleX"
-          className={cn("text-destructive", iconSizeClass)}
+          className={cn("text-destructive-text", iconSizeClass)}
           aria-label={threadIndicatorLabel(kind) ?? undefined}
         />
       );
@@ -205,7 +205,7 @@ export function ThreadStatusGlyph({
       return (
         <Icon
           name={WAITING_ICONS[kind]}
-          className={cn("text-muted-foreground/75", iconSizeClass)}
+          className={cn("text-subtle-foreground", iconSizeClass)}
           aria-label={threadIndicatorLabel(kind) ?? undefined}
         />
       );

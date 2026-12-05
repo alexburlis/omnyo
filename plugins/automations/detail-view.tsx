@@ -389,7 +389,7 @@ const AUTOMATION_RUN_STATUS_VISUALS: Record<
   failed: {
     label: "Failed",
     icon: "CircleX",
-    className: "text-destructive",
+    className: "text-destructive-text",
   },
   skipped: {
     label: "Skipped",
@@ -399,7 +399,7 @@ const AUTOMATION_RUN_STATUS_VISUALS: Record<
   succeeded: {
     label: "Succeeded",
     icon: "CircleCheck",
-    className: "text-success",
+    className: "text-success-foreground",
   },
   recovered: {
     label: "Recovered",

@@ -277,7 +277,7 @@ function QuestionTabs({
             {answered ? (
               <Icon
                 name="Check"
-                className="size-3 shrink-0 text-success"
+                className="size-3 shrink-0 text-success-foreground"
                 aria-hidden
               />
             ) : null}

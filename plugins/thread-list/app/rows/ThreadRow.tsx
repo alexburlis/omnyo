@@ -1048,7 +1048,7 @@ function ThreadRowComponent({
           trailingIndicatorState.work?.primary.label === "failed" ? (
             <span
               data-sidebar-scoped-failure=""
-              className="shrink-0 text-destructive font-semibold"
+              className="shrink-0 text-destructive-text font-semibold"
               role="img"
               aria-label="Failed"
             >

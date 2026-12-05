@@ -643,7 +643,7 @@ function NoticeRow({
           ? "@container/file-conflict py-0.5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none [&_button]:min-h-6 [&_button]:shrink-0 [&_button]:whitespace-nowrap"
           : "py-1.5",
         tone === "error"
-          ? "bg-destructive/10 text-destructive"
+          ? "bg-destructive/10 text-destructive-text"
           : tone === "warning"
             ? "bg-warning/10 text-foreground"
             : "bg-surface-recessed text-foreground",

@@ -451,7 +451,7 @@
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-toast[data-tone="destructive"] > .cnv-project-icon {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .cnv-project-toast:not(:has(button)) {
   padding-right: 14px;
@@ -763,7 +763,7 @@
 }
 .cnv-project-menu-item[data-tone="destructive"],
 .cnv-project-menu-item[data-tone="destructive"] > .cnv-project-icon {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .cnv-project-section-tools {
   top: 12px;
@@ -1173,7 +1173,7 @@
   border: 1px solid var(--surface-destructive-border, var(--destructive));
   border-radius: 10px;
   background: var(--surface-destructive, var(--material-raised, var(--popover, var(--card))));
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
   font-size: var(--text-xs);
 
   --muted-foreground: var(--muted-foreground-on-fill);

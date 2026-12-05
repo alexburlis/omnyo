@@ -910,7 +910,7 @@ function StoragePage({
         {loadError && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive-text"
           >
             <p>{loadError}</p>
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
@@ -1087,7 +1087,7 @@ function StoragePage({
                   </div>
                 )}
                 {detail?.scan.state === "failed" && (
-                  <p role="alert" className="text-sm text-destructive">
+                  <p role="alert" className="text-sm text-destructive-text">
                     Scan failed: {detail.scan.message}
                   </p>
                 )}
@@ -2430,7 +2430,7 @@ function RowActionButton({
         <Button
           variant="ghost"
           size="icon"
-          className="-my-1.5 size-7 text-muted-foreground hover:text-destructive"
+          className="-my-1.5 size-7 text-muted-foreground hover:text-destructive-text"
           aria-label={`${label}: ${target}`}
           disabled={disabled || busy}
           aria-busy={busy}
@@ -2896,7 +2896,9 @@ function DeveloperStorage({
             role={copyStatus.failed ? "alert" : "status"}
             className={cn(
               "text-xs",
-              copyStatus.failed ? "text-destructive" : "text-muted-foreground",
+              copyStatus.failed
+                ? "text-destructive-text"
+                : "text-muted-foreground",
             )}
           >
             {copyStatus.text}

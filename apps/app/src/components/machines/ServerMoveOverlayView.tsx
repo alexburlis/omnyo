@@ -24,7 +24,7 @@ const STEP_STATUS_PRESENTATION: Record<
 > = {
   pending: {
     icon: "Circle",
-    iconClassName: "text-subtle-foreground/60",
+    iconClassName: "text-subtle-foreground",
     label: "Waiting",
   },
   running: {
@@ -44,14 +44,14 @@ const STEP_STATUS_PRESENTATION: Record<
   },
   skipped: {
     icon: "Circle",
-    iconClassName: "text-subtle-foreground/40",
+    iconClassName: "text-subtle-foreground",
     label: "Skipped",
   },
 };
 
 const STOPPED_STEP_PRESENTATION = {
   icon: "Circle",
-  iconClassName: "text-subtle-foreground/60",
+  iconClassName: "text-subtle-foreground",
   label: "Stopped",
 } satisfies { icon: IconName; iconClassName: string; label: string };
 

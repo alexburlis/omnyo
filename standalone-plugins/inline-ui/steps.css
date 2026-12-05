@@ -69,14 +69,14 @@
 .omnyo-inline-steps__item[data-state] .omnyo-inline-steps__marker {
   border-color: color-mix(in oklab, var(--inline-step-tone) 45%, transparent);
   background: color-mix(in oklab, var(--inline-step-tone) 12%, var(--background));
-  color: var(--inline-step-tone);
+  color: var(--inline-step-text, var(--muted-foreground));
 }
 .omnyo-inline-steps__item[data-state="running"] .omnyo-inline-steps__marker {
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--inline-step-tone) 16%, transparent);
 }
 .omnyo-inline-steps__item[data-state="done"] .omnyo-inline-steps__marker {
-  border-color: var(--inline-step-tone);
-  background: var(--inline-step-tone);
+  border-color: var(--success-foreground);
+  background: var(--success-foreground);
   color: var(--background);
 }
 .omnyo-inline-steps__item[data-state="done"]:not(:last-child)::before {
@@ -103,7 +103,7 @@
   border: 1px solid color-mix(in srgb, var(--inline-step-tone) 30%, transparent);
   border-radius: 99px;
   background: color-mix(in srgb, var(--inline-step-tone) 6%, transparent);
-  color: var(--inline-step-tone);
+  color: var(--foreground);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.5;
@@ -113,16 +113,20 @@
 }
 .omnyo-inline-steps__item[data-state="running"] {
   --inline-step-tone: var(--primary);
+  --inline-step-text: var(--primary);
 }
 .omnyo-inline-steps__item[data-state="done"] {
   --inline-step-tone: var(--success);
+  --inline-step-text: var(--success-foreground);
 }
 .omnyo-inline-steps__item[data-state="waiting"],
 .omnyo-inline-steps__item[data-state="blocked"] {
   --inline-step-tone: var(--warning);
+  --inline-step-text: var(--warning-text);
 }
 .omnyo-inline-steps__item[data-state="failed"] {
   --inline-step-tone: var(--destructive);
+  --inline-step-text: var(--destructive-text);
 }
 .omnyo-inline-steps__detail,
 .omnyo-inline-steps__ref {

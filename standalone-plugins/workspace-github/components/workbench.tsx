@@ -102,7 +102,7 @@ function RailButton({
         onClick={onSelect}
         className={cn(
           "grid h-7 w-full grid-cols-[0.875rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2.5 text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-          selected ? "bg-state-active text-foreground" : "text-foreground/90 hover:bg-state-hover",
+          selected ? "bg-state-active text-foreground" : "text-foreground hover:bg-state-hover",
         )}
       >
         <Icon
@@ -283,7 +283,7 @@ export function RailRepositories({
                   laneClass(repo),
                   active
                     ? "bg-state-active text-foreground"
-                    : "text-foreground/90 hover:bg-state-hover",
+                    : "text-foreground hover:bg-state-hover",
                 )}
               >
                 <span className="wgh-lane-dot justify-self-center" aria-hidden="true" />
@@ -515,11 +515,11 @@ export function TypeSegments({
 
 const GROUP_TONE: Record<TriageSection["tone"], { icon: string; count: string }> = {
   ready: {
-    icon: "text-success-foreground dark:text-success",
-    count: "text-success-foreground dark:text-success",
+    icon: "text-success-foreground",
+    count: "text-foreground",
   },
-  blocked: { icon: "text-destructive-text", count: "text-destructive-text" },
-  attention: { icon: "text-warning-text", count: "text-warning-text" },
+  blocked: { icon: "text-destructive-text", count: "text-foreground" },
+  attention: { icon: "text-warning-text", count: "text-foreground" },
   none: { icon: "text-subtle-foreground", count: "text-muted-foreground" },
 };
 
@@ -740,9 +740,13 @@ export function WorkList({
                 <button
                   type="button"
                   onClick={() => onMergeAll(section.rows.map((row) => row.item))}
-                  className="flex h-5 shrink-0 items-center gap-1.5 rounded px-2 text-xs font-medium text-success-foreground hover:bg-success/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:text-success"
+                  className="flex h-5 shrink-0 items-center gap-1.5 rounded px-2 text-xs font-medium text-foreground hover:bg-success/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <Icon name="GitMerge" aria-hidden="true" className="size-3.5" />
+                  <Icon
+                    name="GitMerge"
+                    aria-hidden="true"
+                    className="size-3.5 text-success-foreground"
+                  />
                   Merge all {section.rows.length}…
                 </button>
               ) : null}
@@ -841,7 +845,7 @@ function WorkRow({
         <span
           className={cn(
             "min-w-0 truncate",
-            active ? "font-medium text-foreground" : "text-foreground/90",
+            active ? "font-medium text-foreground" : "text-foreground",
             item.state !== "OPEN" && "text-muted-foreground",
           )}
         >
@@ -907,11 +911,11 @@ function WorkRow({
             size="icon"
             variant="ghost"
             tabIndex={active ? 0 : -1}
-            className="size-6 text-success-foreground dark:text-success"
+            className="size-6 text-success-foreground"
             aria-label={`Merge #${item.number}…`}
             onClick={onOpen}
           >
-            <Icon name="GitMerge" aria-hidden="true" className="size-3.5" />
+            <Icon name="GitMerge" aria-hidden="true" className="size-3.5 text-success-foreground" />
           </Button>
         ) : null}
         <Button

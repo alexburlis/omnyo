@@ -1190,7 +1190,7 @@ function RootComposeSurface({
   if (!projects && sidebarNavigationError) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive">
+        <p className="py-12 text-center text-sm text-destructive-text">
           Failed to load projects.
         </p>
       </PageShell>

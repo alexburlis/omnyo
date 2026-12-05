@@ -97,8 +97,8 @@ export const canvasFrameStyles = `
 :where(.canvas-badge) { display: inline-block; color: var(--muted-foreground); font-size: 11px; font-weight: 500; }
 :where(.canvas-lessons) { display: grid; gap: var(--canvas-gap); }
 :where(.canvas-lesson > * + *) { margin-block-start: 6px; }
-:where(.canvas-positive) { color: var(--success); }
-:where(.canvas-warning) { color: var(--warning-text, var(--warning)); }
+:where(.canvas-positive) { color: var(--success-foreground); }
+:where(.canvas-warning) { color: var(--warning-text); }
 @media (max-width: 420px) {
   :where(.canvas-columns) { grid-template-columns: 1fr; }
   :where(.canvas-metrics) { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }

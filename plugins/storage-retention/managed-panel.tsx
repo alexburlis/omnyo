@@ -313,7 +313,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
           {error !== null && (
             <div
               role="alert"
-              className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+              className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive-text"
             >
               <p>{error}</p>
               {state === null && (
@@ -464,7 +464,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                 <p
                   role="alert"
                   key={failure.hostId}
-                  className="text-sm text-destructive"
+                  className="text-sm text-destructive-text"
                 >
                   {failure.hostId}: {failure.message}
                 </p>

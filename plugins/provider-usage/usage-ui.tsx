@@ -69,13 +69,11 @@ export function usageValueToneClass(
   variant: "settings" | "sidebar",
 ): string {
   if (usedPercent >= 95) {
-    return variant === "settings"
-      ? "text-destructive-text"
-      : "text-destructive";
+    return "text-destructive-text";
   }
 
   if (usedPercent >= 80) {
-    return variant === "settings" ? "text-warning-text" : "text-warning";
+    return "text-muted-foreground";
   }
 
   return variant === "settings"

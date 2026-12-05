@@ -177,7 +177,7 @@ export function ThreadTimelineSurface({
   ongoingIndicatorPlacement = "timeline",
   isStopping = false,
   stoppingAnchorAt = 0,
-  timelineErrorClassName = "mt-6 text-destructive",
+  timelineErrorClassName = "mt-6 text-destructive-text",
   timelineRows,
   readOnly = false,
   threadId,
@@ -329,7 +329,7 @@ export function ThreadTimelineSurface({
           {hostConnectionNotice ? (
             <TimelineStatusIndicator
               label={hostConnectionNotice.label}
-              className="mt-4 text-destructive"
+              className="mt-4 text-destructive-text"
             />
           ) : null}
           {showCatchUpIndicator ? <DelayedCatchUpIndicator /> : null}

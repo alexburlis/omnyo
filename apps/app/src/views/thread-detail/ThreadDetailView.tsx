@@ -470,7 +470,9 @@ function resolveHostFilePreviewLinkRootPath(
 function ThreadDetailNotFound() {
   return (
     <PageShell contentClassName="min-h-full items-center justify-center">
-      <p className="py-12 text-center text-sm text-destructive">Not found</p>
+      <p className="py-12 text-center text-sm text-destructive-text">
+        Not found
+      </p>
     </PageShell>
   );
 }
@@ -2691,7 +2693,9 @@ function ThreadDetailViewInternal(
   if (threadNotFound || confirmedThreadNotFound || timelineNotFound) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive">Not found</p>
+        <p className="py-12 text-center text-sm text-destructive-text">
+          Not found
+        </p>
       </PageShell>
     );
   }
@@ -2718,7 +2722,10 @@ function ThreadDetailViewInternal(
       <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
-          <p className="py-3 text-center text-sm text-destructive" role="alert">
+          <p
+            className="py-3 text-center text-sm text-destructive-text"
+            role="alert"
+          >
             Failed to load thread.
           </p>
         ) : null}
@@ -2759,7 +2766,7 @@ function ThreadDetailViewInternal(
   if (!thread || thread.projectId !== projectId) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive">
+        <p className="py-12 text-center text-sm text-destructive-text">
           {error ? "Failed to load thread." : "Not found"}
         </p>
       </PageShell>
