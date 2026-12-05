@@ -32,6 +32,7 @@ import {
   RUNTIME_SLOT_BY_SPECIFIER,
   SHARED_DUAL_RUNTIME_SLOT_BY_SPECIFIER,
   SHARED_UI_ICON_SPECIFIER,
+  SHARED_UI_NATIVE_PRESENTATION_SPECIFIER,
   SHARED_UI_QUESTION_FORM_HOST_SPECIFIER,
   SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER,
 } from "./runtime-shims.mjs";
@@ -53,6 +54,10 @@ export {
 const SHARED_UI_SOURCE_IMPORTER = /[\\/]shared-ui[\\/]src[\\/]/;
 
 const SHARED_UI_RUNTIME_MODULES: ReadonlyMap<string, string> = new Map([
+  [
+    "/shared-ui/src/components/ui/native-presentation-context",
+    SHARED_UI_NATIVE_PRESENTATION_SPECIFIER,
+  ],
   ["/shared-ui/src/components/ui/icon", SHARED_UI_ICON_SPECIFIER],
   [
     "/shared-ui/src/components/ui/question-form-host",
@@ -196,7 +201,7 @@ export function runtimeShimPlugin(pluginSdkAppModuleUrl?: string): Plugin {
       build.onResolve(
         {
           filter:
-            /(^|\/)(icon|question-form-host|voice-input-textarea)(\.[jt]sx?)?$/,
+            /(^|\/)(icon|question-form-host|voice-input-textarea|native-presentation-context)(\.[jt]sx?)?$/,
         },
         (args) => {
           if (args.namespace !== "file" || !args.path.startsWith(".")) {

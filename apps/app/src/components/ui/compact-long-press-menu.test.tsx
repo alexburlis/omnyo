@@ -10,9 +10,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { DropdownMenuItem } from "@omnyo/shared-ui/dropdown-menu";
+import { NativePresentationProvider } from "@omnyo/shared-ui/native-presentation-context";
 import { CompactLongPressMenu } from "@omnyo/shared-ui/compact-long-press-menu";
 
-const LONG_PRESS_MS = 700;
+const LONG_PRESS_MS = 500;
 
 function renderRow({
   disabled = false,
@@ -599,4 +600,65 @@ describe("CompactLongPressMenu", () => {
     rerender(renderMenu(true));
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
+});
+
+it("fires one haptic at 500ms and lifts only while the menu is open", () => {
+  vi.useFakeTimers();
+  const haptic = vi.fn();
+  const openChange = vi.fn();
+
+  const view = render(
+    <NativePresentationProvider value={{ haptic }}>
+      <CompactViewportOverrideProvider isCompactViewport>
+        <CompactLongPressMenu
+          label="Actions"
+          open={false}
+          onOpenChange={openChange}
+          items={<DropdownMenuItem>Rename</DropdownMenuItem>}
+        >
+          <button data-testid="native-row">Row</button>
+        </CompactLongPressMenu>
+      </CompactViewportOverrideProvider>
+    </NativePresentationProvider>,
+  );
+
+  const row = screen.getByTestId("native-row");
+  touchPointerDown(row);
+  act(() => vi.advanceTimersByTime(499));
+  expect(haptic).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(1));
+  expect(haptic).toHaveBeenCalledExactlyOnceWith("impact-medium");
+  expect(openChange).toHaveBeenCalledWith(true);
+  view.rerender(
+    <NativePresentationProvider value={{ haptic }}>
+      <CompactViewportOverrideProvider isCompactViewport>
+        <CompactLongPressMenu
+          label="Actions"
+          open
+          items={<DropdownMenuItem>Rename</DropdownMenuItem>}
+        >
+          <button data-testid="native-row">Row</button>
+        </CompactLongPressMenu>
+      </CompactViewportOverrideProvider>
+    </NativePresentationProvider>,
+  );
+  expect(row.hasAttribute("data-long-press-lifted")).toBe(true);
+  expect(row.className).toContain(
+    "motion-reduce:data-[long-press-lifted]:scale-100",
+  );
+  view.rerender(
+    <NativePresentationProvider value={{ haptic }}>
+      <CompactViewportOverrideProvider isCompactViewport>
+        <CompactLongPressMenu
+          label="Actions"
+          open={false}
+          items={<DropdownMenuItem>Rename</DropdownMenuItem>}
+        >
+          <button data-testid="native-row">Row</button>
+        </CompactLongPressMenu>
+      </CompactViewportOverrideProvider>
+    </NativePresentationProvider>,
+  );
+  expect(row.hasAttribute("data-long-press-lifted")).toBe(false);
+  expect(haptic).toHaveBeenCalledTimes(1);
 });

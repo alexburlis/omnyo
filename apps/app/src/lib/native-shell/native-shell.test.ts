@@ -20,6 +20,8 @@ import {
   isInsideNativeShell,
   nativeShellServerSummary,
   resetNativeShellForTests,
+  shellConfirm,
+  shellPrompt,
   shellHaptic,
   shellOpenExternal,
 } from "./native-shell";
@@ -318,4 +320,130 @@ it("applies native bottom insets to portaled UI and updates them when the safe a
   expect(
     document.documentElement.style.getPropertyValue("--omnyo-safe-area-bottom"),
   ).toBe("");
+});
+
+it("applies AX Large font scale before paint, follows updates, and cleans up", () => {
+  installShell({ fontScale: 1.941, capabilities: ["font-scale"] });
+
+  const { unmount } = render(
+    createElement(MemoryRouter, null, createElement(NativeShellReporter)),
+  );
+
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-font-scale"),
+  ).toBe("1.941");
+  act(() => {
+    new Function(
+      "window",
+      buildBridgeEventScript({ type: "font-scale", scale: 3.118 }),
+    )(window);
+  });
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-font-scale"),
+  ).toBe("3.118");
+  expect(getNativeShell()?.fontScale()).toBe(3.118);
+  act(() => {
+    new Function(
+      "window",
+      buildBridgeEventScript({ type: "font-scale", scale: 99 }),
+    )(window);
+  });
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-font-scale"),
+  ).toBe("3.118");
+  unmount();
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-font-scale"),
+  ).toBe("");
+});
+
+it.each<Partial<NativeShellHandshake>>([
+  { platform: "android", fontScale: 1.941, capabilities: ["font-scale"] },
+  { fontScale: 1.941, capabilities: [] },
+])("does not scale unsupported native environments %j", (overrides) => {
+  installShell(overrides);
+  render(createElement(MemoryRouter, null, createElement(NativeShellReporter)));
+  expect(
+    document.documentElement.style.getPropertyValue("--omnyo-font-scale"),
+  ).toBe("");
+});
+
+describe("native confirm/prompt bridge", () => {
+  it.each(["confirm", "prompt"] as const)(
+    "validates and awaits the %s bridge result",
+    async (kind) => {
+      const shell = installShell({ capabilities: ["confirm-prompt"] });
+
+      const pending =
+        kind === "confirm"
+          ? shellConfirm({
+              title: "Remove?",
+              actions: [{ id: "remove", label: "Remove", style: "default" }],
+            })
+          : shellPrompt({
+              title: "Rename",
+              defaultValue: "Old",
+              actionLabel: "Rename",
+            });
+
+      const request = shell
+        .messages()
+        .find((message) => message.type === "request");
+
+      if (request?.type !== "request")
+        throw new Error("Expected native request");
+      expect(request.request.kind).toBe(kind);
+
+      const result =
+        kind === "confirm" ? { actionId: "remove" } : { value: "New" };
+
+      new Function(
+        "window",
+        buildBridgeEventScript({
+          type: "response",
+          id: request.id,
+          response: { ok: true, result },
+        }),
+      )(window);
+      await expect(pending).resolves.toEqual(result);
+    },
+  );
+  it("rejects unsupported shells before posting", async () => {
+    const shell = installShell({
+      platform: "android",
+      capabilities: ["confirm-prompt"],
+    });
+
+    await expect(
+      shellPrompt({
+        title: "Rename",
+        defaultValue: "Old",
+        actionLabel: "Rename",
+      }),
+    ).rejects.toThrow("unavailable");
+    expect(shell.messages()).toEqual([]);
+  });
+  it("rejects an unknown confirmation result", async () => {
+    const shell = installShell({ capabilities: ["confirm-prompt"] });
+
+    const pending = shellConfirm({
+      title: "Remove?",
+      actions: [{ id: "remove", label: "Remove", style: "default" }],
+    });
+
+    const request = shell
+      .messages()
+      .find((message) => message.type === "request");
+
+    if (request?.type !== "request") throw new Error("Expected native request");
+    new Function(
+      "window",
+      buildBridgeEventScript({
+        type: "response",
+        id: request.id,
+        response: { ok: true, result: { actionId: "other" } },
+      }),
+    )(window);
+    await expect(pending).rejects.toThrow("unknown action");
+  });
 });

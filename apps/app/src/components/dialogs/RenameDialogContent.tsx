@@ -1,5 +1,5 @@
 import { capitalize } from "@omnyo/thread-view";
-import { useId, useState, type FormEvent, type RefObject } from "react";
+import { useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   DialogClose,
@@ -9,7 +9,14 @@ import {
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
 import { Input } from "@omnyo/shared-ui/input";
-import { useNameValidation } from "@omnyo/shared-ui/rename-dialog";
+import {
+  RenameDialog,
+  useNameValidation,
+} from "@omnyo/shared-ui/rename-dialog";
+import {
+  useNativePresentationRequest,
+  type NativePresentation,
+} from "@omnyo/shared-ui/native-presentation-context";
 
 interface RenameDialogContentProps {
   entityLabel: string;
@@ -93,4 +100,86 @@ export function RenameDialogContent({
       </form>
     </>
   );
+}
+
+export function NativeRenameDialogContent({
+  entityLabel,
+  initialName,
+  pending,
+  onRename,
+  onCancel,
+  prompt,
+}: Pick<
+  RenameDialogContentProps,
+  "entityLabel" | "initialName" | "pending" | "onRename"
+> & {
+  onCancel: () => void;
+  prompt: NonNullable<NativePresentation["prompt"]>;
+}) {
+  const [nextName, setNextName] = useState(initialName);
+
+  const { validationMessage, validate } = useNameValidation({
+    emptyMessage: `${capitalize(entityLabel)} name cannot be empty.`,
+  });
+
+  const retryRef = useRef<() => void>(() => {});
+
+  const { error, retry } = useNativePresentationRequest({
+    enabled: !pending,
+    request: () =>
+      prompt({
+        title: `Rename ${entityLabel}`,
+        message:
+          validationMessage ?? `Choose a new name for this ${entityLabel}.`,
+        defaultValue: nextName,
+        actionLabel: "Rename",
+      }),
+    onResult: (result) => {
+      if ("cancelled" in result) {
+        onCancel();
+
+        return;
+      }
+
+      const name = validate(result.value);
+
+      if (name === null) {
+        setNextName(result.value);
+        retryRef.current();
+
+        return;
+      }
+
+      onCancel();
+      onRename(name);
+    },
+  });
+
+  retryRef.current = retry;
+
+  return error ? (
+    <RenameDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+    >
+      {() => (
+        <>
+          <DialogHeader>
+            <DialogTitle>Rename {entityLabel}</DialogTitle>
+            <DialogDescription>
+              The native rename prompt could not be opened.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button onClick={retry}>Retry</Button>
+          </DialogFooter>
+        </>
+      )}
+    </RenameDialog>
+  ) : null;
 }

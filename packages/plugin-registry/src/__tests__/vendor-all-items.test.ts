@@ -38,6 +38,7 @@ interface RegistryItemFile {
 
 interface RegistryItem {
   name: string;
+  dependencies?: string[];
   files?: RegistryItemFile[];
 }
 
@@ -59,6 +60,9 @@ describe("plugin component registry", () => {
       const item = JSON.parse(
         await readFile(path.join(registryDir, fileName), "utf8"),
       ) as RegistryItem;
+
+      if (item.name === "native-presentation-context")
+        expect(item.dependencies ?? []).not.toContain("@omnyo/shared-ui");
 
       itemNames.push(item.name);
 
@@ -138,7 +142,12 @@ describe("plugin component registry", () => {
     const js = await readFile(result.jsPath, "utf8");
     expect(js).toContain("globalThis.__omnyoPluginRuntime");
 
-    for (const slot of ["radixDialog", "radixAlertDialog", "vaul"]) {
+    for (const slot of [
+      "radixDialog",
+      "radixAlertDialog",
+      "vaul",
+      "nativePresentation",
+    ]) {
       expect(js).toContain(`.${slot}`);
     }
 

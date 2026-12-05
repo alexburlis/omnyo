@@ -25,6 +25,12 @@ const mocks = vi.hoisted(() => {
         handle: "local",
       },
     ],
+    alert: vi.fn(),
+    prompted: true,
+    permission: "denied" as "denied" | "undetermined",
+    markPrompted: vi.fn(),
+    enableForFirstServer: vi.fn(),
+    effects: null as Array<() => unknown> | null,
     sheetPresent: vi.fn(),
     sheetDismiss: vi.fn(),
     captureActionSheetProps: null as Array<Record<string, unknown>> | null,
@@ -37,7 +43,9 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...react,
     useCallback: (cb: unknown) => cb,
-    useEffect: () => {},
+    useEffect: (effect: () => unknown) => {
+      mocks.effects?.push(effect);
+    },
     useMemo: (factory: () => unknown) => factory(),
     useRef: (current: unknown) => ({ current }),
     useState: (initial: unknown) => [
@@ -48,6 +56,7 @@ vi.mock("react", async (importOriginal) => {
 });
 
 vi.mock("react-native", () => ({
+  Alert: { alert: mocks.alert },
   AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Linking: { openSettings: mocks.openSettings, openURL: vi.fn() },
   Pressable: "MockPressable",
@@ -159,7 +168,7 @@ vi.mock("@/ui", () => ({
 
 vi.mock("@/app-shell", () => ({
   useProfiles: () => ({
-    activeProfile: mocks.profiles[0],
+    activeProfile: mocks.profiles[0] ?? null,
     connection: null,
     profiles: mocks.profiles,
     addProfile: vi.fn(),
@@ -185,13 +194,14 @@ vi.mock("../../notifications/AppBadgeSync", () => ({
 vi.mock("../../notifications/expo-push-module", () => ({
   getPushNotificationsModule: () => ({
     addTokenListener: vi.fn(() => () => {}),
-    getPermission: vi.fn(async () => "denied"),
+    getPermission: vi.fn(async () => mocks.permission),
     projectId: "proj_expo",
   }),
 }));
 
 vi.mock("../../notifications/push-controller", () => ({
   getPushRegistrationController: () => ({
+    enableForFirstServer: mocks.enableForFirstServer,
     handleTokenRolled: vi.fn(),
     reconcileRemovedProfiles: vi.fn(async () => undefined),
     refreshPermission: vi.fn(async () => "denied"),
@@ -199,12 +209,12 @@ vi.mock("../../notifications/push-controller", () => ({
     sync: vi.fn(),
   }),
   getPushStore: () => ({
-    hasPrompted: vi.fn(() => true),
-    markPrompted: vi.fn(),
+    hasPrompted: vi.fn(() => mocks.prompted),
+    markPrompted: mocks.markPrompted,
   }),
   usePushStoreSnapshot: () => ({
     enabledProfileIds: [],
-    prompted: true,
+    prompted: mocks.prompted,
     registrations: {},
   }),
 }));
@@ -322,8 +332,8 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
     ).toBeUndefined();
   });
 
-  it("PushNotificationsHost passes a single dismiss button ('Not now') with no duplicate Cancel", async () => {
-    process.env.EXPO_OS = "ios";
+  it("PushNotificationsHost retains one Android dismiss button without duplicate Cancel", async () => {
+    process.env.EXPO_OS = "android";
     const capturedSheets: Array<Record<string, unknown>> = [];
     mocks.captureActionSheetProps = capturedSheets;
 
@@ -339,8 +349,92 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
     expect(actions.map((a) => a.key)).toEqual(["enable"]);
   });
 
-  it("NotificationsSettingsScreen offers 'Open Settings' calling Linking.openSettings() when push permission is denied", async () => {
+  it("first-launch iOS alert offers Not now and enables only after confirmation", async () => {
     process.env.EXPO_OS = "ios";
+    const savedProfiles = mocks.profiles;
+    mocks.profiles = [];
+    mocks.prompted = false;
+    mocks.permission = "undetermined";
+    mocks.effects = [];
+    mocks.alert.mockClear();
+    mocks.markPrompted.mockClear();
+    mocks.enableForFirstServer.mockClear();
+    const capturedSheets: Array<Record<string, unknown>> = [];
+    mocks.captureActionSheetProps = capturedSheets;
+
+    try {
+      const { PushNotificationsHost } =
+        await import("../../notifications/PushNotificationsHost");
+
+      collectElements(PushNotificationsHost());
+      mocks.effects.at(-1)?.();
+      await vi.waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+      expect(capturedSheets).toEqual([]);
+      const buttons = mocks.alert.mock.calls[0]?.[2];
+      expect(buttons.map((button: { text: string }) => button.text)).toEqual([
+        "Not now",
+        "Turn on notifications",
+      ]);
+      expect(buttons[0].style).toBe("cancel");
+      expect(mocks.enableForFirstServer).not.toHaveBeenCalled();
+      buttons[0].onPress();
+      expect(mocks.markPrompted).toHaveBeenCalledOnce();
+      expect(mocks.enableForFirstServer).not.toHaveBeenCalled();
+      buttons[1].onPress();
+      expect(mocks.enableForFirstServer).toHaveBeenCalledOnce();
+    } finally {
+      mocks.profiles = savedProfiles;
+      mocks.prompted = true;
+      mocks.permission = "denied";
+      mocks.effects = null;
+      mocks.captureActionSheetProps = null;
+    }
+  });
+
+  it.each(["denied", "undetermined"] as const)(
+    "iOS settings uses a native alert for %s permission",
+    async (permission) => {
+      process.env.EXPO_OS = "ios";
+      mocks.pushPermission = permission;
+      mocks.openSettings.mockClear();
+      mocks.pushSetEnabled.mockClear();
+      mocks.alert.mockClear();
+      const capturedSheets: Array<Record<string, unknown>> = [];
+      mocks.captureActionSheetProps = capturedSheets;
+
+      const { NotificationsSettingsScreen } =
+        await import("./NotificationsSettingsScreen");
+
+      const elements = collectElements(NotificationsSettingsScreen());
+      mocks.captureActionSheetProps = null;
+
+      const row = elements.find(
+        (element) => element.type === "MockSettingsSwitchRow",
+      );
+
+      const onCheckedChange = row?.props.onCheckedChange;
+      expect(onCheckedChange).toBeTypeOf("function");
+
+      if (typeof onCheckedChange === "function") onCheckedChange(true);
+      expect(capturedSheets).toEqual([]);
+      expect(mocks.pushSetEnabled).not.toHaveBeenCalled();
+      const buttons = mocks.alert.mock.calls[0]?.[2];
+      expect(buttons.map((button: { text: string }) => button.text)).toEqual([
+        "Not now",
+        permission === "denied" ? "Open Settings" : "Turn on notifications",
+      ]);
+      expect(buttons[0].style).toBe("cancel");
+      buttons[1].onPress();
+
+      if (permission === "denied")
+        expect(mocks.openSettings).toHaveBeenCalledOnce();
+      else expect(mocks.pushSetEnabled).toHaveBeenCalledWith(true);
+      await Promise.resolve();
+    },
+  );
+
+  it("Android denied permission keeps the Open Settings sheet", async () => {
+    process.env.EXPO_OS = "android";
     mocks.pushPermission = "denied";
     mocks.openSettings.mockClear();
     const capturedSheets: Array<Record<string, unknown>> = [];
@@ -352,21 +446,12 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
     collectElements(NotificationsSettingsScreen());
     mocks.captureActionSheetProps = null;
 
-    expect(capturedSheets.length).toBeGreaterThanOrEqual(1);
-
     const actions = capturedSheets[0]?.actions as Array<{
       key: string;
-      label: string;
-      onPress: () => void;
+      onPress(): void;
     }>;
 
-    expect(actions).toEqual([
-      expect.objectContaining({
-        key: "open-settings",
-        label: "Open Settings",
-      }),
-    ]);
-
+    expect(actions.map((action) => action.key)).toEqual(["open-settings"]);
     actions[0]?.onPress();
     expect(mocks.openSettings).toHaveBeenCalledOnce();
   });

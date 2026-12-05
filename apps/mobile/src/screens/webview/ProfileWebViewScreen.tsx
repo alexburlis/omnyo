@@ -22,7 +22,13 @@ import {
   useState,
   type Ref,
 } from "react";
-import { AppState, BackHandler, Platform, View } from "react-native";
+import {
+  AppState,
+  BackHandler,
+  Platform,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebViewKeyboardFrame } from "./WebViewKeyboardFrame";
 import { WebView, type WebViewProps } from "react-native-webview";
@@ -63,9 +69,10 @@ const ANDROID_VERSION_CODE = Number(nativeBuildVersion);
 const IDLE_SESSION = { status: "idle" } as const;
 
 export function ProfileWebViewScreen() {
-  const { tokens } = useTheme();
+  const { tokens, setAppearance } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
 
   const params = useLocalSearchParams<{
     profileId?: string;
@@ -172,6 +179,7 @@ export function ProfileWebViewScreen() {
       rememberPath(path);
     },
     onPath: rememberPath,
+    onAppearance: setAppearance,
     onCapabilities: (capabilities) => {
       pageNavigates.current = capabilities.includes("navigate");
     },
@@ -303,6 +311,15 @@ export function ProfileWebViewScreen() {
     return () => subscription.remove();
   }, [bridge]);
 
+  const previousFontScale = useRef(fontScale);
+  useEffect(() => {
+    if (Platform.OS !== "ios" || previousFontScale.current === fontScale)
+      return;
+
+    previousFontScale.current = fontScale;
+    bridge.send({ type: "font-scale", scale: fontScale });
+  }, [bridge, fontScale]);
+
   const previousSession = useRef(session);
   useEffect(() => {
     if (
@@ -334,6 +351,7 @@ export function ProfileWebViewScreen() {
       profileMode: profile.mode,
       secureContext: sourceUrl.startsWith("https://"),
       safeArea,
+      ...(Platform.OS === "ios" ? { fontScale } : {}),
       capabilities: [
         "haptic",
         "badge",
@@ -345,9 +363,13 @@ export function ProfileWebViewScreen() {
         "refresh-auth",
         "open-settings",
         "share-file",
+        "appearance",
+        ...(Platform.OS === "ios"
+          ? (["font-scale", "confirm-prompt"] as const)
+          : []),
       ],
     };
-  }, [profile, safeArea, sourceUrl]);
+  }, [fontScale, profile, safeArea, sourceUrl]);
 
   const injectionScript = useMemo(
     () =>

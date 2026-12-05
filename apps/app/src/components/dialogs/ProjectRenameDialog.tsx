@@ -1,6 +1,10 @@
 import type { RefObject } from "react";
 import { RenameDialog } from "@omnyo/shared-ui/rename-dialog";
-import { RenameDialogContent } from "./RenameDialogContent";
+import { useNativePresentation } from "@omnyo/shared-ui/native-presentation-context";
+import {
+  NativeRenameDialogContent,
+  RenameDialogContent,
+} from "./RenameDialogContent";
 
 export interface ProjectRenameDialogTarget {
   id: string;
@@ -27,6 +31,21 @@ export function ProjectRenameDialog({
   onOpenChange,
   onRename,
 }: ProjectRenameDialogProps) {
+  const { prompt } = useNativePresentation();
+
+  if (prompt && target)
+    return (
+      <NativeRenameDialogContent
+        key={target.id}
+        entityLabel="project"
+        initialName={target.currentName}
+        pending={pending}
+        prompt={prompt}
+        onCancel={() => onOpenChange(false)}
+        onRename={(name) => onRename(target.id, name)}
+      />
+    );
+
   return (
     <RenameDialog open={target !== null} onOpenChange={onOpenChange}>
       {(inputRef) =>

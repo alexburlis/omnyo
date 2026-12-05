@@ -1608,3 +1608,88 @@ describe("mobile sidebar text-selection arbitration", () => {
     expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 });
+
+describe("native shell edge-start drawer", () => {
+  it.each([
+    { native: true, x: 4, open: true },
+    { native: false, x: 4, open: false },
+    { native: false, x: 30, open: true },
+  ])("handles native=$native start=$x", ({ native, x, open }) => {
+    if (native) installNativeShellForTest();
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+    fireTouch(prose, "touchstart", createTouch(x, 160));
+    fireTouch(window, "touchmove", createTouch(220, 164));
+    expect(getMobilePanel()?.dataset.state).toBe(open ? "open" : "closed");
+  });
+});
+
+describe("drawer and row swipe ownership", () => {
+  it.each(["row", "header", "empty", "scrim"] as const)(
+    "reserves a %s swipe for its surface",
+    (surface) => {
+      vi.useFakeTimers();
+      render(
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider>
+            <Sidebar>
+              <div data-sidebar-row-swipe="">
+                <button type="button">Swipeable thread</button>
+              </div>
+              <div>Drawer header</div>
+              <div>Drawer empty space</div>
+            </Sidebar>
+            <SidebarInset>
+              <SidebarTrigger />
+            </SidebarInset>
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+      settleMobileToggle();
+      settleMobileRealization();
+
+      const target =
+        surface === "row"
+          ? screen.getByRole("button", { name: "Swipeable thread" })
+          : surface === "header"
+            ? screen.getByText("Drawer header")
+            : surface === "empty"
+              ? screen.getByText("Drawer empty space")
+              : screen.getByTestId("sidebar-mobile-backdrop");
+
+      fireTouch(target, "touchstart", createTouch(220, 160));
+      fireTouch(target, "touchmove", createTouch(120, 164));
+      fireTouch(target, "touchmove", createTouch(40, 168));
+      fireTouchEnd(target, createTouch(40, 168));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe(
+        surface === "row" ? "open" : "closed",
+      );
+    },
+  );
+  it("keeps a pointer swipe on a swipeable row away from the drawer", () => {
+    vi.useFakeTimers();
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <Sidebar>
+            <div data-sidebar-row-swipe="">Swipeable pointer row</div>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+          </SidebarInset>
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    settleMobileToggle();
+    settleMobileRealization();
+    const row = screen.getByText("Swipeable pointer row");
+    firePointer(row, "pointerdown", 220, 160);
+    firePointer(window, "pointermove", 40, 164);
+    firePointer(window, "pointerup", 40, 164);
+    settleMobileToggle();
+    expect(getMobilePanel()?.dataset.state).toBe("open");
+  });
+});

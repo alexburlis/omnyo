@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import { Button, type ButtonProps } from "./button";
 import {
   Dialog,
@@ -9,6 +9,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./dialog";
+
+import {
+  useNativePresentation,
+  useNativePresentationRequest,
+  type NativePresentation,
+} from "./native-presentation-context";
+
+const NativeConfirmHost = createContext<Omit<
+  ConfirmDeleteDialogProps,
+  "children"
+> | null>(null);
 
 interface ConfirmDeleteDialogContentProps {
   title: string;
@@ -22,7 +33,7 @@ interface ConfirmDeleteDialogContentProps {
   onCancel?: () => void;
 }
 
-export function ConfirmDeleteDialogContent({
+function WebConfirmDeleteDialogContent({
   title,
   description,
   confirmLabel,
@@ -68,6 +79,7 @@ export function ConfirmDeleteDialogContent({
 }
 
 interface ConfirmDeleteDialogProps {
+  nativePresentation?: boolean;
   className?: string;
   modal?: boolean;
   open: boolean;
@@ -75,7 +87,7 @@ interface ConfirmDeleteDialogProps {
   children: ReactNode;
 }
 
-export function ConfirmDeleteDialog({
+function WebConfirmDeleteDialog({
   className,
   modal = true,
   open,
@@ -109,4 +121,112 @@ export function ConfirmDeleteDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+export function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
+  const { confirm } = useNativePresentation();
+
+  if (!confirm || props.nativePresentation === false)
+    return <WebConfirmDeleteDialog {...props} />;
+  const { children, ...host } = props;
+
+  return (
+    <NativeConfirmHost.Provider value={host}>
+      {props.open ? children : null}
+    </NativeConfirmHost.Provider>
+  );
+}
+
+export function ConfirmDeleteDialogContent(
+  props: ConfirmDeleteDialogContentProps,
+) {
+  const host = useContext(NativeConfirmHost);
+  const { confirm } = useNativePresentation();
+
+  if (
+    host &&
+    confirm &&
+    typeof props.description === "string" &&
+    !props.pending &&
+    !props.confirmDisabled
+  ) {
+    return (
+      <NativeConfirmContent
+        {...props}
+        description={props.description}
+        confirm={confirm}
+        host={host}
+      />
+    );
+  }
+
+  const content = <WebConfirmDeleteDialogContent {...props} />;
+
+  return host ? (
+    <WebConfirmDeleteDialog {...host}>{content}</WebConfirmDeleteDialog>
+  ) : (
+    content
+  );
+}
+
+function NativeConfirmContent({
+  confirm,
+  host,
+  ...props
+}: ConfirmDeleteDialogContentProps & {
+  description: string;
+  confirm: NonNullable<NativePresentation["confirm"]>;
+  host: Omit<ConfirmDeleteDialogProps, "children">;
+}) {
+  const cancel = () => {
+    host.onOpenChange(false);
+    props.onCancel?.();
+  };
+
+  const { error, retry } = useNativePresentationRequest({
+    enabled: host.open,
+    request: async () => {
+      const result = await confirm({
+        title: props.title,
+        message: props.description,
+        actions: [
+          { id: "cancel", label: "Cancel", style: "cancel" },
+          {
+            id: "confirm",
+            label: props.confirmLabel,
+            style: props.intent === "consequence" ? "destructive" : "default",
+          },
+        ],
+      });
+
+      if (result.actionId !== "confirm" && result.actionId !== "cancel")
+        throw new Error("Native confirmation returned an unknown action");
+
+      return result;
+    },
+    onResult: ({ actionId }) => {
+      if (actionId === "cancel") cancel();
+      else {
+        host.onOpenChange(false);
+        props.onConfirm();
+      }
+    },
+  });
+
+  return error ? (
+    <WebConfirmDeleteDialog {...host}>
+      <DialogHeader>
+        <DialogTitle>{props.title}</DialogTitle>
+        <DialogDescription>
+          The native confirmation could not be opened.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="outline" onClick={cancel}>
+          Cancel
+        </Button>
+        <Button onClick={retry}>Retry</Button>
+      </DialogFooter>
+    </WebConfirmDeleteDialog>
+  ) : null;
 }

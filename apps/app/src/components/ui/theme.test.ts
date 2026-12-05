@@ -1412,3 +1412,65 @@ describe("widened text tiers on actual painted fills", () => {
     );
   });
 });
+
+describe("iOS Dynamic Type", () => {
+  it("derives the phone and iPad type ramps from the existing base text sizes", () => {
+    const nativeBlocks = [
+      ...css.matchAll(/html\[data-native-platform="ios"\]\s*\{([^}]+)\}/gu),
+    ];
+
+    const desktop = nativeBlocks[0]?.[1] ?? "";
+    const phone = nativeBlocks[1]?.[1] ?? "";
+
+    function pixels(block: string, name: string): number {
+      const size = new RegExp(`--${name}: ([0-9.]+)rem;`, "u").exec(block)?.[1];
+
+      if (size === undefined) throw new Error(`No ${name} size`);
+
+      return Number(size) * 16;
+    }
+
+    const theme = /@theme\s*\{([^}]+)\}/u.exec(css)?.[1] ?? "";
+
+    const phoneBaseline =
+      /:root\s*\{([^}]*--text-sm: 0\.9375rem;[^}]+)\}/u.exec(css)?.[1] ?? "";
+
+    for (const [base, token] of [
+      ["2xs-base", "2xs"],
+      ["sm-base", "sm"],
+      ["base-size", "base"],
+    ]) {
+      expect(pixels(desktop, `omnyo-${base}`)).toBe(
+        pixels(theme, `text-${token}`),
+      );
+      expect(pixels(phone, `omnyo-${base}`)).toBe(
+        pixels(phoneBaseline, `text-${token}`),
+      );
+    }
+
+    expect(pixels(phone, "omnyo-xs-base")).toBe(
+      pixels(phoneBaseline, "text-xs"),
+    );
+
+    const readMax = Number(
+      /--omnyo-read-scale: clamp\(1, var\(--omnyo-font-scale, 1\), ([0-9.]+)\)/u.exec(
+        desktop,
+      )?.[1],
+    );
+
+    const chromeMax = Number(
+      /--omnyo-chrome-scale: clamp\(1, var\(--omnyo-font-scale, 1\), ([0-9.]+)\)/u.exec(
+        desktop,
+      )?.[1],
+    );
+
+    const phoneSmall = pixels(phone, "omnyo-sm-base");
+
+    expect(phoneSmall * Math.min(1.941, readMax)).toBeCloseTo(29.1, 1);
+    expect(phoneSmall * Math.min(1.941, chromeMax)).toBeCloseTo(20.25);
+    expect(phoneSmall * Math.min(3.118, readMax)).toBe(30);
+    expect(css).toMatch(
+      /:where\(input, textarea, \[contenteditable="true"\]\)\s*\{\s*--text-base:\s*max\(1rem,/u,
+    );
+  });
+});

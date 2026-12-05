@@ -7,6 +7,7 @@ export {
 
 export {
   parseNativeShellHandshake,
+  nativeFontScaleSchema,
   safeAreaInsetsSchema,
   type NativeCapability,
   type NativeShellHandshake,
@@ -17,6 +18,14 @@ export {
   type NativeScreen,
   type PageCapability,
   parsePageToShellMessage,
+  bridgeAppearancePayloadSchema,
+  bridgeConfirmPayloadSchema,
+  bridgeConfirmResultSchema,
+  bridgePromptPayloadSchema,
+  bridgePromptResultSchema,
+  type BridgeAppearancePayload,
+  type BridgeConfirmPayload,
+  type BridgePromptPayload,
   type BridgeSharePayload,
   type PageToShellMessage,
 } from "./messages.js";

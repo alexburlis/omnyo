@@ -10,6 +10,7 @@
     "generate": "node ./scripts/build-registry.mjs"
   },
   "devDependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "@omnyo/plugin-build": "workspace:*",
     "@omnyo/tsconfig": "workspace:*",
     "@dnd-kit/core": "^6.3.1",

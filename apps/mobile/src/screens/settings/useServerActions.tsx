@@ -1,42 +1,34 @@
 import { useNavigation, useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
-import {
-  Alert,
-  Linking,
-  Pressable,
-  type AccessibilityActionEvent,
-} from "react-native";
+import { Alert, Linking, type AccessibilityActionEvent } from "react-native";
 import { useProfiles } from "@/app-shell";
 import { connectDashboardUrl } from "@/data/connect";
 import { describeError } from "@/lib/describe-error";
 import { haptic, iosHaptic } from "@/lib/haptics";
 import { PROFILE_LABEL_MAX_LENGTH, type ServerProfile } from "@/lib/profiles";
-import { useTheme } from "@/theme";
 import {
-  ActionSheet,
   confirmDestructive,
-  Icon,
   toast,
   useSheet,
   type ActionSheetAction,
   type GroupedRowProps,
 } from "@/ui";
+import { ServerOptionsSheet } from "./ServerOptions";
 import { dismissToShell } from "../shell/dismiss-to-shell";
 import { connectEnrollHref, webViewShellHref } from "../shell/hrefs";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
-type ServerRowActions = Required<
-  Pick<
-    GroupedRowProps,
-    "onLongPress" | "accessibilityActions" | "onAccessibilityAction"
-  >
+type ServerRowActions = Pick<
+  GroupedRowProps,
+  "onLongPress" | "accessibilityActions" | "onAccessibilityAction"
 >;
 
 export interface ServerActions {
   switchTo(profile: ServerProfile): void;
   openOptions(profile: ServerProfile): void;
   rowActions(profile: ServerProfile): ServerRowActions;
+  actionsFor(profile: ServerProfile): ActionSheetAction[];
   sheet: ReactNode;
 }
 
@@ -253,10 +245,14 @@ export function useServerActions(): ServerActions {
     );
 
     return {
-      onLongPress: () => {
-        haptic("impact-heavy");
-        openOptions(profile);
-      },
+      ...(IS_IOS
+        ? {}
+        : {
+            onLongPress: () => {
+              haptic("impact-heavy");
+              openOptions(profile);
+            },
+          }),
       accessibilityActions: actions.map((action) => ({
         name: action.key,
         label: action.label,
@@ -276,7 +272,7 @@ export function useServerActions(): ServerActions {
   };
 
   const sheet = (
-    <ActionSheet
+    <ServerOptionsSheet
       controller={menu}
       cancelLabel={IS_IOS || confirmingRemoval ? "Cancel" : null}
       status={
@@ -304,33 +300,5 @@ export function useServerActions(): ServerActions {
     />
   );
 
-  return { switchTo, openOptions, rowActions, sheet };
-}
-
-export function ServerOptionsButton({
-  label,
-  onPress,
-  testID,
-}: {
-  label: string;
-  onPress: () => void;
-  testID?: string;
-}) {
-  const { tokens } = useTheme();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Options for ${label}`}
-      onPress={onPress}
-      testID={testID}
-      className="-my-3 -mr-2 h-11 w-11 items-center justify-center rounded-full active:bg-state-active"
-    >
-      <Icon
-        name="Info"
-        size={22}
-        color={IS_IOS ? tokens.primary : tokens.mutedForeground}
-      />
-    </Pressable>
-  );
+  return { switchTo, openOptions, rowActions, actionsFor, sheet };
 }

@@ -756,6 +756,7 @@ export function BottomAnchoredScrollBody({
         <div
           ref={scrollAreaRef}
           data-page-scroll-viewport=""
+          data-toolbar-scroll-edge=""
           style={{ overflowAnchor: "none" }}
           className={cn(
             "thread-scrollbar @container/page col-start-1 row-start-1 min-h-0 overflow-x-hidden overflow-y-auto",

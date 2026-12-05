@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
 import type { ComponentType } from "react";
+import { Platform } from "react-native";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { IconProps } from "./HugeIcon";
 import {
@@ -11,6 +12,8 @@ import {
 import type { IconName } from "./icon-map";
 
 const ICON_SIZE_DEFAULT = 20;
+
+const IOS_MAJOR = Number.parseInt(String(Platform.Version), 10);
 
 export function isIconName(value: unknown): value is IconName {
   return typeof value === "string" && Object.hasOwn(SF_SYMBOL_MAP, value);
@@ -30,7 +33,7 @@ export function Icon({
   accessibilityLabel,
 }: IconProps) {
   const { tokens } = useTheme();
-  const symbol = symbolOverride ?? sfSymbolFor(name);
+  const symbol = symbolOverride ?? sfSymbolFor(name, IOS_MAJOR);
 
   if (symbol === undefined) {
     const fallbackModule = require("./HugeIcon") as {

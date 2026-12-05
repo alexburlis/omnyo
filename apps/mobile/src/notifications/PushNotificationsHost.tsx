@@ -2,7 +2,7 @@ import * as Notifications from "expo-notifications";
 import { getThreadRoutePath } from "@omnyo/client-core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, type AppStateStatus } from "react-native";
+import { Alert, AppState, type AppStateStatus } from "react-native";
 import {
   useAppRevealed,
   useProfiles,
@@ -203,6 +203,26 @@ function FirstRunPrompt({
     serverConnected: profile !== null && connected,
   });
 
+  const markPrompted = useCallback(() => {
+    if (!store.hasPrompted()) store.markPrompted();
+  }, [store]);
+
+  const enableNotifications = useCallback(() => {
+    if (!profile) {
+      void controller.enableForFirstServer();
+
+      return;
+    }
+
+    void controller.setEnabled(profile, true).then((outcome) => {
+      if (outcome.action === "failed") {
+        toast.error("Could not turn on notifications", {
+          description: outcome.error,
+        });
+      }
+    });
+  }, [controller, profile]);
+
   useEffect(() => {
     if (!shouldAsk) return;
     let cancelled = false;
@@ -212,13 +232,39 @@ function FirstRunPrompt({
       }
 
       setPresented(true);
-      sheet.present();
+
+      if (process.env.EXPO_OS === "ios") {
+        Alert.alert(
+          "Get notified when a thread needs you?",
+          "Omnyo can send a push notification when a thread finishes, hits an error, or is waiting for your input. You can change this per server in Settings.",
+          [
+            { text: "Not now", style: "cancel", onPress: markPrompted },
+            {
+              text: "Turn on notifications",
+              onPress: () => {
+                markPrompted();
+                enableNotifications();
+              },
+            },
+          ],
+          { cancelable: true, onDismiss: markPrompted },
+        );
+      } else sheet.present();
     });
 
     return () => {
       cancelled = true;
     };
-  }, [shouldAsk, enabled, notifications, sheet]);
+  }, [
+    shouldAsk,
+    enabled,
+    notifications,
+    sheet,
+    markPrompted,
+    enableNotifications,
+  ]);
+
+  if (process.env.EXPO_OS === "ios") return null;
 
   return (
     <ActionSheet
@@ -232,26 +278,10 @@ function FirstRunPrompt({
           key: "enable",
           label: "Turn on notifications",
           icon: "Bell",
-          onPress: () => {
-            if (!profile) {
-              void controller.enableForFirstServer();
-
-              return;
-            }
-
-            void controller.setEnabled(profile, true).then((outcome) => {
-              if (outcome.action === "failed") {
-                toast.error("Could not turn on notifications", {
-                  description: outcome.error,
-                });
-              }
-            });
-          },
+          onPress: enableNotifications,
         },
       ]}
-      onDismiss={() => {
-        if (!store.hasPrompted()) store.markPrompted();
-      }}
+      onDismiss={markPrompted}
     />
   );
 }

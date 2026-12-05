@@ -76,6 +76,10 @@ function npmPackageOf(specifier) {
 
 const RUNTIME_PROVIDED = new Set(["react", "react-dom", "@omnyo/plugin-sdk"]);
 
+const RUNTIME_PROVIDED_IMPORTS = new Set([
+  "@omnyo/shared-ui/native-presentation-context",
+]);
+
 function itemNameFor(relPath) {
   const base = path.basename(relPath).replace(/\.(tsx?|jsx?)$/, "");
   const componentGroup = componentGroupOf(relPath);
@@ -183,7 +187,8 @@ while (queue.length > 0) {
     if (local === null) {
       const pkg = npmPackageOf(spec);
 
-      if (!RUNTIME_PROVIDED.has(pkg)) dependencies.add(pkg);
+      if (!RUNTIME_PROVIDED.has(pkg) && !RUNTIME_PROVIDED_IMPORTS.has(spec))
+        dependencies.add(pkg);
       continue;
     }
 

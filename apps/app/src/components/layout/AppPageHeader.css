@@ -1,0 +1,29 @@
+@media (width < 48rem) {
+  html[data-native-platform="ios"]
+    [data-app-page-header][data-scroll-under]:has(
+      ~ [data-toolbar-scroll-edge],
+      ~ * [data-toolbar-scroll-edge]
+    ) {
+    margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height));
+  }
+
+  html[data-native-platform="ios"] [data-toolbar-scroll-edge] {
+    padding-top: var(--omnyo-app-chrome-row-height);
+    scroll-padding-top: var(--omnyo-app-chrome-row-height);
+  }
+
+  html[data-native-platform="ios"] [data-toolbar-scroll-edge] .sticky {
+    top: var(--omnyo-app-chrome-row-height);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    html[data-native-platform="ios"] [data-app-page-header][data-scroll-under] {
+      backdrop-filter: none;
+    }
+
+    html[data-native-platform="ios"]
+      [data-app-page-header][data-scroll-under][data-scrolled] {
+      background: var(--canvas);
+    }
+  }
+}

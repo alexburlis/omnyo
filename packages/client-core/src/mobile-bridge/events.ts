@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { safeAreaInsetsSchema } from "./handshake.js";
+import { nativeFontScaleSchema, safeAreaInsetsSchema } from "./handshake.js";
 
 const bridgeResponseSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), result: z.unknown() }),
@@ -27,6 +27,10 @@ export const shellToPageEventSchema = z.discriminatedUnion("type", [
   z
     .object({ type: z.literal("safe-area"), safeArea: safeAreaInsetsSchema })
     .strict(),
+  z.strictObject({
+    type: z.literal("font-scale"),
+    scale: nativeFontScaleSchema,
+  }),
   z.object({ type: z.literal("resume") }).strict(),
   z.object({ type: z.literal("background") }).strict(),
   z.object({ type: z.literal("navigate"), path: appPathSchema }).strict(),

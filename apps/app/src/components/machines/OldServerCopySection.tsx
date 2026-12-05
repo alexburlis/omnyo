@@ -60,6 +60,7 @@ export function OldServerCopySection({
         }}
       />
       <ConfirmDeleteDialog
+        nativePresentation={false}
         modal={false}
         open={confirmOpen}
         onOpenChange={(open) => {

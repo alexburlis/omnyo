@@ -1,6 +1,7 @@
 import {
   buildBridgeEventScript,
   parsePageToShellMessage,
+  type BridgeAppearancePayload,
   type BridgeResponse,
   type NativeScreen,
   type PageCapability,
@@ -10,7 +11,7 @@ import {
 import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { AppState, Linking, Platform, Share } from "react-native";
+import { Alert, AppState, Linking, Platform, Share } from "react-native";
 import type { WebView, WebViewMessageEvent } from "react-native-webview";
 import { describeError } from "@/lib/describe-error";
 import { haptic } from "@/lib/haptics";
@@ -67,6 +68,7 @@ export interface ShellBridgeCallbacks {
   onPath(path: string): void;
   onCapabilities(capabilities: readonly PageCapability[]): void;
   onOpenNative(screen: NativeScreen): void;
+  onAppearance?: (appearance: BridgeAppearancePayload) => void;
   onRefreshAuth?: () => Promise<void>;
   onKeepAwakeChange?: (active: boolean) => void;
 }
@@ -83,6 +85,7 @@ export function useShellBridge(
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
   const keepAwakeRef = useRef(false);
+  const alertOpenRef = useRef(false);
   const sharedFileRef = useRef<File | null>(null);
 
   const releaseSharedFile = useCallback(() => {
@@ -181,7 +184,94 @@ export function useShellBridge(
 
           return;
 
+        case "appearance": {
+          const { preference, scheme, canvas } = message;
+          callbacksRef.current.onAppearance?.({ preference, scheme, canvas });
+
+          return;
+        }
+
         case "request": {
+          const request = message.request;
+
+          if (request.kind === "confirm" || request.kind === "prompt") {
+            if (Platform.OS !== "ios" || alertOpenRef.current) {
+              respond(message.id, {
+                ok: false,
+                error:
+                  Platform.OS !== "ios"
+                    ? "Native confirmation is unavailable"
+                    : "A native confirmation is already open",
+              });
+
+              return;
+            }
+
+            const finish = (result: BridgeResponse) => {
+              alertOpenRef.current = false;
+              respond(message.id, result);
+            };
+
+            alertOpenRef.current = true;
+
+            try {
+              if (request.kind === "prompt") {
+                const {
+                  title,
+                  message: description,
+                  defaultValue,
+                  actionLabel,
+                } = request.payload;
+
+                Alert.prompt(
+                  title,
+                  description,
+                  [
+                    {
+                      text: "Cancel",
+                      style: "cancel",
+                      onPress: () =>
+                        finish({ ok: true, result: { cancelled: true } }),
+                    },
+                    {
+                      text: actionLabel,
+                      onPress: (value?: string) =>
+                        finish({ ok: true, result: { value: value ?? "" } }),
+                    },
+                  ],
+                  "plain-text",
+                  defaultValue,
+                );
+              } else {
+                const {
+                  title,
+                  message: description,
+                  actions,
+                } = request.payload;
+
+                Alert.alert(
+                  title,
+                  description,
+                  actions.map(({ id, label, style }) => ({
+                    text: label,
+                    style,
+                    onPress: () =>
+                      finish({
+                        ok: true,
+                        result: {
+                          actionId: style === "cancel" ? "cancel" : id,
+                        },
+                      }),
+                  })),
+                );
+              }
+            } catch (error) {
+              finish({ ok: false, error: describeError(error) });
+            }
+
+            return;
+          }
+
           if (message.request.kind === "share") {
             const payload = buildBridgeSharePayload(
               Platform.OS,

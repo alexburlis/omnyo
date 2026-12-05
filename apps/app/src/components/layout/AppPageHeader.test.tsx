@@ -1,3 +1,8 @@
+import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
+import {
+  installNativeShellForTest,
+  removeNativeShellForTest,
+} from "@/test/native-shell-test-utils";
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -55,6 +60,8 @@ function renderHeaderReserve({
 
 afterEach(() => {
   cleanup();
+  removeNativeShellForTest();
+  delete document.documentElement.dataset.nativePlatform;
   delete window.omnyoDesktop;
 });
 
@@ -116,4 +123,47 @@ it("keeps compact header surfaces and omits the desktop fade", () => {
   const header = document.querySelector("header");
   expect(header?.classList.contains("bg-surface-scrim")).toBe(true);
   expect(header?.querySelector("[data-page-header-fade]")).toBeNull();
+});
+
+describe("iOS scroll-under", () => {
+  it.each([false, true])(
+    "paints the seam only when scrolled=%s",
+    (scrolled) => {
+      installNativeShellForTest();
+      document.documentElement.dataset.nativePlatform = "ios";
+
+      const view = render(
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider>
+            <ToolbarScrollEdgeContext.Provider value={scrolled}>
+              <AppPageHeader />
+            </ToolbarScrollEdgeContext.Provider>
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>,
+      );
+
+      const header = view.container.querySelector("header")!;
+      expect(header.hasAttribute("data-scroll-under")).toBe(true);
+      expect(header.className.includes("border-b-[0.5px]")).toBe(scrolled);
+      expect(header.className.includes("backdrop-blur-[20px]")).toBe(scrolled);
+      expect(header.className).not.toContain("bg-surface-scrim");
+      expect(header.getAttribute("data-type-scale")).toBe("chrome");
+    },
+  );
+  it("preserves the browser compact header surface", () => {
+    const view = render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <AppPageHeader />
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    expect(view.container.querySelector("header")?.className).toContain(
+      "bg-surface-scrim",
+    );
+    expect(
+      view.container.querySelector("header")?.hasAttribute("data-scroll-under"),
+    ).toBe(false);
+  });
 });

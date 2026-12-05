@@ -379,6 +379,11 @@
       "types": "./src/components/ui/compact-long-press-menu.tsx",
       "default": "./src/components/ui/compact-long-press-menu.tsx"
     },
+    "./native-presentation-context": {
+      "source": "./src/components/ui/native-presentation-context.tsx",
+      "types": "./src/components/ui/native-presentation-context.tsx",
+      "default": "./src/components/ui/native-presentation-context.tsx"
+    },
     "./confirm-delete-dialog": {
       "source": "./src/components/ui/confirm-delete-dialog.tsx",
       "types": "./src/components/ui/confirm-delete-dialog.tsx",

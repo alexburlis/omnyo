@@ -1,3 +1,4 @@
+import { SettingsView } from "@/views/SettingsView";
 // @vitest-environment jsdom
 
 import {
@@ -19,6 +20,7 @@ import {
 } from "@omnyo/shared-ui/popover";
 import {
   Tooltip,
+  TooltipProvider,
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
@@ -52,9 +54,15 @@ import { setCompactSecondaryPanelPresentation } from "@/components/ui/secondary-
 import { beginSplitDrag } from "@/lib/split-drag";
 
 function render(ui: ReactNode) {
-  const { wrapper } = createQueryClientTestHarness();
+  const { wrapper: QueryWrapper } = createQueryClientTestHarness();
 
-  return renderWithoutClient(ui, { wrapper });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryWrapper>
+      <TooltipProvider>{children}</TooltipProvider>
+    </QueryWrapper>
+  );
+
+  return renderWithoutClient(ui, { wrapper: Wrapper });
 }
 
 const useThreadDetailBootstrapMock = vi.hoisted(() =>
@@ -165,9 +173,24 @@ vi.mock("@/components/dialogs/ProjectPathDialog", () => ({
   ProjectPathDialog: () => null,
 }));
 
+vi.mock("@/components/settings/GeneralSettingsPage", () => ({
+  GeneralSettingsPage: () => <h2>General settings content</h2>,
+}));
+
 vi.mock("./AppPageHeader", () => ({
   HEADER_ICON_BUTTON_CLASS: "header-icon-button",
-  AppPageHeader: () => <header />,
+  AppPageHeader: ({
+    center,
+    actions,
+  }: {
+    center?: ReactNode;
+    actions?: ReactNode;
+  }) => (
+    <header data-testid="settings-header-proof">
+      {center}
+      {actions}
+    </header>
+  ),
 }));
 
 vi.mock("@/lib/omnyo-desktop", () => ({
@@ -949,4 +972,44 @@ describe("AppLayout plugin overlay contexts", () => {
       expect(warnings).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("compact Settings stack", () => {
+  it("pushes General and returns to the Settings root list from the header", () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        {layoutTree("/settings/general", <SettingsView section="general" />)}
+      </CompactViewportOverrideProvider>,
+    );
+    expect(screen.getByTestId("settings-header-proof").textContent).toContain(
+      "General",
+    );
+    expect(
+      screen.getByRole("heading", { name: "General settings content" }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
+    expect(screen.getByTestId("location").textContent).toBe("/settings");
+    expect(document.querySelector("[data-settings-root-list]")).not.toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "General settings content" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Back to Settings" })).toBeNull();
+    expect(screen.getByTestId("settings-header-proof").textContent).toBe(
+      "Settings",
+    );
+  });
+  it("keeps desktop Settings on General with the existing header title", () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        {layoutTree("/settings", <SettingsView section="general" />)}
+      </CompactViewportOverrideProvider>,
+    );
+    expect(
+      screen.getByRole("heading", { name: "General settings content" }),
+    ).toBeDefined();
+    expect(document.querySelector("[data-settings-root-list]")).toBeNull();
+    expect(screen.getByTestId("settings-header-proof").textContent).toBe(
+      "Settings",
+    );
+  });
 });

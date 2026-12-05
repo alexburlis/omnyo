@@ -1,3 +1,8 @@
+import {
+  ToolbarScrollEdgeContext,
+  useToolbarScrollEdge,
+} from "./useToolbarScrollEdge";
+import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
 import { type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   useCallback,
@@ -476,9 +481,24 @@ const routeTitles: Record<string, { title: string }> = {
   "/skills": { title: "Skills" },
 };
 
-function resolveRouteTitle(pathname: string): { title: string } | undefined {
+function resolveRouteTitle(
+  pathname: string,
+  isCompactViewport = false,
+): { title: string } | undefined {
   if (matchPath(`${SETTINGS_ROUTE_PATH}/*`, pathname)) {
-    return routeTitles[SETTINGS_ROUTE_PATH];
+    if (!isCompactViewport) return routeTitles[SETTINGS_ROUTE_PATH];
+
+    const sectionId = pathname
+      .slice(`${SETTINGS_ROUTE_PATH}/`.length)
+      .split("/")[0];
+
+    const section = SETTINGS_NAV_SECTIONS.find(
+      (candidate) => candidate.id === sectionId,
+    );
+
+    return section
+      ? { title: section.label }
+      : routeTitles[SETTINGS_ROUTE_PATH];
   }
 
   return routeTitles[pathname];
@@ -502,6 +522,13 @@ function AppHeader({
   project,
   meta,
 }: AppHeaderProps) {
+  const isCompactViewport = useIsCompactViewport();
+  const location = useLocation();
+
+  const isSettingsSection =
+    isCompactViewport &&
+    location.pathname.startsWith(`${SETTINGS_ROUTE_PATH}/`);
+
   const headerBreadcrumbs = meta.breadcrumbs;
 
   const headerTitle =
@@ -549,7 +576,30 @@ function AppHeader({
       </>
     ) : null;
 
-  return <AppPageHeader center={center} actions={actions} />;
+  return (
+    <AppPageHeader
+      center={
+        isSettingsSection ? (
+          <>
+            <Link
+              to={SETTINGS_ROUTE_PATH}
+              aria-label="Back to Settings"
+              className={cn(
+                HEADER_ICON_BUTTON_CLASS,
+                "inline-flex shrink-0 items-center justify-center",
+              )}
+            >
+              <Icon name="ChevronLeft" />
+            </Link>
+            {center}
+          </>
+        ) : (
+          center
+        )
+      }
+      actions={actions}
+    />
+  );
 }
 
 interface AppLayoutProps {
@@ -574,6 +624,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     isCompactViewport ? "compact" : "framed",
   );
   const location = useLocation();
+  const toolbarScrolled = useToolbarScrollEdge(contentShell, location.pathname);
 
   const { projectId, threadId, isThreadView, isArchivedView, isRootView } =
     useRouteState();
@@ -950,7 +1001,9 @@ export function AppLayout({ children }: AppLayoutProps) {
               ? {
                   title: projectLabel ?? projectId,
                 }
-              : (resolveRouteTitle(location.pathname) ?? { title: "" });
+              : (resolveRouteTitle(location.pathname, isCompactViewport) ?? {
+                  title: "",
+                });
 
   const scopedProject = useSidebarScopedProject();
 
@@ -986,7 +1039,10 @@ export function AppLayout({ children }: AppLayoutProps) {
       return projectLabel ?? projectId;
     }
 
-    const routeTitle = resolveRouteTitle(location.pathname)?.title;
+    const routeTitle = resolveRouteTitle(
+      location.pathname,
+      isCompactViewport,
+    )?.title;
 
     return routeTitle && routeTitle.length > 0 ? routeTitle : "Omnyo";
   })();
@@ -1137,25 +1193,29 @@ export function AppLayout({ children }: AppLayoutProps) {
                       isGlobalSettingsView ? appRoutePath : settingsRoutePath
                     }
                   >
-                    <div
-                      ref={setContentShell}
-                      data-testid="app-layout-content-shell"
-                      data-app-content-shell=""
-                      className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                    >
-                      {showHeader ? (
-                        <AppHeader
-                          usesDesktopChrome={usesDesktopChrome}
-                          usesProjectChromeStyle={isRootView || isArchivedView}
-                          projectId={projectId}
-                          project={project}
-                          meta={meta}
-                        />
-                      ) : null}
-                      <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                        {children}
-                      </main>
-                    </div>
+                    <ToolbarScrollEdgeContext.Provider value={toolbarScrolled}>
+                      <div
+                        ref={setContentShell}
+                        data-testid="app-layout-content-shell"
+                        data-app-content-shell=""
+                        className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
+                      >
+                        {showHeader ? (
+                          <AppHeader
+                            usesDesktopChrome={usesDesktopChrome}
+                            usesProjectChromeStyle={
+                              isRootView || isArchivedView
+                            }
+                            projectId={projectId}
+                            project={project}
+                            meta={meta}
+                          />
+                        ) : null}
+                        <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                          {children}
+                        </main>
+                      </div>
+                    </ToolbarScrollEdgeContext.Provider>
                   </AppShellFrame>
                   <SidebarTriggerOverlay
                     hostsPageChrome={isThreadView || pluginPanelMatch !== null}

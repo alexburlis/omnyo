@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
-interface ConversationTimelineProps {
+interface ConversationTimelineProps extends ComponentPropsWithoutRef<"div"> {
   children: ReactNode;
   className?: string;
 }
@@ -9,9 +9,11 @@ interface ConversationTimelineProps {
 export function ConversationTimeline({
   children,
   className,
+  ...props
 }: ConversationTimelineProps) {
   return (
     <div
+      {...props}
       className={cn(
         "flex min-w-0 flex-col gap-1 [&_button:not(:disabled)]:cursor-pointer",
         className,

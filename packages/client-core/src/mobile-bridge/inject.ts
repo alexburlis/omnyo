@@ -124,6 +124,9 @@ export function buildBridgeInjectionScript(
         if (event && event.type === "safe-area" && event.safeArea) {
           native.safeArea = event.safeArea;
         }
+        if (event && event.type === "font-scale") {
+          native.fontScale = event.scale;
+        }
         for (var i = 0; i < listeners.length; i += 1) {
           try {
             listeners[i](event);
@@ -142,7 +145,7 @@ export function buildBridgeInjectionScript(
       request: function (kind, payload) {
         return new Promise(function (resolve, reject) {
           var id = "r" + String(nextId++) + "-" + String(Date.now());
-          var timer = setTimeout(function () {
+          var timer = kind === "confirm" || kind === "prompt" ? undefined : setTimeout(function () {
             delete pending[id];
             reject(new Error("native request timed out"));
           }, kind === "clipboard" || kind === "share-file" || kind === "refresh-auth" ? 30000 : 10000);

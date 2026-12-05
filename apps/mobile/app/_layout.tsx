@@ -18,7 +18,7 @@ import {
 } from "@/app-shell";
 import { PushNotificationsHost } from "@/notifications";
 import { RootNavigator, RouteErrorBoundary } from "@/screens";
-import { ThemeProvider } from "@/theme";
+import { ThemeProvider, useTheme } from "@/theme";
 import { SheetProvider, Toaster } from "@/ui";
 
 holdLaunchSplash();
@@ -26,6 +26,12 @@ holdLaunchSplash();
 export const unstable_settings = { anchor: "index" };
 
 export { RouteErrorBoundary as ErrorBoundary };
+
+function ShellStatusBar() {
+  const { mode } = useTheme();
+
+  return <StatusBar style={mode === "dark" ? "light" : "dark"} />;
+}
 
 export default function RootLayout() {
   const boot = useAppBoot();
@@ -39,6 +45,7 @@ export default function RootLayout() {
           <PaletteProvider>
             {(palette) => (
               <ThemeProvider palette={palette}>
+                <ShellStatusBar />
                 <ProfilesProvider>
                   <ServerPaletteSync />
                   <SheetProvider>
@@ -54,7 +61,6 @@ export default function RootLayout() {
               </ThemeProvider>
             )}
           </PaletteProvider>
-          <StatusBar style="auto" />
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -5,12 +5,11 @@ import {
 } from "@dnd-kit/core";
 import { flushSync } from "react-dom";
 import {
+  TOUCH_LONG_PRESS_MS,
   beginLongPress,
   isLongPressStill,
   trackLongPressScrolls,
 } from "@/components/ui/long-press-guards";
-
-const TOUCH_HOLD_DELAY_MS = 500;
 
 const TOUCH_DRAG_DISTANCE_PX = 12;
 
@@ -95,7 +94,7 @@ export class SidebarTouchSensor {
         const rect = this.armedChip.getBoundingClientRect();
         this.armedChip.style.transform = `translate(${this.initialCoordinates.x - rect.left - rect.width / 2}px, ${this.initialCoordinates.y - rect.top - rect.height / 2}px)`;
       }
-    }, TOUCH_HOLD_DELAY_MS);
+    }, TOUCH_LONG_PRESS_MS);
 
     this.phase = { kind: "holding", timer, press };
   }

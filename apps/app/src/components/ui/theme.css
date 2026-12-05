@@ -151,6 +151,46 @@
   --container-stage: 42.5rem;
 }
 
+html[data-native-platform="ios"] {
+  --omnyo-read-scale: clamp(1, var(--omnyo-font-scale, 1), 2);
+  --omnyo-chrome-scale: clamp(1, var(--omnyo-font-scale, 1), 1.35);
+  --omnyo-sm-base: 0.8125rem;
+  --omnyo-sm-leading: 1.160714rem;
+  --omnyo-base-size: 0.9375rem;
+  --omnyo-base-leading: 1.375rem;
+  --omnyo-xs-base: 0.75rem;
+  --omnyo-xs-leading: 1rem;
+  --omnyo-2xs-base: 0.625rem;
+  --omnyo-2xs-leading: 0.875rem;
+}
+
+html[data-native-platform="ios"],
+html[data-native-platform="ios"] [data-type-scale="chrome"] {
+  --omnyo-content-type-scale: var(--omnyo-read-scale);
+  --text-caption: calc(0.6875rem * var(--omnyo-chrome-scale));
+  --text-caption--line-height: calc(0.875rem * var(--omnyo-chrome-scale));
+  --text-2xs: calc(var(--omnyo-2xs-base) * var(--omnyo-chrome-scale));
+  --text-2xs--line-height: calc(var(--omnyo-2xs-leading) * var(--omnyo-chrome-scale));
+  --text-xs: calc(var(--omnyo-xs-base) * var(--omnyo-chrome-scale));
+  --text-xs--line-height: calc(var(--omnyo-xs-leading) * var(--omnyo-chrome-scale));
+  --text-sm: calc(var(--omnyo-sm-base) * var(--omnyo-content-type-scale));
+  --text-sm--line-height: calc(var(--omnyo-sm-leading) * var(--omnyo-content-type-scale));
+  --text-base: calc(var(--omnyo-base-size) * var(--omnyo-content-type-scale));
+  --text-base--line-height: calc(var(--omnyo-base-leading) * var(--omnyo-content-type-scale));
+  --text-prose: calc(0.9375rem * var(--omnyo-content-type-scale));
+  --text-prose--line-height: calc(1.5rem * var(--omnyo-content-type-scale));
+  --text-lead: calc(1.0625rem * var(--omnyo-content-type-scale));
+  --text-lead--line-height: calc(1.5rem * var(--omnyo-content-type-scale));
+}
+
+html[data-native-platform="ios"] [data-type-scale="chrome"] {
+  --omnyo-content-type-scale: var(--omnyo-chrome-scale);
+}
+
+html[data-native-platform="ios"] :where(input, textarea, [contenteditable="true"]) {
+  --text-base: max(1rem, calc(var(--omnyo-base-size) * var(--omnyo-content-type-scale)));
+}
+
 @theme inline {
   --ease-in: var(--motion-ease-in);
   --ease-out: var(--motion-ease-out);
@@ -414,6 +454,17 @@
 }
 
 @media (max-width: 767px) and (pointer: coarse) {
+  html[data-native-platform="ios"] {
+    --omnyo-2xs-base: 0.6875rem;
+    --omnyo-2xs-leading: 0.9375rem;
+    --omnyo-xs-base: 0.875rem;
+    --omnyo-xs-leading: 1.25rem;
+    --omnyo-sm-base: 0.9375rem;
+    --omnyo-sm-leading: 1.375rem;
+    --omnyo-base-size: 1rem;
+    --omnyo-base-leading: 1.5rem;
+  }
+
   :root {
     --text-2xs: 0.6875rem;
     --text-2xs--line-height: 0.9375rem;

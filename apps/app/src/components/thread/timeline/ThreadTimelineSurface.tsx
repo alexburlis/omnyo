@@ -30,6 +30,7 @@ import {
   type ThreadTimelineRowsProps,
 } from "./ThreadTimelineRows.js";
 import { useAutoLoadOlderRows } from "./useAutoLoadOlderRows.js";
+import { useTimelineKeyboardDismiss } from "./useTimelineKeyboardDismiss";
 import { TimelineStatusIndicator } from "./TimelineStatusIndicator.js";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
 import { TimelineReasoningExpansionProvider } from "./TimelineReasoningExpansion.js";
@@ -185,6 +186,8 @@ export function ThreadTimelineSurface({
   unreadDividerPlacement,
   workspaceRootPath,
 }: ThreadTimelineSurfaceProps) {
+  const keyboardDismiss = useTimelineKeyboardDismiss(readOnly);
+
   const resolveUserAttachmentImageSrc =
     useCallback<UserAttachmentImageSrcResolver>(
       (path, projectId, options) =>
@@ -261,6 +264,7 @@ export function ThreadTimelineSurface({
     <TimelineReasoningExpansionProvider key={threadId} threadId={threadId}>
       <PreviewAnnouncementsProvider>
         <ConversationTimeline
+          {...keyboardDismiss}
           className={
             isOngoingIndicatorVisible ? "flex-1 timeline-working" : "flex-1"
           }

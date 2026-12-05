@@ -1,3 +1,5 @@
+import { getNativeShell } from "@/lib/native-shell/native-shell";
+import type { BridgeAppearancePayload } from "@omnyo/client-core/mobile-bridge";
 import * as React from "react";
 import { getDefaultStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -36,6 +38,7 @@ function applyThemeClass(theme: Theme): void {
   if (typeof document === "undefined") return;
   document.documentElement.classList.toggle("dark", theme === "dark");
   syncThemeColorMeta();
+  reportNativeAppearance();
 }
 
 function syncThemeColorMeta(): void {
@@ -52,6 +55,7 @@ function syncThemeColorMeta(): void {
 
 export function refreshThemeColorMeta(): void {
   syncThemeColorMeta();
+  reportNativeAppearance();
 }
 
 function getSystemTheme(): Theme {
@@ -160,4 +164,44 @@ export function useThemePreference(): ThemePreference {
     getThemePreference,
     () => "system",
   );
+}
+
+let lastNativeAppearance: string | undefined;
+
+export function reportNativeAppearance(force = false): void {
+  const shell = getNativeShell();
+
+  if (
+    shell?.handshake.platform !== "ios" ||
+    !shell.has("appearance") ||
+    !document.body
+  )
+    return;
+  const color = window.getComputedStyle(document.body).backgroundColor;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+
+  if (!context)
+    throw new Error("The native appearance canvas could not be created");
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const pixel = context.getImageData(0, 0, 1, 1).data;
+
+  const hex = Array.from(pixel.slice(0, 3), (channel) =>
+    channel.toString(16).padStart(2, "0"),
+  ).join("");
+
+  const payload: BridgeAppearancePayload = {
+    preference: getThemePreference(),
+    scheme: getPreferredTheme(),
+    canvas: `#${hex}`,
+  };
+
+  const signature = JSON.stringify(payload);
+
+  if (!force && signature === lastNativeAppearance) return;
+  shell.post({ type: "appearance", ...payload });
+  lastNativeAppearance = signature;
 }

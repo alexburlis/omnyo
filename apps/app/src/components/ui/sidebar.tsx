@@ -19,7 +19,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { shellHaptic } from "@/lib/native-shell/native-shell";
+import {
+  isInsideNativeShell,
+  shellHaptic,
+} from "@/lib/native-shell/native-shell";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
 import { setCompactSidebarDrawerShowing } from "./sidebar-mobile-drawer-visibility.js";
 import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
@@ -41,7 +44,9 @@ const SIDEBAR_MOBILE_MAX_WIDTH_PX = 360;
 
 const SIDEBAR_WIDTH_MOBILE = `min(${SIDEBAR_MOBILE_VIEWPORT_FRACTION * 100}vw, ${SIDEBAR_MOBILE_MAX_WIDTH_PX}px)`;
 
-const SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX = 24;
+export function sidebarSwipeEdgeGuardPx(): number {
+  return isInsideNativeShell() ? 0 : 24;
+}
 
 const SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX = 72;
 
@@ -197,7 +202,7 @@ function clearSidebarMobileDragStyles() {
 
 function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
   return (
-    clientX >= SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX &&
+    clientX >= sidebarSwipeEdgeGuardPx() &&
     clientX < SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX
   );
 }
@@ -920,6 +925,13 @@ function getSidebarMobileTabStops(panel: HTMLElement): HTMLElement[] {
   );
 }
 
+function isSidebarRowSwipeTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("[data-sidebar-row-swipe]") !== null
+  );
+}
+
 const SidebarMobilePanel = React.forwardRef<
   HTMLDivElement,
   SidebarMobilePanelProps
@@ -1073,11 +1085,15 @@ const SidebarMobilePanel = React.forwardRef<
       event: React.PointerEvent<HTMLDivElement>,
     ) => {
       onPointerDown?.(event);
+
+      if (isSidebarRowSwipeTarget(event.target)) return;
       beginPointerDrag(event);
     };
 
     const beginPanelTouchDrag = (event: React.TouchEvent<HTMLDivElement>) => {
       onTouchStart?.(event);
+
+      if (isSidebarRowSwipeTarget(event.target)) return;
       beginTouchDrag(event);
     };
 
@@ -1322,7 +1338,7 @@ const SidebarInset = React.forwardRef<
       target: EventTarget | null;
       canPreventDefault: boolean;
     }) => {
-      if (args.x < SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX) {
+      if (args.x < sidebarSwipeEdgeGuardPx()) {
         return;
       }
 
@@ -1465,7 +1481,7 @@ const SidebarInset = React.forwardRef<
         event.defaultPrevented ||
         !isCompactViewport ||
         openMobile ||
-        event.clientX < SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX ||
+        event.clientX < sidebarSwipeEdgeGuardPx() ||
         !isSidebarInsetSwipeTarget(event.target) ||
         shouldIgnoreSidebarSwipeTarget(event.target)
       ) {

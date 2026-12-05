@@ -1908,3 +1908,150 @@ it("keeps a red failed exclamation under a project scope", () => {
   expect(mark?.textContent).toBe("!");
   expect(mark?.className).toContain("text-destructive");
 });
+
+describe("coarse row swipes", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function coarsePointer() {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 300, 44),
+    );
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+
+    return (target: Element, type: string, x: number, time: number) => {
+      now = time;
+
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: 30,
+        button: 0,
+      });
+
+      Object.defineProperties(event, {
+        pointerType: { value: "touch" },
+        pointerId: { value: 1 },
+        isPrimary: { value: true },
+      });
+      fireEvent(target, event);
+    };
+  }
+
+  async function swipeRow() {
+    return waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        "[data-sidebar-row-swipe]",
+      );
+
+      if (row === null) throw new Error("Missing swipe-capable row");
+
+      return row;
+    });
+  }
+
+  it("a trailing swipe invokes the actual bound Archive action and suppresses navigation", async () => {
+    const pointer = coarsePointer();
+    const ran: RanThreadAction[] = [];
+    const slot = renderThreadRow({ threadActions: hostThreadActions({ ran }) });
+    const row = await swipeRow();
+    const link = screen.getByRole("link", { name: "Open Thread" });
+    pointer(link, "pointerdown", 180, 0);
+    pointer(row, "pointermove", 20, 500);
+    pointer(row, "pointerup", 20, 510);
+    fireEvent.click(link, { detail: 1 });
+    expect(ran).toEqual([
+      { key: "omnyo--core/archive", threadId: createThread().id },
+    ]);
+    expect(slot.navigateCalls).toEqual([]);
+  });
+
+  it.each([null, 1])(
+    "a leading reveal offers the real Pin/Unpin action, pinnedAt=%s",
+    async (pinnedAt) => {
+      const pointer = coarsePointer();
+      const ran: RanThreadAction[] = [];
+      renderThreadRow({
+        thread: createThread({ pinnedAt }),
+        threadActions: hostThreadActions({ ran }),
+      });
+      const row = await swipeRow();
+      pointer(row, "pointerdown", 150, 0);
+      pointer(row, "pointermove", 210, 400);
+      pointer(row, "pointerup", 210, 410);
+
+      const action = row.querySelector<HTMLButtonElement>(
+        "[data-sidebar-swipe-action]",
+      );
+
+      expect(action?.getAttribute("aria-label")).toBe(
+        pinnedAt === null ? "Pin" : "Unpin",
+      );
+      expect(action?.style.width).toBe("72px");
+
+      if (action === null) throw new Error("Missing swipe action");
+      pointer(action, "pointerdown", 20, 600);
+      fireEvent.click(action);
+      expect(ran).toEqual([
+        { key: "omnyo--core/pin", threadId: createThread().id },
+      ]);
+    },
+  );
+
+  it("keeps sticky parent placement on the swipe wrapper and disables swipes while renaming", async () => {
+    coarsePointer();
+    renderThreadRow({
+      options: {
+        kind: "parent",
+        depth: 0,
+        isChild: false,
+        isCompact: false,
+        childCount: 1,
+        childActivity: NO_COLLAPSED_CHILD_ACTIVITY,
+        stickyLevel: 0,
+      },
+    });
+    const row = await swipeRow();
+    expect(row.getAttribute("data-sidebar-sticky-tier")).toBe("parent");
+    expect(row.firstElementChild?.classList.contains("w-full")).toBe(true);
+    expect(
+      row.firstElementChild?.classList.contains("pointer-events-none"),
+    ).toBe(false);
+    fireEvent.doubleClick(screen.getByText("Thread"));
+    await screen.findByRole("textbox", { name: "Thread name" });
+    expect(document.querySelector("[data-sidebar-row-swipe]")).toBeNull();
+  });
+
+  it("does not mark a row while it is being dragged", async () => {
+    coarsePointer();
+    renderThreadRow({
+      options: {
+        ...DEFAULT_OPTIONS,
+        dragBindings: {
+          attributes: {
+            role: "button",
+            tabIndex: 0,
+            "aria-disabled": false,
+            "aria-pressed": undefined,
+            "aria-roledescription": "sortable",
+            "aria-describedby": "thread-sortable",
+          },
+          disabled: false,
+          isDragging: true,
+          listeners: {},
+          setActivatorNodeRef: vi.fn(),
+        },
+      },
+    });
+    expect(document.querySelector("[data-sidebar-row-swipe]")).toBeNull();
+  });
+});

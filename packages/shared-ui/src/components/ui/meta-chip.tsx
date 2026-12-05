@@ -32,6 +32,7 @@ export function MetaChip({
         <span
           tabIndex={0}
           role="img"
+          data-type-scale="chrome"
           aria-label={description}
           className={cn(
             "inline-flex h-5 shrink-0 cursor-default items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium tabular-nums [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",

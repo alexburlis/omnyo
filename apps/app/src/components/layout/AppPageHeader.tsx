@@ -1,4 +1,7 @@
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import "./AppPageHeader.css";
+import { isNativeIosShell } from "@/lib/native-shell/native-shell";
+import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
+import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import {
   useIsSidebarShowing,
@@ -55,6 +58,13 @@ export function AppPageHeader({
   const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
   const localHeaderRef = useRef<HTMLElement>(null);
+  const toolbarScrolled = useContext(ToolbarScrollEdgeContext);
+
+  const scrollUnder =
+    isCompactViewport &&
+    (isNativeIosShell() ||
+      document.documentElement.dataset.nativePlatform === "ios");
+
   const composedHeaderRef = useComposedRefs(headerRef, localHeaderRef);
 
   const handleScrollToTop = () => {
@@ -82,6 +92,9 @@ export function AppPageHeader({
     <header
       ref={composedHeaderRef}
       data-app-page-header=""
+      data-type-scale="chrome"
+      data-scroll-under={scrollUnder ? "" : undefined}
+      data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
       onClick={
         isCompactViewport
           ? (event) => {
@@ -101,8 +114,13 @@ export function AppPageHeader({
       }
       className={cn(
         CHROME_ROW_HEIGHT_CLASS,
-        isCompactViewport ? HEADER_SEAM_CLASS : "bg-background",
-        isCompactViewport && APP_PAGE_HEADER_SURFACE_CLASS,
+        isCompactViewport && !scrollUnder && HEADER_SEAM_CLASS,
+        !isCompactViewport && "bg-background",
+        isCompactViewport && !scrollUnder && APP_PAGE_HEADER_SURFACE_CLASS,
+        scrollUnder && "z-20",
+        scrollUnder &&
+          toolbarScrolled &&
+          "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
         "@container/page-header relative shrink-0 select-none px-4",
         usesDesktopChrome && isWindowDragRegion && MACOS_WINDOW_DRAG_CLASS,
         className,

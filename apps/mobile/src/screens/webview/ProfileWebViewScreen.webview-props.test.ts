@@ -11,7 +11,7 @@ const capturedProps = vi.hoisted(() => {
 
 vi.mock("@omnyo/client-core/mobile-bridge", () => ({
   MOBILE_BRIDGE_VERSION: 1,
-  buildBridgeInjectionScript: () => "",
+  buildBridgeInjectionScript: JSON.stringify,
   parseAppPath: () => "/webview",
 }));
 
@@ -56,6 +56,7 @@ vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
   Platform: { OS: "ios" },
   View: "View",
+  useWindowDimensions: () => ({ fontScale: 1.941 }),
 }));
 
 vi.mock("react-native-safe-area-context", () => ({
@@ -181,6 +182,9 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
 
     capturedProps.lastWebViewProps = webView!.props as Record<string, unknown>;
     expect(capturedProps.lastWebViewProps.decelerationRate).toBe("normal");
+    expect(
+      capturedProps.lastWebViewProps.injectedJavaScriptBeforeContentLoaded,
+    ).toContain('"fontScale":1.941');
     expect(capturedProps.lastWebViewProps.style).toEqual({
       backgroundColor: "transparent",
     });

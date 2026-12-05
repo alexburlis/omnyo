@@ -1,7 +1,14 @@
 import {
+  bridgeConfirmPayloadSchema,
+  bridgeConfirmResultSchema,
+  bridgePromptPayloadSchema,
+  bridgePromptResultSchema,
+  type BridgeConfirmPayload,
+  type BridgePromptPayload,
   compareBridgeVersions,
   isBridgeUsable,
   NATIVE_BRIDGE_GLOBAL,
+  nativeFontScaleSchema,
   parseNativeShellHandshake,
   parseShellToPageEvent,
   safeAreaInsetsSchema,
@@ -21,11 +28,13 @@ interface NativeBridgeGlobal {
   copyRichText?(text: string, html: string): Promise<unknown>;
   subscribe(listener: (event: unknown) => void): () => void;
   safeArea?: unknown;
+  fontScale?: unknown;
 }
 
 export interface NativeShell {
   handshake: NativeShellHandshake;
   safeArea(): SafeAreaInsets;
+  fontScale(): number;
   has(capability: NativeCapability): boolean;
   post(message: unknown): void;
   request(kind: string, payload: unknown): Promise<unknown>;
@@ -70,6 +79,9 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "refresh-auth": true,
   "open-settings": true,
   "share-file": true,
+  "font-scale": true,
+  "confirm-prompt": true,
+  appearance: true,
 };
 
 function isKnownCapability(value: unknown): value is NativeCapability {
@@ -92,6 +104,7 @@ function pickHandshakeFields(bridge: NativeBridgeGlobal): unknown {
     profileMode: source.profileMode,
     secureContext: source.secureContext,
     safeArea: source.safeArea,
+    fontScale: source.fontScale,
     capabilities: pickKnownCapabilities(source.capabilities),
   };
 }
@@ -116,6 +129,11 @@ function buildNativeShell(): NativeShell | null {
       const live = safeAreaInsetsSchema.safeParse(bridge.safeArea);
 
       return live.success ? live.data : handshake.safeArea;
+    },
+    fontScale: () => {
+      const live = nativeFontScaleSchema.safeParse(bridge.fontScale);
+
+      return live.success ? live.data : (handshake.fontScale ?? 1);
     },
     has: (capability) => capabilities.has(capability),
     post: (message) => bridge.post(message),
@@ -266,4 +284,35 @@ export function shellReportCapabilities(
 
 export function shellReportPath(title: string, path: string): void {
   getNativeShell()?.post({ type: "title", title, path });
+}
+
+export async function shellConfirm(payload: BridgeConfirmPayload) {
+  const shell = getNativeShell();
+
+  if (shell?.handshake.platform !== "ios" || !shell.has("confirm-prompt"))
+    throw new Error("Native confirmations are unavailable");
+  const request = bridgeConfirmPayloadSchema.parse(payload);
+
+  const result = bridgeConfirmResultSchema.parse(
+    await shell.request("confirm", request),
+  );
+
+  if (
+    result.actionId !== "cancel" &&
+    !request.actions.some((action) => action.id === result.actionId)
+  )
+    throw new Error("Native confirmation returned an unknown action");
+
+  return result;
+}
+
+export async function shellPrompt(payload: BridgePromptPayload) {
+  const shell = getNativeShell();
+
+  if (shell?.handshake.platform !== "ios" || !shell.has("confirm-prompt"))
+    throw new Error("Native prompts are unavailable");
+
+  return bridgePromptResultSchema.parse(
+    await shell.request("prompt", bridgePromptPayloadSchema.parse(payload)),
+  );
 }

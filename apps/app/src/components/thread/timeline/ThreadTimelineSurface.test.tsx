@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
   commandRow,
@@ -114,7 +115,7 @@ it("switches from running a command to writing as the latest reply streams", () 
   if (reply.role !== "assistant")
     throw new Error("Expected an assistant reply");
 
-  const view = render(surface([command]));
+  const view = render(surface([command]), { wrapper: TooltipProvider });
   expect(screen.getByText(/^Running pnpm test ·/u)).toBeTruthy();
 
   view.rerender(

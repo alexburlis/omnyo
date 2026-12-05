@@ -17,12 +17,12 @@ export const SF_SYMBOL_WEIGHTS = {
 
 export type SFSymbolWeight = keyof typeof SF_SYMBOL_WEIGHTS;
 
-export const SF_SYMBOL_WEIGHT: SFSymbolWeight = "medium";
+export const SF_SYMBOL_WEIGHT: SFSymbolWeight = "regular";
 
 export const SF_SYMBOL_MAP = {
   AlertTriangle: "exclamationmark.triangle",
   ArrowRight: "arrow.right",
-  ArrowReloadHorizontal: "arrow.triangle.2.circlepath",
+  ArrowReloadHorizontal: "arrow.trianglehead.2.clockwise.rotate.90",
   Bell: "bell",
   Camera: "camera",
   Check: "checkmark",
@@ -48,6 +48,12 @@ export const SF_SYMBOL_MAP = {
 
 const SYMBOL_BY_NAME: Partial<Record<IconName, SFSymbol>> = SF_SYMBOL_MAP;
 
-export function sfSymbolFor(name: IconName): SFSymbol | undefined {
+export function sfSymbolFor(
+  name: IconName,
+  iosMajor = 18,
+): SFSymbol | undefined {
+  if (name === "ArrowReloadHorizontal" && iosMajor < 18)
+    return "arrow.clockwise";
+
   return SYMBOL_BY_NAME[name];
 }

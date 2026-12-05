@@ -30,6 +30,7 @@ export {
   MOBILE_EASE_OUT,
   MOBILE_MOTION_MS,
   MOBILE_PRESS_OPACITY,
+  MOBILE_SPRING_SMOOTH,
 } from "./motion";
 
 export { Text } from "./Text";

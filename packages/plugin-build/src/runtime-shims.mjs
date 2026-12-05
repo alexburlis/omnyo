@@ -8,6 +8,9 @@ export const SHARED_UI_QUESTION_FORM_HOST_SPECIFIER =
 export const SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER =
   "@omnyo/shared-ui/voice-input-textarea";
 
+export const SHARED_UI_NATIVE_PRESENTATION_SPECIFIER =
+  "@omnyo/shared-ui/native-presentation-context";
+
 export const RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
   react: "react",
   "react-dom": "reactDom",
@@ -32,6 +35,7 @@ export const RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
   clsx: "clsx",
   "tailwind-merge": "tailwindMerge",
   "class-variance-authority": "classVarianceAuthority",
+  [SHARED_UI_NATIVE_PRESENTATION_SPECIFIER]: "nativePresentation",
   [SHARED_UI_ICON_SPECIFIER]: "sharedUiIcon",
   [SHARED_UI_QUESTION_FORM_HOST_SPECIFIER]: "questionFormHost",
   [SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER]: "voiceInputTextarea",
