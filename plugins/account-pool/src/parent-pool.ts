@@ -63,13 +63,15 @@ export function parentAllowsActor(
   parent: ParentPool,
   actorUserId: string,
   provider: PoolProvider,
+  sessionId?: string,
 ): boolean {
   const identity = readPoolRunIdentity(parent.token);
 
   return (
     identity !== null &&
     identity.actorUserId === actorUserId &&
-    identity.provider === provider
+    identity.provider === provider &&
+    (sessionId === undefined || identity.sessionId === sessionId)
   );
 }
 

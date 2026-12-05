@@ -15,7 +15,7 @@ import {
   QuotaStore,
 } from "./store.js";
 import { createHub } from "./hub.js";
-import { HUB_TOKEN_HEADER } from "./parent-pool.js";
+import { HUB_TOKEN_HEADER, type ParentPool } from "./parent-pool.js";
 import { createAccountPoolPlugin } from "./server.js";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -33,6 +33,7 @@ async function fixture() {
   const tokens = new HubTokenStore(api.experimental_secrets, () => 1000);
   const upstream = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
   let authorized = true;
+  let parent: ParentPool | null = null;
 
   const hub = createHub({
     accounts,
@@ -43,6 +44,7 @@ async function fixture() {
     fetch: upstream,
     now: () => 1000,
     isActorAuthorized: () => authorized,
+    getParentRoute: () => parent,
   });
 
   const stop = new AbortController();
@@ -105,6 +107,9 @@ async function fixture() {
     upstream,
     add,
     request,
+    setParent(token: string) {
+      parent = { baseUrl: "https://parent.invalid/pool", token };
+    },
     revokeActor() {
       authorized = false;
     },
@@ -140,6 +145,116 @@ it("migrates legacy account metadata to a personal local owner", () => {
   expect(canUseAccount({ ...account, audience: "workspace" }, "user-a")).toBe(
     true,
   );
+});
+
+it("requires both daemon stamps to match the signed actor and thread before reading accounts", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const accounts = vi.spyOn(f.accounts, "list");
+
+  for (const stamps of [
+    {
+      "x-omnyo-run-principal-id": "user-b",
+      "x-omnyo-caller-thread-id": "thread-a",
+    },
+    {
+      "x-omnyo-run-principal-id": "user-a",
+      "x-omnyo-caller-thread-id": "thread-b",
+    },
+    { "x-omnyo-run-principal-id": "user-a" },
+    { "x-omnyo-caller-thread-id": "thread-a" },
+  ]) {
+    const request = await f.request("user-a");
+
+    for (const [name, value] of Object.entries(stamps))
+      request.headers.set(name, value);
+    expect((await f.hub.handle(request, "codex", "/v1/responses")).status).toBe(
+      401,
+    );
+  }
+
+  expect(accounts).not.toHaveBeenCalled();
+  expect(f.upstream).not.toHaveBeenCalled();
+});
+
+it("accepts matching daemon stamps and preserves cryptographic owner authentication without stamps", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  await f.add("local-owner");
+  const stamped = await f.request("user-a");
+  stamped.headers.set("x-omnyo-run-principal-id", "user-a");
+  stamped.headers.set("x-omnyo-caller-thread-id", "thread-a");
+
+  for (const request of [stamped, await f.request("local-owner")]) {
+    const response = await f.hub.handle(request, "codex", "/v1/responses");
+    expect(response.status).toBe(200);
+    await response.text();
+  }
+
+  const invalid = await f.request("local-owner");
+  invalid.headers.set(
+    HUB_TOKEN_HEADER,
+    `${invalid.headers.get(HUB_TOKEN_HEADER)}x`,
+  );
+  expect((await f.hub.handle(invalid, "codex", "/v1/responses")).status).toBe(
+    401,
+  );
+  expect(f.upstream).toHaveBeenCalledTimes(2);
+});
+
+it("cannot bypass stamped binding or reuse another thread's parent capability", async () => {
+  const f = await fixture();
+  f.setParent(
+    await f.tokens.forRun({
+      actorUserId: "user-a",
+      hostId: "host-test",
+      provider: "codex",
+      sessionId: "parent-thread",
+    }),
+  );
+  const request = await f.request("user-a");
+  request.headers.set("x-omnyo-run-principal-id", "user-a");
+  request.headers.set("x-omnyo-caller-thread-id", "thread-a");
+  expect((await f.hub.handle(request, "codex", "/v1/responses")).status).toBe(
+    403,
+  );
+  expect(f.upstream).not.toHaveBeenCalled();
+  f.setParent(
+    await f.tokens.forRun({
+      actorUserId: "user-a",
+      hostId: "host-test",
+      provider: "codex",
+      sessionId: "thread-a",
+    }),
+  );
+  const matching = await f.request("user-a");
+  matching.headers.set("x-omnyo-run-principal-id", "user-a");
+  matching.headers.set("x-omnyo-caller-thread-id", "thread-a");
+  const response = await f.hub.handle(matching, "codex", "/v1/responses");
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(f.upstream).toHaveBeenCalledTimes(1);
+  const forwarded = new Headers(f.upstream.mock.calls[0]?.[1]?.headers);
+  expect(forwarded.get("x-omnyo-run-principal-id")).toBe("user-a");
+  expect(forwarded.get("x-omnyo-caller-thread-id")).toBe("thread-a");
+});
+
+it("does not let workflow capabilities bypass a daemon-scoped shared request", async () => {
+  const f = await fixture();
+  const accounts = vi.spyOn(f.accounts, "list");
+  const request = await f.request("user-a");
+  request.headers.set("x-omnyo-run-principal-id", "user-b");
+  request.headers.set("x-omnyo-caller-thread-id", "thread-a");
+  request.headers.set("x-omnyo-workflow-token", "fixture-workflow");
+  expect((await f.hub.handle(request, "codex", "/v1/responses")).status).toBe(
+    401,
+  );
+  request.headers.set("x-omnyo-run-principal-id", "user-a");
+  expect((await f.hub.handle(request, "codex", "/v1/responses")).status).toBe(
+    403,
+  );
+  expect(accounts).not.toHaveBeenCalled();
+  expect(f.upstream).not.toHaveBeenCalled();
 });
 
 it("filters account authority before quota selection and never follows another actor's affinity", async () => {

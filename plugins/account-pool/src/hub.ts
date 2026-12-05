@@ -116,6 +116,28 @@ import {
 
 const ROUTE = "/api/v1/plugins/account-pool/http";
 
+const RUN_PRINCIPAL_HEADER = "x-omnyo-run-principal-id";
+
+const RUN_THREAD_HEADER = "x-omnyo-caller-thread-id";
+
+function hasStampedRun(request: Request): boolean {
+  return (
+    request.headers.has(RUN_PRINCIPAL_HEADER) ||
+    request.headers.has(RUN_THREAD_HEADER)
+  );
+}
+
+function matchesStampedRun(
+  request: Request,
+  identity: PoolRunIdentity,
+): boolean {
+  return (
+    !hasStampedRun(request) ||
+    (request.headers.get(RUN_PRINCIPAL_HEADER) === identity.actorUserId &&
+      request.headers.get(RUN_THREAD_HEADER) === identity.sessionId)
+  );
+}
+
 const DEFAULT_USAGE_REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
 
 export const DEFAULT_ACCOUNT_POOL_DRAIN_TIMEOUT_MS = 60_000;
@@ -401,7 +423,7 @@ export class AccountPoolHub {
 
     const identity = await this.options.hubTokens.authenticateRun(token);
 
-    if (identity !== null)
+    if (identity !== null && matchesStampedRun(request, identity))
       return this.options.isActorAuthorized(
         identity.actorUserId,
         identity.sessionId,
@@ -457,9 +479,24 @@ export class AccountPoolHub {
   ): Promise<Response> {
     const adapter = this.adapter(provider);
 
+    const stamped = hasStampedRun(request);
+
+    const stampedIdentity = stamped
+      ? await this.authenticateRun(request)
+      : null;
+
+    if (stamped && stampedIdentity === null)
+      return adapter.errorResponse(401, "Invalid Account Pooler run binding.");
+
     const workflowCapability = request.headers.get("x-omnyo-workflow-token");
 
     if (workflowCapability !== null) {
+      if (stamped)
+        return adapter.errorResponse(
+          403,
+          "Workflow capabilities do not authorize a shared run.",
+        );
+
       if (provider === "claude")
         return adapter.errorResponse(403, CLAUDE_WORKFLOW_UNAVAILABLE);
 
@@ -472,7 +509,7 @@ export class AccountPoolHub {
       return this.forwardWorkflow(request, workflowCapability, provider);
     }
 
-    const identity = await this.authenticateRun(request);
+    const identity = stampedIdentity ?? (await this.authenticateRun(request));
 
     if (identity === null) {
       return adapter.errorResponse(401, "Invalid Account Pooler bearer token.");
@@ -1349,7 +1386,14 @@ export class AccountPoolHub {
     parent: ParentPool,
     actorUserId: string,
   ): Promise<Response> {
-    if (!parentAllowsActor(parent, actorUserId, adapter.provider))
+    if (
+      !parentAllowsActor(
+        parent,
+        actorUserId,
+        adapter.provider,
+        request.headers.get(RUN_THREAD_HEADER) ?? undefined,
+      )
+    )
       return adapter.errorResponse(
         403,
         "The parent pool cannot preserve this actor's authorization.",
