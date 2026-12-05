@@ -3222,6 +3222,16 @@ Implementation: the shared workflow is
    stabilizing, confirm unconditional project switching is right for embedded
    plugin workflows, rather than adding an explicit project-locking policy.
 
+7. **Provisional pending-chat submission (`experimental_pendingChat`).**
+   `NewThreadComposerProps.experimental_pendingChat` runs `createPendingChat`
+   synchronously on Send: it calls `onOpen()` synchronously before opening
+   `PendingThreadChat` and inserting the provisional sidebar row, then runs
+   `prepareInput`, `spawn`, `applyCreateThreadResult`, and `prefetchThreadOpen`
+   in the background, recovering failed drafts to New chat and notifying
+   `onError`. Before stabilizing, audit whether other plugin composers (such as
+   Canvas and Skill Discovery) should adopt it or whether the option name and
+   lifecycle hooks should generalize.
+
 ## `app.slots.experimental_sidebarFooterCard` (`@omnyo/plugin-sdk/app`)
 
 **What it does.** Mounts an additive plugin React card where the host shows

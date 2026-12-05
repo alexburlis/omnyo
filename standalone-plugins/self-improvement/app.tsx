@@ -25,6 +25,18 @@ import {
   type SaveStatus,
 } from "./defaults-state";
 import {
+  blurDialogFocus,
+  draftSessionAfterClose,
+  idlePickerState,
+  initialPickerState,
+  isInstantDialogClose,
+  shouldPreventCloseAutoFocus,
+  shouldUnmountDialog,
+  type Draft,
+  type PickerState,
+  type Picking,
+} from "./picker-state";
+import {
   captureSelection,
   classifyCustomizerRoute,
   extractPromptText,
@@ -56,19 +68,7 @@ const blockedEvents = ["pointerdown", "mousedown", "mouseup", "dblclick", "conte
 
 const gestureEvents = [...blockedEvents, "pointerup", "click"];
 
-type Picking = { kind: "picking"; hint: HTMLElement; trigger: Element | null };
-
-type Draft = {
-  kind: "draft";
-  selection: Selection;
-  element: Element;
-  pick: number;
-  session: string;
-};
-
-type PickerState = { kind: "idle" } | Picking | Draft;
-
-let state: PickerState = { kind: "idle" };
+let state: PickerState = initialPickerState();
 
 let picks = 0;
 
@@ -99,23 +99,23 @@ function usePicker() {
 function stopPicking() {
   footer?.close();
 
-  if (state.kind === "picking") publish({ kind: "idle" });
+  if (state.kind === "picking") publish(idlePickerState());
 }
 
 function pickAgain() {
-  publish({ kind: "idle" });
+  publish(idlePickerState());
   footer?.open();
 }
 
-/** Escape, click outside, the X or "Open settings": the typed request and attachments stay for the next pick. */
 function closeDraft() {
-  publish({ kind: "idle" });
+  session = draftSessionAfterClose(session, "dismiss", () => crypto.randomUUID());
+  publish(idlePickerState());
 }
 
-/** After a successful send the next pick starts with an empty draft. */
-function closeDraftAfterSend() {
-  session = crypto.randomUUID();
-  publish({ kind: "idle" });
+function closeDraftForSend() {
+  blurDialogFocus(document);
+  session = draftSessionAfterClose(session, "send", () => crypto.randomUUID());
+  publish(idlePickerState(true));
 }
 
 function swallowGesture() {
@@ -196,7 +196,7 @@ function PickHint({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
     publish({ kind: "picking", hint, trigger: disclosureTrigger(hint) });
 
     return () => {
-      if (state.kind === "picking" && state.hint === hint) publish({ kind: "idle" });
+      if (state.kind === "picking" && state.hint === hint) publish(idlePickerState());
     };
   }, []);
 
@@ -380,8 +380,7 @@ function DraftComposer({
   selectionLayout: SelectionLayout;
 }) {
   const sdk = useSdk();
-  const navigate = experimental_useAppNavigate();
-  const navigateToPath = navigate.experimental_navigateToPath;
+  const navigateToPath = experimental_useAppNavigate().experimental_navigateToPath;
 
   switch (defaults.kind) {
     case "idle":
@@ -437,10 +436,10 @@ function DraftComposer({
           defaultServiceTier={config ? "default" : undefined}
           placeholder="What should change?"
           focusRequest={draft.pick}
-          onSubmit={async (request) => {
-            try {
+          experimental_pendingChat={{
+            onOpen: closeDraftForSend,
+            spawn: async (request) => {
               const prompt = extractPromptText(request.input);
-
               const result = await sdk.threads.spawn({
                 ...request,
                 input: withSelectionContext(request.input, draft.selection),
@@ -460,12 +459,11 @@ function DraftComposer({
                   .catch(() => undefined);
               }
 
-              closeDraftAfterSend();
-              navigate.toThread(result.id);
-            } catch (cause) {
+              return result;
+            },
+            onError: () => {
               toast.error("Could not start the chat. Try again.");
-              throw cause;
-            }
+            },
           }}
         />
       );
@@ -558,12 +556,16 @@ function ImproveDialog({
   draft,
   defaults,
   reload,
+  instantClose,
 }: {
   draft: Draft | null;
   defaults: DefaultsState;
   reload: () => void;
+  instantClose: boolean;
 }) {
   const isCompact = useIsCompactViewport();
+
+  if (shouldUnmountDialog(draft, instantClose)) return null;
 
   return (
     <Dialog
@@ -573,9 +575,13 @@ function ImproveDialog({
       }}
     >
       <DialogContent
+        data-self-improvement-dialog=""
         overlayClassName="z-[48]"
         className={isCompact ? "gap-3" : "top-[16%] max-w-[620px] translate-y-0 gap-3 p-4"}
         onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          if (shouldPreventCloseAutoFocus(state)) event.preventDefault();
+        }}
       >
         <DialogHeader>
           <DialogTitle className="pr-8">Change this part of Omnyo</DialogTitle>
@@ -609,6 +615,7 @@ function Overlay() {
         draft={picker.kind === "draft" ? picker : null}
         defaults={defaults}
         reload={reload}
+        instantClose={isInstantDialogClose(picker)}
       />
     </>
   );

@@ -43,6 +43,7 @@ import type {
   ThreadPluginMetadataArgs,
   ThreadPluginMetadataResult,
   ThreadPluginMetadataUpdateArgs,
+  ThreadSpawnResult,
 } from "@omnyo/sdk";
 import type { JsonValue } from "./json-value.js";
 import type {
@@ -4050,17 +4051,29 @@ export interface NewThreadRequest {
   sendAt?: number;
 }
 
-/**
- * Props of the host-owned `experimental_NewThreadComposer` component — Omnyo's
- * full new-thread compose surface (prompt editor with @-mentions and expand,
- * attachments, provider/model/reasoning picker, voice, submit, and the row
- * beneath with project, environment, branch-from, and permission mode),
- * rendered by the Omnyo app inside a plugin slot.
- *
- * It is the create-side counterpart to `ThreadChat`: same deliberate
- * exception to the no-host-components rule (§5.5), same additive versioning.
- */
-export interface NewThreadComposerProps {
+export interface ExperimentalNewThreadPendingChat {
+  /**
+   * Creates the real thread in the background while Omnyo already shows the
+   * provisional chat view and sidebar row. Forward `request` (plus any plugin
+   * context, metadata, or filing fields) to `sdk.threads.spawn(...)` and
+   * return the created thread.
+   */
+  spawn: (request: NewThreadRequest) => Promise<ThreadSpawnResult>;
+  /**
+   * Called synchronously on Send right before Omnyo opens the provisional
+   * chat. Close any hosting modal or popover here so dismissal and navigation
+   * commit together in one frame.
+   */
+  onOpen?: () => void;
+  /**
+   * Called if `spawn` fails after the provisional chat opened. When the
+   * provisional chat is still mounted it also displays the failure inline and
+   * recovers the user's messages to New chat.
+   */
+  onError?: (error: unknown) => void;
+}
+
+interface NewThreadComposerBaseProps {
   /**
    * Seeds the project picker. The user can change it, including choosing
    * "Don't work in a project"; see {@link NewThreadRequest.projectId} for the
@@ -4160,13 +4173,38 @@ export interface NewThreadComposerProps {
    * composer using the same key; defaults to a key scoped to this plugin.
    */
   draftKey?: string;
-  /**
-   * Fires on submit with every selection resolved. The draft clears when this
-   * resolves and is KEPT if it throws, so a failed create never loses what the
-   * user typed.
-   */
-  onSubmit: (request: NewThreadRequest) => void | Promise<void>;
 }
+
+/**
+ * Props of the host-owned `experimental_NewThreadComposer` component — Omnyo's
+ * full new-thread compose surface (prompt editor with @-mentions and expand,
+ * attachments, provider/model/reasoning picker, voice, submit, and the row
+ * beneath with project, environment, branch-from, and permission mode),
+ * rendered by the Omnyo app inside a plugin slot.
+ *
+ * It is the create-side counterpart to `ThreadChat`: same deliberate
+ * exception to the no-host-components rule (§5.5), same additive versioning.
+ */
+export type NewThreadComposerProps = NewThreadComposerBaseProps &
+  (
+    | {
+        /**
+         * Fires on submit with every selection resolved. The draft clears when this
+         * resolves and is KEPT if it throws, so a failed create never loses what the
+         * user typed.
+         */
+        onSubmit: (request: NewThreadRequest) => void | Promise<void>;
+        experimental_pendingChat?: undefined;
+      }
+    | {
+        onSubmit?: undefined;
+        /**
+         * Opens Omnyo's provisional chat view and sidebar row synchronously on
+         * Send while running `spawn` in the background.
+         */
+        experimental_pendingChat: ExperimentalNewThreadPendingChat;
+      }
+  );
 
 /** Authenticated raster object URL rendered through the shared image lightbox. */
 export interface ExperimentalImagePreviewProps {

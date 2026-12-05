@@ -296,6 +296,7 @@ export interface NewThreadComposerProps {
   projectId: string | null;
   onProjectChange: (projectId: string) => void | Promise<void>;
   draftStorage: PromptDraftScope;
+  failedDraftRestoreScope?: PromptDraftScope;
   selectionScope: NewThreadComposerSelectionScope;
   seed?: NewThreadComposerSeed;
   resetKey?: string | number | null;
@@ -541,6 +542,7 @@ export function NewThreadComposer({
   projectId: requestedProjectId,
   onProjectChange,
   draftStorage,
+  failedDraftRestoreScope,
   selectionScope,
   seed,
   resetKey,
@@ -1982,7 +1984,8 @@ export function NewThreadComposer({
         clearAttachmentError: () => setAttachmentError(null),
         restoreFailedDraft: (failedDraft) =>
           restoreFailedPromptDraft(
-            resolvePendingThreadDraftScope(draftStorage),
+            failedDraftRestoreScope ??
+              resolvePendingThreadDraftScope(draftStorage),
             failedDraft,
           ),
         shouldRestoreFailed: ({ clearedDraft, uploads: submittedUploads }) =>
@@ -2075,6 +2078,7 @@ export function NewThreadComposer({
       capturePendingUploads,
       pendingUploads.length,
       draftStorage,
+      failedDraftRestoreScope,
       executionInputSources,
       onSubmit,
       permissionMode,

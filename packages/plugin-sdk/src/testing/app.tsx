@@ -84,6 +84,7 @@ import {
   type ExperimentalOpenFixedTabOptions,
   type ExperimentalPluginFixedTabReference,
   type NewThreadComposerProps,
+  type NewThreadRequest,
   type BranchPickerProps,
   type CheckoutState,
   type ExperimentalThreadGit,
@@ -1042,23 +1043,24 @@ function TestFileLink({
  * button that calls `onSubmit` with a fixed, obviously-synthetic request, so
  * plugin tests can drive the create path without the real compose surface.
  */
-function TestNewThreadComposer({
-  defaultProjectId,
-  defaultProviderId,
-  defaultModel,
-  defaultReasoningLevel,
-  defaultServiceTier,
-  defaultPermissionMode,
-  defaultEnvironment,
-  initialPrompt,
-  placeholder,
-  layout = "contained",
-  experimental_selectionLayout: selectionLayout = "footer",
-  focusRequest,
-  className,
-  draftKey,
-  onSubmit,
-}: NewThreadComposerProps) {
+function TestNewThreadComposer(props: NewThreadComposerProps) {
+  const {
+    defaultProjectId,
+    defaultProviderId,
+    defaultModel,
+    defaultReasoningLevel,
+    defaultServiceTier,
+    defaultPermissionMode,
+    defaultEnvironment,
+    initialPrompt,
+    placeholder,
+    layout = "contained",
+    experimental_selectionLayout: selectionLayout = "footer",
+    focusRequest,
+    className,
+    draftKey,
+  } = props;
+
   const [text, setText] = useState(initialPrompt ?? "");
 
   return (
@@ -1094,7 +1096,7 @@ function TestNewThreadComposer({
           // Untouched submits echo the `default*` seeds back, mirroring the
           // real composer's round-trip guarantee so plugin tests can cover
           // the store-then-restore pattern.
-          void onSubmit({
+          const request: NewThreadRequest = {
             projectId: defaultProjectId ?? "project-test",
             providerId: defaultProviderId ?? "codex",
             model: defaultModel ?? "gpt-5",
@@ -1106,7 +1108,17 @@ function TestNewThreadComposer({
             executionInputSources: {},
             environment: defaultEnvironment ?? { type: "project-default" },
             input: [{ type: "text", text, mentions: [] }],
-          });
+          };
+
+          if (props.experimental_pendingChat !== undefined) {
+            const pendingChat = props.experimental_pendingChat;
+            pendingChat.onOpen?.();
+            void pendingChat.spawn(request).catch((error: unknown) => {
+              pendingChat.onError?.(error);
+            });
+          } else {
+            void props.onSubmit(request);
+          }
         }}
       >
         Start thread
