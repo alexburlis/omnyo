@@ -1,0 +1,364 @@
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import type { InboxActRequest, InboxEntry } from "@omnyo/domain";
+import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
+import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
+import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
+import { appToast } from "@/components/ui/app-toast";
+import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
+import {
+  countNeedsYou,
+  inboxNeedsYouEntries,
+  NEEDS_YOU_ROUTE_PATH,
+  RECENT_NOTIFICATIONS_PATH,
+  type NeedsYouRow,
+} from "@/lib/needs-you-model";
+import {
+  consumeNotificationCenterRequest,
+  useNotificationCenterState,
+} from "@/lib/notifications/notification-store";
+import { getThreadRoutePath } from "@/lib/route-paths";
+import { sdk } from "@/lib/sdk";
+import {
+  usePluginSlots,
+  type ExperimentalNeedsYouSourceSlot,
+} from "@/lib/plugin-slots";
+
+const EMPTY_ITEMS: readonly ExperimentalNeedsYouItem[] = [];
+
+interface NeedsYouState {
+  rows: readonly NeedsYouRow[];
+  pending: ReadonlySet<string>;
+  generatedAt: number | null;
+  loading: boolean;
+  unavailable: boolean;
+  enabled: boolean;
+  pageOpen: boolean;
+  openPage(): void;
+  refresh(): void;
+  archive(row: NeedsYouRow): void;
+  counts: ReturnType<typeof countNeedsYou>;
+}
+
+const NeedsYouContext = createContext<NeedsYouState>({
+  rows: [],
+  pending: new Set<string>(),
+  generatedAt: null,
+  loading: false,
+  unavailable: false,
+  enabled: false,
+  pageOpen: false,
+  openPage: () => {},
+  refresh: () => {},
+  archive: () => {},
+  counts: countNeedsYou([]),
+});
+
+export function useNeedsYou() {
+  return useContext(NeedsYouContext);
+}
+
+const SourceObserver = memo(function SourceObserver({
+  source,
+  onChange,
+}: {
+  source: ExperimentalNeedsYouSourceSlot;
+  onChange: (key: string, items: readonly ExperimentalNeedsYouItem[]) => void;
+}) {
+  const items = source.useItems();
+  const key = `${source.pluginId}/${source.id}`;
+
+  useEffect(() => {
+    onChange(key, items);
+  }, [items, key, onChange]);
+  useEffect(() => () => onChange(key, EMPTY_ITEMS), [key, onChange]);
+
+  return null;
+});
+
+function errorDescription(error: unknown): string | undefined {
+  return error instanceof Error ? error.message : undefined;
+}
+
+function toInboxRow(
+  entry: InboxEntry,
+  navigate: ReturnType<typeof useNavigate>,
+  refresh: () => void,
+): NeedsYouRow {
+  const primary = entry.card?.primary;
+  const target = entry.card?.failure?.threadId ?? entry.reason.threadId;
+
+  const causes =
+    entry.card?.causes.filter((cause) => cause.summary.length > 0) ?? [];
+
+  const open = () => {
+    void navigate(
+      getThreadRoutePath({ projectId: entry.projectId, threadId: target }),
+    );
+  };
+
+  const shown = {
+    threadId: entry.threadId,
+    latch: entry.latch,
+    displayedReceiptIds: causes.map((cause) => cause.receiptId),
+  };
+
+  const actions: NonNullable<ExperimentalNeedsYouItem["actions"]>[number][] =
+    [];
+
+  const dismiss = async (request: InboxActRequest) => {
+    const result = await sdk.experimental_inbox.act({ request });
+    const { moveId } = result;
+    refresh();
+
+    if (moveId === null)
+      throw new Error("The inbox item changed. Refresh and try again.");
+
+    return async () => {
+      await sdk.experimental_inbox.undo({ moveId });
+      refresh();
+    };
+  };
+
+  if (primary?.kind === "problem-chooser" && primary.retryAllowed) {
+    actions.push({
+      label: "Retry",
+      run: async () => {
+        await sdk.threads.retry({ threadId: primary.targetThreadId });
+        refresh();
+      },
+    });
+  } else if (primary?.kind === "resume") {
+    actions.push({
+      label: "Resume",
+      run: async () => {
+        await sdk.experimental_inbox.act({
+          request: {
+            ...shown,
+            action: "resume",
+            targetThreadId: primary.targetThreadId,
+          },
+        });
+        refresh();
+      },
+    });
+  } else if (primary?.kind === "answer" || primary?.kind === "reply") {
+    actions.push({
+      label: primary.kind === "answer" ? "Answer" : "Reply",
+      run: open,
+    });
+  } else if (
+    primary?.kind === "ok" ||
+    (primary?.kind === "accept-proposal" && primary.waitId !== null)
+  ) {
+    actions.push({
+      label: primary.kind === "accept-proposal" ? primary.label : "OK",
+      run: async () => {
+        const request: InboxActRequest =
+          primary.kind === "accept-proposal" && primary.waitId !== null
+            ? { ...shown, action: "accept-proposal", waitId: primary.waitId }
+            : { ...shown, action: "ok" };
+
+        const undo = await dismiss(request);
+        appToast.message("Inbox updated", {
+          undo: () => {
+            void undo().catch((error: unknown) =>
+              appToast.error("Could not undo", {
+                description: errorDescription(error),
+              }),
+            );
+          },
+        });
+      },
+    });
+  }
+
+  return {
+    id: entry.threadId,
+    key: `agents/${entry.threadId}/${entry.latch}`,
+    space: "agents",
+    kind: entry.state === "failed" ? "failed" : "waiting",
+    title: entry.title,
+    description: entry.card?.failure?.reason ?? entry.reason.text,
+    details: causes.map((cause) => cause.summary).filter(Boolean),
+    projectId: entry.projectId,
+    since: entry.card?.since ?? entry.sortAt,
+    open,
+    dismiss: () => dismiss({ ...shown, action: "archive", stopRunning: false }),
+    actions,
+  };
+}
+
+export function NeedsYouHost({
+  children,
+  enabled,
+}: {
+  children: ReactNode;
+  enabled: boolean;
+}) {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  const openPage = useCallback(() => {
+    void navigate(NEEDS_YOU_ROUTE_PATH);
+  }, [navigate]);
+
+  const inbox = useInboxSnapshot({ enabled });
+  const { needsYouSources } = usePluginSlots();
+
+  const [pluginItems, setPluginItems] = useState<
+    ReadonlyMap<string, readonly ExperimentalNeedsYouItem[]>
+  >(() => new Map());
+
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingRef = useRef(new Set<string>());
+  const notificationCenter = useNotificationCenterState();
+
+  useAppCommandHandler(
+    "notifications.open",
+    () => {
+      openPage();
+
+      return true;
+    },
+    0,
+    enabled,
+  );
+
+  useEffect(() => {
+    if (!enabled || !consumeNotificationCenterRequest(notificationCenter))
+      return;
+
+    void navigate(RECENT_NOTIFICATIONS_PATH, {
+      state: { notificationId: notificationCenter.focusedId },
+    });
+  }, [enabled, navigate, notificationCenter]);
+
+  const publishItems = useCallback(
+    (key: string, items: readonly ExperimentalNeedsYouItem[]) => {
+      setPluginItems((current) => {
+        if (
+          current.get(key) === items ||
+          (items.length === 0 && !current.has(key))
+        )
+          return current;
+
+        const next = new Map(current);
+
+        if (items.length === 0) next.delete(key);
+        else next.set(key, items);
+
+        return next;
+      });
+    },
+    [],
+  );
+
+  const allRows = useMemo(
+    () => [
+      ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
+        toInboxRow(entry, navigate, inbox.refresh),
+      ),
+      ...Array.from(pluginItems, ([key, items]) =>
+        items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
+      ).flat(),
+    ],
+    [inbox.snapshot, inbox.refresh, navigate, pluginItems],
+  );
+
+  const rows = allRows.filter((row) => !hidden.has(row.key));
+
+  useEffect(() => {
+    setHidden((current) => {
+      if (current.size === 0) return current;
+      const currentKeys = new Set(allRows.map((row) => row.key));
+      const retained = [...current].filter((key) => currentKeys.has(key));
+
+      return retained.length === current.size ? current : new Set(retained);
+    });
+  }, [allRows]);
+
+  const archive = (row: NeedsYouRow) => {
+    if (pendingRef.current.has(row.key)) return;
+
+    pendingRef.current.add(row.key);
+    setPending(new Set(pendingRef.current));
+    void row
+      .dismiss()
+      .then(
+        (undo) => {
+          setHidden((current) => new Set(current).add(row.key));
+          appToast.message("Archived", {
+            undo: () => {
+              void Promise.resolve()
+                .then(undo)
+                .then(
+                  () =>
+                    setHidden((current) => {
+                      const next = new Set(current);
+                      next.delete(row.key);
+
+                      return next;
+                    }),
+                  (error: unknown) =>
+                    appToast.error("Could not undo archive", {
+                      description: errorDescription(error),
+                    }),
+                );
+            },
+          });
+        },
+        (error: unknown) =>
+          appToast.error("Could not archive", {
+            description: errorDescription(error),
+          }),
+      )
+      .finally(() => {
+        pendingRef.current.delete(row.key);
+        setPending(new Set(pendingRef.current));
+      });
+  };
+
+  return (
+    <NeedsYouContext.Provider
+      value={{
+        rows,
+        pending,
+        generatedAt: inbox.snapshot?.generatedAt ?? null,
+        loading: inbox.status === "loading",
+        unavailable: inbox.status === "error",
+        refresh: inbox.refresh,
+        counts: countNeedsYou(rows),
+        archive,
+        enabled,
+        pageOpen: pathname === NEEDS_YOU_ROUTE_PATH,
+        openPage,
+      }}
+    >
+      {enabled
+        ? needsYouSources.map((source) => (
+            <PluginHookBoundary
+              key={`${source.pluginId}/${source.id}/${source.generation}`}
+              pluginId={source.pluginId}
+              scope={`needsYou:${source.id}`}
+              resetKey={String(source.generation)}
+            >
+              <SourceObserver source={source} onChange={publishItems} />
+            </PluginHookBoundary>
+          ))
+        : null}
+      {children}
+    </NeedsYouContext.Provider>
+  );
+}

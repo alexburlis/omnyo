@@ -31,7 +31,7 @@ Read `testing.md` for examples and fidelity limits.
 - `MountedPluginContentScripts`
 - `mountPluginContentScripts`
 - `PluginRpcTestHandlers`
-- `RenderSlotOptions` — set `threadInspector` to simulate the hosting pane's inspector state
+- `RenderSlotOptions` — set `threadInspector` for inspector state and `projectScope` for the selected project
 - `RenderedSlotBehaviorDrivers`
 - `RenderedSlotInspectionState`
 - `RenderedSlotLifecycleControls`

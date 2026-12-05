@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, rpcInput } from "../test-fixtures.js";
+import {
+  makeTask,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
 
 if (!window.matchMedia) {
@@ -24,7 +28,19 @@ if (!window.matchMedia) {
   });
 }
 
-const app = await loadPluginApp(() => import("../app"));
+const loadedApp = await loadPluginApp(() => import("../app"));
+
+const app = {
+  ...loadedApp,
+  navPanels: loadedApp.navPanels.map((panel) => ({
+    ...panel,
+    ...withTasksTooltipProvider(panel),
+    fixedTabs: panel.fixedTabs?.map((tab) => ({
+      ...tab,
+      ...withTasksTooltipProvider(tab),
+    })),
+  })),
+};
 
 const { parseTasksRoute, tasksRouteToSubPath } = await import("./routes.js");
 
@@ -942,12 +958,14 @@ describe("tasks app shell", () => {
       status: "in_progress",
       title: "Solo active",
     });
+
     const idleParent = makeTask({
       id: "01HZT6ZZZZZZZZZZZZZZZZZZT6",
       key: "TSK-16",
       number: 16,
       title: "Idle parent",
     });
+
     const activeChild = makeTask({
       id: "01HZT7ZZZZZZZZZZZZZZZZZZT7",
       key: "TSK-17",
@@ -956,20 +974,24 @@ describe("tasks app shell", () => {
       status: "in_progress",
       title: "Active child",
     });
+
     const rpc = seededRpc({
       listLabels: () => ({ labels: [] }),
       listTasks: (raw: unknown) => {
         if (rpcInput(raw).activeOnly === true) {
           return { tasks: [activeSolo, activeChild] };
         }
+
         return { tasks: [activeSolo, idleParent, activeChild] };
       },
     });
+
     const navSlot = renderSlot(
       navigationRegistration,
       { subPath: "active" },
       { rpc },
     );
+
     const activeButton = (await navSlot.findByText("Active")).closest("button");
     expect(activeButton).toBeTruthy();
     expect(await within(activeButton!).findByText("2")).toBeTruthy();
@@ -1041,7 +1063,9 @@ describe("tasks app shell", () => {
     const slot = renderSlot(app.navPanels[0]!, { subPath: "all" }, { rpc });
     await slot.findByText("Scope truth");
 
-    slot.lifecycle.rerender(<Panel subPath={`${OTHER_PROJECT_ID}?view=list`} />);
+    slot.lifecycle.rerender(
+      <Panel subPath={`${OTHER_PROJECT_ID}?view=list`} />,
+    );
     await slot.findByText("No tasks yet");
 
     deferAll = true;

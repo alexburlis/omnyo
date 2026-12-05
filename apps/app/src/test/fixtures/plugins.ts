@@ -39,6 +39,7 @@ export function makePluginRegistrationSet(
     threadLists: [],
     threadHeaderActions: [],
     threadInfoSections: [],
+    needsYouSources: [],
     threadViews: [],
     threadActions: [],
     browserToolbarActions: [],

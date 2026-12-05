@@ -3,6 +3,7 @@ import {
   definePluginApp,
   experimental_ProviderModelPicker as ProviderModelPicker,
   experimental_useAppNavigate,
+  experimental_useScope,
   useRealtime,
   usePluginResource,
   useRpc,
@@ -68,6 +69,7 @@ function useInbox(badgeOnly = false) {
 }
 
 function SentryPage() {
+  const { projectId } = experimental_useScope();
   const { client, snapshot } = useInbox();
   const navigate = experimental_useAppNavigate();
 
@@ -75,6 +77,8 @@ function SentryPage() {
 
   return (
     <SentryView
+      key={projectId ?? "all-projects"}
+      scopeProjectId={projectId}
       client={client}
       snapshot={snapshot}
       onOpenThread={(id) => {

@@ -30,10 +30,8 @@ import {
   useSidebarFooterState,
 } from "@/components/sidebar/SidebarFooterState";
 import { SidebarPluginAttentionGlyph } from "@/components/sidebar/SidebarPluginAttentionGlyph";
-import {
-  toggleNotificationCenter,
-  useUnseenNotificationCount,
-} from "@/lib/notifications/notification-store";
+import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
+import { needsYouBellLabel } from "@/lib/needs-you-model";
 import { SidebarUpdatesBadge } from "@/components/sidebar/SidebarUpdatesBadge";
 import {
   SidebarMenu,
@@ -365,10 +363,8 @@ function DesktopAppFooter({
 }
 
 function StatusBarNotificationBell() {
-  const unseenCount = useUnseenNotificationCount();
-
-  const label =
-    unseenCount > 0 ? `Notifications, ${unseenCount} new` : "Notifications";
+  const { counts, pageOpen, openPage } = useNeedsYou();
+  const label = needsYouBellLabel(counts.total, counts.failed);
 
   return (
     <Tooltip>
@@ -378,17 +374,21 @@ function StatusBarNotificationBell() {
           data-testid="status-bar-notifications"
           {...appCommandTarget("notifications.open")}
           aria-label={label}
+          aria-pressed={pageOpen}
           className={cn(APP_FOOTER_ACTION_CLASS, "relative")}
-          onClick={() => toggleNotificationCenter()}
+          onClick={openPage}
         >
           <Icon name="Bell" className="size-4" />
-          {unseenCount > 0 ? (
+          {counts.total > 0 ? (
             <span
-              data-testid="status-bar-notifications-count"
-              className="pointer-events-none absolute -top-1 -right-1 h-3.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-2xs leading-3.5 font-bold text-primary-foreground tabular-nums"
-            >
-              {unseenCount > 9 ? "9+" : unseenCount}
-            </span>
+              aria-hidden="true"
+              data-testid="status-bar-notifications-dot"
+              data-tone={counts.failed > 0 ? "failed" : "attention"}
+              className={cn(
+                "pointer-events-none absolute top-0.5 right-0.5 size-[7px] rounded-full",
+                counts.failed > 0 ? "bg-destructive" : "bg-warning",
+              )}
+            />
           ) : null}
         </button>
       </TooltipTrigger>

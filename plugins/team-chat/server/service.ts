@@ -28,9 +28,16 @@ import { TeamChatServerCache } from "./cache";
 import { isChannelAudienceLocked } from "./slack/helpers";
 import { createSlackImportModule } from "./slack/routes";
 import { prepareCached } from "./stmt-cache";
+import {
+  dismissTeamAttention,
+  individuallyReadMessages,
+  listTeamAttention,
+  restoreTeamAttention,
+} from "./attention";
 
 interface ChannelRow {
   id: string;
+  project_id: string | null;
   kind: "public" | "private" | "dm";
   slug: string | null;
   name: string | null;
@@ -579,18 +586,22 @@ export function registerTeamChatService(args: {
        LIMIT 1`,
     );
 
-    const unreadStmt = prepareCached<[string, number, string], { cnt: number }>(
+    const unreadStmt = prepareCached<
+      [string, number, string, string],
+      { cnt: number }
+    >(
       db,
       `SELECT COUNT(*) AS cnt FROM messages
        WHERE channel_id = ?
          AND seq > ?
          AND author_user_id != ?
          AND deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM message_read_marks mr WHERE mr.message_id = messages.id AND mr.user_id = ?)
          AND (parent_message_id IS NULL OR broadcast_to_channel = 1)`,
     );
 
     const mentionStmt = prepareCached<
-      [string, number, string, string],
+      [string, number, string, string, string],
       { cnt: number }
     >(
       db,
@@ -601,6 +612,7 @@ export function registerTeamChatService(args: {
          AND m.seq > ?
          AND m.author_user_id != ?
          AND m.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM message_read_marks mr WHERE mr.message_id = m.id AND mr.user_id = ?)
          AND (
            (mm.target_kind = 'user' AND mm.target_id = ?)
            OR mm.target_kind = 'channel'
@@ -621,16 +633,23 @@ export function registerTeamChatService(args: {
       let unreadCount = 0;
       let mentionUnreadCount = 0;
 
-      if (viewerMember !== undefined && latestSeq > lastReadSeq) {
-        unreadCount =
-          unreadStmt.get(channel.id, lastReadSeq, viewerUserId)?.cnt ?? 0;
+      if (viewerMember !== undefined) {
+        if (latestSeq > lastReadSeq)
+          unreadCount =
+            unreadStmt.get(channel.id, lastReadSeq, viewerUserId, viewerUserId)
+              ?.cnt ?? 0;
 
         if (channel.kind === "dm") {
           mentionUnreadCount = unreadCount;
-        } else if (unreadCount > 0 && hasMentions) {
+        } else if (hasMentions) {
           mentionUnreadCount =
-            mentionStmt.get(channel.id, lastReadSeq, viewerUserId, viewerUserId)
-              ?.cnt ?? 0;
+            mentionStmt.get(
+              channel.id,
+              lastReadSeq,
+              viewerUserId,
+              viewerUserId,
+              viewerUserId,
+            )?.cnt ?? 0;
         }
       }
 
@@ -647,6 +666,7 @@ export function registerTeamChatService(args: {
         name: channel.name,
         topic: channel.topic,
         description: channel.description ?? null,
+        projectId: channel.project_id,
         createdBy: channel.created_by,
         createdAt: channel.created_at,
         updatedAt: channel.updated_at,
@@ -1008,7 +1028,7 @@ export function registerTeamChatService(args: {
     if (!hasAnyLiveThreadReplies()) return 0;
 
     const row = prepareCached<
-      [string, string, string, string, string, string],
+      [string, string, string, string, string, string, string],
       { unread_count: number }
     >(
       db,
@@ -1039,8 +1059,10 @@ export function registerTeamChatService(args: {
        JOIN messages r ON r.parent_message_id = root.id AND r.deleted_at IS NULL
        LEFT JOIN thread_reads tr ON tr.root_message_id = root.id AND tr.user_id = ?
        WHERE r.author_user_id != ?
-         AND r.seq > COALESCE(tr.last_read_seq, 0)`,
+         AND r.seq > COALESCE(tr.last_read_seq, 0)
+         AND NOT EXISTS (SELECT 1 FROM message_read_marks mr WHERE mr.message_id = r.id AND mr.user_id = ?)`,
     ).get(
+      viewerUserId,
       viewerUserId,
       viewerUserId,
       viewerUserId,
@@ -1233,6 +1255,9 @@ export function registerTeamChatService(args: {
           totalUnreadCount,
           mentionOrDmUnreadCount,
           totalThreadUnreadCount,
+          individuallyReadMessageIds: [
+            ...individuallyReadMessages(db, caller.userId),
+          ],
           userGroups: cache.getUserGroups(),
           customEmojis: cache.getCustomEmojis(),
           showSlackImportOffer: cache.getShowSlackImportOffer(caller.role),
@@ -1329,8 +1354,8 @@ export function registerTeamChatService(args: {
         prepareCached(
           db,
           `INSERT INTO channels (
-            id, kind, slug, name, topic, description, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
-          ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL)`,
+            id, kind, slug, name, topic, description, project_id, dm_key, is_group_dm, created_by, created_at, updated_at, archived_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL)`,
         ).run(
           id,
           input.kind,
@@ -1338,6 +1363,7 @@ export function registerTeamChatService(args: {
           input.name.trim(),
           input.topic?.trim() ?? null,
           input.description?.trim() ?? null,
+          input.projectId ?? null,
           caller.userId,
           now,
           now,
@@ -1382,10 +1408,15 @@ export function registerTeamChatService(args: {
           ? slugifyChannelName(input.name)
           : existing.slug;
 
+      if (input.projectId !== undefined && existing.kind === "dm") {
+        throw new Error("Direct messages cannot be linked to a project");
+      }
+
       if (
         input.name !== undefined ||
         input.topic !== undefined ||
-        input.description !== undefined
+        input.description !== undefined ||
+        input.projectId !== undefined
       ) {
         if (existing.kind === "dm") {
           throw new Error("Cannot rename direct messages");
@@ -1405,6 +1436,7 @@ export function registerTeamChatService(args: {
                slug = COALESCE(?, slug),
                topic = CASE WHEN ? THEN ? ELSE topic END,
                description = CASE WHEN ? THEN ? ELSE description END,
+               project_id = CASE WHEN ? THEN ? ELSE project_id END,
                updated_at = ?
            WHERE id = ?`,
         ).run(
@@ -1414,6 +1446,8 @@ export function registerTeamChatService(args: {
           input.topic ?? null,
           input.description !== undefined ? 1 : 0,
           input.description ?? null,
+          input.projectId !== undefined ? 1 : 0,
+          input.projectId ?? null,
           now,
           existing.id,
         );
@@ -1435,7 +1469,8 @@ export function registerTeamChatService(args: {
         input.muted !== undefined &&
         input.name === undefined &&
         input.topic === undefined &&
-        input.description === undefined
+        input.description === undefined &&
+        input.projectId === undefined
           ? [caller.userId]
           : existing.kind === "public"
             ? getAllProfileUserIds()
@@ -2109,9 +2144,10 @@ export function registerTeamChatService(args: {
           `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
         ).run(existing.rowid, input.body);
 
-        prepareCached(db, `DELETE FROM message_mentions WHERE message_id = ?`).run(
-          existing.id,
-        );
+        prepareCached(
+          db,
+          `DELETE FROM message_mentions WHERE message_id = ?`,
+        ).run(existing.id);
         const extracted = extractMentions(input.body);
 
         if (extracted.mentionsChannel || extracted.mentionUserIds.length > 0) {
@@ -2355,6 +2391,49 @@ export function registerTeamChatService(args: {
       };
     },
 
+    "attention.list": async (_input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      return { items: listTeamAttention(db, caller.userId) };
+    },
+    "attention.dismiss": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+      const result = dismissTeamAttention(db, caller.userId, input.messageId);
+      cache.invalidate();
+      api.realtime.publish(
+        "chat",
+        {
+          type: "attention.updated",
+          channelId: result.channelId,
+          userId: caller.userId,
+        },
+        { userIds: [caller.userId] },
+      );
+
+      return { token: result.token };
+    },
+    "attention.restore": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      const channelId = restoreTeamAttention(
+        db,
+        caller.userId,
+        input.messageId,
+        input.token,
+      );
+
+      cache.invalidate();
+      api.realtime.publish(
+        "chat",
+        { type: "attention.updated", channelId, userId: caller.userId },
+        { userIds: [caller.userId] },
+      );
+
+      return { ok: true as const };
+    },
     "reads.mark": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
@@ -2372,6 +2451,11 @@ export function registerTeamChatService(args: {
       ).get(input.seq, input.channelId, caller.userId);
 
       const lastReadSeq = row?.last_read_seq ?? input.seq;
+      prepareCached<[string, string, number]>(
+        db,
+        `DELETE FROM message_read_marks
+        WHERE user_id = ? AND message_id IN (SELECT id FROM messages WHERE channel_id = ? AND seq <= ?)`,
+      ).run(caller.userId, input.channelId, lastReadSeq);
 
       api.realtime.publish(
         "chat",
@@ -2490,6 +2574,8 @@ export function registerTeamChatService(args: {
           list.push(reply);
         }
 
+        const individuallyRead = individuallyReadMessages(db, caller.userId);
+
         const threads: ThreadEntry[] = rootRows.map((rootRow, index) => {
           const replies = repliesByRoot.get(rootRow.id) ?? [];
           const readSeq = rootRow.last_read_seq ?? 0;
@@ -2505,7 +2591,8 @@ export function registerTeamChatService(args: {
             if (
               reply.deletedAt === null &&
               reply.seq > readSeq &&
-              reply.authorUserId !== caller.userId
+              reply.authorUserId !== caller.userId &&
+              !individuallyRead.has(reply.id)
             ) {
               unreadCount += 1;
             }
@@ -2598,7 +2685,11 @@ export function registerTeamChatService(args: {
 
       const limit = input.limit ?? 25;
       const likePattern = `%${trimmed.toLowerCase().replace(/[\\%_]/gu, "\\$&")}%`;
-      const archiveClause = input.includeArchived ? "" : "AND c.archived_at IS NULL";
+
+      const archiveClause = input.includeArchived
+        ? ""
+        : "AND c.archived_at IS NULL";
+
       const channelClause = input.channelId ? "AND m.channel_id = ?" : "";
       const authorClause = input.authorUserId ? "AND m.author_user_id = ?" : "";
 

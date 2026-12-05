@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   definePluginApp,
   experimental_useAppNavigate,
+  experimental_useScope,
   useRealtime,
   useRpc,
   type PluginNavPanelProps,
@@ -40,6 +41,7 @@ import {
 } from "./launchpad.js";
 import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
+import { useGithubNeedsYouItems } from "./needs-you.js";
 import { ReadModels } from "./read-models.js";
 import { EmptyState } from "./components/empty-state.js";
 import { GithubNavCounts, useGithubNavBadge } from "./components/github-nav-icon.js";
@@ -440,6 +442,7 @@ type PanelDialog =
   | { kind: "bulk-merge"; pulls: Item[] };
 
 function GithubPanel({ subPath }: PluginNavPanelProps) {
+  const { projectId } = experimental_useScope();
   const [route, navigate] = useSubPathRoute(subPath);
   const { status, error: statusError } = useStatus();
   const [itemModels] = useState(() => new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000));
@@ -456,11 +459,27 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const [type, setType] = usePersistentState<WorkType>(`${STORAGE_PREFIX}:type`, parseType, "all");
   const [query, setQuery] = usePersistentState<string>(`${STORAGE_PREFIX}:filter`, parseText, "");
 
-  const [scope, setScope] = usePersistentState<string[]>(
+  const [repoSelection, setScope] = usePersistentState<string[]>(
     `${STORAGE_PREFIX}:scope`,
     parseList,
     emptyList,
   );
+
+  const projectRepos = useMemo(
+    () =>
+      new Set(
+        (status?.repos ?? [])
+          .filter((repo) => projectId === null || repo.projectId === projectId)
+          .map((repo) => repo.repo.toLowerCase()),
+      ),
+    [status, projectId],
+  );
+
+  const scope =
+    projectId === null ? repoSelection : repoSelection.filter((repo) => projectRepos.has(repo));
+
+  const projectName =
+    status?.projects.find((project) => project.id === projectId)?.name ?? projectId;
 
   const [collapsed, setCollapsed] = usePersistentState<string[]>(
     `${STORAGE_PREFIX}:collapsed`,
@@ -494,10 +513,11 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     () =>
       triaged?.filter(
         (entry) =>
+          (projectId === null || projectRepos.has(entry.item.repo.toLowerCase())) &&
           (scope.length === 0 || scope.includes(entry.item.repo.toLowerCase())) &&
           matchesQuery(entry.item, parsed, viewer),
       ) ?? [],
-    [triaged, scope, parsed, viewer],
+    [triaged, scope, parsed, viewer, projectId, projectRepos],
   );
 
   const typed = useMemo(
@@ -552,6 +572,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         saved.id,
         (triaged ?? []).filter(
           (entry) =>
+            (projectId === null || projectRepos.has(entry.item.repo.toLowerCase())) &&
             inView(saved.view, entry) &&
             (saved.type === "all" || entry.item.kind === saved.type) &&
             (saved.scope.length === 0 || saved.scope.includes(entry.item.repo.toLowerCase())) &&
@@ -561,7 +582,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     }
 
     return counts;
-  }, [savedViews, triaged, viewer]);
+  }, [savedViews, triaged, viewer, projectId, projectRepos]);
 
   const activeSaved =
     savedViews.find(
@@ -620,11 +641,14 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const repoRows = useMemo(() => {
     const counts = new Map<string, { repo: string; count: number }>();
 
-    for (const info of status?.repos ?? []) {
+    for (const info of (status?.repos ?? []).filter(
+      (repo) => projectId === null || repo.projectId === projectId,
+    )) {
       counts.set(info.repo.toLowerCase(), { repo: info.repo, count: 0 });
     }
 
     for (const entry of triaged ?? []) {
+      if (projectId !== null && !projectRepos.has(entry.item.repo.toLowerCase())) continue;
       const key = entry.item.repo.toLowerCase();
       const row = counts.get(key) ?? { repo: entry.item.repo, count: 0 };
 
@@ -634,7 +658,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     }
 
     return [...counts.values()].sort((a, b) => b.count - a.count || a.repo.localeCompare(b.repo));
-  }, [status, triaged, type]);
+  }, [status, triaged, type, projectId, projectRepos]);
 
   const vocab = useMemo(() => {
     const users = new Set<string>();
@@ -738,8 +762,12 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   }, [status]);
 
   const incomplete = syncIncomplete(status, statusError !== null, scope);
-  const filtered = query.trim().length > 0 || scope.length > 0;
-  const trackedRepos = status?.repos ?? [];
+  const filtered = projectId !== null || query.trim().length > 0 || scope.length > 0;
+
+  const trackedRepos = (status?.repos ?? []).filter(
+    (repo) => projectId === null || repo.projectId === projectId,
+  );
+
   const selected = items?.find((item) => itemKey(item) === activeKey) ?? null;
   const inspecting = route.view !== "list";
 
@@ -907,6 +935,14 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
       className="@container/wgh flex min-h-0 flex-1 flex-col bg-background"
       data-testid="github-workbench"
     >
+      {projectId ? (
+        <span
+          className="self-start rounded-md bg-surface-recessed px-2 py-1 text-xs text-muted-foreground"
+          aria-label={`Project scope: ${projectName}`}
+        >
+          {projectName}
+        </span>
+      ) : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 @[60rem]/wgh:grid-cols-[minmax(0,1fr)_26rem] @[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)_28rem]">
         <aside
           aria-label="Launchpad navigation"
@@ -1360,6 +1396,10 @@ export default definePluginApp((app) => {
     path: PANEL_PATH,
     component: GithubPanel,
     headerContent: PanelHeader,
+  });
+  app.slots.experimental_needsYouSource({
+    id: "review-requests",
+    useItems: useGithubNeedsYouItems,
   });
   app.slots.threadPanelAction({
     id: "pull",

@@ -35,7 +35,8 @@ import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcut
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { CommandPalette } from "@/components/commands/CommandPalette";
 import { ThreadGroupCommandHandler } from "@/components/commands/ThreadGroupCommandHandler";
-import { NotificationCenter } from "@/components/notifications/NotificationCenter";
+import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
+import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
 import {
   resolveAutomationBreadcrumbs,
   resolvePluginsWorkspaceHeaderMeta,
@@ -56,6 +57,11 @@ import {
   useThreadDetailBootstrap,
   useThreadPendingInteractions,
 } from "@/hooks/queries/thread-queries";
+import {
+  useSidebarContentPathname,
+  useSidebarScopedProject,
+  scopedWindowTitle,
+} from "@/components/sidebar/sidebarScope";
 import { useRouteState } from "@/hooks/useRouteState";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -706,6 +712,21 @@ export function AppLayout({ children }: AppLayoutProps) {
       ? toolsBackRoutePath
       : null;
 
+  const sidebarContentPathname = useSidebarContentPathname();
+
+  const sidebarPluginMatch = matchPath(
+    PLUGIN_PANEL_ROUTE_PATH,
+    sidebarContentPathname,
+  );
+
+  const sidebarPluginPanel = sidebarPluginMatch
+    ? navPanelChrome.find(
+        (candidate) =>
+          candidate.chrome.pluginId === sidebarPluginMatch.params.pluginId &&
+          candidate.chrome.path === sidebarPluginMatch.params.panelPath,
+      )?.panel
+    : undefined;
+
   const pluginPanelMatch = matchPath(
     PLUGIN_PANEL_ROUTE_PATH,
     location.pathname,
@@ -730,7 +751,10 @@ export function AppLayout({ children }: AppLayoutProps) {
           ) ?? null)
         : null;
 
-    if (focusedPane?.content.kind === "plugin-panel") {
+    if (
+      location.pathname !== NEEDS_YOU_ROUTE_PATH &&
+      focusedPane?.content.kind === "plugin-panel"
+    ) {
       const focusedPanelContent = focusedPane.content;
 
       const focusedEntry = navPanelChrome.find(
@@ -747,15 +771,21 @@ export function AppLayout({ children }: AppLayoutProps) {
       }
     }
 
-    if (pluginPanel?.experimental_sidebar) {
+    if (sidebarPluginPanel?.experimental_sidebar) {
       return {
-        panel: pluginPanel,
-        subPath: pluginPanelMatch?.params["*"] ?? "",
+        panel: sidebarPluginPanel,
+        subPath: sidebarPluginMatch?.params["*"] ?? "",
       };
     }
 
     return null;
-  }, [navPanelChrome, pluginPanel, pluginPanelMatch, splitLayout]);
+  }, [
+    location.pathname,
+    navPanelChrome,
+    sidebarPluginPanel,
+    sidebarPluginMatch,
+    splitLayout,
+  ]);
 
   const sidebarNavigationQuery = useSidebarNavigation();
 
@@ -818,7 +848,13 @@ export function AppLayout({ children }: AppLayoutProps) {
   const startWidthRef = useRef(0);
   const liveWidthRef = useRef(0);
   const animationFrameRef = useRef<number | null>(null);
-  const showHeader = !isThreadView && !isRootView && pluginPanelMatch === null;
+
+  const showHeader =
+    !isThreadView &&
+    !isRootView &&
+    pluginPanelMatch === null &&
+    location.pathname !== NEEDS_YOU_ROUTE_PATH;
+
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
@@ -916,7 +952,9 @@ export function AppLayout({ children }: AppLayoutProps) {
                 }
               : (resolveRouteTitle(location.pathname) ?? { title: "" });
 
-  const documentTitle = (() => {
+  const scopedProject = useSidebarScopedProject();
+
+  const pageDocumentTitle = (() => {
     if (isThreadView) {
       return threadDisplayTitle;
     }
@@ -952,6 +990,11 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     return routeTitle && routeTitle.length > 0 ? routeTitle : "Omnyo";
   })();
+
+  const documentTitle = scopedWindowTitle(
+    pageDocumentTitle,
+    scopedProject?.name ?? null,
+  );
 
   const currentThreadPendingInteractionsQuery = useThreadPendingInteractions(
     threadId ?? "",
@@ -1059,63 +1102,68 @@ export function AppLayout({ children }: AppLayoutProps) {
         <ThreadTitleMentionResourcesProvider {...titleMentionResources}>
           <ActionHistoryProvider>
             <ThreadActionsProvider>
-              <SidebarStateBridge framed usesDesktopChrome={usesDesktopChrome}>
-                {canonicalThreadRoutePath !== null ? (
-                  <Navigate
-                    to={{
-                      pathname: canonicalThreadRoutePath,
-                      search: location.search,
-                      hash: location.hash,
-                    }}
-                    replace
-                  />
-                ) : null}
-                {backToAppRoutePath !== null && !isSidebarResizing ? (
-                  <BackToAppCommandHandler routePath={backToAppRoutePath} />
-                ) : null}
-                <HistoryCommandHandlers />
-                <ActionHistoryCommandHandlers />
-                <AppShellFrame
-                  mode={
-                    isGlobalSettingsView
-                      ? "settings"
-                      : isPluginsWorkspace
-                        ? "plugins"
-                        : "app"
-                  }
-                  pluginSidebar={activePluginSidebar}
-                  onResizeMouseDown={handleResizeMouseDown}
-                  isResizing={isSidebarResizing}
-                  settingsToggleRoutePath={
-                    isGlobalSettingsView ? appRoutePath : settingsRoutePath
-                  }
-                >
-                  <div
-                    ref={setContentShell}
-                    data-testid="app-layout-content-shell"
-                    data-app-content-shell=""
-                    className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                  >
-                    {showHeader ? (
-                      <AppHeader
-                        usesDesktopChrome={usesDesktopChrome}
-                        usesProjectChromeStyle={isRootView || isArchivedView}
-                        projectId={projectId}
-                        project={project}
-                        meta={meta}
-                      />
-                    ) : null}
-                    <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                      {children}
-                    </main>
-                  </div>
-                </AppShellFrame>
-                <SidebarTriggerOverlay
-                  hostsPageChrome={isThreadView || pluginPanelMatch !== null}
-                  reserveMacosTrafficLights={reserveMacosTrafficLights}
+              <NeedsYouHost enabled={!isChatOnlyMember}>
+                <SidebarStateBridge
+                  framed
                   usesDesktopChrome={usesDesktopChrome}
-                />
-              </SidebarStateBridge>
+                >
+                  {canonicalThreadRoutePath !== null ? (
+                    <Navigate
+                      to={{
+                        pathname: canonicalThreadRoutePath,
+                        search: location.search,
+                        hash: location.hash,
+                      }}
+                      replace
+                    />
+                  ) : null}
+                  {backToAppRoutePath !== null && !isSidebarResizing ? (
+                    <BackToAppCommandHandler routePath={backToAppRoutePath} />
+                  ) : null}
+                  <HistoryCommandHandlers />
+                  <ActionHistoryCommandHandlers />
+                  <AppShellFrame
+                    mode={
+                      isGlobalSettingsView
+                        ? "settings"
+                        : isPluginsWorkspace
+                          ? "plugins"
+                          : "app"
+                    }
+                    pluginSidebar={activePluginSidebar}
+                    onResizeMouseDown={handleResizeMouseDown}
+                    isResizing={isSidebarResizing}
+                    settingsToggleRoutePath={
+                      isGlobalSettingsView ? appRoutePath : settingsRoutePath
+                    }
+                  >
+                    <div
+                      ref={setContentShell}
+                      data-testid="app-layout-content-shell"
+                      data-app-content-shell=""
+                      className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
+                    >
+                      {showHeader ? (
+                        <AppHeader
+                          usesDesktopChrome={usesDesktopChrome}
+                          usesProjectChromeStyle={isRootView || isArchivedView}
+                          projectId={projectId}
+                          project={project}
+                          meta={meta}
+                        />
+                      ) : null}
+                      <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                        {children}
+                      </main>
+                    </div>
+                  </AppShellFrame>
+                  <SidebarTriggerOverlay
+                    hostsPageChrome={isThreadView || pluginPanelMatch !== null}
+                    reserveMacosTrafficLights={reserveMacosTrafficLights}
+                    usesDesktopChrome={usesDesktopChrome}
+                  />
+                </SidebarStateBridge>
+              </NeedsYouHost>
               <PluginAppOverlays />
               <IframeDragGuardOverlay
                 active={isSidebarResizing}
@@ -1127,7 +1175,6 @@ export function AppLayout({ children }: AppLayoutProps) {
               />
               {isChatOnlyMember ? null : <NewChatLauncherOverlay />}
               <ThreadGroupCommandHandler />
-              <NotificationCenter />
               <ProjectPathDialog
                 target={quickCreateProject.projectPathDialog.target}
                 pending={quickCreateProject.isCreating}

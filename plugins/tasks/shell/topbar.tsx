@@ -1,7 +1,9 @@
+import { experimental_useScope } from "@omnyo/plugin-sdk/app";
+import { tasksInAppScope } from "./project-scope.js";
 import { useCallback, useMemo } from "react";
 import type { Project, Task } from "../shared/contract.js";
 import { groupTasksByStatus } from "../views/list/lib.js";
-import { listAllTasks, useTasksQuery } from "./data.js";
+import { listAllTasks, useTasksQuery, useProjects } from "./data.js";
 import type { ResolvedTasksRoute, TaskViewMode, TasksRoute } from "./routes.js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -58,6 +60,9 @@ function TaskPager({
   projectId: string | null;
   onNavigate: (route: TasksRoute) => void;
 }) {
+  const { projectId: appProjectId } = experimental_useScope();
+  const projects = useProjects();
+
   const siblings = useTasksQuery(
     async (rpc) =>
       listAllTasks(rpc, {
@@ -69,8 +74,14 @@ function TaskPager({
   );
 
   const position = useMemo(
-    () => (siblings.data ? pagerPosition(siblings.data, taskKey) : null),
-    [siblings.data, taskKey],
+    () =>
+      siblings.data
+        ? pagerPosition(
+            tasksInAppScope(siblings.data, projects.data ?? [], appProjectId),
+            taskKey,
+          )
+        : null,
+    [siblings.data, taskKey, projects.data, appProjectId],
   );
 
   if (!position) return null;

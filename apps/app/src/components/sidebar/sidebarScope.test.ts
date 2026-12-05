@@ -19,6 +19,11 @@ import {
   useSidebarScope,
   useSidebarScopeFollowsLocation,
   type SidebarScope,
+  sidebarSpaceForPath,
+  scopedWindowTitle,
+  sidebarSpaceRoute,
+  useSidebarSpaceRoutes,
+  useSidebarContentPathname,
 } from "./sidebarScope";
 
 const STORAGE_KEY = "omnyo.sidebar.scope";
@@ -74,12 +79,15 @@ function renderScope(initialPath = "/", follow = false) {
   return renderHook(
     () => {
       if (follow) useSidebarScopeFollowsLocation();
+      const spaceRoutes = useSidebarSpaceRoutes();
 
       return {
         location: useLocationProject(),
         scope: useSidebarScope(),
         setScope: useSetSidebarScope(),
         navigate: useNavigate(),
+        spaceRoutes,
+        contentPathname: useSidebarContentPathname(),
       };
     },
     { wrapper: Wrapper },
@@ -497,4 +505,80 @@ describe("following the active chat", () => {
       projectId: "proj_web",
     });
   });
+});
+
+describe("space route memory", () => {
+  it("remembers each bounded space without letting Settings or Needs you replace it", () => {
+    const { result } = renderScope("/projects/proj_app/threads/thr_app");
+    act(() => {
+      void result.current.navigate(
+        "/plugins/tasks/tasks/board?view=board#focus",
+      );
+    });
+    act(() => {
+      void result.current.navigate("/plugins/team-chat/chat/channels/release");
+    });
+    act(() => {
+      void result.current.navigate("/settings");
+    });
+    expect(result.current.spaceRoutes).toEqual({
+      agents: "/projects/proj_app/threads/thr_app",
+      work: "/plugins/tasks/tasks/board?view=board#focus",
+      team: "/plugins/team-chat/chat/channels/release",
+    });
+    act(() => {
+      void result.current.navigate("/needs-you");
+    });
+    expect(result.current.contentPathname).toBe(
+      "/plugins/team-chat/chat/channels/release",
+    );
+    expect(sidebarSpaceForPath("/needs-you")).toBeNull();
+    expect(sidebarSpaceForPath("/plugins/tasks/tasksmith")).toBeNull();
+    expect(sidebarSpaceForPath("/plugins/team-chat/chatter")).toBeNull();
+    expect(sidebarSpaceForPath("/plugins/canvas/paint")).toBeNull();
+    expect(
+      sidebarSpaceRoute("work", result.current.spaceRoutes, { kind: "inbox" }),
+    ).toBe("/plugins/tasks/tasks/board?view=board#focus");
+  });
+  it("persists route memory and ignores external or wrong-space entries", () => {
+    const first = renderScope("/plugins/tasks/tasks/my-board?view=board");
+    first.unmount();
+    expect(renderScope("/").result.current.spaceRoutes.work).toBe(
+      "/plugins/tasks/tasks/my-board?view=board",
+    );
+  });
+  it.each([
+    { work: "https://example.com" },
+    { team: "/plugins/tasks/tasks" },
+    { other: "/" },
+    [],
+  ])("rejects unsafe route map %j", (value) => {
+    localStorage.setItem("omnyo.sidebar.spaceRoutes", JSON.stringify(value));
+    expect(renderScope("/settings").result.current.spaceRoutes).toEqual({});
+  });
+  it("opens a scoped canvas while retaining same-project view memory", () => {
+    const routes = { canvas: "/plugins/canvas/p/proj_app/v/view_1?zoom=2" };
+    expect(
+      sidebarSpaceRoute("canvas", routes, {
+        kind: "project",
+        projectId: "proj_app",
+      }),
+    ).toBe(routes.canvas);
+    expect(
+      sidebarSpaceRoute("canvas", routes, {
+        kind: "project",
+        projectId: "proj game/like",
+      }),
+    ).toBe("/plugins/canvas/p/proj%20game%2Flike");
+    expect(sidebarSpaceRoute("canvas", routes, { kind: "inbox" })).toBe(
+      routes.canvas,
+    );
+  });
+});
+
+it("prefixes scoped window titles once", () => {
+  expect(scopedWindowTitle("Release", "Omnyo")).toBe("Omnyo · Release");
+  expect(scopedWindowTitle("Omnyo · Release", "Omnyo")).toBe("Omnyo · Release");
+  expect(scopedWindowTitle("Omnyo", "Omnyo")).toBe("Omnyo");
+  expect(scopedWindowTitle("Release", null)).toBe("Release");
 });

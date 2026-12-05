@@ -30,6 +30,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
+import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
@@ -142,6 +143,12 @@ function OwnerOnlyGlobalHosts() {
     </>
   );
 }
+
+const NeedsYouRoute = defineSplit({
+  id: "needs-you-route",
+  load: () => import("./views/NeedsYouPage").then((module) => module.default),
+  loading: () => null,
+});
 
 const SplitWorkspaceRoute = defineSplit({
   id: "workspace-route",
@@ -572,6 +579,7 @@ export function AppRoutes() {
           />
           <Route path={PLUGINS_ROUTE_PATH} element={<PluginsRoute />} />
           <Route path={PLUGIN_DETAIL_ROUTE_PATH} element={<PluginsRoute />} />
+          <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
           <Route
             path="*"
             element={

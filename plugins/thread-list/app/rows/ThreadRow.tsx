@@ -43,6 +43,7 @@ import {
   experimental_THREAD_ACTION_GROUPS,
   experimental_useThreadActions,
   experimental_useSidebarThreadSplit,
+  experimental_useScope,
   experimental_ProviderIcon as ProviderIcon,
   ThreadTitle,
   useSidebarThreadDraft,
@@ -450,15 +451,17 @@ function ThreadRowComponent({
   const [isDropdownActionsOpen, setIsDropdownActionsOpen] = useState(false);
   const [isContextActionsOpen, setIsContextActionsOpen] = useState(false);
   const sdk = useSdk();
+  const isScoped = experimental_useScope().projectId !== null;
   const openThreadInSplit = useOpenThreadInSplit();
   const prefetchThreadOpen = usePrefetchThreadOpen();
   const prefetchTimerRef = useRef<number | null>(null);
   const showProviderIcons = useAtomValue(sidebarShowProviderIconsAtom);
   const providers = useContext(SidebarProvidersContext);
 
-  const provider = showProviderIcons
-    ? providers.find((candidate) => candidate.id === thread.providerId)
-    : undefined;
+  const provider =
+    !isScoped && showProviderIcons
+      ? providers.find((candidate) => candidate.id === thread.providerId)
+      : undefined;
 
   const shortcut = useSidebarThreadShortcut(thread.id);
   const pluginThreadRowStatus = useSidebarThreadRowStatus(thread.id);
@@ -483,7 +486,7 @@ function ThreadRowComponent({
   const crossProjectName = useSidebarProjectName(crossProjectId);
 
   const crossProjectLabel =
-    crossProjectId === null
+    isScoped || crossProjectId === null
       ? null
       : crossProjectName
         ? `In project ${crossProjectName}`
@@ -925,17 +928,33 @@ function ThreadRowComponent({
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           className="absolute inset-0 rounded-md outline-none"
         />
-        <span data-sidebar-row-lead="" className={SIDEBAR_ROW_LEAD_SLOT_CLASS}>
-          {thread.isUnread ? (
+        {isScoped ? (
+          trailingIndicatorState.work?.primary.label === "failed" ? (
             <span
-              data-sidebar-thread-unread=""
+              data-sidebar-scoped-failure=""
+              className="shrink-0 text-destructive font-semibold"
               role="img"
-              aria-label="Unread"
-              className="size-2 rounded-full bg-timeline-accent"
-            />
-          ) : null}
-        </span>
-        {lifecycle === "active" && !shortcut && !miniMap ? (
+              aria-label="Failed"
+            >
+              !
+            </span>
+          ) : null
+        ) : (
+          <span
+            data-sidebar-row-lead=""
+            className={SIDEBAR_ROW_LEAD_SLOT_CLASS}
+          >
+            {thread.isUnread ? (
+              <span
+                data-sidebar-thread-unread=""
+                role="img"
+                aria-label="Unread"
+                className="size-2 rounded-full bg-timeline-accent"
+              />
+            ) : null}
+          </span>
+        )}
+        {!isScoped && lifecycle === "active" && !shortcut && !miniMap ? (
           <ThreadTrailingIndicator
             state={trailingIndicatorState}
             hideIdleDraftLabel={trailingIndicatorKind === "draft"}

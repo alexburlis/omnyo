@@ -6,6 +6,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { experimental_useScope } from "@omnyo/plugin-sdk/app";
+import {
+  projectsInAppScope,
+  tasksInAppScope,
+} from "../../shell/project-scope.js";
 import { toast } from "sonner";
 import type { Label, Task, TaskStatus } from "../../shared/contract.js";
 import { useCollapsedSections } from "../../shared/collapsed-sections.js";
@@ -95,6 +100,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   );
 
   const projects = useProjects();
+  const { projectId: appProjectId } = experimental_useScope();
   const preferenceScope = listPreferenceScope(projectId, activeOnly);
 
   const [preference, setPreference] = useState<ListPreference>(() =>
@@ -168,8 +174,10 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     () =>
       projectId !== null
         ? [projectId]
-        : (projects.data ?? []).map((project) => project.id),
-    [projectId, projects.data],
+        : projectsInAppScope(projects.data ?? [], appProjectId).map(
+            (project) => project.id,
+          ),
+    [projectId, projects.data, appProjectId],
   );
 
   const labels = useLabels(labelProjectIds);
@@ -188,20 +196,29 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   }, [filters.labelNames, labelOptions, labels.data]);
 
   const tasksQuery = useListTasks(projectId, activeOnly);
+
   const edits = useListTaskEdits(tasksQuery.data, (message) =>
     toast.error(message),
   );
+
   const allEditedTasks = useMemo(
     () =>
-      tasksQuery.data === undefined
+      tasksQuery.data === undefined ||
+      (appProjectId !== null && projects.data === undefined)
         ? undefined
-        : editedTasks(tasksQuery.data, edits.entries),
-    [tasksQuery.data, edits.entries],
+        : tasksInAppScope(
+            editedTasks(tasksQuery.data, edits.entries),
+            projects.data ?? [],
+            appProjectId,
+          ),
+    [tasksQuery.data, edits.entries, projects.data, appProjectId],
   );
+
   const topLevelTasks = useMemo(
     () => allEditedTasks?.filter((task) => task.parentTaskId === null),
     [allEditedTasks],
   );
+
   const allChildrenByParent = useMemo(
     () => childrenByParent(allEditedTasks ?? []),
     [allEditedTasks],
@@ -293,6 +310,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   );
 
   const activeIds = tasksQuery.activeIds;
+
   const matchCriteria = useMemo(
     (): TaskMatchCriteria => ({
       statuses: filters.statuses,
@@ -303,10 +321,12 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     }),
     [filters.statuses, filters.priorities, labelIds, activeIds],
   );
+
   const { visible: visibleChildren, totals: childTotals } = useMemo(
     () => childrenForList(allChildrenByParent, matchCriteria, sort),
     [allChildrenByParent, matchCriteria, sort],
   );
+
   const displayTasks = useMemo(
     () =>
       topLevelTasks === undefined
@@ -314,6 +334,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         : displayRows(topLevelTasks, matchCriteria, visibleChildren),
     [topLevelTasks, matchCriteria, visibleChildren],
   );
+
   const taskCount = useMemo(
     () =>
       displayTasks === undefined
@@ -326,11 +347,13 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     () =>
       groupTasksByStatus(sortTasks(displayTasks ?? [], sort)).map((group) => {
         let windowCount = group.tasks.length;
+
         for (const task of group.tasks) {
           if (!parentIsOpen(task.id, expanded, matchCriteria, visibleChildren))
             continue;
           windowCount += visibleChildren.get(task.id)?.length ?? 0;
         }
+
         return { ...group, count: group.tasks.length, windowCount };
       }),
     [displayTasks, sort, expanded, matchCriteria, visibleChildren],
@@ -384,12 +407,18 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     displayTasks === undefined
   ) {
     body =
-      !routeScopeChanged && tasksQuery.error !== null ? (
+      !routeScopeChanged &&
+      (tasksQuery.error !== null ||
+        (appProjectId !== null && projects.error !== null)) ? (
         <EmptyState
           icon="AlertCircle"
           tone="error"
           title="Couldn't load tasks"
-          description={tasksQuery.error}
+          description={
+            tasksQuery.error ??
+            projects.error ??
+            "Could not load the project scope."
+          }
           action={
             <Button size="sm" variant="outline" onClick={tasksQuery.refresh}>
               <Icon name="RotateCcw" className="size-3.5" />
@@ -501,6 +530,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
           }
 
           index += 1;
+
           if (!childrenOpen) continue;
 
           for (const child of visibleChildren.get(task.id) ?? []) {

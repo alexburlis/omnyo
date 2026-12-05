@@ -26,6 +26,7 @@ import {
   useSidebarNavigationSplit,
 } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
+import type { SidebarSpace } from "./sidebarScope";
 import type { RailAttentionCounts } from "./railAttention";
 
 const SPACES = ["agents", "team", "work", "canvas"];
@@ -43,15 +44,15 @@ export function RailSpaceTile({
   agentsActive,
   agentsCounts,
   badge,
-  onOpenAgents,
+  onOpenSpace,
 }: {
-  id: string;
+  id: SidebarSpace;
   label: string;
   item: SidebarNavigationItem | undefined;
   agentsActive: boolean;
-  agentsCounts: RailAttentionCounts;
+  agentsCounts: Pick<RailAttentionCounts, "needs" | "failed" | "running">;
   badge?: ExperimentalPluginNavPanelBadge;
-  onOpenAgents: () => void;
+  onOpenSpace: (space: SidebarSpace) => void;
 }) {
   const { pathname } = useLocation();
   const { actions } = useSidebarNavigation();
@@ -89,8 +90,8 @@ export function RailSpaceTile({
     if (!openInSplit && !isCompactViewport && !isSidebarOpen)
       setSidebarOpen(true);
 
-    if (item) actions.activate(item.id, { openInSplit });
-    else onOpenAgents();
+    if (openInSplit && item) actions.activate(item.id, { openInSplit: true });
+    else onOpenSpace(id);
   };
 
   return (

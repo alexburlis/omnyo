@@ -274,6 +274,13 @@ export const TEAM_CHAT_MIGRATIONS: string[] = [
     WHERE status = 'attached'`,
   `CREATE INDEX IF NOT EXISTS team_profiles_source_revoked_idx
     ON team_profiles (source, revoked_at, user_id)`,
+  `ALTER TABLE channels ADD COLUMN project_id TEXT`,
+  `CREATE TABLE IF NOT EXISTS message_read_marks (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES team_profiles(user_id) ON DELETE CASCADE,
+    token TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id)
+  )`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

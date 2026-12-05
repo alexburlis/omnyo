@@ -26,6 +26,7 @@ import type {
   PluginSourceCodeRendererRegistration,
   PluginThreadHeaderActionRegistration,
   ExperimentalThreadInfoSectionRegistration,
+  ExperimentalNeedsYouSourceRegistration,
   PluginThreadActionRegistration,
   ExperimentalPluginBrowserToolbarActionRegistration,
   PluginThreadListRegistration,
@@ -61,6 +62,7 @@ export interface PluginRegistrationSet {
   threadLists?: readonly PluginThreadListRegistration[];
   threadHeaderActions?: readonly PluginThreadHeaderActionRegistration[];
   threadInfoSections?: readonly ExperimentalThreadInfoSectionRegistration[];
+  needsYouSources?: readonly ExperimentalNeedsYouSourceRegistration[];
   threadCompanions?: readonly ExperimentalThreadCompanionRegistration[];
   threadViews?: readonly PluginThreadViewRegistration[];
   threadActions?: readonly PluginThreadActionRegistration<unknown>[];
@@ -132,6 +134,9 @@ interface PluginThreadHeaderActionSlot
 interface ExperimentalThreadInfoSectionSlot
   extends ExperimentalThreadInfoSectionRegistration, PluginSlotBase {}
 
+export interface ExperimentalNeedsYouSourceSlot
+  extends ExperimentalNeedsYouSourceRegistration, PluginSlotBase {}
+
 export interface ExperimentalThreadCompanionSlot
   extends ExperimentalThreadCompanionRegistration, PluginSlotBase {}
 
@@ -202,6 +207,7 @@ export interface PluginSlotSnapshot {
   threadLists: readonly PluginThreadListSlot[];
   threadHeaderActions: readonly PluginThreadHeaderActionSlot[];
   threadInfoSections: readonly ExperimentalThreadInfoSectionSlot[];
+  needsYouSources: readonly ExperimentalNeedsYouSourceSlot[];
   threadCompanions: readonly ExperimentalThreadCompanionSlot[];
   threadViews: readonly PluginThreadViewSlot[];
   threadActions: readonly PluginThreadActionSlot[];
@@ -238,6 +244,7 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   threadLists: [],
   threadHeaderActions: [],
   threadInfoSections: [],
+  needsYouSources: [],
   threadCompanions: [],
   threadViews: [],
   threadActions: [],
@@ -288,6 +295,7 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "threadLists",
   "threadHeaderActions",
   "threadInfoSections",
+  "needsYouSources",
   "threadCompanions",
   "threadViews",
   "threadActions",
@@ -363,6 +371,7 @@ function flattenRegistrations(
     threadLists: stamp(set.threadLists),
     threadHeaderActions: stamp(set.threadHeaderActions),
     threadInfoSections: stamp(set.threadInfoSections),
+    needsYouSources: stamp(set.needsYouSources),
     threadCompanions: stamp(set.threadCompanions),
     threadViews: stamp(set.threadViews),
     threadActions: stamp(set.threadActions),

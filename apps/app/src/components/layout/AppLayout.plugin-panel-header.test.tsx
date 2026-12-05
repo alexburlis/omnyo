@@ -85,6 +85,7 @@ vi.mock("@/hooks/usePluginSafeModeCommands", () => ({
 vi.mock("@/lib/plugin-slots", () => ({
   usePluginSlots: () => ({
     appOverlays: [],
+    needsYouSources: [],
     commandPaletteActions: [],
     fileOpeners: [],
     navPanels: [

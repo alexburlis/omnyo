@@ -40,6 +40,7 @@ interface DetailViewProps {
   taskKey: string;
   onCanonicalKey?: (taskKey: string) => void;
   onBrowse?: () => void;
+  scopedProjectIds?: readonly string[];
 }
 
 const DESCRIPTION_SAVE_DELAY_MS = 800;
@@ -785,6 +786,7 @@ export function DetailView({
   taskKey,
   onCanonicalKey,
   onBrowse,
+  scopedProjectIds,
 }: DetailViewProps) {
   const query = useTasksQuery(
     async (rpc) => (await rpc.call("getTaskByKey", { taskKey })).task,
@@ -833,6 +835,24 @@ export function DetailView({
       />
     );
   }
+
+  if (
+    scopedProjectIds !== undefined &&
+    !scopedProjectIds.includes(query.data.projectId)
+  )
+    return (
+      <EmptyState
+        icon="ListTodo"
+        title="This task belongs to another project"
+        action={
+          onBrowse ? (
+            <Button size="sm" variant="outline" onClick={onBrowse}>
+              Show scoped tasks
+            </Button>
+          ) : undefined
+        }
+      />
+    );
 
   return (
     <TaskDetail

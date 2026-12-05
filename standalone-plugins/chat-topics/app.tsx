@@ -1,3 +1,4 @@
+import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -269,6 +270,7 @@ interface ChatRowProps {
   onTag: (threadId: string, tagId: string | null) => Promise<void>;
   active: boolean;
   compact: boolean;
+  scoped: boolean;
   expanded: boolean;
   onToggle: (id: string) => void;
   onNavigate: () => void;
@@ -286,6 +288,7 @@ const ChatRow = memo(function ChatRow({
   onTag,
   active,
   compact,
+  scoped,
   expanded,
   onToggle,
   onNavigate,
@@ -395,11 +398,13 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          <StateDot kind={dot} label={label} agents={childCount} />
-          {(asking || node.state !== "run") && hasFamilyActivity(node) ? (
+          <RowStateGlyph scoped={scoped} failed={node.state === "failed"}>
+            <StateDot kind={dot} label={label} agents={childCount} />
+          </RowStateGlyph>
+          {!scoped && (asking || node.state !== "run") && hasFamilyActivity(node) ? (
             <StateDot kind="run" label="Working" agents={childCount} />
           ) : null}
-          {unread ? <span className="ct-unread-dot" aria-hidden /> : null}
+          {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
           <span className="ct-row-text">
             {titleEdit.editor ?? <span className="omnyo-thread-title ct-row-title">{title}</span>}
             {!isRenaming && summary !== null ? (
@@ -1132,6 +1137,7 @@ function ChatList(props: PluginThreadListProps) {
                         onTag={setTag}
                         active={item.thread.id === activeThreadId}
                         compact={props.isCompactViewport}
+                        scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}
                         onToggle={toggleSubchats}
                         onNavigate={onNavigate}

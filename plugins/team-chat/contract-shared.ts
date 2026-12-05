@@ -144,6 +144,7 @@ export interface MessageSummary {
 
 export interface ChannelSummary {
   id: string;
+  projectId?: string | null;
   kind: ChannelKind;
   slug: string | null;
   name: string | null;
@@ -301,6 +302,7 @@ export interface TeamChatBootstrap {
   totalUnreadCount: number;
   mentionOrDmUnreadCount: number;
   totalThreadUnreadCount: number;
+  individuallyReadMessageIds?: string[];
   userGroups?: UserGroupSummary[];
   customEmojis?: CustomEmojiSummary[];
   showSlackImportOffer?: boolean;
@@ -319,4 +321,16 @@ export interface SearchResultItem {
   channelName: string;
   channelKind: ChannelKind;
   snippet: string;
+}
+
+export interface TeamAttentionItem {
+  messageId: string;
+  channelId: string;
+  channelKind: ChannelKind;
+  channelName: string | null;
+  projectId: string | null;
+  authorUserId: string;
+  body: string;
+  createdAt: number;
+  parentMessageId: string | null;
 }

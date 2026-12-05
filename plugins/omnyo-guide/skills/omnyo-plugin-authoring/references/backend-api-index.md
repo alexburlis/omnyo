@@ -367,6 +367,17 @@ Read the installed declarations for exact current signatures.
 - `ThreadChatProps`
 - `UrlLinkProps`
 
+## MCP elicitation
+
+- `McpFormField`, `McpFormContent`, and `McpFormValidation` describe form
+  fields, submitted answers, and validation results.
+- `McpElicitationResponse` describes the answer supplied by the user.
+- Provider bridges can use `experimental_mcpElicitationSchema` and
+  `experimental_mcpElicitationResponseSchema` to validate the request and
+  response, `experimental_normalizeMcpElicitation` to normalize an incoming
+  `McpElicitationRequest`, and `experimental_buildMcpElicitationResult` to
+  produce the outgoing `McpElicitationResult`.
+
 ## `@omnyo/plugin-sdk/environment-provider`
 
 - `PluginEnvironmentProviderAvailabilityContext` and

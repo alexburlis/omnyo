@@ -31,7 +31,10 @@ import {
   vi,
 } from "vitest";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
-import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeThreadListEntry,
+  makeThreadWorkSummary,
+} from "@omnyo/test-helpers/domain-fixtures";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import {
@@ -651,7 +654,7 @@ describe("AppNavRail", () => {
     expect(pathname()).toBe(THREAD_PATH);
   });
 
-  it("keeps the clicked project tile when it returns to the last chat from a project's plugin page", () => {
+  it("keeps the tool page while changing its project scope", () => {
     window.localStorage.setItem(
       "omnyo.sidebar.scope",
       JSON.stringify({ kind: "project", projectId: "proj_one" }),
@@ -671,7 +674,13 @@ describe("AppNavRail", () => {
 
     fireEvent.click(railButton("Personal"));
 
-    expect(pathname()).toBe(THREAD_PATH);
+    expect(pathname()).toBe(
+      getPluginPanelRoutePath({
+        pluginId: "garden",
+        path: "docs",
+        subPath: "proj_empty/v/view_board",
+      }),
+    );
     expect(pressedRailLabels()).toEqual(["Personal"]);
   });
 
@@ -1310,4 +1319,79 @@ it("names the selected project in the Tools launcher", async () => {
   fireEvent.click(railButton("Tools"));
   expect(await screen.findByRole("combobox")).toBeDefined();
   expect(screen.getByText("Empty", { selector: "span" })).toBeDefined();
+});
+
+it("returns each space to its last route and leaves no current space on Needs you", () => {
+  registerSpacePanels();
+  renderRail(THREAD_PATH);
+  act(() => {
+    void mocks.navigate("/plugins/tasks/tasks/my-board?view=board");
+  });
+  fireEvent.click(railButton("Team"));
+  act(() => {
+    void mocks.navigate("/plugins/team-chat/chat/c/release");
+  });
+  fireEvent.click(railButton("Work"));
+  expect(pathname()).toBe("/plugins/tasks/tasks/my-board");
+  fireEvent.click(railButton("Team"));
+  expect(pathname()).toBe("/plugins/team-chat/chat/c/release");
+  act(() => {
+    void mocks.navigate("/needs-you");
+  });
+  expect(currentRailLabels()).toEqual([]);
+  fireEvent.click(railButton("Work"));
+  expect(pathname()).toBe("/plugins/tasks/tasks/my-board");
+});
+
+it("keeps the active space when a project is selected and opens its canvas", () => {
+  registerSpacePanels();
+  renderRail("/plugins/tasks/tasks/board?view=board");
+  fireEvent.click(railButton("Empty"));
+  expect(pathname()).toBe("/plugins/tasks/tasks/board");
+  expect(pressedRailLabels()).toEqual(["Empty"]);
+  fireEvent.click(railButton("Canvas"));
+  expect(pathname()).toBe("/plugins/canvas/p/proj_empty");
+  fireEvent.click(railButton("One"));
+  expect(pathname()).toBe("/plugins/canvas/p/proj_one");
+  expect(pressedRailLabels()).toEqual(["One"]);
+});
+
+it("scopes the Agents capsule while project attention stays global", () => {
+  const project = CATALOG.projects[0]!;
+  const original = project.threads;
+  project.threads = [
+    makeThreadListEntry({
+      id: "thr_failed",
+      projectId: project.id,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "failed",
+          reason: { code: "failure", text: "Failed" },
+        },
+      }),
+    }),
+  ];
+
+  try {
+    renderRail("/");
+    expect(
+      railButton("Agents").querySelector("[data-rail-badge]")?.textContent,
+    ).toBe("1");
+    fireEvent.click(railButton("Empty"));
+    expect(railButton("Agents").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("One").querySelector('[data-rail-badge="project"]'),
+    ).not.toBeNull();
+    fireEvent.click(railButton("One"));
+    expect(
+      railButton("Agents")
+        .querySelector("[data-rail-badge]")
+        ?.getAttribute("data-tone"),
+    ).toBe("failed");
+    expect(
+      railButton("One").style.getPropertyValue("--tw-ring-color"),
+    ).toContain("oklch");
+  } finally {
+    project.threads = original;
+  }
 });

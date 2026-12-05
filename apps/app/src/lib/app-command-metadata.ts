@@ -280,8 +280,8 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       ),
       command(
         "notifications.open",
-        "Show all notifications",
-        "Open the notification center to read and clear past notifications.",
+        "Needs you",
+        "Open the list of items waiting on you and recent notifications.",
       ),
       command(
         "plugins.enterSafeMode",

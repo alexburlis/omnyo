@@ -112,6 +112,7 @@ describe("plugins/team-chat app", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    HTMLElement.prototype.scrollIntoView = vi.fn();
     globalThis.fetch = vi.fn(async (url) => {
       const target = String(url);
 
@@ -1119,6 +1120,121 @@ describe("plugins/team-chat app", () => {
     expect(leaveBtn.className).toContain("pointer-coarse:opacity-100");
 
     sidebarSlot.unmount();
+  });
+  it("puts scoped channels first with Other channels folded and DMs still visible", async () => {
+    const bootstrap = makeBootstrap();
+    bootstrap.channels[0]!.projectId = "project-one";
+    bootstrap.channels[1]!.projectId = "project-two";
+    renderSlot(
+      { component: ChatSidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate: vi.fn() },
+      {
+        projectScope: { projectId: "project-one" },
+        rpc: { bootstrap: () => bootstrap },
+      },
+    );
+    await screen.findByText("general");
+    expect(screen.queryByText("founders")).toBeNull();
+    expect(screen.getByText("Alice")).toBeTruthy();
+    const other = screen.getByRole("button", { name: "Other channels" });
+    expect(other.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(other);
+    expect(screen.getByText("founders")).toBeTruthy();
+    expect(other.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen
+        .getByText("general")
+        .compareDocumentPosition(screen.getByText("founders")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("creates a channel in the scoped project and exposes the project field", async () => {
+    const bootstrap = makeBootstrap();
+    const create = vi.fn(() => new Promise(() => {}));
+    renderSlot(
+      { component: ChatSidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate: vi.fn() },
+      {
+        projectScope: { projectId: "project-one" },
+        sidebarThreads: {
+          projects: [
+            {
+              id: "project-one",
+              name: "Project One",
+              isPersonal: false,
+              href: "/projects/project-one",
+              settingsHref: "/projects/project-one/settings",
+            },
+          ],
+        },
+        rpc: { bootstrap: () => bootstrap, "channels.create": create },
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create channel" }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Channel project" }).textContent,
+    ).toBe("Project One");
+    fireEvent.change(screen.getByLabelText("Channel name"), {
+      target: { value: "Scoped channel" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Scoped channel",
+          projectId: "project-one",
+        }),
+      ),
+    );
+  });
+
+  it("saves a changed channel project from channel details", async () => {
+    const bootstrap = makeBootstrap();
+    bootstrap.channels[0]!.projectId = "project-one";
+    const update = vi.fn(() => new Promise(() => {}));
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: `c/${GENERAL_CHANNEL_ID}` },
+      {
+        sidebarThreads: {
+          projects: [
+            {
+              id: "project-one",
+              name: "Project One",
+              isPersonal: false,
+              href: "/projects/project-one",
+              settingsHref: "/projects/project-one/settings",
+            },
+          ],
+        },
+        rpc: {
+          bootstrap: () => bootstrap,
+          "messages.list": () => ({
+            channel: bootstrap.channels[0],
+            messages: [],
+            hasMore: false,
+          }),
+          "channels.update": update,
+        },
+      },
+    );
+    fireEvent.click(await screen.findByTitle("Edit topic & details"));
+    const project = screen.getByRole("combobox", { name: "Channel project" });
+    expect(project.textContent).toBe("Project One");
+    fireEvent.click(project);
+    fireEvent.click(await screen.findByRole("option", { name: "No project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channelId: GENERAL_CHANNEL_ID,
+          projectId: null,
+        }),
+      ),
+    );
   });
 });
 

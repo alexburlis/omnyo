@@ -85,6 +85,7 @@ import {
 import type { SidebarScope } from "./sidebarScope";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { monogramStyle, ProjectFace, useConnectedHostIds } from "./ProjectFace";
+import { sidebarProjectColor } from "./SidebarScopeHeader";
 import { projectMonogram } from "./useProjectIcon";
 import { RailBadge } from "./RailBadge";
 import { railAttentionBadge } from "./rail-badge-data";
@@ -361,6 +362,13 @@ function ProjectRailTile({
             }
             counts={counts}
             isSelected={isSelected}
+            style={
+              isSelected
+                ? ({
+                    "--tw-ring-color": sidebarProjectColor(project.id),
+                  } as React.CSSProperties)
+                : undefined
+            }
             isQuiet={isRailAttentionQuiet(counts)}
             face={
               <ProjectFace

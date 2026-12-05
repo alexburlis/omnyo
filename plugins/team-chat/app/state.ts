@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   experimental_useAppNavigate,
+  experimental_useScope,
   usePluginResource,
   useRealtime,
   useRealtimeConnectionState,
@@ -430,9 +431,37 @@ export function teamChatBadge(
 
 export function useTeamChatBadge() {
   const bootstrapState = useTeamChatBootstrap();
+  const { projectId } = experimental_useScope();
   const data = bootstrapState.data;
 
   if (!data) return null;
 
-  return teamChatBadge(data);
+  return projectId === null
+    ? teamChatBadge(data)
+    : scopedTeamChatBadge(data, projectId);
+}
+
+export function scopedTeamChatBadge(
+  data: Pick<TeamChatBootstrap, "channels">,
+  projectId: string,
+): ExperimentalPluginNavPanelBadge {
+  let mentions = 0;
+  let unread = 0;
+
+  for (const channel of data.channels) {
+    if (
+      channel.muted ||
+      (channel.kind !== "dm" && channel.projectId !== projectId)
+    )
+      continue;
+    unread += channel.unreadCount;
+    mentions +=
+      channel.kind === "dm" ? channel.unreadCount : channel.mentionUnreadCount;
+  }
+
+  return {
+    count: mentions > 0 ? mentions : unread,
+    tone: mentions > 0 ? "attention" : "info",
+    label: `${mentions} mentions and direct messages · ${unread} unread messages`,
+  };
 }

@@ -36,6 +36,7 @@ import type {
   PluginSourceCodeRendererRegistration,
   PluginThreadHeaderActionRegistration,
   ExperimentalThreadInfoSectionRegistration,
+  ExperimentalNeedsYouSourceRegistration,
   PluginThreadActionRegistration,
   ExperimentalPluginBrowserToolbarActionRegistration,
   PluginThreadListRegistration,
@@ -383,6 +384,7 @@ export interface CollectedPluginAppRegistrations {
   threadLists: PluginThreadListRegistration[];
   threadHeaderActions: PluginThreadHeaderActionRegistration[];
   threadInfoSections: ExperimentalThreadInfoSectionRegistration[];
+  needsYouSources: ExperimentalNeedsYouSourceRegistration[];
   threadCompanions: ExperimentalThreadCompanionRegistration[];
   threadViews: PluginThreadViewRegistration[];
   threadActions: PluginThreadActionRegistration<unknown>[];
@@ -523,6 +525,7 @@ export function collectPluginAppRegistrations(
     threadLists: [],
     threadHeaderActions: [],
     threadInfoSections: [],
+    needsYouSources: [],
     threadCompanions: [],
     threadViews: [],
     threadActions: [],
@@ -563,6 +566,7 @@ export function collectPluginAppRegistrations(
     threadList: new Set<string>(),
     threadHeaderAction: new Set<string>(),
     threadInfoSection: new Set<string>(),
+    needsYouSource: new Set<string>(),
     threadCompanion: new Set<string>(),
     threadView: new Set<string>(),
     threadAction: new Set<string>(),
@@ -1009,6 +1013,17 @@ export function collectPluginAppRegistrations(
             : { order: registration.order }),
           component: requireComponent(kind, registration.component),
         });
+      },
+      experimental_needsYouSource(registration) {
+        const kind = "slots.experimental_needsYouSource";
+        const id = requireSlotId(kind, registration?.id);
+        requireUniqueId(kind, seenIds.needsYouSource, id);
+
+        if (typeof registration.useItems !== "function") {
+          throw new Error(`${kind}: "useItems" must be a function`);
+        }
+
+        collected.needsYouSources.push({ id, useItems: registration.useItems });
       },
       experimental_threadCompanion(registration) {
         const kind = "slots.experimental_threadCompanion";

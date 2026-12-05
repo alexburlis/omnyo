@@ -315,3 +315,6 @@ icons, which need 3:1.
 - A mark signals work waiting on the owner. A space or tool has one amber count, or red when an item failed. A project has one amber or red dot. Other counts appear in tooltips and the launcher.
 - The Agents list leads with Needs you, Failed and Running. Section headings have plain counts. Five running chats show before the option to reveal the rest. Needs-you rows show the ask on a second line.
 - On macOS, ⌘1 shows All projects, ⌘2 to ⌘9 select the first eight projects, ⌥⌘1 to ⌥⌘4 open spaces, and ⇧⌘L opens Tools.
+
+- Each space remembers its last route. Selecting a project keeps that scope across spaces. The project name leads the window title and appears as a removable chip in the sidebar. The scope ring and sidebar top rule share the project colour. Scoped thread rows reserve a leading indicator for failures.
+- The status-bar bell opens Needs you. Its counts are global and a single dot marks waiting work, red for failures. The page groups agent asks, failed chats, mentions, reviews and tool actions. It has a space filter, archive and undo, and a Recent tab for notification history.

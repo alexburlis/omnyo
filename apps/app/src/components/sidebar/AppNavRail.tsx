@@ -1,6 +1,5 @@
 import {
   forwardRef,
-  useEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -40,7 +39,6 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useIsSidebarFramed, useSidebar } from "@/components/ui/sidebar.js";
-import { useRouteState } from "@/hooks/useRouteState";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
   useAppCommandShortcut,
@@ -53,11 +51,7 @@ import {
   MACOS_WINDOW_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import {
-  getPluginPanelRoutePluginId,
-  getRootComposeRoutePath,
-  getSettingsRoutePath,
-} from "@/lib/route-paths";
+import { getPluginPanelRoutePluginId } from "@/lib/route-paths";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
   FRAMED_RAIL_BOTTOM_SPACING_CLASS,
@@ -72,6 +66,10 @@ import {
   useSetSidebarScope,
   useSidebarScope,
   type SidebarScope,
+  useSidebarSpaceRoutes,
+  sidebarSpaceForPath,
+  sidebarSpaceRoute,
+  type SidebarSpace,
 } from "./sidebarScope";
 import { SidebarNavigationCustomize } from "./SidebarNavigationCustomize";
 import {
@@ -96,11 +94,7 @@ import {
 } from "./useRailOverflow";
 import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
-import {
-  TEAM_CHAT_PLUGIN_ID,
-  TEAM_CHAT_ROUTE_PATH,
-  useIsChatOnlyMember,
-} from "@/lib/team";
+import { useIsChatOnlyMember } from "@/lib/team";
 import { useAtom } from "jotai";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
@@ -115,7 +109,6 @@ import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
-import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 export interface NavRailCustomizeState {
   isOpen: boolean;
@@ -422,7 +415,6 @@ export function AppNavRail({
   const location = useLocation();
   const navigate = useNavigate();
   const isChatOnlyMember = useIsChatOnlyMember();
-  const { isThreadView } = useRouteState();
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const isFramed = useIsSidebarFramed();
@@ -432,6 +424,7 @@ export function AppNavRail({
 
   const catalog = useProjectRailCatalog();
   const sidebarScope = useSidebarScope();
+  const spaceRoutes = useSidebarSpaceRoutes();
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
@@ -479,37 +472,12 @@ export function AppNavRail({
   );
 
   const isHomeActive =
+    sidebarSpaceForPath(location.pathname) === "agents" &&
     isAppMode &&
     getPluginPanelRoutePluginId(location.pathname) === null &&
     (activeItemId === null || activeItemId === NEW_THREAD_NAVIGATION_ITEM_ID);
 
   const currentRoutePath = `${location.pathname}${location.search}${location.hash}`;
-
-  const pluginListQuery = usePluginList({ enabled: true });
-
-  const teamChatDisabled =
-    pluginListQuery.data !== undefined &&
-    !pluginListQuery.data.plugins.some(
-      (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID && plugin.enabled,
-    );
-
-  const defaultMemberHomePath = teamChatDisabled
-    ? getSettingsRoutePath("machines")
-    : TEAM_CHAT_ROUTE_PATH;
-
-  const home = useRef({
-    path: isHomeActive
-      ? currentRoutePath
-      : isChatOnlyMember
-        ? defaultMemberHomePath
-        : getRootComposeRoutePath(),
-    isThread: isHomeActive && isThreadView,
-  });
-
-  useEffect(() => {
-    if (isHomeActive)
-      home.current = { path: currentRoutePath, isThread: isThreadView };
-  }, [currentRoutePath, isHomeActive, isThreadView]);
 
   const isArranging = customize.isOpen && !isCompactViewport;
 
@@ -518,34 +486,41 @@ export function AppNavRail({
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
 
-  const openAgents = () => {
+  const openSpace = (space: SidebarSpace, scope = sidebarScope) => {
     if (!isThreadListShowing) setSidebarOpen(true);
+    const route = sidebarSpaceRoute(space, spaceRoutes, scope);
 
-    const previous = isHomeActive
-      ? { path: currentRoutePath, isThread: isThreadView }
-      : home.current;
-
-    if (previous.path === currentRoutePath) return;
-
-    void navigate(previous.path, {
-      state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
-    });
+    if (route !== currentRoutePath)
+      void navigate(route, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
   };
 
   const selectScope = (scope: SidebarScope) => {
     setSidebarScope(scope);
-    openAgents();
+    const activeSpace = sidebarSpaceForPath(location.pathname);
+
+    if (activeSpace !== null) openSpace(activeSpace, scope);
+    else if (getPluginPanelRoutePluginId(location.pathname) === null)
+      openSpace("agents", scope);
   };
+
+  const agentsCounts =
+    sidebarScope.kind === "inbox"
+      ? catalog.inbox
+      : (catalog.entries.find(
+          ({ project }) => project.id === sidebarScope.projectId,
+        )?.counts ?? { needs: 0, failed: 0, running: 0 });
 
   const spaces = [
     ...(!isChatOnlyMember
-      ? [{ id: "agents", label: "Agents", item: undefined }]
+      ? [{ id: "agents" as const, label: "Agents", item: undefined }]
       : []),
-    ...[
-      { id: "team", label: "Team", key: "team-chat/chat" },
-      { id: "work", label: "Work", key: "tasks/tasks" },
-      { id: "canvas", label: "Canvas", key: CANVAS_NAVIGATION_ITEM_ID },
-    ].flatMap((space) => {
+    ...(
+      [
+        { id: "team", label: "Team", key: "team-chat/chat" },
+        { id: "work", label: "Work", key: "tasks/tasks" },
+        { id: "canvas", label: "Canvas", key: CANVAS_NAVIGATION_ITEM_ID },
+      ] as const
+    ).flatMap((space) => {
       const item = items.find((candidate) => candidate.id === space.key);
 
       return item &&
@@ -641,15 +616,15 @@ export function AppNavRail({
                 label={space.label}
                 item={space.item}
                 agentsActive={isHomeActive}
-                agentsCounts={catalog.inbox}
+                agentsCounts={agentsCounts}
                 badge={
                   space.id === "agents"
-                    ? railAttentionBadge(catalog.inbox)
+                    ? railAttentionBadge(agentsCounts)
                     : space.id === "team"
                       ? badges.get("team-chat/chat")
                       : undefined
                 }
-                onOpenAgents={openAgents}
+                onOpenSpace={openSpace}
               />
             ))}
           </div>

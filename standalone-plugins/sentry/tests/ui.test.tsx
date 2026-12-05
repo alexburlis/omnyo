@@ -901,3 +901,52 @@ beforeEach(() => {
     runtime.dispose();
   };
 });
+
+it("keeps host project scope on the real Sentry view and excludes other project issues", async () => {
+  const ownRoute = route();
+  const otherRoute = { ...route(), id: "other", projectId: "proj_other", name: "Other" };
+  const ownIssue = { ...incident("301"), title: "Scoped issue", matchedRouteIds: [ownRoute.id] };
+
+  const otherIssue = {
+    ...incident("302"),
+    title: "Other project issue",
+    matchedRouteIds: [otherRoute.id],
+  };
+
+  const props = inboxViewProps(
+    {
+      ...status,
+      routes: [ownRoute, otherRoute],
+      incidents: [ownIssue, otherIssue],
+      badge: { ...status.badge, count: 2 },
+      projectIssueCounts: [
+        { projectId: "proj_app", count: 1 },
+        { projectId: "proj_other", count: 1 },
+      ],
+    },
+    {
+      snapshot: {
+        targetsLoaded: true,
+        targets: {
+          projects: [
+            { id: "proj_app", name: "App" },
+            { id: "proj_other", name: "Other" },
+          ],
+          hosts: [],
+        },
+      },
+    },
+  );
+
+  render(<SentryView {...props} scopeProjectId="proj_app" />);
+  expect(await screen.findByText("Scoped issue")).toBeTruthy();
+  expect(screen.queryByText("Other project issue")).toBeNull();
+  expect(screen.getByLabelText("Project scope: App")).toBeTruthy();
+
+  const projectFilter = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Filter Omnyo project",
+  });
+
+  expect(projectFilter.disabled).toBe(true);
+  expect(projectFilter.value).toBe("proj_app");
+});

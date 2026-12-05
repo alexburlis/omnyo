@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { atom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import {
   matchPath,
@@ -237,4 +237,116 @@ export function useSidebarScopeFollowsLocation(): void {
       projectId: locationProjectId,
     });
   }, [catalog, keepsScope, locationKey, locationProjectId, store, stored]);
+}
+
+export type SidebarSpace = "agents" | "team" | "work" | "canvas";
+
+export type SidebarSpaceRoutes = Partial<Record<SidebarSpace, string>>;
+
+const SPACE_BASE_ROUTES = {
+  agents: "/",
+  team: "/plugins/team-chat/chat",
+  work: "/plugins/tasks/tasks",
+  canvas: "/plugins/canvas/p",
+} as const;
+
+export function sidebarSpaceForPath(path: string): SidebarSpace | null {
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+
+  for (const space of ["team", "work", "canvas"] as const) {
+    const base = SPACE_BASE_ROUTES[space];
+
+    if (pathname === base || pathname.startsWith(`${base}/`)) return space;
+  }
+
+  return pathname === "/" || /^\/(?:projects|threads)(?:\/|$)/u.test(pathname)
+    ? "agents"
+    : null;
+}
+
+function isSpaceRoutes(value: unknown): value is SidebarSpaceRoutes {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+
+  return Object.entries(value).every(
+    ([space, path]) =>
+      Object.hasOwn(SPACE_BASE_ROUTES, space) &&
+      typeof path === "string" &&
+      sidebarSpaceForPath(path) === space,
+  );
+}
+
+const spaceRoutesAtom = atomWithStorage<SidebarSpaceRoutes>(
+  "omnyo.sidebar.spaceRoutes",
+  {},
+  createJsonLocalStorage(isSpaceRoutes),
+  { getOnInit: true },
+);
+
+const lastSidebarSpaceAtom = atom<SidebarSpace>("agents");
+
+export function sidebarSpaceRoute(
+  space: SidebarSpace,
+  routes: SidebarSpaceRoutes,
+  scope: SidebarScope,
+): string {
+  const remembered = routes[space] ?? SPACE_BASE_ROUTES[space];
+
+  if (space !== "canvas" || scope.kind !== "project") return remembered;
+  const base = `${SPACE_BASE_ROUTES.canvas}/${encodeURIComponent(scope.projectId)}`;
+  const pathname = remembered.split(/[?#]/, 1)[0] ?? "";
+
+  return pathname === base || pathname.startsWith(`${base}/`)
+    ? remembered
+    : base;
+}
+
+export function useSidebarSpaceRoutes() {
+  const location = useLocation();
+  const [routes, setRoutes] = useAtom(spaceRoutesAtom);
+  const setLast = useSetAtom(lastSidebarSpaceAtom);
+  const space = sidebarSpaceForPath(location.pathname);
+  const path = `${location.pathname}${location.search}${location.hash}`;
+  useEffect(() => {
+    if (space === null) return;
+    setLast(space);
+    setRoutes((current) =>
+      current[space] === path ? current : { ...current, [space]: path },
+    );
+  }, [path, setLast, setRoutes, space]);
+
+  return routes;
+}
+
+export function useSidebarContentPathname(): string {
+  const { pathname } = useLocation();
+  const lastSpace = useAtomValue(lastSidebarSpaceAtom);
+  const routes = useAtomValue(spaceRoutesAtom);
+
+  return pathname === "/needs-you"
+    ? (routes[lastSpace] ?? SPACE_BASE_ROUTES[lastSpace]).split(/[?#]/, 1)[0]!
+    : pathname;
+}
+
+export function useSidebarScopedProject() {
+  const scope = useSidebarScope();
+  const catalog = useLoadedSidebarCatalog();
+
+  return scope.kind === "inbox"
+    ? null
+    : ([
+        ...(catalog?.projects ?? []),
+        ...(catalog ? [catalog.personalProject] : []),
+      ].find((project) => project.id === scope.projectId) ?? null);
+}
+
+export function scopedWindowTitle(
+  title: string,
+  projectName: string | null,
+): string {
+  return projectName &&
+    title !== projectName &&
+    !title.startsWith(`${projectName} · `)
+    ? `${projectName} · ${title}`
+    : title;
 }

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { useEffect, useState } from "react";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  within,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type {
@@ -34,6 +40,7 @@ const {
   useComposer,
   useComposers,
   useRealtime,
+  usePluginResource,
   useRealtimeConnectionState,
   useRpc,
   useSdk,
@@ -2479,4 +2486,69 @@ describe("thread actions menu fake", () => {
     fireEvent.click(slot.getByRole("menuitem", { name: "Pin" }));
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+it("releases a resource cache only after its final slot stops holding the scope", async () => {
+  const resourceScope = {};
+  const load = vi.fn(async () => "cached value");
+
+  function Resource() {
+    const resource = usePluginResource({
+      key: ["scope-cleanup"],
+      staleTime: Infinity,
+      load,
+    });
+
+    return <output>{resource.data ?? "loading"}</output>;
+  }
+
+  const options = { resourceScope };
+  const first = renderSlot({ component: Resource }, {}, options);
+  await first.findByText("cached value");
+
+  const keeper = renderSlot(
+    { component: () => <span>Keeper</span> },
+    {},
+    options,
+  );
+
+  first.lifecycle.unmount();
+  const revisit = renderSlot({ component: Resource }, {}, options);
+  await revisit.findByText("cached value");
+  expect(load).toHaveBeenCalledTimes(1);
+  revisit.lifecycle.unmount();
+  keeper.lifecycle.unmount();
+  keeper.lifecycle.unmount();
+  const next = renderSlot({ component: Resource }, {}, options);
+
+  try {
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await next.findByText("cached value");
+  } finally {
+    next.lifecycle.unmount();
+  }
+});
+
+it("clears resource garbage-collection timers after the final consumer unmounts", async () => {
+  function Resource() {
+    const resource = usePluginResource({
+      key: ["scope-timer-cleanup"],
+      load: async () => "ready",
+    });
+
+    return <output>{resource.data ?? "loading"}</output>;
+  }
+
+  const slot = renderSlot({ component: Resource }, {});
+  await slot.findByText("ready");
+  vi.useFakeTimers();
+
+  try {
+    slot.lifecycle.unmount();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    slot.lifecycle.unmount();
+    vi.useRealTimers();
+  }
 });

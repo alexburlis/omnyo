@@ -119,6 +119,21 @@ empty adjacent banner only to publish its composer suggestion. Git uses the
 attached row for its changes tray. Before stabilization, decide whether
 additional placements are needed and who owns chip sizing.
 
+## Project scope and Needs you
+
+`experimental_useScope()` returns `{ projectId }` from the shared rail. A
+null project means All projects. The frontend test harness accepts a
+`projectScope` fixture.
+
+`app.slots.experimental_needsYouSource({ id, useItems })` contributes items
+the owner must handle. The host groups them by kind and filters them by space.
+Return items from every project so the bell can count the whole inbox. Give
+each item a stable ID, an Open action and an asynchronous dismiss operation
+that returns its undo operation. Include at most two extra actions.
+
+Before stabilization, review ID lifetime across refreshes and the handling of
+items that become relevant again after dismissal.
+
 ## Thread inspector
 
 `experimental_useThreadInspector()` returns the open state and active tab for the

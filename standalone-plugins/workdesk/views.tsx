@@ -1,3 +1,4 @@
+import { useWorkdeskNeedsYouItems } from "./needs-you";
 import React, {
   useCallback,
   useEffect,
@@ -1275,6 +1276,10 @@ function GlobalDrawer() {
   );
 }
 export default definePluginApp((app) => {
+  app.slots.experimental_needsYouSource({
+    id: "open-actions",
+    useItems: useWorkdeskNeedsYouItems,
+  });
   app.slots.navPanel({
     id: "overview",
     title: "Workdesk",

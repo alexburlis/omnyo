@@ -300,6 +300,25 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         experimental: true,
       },
       {
+        id: "needs-you",
+        title: "Needs you",
+        summary: "Add items for the owner to handle. With this, a plugin can:",
+        bullets: [
+          "Group mentions, reviews and other actions with the app inbox",
+          "Open, archive and restore its own items",
+          "Read the rail project scope for its own pages",
+        ],
+        apiSymbols: [
+          "PluginAppSlots.experimental_needsYouSource",
+          "ExperimentalNeedsYouSourceRegistration",
+          "ExperimentalNeedsYouItem",
+          "experimental_useScope",
+          "ExperimentalProjectScope",
+        ],
+        firstParty: ["Team Chat", "Workdesk"],
+        experimental: true,
+      },
+      {
         id: "thread-inspector",
         title: "Thread inspector",
         summary:

@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { SidebarScopeHeader } from "./SidebarScopeHeader";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { isThreadRead } from "@omnyo/client-core";
@@ -100,7 +101,8 @@ interface AppSidebarProps {
 
 function getThreadRouteThreadId(pathname: string): string | null {
   return (
-    matchPath(PROJECTLESS_THREAD_DETAIL_ROUTE_PATH, pathname)?.params.threadId ??
+    matchPath(PROJECTLESS_THREAD_DETAIL_ROUTE_PATH, pathname)?.params
+      .threadId ??
     matchPath(THREAD_DETAIL_ROUTE_PATH, pathname)?.params.threadId ??
     null
   );
@@ -329,6 +331,7 @@ export function AppSidebar({
           )
         }
       />
+      <SidebarScopeHeader />
       {isChatOnlyMember ? null : <PluginSidebarEntry />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {isChatOnlyMember ? (

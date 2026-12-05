@@ -45,6 +45,7 @@ interface ChannelTimelineProps {
   channelTopic?: string | null;
   isDm?: boolean;
   lastReadSeq: number;
+  individuallyReadMessageIds?: readonly string[];
   highlightMessageId: string | null;
   hasMore: boolean;
   loadingMore: boolean;
@@ -892,6 +893,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
   channelTopic,
   isDm,
   lastReadSeq,
+  individuallyReadMessageIds,
   highlightMessageId,
   hasMore,
   loadingMore,
@@ -1013,12 +1015,20 @@ export const ChannelTimeline = memo(function ChannelTimeline({
     }
   }, [currentUserId, highlightMessageId, messages]);
 
+  const individuallyRead = useMemo(
+    () => new Set(individuallyReadMessageIds),
+    [individuallyReadMessageIds],
+  );
+
   const firstUnreadId = useMemo(
     () =>
       messages.find(
-        (m) => m.seq > lastReadSeq && m.authorUserId !== currentUserId,
+        (m) =>
+          m.seq > lastReadSeq &&
+          m.authorUserId !== currentUserId &&
+          !individuallyRead.has(m.id),
       )?.id,
-    [messages, lastReadSeq, currentUserId],
+    [messages, lastReadSeq, currentUserId, individuallyRead],
   );
 
   const shouldVirtualize =

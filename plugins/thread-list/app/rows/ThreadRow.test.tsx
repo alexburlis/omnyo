@@ -233,6 +233,7 @@ function ThreadRowHarness({
 }
 
 interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
+  scopeProjectId?: string | null;
   thread?: PluginSidebarThread;
   hasComposerDraft?: boolean;
   hiddenDraftThreadIds?: string[];
@@ -247,6 +248,7 @@ interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
 
 function renderThreadRow({
   thread = createThread(),
+  scopeProjectId = null,
   hasComposerDraft = false,
   hiddenDraftThreadIds = [],
   shortcutKey,
@@ -264,6 +266,7 @@ function renderThreadRow({
     { component: ThreadRowHarness },
     { thread, projects, providers, ...harness },
     {
+      projectScope: { projectId: scopeProjectId },
       sidebarThreads: { threads: [thread], projects },
       providers: { providers },
       sidebarDraftThreadIds: [
@@ -1880,3 +1883,28 @@ it.each([0, 2])(
     ).toBe(true);
   },
 );
+
+it("omits leading state, unread, provider and project glyphs under a project scope", () => {
+  renderThreadRow({
+    thread: createThread({
+      isUnread: true,
+      experimental_work: makeSidebarWork("working"),
+    }),
+    scopeProjectId: "proj_app",
+  });
+  expect(document.querySelector("[data-sidebar-row-lead]")).toBeNull();
+  expect(
+    document.querySelector("[data-sidebar-thread-trailing-indicator]"),
+  ).toBeNull();
+  expect(document.querySelector("[data-sidebar-thread-provider]")).toBeNull();
+});
+
+it("keeps a red failed exclamation under a project scope", () => {
+  renderThreadRow({
+    thread: createThread({ experimental_work: makeSidebarWork("failed") }),
+    scopeProjectId: "proj_app",
+  });
+  const mark = document.querySelector("[data-sidebar-scoped-failure]");
+  expect(mark?.textContent).toBe("!");
+  expect(mark?.className).toContain("text-destructive");
+});

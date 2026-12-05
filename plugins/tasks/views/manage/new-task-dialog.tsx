@@ -1,3 +1,5 @@
+import { experimental_useScope } from "@omnyo/plugin-sdk/app";
+import { projectsInAppScope } from "../../shell/project-scope.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   TASK_PRIORITIES,
@@ -159,6 +161,7 @@ export function NewTaskDialog({
   const rpc = useTasksRpc();
   const navigation = useTasksNavigation();
   const projects = useProjects();
+  const { projectId: appProjectId } = experimental_useScope();
 
   const [draft, setDraft] = useState(() =>
     blankDraft(projectId, defaultStatus),
@@ -206,7 +209,7 @@ export function NewTaskDialog({
   }, [open]);
 
   const { title, description, status, priority, dueDate } = draft;
-  const projectList = projects.data ?? [];
+  const projectList = projectsInAppScope(projects.data ?? [], appProjectId);
 
   const project =
     projectList.find((entry) => entry.id === draft.projectId) ??

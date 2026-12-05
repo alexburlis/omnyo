@@ -184,6 +184,8 @@ export const experimental_useThreadGit = runtimeFunction(
   "experimental_useThreadGit",
 );
 
+export const experimental_useScope = runtimeFunction("experimental_useScope");
+
 export const experimental_useThreadInspector = runtimeFunction(
   "experimental_useThreadInspector",
 );

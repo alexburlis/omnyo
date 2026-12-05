@@ -316,6 +316,7 @@ type SlotPropsByName = {
   experimental_threadInfoSection: ComponentProps<
     ExperimentalThreadInfoSectionRegistration["component"]
   >;
+  experimental_needsYouSource: Record<never, never>;
   experimental_threadCompanion: ExperimentalThreadCompanionProps;
   experimental_threadView: PluginThreadViewProps;
   experimental_threadAction: PluginThreadActionItemInput<unknown>;
@@ -428,6 +429,7 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "isCompactViewport",
   ],
   experimental_threadInfoSection: ["threadId", "projectId"],
+  experimental_needsYouSource: [],
   experimental_threadCompanion: ["threadId", "projectId", "placement"],
   experimental_threadView: [
     "threadId",

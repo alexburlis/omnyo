@@ -1862,6 +1862,49 @@ export interface PluginThreadHeaderActionRegistration {
   component: ComponentType<PluginThreadHeaderActionProps>;
 }
 
+export interface ExperimentalProjectScope {
+  /** Null while All projects is selected. */
+  projectId: string | null;
+}
+
+export type ExperimentalNeedsYouSpace =
+  | "agents"
+  | "team"
+  | "work"
+  | "canvas"
+  | "tools";
+
+export type ExperimentalNeedsYouKind =
+  | "waiting"
+  | "failed"
+  | "mention"
+  | "review"
+  | "action"
+  | "comment";
+
+export interface ExperimentalNeedsYouItem {
+  /** Stable within this source until the item is handled. */
+  id: string;
+  space: ExperimentalNeedsYouSpace;
+  kind: ExperimentalNeedsYouKind;
+  title: string;
+  description?: string;
+  /** Null or omitted for items that span projects. */
+  projectId?: string | null;
+  since?: number;
+  open(): void;
+  /** Archive the item and return the operation that restores it. */
+  dismiss(): Promise<() => void | Promise<void>>;
+  /** The host displays the first two actions. */
+  actions?: readonly { label: string; run: () => void | Promise<void> }[];
+}
+
+export interface ExperimentalNeedsYouSourceRegistration {
+  id: string;
+  /** Return the owner's waiting items across all projects. */
+  useItems(): readonly ExperimentalNeedsYouItem[];
+}
+
 /** The inspector state of the thread that hosts the calling component. */
 export interface ExperimentalThreadInspectorState {
   open: boolean;
@@ -2796,6 +2839,10 @@ export interface PluginAppSlots {
   /** Add a section after Changes in the open thread's Info tab. */
   experimental_threadInfoSection(
     registration: ExperimentalThreadInfoSectionRegistration,
+  ): void;
+  /** Contribute items the owner must handle to Needs you. */
+  experimental_needsYouSource(
+    registration: ExperimentalNeedsYouSourceRegistration,
   ): void;
   /**
    * Show a live companion beside the open thread, in the title bar, or above
@@ -4949,6 +4996,8 @@ export interface PluginSdkApp {
    * and outside-thread contexts report { open: false, activeTab: null }.
    */
   experimental_useThreadInspector(): ExperimentalThreadInspectorState;
+  /** Read the project selected in the rail, shared across spaces. */
+  experimental_useScope(): ExperimentalProjectScope;
   /**
    * Omnyo's merge base branch picker for the thread that hosts the calling
    * component: the same control and branch loading Omnyo uses to choose what

@@ -88,6 +88,7 @@ import {
   type CheckoutState,
   type ExperimentalThreadGit,
   type ExperimentalThreadInspectorState,
+  type ExperimentalProjectScope,
   type ExperimentalThreadMergeBasePickerProps,
   type ExperimentalPermissionModePickerProps,
   type ExperimentalProviderModelPickerProps,
@@ -317,6 +318,7 @@ interface SlotEnv {
   checkoutState: CheckoutState;
   threadGit: ExperimentalThreadGit | null;
   threadInspector: ExperimentalThreadInspectorState;
+  projectScope: ExperimentalProjectScope;
 }
 
 /**
@@ -1423,17 +1425,41 @@ function captureClipboardWrites(
   return writes;
 }
 
-const resourceClients = new WeakMap<object, QueryClient>();
+interface TestResourceScope {
+  consumers: number;
+  client: QueryClient | null;
+}
+
+const resourceScopes = new WeakMap<object, TestResourceScope>();
+
+function retainResourceScope(key: object): () => void {
+  const scope = resourceScopes.get(key) ?? { consumers: 0, client: null };
+  scope.consumers += 1;
+  resourceScopes.set(key, scope);
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    scope.consumers -= 1;
+
+    if (scope.consumers > 0) return;
+    resourceScopes.delete(key);
+    const client = scope.client;
+    // Child query observers unsubscribe after the parent unmount guard.
+
+    if (client) queueMicrotask(() => client.clear());
+  };
+}
 
 const testPluginSdkApp = {
   usePluginResource<T>(options: PluginResourceOptions<T>) {
     const env = useSlotEnv("usePluginResource");
-    let client = resourceClients.get(env.resourceScope);
+    const scope = resourceScopes.get(env.resourceScope);
 
-    if (!client) {
-      client = new QueryClient();
-      resourceClients.set(env.resourceScope, client);
-    }
+    if (!scope) throw new Error("Plugin resource scope is not mounted");
+    const client = scope.client ?? new QueryClient();
+    scope.client = client;
 
     return usePluginResourceQuery(options, [env.pluginId], client);
   },
@@ -1674,6 +1700,7 @@ const testPluginSdkApp = {
     "experimental_useThreadInspector",
     "threadInspector",
   ),
+  experimental_useScope: slotPropHook("experimental_useScope", "projectScope"),
   experimental_ThreadMergeBasePicker: TestThreadMergeBasePicker,
   experimental_SourceCode: TestSourceCode,
   experimental_Diff: TestDiff,
@@ -2285,6 +2312,8 @@ export interface RenderSlotOptions<
   threadGit?: ExperimentalThreadGit | null;
   /** Inspector state reported to the plugin in this slot. */
   threadInspector?: ExperimentalThreadInspectorState;
+  /** What the shared rail currently scopes to for this slot. */
+  projectScope?: ExperimentalProjectScope;
   /**
    * Pull requests `experimental_useSidebarThreadPullRequest()` reports, keyed
    * by thread id. Omitted → every thread reports none.
@@ -3141,6 +3170,7 @@ export function renderSlot<
       open: false,
       activeTab: null,
     },
+    projectScope: options.projectScope ?? { projectId: null },
   };
 
   const releaseComposerOwnership = (): void => {
@@ -3151,9 +3181,16 @@ export function renderSlot<
     composerLog.suggestion = null;
   };
 
+  const releaseResourceScope = retainResourceScope(env.resourceScope);
+
+  const releaseSlotOwnership = (): void => {
+    releaseComposerOwnership();
+    releaseResourceScope();
+  };
+
   const renderSlotTree = (ui: ReactNode): ReactElement => (
     <SlotEnvContext.Provider value={env}>
-      <SlotLifecycleGuard onUnmount={releaseComposerOwnership}>
+      <SlotLifecycleGuard onUnmount={releaseSlotOwnership}>
         {ui}
       </SlotLifecycleGuard>
     </SlotEnvContext.Provider>
@@ -3161,7 +3198,14 @@ export function renderSlot<
 
   const Component = registration.component;
   const element = renderSlotTree(<Component {...props} />);
-  const result = render(element);
+  let result: RenderResult;
+
+  try {
+    result = render(element);
+  } catch (error) {
+    releaseSlotOwnership();
+    throw error;
+  }
 
   const rerenderSlot = (ui: ReactNode): void => {
     result.rerender(renderSlotTree(ui));
@@ -3205,7 +3249,12 @@ export function renderSlot<
 
   const unmountSlot = (): void => {
     if (!composerOwnership.active) return;
-    result.unmount();
+
+    try {
+      result.unmount();
+    } finally {
+      releaseSlotOwnership();
+    }
   };
 
   const behavior: RenderedSlotBehaviorDrivers = {

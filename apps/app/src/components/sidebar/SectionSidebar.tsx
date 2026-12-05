@@ -1,3 +1,4 @@
+import { SidebarScopeHeader } from "./SidebarScopeHeader";
 import type {
   ComponentProps,
   MouseEvent as ReactMouseEvent,
@@ -128,6 +129,7 @@ export function SectionSidebar({
       <SidebarTopReserveRow
         testId={`${testIdPrefix}-sidebar-top-reserve-row`}
       />
+      {testIdPrefix.startsWith("plugin-") ? <SidebarScopeHeader /> : null}
       <SidebarContent>
         <div className="min-w-0 px-2">{children}</div>
       </SidebarContent>

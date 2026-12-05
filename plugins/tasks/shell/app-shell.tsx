@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_matchesShortcutKey as matchesShortcutKey,
+  experimental_useScope,
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
+import { projectsInAppScope } from "./project-scope.js";
 import { useProjects } from "./data.js";
 import {
   parseTasksRoute,
@@ -21,6 +23,7 @@ import { NewProjectDialog } from "../views/manage/new-project-dialog.js";
 import { ManagePanel } from "../views/manage/manage-panel.js";
 import { EmptyState } from "../components/empty-state.js";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/components/ui/icon";
 import { TasksRefreshProvider } from "./refresh.js";
 
@@ -47,9 +50,11 @@ function hasOpenOverlay(): boolean {
 function RouteOutlet({
   route,
   boardUsable,
+  scopedProjectIds,
 }: {
   route: ResolvedTasksRoute;
   boardUsable: boolean;
+  scopedProjectIds?: readonly string[];
 }) {
   switch (route.kind) {
     case "all":
@@ -59,7 +64,12 @@ function RouteOutlet({
     case "manage":
       return <ManagePanel />;
     case "task":
-      return <TaskRouteView taskKey={route.taskKey} />;
+      return (
+        <TaskRouteView
+          taskKey={route.taskKey}
+          scopedProjectIds={scopedProjectIds}
+        />
+      );
     case "project":
       return route.view === "board" && boardUsable ? (
         <BoardView projectId={route.projectId} />
@@ -69,7 +79,13 @@ function RouteOutlet({
   }
 }
 
-function TaskRouteView({ taskKey }: { taskKey: string }) {
+function TaskRouteView({
+  taskKey,
+  scopedProjectIds,
+}: {
+  taskKey: string;
+  scopedProjectIds?: readonly string[];
+}) {
   const navigation = useTasksNavigation();
 
   const onCanonicalKey = useCallback(
@@ -88,6 +104,7 @@ function TaskRouteView({ taskKey }: { taskKey: string }) {
     <DetailView
       key={taskKey}
       taskKey={taskKey}
+      scopedProjectIds={scopedProjectIds}
       onCanonicalKey={onCanonicalKey}
       onBrowse={() => navigation.go({ kind: "all" })}
     />
@@ -101,7 +118,23 @@ function resolveRoute(route: TasksRoute): ResolvedTasksRoute {
 }
 
 function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
-  const route = resolveRoute(parseTasksRoute(subPath));
+  const unscopedRoute = resolveRoute(parseTasksRoute(subPath));
+  const { projectId: appProjectId } = experimental_useScope();
+  const projects = useProjects();
+
+  const scopedProjects =
+    projects.data === undefined
+      ? undefined
+      : projectsInAppScope(projects.data, appProjectId);
+
+  const route =
+    unscopedRoute.kind === "project" &&
+    appProjectId !== null &&
+    scopedProjects !== undefined &&
+    !scopedProjects.some((project) => project.id === unscopedRoute.projectId)
+      ? { kind: "all" as const }
+      : unscopedRoute;
+
   const tasksNavigation = useTasksNavigation();
 
   const navigation = useMemo<TasksNavigation>(
@@ -138,7 +171,6 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
 
     return () => observer.disconnect();
   }, []);
-  const projects = useProjects();
 
   const lastBrowseRouteRef = useRef<TasksRoute | null>(null);
   useEffect(() => {
@@ -202,7 +234,7 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
       <main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col">
         <TasksTopbar
           route={route}
-          projects={projects.data}
+          projects={scopedProjects}
           pagerScope={
             lastBrowseRouteRef.current === null
               ? null
@@ -230,8 +262,27 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
                 </Button>
               }
             />
+          ) : appProjectId !== null && projects.data === undefined ? (
+            projects.error ? (
+              <EmptyState
+                icon="AlertCircle"
+                tone="error"
+                title="Couldn’t load the project scope"
+                description={projects.error}
+              />
+            ) : (
+              <Skeleton className="m-4 h-24" />
+            )
           ) : (
-            <RouteOutlet route={route} boardUsable={boardUsable} />
+            <RouteOutlet
+              route={route}
+              boardUsable={boardUsable}
+              scopedProjectIds={
+                appProjectId === null
+                  ? undefined
+                  : scopedProjects?.map((project) => project.id)
+              }
+            />
           )}
         </div>
       </main>
