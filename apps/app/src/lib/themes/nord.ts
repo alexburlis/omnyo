@@ -14,6 +14,7 @@ export const nordThemeCss = `
   --warning: #d08770;
   --warning-text: #99543a;
   --attention: #ebcb8b;
+  --attention-text: #7d5d18;
   --success: #6f9655;
   --diff-added: #5e8a52;
   --diff-removed: #bf616a;
@@ -60,10 +61,11 @@ export const nordThemeCss = `
   --timeline-accent: #88c0d0;
   --file-accent: var(--timeline-accent);
   --destructive: #bf616a;
-  --destructive-text: #d6868d;
+  --destructive-text: #e2959c;
   --warning: #d08770;
   --warning-text: #e0a48f;
   --attention: #ebcb8b;
+  --attention-text: #ebcb8b;
   --success: #a3be8c;
   --diff-added: #a3be8c;
   --diff-removed: #bf616a;

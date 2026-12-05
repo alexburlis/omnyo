@@ -51,6 +51,10 @@ interface RouteNavigation {
 
 const RouteNavigationContext = createContext<RouteNavigation | null>(null);
 
+export function useOptionalRouteNavigation(): RouteNavigation | null {
+  return useContext(RouteNavigationContext);
+}
+
 const PluginDetailRouteNavigationContext = createContext<
   ((pluginId: string) => boolean) | null
 >(null);

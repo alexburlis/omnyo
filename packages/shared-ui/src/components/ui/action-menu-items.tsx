@@ -1,8 +1,17 @@
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "./icon";
-import { ContextMenuItem, ContextMenuSeparator } from "./context-menu";
-import { DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu";
-import { cn } from "../../lib/utils";
+import {
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "./context-menu";
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+} from "./dropdown-menu";
 
 export type ActionMenuSurface = "context" | "dropdown";
 
@@ -10,7 +19,9 @@ interface ActionMenuItemProps {
   children: ReactNode;
   variant?: "default" | "destructive";
   disabled?: boolean;
-  icon: IconName;
+  inset?: boolean;
+  icon?: IconName;
+  shortcut?: string;
   href?: string;
   onSelect?: (event: Event) => void;
   surface: ActionMenuSurface;
@@ -20,19 +31,33 @@ interface ActionMenuSeparatorProps {
   surface: ActionMenuSurface;
 }
 
+interface ActionMenuLabelProps {
+  children: ReactNode;
+  inset?: boolean;
+  surface: ActionMenuSurface;
+}
+
 export function ActionMenuItem({
   children,
   variant,
   disabled,
+  inset,
   icon,
+  shortcut,
   href,
   onSelect,
   surface,
 }: ActionMenuItemProps) {
+  const MenuShortcut =
+    surface === "context" ? ContextMenuShortcut : DropdownMenuShortcut;
+
   const content = (
     <>
-      <Icon name={icon} aria-hidden="true" />
+      {icon === undefined ? null : <Icon name={icon} aria-hidden="true" />}
       {children}
+      {shortcut === undefined ? null : (
+        <MenuShortcut aria-hidden="true">{shortcut}</MenuShortcut>
+      )}
     </>
   );
 
@@ -42,10 +67,8 @@ export function ActionMenuItem({
     return (
       <ContextMenuItem
         asChild={href !== undefined}
-        className={cn(
-          variant === "destructive" &&
-            "text-destructive focus:bg-destructive/15 focus:text-destructive data-[last-hovered]:bg-destructive/15 data-[last-hovered]:text-destructive",
-        )}
+        inset={inset}
+        variant={variant}
         disabled={disabled}
         onSelect={onSelect}
       >
@@ -57,6 +80,7 @@ export function ActionMenuItem({
   return (
     <DropdownMenuItem
       asChild={href !== undefined}
+      inset={inset}
       variant={variant}
       disabled={disabled}
       onSelect={onSelect}
@@ -71,5 +95,17 @@ export function ActionMenuSeparator({ surface }: ActionMenuSeparatorProps) {
     <ContextMenuSeparator />
   ) : (
     <DropdownMenuSeparator />
+  );
+}
+
+export function ActionMenuLabel({
+  children,
+  inset,
+  surface,
+}: ActionMenuLabelProps) {
+  return surface === "context" ? (
+    <ContextMenuLabel inset={inset}>{children}</ContextMenuLabel>
+  ) : (
+    <DropdownMenuLabel inset={inset}>{children}</DropdownMenuLabel>
   );
 }

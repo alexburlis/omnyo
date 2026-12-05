@@ -182,6 +182,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "menu-styles",
+      "type": "registry:ui"
+    },
+    {
       "name": "menubar",
       "type": "registry:ui"
     },
@@ -295,6 +299,10 @@
     },
     {
       "name": "resource-toolbar",
+      "type": "registry:ui"
+    },
+    {
+      "name": "responsive-context-menu",
       "type": "registry:ui"
     },
     {

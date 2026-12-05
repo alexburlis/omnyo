@@ -344,6 +344,14 @@ import {
 
 const OWNED_RUNTIME_STOP_TIMEOUT_MS = 6_000;
 
+function openDesktopExternalUrl(rawUrl: string): void {
+  const url = resolveDesktopExternalUrl(rawUrl);
+
+  if (url !== null) {
+    void shell.openExternal(url);
+  }
+}
+
 const OWNED_RUNTIME_KILL_TIMEOUT_MS = 1_000;
 
 const FOREIGN_RUNTIME_STOP_TIMEOUT_MS = 15_000;
@@ -1511,7 +1519,10 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
   registerApplicationRendererReloadShortcut(
     (browserWindow as BrowserWindow).webContents,
   );
-  registerDesktopContextMenu({ webContents: browserWindow.webContents });
+  registerDesktopContextMenu({
+    webContents: browserWindow.webContents,
+    openExternalUrl: openDesktopExternalUrl,
+  });
   browserWindow.on("enter-full-screen", () => {
     sendDesktopWindowStateChanged(browserWindow);
   });
@@ -3926,6 +3937,7 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
+    openExternalUrl: openDesktopExternalUrl,
     dispatchAppCommand({ command, hostWebContentsId }) {
       const browserWindow = BrowserWindow.getAllWindows().find(
         (candidate) => candidate.webContents.id === hostWebContentsId,
