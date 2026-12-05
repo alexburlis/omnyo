@@ -1,3 +1,4 @@
+import type { WorkspaceRole } from "@omnyo/domain";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -120,16 +121,24 @@ export function hasValidPendingInviteCookie(
   return true;
 }
 
+export function activeServerMemberRole(
+  db: Pick<RelayDb, "get">,
+  serverId: string,
+  userId: string,
+): "member" | "admin" | null {
+  const row = db.get<{ role: string } | undefined>(
+    sql`SELECT role FROM server_member WHERE server_id = ${serverId} AND user_id = ${userId} AND revoked_at IS NULL`,
+  );
+
+  return row?.role === "admin" || row?.role === "member" ? row.role : null;
+}
+
 export function isActiveServerMember(
   db: Pick<RelayDb, "get">,
   serverId: string,
   userId: string,
 ): boolean {
-  return (
-    db.get<{ present: number } | undefined>(
-      sql`SELECT 1 AS present FROM server_member WHERE server_id = ${serverId} AND user_id = ${userId} AND revoked_at IS NULL LIMIT 1`,
-    ) !== undefined
-  );
+  return activeServerMemberRole(db, serverId, userId) !== null;
 }
 
 export function hasAnyActiveServerMembership(
@@ -158,7 +167,7 @@ export interface MemberServerListing {
   handle: string;
   name: string;
   live: boolean;
-  role?: "member";
+  role?: "admin" | "member";
 }
 
 export async function listActiveMemberServers(
@@ -173,10 +182,11 @@ export async function listActiveMemberServers(
     subdomain: string;
     name: string;
     lastSeenAt: number | null;
+    role: "admin" | "member";
     credentialHash: string | null;
     revokedAt: number | null;
   }>(
-    sql`SELECT s.id, s.subdomain, s.name, s.last_seen_at AS lastSeenAt, s.credential_hash AS credentialHash, s.revoked_at AS revokedAt
+    sql`SELECT sm.role, s.id, s.subdomain, s.name, s.last_seen_at AS lastSeenAt, s.credential_hash AS credentialHash, s.revoked_at AS revokedAt
         FROM server_member sm
         INNER JOIN server s ON s.id = sm.server_id
         WHERE sm.user_id = ${userId} AND sm.revoked_at IS NULL AND s.revoked_at IS NULL`,
@@ -207,7 +217,7 @@ export async function listActiveMemberServers(
         handle,
         name: trimmed.length > 0 ? trimmed : handle,
         live,
-        role: "member" as const,
+        role: row.role,
       };
     }),
   );
@@ -215,7 +225,7 @@ export async function listActiveMemberServers(
 
 export interface ServerTeamMemberSummary {
   userId: string;
-  role: "owner" | "member";
+  role: WorkspaceRole;
   githubLogin: string | null;
   displayName: string;
   handle: string;
@@ -279,10 +289,11 @@ export function getServerTeamSnapshot(
     handle: string | null;
     joined_at: number;
     github_login: string | null;
+    role: "admin" | "member";
     user_name: string;
     user_image: string | null;
   }>(
-    sql`SELECT sm.user_id, sm.display_name, sm.handle, sm.joined_at, u.github_login, u.name AS user_name, u.image AS user_image
+    sql`SELECT sm.role, sm.user_id, sm.display_name, sm.handle, sm.joined_at, u.github_login, u.name AS user_name, u.image AS user_image
         FROM server_member sm
         INNER JOIN user u ON u.id = sm.user_id
         WHERE sm.server_id = ${serverId} AND sm.revoked_at IS NULL
@@ -326,7 +337,7 @@ export function getServerTeamSnapshot(
 
         return {
           userId: row.user_id,
-          role: "member" as const,
+          role: row.role,
           githubLogin: row.github_login,
           displayName:
             row.display_name?.trim() || row.user_name.trim() || handle,
@@ -736,6 +747,7 @@ export function acceptServerInviteAtomic(
           VALUES (${updated.server_id}, ${input.userId}, 'member', ${updated.created_by_user_id}, ${cleanDisplayName}, ${handleCheck.handle}, ${input.now}, NULL)
           ON CONFLICT(server_id, user_id) DO UPDATE SET
             revoked_at = NULL,
+            role = excluded.role,
             invited_by_user_id = excluded.invited_by_user_id,
             display_name = excluded.display_name,
             handle = excluded.handle,
@@ -773,11 +785,24 @@ export interface RevokedMemberResult {
   revokedMachineIds: string[];
 }
 
+export function updateServerMemberRole(
+  db: RelaySqlDb,
+  serverId: string,
+  userId: string,
+  role: "member" | "admin",
+): boolean {
+  return (
+    db.run(sql`UPDATE server_member SET role = ${role} WHERE server_id = ${serverId}
+    AND user_id = ${userId} AND revoked_at IS NULL`).changes === 1
+  );
+}
+
 export function revokeServerMember(
   db: RelaySqlDb,
   serverId: string,
   userId: string,
   now: number,
+  memberOnly = false,
 ): RevokedMemberResult {
   return db.transaction((tx) => {
     const memberChanges = tx.run(
@@ -785,6 +810,7 @@ export function revokeServerMember(
           SET revoked_at = ${now}
           WHERE server_id = ${serverId}
             AND user_id = ${userId}
+            AND (${memberOnly ? 1 : 0} = 0 OR role = 'member')
             AND revoked_at IS NULL`,
     ).changes;
 

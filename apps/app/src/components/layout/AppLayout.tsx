@@ -738,7 +738,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const teamMeQuery = useTeamMe();
 
   const isOwnerCommandsEnabled =
-    teamMeQuery.data?.role !== "member" &&
+    teamMeQuery.data?.role === "owner" &&
     !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
 
   usePluginSafeModeCommands({ enabled: isOwnerCommandsEnabled });

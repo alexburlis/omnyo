@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import {
   getThread,
   readThreadAttentionFacts,
@@ -173,7 +174,7 @@ describe("inbox turns on the real server", () => {
       await ownerSend(world, chat.id, "What is the current status?");
       const followup = await startSubmittedTurn(world, chat.id);
       const socket = createMockHubSocket();
-      harness.deps.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.deps.hub, socket, { kind: "thread-list" });
 
       await endTurn(world, followup, "completed");
 

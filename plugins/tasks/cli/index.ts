@@ -1,10 +1,12 @@
 import { resolve } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   PluginCliError,
   cliCommand,
   defineCli,
   type PluginApi,
   type PluginCliContext,
+  type PluginCliRegistration,
   experimental_cliJsonOption,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
@@ -742,17 +744,40 @@ function groupCommand(
   });
 }
 
+function registerCliWithActor(
+  api: PluginApi,
+  actors: AsyncLocalStorage<WorkActor>,
+  registration: PluginCliRegistration,
+): void {
+  api.cli.register({
+    ...registration,
+    run(argv, ctx) {
+      return actors.run(cliActor(api, ctx), () => registration.run(argv, ctx));
+    },
+  });
+}
+
 export function registerTasksCli(
   api: PluginApi,
   store: TasksApiStore,
   status: PluginStatus,
 ): void {
+  const actors = new AsyncLocalStorage<WorkActor>();
+
   const domain: TasksDomain = {
     handlers: registerHandlers(api, store),
-    actor: cliActor(api),
+    get actor() {
+      const actor = actors.getStore();
+
+      if (!actor) throw new Error("Tasks CLI actor is unavailable");
+
+      return actor;
+    },
   };
 
-  api.cli.register(
+  registerCliWithActor(
+    api,
+    actors,
     defineCli({
       name: "tasks",
       summary:

@@ -75,6 +75,8 @@ function setupContext(context: PluginCliContext) {
 
   return {
     experimental_caller: { kind: "client" } as const,
+    callerSurface: context.callerSurface ?? ("cli" as const),
+    experimental_callerUser: context.experimental_callerUser ?? null,
     experimental_signal: context.signal ?? new AbortController().signal,
   };
 }

@@ -378,7 +378,10 @@ it("deactivates incompatible overlays on a core update and refuses machine crede
   expect((await app.request("/assets/b.js")).status).toBe(200);
 
   const response = await app.request("/api/v1/system/web-update", {
-    headers: { "x-omnyo-gate-auth": "machine" },
+    headers: {
+      "x-omnyo-gate-user-role": "owner",
+      "x-omnyo-gate-auth": "machine",
+    },
   });
 
   expect(response.status).toBe(403);

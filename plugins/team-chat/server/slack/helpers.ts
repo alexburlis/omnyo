@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../../contract-shared";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type {
@@ -12,7 +13,7 @@ export interface ExtendedProfileRow {
   handle: string;
   display_name: string;
   avatar_url: string | null;
-  role: "owner" | "member";
+  role: TeamChatRole;
   updated_at: number;
   revoked_at: number | null;
   source: TeamProfileSource;
@@ -41,7 +42,7 @@ export function isChannelAudienceLocked(
 export function canViewerSeeProfile(
   db: Database.Database,
   viewerUserId: string,
-  viewerRole: "owner" | "member",
+  viewerRole: TeamChatRole,
   profileUserId: string,
 ): boolean {
   const row = prepareCached<[string], { source: string }>(
@@ -84,7 +85,7 @@ export function canViewerSeeProfile(
 export function listVisibleProfiles(
   db: Database.Database,
   viewerUserId: string,
-  viewerRole: "owner" | "member",
+  viewerRole: TeamChatRole,
 ): TeamProfile[] {
   const rows = prepareCached<[], ExtendedProfileRow>(
     db,
@@ -165,7 +166,7 @@ export function listVisibleProfiles(
 
 export function computeShowSlackImportOffer(
   db: Database.Database,
-  callerRole: "owner" | "member",
+  callerRole: TeamChatRole,
 ): boolean {
   if (callerRole !== "owner") {
     return false;

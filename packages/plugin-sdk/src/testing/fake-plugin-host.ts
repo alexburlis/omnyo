@@ -65,7 +65,10 @@ import {
   validateSettingsUpdate,
   type NormalizedPluginProviderDeclaration,
 } from "../internal/host-policy.js";
-import { OMNYO_HTTP_CALLER_USER_CONTEXT_KEY } from "../plugin-helpers.js";
+import {
+  OMNYO_HTTP_CALLER_USER_CONTEXT_KEY,
+  OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY,
+} from "../plugin-helpers.js";
 import type {
   PluginApi,
   PluginAgentConfiguration,
@@ -129,6 +132,7 @@ import type {
   PluginThreadEventPayloads,
   PluginUi,
   PluginRpcError,
+  ExperimentalPluginCallerSurface,
   ExperimentalPluginRpcCaller,
   ExperimentalPluginRpcCallerUser,
   ExperimentalPluginRpcHandlerContext,
@@ -433,6 +437,7 @@ export interface FakePluginBehaviorDrivers {
     input?: unknown,
     options?: {
       experimental_caller?: ExperimentalPluginRpcCaller;
+      callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       signal?: AbortSignal;
     },
@@ -442,6 +447,7 @@ export interface FakePluginBehaviorDrivers {
     input?: unknown,
     options?: {
       experimental_caller?: ExperimentalPluginRpcCaller;
+      callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       signal?: AbortSignal;
       schema?: { parse(value: unknown): T };
@@ -471,6 +477,7 @@ export interface FakePluginBehaviorDrivers {
     path: string,
     init?: RequestInit,
     options?: {
+      callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
     },
   ): Promise<Response>;
@@ -478,6 +485,10 @@ export interface FakePluginBehaviorDrivers {
   experimental_openWebSocket(
     path: string,
     init?: RequestInit,
+    options?: {
+      callerSurface?: ExperimentalPluginCallerSurface;
+      experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
+    },
   ): Promise<ExperimentalFakeWebSocketSession>;
   /**
    * Start a registered background service once, deterministically. `done`
@@ -2144,6 +2155,10 @@ function createFakePluginHostInternal(
             kind: "client",
           },
           experimental_callerUser: options.experimental_callerUser ?? null,
+          callerSurface:
+            options.experimental_caller?.kind === "plugin"
+              ? "plugin"
+              : (options.callerSurface ?? "cli"),
           experimental_signal:
             options.signal === undefined
               ? hostLifetime.signal
@@ -2250,6 +2265,11 @@ function createFakePluginHostInternal(
             );
           }
 
+          context.set(
+            OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY as never,
+            (options?.callerSurface ?? "cli") as never,
+          );
+
           return adoptHttpRouteResponse(await route.handler(context));
         } catch (error) {
           const message = errorMessage(error);
@@ -2268,7 +2288,7 @@ function createFakePluginHostInternal(
       return app.request(path, { ...init, method: normalizedMethod });
     },
 
-    async experimental_openWebSocket(path, init) {
+    async experimental_openWebSocket(path, init, options) {
       assertLive();
       const url = new URL(path, "http://plugin.test");
 
@@ -2293,6 +2313,8 @@ function createFakePluginHostInternal(
           request,
           url,
           headers: request.headers,
+          callerSurface: options?.callerSurface ?? "cli",
+          experimental_callerUser: options?.experimental_callerUser ?? null,
         });
 
         if (
@@ -2489,7 +2511,8 @@ function createFakePluginHostInternal(
                 }
               : undefined;
 
-          if ("thread" in payload && !filter(payload.thread.id, batch)) continue;
+          if ("thread" in payload && !filter(payload.thread.id, batch))
+            continue;
         }
 
         try {

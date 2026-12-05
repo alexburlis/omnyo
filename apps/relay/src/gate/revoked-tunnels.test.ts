@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-contract";
 import { request as httpRequest } from "node:http";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,7 +63,7 @@ function nextVisitorIp(): string {
 async function dial(host: string, credential: string) {
   const dialed = await openWs(h.port, {
     host,
-    path: "/__tunnel",
+    path: `/__tunnel?v=${PROTOCOL_VERSION}`,
     headers: { authorization: `Bearer ${credential}` },
   });
 

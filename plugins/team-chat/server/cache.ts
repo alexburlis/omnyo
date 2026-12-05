@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import type Database from "better-sqlite3";
 import type {
   ChannelBookmark,
@@ -389,7 +390,7 @@ export class TeamChatServerCache {
     return this.tableFlags;
   }
 
-  getShowSlackImportOffer(callerRole: "owner" | "member"): boolean {
+  getShowSlackImportOffer(callerRole: TeamChatRole): boolean {
     if (callerRole !== "owner") return false;
     this.ensureFresh();
 
@@ -404,7 +405,7 @@ export class TeamChatServerCache {
   }
 
   getLatestSlackImportStatus(
-    callerRole: "owner" | "member",
+    callerRole: TeamChatRole,
   ): "idle" | "scanned" | "running" | "completed" | "failed" | "cancelled" {
     if (callerRole !== "owner") return "idle";
     this.ensureFresh();
@@ -418,7 +419,7 @@ export class TeamChatServerCache {
 
   getVisibleProfiles(
     viewerUserId: string,
-    viewerRole: "owner" | "member",
+    viewerRole: TeamChatRole,
   ): TeamProfile[] {
     this.ensureFresh();
     const key = `${viewerRole}:${viewerUserId}`;
@@ -451,7 +452,7 @@ export class TeamChatServerCache {
 
   getBootstrap(
     viewerUserId: string,
-    viewerRole: "owner" | "member",
+    viewerRole: TeamChatRole,
     compute: () => CachedBootstrapPayload,
   ): CachedBootstrapPayload {
     this.ensureFresh();

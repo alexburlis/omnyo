@@ -62,12 +62,15 @@ function assertClientCaller(caller: { kind: string }, method: string): void {
 
 function assertOwnerClientCaller(
   caller: { kind: string },
-  callerUser: { userId: string; role: "owner" | "member" } | null | undefined,
+  callerUser:
+    | { userId: string; role: "owner" | "admin" | "member" }
+    | null
+    | undefined,
   method: string,
 ): void {
   assertClientCaller(caller, method);
 
-  if (callerUser?.role === "member") {
+  if (callerUser != null && callerUser.role !== "owner") {
     throw new Error(`omnyo-account/${method} requires owner privileges`);
   }
 }
@@ -153,7 +156,10 @@ export function registerAccountRpc(args: {
       return { login: logins.cancel(input.loginId) };
     },
     redeemCode: (input, context) => {
-      if (context.experimental_callerUser?.role === "member") {
+      if (
+        context.experimental_callerUser != null &&
+        context.experimental_callerUser.role !== "owner"
+      ) {
         throw new Error("omnyo-account/redeemCode requires owner privileges");
       }
 

@@ -11,7 +11,7 @@ export const teamProfileInputSchema = z.object({
   handle: z.string().min(1),
   displayName: z.string().min(1),
   avatarUrl: z.string().nullable().optional(),
-  role: z.enum(["owner", "member"]).optional(),
+  role: z.enum(["owner", "admin", "member"]).optional(),
 });
 
 export const teamProfileSourceSchema = z.enum([
@@ -32,7 +32,7 @@ export const teamProfileSchema = z.object({
   handle: z.string().min(1),
   displayName: z.string().min(1),
   avatarUrl: z.string().nullable(),
-  role: z.enum(["owner", "member"]),
+  role: z.enum(["owner", "admin", "member"]),
   revokedAt: z.number().int().nullable().optional(),
   source: teamProfileSourceSchema.optional(),
   claimState: slackClaimStateSchema.optional(),
@@ -277,7 +277,7 @@ export const slackIdentitySummarySchema = z.object({
 
 export const bootstrapOutputSchema = z.object({
   currentUserId: z.string(),
-  currentUserRole: z.enum(["owner", "member"]),
+  currentUserRole: z.enum(["owner", "admin", "member"]),
   channels: z.array(channelSummarySchema),
   archivedChannels: z.array(channelSummarySchema).optional(),
   profiles: z.array(teamProfileSchema),

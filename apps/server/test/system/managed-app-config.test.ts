@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -286,7 +287,7 @@ describe("Omnyo managed config", () => {
 
     const hub = new NotificationHub();
     const logger = createCountingLogger();
-    hub.subscribe(socket, { kind: "system" });
+    subscribeMockHubSocket(hub, socket, { kind: "system" });
 
     const reloader = await createOmnyoAppManagedConfigReloader({
       config,

@@ -1,6 +1,8 @@
 import type { VerifiedDesktopGrant } from "./desktop-session.js";
 
-export type MembershipRole = "owner" | "member";
+import type { WorkspaceRole as MembershipRole } from "@omnyo/domain";
+
+export type { MembershipRole };
 
 export type StreamBinding =
   | {

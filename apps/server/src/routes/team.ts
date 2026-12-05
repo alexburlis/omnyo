@@ -15,6 +15,7 @@ import {
 } from "@omnyo/db";
 import {
   publicApiRoutes,
+  teamRoleSchema,
   typedRoutes,
   type CreateTeamInviteResponse,
   type PublicApiSchema,
@@ -28,8 +29,13 @@ import { z } from "zod";
 import { ApiError } from "../errors.js";
 import {
   assertNotThreadCaller,
+  assertNotMachineGate,
   getRequestPrincipal,
   requireOwnerRole,
+  requireWorkspaceManager,
+  canManageMembers,
+  canRemoveTeamMember,
+  isWorkspaceOwner,
   type RequestPrincipal,
 } from "../request-context.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
@@ -43,7 +49,7 @@ const relayTeamSnapshotSchema = z.object({
   members: z.array(
     z.object({
       userId: z.string(),
-      role: z.enum(["owner", "member"]),
+      role: teamRoleSchema,
       githubLogin: z.string().nullable(),
       displayName: z.string(),
       handle: z.string(),
@@ -100,7 +106,7 @@ async function invokeConnectRpc(
   plugins: PluginService,
   method: string,
   input: unknown,
-  callerUser: { userId: string; role: "owner" | "member" } | null,
+  callerUser: RequestPrincipal | null,
 ): Promise<unknown> {
   const connectPlugin = findConnectPlugin(plugins);
 
@@ -152,7 +158,7 @@ async function callConnectTeamRelay(
     path: `/api/connect/team/${string}`;
     body?: unknown;
   },
-  callerUser: { userId: string; role: "owner" | "member" },
+  callerUser: RequestPrincipal,
 ): Promise<{ status: number; body: unknown }> {
   const result = await invokeConnectRpc(plugins, "teamRelay", args, callerUser);
 
@@ -420,7 +426,7 @@ async function trySyncTeamRoster(
   synced: boolean;
 }> {
   ensureLocalOwnerTeamMember(deps.db, {
-    ...(principal.role === "owner" && principal.relayUserId
+    ...(isWorkspaceOwner(principal) && principal.relayUserId
       ? { relayUserId: principal.relayUserId }
       : {}),
   });
@@ -470,7 +476,7 @@ async function trySyncTeamRoster(
 
     return {
       members: synced.members,
-      invites: principal.role === "owner" ? synced.invites : [],
+      invites: canManageMembers(principal) ? synced.invites : [],
       synced: true,
     };
   }
@@ -497,7 +503,7 @@ async function trySyncTeamRoster(
 
           return {
             members: synced.members,
-            invites: principal.role === "owner" ? synced.invites : [],
+            invites: canManageMembers(principal) ? synced.invites : [],
             synced: true,
           };
         }
@@ -520,21 +526,20 @@ function buildTeamMeResponse(
   principal: RequestPrincipal,
   connectPaired: boolean,
 ): TeamMeResponse {
-  const row =
-    principal.role === "owner"
-      ? ensureLocalOwnerTeamMember(deps.db, {
-          ...(principal.relayUserId
-            ? { relayUserId: principal.relayUserId }
-            : {}),
-        })
-      : (getTeamMember(deps.db, principal.userId) ??
-        upsertTeamMember(deps.db, {
-          userId: principal.userId,
-          relayUserId: principal.relayUserId ?? principal.userId,
-          role: "member",
-          displayName: "Member",
-          handle: `member-${principal.userId.slice(0, 6)}`,
-        }));
+  const row = isWorkspaceOwner(principal)
+    ? ensureLocalOwnerTeamMember(deps.db, {
+        ...(principal.relayUserId
+          ? { relayUserId: principal.relayUserId }
+          : {}),
+      })
+    : (getTeamMember(deps.db, principal.userId) ??
+      upsertTeamMember(deps.db, {
+        userId: principal.userId,
+        relayUserId: principal.relayUserId ?? principal.userId,
+        role: principal.role,
+        displayName: "Member",
+        handle: `member-${principal.userId.slice(0, 6)}`,
+      }));
 
   const members = listTeamMembers(deps.db);
 
@@ -548,7 +553,7 @@ function buildTeamMeResponse(
 
   return {
     userId: row.userId,
-    role: row.role,
+    role: principal.role,
     relayUserId: row.relayUserId,
     displayName: row.displayName,
     handle: row.handle,
@@ -556,10 +561,9 @@ function buildTeamMeResponse(
     githubLogin: row.githubLogin,
     onboardingCompletedAt: row.onboardingCompletedAt,
     workspaceName: getWorkspaceSettings(deps.db)?.name ?? "Team",
-    hasExecutionHost:
-      row.role === "owner"
-        ? true
-        : userHasExecutionHost(deps.db, principal.userId),
+    hasExecutionHost: isWorkspaceOwner(principal)
+      ? true
+      : userHasExecutionHost(deps.db, principal.userId),
     hasTeam: hasOtherMembers || teamChatEnabled,
     connectPaired,
   };
@@ -653,15 +657,14 @@ export function registerTeamRoutes(
     const paired = await isConnectPaired(plugins);
 
     if (paired) {
-      const existing =
-        principal.role === "owner"
-          ? getTeamMember(deps.db, LOCAL_OWNER_USER_ID)
-          : getTeamMember(deps.db, principal.userId);
+      const existing = isWorkspaceOwner(principal)
+        ? getTeamMember(deps.db, LOCAL_OWNER_USER_ID)
+        : getTeamMember(deps.db, principal.userId);
 
       const needsProfileSync =
         existing === undefined ||
-        (principal.role === "member" && existing.displayName === "Member") ||
-        (principal.role === "owner" &&
+        (!isWorkspaceOwner(principal) && existing.displayName === "Member") ||
+        (isWorkspaceOwner(principal) &&
           (existing.githubLogin === null || existing.displayName === "Owner"));
 
       const now = Date.now();
@@ -703,7 +706,7 @@ export function registerTeamRoutes(
 
     const paired = await isConnectPaired(plugins);
 
-    if (principal.role === "owner") {
+    if (isWorkspaceOwner(principal)) {
       ensureLocalOwnerTeamMember(deps.db, {
         ...(principal.relayUserId
           ? { relayUserId: principal.relayUserId }
@@ -716,7 +719,7 @@ export function registerTeamRoutes(
         upsertTeamMember(deps.db, {
           userId: principal.userId,
           relayUserId: principal.relayUserId ?? principal.userId,
-          role: "member",
+          role: principal.role,
           displayName: payload.displayName ?? "Member",
           handle: payload.handle ?? `member-${principal.userId.slice(0, 6)}`,
         });
@@ -727,7 +730,8 @@ export function registerTeamRoutes(
 
     if (
       paired &&
-      currentMember?.role === "member" &&
+      currentMember !== undefined &&
+      !isWorkspaceOwner(principal) &&
       (payload.displayName !== undefined || payload.handle !== undefined)
     ) {
       const relayResult = await callConnectTeamRelay(
@@ -775,7 +779,7 @@ export function registerTeamRoutes(
     const requireSync = context.req.query("requireSync") === "1";
 
     const principal = requireSync
-      ? requireOwnerRole(context, "sync team joins")
+      ? requireWorkspaceManager(context, "sync team joins")
       : getRequestPrincipal(context);
 
     const { members, invites } = await trySyncTeamRoster(
@@ -796,7 +800,7 @@ export function registerTeamRoutes(
 
   post(routes.createInvite, async (context, payload) => {
     assertNotThreadCaller(context, "create team invites");
-    const principal = requireOwnerRole(context, "create team invites");
+    const principal = requireWorkspaceManager(context, "create team invites");
 
     const relayResult = await callConnectTeamRelay(
       plugins,
@@ -862,7 +866,7 @@ export function registerTeamRoutes(
 
   post(routes.revokeInvite, async (context, payload) => {
     assertNotThreadCaller(context, "revoke team invites");
-    const principal = requireOwnerRole(context, "revoke team invites");
+    const principal = requireWorkspaceManager(context, "revoke team invites");
 
     const relayResult = await callConnectTeamRelay(
       plugins,
@@ -887,9 +891,59 @@ export function registerTeamRoutes(
     return context.json({ ok: true as const });
   });
 
+  post(routes.updateMemberRole, async (context, payload) => {
+    assertNotThreadCaller(context, "change team roles");
+    assertNotMachineGate(context, "change team roles");
+    const principal = requireOwnerRole(context, "change team roles");
+    const member = getTeamMember(deps.db, payload.userId);
+
+    if (!member) throw new ApiError(404, "not_found", "Team member not found");
+
+    if (isWorkspaceOwner(member) || member.userId === LOCAL_OWNER_USER_ID) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "The workspace owner role cannot be changed.",
+      );
+    }
+
+    const result = await callConnectTeamRelay(
+      plugins,
+      {
+        method: "POST",
+        path: "/api/connect/team/members/role",
+        body: {
+          userId: member.relayUserId ?? member.userId,
+          role: payload.role,
+        },
+      },
+      principal,
+    );
+
+    if (result.status !== 200)
+      throwForRelayFailure(
+        result.status,
+        result.body,
+        "Could not change member role",
+      );
+    const current = getTeamMember(deps.db, member.userId);
+
+    if (
+      current &&
+      current.membershipGeneration === member.membershipGeneration
+    ) {
+      upsertTeamMember(deps.db, { ...current, role: payload.role });
+    }
+
+    deps.hub.disconnectUser(member.userId, 4003, "membership_changed");
+    deps.hub.notifySystem(["team-changed"], { kind: "all" });
+
+    return context.json({ ok: true as const });
+  });
+
   post(routes.revokeMember, async (context, payload) => {
     assertNotThreadCaller(context, "revoke team members");
-    const principal = requireOwnerRole(context, "revoke team members");
+    const principal = requireWorkspaceManager(context, "revoke team members");
 
     if (payload.userId === LOCAL_OWNER_USER_ID) {
       throw new ApiError(
@@ -900,15 +954,26 @@ export function registerTeamRoutes(
     }
 
     const existing = getTeamMember(deps.db, payload.userId);
+
+    if (
+      !isWorkspaceOwner(principal) &&
+      !canRemoveTeamMember(principal, existing)
+    ) {
+      throw new ApiError(403, "forbidden", "Admins may remove members only.");
+    }
+
     const targetRelayId = existing?.relayUserId ?? payload.userId;
 
-    if (await isConnectPaired(plugins)) {
+    if (!isWorkspaceOwner(principal) || (await isConnectPaired(plugins))) {
       const relayResult = await callConnectTeamRelay(
         plugins,
         {
           method: "POST",
           path: "/api/connect/team/members/revoke",
-          body: { userId: targetRelayId },
+          body: {
+            userId: targetRelayId,
+            memberOnly: !isWorkspaceOwner(principal),
+          },
         },
         { userId: principal.userId, role: principal.role },
       );
@@ -968,7 +1033,7 @@ export function registerTeamRoutes(
     assertNotThreadCaller(context, "create a mobile pairing code");
     const principal = getRequestPrincipal(context);
 
-    if (principal.role === "member") {
+    if (!isWorkspaceOwner(principal)) {
       const relayResult = await callConnectTeamRelay(
         plugins,
         {

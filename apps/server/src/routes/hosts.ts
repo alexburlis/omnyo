@@ -41,10 +41,12 @@ import { ApiError } from "../errors.js";
 import { audienceForHost } from "../ws/audience.js";
 import {
   assertNotMachineGate,
+  canManageMachines,
   getRequestPrincipal,
   isMachineCredentialRequest,
   requireOwnerRole,
   type GateAuthHeaderReader,
+  type RequestPrincipal,
 } from "../request-context.js";
 import {
   listPublicHostsWithStatus,
@@ -110,6 +112,12 @@ function requireMutableHost(
   }
 
   return host;
+}
+
+function machineManagementScope(
+  principal: RequestPrincipal,
+): string | undefined {
+  return canManageMachines(principal) ? undefined : principal.userId;
 }
 
 function assertHostManagementAllowed(context: GateAuthHeaderReader): void {
@@ -186,11 +194,14 @@ export function registerHostRoutes(
     assertHostManagementAllowed(context);
     const principal = getRequestPrincipal(context);
 
-    if (principal.role !== "owner" && payload.machineProviderId !== "manual") {
+    if (
+      !canManageMachines(principal) &&
+      payload.machineProviderId !== "manual"
+    ) {
       throw new ApiError(
         403,
         "owner_required",
-        "Only the workspace owner can create cloud machines",
+        "Only a workspace owner or admin can create cloud machines",
       );
     }
 
@@ -296,7 +307,7 @@ export function registerHostRoutes(
 
   patch(routes.update, (context, payload) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
 
@@ -321,7 +332,7 @@ export function registerHostRoutes(
 
   patch(routes.updatePermissionCeiling, (context, payload) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
 
@@ -346,7 +357,7 @@ export function registerHostRoutes(
 
   patch(routes.updateAvailability, (context, payload) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
     setHostAvailability(deps, { availability: payload.availability, hostId });
@@ -358,7 +369,7 @@ export function registerHostRoutes(
 
   post(routes.retryUpdate, (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     const host = requireMutableHost(deps, hostId, ownerUserId);
 
@@ -385,7 +396,7 @@ export function registerHostRoutes(
 
   post(routes.reconcile, (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
     startMachineReconciliation(deps, hostId);
@@ -398,7 +409,7 @@ export function registerHostRoutes(
 
   post(routes.suspend, (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
     assertNotServerMachine(deps, hostId);
@@ -412,7 +423,7 @@ export function registerHostRoutes(
 
   post(routes.resume, (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
     assertNotServerMachine(deps, hostId);
@@ -426,7 +437,7 @@ export function registerHostRoutes(
 
   post(routes.retryCleanup, async (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     requireMutableHost(deps, hostId, ownerUserId);
     await retryMachineCleanup(deps, hostId);
@@ -436,7 +447,7 @@ export function registerHostRoutes(
 
   del(routes.delete, async (context) => {
     assertHostManagementAllowed(context);
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
     const hostId = context.req.param("id");
     const host = requireMutableHost(deps, hostId, ownerUserId);
 

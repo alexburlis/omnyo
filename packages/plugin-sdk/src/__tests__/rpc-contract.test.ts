@@ -4,6 +4,7 @@ import type { PluginRpcClient } from "../app-contract.js";
 import { createFakePluginHost } from "../testing/index.js";
 import {
   defineRpcContract,
+  type ExperimentalPluginCallerSurface,
   type ExperimentalPluginRpcHandlersWithContext,
   type PluginRpcHandlers,
 } from "../rpc-contract.js";
@@ -75,6 +76,7 @@ describe("schema-driven rpc contract", () => {
     expect(
       contextHandlers.ping(null, {
         experimental_caller: { kind: "plugin", pluginId: "other" },
+        callerSurface: "plugin",
         experimental_signal: new AbortController().signal,
       }),
     ).toEqual({ ok: true });
@@ -82,6 +84,36 @@ describe("schema-driven rpc contract", () => {
 });
 
 describe("RPC cancellation in the fake host", () => {
+  it("forwards trusted WebSocket caller context instead of supplied identity headers", async () => {
+    const { api, harness } = createFakePluginHost();
+    let caller: unknown;
+    api.http.experimental_websocket("/caller", (context) => {
+      caller = {
+        user: context.experimental_callerUser,
+        surface: context.callerSurface,
+      };
+
+      return {};
+    });
+    await harness.experimental_openWebSocket(
+      "/caller",
+      {
+        headers: {
+          "x-omnyo-gate-user-role": "owner",
+          "x-omnyo-app-surface": "desktop",
+        },
+      },
+      {
+        experimental_callerUser: { userId: "admin-id", role: "admin" },
+        callerSurface: "cli",
+      },
+    );
+    expect(caller).toEqual({
+      user: { userId: "admin-id", role: "admin" },
+      surface: "cli",
+    });
+    await harness.lifecycle.dispose();
+  });
   it.each(["caller", "host"] as const)(
     "aborts handlers when the %s lifetime ends",
     async (lifetime) => {
@@ -135,12 +167,18 @@ describe("RPC cancellation in the fake host", () => {
       {
         who: {
           input: z.null(),
-          output: z.object({ userId: z.string().nullable() }),
+          output: z.object({
+            userId: z.string().nullable(),
+            role: z.string().nullable(),
+            callerSurface: z.string(),
+          }),
         },
       },
       {
         who: (_input, context) => ({
           userId: context.experimental_callerUser?.userId ?? null,
+          role: context.experimental_callerUser?.role ?? null,
+          callerSurface: context.callerSurface,
         }),
       },
     );
@@ -160,10 +198,23 @@ describe("RPC cancellation in the fake host", () => {
     ]);
 
     const res = await harness.behavior.callRpc("who", null, {
-      experimental_callerUser: { userId: "u_1", role: "member" },
+      experimental_callerUser: { userId: "u_1", role: "admin" },
+      callerSurface: "app",
     });
 
-    expect(res).toEqual({ userId: "u_1" });
+    expect(res).toEqual({ userId: "u_1", role: "admin", callerSurface: "app" });
+    expectTypeOf<ExperimentalPluginCallerSurface>().toEqualTypeOf<
+      "app" | "cli" | "agent" | "plugin"
+    >();
+    await expect(harness.behavior.callRpc("who", null)).resolves.toMatchObject({
+      callerSurface: "cli",
+    });
+    await expect(
+      harness.behavior.callRpc("who", null, {
+        experimental_caller: { kind: "plugin", pluginId: "other" },
+        callerSurface: "app",
+      }),
+    ).resolves.toMatchObject({ callerSurface: "plugin" });
     await harness.lifecycle.dispose();
   });
 });

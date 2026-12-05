@@ -43,7 +43,7 @@ import {
 import type { DbConnection, DbTransaction } from "../connection.js";
 import type { DbQueryConnection } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
-import { audienceForUser } from "./audience.js";
+import { audienceForThread, audienceForUser } from "./audience.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 import {
   environments,
@@ -544,7 +544,7 @@ export function createThread(
     { behavior: "immediate" },
   );
 
-  const threadAudience = audienceForUser(thread.ownerUserId);
+  const threadAudience = audienceForThread(db, thread.id);
 
   notifier.notifyThread(id, ["thread-created"], threadAudience, {
     projectId: input.projectId,
@@ -2651,7 +2651,7 @@ function mutateThreadPinState(
     notifier.notifyThread(
       threadId,
       ["pin-state-changed"],
-      audienceForUser(result.thread.ownerUserId),
+      audienceForThread(db, result.thread.id),
       {
         projectId: result.thread.projectId,
       },
@@ -2824,7 +2824,7 @@ export function reorderPinnedThread({
       notifier.notifyThread(
         threadId,
         ["pin-state-changed"],
-        audienceForUser(reorderedThread.ownerUserId),
+        audienceForThread(db, reorderedThread.id),
         {
           projectId: reorderedThread.projectId,
         },
@@ -2918,7 +2918,7 @@ export function shelveThreadFamily(
       thread.id === mutation.thread.id
         ? ["shelf-state-changed", "read-state-changed"]
         : ["shelf-state-changed"],
-      audienceForUser(thread.ownerUserId),
+      audienceForThread(db, thread.id),
       { projectId: thread.projectId },
     );
   }
@@ -2952,7 +2952,7 @@ export function unshelveThreadFamily(
     notifier.notifyThread(
       thread.id,
       ["shelf-state-changed"],
-      audienceForUser(thread.ownerUserId),
+      audienceForThread(db, thread.id),
       {
         projectId: thread.projectId,
       },
@@ -3081,7 +3081,7 @@ export function reorderShelvedThread({
     notifier.notifyThread(
       thread.id,
       ["shelf-state-changed"],
-      audienceForUser(thread.ownerUserId),
+      audienceForThread(db, thread.id),
       {
         projectId: thread.projectId,
       },
@@ -3146,7 +3146,7 @@ export function clearPluginHomeThreads(
     notifier.notifyThread(
       thread.id,
       ["title-changed"],
-      audienceForUser(thread.ownerUserId),
+      audienceForThread(db, thread.id),
       {
         projectId: thread.projectId,
       },
@@ -3237,7 +3237,7 @@ export function updateThread(
   }
 
   if (updated && changes.length > 0) {
-    notifier.notifyThread(id, changes, audienceForUser(updated.ownerUserId), {
+    notifier.notifyThread(id, changes, audienceForThread(db, updated.id), {
       projectId: existing.projectId,
     });
   }
@@ -3410,14 +3410,17 @@ export function deleteThread(
 export function listThreadAncestors(
   db: DbQueryConnection,
   threadIds: readonly string[],
+  ownerUserId?: string,
 ): Array<{ threadId: string; ancestorIds: string[] }> {
   if (threadIds.length === 0) return [];
 
   const rows = db.all<{ id: string; parentId: string | null }>(sql`
     WITH RECURSIVE chain(id, parent_id) AS (
       SELECT id, parent_thread_id FROM threads WHERE ${inArray(threads.id, [...threadIds])}
+        ${ownerUserId === undefined ? sql.empty() : sql`AND owner_user_id = ${ownerUserId}`}
       UNION
       SELECT t.id, t.parent_thread_id FROM threads t JOIN chain c ON t.id = c.parent_id
+      ${ownerUserId === undefined ? sql.empty() : sql`WHERE t.owner_user_id = ${ownerUserId}`}
     )
     SELECT id, parent_id AS parentId FROM chain
   `);
@@ -3447,6 +3450,7 @@ export function listThreadAncestors(
 }
 
 export interface ListThreadDescendantsOptions {
+  ownerUserId?: string;
   includeArchived: boolean;
   includeHidden: boolean;
 }
@@ -3467,10 +3471,12 @@ export function listThreadDescendants(
     WITH RECURSIVE tree(id, parent_id, archived, hidden) AS (
       SELECT id, parent_thread_id, archived_at IS NOT NULL, visibility = 'hidden' FROM threads
       WHERE ${inArray(threads.id, [...threadIds])} AND deleted_at IS NULL
+        ${options.ownerUserId === undefined ? sql.empty() : sql`AND owner_user_id = ${options.ownerUserId}`}
       UNION
       SELECT t.id, t.parent_thread_id, t.archived_at IS NOT NULL, t.visibility = 'hidden'
       FROM threads t JOIN tree ON t.parent_thread_id = tree.id
       WHERE t.deleted_at IS NULL
+        ${options.ownerUserId === undefined ? sql.empty() : sql`AND t.owner_user_id = ${options.ownerUserId}`}
     )
     SELECT id, parent_id AS parentId, archived, hidden FROM tree
   `);
@@ -3581,7 +3587,7 @@ export function markThreadDeleted(
     .all();
 
   for (const thread of updated) {
-    const threadAudience = audienceForUser(thread.ownerUserId);
+    const threadAudience = audienceForThread(db, thread.id);
 
     notifier.notifyThread(thread.id, ["thread-deleted"], threadAudience, {
       projectId: thread.projectId,
@@ -3677,7 +3683,7 @@ export function archiveThread(
     notifier.notifyThread(
       thread.id,
       changes,
-      audienceForUser(thread.ownerUserId),
+      audienceForThread(db, thread.id),
       { projectId: thread.projectId },
     );
   }
@@ -3726,7 +3732,7 @@ export function unarchiveThread(
     notifier.notifyThread(
       id,
       ["archived-changed"],
-      audienceForUser(updated.ownerUserId),
+      audienceForThread(db, updated.id),
       {
         projectId: updated.projectId,
       },

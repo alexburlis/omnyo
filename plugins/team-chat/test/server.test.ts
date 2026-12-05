@@ -803,7 +803,13 @@ describe("plugins/team-chat server", () => {
     const sharpSpec = "sharp";
 
     const sharpMod = await import(sharpSpec)
-      .then((m: { default?: (input: unknown) => { png(): { toBuffer(): Promise<Buffer> } } }) => m.default ?? null)
+      .then(
+        (m: {
+          default?: (input: unknown) => {
+            png(): { toBuffer(): Promise<Buffer> };
+          };
+        }) => m.default ?? null,
+      )
       .catch(() => null);
 
     if (sharpMod !== null) {
@@ -952,9 +958,10 @@ describe("plugins/team-chat server", () => {
       {
         headers: {
           "x-omnyo-gate-user-role": "member",
-          "x-omnyo-gate-user-id": ALICE.userId,
+          "x-omnyo-gate-user-id": BOB.userId,
         },
       },
+      { experimental_callerUser: ALICE, callerSurface: "app" },
     );
 
     const bootOnline = (await host.harness.behavior.callRpc(

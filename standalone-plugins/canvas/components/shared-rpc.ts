@@ -15,7 +15,7 @@ const workspaceCaches = new WeakMap<object, Map<string, CachedEntry<NodeWorkspac
 
 const projectInfoCaches = new WeakMap<object, Map<string, CachedEntry<{ name: string | null }>>>();
 
-export type CanvasViewer = { userId: string; role: "owner" | "member" };
+export type CanvasViewer = { userId: string; role: "owner" | "admin" | "member" };
 
 const viewerCache = new WeakMap<object, Promise<CanvasViewer>>();
 

@@ -1,3 +1,7 @@
+import type { ExperimentalPluginRpcCallerUser } from "@omnyo/plugin-sdk";
+
+export type TeamChatRole = ExperimentalPluginRpcCallerUser["role"];
+
 export const TEAM_CHAT_PLUGIN_ID = "team-chat";
 
 export const GENERAL_CHANNEL_ID = "ch_general";
@@ -40,7 +44,7 @@ export interface TeamProfileInput {
   handle: string;
   displayName: string;
   avatarUrl?: string | null;
-  role?: "owner" | "member";
+  role?: TeamChatRole;
 }
 
 export type TeamProfileSource =
@@ -56,7 +60,7 @@ export interface TeamProfile {
   handle: string;
   displayName: string;
   avatarUrl: string | null;
-  role: "owner" | "member";
+  role: TeamChatRole;
   revokedAt?: number | null;
   source?: TeamProfileSource;
   claimState?: SlackClaimState;
@@ -293,7 +297,7 @@ export interface InitialChannelMessages {
 
 export interface TeamChatBootstrap {
   currentUserId: string;
-  currentUserRole: "owner" | "member";
+  currentUserRole: TeamChatRole;
   channels: ChannelSummary[];
   archivedChannels?: ChannelSummary[];
   profiles: TeamProfile[];

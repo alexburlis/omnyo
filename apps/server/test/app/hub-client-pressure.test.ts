@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { Buffer } from "node:buffer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
@@ -68,18 +69,19 @@ describe("NotificationHub client pressure", () => {
 
       for (const socket of [slow, healthy]) {
         if (surface === "thread-detail")
-          hub.subscribe(socket, {
+          subscribeMockHubSocket(hub, socket, {
             kind: "thread-detail",
             threadId: "thread-1",
           });
         else if (surface === "thread-list")
-          hub.subscribe(socket, { kind: "thread-list" });
+          subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
         else if (surface === "project")
-          hub.subscribe(socket, {
+          subscribeMockHubSocket(hub, socket, {
             kind: "project-detail",
             projectId: "project-1",
           });
-        else hub.registerClient(socket);
+        else
+          hub.registerClient(socket, { userId: "local-owner", role: "owner" });
       }
 
       notify(hub);
@@ -117,7 +119,7 @@ describe("NotificationHub client pressure", () => {
         },
       };
 
-      hub.registerClient(socket);
+      hub.registerClient(socket, { userId: "local-owner", role: "owner" });
 
       expect(
         hub.notifyPluginSignal("plugin-1", "updates", value, OWNER_AUDIENCE),
@@ -142,7 +144,7 @@ describe("NotificationHub client pressure", () => {
     const healthy = createMockHubSocket();
 
     for (const socket of [broken, healthy])
-      hub.subscribe(socket, { kind: "project-list" });
+      subscribeMockHubSocket(hub, socket, { kind: "project-list" });
 
     expect(() =>
       hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE),

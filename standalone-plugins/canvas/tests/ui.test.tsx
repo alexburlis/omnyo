@@ -1559,6 +1559,8 @@ it("relays board links while leaving local, external and modified links alone", 
   const previousText = Object.getOwnPropertyDescriptor(document.body, "innerText");
   Object.defineProperty(document.body, "innerText", { configurable: true, value: "Content" });
 
+  vi.useFakeTimers();
+
   try {
     window.eval(script);
     post.mockClear();
@@ -1578,6 +1580,9 @@ it("relays board links while leaving local, external and modified links alone", 
     expect(click("idea", true)).toBe(false);
     expect(post).not.toHaveBeenCalled();
   } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
     for (const [event, callback] of listener.mock.calls) {
       if (callback) window.removeEventListener(event, callback);
     }

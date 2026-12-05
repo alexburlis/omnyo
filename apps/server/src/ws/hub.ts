@@ -1,9 +1,11 @@
 import { emitPluginThreadEvents } from "../services/plugins/plugin-thread-events.js";
 import { afterCommit } from "../services/lib/after-commit.js";
 import {
-  LOCAL_OWNER_USER_ID,
+  isRequestPrincipal,
   type RequestPrincipal,
 } from "../request-context.js";
+import type { ResourceKind } from "../services/authz/index.js";
+import { ApiError } from "../errors.js";
 import { OWNER_AUDIENCE } from "./audience.js";
 import { Buffer } from "node:buffer";
 import {
@@ -301,6 +303,20 @@ export class NotificationHub implements DbNotifier {
 
   private threadListEntryResolver: ThreadListEntryResolver | null = null;
 
+  private resourceAccessResolver:
+    | ((principal: RequestPrincipal, kind: ResourceKind, id: string) => boolean)
+    | null = null;
+
+  setResourceAccessResolver(
+    resolver: (
+      principal: RequestPrincipal,
+      kind: ResourceKind,
+      id: string,
+    ) => boolean,
+  ): void {
+    this.resourceAccessResolver = resolver;
+  }
+
   setThreadListEntryResolver(resolver: ThreadListEntryResolver): void {
     this.threadListEntryResolver = resolver;
   }
@@ -424,28 +440,32 @@ export class NotificationHub implements DbNotifier {
     PendingThreadListEventsAppended
   >();
 
-  registerClient(socket: HubSocket, principal?: RequestPrincipal): void {
+  registerClient(socket: HubSocket, principal: RequestPrincipal): void {
+    if (!isRequestPrincipal(principal)) {
+      this.unregisterClient(socket);
+      socket.close(1008, "authentication-required");
+
+      return;
+    }
+
     if (!this.clientKeysBySocket.has(socket)) {
       this.clientKeysBySocket.set(socket, new Set());
     }
 
-    if (principal !== undefined) {
-      this.clientPrincipalsBySocket.set(socket, principal);
-    } else if (!this.clientPrincipalsBySocket.has(socket)) {
-      this.clientPrincipalsBySocket.set(socket, {
-        userId: LOCAL_OWNER_USER_ID,
-        role: "owner",
-      });
-    }
+    this.clientPrincipalsBySocket.set(socket, principal);
   }
 
   getClientPrincipal(socket: HubSocket): RequestPrincipal {
-    return (
-      this.clientPrincipalsBySocket.get(socket) ?? {
-        userId: LOCAL_OWNER_USER_ID,
-        role: "owner",
-      }
-    );
+    const principal = this.clientPrincipalsBySocket.get(socket);
+
+    if (!principal)
+      throw new ApiError(401, "local_auth_required", "Authentication required");
+
+    return principal;
+  }
+
+  getOptionalClientPrincipal(socket: HubSocket): RequestPrincipal | null {
+    return this.clientPrincipalsBySocket.get(socket) ?? null;
   }
 
   getOnlineUserIds(): string[] {
@@ -827,7 +847,7 @@ export class NotificationHub implements DbNotifier {
   }
 
   subscribe(socket: HubSocket, target: RealtimeSubscriptionTarget): void {
-    this.registerClient(socket);
+    this.getClientPrincipal(socket);
     const key = subscriptionKey(target);
     this.clientKeysBySocket.get(socket)?.add(key);
 
@@ -1451,7 +1471,9 @@ export class NotificationHub implements DbNotifier {
     socket: HubSocket,
     audience: NotificationAudience,
   ): boolean {
-    const principal = this.getClientPrincipal(socket);
+    const principal = this.clientPrincipalsBySocket.get(socket);
+
+    if (!principal) return false;
 
     switch (audience.kind) {
       case "owner":
@@ -1462,6 +1484,14 @@ export class NotificationHub implements DbNotifier {
         return audience.userIds.includes(principal.userId);
       case "all":
         return true;
+      case "resource":
+        return (
+          this.resourceAccessResolver?.(
+            principal,
+            audience.resourceKind,
+            audience.resourceId,
+          ) ?? false
+        );
     }
   }
 
@@ -1677,7 +1707,7 @@ export class NotificationHub implements DbNotifier {
         }
       }
 
-      this.notifyClientsByKeySet(matchingSockets, payload);
+      this.notifyClientsByKeySet(matchingSockets, payload, message);
     }
 
     this.notifyChangedMessageListeners(message);
@@ -1841,16 +1871,53 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyClientsByKeySet(sockets, payload);
+    this.notifyClientsByKeySet(sockets, payload, message);
     this.notifyChangedMessageListeners(message);
   }
 
   private notifyClientsByKeySet(
     sockets: Iterable<HubSocket>,
     payload: string,
+    message?: ServerChangedMessage,
   ): void {
     for (const socket of sockets) {
-      this.sendClientPayload(socket, payload);
+      const listEntry =
+        message?.entity === "thread" ? message.metadata?.listEntry : undefined;
+
+      const principal = this.clientPrincipalsBySocket.get(socket);
+
+      if (
+        message?.entity === "thread" &&
+        listEntry?.environmentId &&
+        principal &&
+        this.resourceAccessResolver &&
+        !this.resourceAccessResolver(
+          principal,
+          "environment",
+          listEntry.environmentId,
+        )
+      ) {
+        const redacted = serializeServerMessage({
+          ...message,
+          metadata: {
+            ...message.metadata,
+            listEntry: {
+              ...listEntry,
+              environmentHostId: null,
+              environmentName: null,
+              environmentBranchName: null,
+              environmentPath: null,
+              environmentProviderId: null,
+              environmentIsWorktree: null,
+              environmentWorkspaceDisplayKind: "other",
+            },
+          },
+        });
+
+        if (redacted !== null) this.sendClientPayload(socket, redacted);
+      } else {
+        this.sendClientPayload(socket, payload);
+      }
     }
   }
 

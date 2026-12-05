@@ -428,7 +428,7 @@ export function AppearanceSettingsSection({
 
 export function AppearanceSettingsPage() {
   const navigate = useNavigate();
-  const isOwner = useTeamMe().data?.role !== "member";
+  const isOwner = useTeamMe().data?.role === "owner";
   const themePreference = useThemePreference();
   const systemConfigQuery = useSystemConfig();
   const appearance = systemConfigQuery.data?.appearance ?? defaultAppTheme;

@@ -9,6 +9,8 @@ import {
 import { LOCAL_AUTH_COOKIE_NAME } from "@omnyo/config/local-auth";
 import {
   INBOX_CALLER_AUTOMATION_HEADER,
+  isWorkspaceRole,
+  type WorkspaceRole,
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
@@ -22,7 +24,7 @@ export const LOCAL_OWNER_USER_ID = "local-owner";
 
 export interface RequestPrincipal {
   readonly userId: string;
-  readonly role: "owner" | "member";
+  readonly role: WorkspaceRole;
   readonly relayUserId?: string | null;
 }
 
@@ -112,32 +114,28 @@ export function getRequestAuthSource(
   return typeof source === "string" ? (source as RequestAuthSource) : undefined;
 }
 
-export function getOptionalRequestPrincipal(
-  context: CallerUserContextReader,
-): RequestPrincipal | null {
-  const value = context.get(OMNYO_CALLER_USER_CONTEXT_KEY);
-
-  if (
+export function isRequestPrincipal(value: unknown): value is RequestPrincipal {
+  return (
     value !== null &&
     typeof value === "object" &&
     "userId" in value &&
     "role" in value &&
     typeof value.userId === "string" &&
-    (value.role === "owner" || value.role === "member")
-  ) {
-    const relayUserId =
-      "relayUserId" in value && typeof value.relayUserId === "string"
-        ? value.relayUserId
-        : undefined;
+    value.userId.trim().length > 0 &&
+    isWorkspaceRole(value.role) &&
+    (value.role === "owner" || value.userId !== LOCAL_OWNER_USER_ID) &&
+    (!("relayUserId" in value) ||
+      value.relayUserId == null ||
+      typeof value.relayUserId === "string")
+  );
+}
 
-    return {
-      userId: value.userId,
-      role: value.role,
-      ...(relayUserId === undefined ? {} : { relayUserId }),
-    };
-  }
+export function getOptionalRequestPrincipal(
+  context: CallerUserContextReader,
+): RequestPrincipal | null {
+  const principal = context.get(OMNYO_CALLER_USER_CONTEXT_KEY);
 
-  return null;
+  return isRequestPrincipal(principal) ? principal : null;
 }
 
 export function getRequestPrincipal(
@@ -249,22 +247,38 @@ export function getGateUserId(context: GateAuthHeaderReader): string | null {
   return value ? value : null;
 }
 
-export function getGateUserRole(
-  context: GateAuthHeaderReader,
-): "owner" | "member" | null {
-  const value = context.req.header(GATE_USER_ROLE_HEADER_NAME)?.trim();
+export function gatePrincipal(context: GateAuthHeaderReader): RequestPrincipal {
+  const role = getGateUserRole(context);
+  const relayUserId = getGateUserId(context);
 
-  if (value === "owner" || value === "member") {
-    return value;
+  if (role === null)
+    throw new ApiError(403, "forbidden", "Invalid gate user role");
+
+  if (role === "owner") {
+    return {
+      userId: LOCAL_OWNER_USER_ID,
+      role,
+      ...(relayUserId === null ? {} : { relayUserId }),
+    };
   }
 
-  return value ? null : null;
+  if (relayUserId === null || relayUserId === LOCAL_OWNER_USER_ID) {
+    throw new ApiError(
+      403,
+      "forbidden",
+      "Missing or invalid gate user identity",
+    );
+  }
+
+  return { userId: relayUserId, role, relayUserId };
 }
 
-export function getRawGateUserRoleHeader(
+export function getGateUserRole(
   context: GateAuthHeaderReader,
-): string | undefined {
-  return context.req.header(GATE_USER_ROLE_HEADER_NAME);
+): WorkspaceRole | null {
+  const value = context.req.header(GATE_USER_ROLE_HEADER_NAME)?.trim();
+
+  return isWorkspaceRole(value) ? value : null;
 }
 
 export function markStrippedCallerHeaders(
@@ -468,13 +482,91 @@ export function isMemberPermittedPath(
   return MEMBER_SCOPED_RESOURCE_PATH.test(path);
 }
 
+type WorkspaceActor = Pick<RequestPrincipal, "role">;
+
+export function isWorkspaceOwner(principal: WorkspaceActor): boolean {
+  return principal.role === "owner";
+}
+
+export function isPrivilegedWorkspaceRole(principal: WorkspaceActor): boolean {
+  return isWorkspaceOwner(principal) || principal.role === "admin";
+}
+
+export const canManageMembers = isPrivilegedWorkspaceRole;
+
+export function canRemoveTeamMember(
+  principal: WorkspaceActor,
+  target: WorkspaceActor | undefined,
+): boolean {
+  return (
+    target !== undefined &&
+    !isWorkspaceOwner(target) &&
+    (isWorkspaceOwner(principal) ||
+      (canManageMembers(principal) && target.role === "member"))
+  );
+}
+
+export const canManageMachines = isPrivilegedWorkspaceRole;
+
+export const canManageIntegrations = isPrivilegedWorkspaceRole;
+
+export function requireWorkspaceManager(
+  context: CallerUserContextReader & GateAuthHeaderReader,
+  action: string,
+): RequestPrincipal {
+  const principal = getRequestPrincipal(context);
+  assertNotMachineGate(context, action);
+
+  if (!isPrivilegedWorkspaceRole(principal)) {
+    throw new ApiError(
+      403,
+      "forbidden",
+      `Only a workspace owner or admin can ${action}`,
+    );
+  }
+
+  return principal;
+}
+
+export function isPermittedWorkspacePath(
+  principal: RequestPrincipal,
+  method: string,
+  path: string,
+  plugins: { isMultiUser(id: string): boolean },
+): boolean {
+  if (isWorkspaceOwner(principal)) return true;
+
+  if (
+    canManageMembers(principal) &&
+    method === "POST" &&
+    (path === "/api/v1/team/invites" ||
+      path === "/api/v1/team/invites/revoke" ||
+      path === "/api/v1/team/members/revoke")
+  )
+    return true;
+
+  if (
+    canManageIntegrations(principal) &&
+    ((method === "GET" &&
+      (path === "/api/v1/system/providers/catalog" ||
+        path === "/api/v1/system/ai-services")) ||
+      (method === "PUT" &&
+        (path === "/api/v1/system/ai-services/selection" ||
+          /^\/api\/v1\/system\/providers\/[^/]+\/enabled$/u.test(path))) ||
+      (method === "POST" && path === "/api/v1/system/ai-services/test"))
+  )
+    return true;
+
+  return isMemberPermittedPath(method, path, plugins);
+}
+
 export function requireOwnerRole(
   context: CallerUserContextReader,
   action: string,
 ): RequestPrincipal {
   const principal = getRequestPrincipal(context);
 
-  if (principal.role !== "owner") {
+  if (!isWorkspaceOwner(principal)) {
     throw new ApiError(
       403,
       "forbidden",

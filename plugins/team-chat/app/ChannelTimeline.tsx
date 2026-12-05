@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import {
   Fragment,
   memo,
@@ -40,7 +41,7 @@ interface ChannelTimelineProps {
   customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
-  currentUserRole: "owner" | "member";
+  currentUserRole: TeamChatRole;
   channelName?: string;
   channelTopic?: string | null;
   isDm?: boolean;
@@ -124,7 +125,7 @@ export const MessageRow = memo(function MessageRow({
   customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   userGroupHandles?: ReadonlySet<string>;
   currentUserId: string;
-  currentUserRole: "owner" | "member";
+  currentUserRole: TeamChatRole;
   highlighted: boolean;
   onReplyThread?: (rootMessageId: string) => void;
   onPrefetchThread?: (rootMessageId: string) => void;

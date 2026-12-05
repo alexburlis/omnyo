@@ -184,7 +184,7 @@ describe("ConnectTunnel socket lifecycle", () => {
       expect(`${url.origin}${url.pathname}`).toBe(
         "wss://sawyer.omnyo.link/__tunnel",
       );
-      expect(url.searchParams.get("v")).toBe("2");
+      expect(url.searchParams.get("v")).toBe("3");
       expect(url.searchParams.size).toBe(1);
     } finally {
       tunnel.stop();

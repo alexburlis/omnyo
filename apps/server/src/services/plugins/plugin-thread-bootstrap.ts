@@ -1,3 +1,4 @@
+import type { ExperimentalPluginRpcHandlerContext } from "@omnyo/plugin-sdk";
 import type { PluginAppBundleSnapshot } from "./app-bundle.js";
 import {
   threadDispatchReadinessSchema,
@@ -18,6 +19,10 @@ export async function readPluginThreadBootstrap(
   thread: Thread,
   invoke: PluginService["invokeRpcHandler"],
   signal?: AbortSignal,
+  callerContext?: Pick<
+    ExperimentalPluginRpcHandlerContext,
+    "experimental_callerUser" | "callerSurface"
+  >,
 ): Promise<NonNullable<ThreadWithIncludesResponse["experimental_pluginData"]>> {
   return Promise.all(
     [...plugins].flatMap(([pluginId, plugin]) =>
@@ -33,7 +38,8 @@ export async function readPluginThreadBootstrap(
                   : { threadId: thread.id },
                 { kind: "client" },
                 signal ?? null,
-                null,
+                callerContext?.experimental_callerUser ?? null,
+                callerContext?.callerSurface ?? "cli",
               ).then((outcome) => {
                 if (!handler.dispatchReadiness)
                   return { pluginId, method, outcome };

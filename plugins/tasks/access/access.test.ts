@@ -43,6 +43,7 @@ function context(
 ): ExperimentalPluginRpcHandlerContext {
   return {
     experimental_caller: { kind: "client" },
+    callerSurface: "app",
     experimental_callerUser: principal,
     experimental_signal: new AbortController().signal,
   };
@@ -59,10 +60,57 @@ describe("Work actor resolution", () => {
       via: "app",
       threadId: null,
     });
-    expect(resolveHttpActor(api, { get: () => PRIYA })).toEqual(
-      resolveRpcActor(api, context(PRIYA)),
-    );
+    expect(
+      resolveHttpActor(api, {
+        get: (key) => (key === "omnyoPluginCallerSurface" ? "app" : PRIYA),
+      }),
+    ).toEqual(resolveRpcActor(api, context(PRIYA)));
   });
+
+  it("keeps an admin's identity and member-level task controls across surfaces", () => {
+    const { api } = setup();
+    const admin = { userId: "usr_admin", role: "admin" } as const;
+    const actor = resolveRpcActor(api, context(admin));
+    expect(actor).toMatchObject(admin);
+    expect(canRead(actor)).toBe(true);
+    expect(canWrite(actor)).toBe(true);
+    expect(canAdmin(actor)).toBe(false);
+    expect(canDeleteTask(actor, { creatorUserId: PRIYA.userId })).toBe(false);
+    expect(canDeleteTask(actor, { creatorUserId: admin.userId })).toBe(true);
+    expect(
+      cliActor(api, { experimental_callerUser: admin, callerSurface: "cli" }),
+    ).toMatchObject({ ...admin, via: "cli" });
+    expect(
+      resolveRpcActor(api, { ...context(admin), callerSurface: "agent" }),
+    ).toMatchObject({ ...admin, via: "agent" });
+    expect(
+      resolveHttpActor(api, {
+        get: (key) => (key === "omnyoPluginCallerSurface" ? "cli" : admin),
+      }),
+    ).toMatchObject({ ...admin, via: "cli" });
+  });
+
+  it.each(["admin", "member"] as const)(
+    "rejects a reserved owner identity with the %s role on every boundary",
+    (role) => {
+      const { api } = setup();
+      const invalid = { userId: "local-owner", role };
+      expect(() => resolveRpcActor(api, context(invalid))).toThrow(
+        "Work caller identity is inconsistent.",
+      );
+      expect(() =>
+        resolveHttpActor(api, {
+          get: (key) => (key === "omnyoPluginCallerSurface" ? "app" : invalid),
+        }),
+      ).toThrow("Work caller identity is inconsistent.");
+      expect(() =>
+        cliActor(api, {
+          experimental_callerUser: invalid,
+          callerSurface: "cli",
+        }),
+      ).toThrow("Work caller identity is inconsistent.");
+    },
+  );
 
   it("rejects plugin RPC callers even when they carry an owner principal", () => {
     const { api } = setup();

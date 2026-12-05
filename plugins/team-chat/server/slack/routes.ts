@@ -1,3 +1,4 @@
+import type { ExperimentalPluginRpcCallerUser } from "@omnyo/plugin-sdk";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -130,6 +131,10 @@ function getLatestJobRow(db: Database.Database): SlackJobRow | undefined {
     .get();
 }
 
+type SlackCallerContext = {
+  experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
+};
+
 export function createSlackImportModule(args: {
   api: PluginApi;
   db: Database.Database;
@@ -144,7 +149,7 @@ export function createSlackImportModule(args: {
   const activeRunPromises = new Map<string, Promise<void>>();
 
   const requireOwnerCaller = (
-    caller: { userId: string; role: "owner" | "member" } | null | undefined,
+    caller: SlackCallerContext["experimental_callerUser"],
   ) => {
     if (!caller || !caller.userId) {
       throw new Error("Authentication required");
@@ -621,12 +626,7 @@ export function createSlackImportModule(args: {
     rpcHandlers: {
       "slackImport.getState": async (
         _input: unknown,
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
         const latestRow = getLatestJobRow(db);
@@ -658,12 +658,7 @@ export function createSlackImportModule(args: {
 
       "slackImport.prescan": async (
         input: { uploadId: string; includeArchived?: boolean },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         const caller = requireOwnerCaller(context.experimental_callerUser);
 
@@ -683,12 +678,7 @@ export function createSlackImportModule(args: {
           selectedChannelIds?: string[];
           includeArchived?: boolean;
         },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         const caller = requireOwnerCaller(context.experimental_callerUser);
         args.syncAuthoritativeProfiles();
@@ -763,12 +753,7 @@ export function createSlackImportModule(args: {
 
       "slackImport.cancel": async (
         input: { jobId: string },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
         const controller = activeRunControllers.get(input.jobId);
@@ -801,12 +786,7 @@ export function createSlackImportModule(args: {
 
       "slackImport.dismiss": async (
         input: { jobId?: string } | null | undefined,
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
         const now = Date.now();
@@ -840,12 +820,7 @@ export function createSlackImportModule(args: {
             expectedGithubLogin?: string | null;
           }>;
         },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
         recordSlackInvites(db, input.invites);
@@ -859,12 +834,7 @@ export function createSlackImportModule(args: {
           slackUserId: string;
           targetUserId: string;
         },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
         args.syncAuthoritativeProfiles();
@@ -936,12 +906,7 @@ export function createSlackImportModule(args: {
 
       "slackImport.exportSkippedCsv": async (
         input: { jobId: string },
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         requireOwnerCaller(context.experimental_callerUser);
 
@@ -957,12 +922,7 @@ export function createSlackImportModule(args: {
             }
           | null
           | undefined,
-        context: {
-          experimental_callerUser?: {
-            userId: string;
-            role: "owner" | "member";
-          } | null;
-        },
+        context: SlackCallerContext,
       ) => {
         const caller = requireOwnerCaller(context.experimental_callerUser);
         args.syncAuthoritativeProfiles();

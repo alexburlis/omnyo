@@ -106,6 +106,7 @@ test("trusted RPC refuses ordinary callers and unsafe graph nodes", async () => 
   const handlers = importedWorkflowHandlers(service);
   expect(() =>
     handlers.sm_workflow_import(input, {
+      callerSurface: "app" as const,
       experimental_caller: { kind: "client" },
       experimental_signal: new AbortController().signal,
     }),
@@ -120,6 +121,7 @@ test("trusted RPC refuses ordinary callers and unsafe graph nodes", async () => 
   ).toThrow();
   expect(
     handlers.sm_workflow_import(input, {
+      callerSurface: "plugin" as const,
       experimental_caller: { kind: "plugin", pluginId: "automations" },
       experimental_signal: new AbortController().signal,
     }),

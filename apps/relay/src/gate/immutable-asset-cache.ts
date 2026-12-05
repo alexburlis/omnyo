@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 export type NegotiatedAssetEncoding = "br" | "gzip" | "identity";
 
-export type CachedAssetRole = "owner" | "member" | "anon";
+export type CachedAssetRole = "owner" | "admin" | "member" | "anon";
 
 export const DEFAULT_ASSET_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 

@@ -8,6 +8,10 @@ import {
 } from "@omnyo/domain";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import {
+  canManageIntegrations,
+  canManageMachines,
+  canManageMembers,
+  isWorkspaceOwner,
   captureTrustedRemoteAddress,
   getGateAuthKind,
   getTrustedRemoteAddress,
@@ -21,6 +25,20 @@ import { seedThreadFixture } from "./helpers/seed.js";
 import { withTestHarness } from "./helpers/test-app.js";
 
 describe("request context", () => {
+  it.each([
+    ["owner", true, true],
+    ["admin", false, true],
+    ["member", false, false],
+  ] as const)(
+    "checks workspace capabilities for %s",
+    (role, owner, manager) => {
+      expect(isWorkspaceOwner({ role })).toBe(owner);
+      expect(canManageMembers({ role })).toBe(manager);
+      expect(canManageIntegrations({ role })).toBe(manager);
+      expect(canManageMachines({ role })).toBe(manager);
+    },
+  );
+
   it("allows only the exact Sentry webhook POST through the anonymous gate", async () => {
     const app = new Hono();
     app.onError((_error, context) => context.text("Not found", 404));
@@ -154,6 +172,17 @@ describe("request context", () => {
 
   it("rejects gate headers without valid tunnel proof and unknown roles", async () => {
     await withTestHarness(async (harness) => {
+      for (const path of ["/api/v1/team/me", "/ws"]) {
+        const missingRole = await harness.rawApp.request(path, {
+          headers: {
+            "x-omnyo-gate-auth": "session",
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+          },
+        });
+
+        expect(missingRole.status).toBe(403);
+      }
+
       const missingProof = await harness.app.request("/api/v1/team/me", {
         headers: {
           "x-omnyo-gate-auth": "session",

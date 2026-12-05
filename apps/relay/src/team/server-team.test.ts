@@ -39,6 +39,7 @@ import {
   type Harness,
   type TestUser,
   send,
+  openWs,
   startHarness,
 } from "../../test/gate-test-harness.js";
 import {
@@ -371,7 +372,7 @@ describe("relay multi-user server team foundation", () => {
     });
   });
 
-  it("enforces protocolVersion >= 2, blocks port shares, pairs member mobile machines, and sweeps on revocation", async () => {
+  it("enforces the team role protocol, blocks port shares, pairs member mobile machines, and sweeps on revocation", async () => {
     const h: Harness = await startHarness();
     cleanups.push(() => h.close());
 
@@ -390,7 +391,7 @@ describe("relay multi-user server team foundation", () => {
 
     const memberCookie = memberCookieHeader(h, member);
 
-    h.tunnels.connect("team-box", 1);
+    h.tunnels.connect("team-box", 2);
 
     const oldMemberRes = await send(h.port, {
       host: "team-box.relay.test",
@@ -410,7 +411,7 @@ describe("relay multi-user server team foundation", () => {
     expect(oldMemberHtml.status).toBe(502);
     expect(oldMemberHtml.body).toContain("Team server needs an update");
 
-    h.tunnels.connect("team-box", 2);
+    h.tunnels.connect("team-box", 3);
 
     const okMemberRes = await send(h.port, {
       host: "team-box.relay.test",
@@ -465,6 +466,44 @@ describe("relay multi-user server team foundation", () => {
       },
       now: h.clock.now,
     });
+
+    const changeRole = (role: "admin" | "member") =>
+      app.request("https://relay.test/api/connect/team/members/role", {
+        method: "POST",
+        headers: {
+          [SERVER_CREDENTIAL_HEADER]: srv.credential,
+          "content-type": "application/json",
+          [CLIENT_IP_HEADER]: OWNER_IP,
+        },
+        body: JSON.stringify({ userId: member.id, role }),
+      });
+
+    expect((await changeRole("admin")).status).toBe(200);
+
+    const adminRequest = () =>
+      send(h.port, {
+        host: "team-box.relay.test",
+        path: "/api/v1/team/me",
+        headers: { cookie: memberCookie },
+      });
+
+    expect((await adminRequest()).status).toBe(200);
+    const adminHeaders = new Map(h.tunnels.httpRequests.at(-1)!.headers);
+    expect(adminHeaders.get(GATE_USER_ID_HEADER)).toBe(member.id);
+    expect(adminHeaders.get(GATE_USER_ROLE_HEADER)).toBe("admin");
+    h.tunnels.connect("team-box", 2);
+    expect((await adminRequest()).status).toBe(502);
+    expect(
+      (
+        await openWs(h.port, {
+          host: "team-box.relay.test",
+          path: "/ws",
+          headers: { cookie: memberCookie },
+        })
+      ).status,
+    ).toBe(502);
+    h.tunnels.connect("team-box", 3);
+    expect((await changeRole("member")).status).toBe(200);
 
     const mobileCodeRes = await app.request(
       "https://relay.test/api/connect/team/mobile-code",

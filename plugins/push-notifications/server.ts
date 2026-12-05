@@ -644,7 +644,7 @@ export function createPushNotificationsPlugin(
     function callerUserId(ctx: {
       experimental_callerUser?: {
         userId: string;
-        role: "owner" | "member";
+        role: "owner" | "admin" | "member";
       } | null;
     }): string {
       return ctx.experimental_callerUser?.userId ?? "local-owner";
@@ -654,12 +654,13 @@ export function createPushNotificationsPlugin(
       experimental_caller: { kind: "plugin" | "client" };
       experimental_callerUser?: {
         userId: string;
-        role: "owner" | "member";
+        role: "owner" | "admin" | "member";
       } | null;
     }): void {
       if (
         ctx.experimental_caller.kind === "client" &&
-        ctx.experimental_callerUser?.role === "member"
+        ctx.experimental_callerUser != null &&
+        ctx.experimental_callerUser.role !== "owner"
       ) {
         throw new Error(
           "Only the workspace owner or plugins may send notifications",

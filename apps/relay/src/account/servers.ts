@@ -13,7 +13,7 @@ export interface AccountServerListing {
   handle: string;
   name: string;
   live: boolean;
-  role?: "member";
+  role?: "admin" | "member";
 }
 
 export async function listAccountServers(

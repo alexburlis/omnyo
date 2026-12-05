@@ -9,6 +9,7 @@ import {
   createTeamInviteRequestSchema,
   revokeTeamInviteRequestSchema,
   revokeTeamMemberRequestSchema,
+  updateTeamMemberRoleRequestSchema,
   updateTeamMeRequestSchema,
   updateWorkspaceNameRequestSchema,
   type CreateTeamInviteResponse,
@@ -35,6 +36,11 @@ export const teamRoutes = {
   revokeInvite: postRoute(
     "/team/invites/revoke",
     jsonRequest(revokeTeamInviteRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  updateMemberRole: postRoute(
+    "/team/members/role",
+    jsonRequest(updateTeamMemberRoleRequestSchema),
     jsonResponse<{ ok: true }>(),
   ),
   revokeMember: postRoute(

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-contract";
 import { and, count, eq } from "drizzle-orm";
 import { auditLog } from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -48,7 +49,7 @@ async function dial(
 ): Promise<number> {
   const result = await openWs(h.port, {
     host,
-    path: "/__tunnel?v=1",
+    path: `/__tunnel?v=${PROTOCOL_VERSION}`,
     headers: {
       authorization: `Bearer ${credential}`,
       "x-forwarded-for": clientIp,

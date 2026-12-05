@@ -28,12 +28,12 @@ export function useSettingsNavSections(
 ): readonly SettingsNavSection[] {
   const { hasDaemon } = useHostDaemon();
   const { accessState } = useLocalHostDaemonAccess();
-  const teamMe = useTeamMe().data;
+  const role = useTeamMe().data?.role;
 
   return useMemo(() => {
-    if (teamMe?.role === "member") {
+    if (role !== undefined && role !== "owner") {
       return SETTINGS_NAV_SECTIONS.filter((section) =>
-        isMemberAllowedSettingsSection(section.id),
+        isMemberAllowedSettingsSection(section.id, role),
       );
     }
 
@@ -46,7 +46,7 @@ export function useSettingsNavSections(
 
       return true;
     });
-  }, [accessState, fileOpeners.length, hasDaemon, teamMe?.role]);
+  }, [accessState, fileOpeners.length, hasDaemon, role]);
 }
 
 export function useSettingsNavState(): SettingsNavState {
@@ -57,8 +57,8 @@ export function useSettingsNavState(): SettingsNavState {
   }, []);
   const { fileOpeners, settingsSections } = usePluginSlots();
   const sections = useSettingsNavSections(fileOpeners);
-  const teamMe = useTeamMe().data;
-  const pluginListQuery = usePluginList({ enabled: teamMe?.role !== "member" });
+  const role = useTeamMe().data?.role;
+  const pluginListQuery = usePluginList({ enabled: role === "owner" });
 
   const route = resolveSettingsRoute(location);
   const activePluginId = route?.kind === "plugin" ? route.pluginId : null;
@@ -89,13 +89,13 @@ export function useSettingsNavState(): SettingsNavState {
 
   const pluginEntries = useMemo(
     () =>
-      teamMe?.role === "member"
+      role !== undefined && role !== "owner"
         ? []
         : buildPluginSettingsEntries({
             installedPlugins: installedPlugins ?? [],
             settingsSections,
           }),
-    [installedPlugins, settingsSections, teamMe?.role],
+    [installedPlugins, settingsSections, role],
   );
 
   return {

@@ -303,7 +303,7 @@ export function MachineSettingsView() {
   const updatePermissionCeiling = useUpdateHostPermissionCeiling();
   const setHostAvailability = useSetHostAvailability();
   const teamMeQuery = useTeamMe();
-  const isOwner = teamMeQuery.data?.role !== "member" && !teamMeQuery.isLoading;
+  const isOwner = teamMeQuery.data?.role === "owner" && !teamMeQuery.isLoading;
   const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
   const [renameOpen, setRenameOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);

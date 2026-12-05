@@ -388,7 +388,9 @@ it("refreshes access status through the real recheck notification and configurat
       availability = next;
       notify.mockClear();
       api.experimental_serverAccess.recheck();
-      expect(notify).toHaveBeenCalledWith(["config-changed"]);
+      expect(notify).toHaveBeenCalledWith(["config-changed"], {
+        kind: "owner",
+      });
       const response = await h.app.request("/api/v1/system/config");
       expect(response.status).toBe(200);
       const config = await response.json();
@@ -691,6 +693,7 @@ describe("direct worker handoff", () => {
 
         const denied = await harness.app.request(`/api/v1/hosts/${host.id}`, {
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },

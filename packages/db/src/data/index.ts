@@ -679,3 +679,24 @@ export { listRecentCompletedCommandHeaders } from "./command-proofs.js";
 export * from "./previews.js";
 
 export * from "./usage-telemetry.js";
+
+export {
+  createResourceGrant,
+  getResourceGrant,
+  updateResourceGrantPermission,
+  listActiveResourceGrants,
+  listResourceGrantsForSubject,
+  revokeResourceGrant,
+  revokeResourceGrantsForSubject,
+} from "./resource-grants.js";
+
+export type {
+  ResourceGrantRow,
+  CreateResourceGrantInput,
+} from "./resource-grants.js";
+
+export { appendAuditEvent, listAuditEvents } from "./audit-events.js";
+
+export type { AuditEventRow, AppendAuditEventInput } from "./audit-events.js";
+
+export { getMembershipGeneration } from "./team.js";

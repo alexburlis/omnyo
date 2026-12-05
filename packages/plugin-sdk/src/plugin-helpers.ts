@@ -2,6 +2,7 @@ import { threadEventTypeValues, type ThreadEventType } from "@omnyo/domain";
 import type { PluginCliResult } from "./backend-contract.js";
 import { PluginCliError, type PluginCliBooleanOption } from "./cli-spec.js";
 import type {
+  ExperimentalPluginCallerSurface,
   ExperimentalPluginRpcCallerUser,
   ExperimentalPluginRpcHandlerContext,
   ExperimentalPluginRpcHandlersWithContext,
@@ -194,10 +195,24 @@ export function experimental_getHttpCallerUser(context: {
     "userId" in value &&
     "role" in value &&
     typeof value.userId === "string" &&
-    (value.role === "owner" || value.role === "member")
+    (value.role === "owner" ||
+      value.role === "admin" ||
+      value.role === "member")
   ) {
     return { userId: value.userId, role: value.role };
   }
 
   return null;
+}
+
+export const OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY = "omnyoPluginCallerSurface";
+
+export function experimental_getHttpCallerSurface(context: {
+  get?(key: string): unknown;
+}): ExperimentalPluginCallerSurface {
+  const surface = context.get?.(OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY);
+
+  return surface === "app" || surface === "agent" || surface === "plugin"
+    ? surface
+    : "cli";
 }

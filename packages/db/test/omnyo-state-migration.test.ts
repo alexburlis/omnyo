@@ -332,6 +332,8 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         .map((entry) => entry.name),
     ).toEqual(
       [
+        "audit_events",
+        "resource_grants",
         "coordinator_store",
         "dispatched_queued_thread_messages",
         "native_thread_imports",
@@ -352,6 +354,21 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       indexes.filter((entry) => !inboxTables.includes(entry.tableName)),
     ).toEqual([
       {
+        name: "audit_events_actor_time_idx",
+        type: "index",
+        tableName: "audit_events",
+      },
+      {
+        name: "audit_events_resource_time_idx",
+        type: "index",
+        tableName: "audit_events",
+      },
+      {
+        name: "audit_events_time_idx",
+        type: "index",
+        tableName: "audit_events",
+      },
+      {
         name: "dispatched_queued_thread_messages_dispatched_at_idx",
         type: "index",
         tableName: "dispatched_queued_thread_messages",
@@ -361,6 +378,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "native_thread_imports_source_idx",
         type: "index",
         tableName: "native_thread_imports",
+      },
+      {
+        name: "resource_grants_resource_idx",
+        type: "index",
+        tableName: "resource_grants",
+      },
+      {
+        name: "resource_grants_subject_idx",
+        type: "index",
+        tableName: "resource_grants",
       },
       {
         name: "team_members_relay_user_idx",

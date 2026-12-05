@@ -49,7 +49,10 @@ describe("public thread open", () => {
       const thread = seedThread(harness.deps, { projectId: project.id });
 
       const socket = createMockHubSocket();
-      harness.deps.hub.registerClient(socket);
+      harness.deps.hub.registerClient(socket, {
+        userId: "local-owner",
+        role: "owner",
+      });
 
       const before = getThread(harness.db, thread.id);
 
@@ -96,7 +99,10 @@ describe("public thread open", () => {
       const thread = seedThread(harness.deps, { projectId: project.id });
 
       const socket = createMockHubSocket();
-      harness.deps.hub.registerClient(socket);
+      harness.deps.hub.registerClient(socket, {
+        userId: "local-owner",
+        role: "owner",
+      });
 
       const response = await postOpen(harness, thread.id, {
         file: {
@@ -143,7 +149,10 @@ describe("public thread open", () => {
       });
 
       const socket = createMockHubSocket();
-      harness.deps.hub.registerClient(socket);
+      harness.deps.hub.registerClient(socket, {
+        userId: "local-owner",
+        role: "owner",
+      });
 
       const response = await postOpen(harness, thread.id, { file: null });
       expect(response.status).toBe(200);
@@ -168,7 +177,10 @@ describe("public thread open", () => {
 
       const thread = seedThread(harness.deps, { projectId: project.id });
       const socket = createMockHubSocket();
-      harness.deps.hub.registerClient(socket);
+      harness.deps.hub.registerClient(socket, {
+        userId: "local-owner",
+        role: "owner",
+      });
 
       const response = await postOpen(harness, thread.id, {
         split: "right",
@@ -207,7 +219,10 @@ describe("public thread open", () => {
 
       const thread = seedThread(harness.deps, { projectId: project.id });
       const socket = createMockHubSocket();
-      harness.deps.hub.registerClient(socket);
+      harness.deps.hub.registerClient(socket, {
+        userId: "local-owner",
+        role: "owner",
+      });
 
       const response = await postPaneAction(harness, thread.id, {
         action: "spotlight",

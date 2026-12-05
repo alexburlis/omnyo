@@ -7,17 +7,6 @@ import {
 import { registerTeamChatService } from "./server/service";
 import { prepareCached } from "./server/stmt-cache";
 
-function callerUserIdFromWsHeaders(headers: Headers): string {
-  const role = headers.get("x-omnyo-gate-user-role")?.trim();
-  const userId = headers.get("x-omnyo-gate-user-id")?.trim();
-
-  if (role === "member" && userId) {
-    return userId;
-  }
-
-  return "local-owner";
-}
-
 export default function registerTeamChatPlugin(api: PluginApi): void {
   const db = openTeamChatDatabase(api);
   const { dataDir } = registerTeamChatAttachments(api, db);
@@ -51,7 +40,9 @@ export default function registerTeamChatPlugin(api: PluginApi): void {
   api.http.experimental_websocket(
     "/presence",
     (context) => {
-      const userId = callerUserIdFromWsHeaders(context.headers);
+      const userId = context.experimental_callerUser?.userId;
+
+      if (!userId) throw new Error("Authentication required");
 
       return {
         onOpen: (socket) => {

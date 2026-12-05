@@ -386,6 +386,22 @@ describe("Canvas RPC access boundary", () => {
     expect(JSON.stringify(test.state())).toContain(marker);
   });
 
+  it.each(["cli", "agent"] as const)(
+    "refuses sharing changes from an owner's %s RPC",
+    async (callerSurface) => {
+      const test = await fixture();
+      const before = test.state();
+      await expect(
+        test.call(
+          "access.set",
+          { projectId, visibility: "team", teamLevel: "edit" },
+          { ...asOwner, callerSurface },
+        ),
+      ).rejects.toThrow("Change canvas sharing in the Omnyo app.");
+      expect(test.state()).toEqual(before);
+    },
+  );
+
   it("denies or empties every private-canvas method without disclosing content", async () => {
     const test = await fixture();
     const before = test.state();

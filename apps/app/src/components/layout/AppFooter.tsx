@@ -274,7 +274,7 @@ function DesktopAppFooter({
   const teamMeQuery = useTeamMe();
 
   const showOwnerBadges =
-    teamMeQuery.data?.role !== "member" &&
+    teamMeQuery.data?.role === "owner" &&
     !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
 
   const { open: isSidebarOpen } = useSidebar();

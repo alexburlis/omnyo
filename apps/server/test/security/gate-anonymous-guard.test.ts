@@ -217,7 +217,7 @@ describe("anonymous gate forwards", () => {
 
       const ownerHeaders: Array<Record<string, string>> = [
         { "x-omnyo-local-token": localAuthToken },
-        proofHeaders({ "x-omnyo-gate-auth": "session" }),
+        proofHeaders({ "x-omnyo-gate-user-role": "owner", "x-omnyo-gate-auth": "session" }),
       ];
 
       for (const headers of ownerHeaders) {

@@ -17,7 +17,8 @@ import {
   threadTimelineResponseSchema,
   type SubmissionReceipt,
 } from "@omnyo/server-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as queueWaits from "../../src/services/threads/queue-waits.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import {
@@ -276,7 +277,24 @@ describe("submission receipts", () => {
         const { queuedMessageId } = receipt;
         const queuePath = `/api/v1/threads/${threadId}/queued-messages`;
 
+        const serializedClaims: {
+          token: string | null | undefined;
+          preemptable: boolean;
+        }[] = [];
+
+        const originalClaimCheck = queueWaits.isPreemptableQueuedMessageClaim;
+
+        const claimCheck = vi
+          .spyOn(queueWaits, "isPreemptableQueuedMessageClaim")
+          .mockImplementation((token) => {
+            const preemptable = originalClaimCheck(token);
+            serializedClaims.push({ token, preemptable });
+
+            return preemptable;
+          });
+
         const queueReads: {
+          claimToken: string | null;
           inTransaction: boolean;
           response: Promise<Response>;
         }[] = [];
@@ -284,6 +302,10 @@ describe("submission receipts", () => {
         const stopObserving = harness.hub.onThreadChanged((id, changes) => {
           if (id === threadId && changes.includes("queue-changed")) {
             queueReads.push({
+              claimToken:
+                listQueuedThreadMessages(harness.db, threadId, {
+                  includeClaimed: true,
+                })[0]?.claimToken ?? null,
               inTransaction: harness.db.$client.inTransaction,
               response: Promise.resolve(harness.app.request(queuePath)),
             });
@@ -330,8 +352,14 @@ describe("submission receipts", () => {
             }),
           );
 
+          const firstClaim = queueReads[0]?.claimToken;
+          expect(firstClaim).toEqual(expect.any(String));
+          expect(serializedClaims).toContainEqual({
+            token: firstClaim,
+            preemptable: true,
+          });
           expect(observed[0]).toMatchObject([
-            { id: queuedMessageId, editable: false },
+            { id: queuedMessageId, editable: true },
           ]);
 
           const timeline = threadTimelineResponseSchema.parse(
@@ -359,6 +387,7 @@ describe("submission receipts", () => {
           }
         } finally {
           stopObserving();
+          claimCheck.mockRestore();
         }
       }),
   );

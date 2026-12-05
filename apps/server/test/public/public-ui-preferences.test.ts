@@ -1,4 +1,4 @@
-import { overwriteStoredUiPreference } from "@omnyo/db";
+import { LOCAL_OWNER_USER_ID, overwriteStoredUiPreference } from "@omnyo/db";
 import { defaultUiPreferences, UI_PREFERENCE_KEYS } from "@omnyo/domain";
 import { describe, expect, it, vi } from "vitest";
 import { readJson } from "../helpers/json.js";
@@ -40,6 +40,7 @@ describe("public ui preferences", () => {
           previous === "__builtin__" ? "thread-list/thread-list" : previous;
 
         overwriteStoredUiPreference(harness.deps.db, {
+          userId: LOCAL_OWNER_USER_ID,
           key,
           valueJson: JSON.stringify(previous),
         });
@@ -70,6 +71,7 @@ describe("public ui preferences", () => {
 
       for (const key of retired) {
         overwriteStoredUiPreference(harness.deps.db, {
+          userId: LOCAL_OWNER_USER_ID,
           key,
           valueJson: JSON.stringify("garden/icons"),
         });
@@ -400,6 +402,7 @@ describe("public ui preferences", () => {
       });
 
       overwriteStoredUiPreference(harness.deps.db, {
+        userId: LOCAL_OWNER_USER_ID,
         key,
         valueJson: JSON.stringify(0),
       });
@@ -533,9 +536,13 @@ describe("public ui preferences", () => {
         );
         harness.db.$client
           .prepare(
-            "INSERT INTO ui_preferences (key, value_json, revision, updated_at) VALUES (?, ?, 3, 1)",
+            "INSERT INTO user_ui_preferences (user_id, key, value_json, revision, updated_at) VALUES (?, ?, ?, 3, 1)",
           )
-          .run("sidebar.organizationMode", JSON.stringify(value));
+          .run(
+            LOCAL_OWNER_USER_ID,
+            "sidebar.organizationMode",
+            JSON.stringify(value),
+          );
         expect(await readJson(await listPreferences(harness))).toMatchObject({
           preferences: {
             "sidebar.organizationMode": { revision: 3, value },
@@ -560,7 +567,9 @@ describe("public ui preferences", () => {
         revision: 1,
         value: "machine",
       });
-      expect(notifySystem).toHaveBeenCalledWith(["ui-preferences-changed"]);
+      expect(notifySystem).toHaveBeenCalledWith(["ui-preferences-changed"], {
+        kind: "owner",
+      });
 
       const stale = await putPreference(harness, "sidebar.organizationMode", {
         expectedRevision: 0,
@@ -665,7 +674,7 @@ describe("public ui preferences", () => {
   it("falls back to the default when a stored value no longer parses", async () => {
     await withTestHarness(async (harness) => {
       harness.db.$client.exec(
-        `INSERT INTO ui_preferences (key, value_json, revision, updated_at) VALUES ('sidebar.organizationMode', '"by-color"', 4, 1), ('sidebar.unknownKey', '1', 2, 1)`,
+        `INSERT INTO user_ui_preferences (user_id, key, value_json, revision, updated_at) VALUES ('local-owner', 'sidebar.organizationMode', '"by-color"', 4, 1), ('local-owner', 'sidebar.unknownKey', '1', 2, 1)`,
       );
 
       const listed = (await readJson(await listPreferences(harness))) as {

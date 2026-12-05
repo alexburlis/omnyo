@@ -38,7 +38,17 @@ import {
 import { PluginHostArtifactRegistry } from "../../../src/services/plugins/plugin-host-artifact-registry.js";
 import { startTestServer, testLogger } from "../../helpers/test-app.js";
 import { installDefaultEnvironmentProviders } from "../../helpers/environment-provider.js";
-import { defineRpcContract } from "@omnyo/plugin-sdk";
+import {
+  defineRpcContract,
+  experimental_getHttpCallerSurface,
+  experimental_getHttpCallerUser,
+  type ExperimentalPluginRpcHandlerContext,
+} from "@omnyo/plugin-sdk";
+import {
+  deriveLocalSessionCookieValue,
+  deriveLocalCliAuthToken,
+  LOCAL_AUTH_COOKIE_NAME,
+} from "@omnyo/config/local-auth";
 import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { openSecretVault } from "../../../src/services/secret-storage/index.js";
@@ -734,7 +744,8 @@ describe("plugin api.sdk bind gate", () => {
     const rootDir = await writePlugin(workDir, {
       name: "omnyo-plugin-eager-host-client",
       serverSource: `
-        import { defineRpcContract } from "@omnyo/plugin-sdk";
+        import { defineRpcContract, experimental_getHttpCallerSurface, experimental_getHttpCallerUser, type ExperimentalPluginRpcHandlerContext } from "@omnyo/plugin-sdk";
+import { deriveLocalSessionCookieValue, deriveLocalCliAuthToken, LOCAL_AUTH_COOKIE_NAME } from "@omnyo/config/local-auth";
         const schema = { "~standard": { validate(value: unknown) { return { value }; } } };
         const contract = defineRpcContract({ ping: { input: schema, output: schema } });
         export default async function plugin(api: any) {
@@ -1343,10 +1354,8 @@ describe("plugin api.sdk against a running server", () => {
       ]);
 
       const whoami = vi.fn(
-        (
-          _input: null,
-          context: { experimental_caller: z.infer<typeof callerSchema> },
-        ) => context.experimental_caller,
+        (_input: null, context: ExperimentalPluginRpcHandlerContext) =>
+          context.experimental_caller,
       );
 
       requireApi(server.pluginService, "callee").rpc.register(
@@ -1369,6 +1378,112 @@ describe("plugin api.sdk against a running server", () => {
         kind: "plugin",
         pluginId: "caller",
       });
+      expect(whoami.mock.lastCall?.[1].callerSurface).toBe("plugin");
+      const cookie = `${LOCAL_AUTH_COOKIE_NAME}=${deriveLocalSessionCookieValue(server.localAuthToken)}`;
+      requireApi(server.pluginService, "callee").http.route(
+        "GET",
+        "/caller",
+        (context) =>
+          context.json({
+            callerSurface: experimental_getHttpCallerSurface(context),
+            user: experimental_getHttpCallerUser(context),
+          }),
+        { auth: "local" },
+      );
+      requireApi(server.pluginService, "callee").cli.register({
+        name: "callee",
+        summary: "Caller fixture",
+        run: (_argv, context) => ({
+          exitCode: 0,
+          stdout: JSON.stringify(context),
+        }),
+      });
+
+      const cases: Array<{
+        headers: Record<string, string>;
+        surface: "app" | "cli" | "agent" | "plugin";
+      }> = [
+        {
+          headers: {
+            "x-omnyo-local-token": deriveLocalCliAuthToken(
+              server.localAuthToken,
+            ),
+            "x-omnyo-app-surface": "desktop",
+          },
+          surface: "cli",
+        },
+        { headers: { cookie }, surface: "app" },
+        {
+          headers: { cookie, "x-omnyo-caller-thread-id": "agent-thread" },
+          surface: "agent",
+        },
+        {
+          headers: { cookie, "x-omnyo-local-token": server.localAuthToken },
+          surface: "cli",
+        },
+        {
+          headers: {
+            "x-omnyo-gate-auth": "session",
+            "x-omnyo-gate-user-id": "relay-owner",
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-tunnel-proof": server.tunnelProofToken,
+            "x-omnyo-gate-caller-surface": "app",
+          },
+          surface: "app",
+        },
+        {
+          headers: {
+            "x-omnyo-gate-auth": "session",
+            "x-omnyo-gate-user-id": "relay-owner",
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-tunnel-proof": server.tunnelProofToken,
+            "x-omnyo-gate-caller-surface": "cli",
+            "x-omnyo-app-surface": "desktop",
+          },
+          surface: "cli",
+        },
+      ];
+
+      for (const { headers, surface } of cases) {
+        const rpc = await fetch(
+          `${server.baseUrl}/api/v1/plugins/callee/rpc/whoami`,
+          {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: "null",
+          },
+        );
+
+        expect(rpc.status).toBe(200);
+        expect(whoami.mock.lastCall?.[1].callerSurface).toBe(surface);
+
+        const http = await fetch(
+          `${server.baseUrl}/api/v1/plugins/callee/http/caller`,
+          { headers },
+        );
+
+        expect(http.status).toBe(200);
+        expect(await http.json()).toMatchObject({
+          callerSurface: surface,
+          user: { userId: "local-owner", role: "owner" },
+        });
+
+        const cli = await fetch(`${server.baseUrl}/api/v1/plugins/callee/cli`, {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({
+            argv: [],
+            callerSurface: "app",
+            experimental_callerUser: { userId: "spoof", role: "owner" },
+          }),
+        });
+
+        expect(cli.status).toBe(200);
+        expect(JSON.parse((await cli.json()).stdout)).toMatchObject({
+          callerSurface: surface === "app" ? "cli" : surface,
+          experimental_callerUser: { userId: "local-owner", role: "owner" },
+        });
+      }
 
       const cli = await fetch(
         `${server.baseUrl}/api/v1/plugins/callee/rpc/whoami`,

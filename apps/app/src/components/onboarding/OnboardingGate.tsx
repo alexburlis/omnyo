@@ -74,7 +74,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   const memberRedirectedRef = useRef(false);
 
   const teamMe = teamMeQuery.data;
-  const isMember = teamMe?.role === "member";
+  const isMember = teamMe !== undefined && teamMe.role !== "owner";
   const memberNeedsFirstRun = isMember && teamMe.onboardingCompletedAt === null;
 
   const teamChatDisabled =

@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { describe, expect, it, vi, type MockInstance } from "vitest";
 import { appendStoredThreadEvent } from "@omnyo/db";
 import {
@@ -139,7 +140,7 @@ function seedRunningThread(harness: TestAppHarness) {
   });
 
   const socket = createMockHubSocket();
-  harness.hub.subscribe(socket, { kind: "thread-list" });
+  subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
   return { fixture, socket };
 }

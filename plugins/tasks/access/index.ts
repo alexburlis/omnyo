@@ -1,9 +1,11 @@
 import {
   experimental_getHttpCallerUser,
+  experimental_getHttpCallerSurface,
   type ExperimentalPluginRpcCallerUser,
   type ExperimentalPluginRpcHandlerContext,
   type ExperimentalPluginRpcHandlersWithContext,
   type PluginApi,
+  type PluginCliContext,
   type PluginRpcContract,
   type StandardSchemaV1InferInput,
   type StandardSchemaV1InferOutput,
@@ -15,7 +17,7 @@ export type AccessRule = "open" | "member" | "owner";
 
 export interface WorkActor {
   readonly userId: string;
-  readonly role: "owner" | "member";
+  readonly role: "owner" | "admin" | "member";
   readonly displayName: string;
   readonly githubLogin: string | null;
   readonly via: "app" | "agent" | "cli" | "system";
@@ -42,13 +44,19 @@ function principalActor(
   via: WorkActor["via"],
   threadId: string | null = null,
 ): WorkActor {
+  if (
+    (principal.userId === LOCAL_OWNER_USER_ID) !==
+    (principal.role === "owner")
+  )
+    throw new WorkAccessError("Work caller identity is inconsistent.");
+
   const member = api.experimental_team
     ?.listMembers()
     .find((entry) => entry.userId === principal.userId);
 
   return {
     userId: principal.userId,
-    role: principal.userId === LOCAL_OWNER_USER_ID ? "owner" : principal.role,
+    role: principal.role,
     displayName:
       member?.displayName ??
       (principal.userId === LOCAL_OWNER_USER_ID ? "Owner" : principal.userId),
@@ -70,7 +78,10 @@ export function resolveRpcActor(
     throw new WorkAccessError("Work needs a signed-in team member.");
   }
 
-  return principalActor(api, ctx.experimental_callerUser, "app");
+  if (ctx.callerSurface === "plugin")
+    throw new WorkAccessError("Work does not accept calls from other plugins.");
+
+  return principalActor(api, ctx.experimental_callerUser, ctx.callerSurface);
 }
 
 export function resolveHttpActor(
@@ -79,7 +90,11 @@ export function resolveHttpActor(
 ): WorkActor | null {
   const principal = experimental_getHttpCallerUser(context);
 
-  return principal === null ? null : principalActor(api, principal, "app");
+  const surface = experimental_getHttpCallerSurface(context);
+
+  return principal === null || surface === "plugin"
+    ? null
+    : principalActor(api, principal, surface);
 }
 
 export function resolveToolActor(api: PluginApi, threadId: string): WorkActor {
@@ -106,7 +121,29 @@ export function resolveToolActor(api: PluginApi, threadId: string): WorkActor {
   );
 }
 
-export function cliActor(api: PluginApi): WorkActor {
+export function cliActor(
+  api: PluginApi,
+  context?: PluginCliContext,
+): WorkActor {
+  if (context?.experimental_callerUser) {
+    if (context.callerSurface === "plugin")
+      throw new WorkAccessError(
+        "Work does not accept calls from other plugins.",
+      );
+
+    return principalActor(
+      api,
+      context.experimental_callerUser,
+      context.callerSurface ?? "cli",
+      context.threadId ?? null,
+    );
+  }
+
+  if (context?.threadId) return resolveToolActor(api, context.threadId);
+
+  if (context && "experimental_callerUser" in context)
+    throw new WorkAccessError("Work needs a signed-in team member.");
+
   return principalActor(
     api,
     { userId: LOCAL_OWNER_USER_ID, role: "owner" },

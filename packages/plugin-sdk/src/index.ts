@@ -42,10 +42,12 @@ export {
   experimental_displayWidth,
   experimental_errorMessage,
   experimental_getHttpCallerUser,
+  experimental_getHttpCallerSurface,
   experimental_guardRpcHandlers,
   experimental_isRecord,
   experimental_requirePluginCaller,
   experimental_truncateToWidth,
   experimental_withCliError,
   OMNYO_HTTP_CALLER_USER_CONTEXT_KEY,
+  OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY,
 } from "./plugin-helpers.js";

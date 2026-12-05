@@ -12,7 +12,10 @@ import {
   type TestAppHarness,
 } from "../helpers/test-app.js";
 
-const MACHINE_HEADERS = { "x-omnyo-gate-auth": "machine" };
+const MACHINE_HEADERS = {
+  "x-omnyo-gate-user-role": "owner",
+  "x-omnyo-gate-auth": "machine",
+};
 
 const STABLE_PARTS: readonly BootPartName[] = [
   "uiPreferences",

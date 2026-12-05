@@ -143,6 +143,7 @@ import { requestEnvironmentProviderRecheck } from "./plugin-environment-provider
 import { requestServerAccessRecheck } from "./plugin-server-access-registry.js";
 import {
   createPluginRpcCallerSdk,
+  PLUGIN_RPC_CALLER_HEADER,
   type PluginRpcCallerCredential,
 } from "./plugin-rpc-caller.js";
 import type { ServerLogger } from "../../types.js";
@@ -385,6 +386,7 @@ function createPluginIdentifiedSdk(args: {
   sdk: OmnyoSdk;
   baseUrl: string;
   localAuthToken?: string;
+  callerToken: string;
   pluginId: string;
 }): OmnyoSdk {
   const timeoutFetch = diagnosticRunningReadFetch(
@@ -404,6 +406,7 @@ function createPluginIdentifiedSdk(args: {
       args.assertLive();
       const headers = new Headers(init?.headers);
       headers.set(INBOX_CALLER_PLUGIN_HEADER, args.pluginId);
+      headers.set(PLUGIN_RPC_CALLER_HEADER, args.callerToken);
 
       if (
         args.localAuthToken !== undefined &&
@@ -1759,6 +1762,7 @@ export function createPluginApi(options: {
           baseUrl: loopbackBaseUrl,
           ...(localAuthToken === undefined ? {} : { localAuthToken }),
           pluginId,
+          callerToken: rpcCaller.token,
           db: options.db,
           logger: options.logger,
         }),

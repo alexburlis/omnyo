@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import {
   prepareProviderEnvironment,
   resolveProviderOperationContext,
@@ -459,7 +460,7 @@ describe("machine and environment provider composition", () => {
         },
       };
 
-      harness.hub.subscribe(socket, {
+      subscribeMockHubSocket(harness.hub, socket, {
         kind: "environment-detail",
         environmentId: environment.id,
       });
@@ -1819,7 +1820,7 @@ describe("environment providers are asked inside provisioning", () => {
 });
 
 describe("provider validate at create time", () => {
-  it("shares concurrent Git inspections for the same host and path", async () => {
+  it("shares concurrent and cached Git inspections until the host reconnects", async () => {
     await withTestHarness(async (harness) => {
       const { host, session } = seedHostSession(harness.deps, {
         id: "host-inspection-dedupe",
@@ -1841,6 +1842,13 @@ describe("provider validate at create time", () => {
 
       expect(results).toHaveLength(6);
       expect(inspect).toHaveBeenCalledOnce();
+      await resolveGitCheckoutAvailability(harness.deps, args);
+      expect(inspect).toHaveBeenCalledOnce();
+      harness.hub.notifyHost(host.id, ["host-connected"], {
+        kind: "resource",
+        resourceKind: "host",
+        resourceId: host.id,
+      });
       await resolveGitCheckoutAvailability(harness.deps, args);
       expect(inspect).toHaveBeenCalledTimes(2);
     });
@@ -2389,9 +2397,10 @@ describe("environment provider listing", () => {
       });
 
       await vi.waitFor(() =>
-        expect(notifySystem).toHaveBeenCalledWith([
-          "environment-availability-changed",
-        ]),
+        expect(notifySystem).toHaveBeenCalledWith(
+          ["environment-availability-changed"],
+          { kind: "resource", resourceKind: "host", resourceId: host.id },
+        ),
       );
       expect(availability).toHaveBeenCalledTimes(1);
 
@@ -2480,12 +2489,16 @@ describe("environment provider listing", () => {
         });
         const hostId = requirement === "host" ? "missing-host" : host.id;
 
-        const body = await listProviders(
-          harness,
-          `projectId=${project.id}&hostId=${hostId}`,
+        const response = await harness.app.request(
+          `/api/v1/system/environment-providers?projectId=${project.id}&hostId=${hostId}`,
         );
 
-        expect(body).toEqual({ providers: [] });
+        expect(response.status).toBe(requirement === "host" ? 404 : 200);
+        expect(await readJson(response)).toEqual(
+          requirement === "host"
+            ? { code: "host_not_found", message: "Host not found" }
+            : { providers: [] },
+        );
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(availability).not.toHaveBeenCalled();
       });
@@ -2726,7 +2739,7 @@ describe("core's worktree beside providers", () => {
         environmentProviderId: "git-worktree",
         machine: { type: "existing", hostId: host.id },
         inputs: { branch: { kind: "named", name: "main" } },
-        selectionResolved: false,
+        selectionResolved: true,
       });
       expect(environmentIntents).toEqual([
         {

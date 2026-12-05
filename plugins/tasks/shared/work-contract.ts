@@ -57,7 +57,9 @@ const capabilitiesSchema = z.object({
 });
 
 export const workSessionSchema = z.object({
-  currentUser: workMemberSchema.extend({ role: z.enum(["owner", "member"]) }),
+  currentUser: workMemberSchema.extend({
+    role: z.enum(["owner", "admin", "member"]),
+  }),
   members: z.array(workMemberSchema),
   capabilities: capabilitiesSchema,
   github: z.object({

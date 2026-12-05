@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../../contract-shared";
 import { mkdir, open, readFile, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -199,7 +200,7 @@ interface ExportProfileRow {
   handle: string;
   display_name: string;
   avatar_url: string | null;
-  role: "owner" | "member";
+  role: TeamChatRole;
   revoked_at: number | null;
   source: string;
   title: string | null;
@@ -386,7 +387,7 @@ export async function exportWorkspaceToSlackZip(args: {
       real_name: prof.display_name,
       deleted: prof.revoked_at !== null,
       is_owner: prof.role === "owner",
-      is_admin: prof.role === "owner",
+      is_admin: prof.role === "owner" || prof.role === "admin",
       is_primary_owner: prof.user_id === "local-owner",
       is_bot: prof.source === "slack_bot",
       is_restricted: prof.source === "slack_external",

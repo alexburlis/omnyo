@@ -11,6 +11,7 @@ import {
 import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
+  TEAM_ROLE_PROTOCOL_VERSION,
   type HeaderPair,
 } from "@omnyo/tunnel-contract";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -79,6 +80,7 @@ import {
 } from "./pages.js";
 import {
   GATE_AUTH_HEADER,
+  GATE_CALLER_SURFACE_HEADER,
   GATE_CONTROLLED_HEADERS,
   GATE_MACHINE_ID_HEADER,
   GATE_REAUTH_HEADER,
@@ -89,7 +91,8 @@ import {
   TUNNEL_OFFLINE_HEADER,
   isVisitorForwardingHeader,
 } from "./protocol-headers.js";
-import { isActiveServerMember } from "../team/server-team.js";
+import type { WorkspaceRole } from "@omnyo/domain";
+import { activeServerMemberRole } from "../team/server-team.js";
 import {
   type ResolvedLabel,
   createMachineSeenWriter,
@@ -283,9 +286,16 @@ interface Authenticated {
   authKind: "session" | "machine";
   machineId: string | null;
   userId: string;
-  role: "owner" | "member";
+  role: WorkspaceRole;
   viaCookie: boolean;
   setCookies: string[];
+}
+
+function authenticatedCallerSurface(auth: Authenticated): "app" | "cli" {
+  return auth.binding.kind === "gate" ||
+    (auth.binding.kind === "desktop" && auth.binding.grant.kind === "session")
+    ? "app"
+    : "cli";
 }
 
 type Authentication =
@@ -341,9 +351,10 @@ function forwardHeaders(
   source: Headers,
   auth: {
     kind: "session" | "machine";
+    callerSurface: "app" | "cli";
     machineId: string | null;
     userId: string;
-    role: "owner" | "member";
+    role: WorkspaceRole;
   } | null,
 ): HeaderPair[] {
   const pairs: HeaderPair[] = [];
@@ -376,6 +387,7 @@ function forwardHeaders(
   }
 
   pairs.push([GATE_AUTH_HEADER, auth.kind]);
+  pairs.push([GATE_CALLER_SURFACE_HEADER, auth.callerSurface]);
 
   if (auth.machineId !== null)
     pairs.push([GATE_MACHINE_ID_HEADER, auth.machineId]);
@@ -1083,15 +1095,14 @@ export function createGate(options: GateOptions): Gate {
     resolved: ResolvedLabel,
     userId: string,
     target: string | null,
-  ): "owner" | "member" | null {
+  ): WorkspaceRole | null {
     if (userId === resolved.userId) return "owner";
 
     if (
       target === null &&
-      resolved.kind === "server" &&
-      isActiveServerMember(db, resolved.owner.serverId, userId)
+      resolved.kind === "server"
     ) {
-      return "member";
+      return activeServerMemberRole(db, resolved.owner.serverId, userId);
     }
 
     return null;
@@ -1144,7 +1155,7 @@ export function createGate(options: GateOptions): Gate {
         if (binding.userId !== resolved.userId) return false;
       } else if (
         resolved.kind !== "server" ||
-        !isActiveServerMember(db, resolved.owner.serverId, binding.userId)
+        binding.role !== activeServerMemberRole(db, resolved.owner.serverId, binding.userId)
       ) {
         return false;
       }
@@ -1858,6 +1869,7 @@ export function createGate(options: GateOptions): Gate {
         ? null
         : {
             kind: authResult.authKind,
+            callerSurface: authenticatedCallerSurface(authResult),
             machineId: authResult.machineId,
             userId: authResult.userId,
             role: authResult.role,
@@ -1940,7 +1952,7 @@ export function createGate(options: GateOptions): Gate {
           ownerUserId: resolved.userId,
           expectedOwner: resolved.owner,
           target,
-          ...(authResult?.role === "member" ? { minProtocolVersion: 2 } : {}),
+          minProtocolVersion: TEAM_ROLE_PROTOCOL_VERSION,
           grant: authResult?.grant ?? { kind: "anonymous" },
           signal: abort.signal,
           method: request.method,
@@ -2602,10 +2614,10 @@ export function createGate(options: GateOptions): Gate {
     const rawVersion = url.searchParams.get(TUNNEL_PROTOCOL_QUERY_PARAM);
 
     const parsedVersion =
-      rawVersion === null ? 0 : Number.parseInt(rawVersion, 10);
+      rawVersion !== null && /^\d+$/u.test(rawVersion) ? Number(rawVersion) : 0;
 
     const protocolVersion =
-      Number.isFinite(parsedVersion) && parsedVersion >= 0 ? parsedVersion : 0;
+      Number.isSafeInteger(parsedVersion) && parsedVersion >= 0 ? parsedVersion : 0;
 
     tunnelSockets.handleUpgrade(incoming, socket, head, (ws) => {
       logRoute("tunnel-dial", "GET", 101, startedAt);
@@ -2692,6 +2704,7 @@ export function createGate(options: GateOptions): Gate {
 
     const forwarded = forwardHeaders(headers, {
       kind: authResult.authKind,
+      callerSurface: authenticatedCallerSurface(authResult),
       machineId: authResult.machineId,
       userId: authResult.userId,
       role: authResult.role,
@@ -2720,7 +2733,7 @@ export function createGate(options: GateOptions): Gate {
       ownerUserId: resolved.userId,
       expectedOwner: resolved.owner,
       target: tenant.target,
-      ...(authResult.role === "member" ? { minProtocolVersion: 2 } : {}),
+      minProtocolVersion: TEAM_ROLE_PROTOCOL_VERSION,
       grant: authResult.grant,
       signal: abort.signal,
       path: `${url.pathname}${url.search}`,

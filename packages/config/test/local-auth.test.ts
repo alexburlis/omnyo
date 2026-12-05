@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   deriveLocalSessionCookieValue,
+  deriveLocalCliAuthToken,
   isLoopbackServerUrl,
   LOCAL_AUTH_TOKEN_FILE_NAME,
   LOCAL_AUTH_TOKEN_PREFIX,
@@ -35,6 +36,15 @@ afterEach(() => {
 });
 
 describe("local-auth primitive", () => {
+  it("separates API credentials from the browser session issuer", () => {
+    const issuer = "omnyolt_unit_test_issuer";
+    const cli = deriveLocalCliAuthToken(issuer);
+    expect(cli).not.toBe(issuer);
+    expect(cli).toBe(deriveLocalCliAuthToken(issuer));
+    expect(deriveLocalSessionCookieValue(cli)).not.toBe(
+      deriveLocalSessionCookieValue(issuer),
+    );
+  });
   it("creates and reuses a 0600 random local auth token in dataDir", async () => {
     const dataDir = join(makeTempDir(), "state");
     const first = await readOrCreateLocalAuthToken({ dataDir, env: {} });
@@ -42,9 +52,9 @@ describe("local-auth primitive", () => {
     expect(first.length).toBe(LOCAL_AUTH_TOKEN_PREFIX.length + 64);
 
     if (process.platform !== "win32") {
-      expect(statSync(join(dataDir, LOCAL_AUTH_TOKEN_FILE_NAME)).mode & 0o777).toBe(
-        0o600,
-      );
+      expect(
+        statSync(join(dataDir, LOCAL_AUTH_TOKEN_FILE_NAME)).mode & 0o777,
+      ).toBe(0o600);
     }
 
     const second = await readOrCreateLocalAuthToken({ dataDir, env: {} });

@@ -1,17 +1,15 @@
-import {
-  getEnvironment,
-  getHost,
-  getProject,
-  getThread,
-  type DbConnection,
-} from "@omnyo/db";
+import type { DbConnection } from "@omnyo/db";
 import {
   clientMessageSchema,
   PERSONAL_PROJECT_ID,
   type ChangedMessage,
   type PongMessage,
 } from "@omnyo/domain";
-import type { RequestPrincipal } from "../request-context.js";
+import { isWorkspaceOwner, type RequestPrincipal } from "../request-context.js";
+import {
+  resourceAccessAllowed,
+  type ResourceKind,
+} from "../services/authz/index.js";
 import { parseSocketMessage } from "./decode-payload.js";
 import type { NotificationHub } from "./hub.js";
 import type { WatchInterestCoordinator } from "./watch-interests.js";
@@ -36,7 +34,7 @@ function isClientSubscriptionAuthorized(
   principal: RequestPrincipal,
   target: ClientSubscribeTarget,
 ): boolean {
-  if (principal.role === "owner") {
+  if (isWorkspaceOwner(principal)) {
     return true;
   }
 
@@ -48,51 +46,33 @@ function isClientSubscriptionAuthorized(
     case "thread-list":
       return true;
     case "host-detail":
-      return (
-        deps.db !== undefined &&
-        getHost(deps.db, target.hostId)?.ownerUserId === principal.userId
-      );
+      return canView("host", target.hostId);
     case "project-detail":
       return (
         target.projectId === PERSONAL_PROJECT_ID ||
-        (deps.db !== undefined &&
-          getProject(deps.db, target.projectId)?.ownerUserId ===
-            principal.userId)
+        canView("project", target.projectId)
       );
-    case "environment-detail": {
-      if (deps.db === undefined) {
-        return false;
-      }
-
-      const environment = getEnvironment(deps.db, target.environmentId);
-
-      if (!environment) {
-        return false;
-      }
-
-      return (
-        getHost(deps.db, environment.hostId)?.ownerUserId ===
-          principal.userId &&
-        (environment.projectId === PERSONAL_PROJECT_ID ||
-          getProject(deps.db, environment.projectId)?.ownerUserId ===
-            principal.userId)
-      );
-    }
+    case "environment-detail":
+      return canView("environment", target.environmentId);
 
     case "thread-detail":
-      return (
-        deps.db !== undefined &&
-        getThread(deps.db, target.threadId)?.ownerUserId === principal.userId
-      );
+      return canView("thread", target.threadId);
     default:
       return false;
+  }
+
+  function canView(kind: ResourceKind, id: string): boolean {
+    return (
+      deps.db !== undefined &&
+      resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" })
+    );
   }
 }
 
 export function onClientSocketOpen(
   hub: NotificationHub,
   socket: ClientSocket,
-  principal?: RequestPrincipal,
+  principal: RequestPrincipal,
 ): void {
   hub.registerClient(socket, principal);
 }
@@ -115,7 +95,13 @@ export function onClientSocketMessage(
     return;
   }
 
-  const principal = deps.hub.getClientPrincipal(socket);
+  const principal = deps.hub.getOptionalClientPrincipal(socket);
+
+  if (!principal) {
+    socket.close(1008, "authentication-required");
+
+    return;
+  }
 
   switch (parsed.type) {
     case "subscribe":
@@ -126,7 +112,7 @@ export function onClientSocketMessage(
       deps.hub.subscribe(socket, parsed.target);
       deps.watchInterests.subscribe(socket, parsed.target);
 
-      if (parsed.target.kind === "system" && principal.role === "owner") {
+      if (parsed.target.kind === "system" && isWorkspaceOwner(principal)) {
         deps.hub.sendClientPayload(
           socket,
           JSON.stringify(COMMAND_CATALOG_CATCH_UP_MESSAGE),

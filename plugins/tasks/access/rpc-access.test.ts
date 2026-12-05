@@ -321,6 +321,25 @@ describe("Work access through the fake plugin host", () => {
     expect(snapshot(seed)).toEqual(before);
   });
 
+  it("keeps an admin's Work session member-scoped without owner capabilities", async () => {
+    const seed = await setup();
+
+    const session = await asUser(seed.harness, {
+      userId: "usr_admin",
+      role: "admin",
+    }).call("workSession", null);
+
+    expect(session).toMatchObject({
+      currentUser: { userId: "usr_admin", role: "admin" },
+      capabilities: {
+        manageProjects: false,
+        managePresets: false,
+        delegate: false,
+        configureDeploySources: false,
+      },
+    });
+  });
+
   it("denies every owner RPC for a member before domain or SDK work", async () => {
     const seed = await setup();
     const inputs = rpcInputs(seed);

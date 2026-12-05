@@ -73,6 +73,73 @@ describe("Canvas access", () => {
       }
     },
   );
+  it("keeps admins outside private boards and applies only explicit sharing", () => {
+    const { host, access } = setup();
+    const admin = { userId: "u_admin", role: "admin" } as const;
+    host.harness.experimental_setTeamMembers([...team, { ...team[1]!, ...admin }]);
+
+    const actor = access.resolveActor({
+      kind: "rpc",
+      context: {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: admin,
+        callerSurface: "app",
+        experimental_signal: new AbortController().signal,
+      },
+    });
+
+    expect(actor.userId).toBe(admin.userId);
+    expect(access.level(actor, "p")).toBeNull();
+    expect(access.boardLevel(actor, "owner-chat")).toBeNull();
+    expect(() => access.requireWorkspaceOwner(actor)).toThrow("Only the workspace owner");
+    access.set(owner, { projectId: "p", visibility: "team", teamLevel: "view" });
+    expect(access.level(actor, "p")).toBe("view");
+    expect(access.canWrite(actor, { projectId: "p" })).toBe(false);
+    access.set(owner, {
+      projectId: "p",
+      visibility: "people",
+      members: [{ userId: admin.userId, level: "edit" }],
+    });
+    expect(access.canWrite(actor, { projectId: "p" })).toBe(true);
+    expect(access.canAdmin(actor, { projectId: "p" })).toBe(false);
+    expect(access.get(owner, "p").roster).toContainEqual(expect.objectContaining(admin));
+    expect(
+      access.resolveActor({
+        kind: "cli",
+        context: { experimental_callerUser: admin, callerSurface: "cli" },
+      }),
+    ).toMatchObject(admin);
+  });
+  it.each(["admin", "member"] as const)(
+    "rejects a reserved owner identity with the %s role on every boundary",
+    (role) => {
+      const { access } = setup();
+      const invalid = { userId: "local-owner", role };
+      expect(() =>
+        access.resolveActor({
+          kind: "rpc",
+          context: {
+            experimental_caller: { kind: "client" },
+            experimental_callerUser: invalid,
+            callerSurface: "app",
+            experimental_signal: new AbortController().signal,
+          },
+        }),
+      ).toThrow("Canvas caller identity is inconsistent.");
+      expect(() =>
+        access.resolveActor({
+          kind: "http",
+          context: { get: (key: string) => (key === "omnyoPluginCallerSurface" ? "app" : invalid) },
+        }),
+      ).toThrow("Canvas caller identity is inconsistent.");
+      expect(() =>
+        access.resolveActor({
+          kind: "cli",
+          context: { experimental_callerUser: invalid, callerSurface: "cli" },
+        }),
+      ).toThrow("Canvas caller identity is inconsistent.");
+    },
+  );
   it("revokes roster members immediately and removes stale grants on the owner's read", () => {
     const { host, db, access } = setup();
     access.set(owner, {
@@ -135,6 +202,7 @@ describe("Canvas access", () => {
         kind: "rpc",
         context: {
           experimental_signal: new AbortController().signal,
+          callerSurface: "cli",
           experimental_caller: { kind: "plugin", pluginId: "x" },
           experimental_callerUser: owner,
         },
@@ -145,6 +213,18 @@ describe("Canvas access", () => {
         kind: "rpc",
         context: {
           experimental_signal: new AbortController().signal,
+          callerSurface: "plugin",
+          experimental_caller: { kind: "client" },
+          experimental_callerUser: owner,
+        },
+      }),
+    ).toThrow("Canvas is not available to other plugins.");
+    expect(() =>
+      access.resolveActor({
+        kind: "rpc",
+        context: {
+          experimental_signal: new AbortController().signal,
+          callerSurface: "cli",
           experimental_caller: { kind: "client" },
           experimental_callerUser: null,
         },

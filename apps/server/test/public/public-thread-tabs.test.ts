@@ -112,7 +112,9 @@ describe("public thread tabs", () => {
       expect(
         threadTabsResponseSchema.parse(await readJson(updateResponse)),
       ).toEqual({ revision: 1, tabs: ALL_TAB_KINDS });
-      expect(notifyThread).toHaveBeenCalledWith(thread.id, ["tabs-changed"]);
+      expect(notifyThread).toHaveBeenCalledWith(thread.id, ["tabs-changed"], {
+        kind: "owner",
+      });
 
       const closeResponse = await putTabs(harness, thread.id, {
         expectedRevision: 1,

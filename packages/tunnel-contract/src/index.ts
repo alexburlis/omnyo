@@ -1,4 +1,6 @@
-export const PROTOCOL_VERSION = 2;
+export const TEAM_ROLE_PROTOCOL_VERSION = 3;
+
+export const PROTOCOL_VERSION = TEAM_ROLE_PROTOCOL_VERSION;
 
 export const TUNNEL_PROTOCOL_QUERY_PARAM = "v";
 

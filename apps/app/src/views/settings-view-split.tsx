@@ -115,10 +115,11 @@ export function SettingsRoute() {
   const route = resolveSettingsRoute(useLocation());
   const teamMe = useTeamMe().data;
 
-  if (teamMe?.role === "member") {
+  if (teamMe !== undefined && teamMe.role !== "owner") {
     const allowed =
       route?.kind === "machine" ||
-      (route?.kind === "core" && isMemberAllowedSettingsSection(route.section));
+      (route?.kind === "core" &&
+        isMemberAllowedSettingsSection(route.section, teamMe?.role));
 
     if (!allowed) {
       return <Navigate to={getSettingsRoutePath("team")} replace />;

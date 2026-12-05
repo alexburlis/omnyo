@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import {
   archiveThread,
   getAppSettings,
@@ -351,7 +352,7 @@ describe("queued message auto-send notification", () => {
       });
 
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
       await sendAutomaticQueued(harness, thread, queued.id);
 

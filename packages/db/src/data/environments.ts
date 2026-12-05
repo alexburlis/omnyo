@@ -31,7 +31,7 @@ import type {
 import type { DbNotifier } from "../notifier.js";
 import { environments, hosts, threads } from "../schema.js";
 import { createEnvironmentId } from "../ids.js";
-import { audienceForHost } from "./audience.js";
+import { audienceForEnvironment } from "./audience.js";
 import { hostPathContains, hostPathEquals } from "./host-path-sql.js";
 
 type EnvironmentReadConnection = DbConnection | DbTransaction;
@@ -99,7 +99,7 @@ export function createEnvironment(
   notifier.notifyEnvironment(
     id,
     ["environment-created"],
-    audienceForHost(db, input.hostId),
+    audienceForEnvironment(db, id),
   );
 
   return row;
@@ -299,13 +299,11 @@ export function markHostEnvironmentsDestroyed(
     return row === undefined ? [] : [row];
   });
 
-  const hostAudience = audienceForHost(db, hostId);
-
   for (const environment of updated) {
     notifier.notifyEnvironment(
       environment.id,
       ["metadata-changed", "status-changed"],
-      hostAudience,
+      audienceForEnvironment(db, environment.id),
     );
   }
 
@@ -374,13 +372,11 @@ export function markHostEnvironmentsLeftOnMachine(
     return row === undefined ? [] : [row];
   });
 
-  const hostAudience = audienceForHost(db, args.hostId);
-
   for (const environment of updated) {
     notifier.notifyEnvironment(
       environment.id,
       ["metadata-changed", "status-changed"],
-      hostAudience,
+      audienceForEnvironment(db, environment.id),
     );
   }
 
@@ -525,7 +521,7 @@ function updateEnvironmentMetadataRecord(
     notifier.notifyEnvironment(
       id,
       ["metadata-changed"],
-      audienceForHost(db, updated.hostId),
+      audienceForEnvironment(db, updated.id),
     );
   }
 
@@ -676,7 +672,7 @@ export function applyEnvironmentLifecycleEvent(
     notifier.notifyEnvironment(
       args.environmentId,
       outcome.changes,
-      audienceForHost(db, outcome.environment.hostId),
+      audienceForEnvironment(db, outcome.environment.id),
     );
   }
 

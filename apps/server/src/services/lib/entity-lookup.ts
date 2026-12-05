@@ -14,6 +14,11 @@ import type { DbConnection } from "@omnyo/db";
 import type { NotificationHub } from "../../ws/hub.js";
 import { ApiError } from "../../errors.js";
 import {
+  resourceAccessAllowed,
+  type EntityAccess,
+  type ResourceKind,
+} from "../authz/index.js";
+import {
   destroyedHostUnavailableDetails,
   destroyedThreadEnvironmentDetails,
   inactiveHostUnavailableDetails,
@@ -29,6 +34,20 @@ type ProjectRow = NonNullable<ReturnType<typeof getProject>>;
 type ThreadRow = NonNullable<ReturnType<typeof getThread>>;
 
 type StandardProject = ProjectRow & { kind: "standard" };
+
+function matchesAccess(
+  db: DbConnection,
+  access: EntityAccess | undefined,
+  kind: ResourceKind,
+  id: string,
+  ownerUserId: string,
+): boolean {
+  if (access === undefined) return true;
+
+  if (typeof access === "string") return access === ownerUserId;
+
+  return resourceAccessAllowed(db, { ...access, kind, id });
+}
 
 type HostLookupHub = Pick<
   NotificationHub,
@@ -145,13 +164,13 @@ export function listPublicHostsWithStatus(
 export function requireNonDestroyedHostWithStatus(
   deps: HostLookupDeps,
   hostId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): Host {
   const host = getHost(deps.db, hostId);
 
   if (
     !host ||
-    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+    !matchesAccess(deps.db, ownerUserId, "host", hostId, host.ownerUserId)
   ) {
     throwHostNotFound();
   }
@@ -170,13 +189,13 @@ export function requireNonDestroyedHostWithStatus(
 export function getNonDestroyedHostWithStatus(
   deps: HostLookupDeps,
   hostId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): Host | null {
   const host = getNonDestroyedHost(deps.db, hostId);
 
   if (
     !host ||
-    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+    !matchesAccess(deps.db, ownerUserId, "host", hostId, host.ownerUserId)
   ) {
     return null;
   }
@@ -187,13 +206,13 @@ export function getNonDestroyedHostWithStatus(
 export function requireConnectedHostSession(
   deps: HostLookupDeps,
   hostId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ) {
   const host = getHost(deps.db, hostId);
 
   if (
     !host ||
-    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+    !matchesAccess(deps.db, ownerUserId, "host", hostId, host.ownerUserId)
   ) {
     throwHostNotFound();
   }
@@ -227,15 +246,20 @@ export function requireConnectedHostSession(
 export function requireProject(
   db: DbConnection,
   projectId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ProjectRow {
   const project = getProject(db, projectId);
 
   if (
     !project ||
-    (ownerUserId !== undefined &&
-      project.id !== PERSONAL_PROJECT_ID &&
-      project.ownerUserId !== ownerUserId)
+    (project.id !== PERSONAL_PROJECT_ID &&
+      !matchesAccess(
+        db,
+        ownerUserId,
+        "project",
+        projectId,
+        project.ownerUserId,
+      ))
   ) {
     throw new ApiError(404, "project_not_found", "Project not found");
   }
@@ -246,7 +270,7 @@ export function requireProject(
 export function requirePublicProject(
   db: DbConnection,
   projectId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ProjectRow {
   const project = requireProject(db, projectId, ownerUserId);
 
@@ -263,7 +287,7 @@ export function requirePublicProject(
 export function requirePublicStandardProject(
   db: DbConnection,
   projectId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): StandardProject {
   const project = requirePublicProject(db, projectId, ownerUserId);
 
@@ -277,13 +301,13 @@ export function requirePublicStandardProject(
 function requireThread(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadRow {
   const thread = getThread(db, threadId);
 
   if (
     !thread ||
-    (ownerUserId !== undefined && thread.ownerUserId !== ownerUserId)
+    !matchesAccess(db, ownerUserId, "thread", threadId, thread.ownerUserId)
   ) {
     throw new ApiError(404, "thread_not_found", "Thread not found");
   }
@@ -294,7 +318,7 @@ function requireThread(
 export function requirePublicThread(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadRow {
   const thread = requireThread(db, threadId, ownerUserId);
   const project = getProject(db, thread.projectId);
@@ -309,7 +333,7 @@ export function requirePublicThread(
 export function requireEnvironment(
   db: DbConnection,
   environmentId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): EnvironmentRow {
   const environment = getEnvironment(db, environmentId);
 
@@ -317,7 +341,17 @@ export function requireEnvironment(
     throw new ApiError(404, "environment_not_found", "Environment not found");
   }
 
-  if (ownerUserId !== undefined) {
+  if (ownerUserId !== undefined && typeof ownerUserId !== "string") {
+    if (
+      !resourceAccessAllowed(db, {
+        ...ownerUserId,
+        kind: "environment",
+        id: environmentId,
+      })
+    ) {
+      throw new ApiError(404, "environment_not_found", "Environment not found");
+    }
+  } else if (ownerUserId !== undefined) {
     const host = getHost(db, environment.hostId);
 
     const project =
@@ -340,7 +374,7 @@ export function requireEnvironment(
 export function requireReadyEnvironment(
   db: DbConnection,
   environmentId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): EnvironmentRow & { path: string; status: "ready" } {
   const environment = requireEnvironment(db, environmentId, ownerUserId);
 
@@ -358,6 +392,7 @@ export function requireReadyEnvironment(
 function requireEnvironmentForThread(
   db: DbConnection,
   thread: ThreadRow,
+  access?: EntityAccess,
 ): EnvironmentRow {
   if (!thread.environmentId) {
     throwThreadEnvironmentUnavailable(
@@ -365,7 +400,11 @@ function requireEnvironmentForThread(
     );
   }
 
-  return requireEnvironment(db, thread.environmentId);
+  return requireEnvironment(
+    db,
+    thread.environmentId,
+    typeof access === "object" ? access : undefined,
+  );
 }
 
 function ensureThreadEnvironmentAvailable(environment: EnvironmentRow): void {
@@ -379,20 +418,20 @@ function ensureThreadEnvironmentAvailable(environment: EnvironmentRow): void {
 export function requireThreadEnvironmentAllowingDestroyed(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadEnvironmentLookupResult {
   const thread = requireThread(db, threadId, ownerUserId);
 
   return {
     thread,
-    environment: requireEnvironmentForThread(db, thread),
+    environment: requireEnvironmentForThread(db, thread, ownerUserId),
   };
 }
 
 export function requireThreadEnvironment(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadEnvironmentLookupResult {
   const result = requireThreadEnvironmentAllowingDestroyed(
     db,
@@ -408,20 +447,20 @@ export function requireThreadEnvironment(
 function requirePublicThreadEnvironmentAllowingDestroyed(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadEnvironmentLookupResult {
   const thread = requirePublicThread(db, threadId, ownerUserId);
 
   return {
     thread,
-    environment: requireEnvironmentForThread(db, thread),
+    environment: requireEnvironmentForThread(db, thread, ownerUserId),
   };
 }
 
 export function requirePublicThreadEnvironment(
   db: DbConnection,
   threadId: string,
-  ownerUserId?: string,
+  ownerUserId?: EntityAccess,
 ): ThreadEnvironmentLookupResult {
   const result = requirePublicThreadEnvironmentAllowingDestroyed(
     db,

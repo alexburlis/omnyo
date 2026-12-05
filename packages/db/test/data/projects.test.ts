@@ -41,6 +41,70 @@ function setup() {
 }
 
 describe("projects", () => {
+  it("lists granted projects beside owned projects without including unrelated or deleted rows", () => {
+    const { db } = setup();
+
+    try {
+      db.insert(projects)
+        .values([
+          {
+            id: "owned",
+            name: "Owned",
+            ownerUserId: "member",
+            sortKey: "a",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "shared",
+            name: "Shared",
+            ownerUserId: "other",
+            sortKey: "b",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "unrelated",
+            name: "Unrelated",
+            ownerUserId: "other",
+            sortKey: "c",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "deleted",
+            name: "Deleted",
+            ownerUserId: "other",
+            sortKey: "d",
+            deletedAt: 2,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ])
+        .run();
+
+      const options = {
+        ownerUserId: "member",
+        sharedProjectIds: ["shared", "deleted", "missing"],
+      };
+
+      expect(listPublicProjects(db, options).map((row) => row.id)).toEqual([
+        "owned",
+        "shared",
+      ]);
+      expect(listActiveProjects(db, options).map((row) => row.id)).toEqual([
+        PERSONAL_PROJECT_ID,
+        "owned",
+        "shared",
+      ]);
+      expect(
+        listPublicProjects(db, { ownerUserId: "member" }).map((row) => row.id),
+      ).toEqual(["owned"]);
+    } finally {
+      db.$client.close();
+    }
+  });
+
   it("persists a custom icon across reopen and resets to automatic", () => {
     const { db, host } = setup();
 

@@ -1,6 +1,16 @@
 import { prepareCachedQuery } from "../connection.js";
 import { hostPathEquals } from "./host-path-sql.js";
-import { and, asc, desc, eq, isNull, or, placeholder, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  or,
+  placeholder,
+  sql,
+} from "drizzle-orm";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type {
   DbConnection,
@@ -10,7 +20,7 @@ import type {
 import type { DbNotifier } from "../notifier.js";
 import { projects, projectSources } from "../schema.js";
 import { createProjectId, createProjectSourceId } from "../ids.js";
-import { audienceForUser } from "./audience.js";
+import { audienceForProject, audienceForUser } from "./audience.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 import { toProjectSource } from "./project-sources.js";
 import { createOrderKeyAfter, createOrderKeyBetween } from "./order-keys.js";
@@ -74,31 +84,39 @@ export type ReorderProjectResult =
   | ReorderProjectStaleNeighbor
   | ReorderProjectInvalidNeighborOrder;
 
-function publicProjectFilter(ownerUserId?: string) {
+function publicProjectFilter(
+  ownerUserId?: string,
+  sharedProjectIds: readonly string[] = [],
+) {
   return and(
     eq(projects.kind, "standard"),
     isNull(projects.deletedAt),
     ownerUserId === undefined
       ? undefined
-      : eq(projects.ownerUserId, ownerUserId),
+      : or(
+          eq(projects.ownerUserId, ownerUserId),
+          sharedProjectIds.length > 0
+            ? inArray(projects.id, sharedProjectIds)
+            : undefined,
+        ),
   );
 }
 
 export function listPublicProjects(
   db: DbQueryConnection,
-  options?: { ownerUserId?: string },
+  options?: { ownerUserId?: string; sharedProjectIds?: readonly string[] },
 ): ProjectRow[] {
   return db
     .select()
     .from(projects)
-    .where(publicProjectFilter(options?.ownerUserId))
+    .where(publicProjectFilter(options?.ownerUserId, options?.sharedProjectIds))
     .orderBy(asc(projects.sortKey), asc(projects.id))
     .all();
 }
 
 export function listActiveProjects(
   db: DbQueryConnection,
-  options?: { ownerUserId?: string },
+  options?: { ownerUserId?: string; sharedProjectIds?: readonly string[] },
 ): ProjectRow[] {
   return db
     .select()
@@ -111,6 +129,9 @@ export function listActiveProjects(
           : or(
               eq(projects.id, PERSONAL_PROJECT_ID),
               eq(projects.ownerUserId, options.ownerUserId),
+              options.sharedProjectIds?.length
+                ? inArray(projects.id, options.sharedProjectIds)
+                : undefined,
             ),
       ),
     )
@@ -220,8 +241,12 @@ function insertProject(tx: DbTransaction, input: CreateProjectInput) {
   return { project, source };
 }
 
-function notifyProjectCreated(notifier: DbNotifier, project: ProjectRow): void {
-  const audience = audienceForUser(project.ownerUserId);
+function notifyProjectCreated(
+  db: DbConnection,
+  notifier: DbNotifier,
+  project: ProjectRow,
+): void {
+  const audience = audienceForProject(db, project.id, project.ownerUserId);
   notifier.notifyProject(project.id, ["project-created"], audience);
   notifier.notifyProject(project.id, ["project-sources-changed"], audience);
 }
@@ -247,7 +272,7 @@ export function createProject(
   input: CreateProjectInput,
 ) {
   const { project, source } = db.transaction((tx) => insertProject(tx, input));
-  notifyProjectCreated(notifier, project);
+  notifyProjectCreated(db, notifier, project);
 
   return { project, source: toProjectSource(source) };
 }
@@ -275,7 +300,7 @@ export function findOrCreateProjectByLocalPathSource(
   );
 
   if (created) {
-    notifyProjectCreated(notifier, project);
+    notifyProjectCreated(db, notifier, project);
   }
 
   return { project, source: toProjectSource(source) };
@@ -355,7 +380,7 @@ export function setProjectGitRemoteUrlIfMissing(
     notifier.notifyProject(
       id,
       ["project-updated"],
-      audienceForUser(updated.ownerUserId),
+      audienceForProject(db, updated.id, updated.ownerUserId),
     );
   }
 
@@ -384,7 +409,7 @@ export function setProjectGitRemoteUrl(
     notifier.notifyProject(
       id,
       ["project-updated"],
-      audienceForUser(updated.ownerUserId),
+      audienceForProject(db, updated.id, updated.ownerUserId),
     );
   }
 
@@ -450,7 +475,7 @@ export function updateProject(
     notifier.notifyProject(
       id,
       ["project-updated"],
-      audienceForUser(updated.ownerUserId),
+      audienceForProject(db, updated.id, updated.ownerUserId),
     );
   }
 
@@ -479,7 +504,7 @@ export function markProjectDeleted(
     notifier.notifyProject(
       args.projectId,
       ["project-updated"],
-      audienceForUser(updated.ownerUserId),
+      audienceForProject(db, updated.id, updated.ownerUserId),
     );
   }
 
@@ -584,7 +609,7 @@ export function reorderProject({
     notifier.notifyProject(
       projectId,
       ["project-order-changed"],
-      audienceForUser(reorderedOwnerUserId),
+      audienceForProject(db, projectId, reorderedOwnerUserId),
     );
   }
 

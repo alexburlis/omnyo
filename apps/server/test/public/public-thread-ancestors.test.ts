@@ -1,4 +1,5 @@
-import { markThreadDeleted } from "@omnyo/db";
+import { eq } from "drizzle-orm";
+import { threads, markThreadDeleted } from "@omnyo/db";
 import { threadAncestorsListResponseSchema } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { archiveThreadAndReleaseChildren } from "../../src/services/threads/thread-ownership.js";
@@ -91,6 +92,33 @@ describe("POST /threads/ancestors", () => {
         [child.id]: [],
         [grandchild.id]: [child.id],
         [root.id]: [],
+      });
+    });
+  });
+
+  it("stops traversal at a private parent or child owned by another user", async () => {
+    await withTestHarness(async (harness) => {
+      const { root, child, grandchild } = seedTree(harness);
+      harness.db
+        .update(threads)
+        .set({ ownerUserId: "another-user" })
+        .where(eq(threads.id, child.id))
+        .run();
+      expect(await ancestorsOf(harness, [grandchild.id])).toEqual({
+        [grandchild.id]: [],
+      });
+
+      const descendants = await harness.app.request(
+        "/api/v1/threads/descendants",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadIds: [root.id] }),
+        },
+      );
+
+      expect(await descendants.json()).toEqual({
+        threads: [{ threadId: root.id, descendantIds: [] }],
       });
     });
   });

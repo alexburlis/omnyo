@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { changedMessageSchema, type ThreadChangedMessage } from "@omnyo/domain";
 import {
   archiveThread,
@@ -153,8 +154,8 @@ describe("host thread runtime status notifications", () => {
     await withTestHarness(async (harness) => {
       const fixture = seedHostThreadsFixture(harness, 1);
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
-      harness.hub.subscribe(socket, { kind: "host-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "host-list" });
 
       vi.useFakeTimers();
 
@@ -206,7 +207,7 @@ describe("host thread runtime status notifications", () => {
     await withTestHarness(async (harness) => {
       const fixture = seedHostThreadsFixture(harness, 6);
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
       vi.useFakeTimers();
 
@@ -245,7 +246,7 @@ describe("host thread runtime status notifications", () => {
     await withTestHarness(async (harness) => {
       const fixture = seedHostThreadsFixture(harness, 5);
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
       vi.useFakeTimers();
 
@@ -347,7 +348,7 @@ describe("host thread runtime status notifications", () => {
         OWNER_AUDIENCE,
       );
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
       const largeStatements = countExecutedStatements(harness, () =>
         handleDaemonSocketClosed(harness.deps, { sessionId: large.sessionId }),
@@ -392,7 +393,7 @@ describe("host thread runtime status notifications", () => {
     await withTestHarness(async (harness) => {
       const fixture = seedHostThreadsFixture(harness, 4);
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(harness.hub, socket, { kind: "thread-list" });
 
       handleHostRemoved(harness.deps, {
         hostId: fixture.hostId,
@@ -447,7 +448,7 @@ describe("host thread runtime status notifications", () => {
       expect(before.canRestoreEnvironment).toBe(true);
 
       const socket = createMockHubSocket();
-      harness.hub.subscribe(socket, {
+      subscribeMockHubSocket(harness.hub, socket, {
         kind: "thread-detail",
         threadId: thread.id,
       });

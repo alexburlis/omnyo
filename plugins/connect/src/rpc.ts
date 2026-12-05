@@ -60,6 +60,7 @@ const listAccountServersResultSchema: z.ZodType<ListAccountServersResult> = z
           handle: z.string(),
           name: z.string(),
           live: z.boolean(),
+          role: z.enum(["owner", "admin", "member"]).optional(),
           url: z.string(),
         })
         .strict(),
@@ -291,7 +292,10 @@ export function createRpcHandlers(args: {
 
       assertClientCaller(context.experimental_caller, method);
 
-      if (context.experimental_callerUser?.role === "member") {
+      if (
+        context.experimental_callerUser != null &&
+        context.experimental_callerUser.role !== "owner"
+      ) {
         throw new Error(`connect/${method} requires owner privileges`);
       }
     },

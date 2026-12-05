@@ -15,7 +15,7 @@ import type {
 import type { DbNotifier } from "../notifier.js";
 import { environments, hosts } from "../schema.js";
 import { createHostId } from "../ids.js";
-import { audienceForUser } from "./audience.js";
+import { audienceForEnvironment, audienceForHost } from "./audience.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 
 export type HostRow = typeof hosts.$inferSelect;
@@ -71,7 +71,7 @@ function notifyHostMutation(
     return;
   }
 
-  const hostAudience = audienceForUser(next.ownerUserId);
+  const hostAudience = audienceForHost(db, next.id);
 
   if (
     resolveEnvironmentHostLifecycle(previous) !==
@@ -85,7 +85,7 @@ function notifyHostMutation(
       notifier.notifyEnvironment(
         environment.id,
         ["status-changed"],
-        hostAudience,
+        audienceForEnvironment(db, environment.id),
       );
     }
   }
@@ -179,7 +179,7 @@ export function upsertHost(
       .returning()
       .get();
 
-    notifier.notifyHost(id, ["host-connected"], audienceForUser(ownerUserId));
+    notifier.notifyHost(id, ["host-connected"], audienceForHost(db, id));
 
     return row;
   }

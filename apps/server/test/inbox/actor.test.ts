@@ -95,6 +95,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
       const gatedSession = await harness.app.request(pendingPath, {
         headers: {
           [INBOX_CALLER_PLUGIN_HEADER]: "tracker",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "session",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
@@ -108,6 +109,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
       const gatedMachine = await harness.app.request(pendingPath, {
         headers: {
           [INBOX_CALLER_PLUGIN_HEADER]: "tracker",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "machine",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
@@ -133,6 +135,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
       const forgedToken = await harness.app.request(pendingPath, {
         headers: {
           [PLUGIN_RPC_CALLER_HEADER]: "not-a-live-token",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "session",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
@@ -153,6 +156,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
       const verified = await harness.app.request(pendingPath, {
         headers: {
           [PLUGIN_RPC_CALLER_HEADER]: "verified-token",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "session",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
@@ -165,6 +169,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
         headers: {
           [PLUGIN_RPC_CALLER_HEADER]: "verified-token",
           [INBOX_CALLER_PLUGIN_HEADER]: "spoofed",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "session",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },

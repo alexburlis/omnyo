@@ -96,6 +96,11 @@ describe("thread runtime stop", () => {
             expect(notify).toHaveBeenCalledWith(
               thread.id,
               ["events-appended"],
+              {
+                kind: "resource",
+                resourceKind: "thread",
+                resourceId: thread.id,
+              },
               expect.objectContaining({
                 eventTypes: ["system/thread/interrupted"],
                 timelineSequence: interrupted.at(-1)!.sequence,

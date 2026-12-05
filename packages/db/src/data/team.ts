@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
-import type { DbConnection } from "../connection.js";
+import type { DbConnection, DbTransaction } from "../connection.js";
 import {
+  appSettingsValues,
   hosts,
   teamMembers,
   userPreferences,
@@ -12,7 +13,8 @@ export const LOCAL_OWNER_USER_ID = "local-owner";
 export interface TeamMemberRow {
   userId: string;
   relayUserId: string | null;
-  role: "owner" | "member";
+  membershipGeneration: number;
+  role: "owner" | "admin" | "member";
   githubLogin: string | null;
   displayName: string;
   handle: string;
@@ -87,6 +89,7 @@ export function ensureLocalOwnerTeamMember(
   const row: TeamMemberRow = {
     userId: LOCAL_OWNER_USER_ID,
     relayUserId: defaults?.relayUserId ?? null,
+    membershipGeneration: 0,
     role: "owner",
     githubLogin: defaults?.githubLogin ?? null,
     displayName: defaults?.displayName?.trim() || "Owner",
@@ -107,7 +110,8 @@ export function upsertTeamMember(
   input: {
     userId: string;
     relayUserId?: string | null;
-    role: "owner" | "member";
+    membershipGeneration?: number;
+    role: "owner" | "admin" | "member";
     githubLogin?: string | null;
     displayName: string;
     handle: string;
@@ -115,11 +119,25 @@ export function upsertTeamMember(
     onboardingCompletedAt?: number | null;
   },
 ): TeamMemberRow {
+  if (input.userId === LOCAL_OWNER_USER_ID && input.role !== "owner") {
+    throw new Error("The local owner identifier is reserved for the owner");
+  }
+
   const now = Date.now();
+
+  const membershipGeneration =
+    input.membershipGeneration ??
+    getTeamMember(db, input.userId)?.membershipGeneration ??
+    nextMembershipGeneration(db);
+
+  if (!Number.isSafeInteger(membershipGeneration) || membershipGeneration < 0) {
+    throw new Error("Membership generation must be a nonnegative safe integer");
+  }
 
   db.insert(teamMembers)
     .values({
       userId: input.userId,
+      membershipGeneration,
       relayUserId: input.relayUserId ?? input.userId,
       role: input.role,
       githubLogin: input.githubLogin ?? null,
@@ -136,6 +154,7 @@ export function upsertTeamMember(
         ...(input.relayUserId === undefined
           ? {}
           : { relayUserId: input.relayUserId }),
+        membershipGeneration,
         role: input.role,
         ...(input.githubLogin === undefined
           ? {}
@@ -198,7 +217,8 @@ export function syncRelayTeamRoster(
   db: DbConnection,
   relayMembers: ReadonlyArray<{
     userId: string;
-    role: "owner" | "member";
+    role: "owner" | "admin" | "member";
+    joinedAt?: number;
     githubLogin: string | null;
     displayName: string;
     handle: string;
@@ -211,6 +231,19 @@ export function syncRelayTeamRoster(
     const activeNonOwnerIds: string[] = [];
 
     for (const member of relayMembers) {
+      if (member.userId === LOCAL_OWNER_USER_ID && member.role !== "owner") {
+        throw new Error("The local owner identifier is reserved for the owner");
+      }
+
+      if (
+        member.joinedAt !== undefined &&
+        (!Number.isSafeInteger(member.joinedAt) || member.joinedAt < 0)
+      ) {
+        throw new Error(
+          "Membership generation must be a nonnegative safe integer",
+        );
+      }
+
       if (member.role === "owner") {
         const existing = tx
           .select()
@@ -223,6 +256,7 @@ export function syncRelayTeamRoster(
             .values({
               userId: LOCAL_OWNER_USER_ID,
               relayUserId: member.userId,
+              membershipGeneration: member.joinedAt ?? 0,
               role: "owner",
               githubLogin: member.githubLogin,
               displayName: member.displayName,
@@ -259,7 +293,11 @@ export function syncRelayTeamRoster(
         .values({
           userId: member.userId,
           relayUserId: member.userId,
-          role: "member",
+          membershipGeneration:
+            member.joinedAt ??
+            getMembershipGeneration(tx, member.userId) ??
+            nextMembershipGeneration(tx),
+          role: member.role,
           githubLogin: member.githubLogin,
           displayName: member.displayName,
           handle: member.handle,
@@ -272,7 +310,10 @@ export function syncRelayTeamRoster(
           target: teamMembers.userId,
           set: {
             relayUserId: member.userId,
-            role: "member",
+            ...(member.joinedAt === undefined
+              ? {}
+              : { membershipGeneration: member.joinedAt }),
+            role: member.role,
             githubLogin: member.githubLogin,
             displayName: member.displayName,
             handle: member.handle,
@@ -422,4 +463,35 @@ export function hasNonOwnerTeamMembers(db: DbConnection): boolean {
       sql`SELECT 1 AS present FROM team_members WHERE user_id <> ${LOCAL_OWNER_USER_ID} LIMIT 1`,
     ) !== undefined
   );
+}
+
+export function getMembershipGeneration(
+  db: DbConnection | DbTransaction,
+  userId: string,
+): number | undefined {
+  return db
+    .select({ generation: teamMembers.membershipGeneration })
+    .from(teamMembers)
+    .where(eq(teamMembers.userId, userId))
+    .get()?.generation;
+}
+
+function nextMembershipGeneration(db: DbConnection | DbTransaction): number {
+  const key = "teamMembershipGenerationCounter";
+  const now = Date.now();
+
+  const row = db
+    .insert(appSettingsValues)
+    .values({ key, value: String(now), updatedAt: now })
+    .onConflictDoUpdate({
+      target: appSettingsValues.key,
+      set: {
+        value: sql`CAST(MAX(CAST(${appSettingsValues.value} AS INTEGER) + 1, ${now}) AS TEXT)`,
+        updatedAt: now,
+      },
+    })
+    .returning({ value: appSettingsValues.value })
+    .get();
+
+  return Number(row.value);
 }

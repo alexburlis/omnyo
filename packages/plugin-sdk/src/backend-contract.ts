@@ -40,6 +40,8 @@ import type {
 import type { JsonValue, ReadonlyJsonValue } from "./json-value.js";
 import type {
   ExperimentalPluginRpcHandlersWithContext,
+  ExperimentalPluginCallerSurface,
+  ExperimentalPluginRpcCallerUser,
   PluginRpcContract,
   StandardSchemaV1,
 } from "./rpc-contract.js";
@@ -1010,6 +1012,8 @@ export interface ExperimentalPluginWebSocket {
 }
 
 export interface ExperimentalPluginWebSocketContext {
+  readonly experimental_callerUser: ExperimentalPluginRpcCallerUser | null;
+  readonly callerSurface: ExperimentalPluginCallerSurface;
   request: Request;
   url: URL;
   headers: Headers;
@@ -1147,6 +1151,8 @@ export interface PluginCliCommandInfo {
 
 /** Context forwarded from the invoking CLI when known; all fields optional. */
 export interface PluginCliContext {
+  readonly callerSurface?: ExperimentalPluginCallerSurface;
+  readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
   cwd?: string;
   threadId?: string;
   projectId?: string;
@@ -2328,7 +2334,7 @@ export interface PluginHosts {
 
 export interface ExperimentalPluginTeamMember {
   readonly userId: string;
-  readonly role: "owner" | "member";
+  readonly role: "owner" | "admin" | "member";
   readonly displayName: string;
   readonly handle: string;
   readonly avatarUrl: string | null;

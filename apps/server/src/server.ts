@@ -1,4 +1,8 @@
 import {
+  resourceAccessAllowed,
+  recordAuditEvent,
+} from "./services/authz/index.js";
+import {
   productFeatureSchema,
   productOperationSchema,
   usageRequestEligible,
@@ -128,6 +132,7 @@ import {
 import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
   deriveLocalSessionCookieValue,
+  deriveLocalCliAuthToken,
   LOCAL_AUTH_COOKIE_NAME,
   LOCAL_AUTH_TOKEN_HEADER,
 } from "@omnyo/config/local-auth";
@@ -135,10 +140,8 @@ import {
   captureTrustedRemoteAddress,
   getGateAuthKind,
   getGateMachineId,
-  getGateUserId,
-  getGateUserRole,
+  gatePrincipal,
   getOptionalRequestPrincipal,
-  getRawGateUserRoleHeader,
   getRequestAuthSource,
   getRequestPrincipal,
   getTrustedRemoteAddress,
@@ -148,7 +151,8 @@ import {
   hasAnyGateHeader,
   isAutomationCallerHeaderStripped,
   isMachineCredentialRequest,
-  isMemberPermittedPath,
+  isPermittedWorkspacePath,
+  isWorkspaceOwner,
   isThreadCallerHeaderStripped,
   LOCAL_OWNER_USER_ID,
   markStrippedCallerHeaders,
@@ -160,6 +164,8 @@ import {
   verifyTunnelProof,
   type RequestPrincipal,
 } from "./request-context.js";
+import { setAuthenticatedCallerSurface } from "./caller-surface.js";
+import { PLUGIN_RPC_CALLER_HEADER } from "./services/plugins/plugin-rpc-caller.js";
 import { runWithInboxActorVerification } from "./services/inbox/actor.js";
 import { runEventLoopWork } from "./services/system/event-loop-work.js";
 import { runWithUsageRequest } from "./services/system/telemetry.js";
@@ -205,6 +211,14 @@ import {
   callPluginHostRpc,
   disposePluginHostWorkers,
 } from "./services/plugins/plugin-host-rpc.js";
+
+const TEAM_AUDIT_ACTIONS = new Map([
+  ["POST /api/v1/team/members/role", "team.member.role"],
+  ["POST /api/v1/team/members/revoke", "team.member.revoke"],
+  ["POST /api/v1/team/invites", "team.invite.create"],
+  ["POST /api/v1/team/invites/revoke", "team.invite.revoke"],
+  ["PUT /api/v1/team/workspace", "team.workspace.rename"],
+]);
 
 const PLUGIN_WIRE_HTTP_PATH = /^\/api\/v1\/plugins\/[^/]+\/http(?:\/|$)/u;
 
@@ -820,6 +834,7 @@ export function createApp(
     options?.localAuthToken ?? `omnyolt_${randomBytes(32).toString("hex")}`;
 
   const localSessionCookieValue = deriveLocalSessionCookieValue(localAuthToken);
+  const localCliAuthToken = deriveLocalCliAuthToken(localAuthToken);
 
   const localAuthFailures = new Map<
     string,
@@ -892,6 +907,10 @@ export function createApp(
 
   registerThreadWorkRevisions(deps.db, deps.hub);
 
+  deps.hub.setResourceAccessResolver((principal, kind, id) =>
+    resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" }),
+  );
+
   deps.hub.setThreadListEntryResolver((threadId) =>
     buildThreadListEntry(deps, threadId),
   );
@@ -961,50 +980,29 @@ export function createApp(
         throw new ApiError(403, "forbidden", "Missing or invalid tunnel proof");
       }
 
-      const rawRole = getRawGateUserRoleHeader(context)?.trim();
-
-      if (
-        rawRole !== undefined &&
-        rawRole.length > 0 &&
-        rawRole !== "owner" &&
-        rawRole !== "member"
-      ) {
-        throw new ApiError(403, "forbidden", "Invalid gate user role");
-      }
-
       const gateAuth = getGateAuthKind(context);
-      const gateRole = getGateUserRole(context);
-      const gateUserId = getGateUserId(context);
 
-      let principal: RequestPrincipal;
+      if (gateAuth === null)
+        throw new ApiError(403, "forbidden", "Invalid gate identity");
 
-      if (gateRole === "member") {
-        if (gateUserId === null) {
-          throw new ApiError(
-            403,
-            "forbidden",
-            "Missing gate user identity for member",
-          );
-        }
+      if (gateAuth !== "anonymous") {
+        const principal = gatePrincipal(context);
+        setRequestPrincipal(context, principal);
 
-        principal = {
-          userId: gateUserId,
-          role: "member",
-          relayUserId: gateUserId,
-        };
-      } else {
-        principal = {
-          userId: LOCAL_OWNER_USER_ID,
-          role: "owner",
-          ...(gateUserId === null ? {} : { relayUserId: gateUserId }),
-        };
-
-        if (gateUserId !== null) {
-          ensureLocalOwnerTeamMember(deps.db, { relayUserId: gateUserId });
+        if (isWorkspaceOwner(principal) && principal.relayUserId) {
+          ensureLocalOwnerTeamMember(deps.db, {
+            relayUserId: principal.relayUserId,
+          });
         }
       }
 
-      setRequestPrincipal(context, principal);
+      setAuthenticatedCallerSurface(
+        context,
+        gateAuth === "session" &&
+          context.req.header("x-omnyo-gate-caller-surface") === "app"
+          ? "app"
+          : "cli",
+      );
       setRequestAuthSource(
         context,
         gateAuth === "machine"
@@ -1033,13 +1031,14 @@ export function createApp(
             : undefined;
 
           const gateMachineId = getGateMachineId(context);
+          const { userId } = getRequestPrincipal(context);
 
           if (
             thread == null ||
-            thread.ownerUserId !== principal.userId ||
+            thread.ownerUserId !== userId ||
             gateMachineId === null ||
             host == null ||
-            host.ownerUserId !== principal.userId ||
+            host.ownerUserId !== userId ||
             host.connectMachineId !== gateMachineId
           ) {
             throw new ApiError(
@@ -1063,6 +1062,10 @@ export function createApp(
       verifyLocalSessionCookie(
         context.req.header("cookie"),
         localSessionCookieValue,
+      ) ||
+      verifyLocalAuthToken(
+        context.req.header(LOCAL_AUTH_TOKEN_HEADER),
+        localCliAuthToken,
       )
     ) {
       setRequestPrincipal(context, {
@@ -1070,6 +1073,16 @@ export function createApp(
         role: "owner",
       });
       setRequestAuthSource(context, "local-owner");
+      setAuthenticatedCallerSurface(
+        context,
+        !context.req.header(LOCAL_AUTH_TOKEN_HEADER) &&
+          verifyLocalSessionCookie(
+            context.req.header("cookie"),
+            localSessionCookieValue,
+          )
+          ? "app"
+          : "cli",
+      );
     } else {
       const authorization = context.req.header("authorization");
       const reqPath = context.req.path;
@@ -1104,6 +1117,7 @@ export function createApp(
 
             setRequestPrincipal(context, principal);
             setRequestAuthSource(context, "daemon-machine");
+            setAuthenticatedCallerSurface(context, "cli");
             markStrippedCallerHeaders(context, {
               stripThread: false,
               stripAutomation: true,
@@ -1141,6 +1155,20 @@ export function createApp(
           }
         }
       }
+    }
+
+    const pluginCallerToken = context.req.header(PLUGIN_RPC_CALLER_HEADER);
+
+    if (pluginCallerToken !== undefined) {
+      const caller = pluginService.resolveRpcCaller(pluginCallerToken);
+
+      if (!caller.ok)
+        throw new ApiError(
+          403,
+          "invalid_plugin_caller",
+          "Invalid plugin caller credential",
+        );
+      setAuthenticatedCallerSurface(context, "plugin");
     }
 
     return next();
@@ -1821,7 +1849,8 @@ export function createApp(
       normalizedPath === INTERNAL_SERVER_MOVE_PENDING_PATH;
 
     if (
-      optionalPrincipal?.role === "member" &&
+      optionalPrincipal !== null &&
+      !isWorkspaceOwner(optionalPrincipal) &&
       (isOwnerOnlyInternalRoute ||
         normalizedPath.startsWith("/internal/server-move"))
     ) {
@@ -2052,6 +2081,25 @@ export function createApp(
   }
 
   const publicApi = new Hono();
+  publicApi.use("/team/*", async (context, next) => {
+    const action = TEAM_AUDIT_ACTIONS.get(
+      `${context.req.method} ${context.req.path}`,
+    );
+
+    const principal = getOptionalRequestPrincipal(context);
+    await next();
+
+    if (action !== undefined && principal !== null) {
+      const status = context.res.status;
+      recordAuditEvent(deps.db, {
+        principal,
+        kind: "workspace",
+        id: "default",
+        action,
+        outcome: status < 400 ? "allow" : status < 500 ? "deny" : "error",
+      });
+    }
+  });
   publicApi.use("*", async (context, next) => {
     const isPluginWire = PLUGIN_WIRE_HTTP_PATH.test(context.req.path);
 
@@ -2069,8 +2117,8 @@ export function createApp(
 
     if (
       principal !== null &&
-      principal.role === "member" &&
-      !isMemberPermittedPath(
+      !isPermittedWorkspacePath(
+        principal,
         context.req.method,
         context.req.path,
         pluginService,
@@ -2079,7 +2127,7 @@ export function createApp(
       throw new ApiError(
         403,
         "forbidden",
-        "This endpoint is restricted to the workspace owner",
+        "Your workspace role cannot access this endpoint",
       );
     }
 

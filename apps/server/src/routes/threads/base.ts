@@ -173,14 +173,17 @@ function filterOwnedThreadIds(
     return [];
   }
 
-  return db
+  const rows = db
     .select({ id: threads.id })
     .from(threads)
     .where(
       and(inArray(threads.id, uniqueIds), eq(threads.ownerUserId, ownerUserId)),
     )
-    .all()
-    .map((row) => row.id);
+    .all();
+
+  const owned = new Set(rows.map((row) => row.id));
+
+  return uniqueIds.filter((id) => owned.has(id));
 }
 
 function requireThreadSection(
@@ -303,28 +306,17 @@ export function registerThreadBaseRoutes(
   post(routes.ancestors, (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    const ownedThreadIds = filterOwnedThreadIds(
-      deps.db,
-      payload.threadIds,
-      ownerUserId,
-    );
-
     return context.json({
-      threads: listThreadAncestors(deps.db, ownedThreadIds),
+      threads: listThreadAncestors(deps.db, payload.threadIds, ownerUserId),
     } satisfies ThreadAncestorsListResponse);
   });
 
   post(routes.descendants, (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    const ownedThreadIds = filterOwnedThreadIds(
-      deps.db,
-      payload.threadIds,
-      ownerUserId,
-    );
-
     return context.json({
-      threads: listThreadDescendants(deps.db, ownedThreadIds, {
+      threads: listThreadDescendants(deps.db, payload.threadIds, {
+        ownerUserId,
         includeArchived: payload.includeArchived ?? false,
         includeHidden: payload.includeHidden ?? false,
       }),

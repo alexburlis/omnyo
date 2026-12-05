@@ -1,3 +1,4 @@
+import { deriveLocalCliAuthToken } from "@omnyo/config/local-auth";
 import { verifyBuiltinPluginArtifact } from "./builtin-plugin-artifacts.js";
 import {
   isOmnyoConsolidationSource,
@@ -3066,10 +3067,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       }
 
       await pluginCodeContext.run(row.id, () =>
-        runFactoryTimeBoxed(
-          factory as (api: PluginApi) => unknown,
-          handle.api,
-        ),
+        runFactoryTimeBoxed(factory as (api: PluginApi) => unknown, handle.api),
       );
     } catch (error) {
       for (const rollback of rollbackGenerations.reverse()) rollback();
@@ -3411,7 +3409,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   }
 
   function bindSdk(args: { baseUrl: string; localAuthToken?: string }): void {
-    boundLocalAuthToken = args.localAuthToken ?? deps.localAuthToken;
+    const localAuthToken = args.localAuthToken ?? deps.localAuthToken;
+    boundLocalAuthToken =
+      localAuthToken === undefined
+        ? undefined
+        : deriveLocalCliAuthToken(localAuthToken);
     boundSdk = createNodeOmnyoSdk({
       baseUrl: args.baseUrl,
       ...(boundLocalAuthToken === undefined

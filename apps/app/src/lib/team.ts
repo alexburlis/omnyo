@@ -57,8 +57,14 @@ export const MEMBER_ALLOWED_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   "team",
 ]);
 
-export function isMemberAllowedSettingsSection(sectionId: string): boolean {
-  return MEMBER_ALLOWED_SETTINGS_SECTIONS.has(sectionId);
+export function isMemberAllowedSettingsSection(
+  sectionId: string,
+  role?: TeamMeResponse["role"],
+): boolean {
+  return (
+    MEMBER_ALLOWED_SETTINGS_SECTIONS.has(sectionId) ||
+    (role === "admin" && sectionId === "providers")
+  );
 }
 
 export const DEFAULT_SOLO_TEAM_ME: TeamMeResponse = {
@@ -179,7 +185,7 @@ export function useTeamMe(options?: { enabled?: boolean }) {
 export function useIsChatOnlyMember(): boolean {
   const { data } = useTeamMe();
 
-  return data?.role === "member" && !data.hasExecutionHost;
+  return data !== undefined && data.role !== "owner" && !data.hasExecutionHost;
 }
 
 export function useTeamMembers(options?: { enabled?: boolean }) {
@@ -317,6 +323,23 @@ export function useRevokeTeamInvite() {
       onSuccess: () => {
         invalidateTeamQueries(client);
       },
+    },
+    client,
+  );
+}
+
+export function useUpdateTeamMemberRole() {
+  const { client } = useOptionalQueryClient();
+
+  return useMutation(
+    {
+      mutationFn: (input: { userId: string; role: "admin" | "member" }) =>
+        requestTeamJson<{ ok: true }>(
+          "/api/v1/team/members/role",
+          { method: "POST", body: JSON.stringify(input) },
+          "Could not change member role",
+        ),
+      onSuccess: () => invalidateTeamQueries(client),
     },
     client,
   );

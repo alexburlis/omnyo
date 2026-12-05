@@ -44,9 +44,12 @@ describe("client websocket protocol", () => {
       target: { kind: "system" },
     });
 
-    onClientSocketOpen(hub, otherSocket);
+    onClientSocketOpen(hub, otherSocket, {
+      userId: "local-owner",
+      role: "owner",
+    });
     onClientSocketMessage(deps, otherSocket, subscribe);
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     hub.notifySystem(["command-catalog-changed"], OWNER_AUDIENCE);
     expect(received.messages).toEqual([]);
     const otherMessageCount = otherSocket.messages.length;
@@ -75,7 +78,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -101,7 +104,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -121,7 +124,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -149,7 +152,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -168,7 +171,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -186,7 +189,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
 
     expect(() => onClientSocketMessage(deps, socket, "{")).not.toThrow();
     expect(socket.closed).toEqual([{ code: 1008, reason: "invalid-message" }]);
@@ -197,7 +200,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,
@@ -231,8 +234,11 @@ describe("client websocket protocol", () => {
     const socket = createMockHubSocket();
     const otherSocket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
-    onClientSocketOpen(hub, otherSocket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
+    onClientSocketOpen(hub, otherSocket, {
+      userId: "local-owner",
+      role: "owner",
+    });
     onClientSocketMessage(deps, socket, JSON.stringify({ type: "ping" }));
 
     expect(socket.closed).toHaveLength(0);
@@ -252,7 +258,7 @@ describe("client websocket protocol", () => {
       raw: { bufferedAmount: 4 * 1024 * 1024 },
     };
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(deps, socket, JSON.stringify({ type: "ping" }));
 
     expect(socket.closed).toEqual([
@@ -269,7 +275,7 @@ describe("client websocket protocol", () => {
     const deps = createProtocolDeps(hub);
     const socket = createMockHubSocket();
 
-    onClientSocketOpen(hub, socket);
+    onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketMessage(
       deps,
       socket,

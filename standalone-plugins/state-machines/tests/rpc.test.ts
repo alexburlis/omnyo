@@ -398,11 +398,13 @@ describe("public RPC boundary", () => {
     const signal = new AbortController().signal;
 
     const untrusted = {
+      callerSurface: "plugin" as const,
       experimental_caller: { kind: "plugin" as const, pluginId: "untrusted-plugin" },
       experimental_signal: signal,
     };
 
     const sentryCaller = {
+      callerSurface: "plugin" as const,
       experimental_caller: { kind: "plugin" as const, pluginId: "sentry" },
       experimental_signal: signal,
     };
@@ -478,11 +480,13 @@ describe("public RPC boundary", () => {
     const signal = new AbortController().signal;
 
     const automationsCaller = {
+      callerSurface: "plugin" as const,
       experimental_caller: { kind: "plugin" as const, pluginId: "automations" },
       experimental_signal: signal,
     };
 
     const untrustedCaller = {
+      callerSurface: "plugin" as const,
       experimental_caller: { kind: "plugin" as const, pluginId: "untrusted-plugin" },
       experimental_signal: signal,
     };

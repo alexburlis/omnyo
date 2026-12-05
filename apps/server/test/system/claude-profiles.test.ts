@@ -80,6 +80,7 @@ describe("native Claude profile owner pilot", () => {
             method: "POST",
             headers: {
               "content-type": "application/json",
+              "x-omnyo-gate-user-role": "owner",
               "x-omnyo-gate-auth": "machine",
               "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             },

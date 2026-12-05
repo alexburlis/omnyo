@@ -276,6 +276,7 @@ describe("server maintenance release", () => {
     );
 
     const machineHeaders = {
+      "x-omnyo-gate-user-role": "owner",
       "x-omnyo-gate-auth": "machine",
       "x-omnyo-tunnel-proof": fixture.tunnelProofToken,
     };

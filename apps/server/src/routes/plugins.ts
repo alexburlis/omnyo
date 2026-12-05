@@ -11,6 +11,8 @@ import type { createNodeWebSocket } from "@hono/node-ws";
 import type { WSContext, WSMessageReceive, WSEvents } from "hono/ws";
 import {
   OMNYO_HTTP_CALLER_USER_CONTEXT_KEY,
+  OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY,
+  type PluginCliContext,
   type ExperimentalPluginWebSocket,
   type ExperimentalPluginWebSocketHandlers,
   type PluginCliExecutionResult,
@@ -24,7 +26,9 @@ import {
   getOptionalRequestPrincipal,
   getRequestPrincipal,
   requireOwnerRole,
+  isWorkspaceOwner,
 } from "../request-context.js";
+import { getRequestCallerSurface } from "../caller-surface.js";
 import {
   browserRequestProblem,
   type BrowserRequestProblem,
@@ -428,7 +432,11 @@ function assertMultiUserPluginForMember(
 ): void {
   const principal = getOptionalRequestPrincipal(context);
 
-  if (principal?.role === "member" && !owner.manifest.multiUser) {
+  if (
+    principal !== null &&
+    !isWorkspaceOwner(principal) &&
+    !owner.manifest.multiUser
+  ) {
     throw new ApiError(
       403,
       "forbidden",
@@ -707,6 +715,8 @@ export function registerPluginRoutes(
         request: context.req.raw,
         url: new URL(context.req.url),
         headers: context.req.raw.headers,
+        experimental_callerUser: getOptionalRequestPrincipal(context),
+        callerSurface: getRequestCallerSurface(context),
       },
     );
 
@@ -739,10 +749,9 @@ export function registerPluginRoutes(
     const principal = getRequestPrincipal(context);
     const list = plugins.list();
 
-    const visible =
-      principal.role === "member"
-        ? list.filter((entry) => plugins.isMultiUser(entry.id))
-        : list;
+    const visible = !isWorkspaceOwner(principal)
+      ? list.filter((entry) => plugins.isMultiUser(entry.id))
+      : list;
 
     if (context.req.header(BOOT_COMPACT_HEADER_NAME) === "1") {
       return context.json({
@@ -759,7 +768,7 @@ export function registerPluginRoutes(
     const cliCommands = plugins.listCliContributions();
     const mentionProviders = plugins.listMentionProviderContributions();
 
-    if (principal.role === "member") {
+    if (!isWorkspaceOwner(principal)) {
       return context.json({
         cliCommands: cliCommands.filter((entry) =>
           plugins.isMultiUser(entry.pluginId),
@@ -827,7 +836,7 @@ export function registerPluginRoutes(
     const id = context.req.param("id");
     const principal = getRequestPrincipal(context);
 
-    if (principal.role === "member" && !plugins.isMultiUser(id)) {
+    if (!isWorkspaceOwner(principal) && !plugins.isMultiUser(id)) {
       return context.json(
         {
           ok: false,
@@ -853,12 +862,12 @@ export function registerPluginRoutes(
       );
     }
 
-    const ctx: {
-      cwd?: string;
-      threadId?: string;
-      projectId?: string;
-      signal?: AbortSignal;
-    } = {};
+    const callerSurface = getRequestCallerSurface(context);
+
+    const ctx: PluginCliContext = {
+      callerSurface: callerSurface === "app" ? "cli" : callerSurface,
+      experimental_callerUser: principal,
+    };
 
     if (typeof body?.cwd === "string") ctx.cwd = body.cwd;
 
@@ -906,7 +915,7 @@ export function registerPluginRoutes(
     }
 
     if (
-      getRequestPrincipal(context).role === "member" &&
+      !isWorkspaceOwner(getRequestPrincipal(context)) &&
       !plugins.isMultiUser(asset.pluginId)
     ) {
       return context.json(
@@ -931,7 +940,7 @@ export function registerPluginRoutes(
     const pluginId = context.req.param("id");
 
     if (
-      getRequestPrincipal(context).role === "member" &&
+      !isWorkspaceOwner(getRequestPrincipal(context)) &&
       !plugins.isMultiUser(pluginId)
     ) {
       return context.json(
@@ -966,7 +975,7 @@ export function registerPluginRoutes(
     const pluginId = context.req.param("id");
 
     if (
-      getRequestPrincipal(context).role === "member" &&
+      !isWorkspaceOwner(getRequestPrincipal(context)) &&
       !plugins.isMultiUser(pluginId)
     ) {
       return context.json(
@@ -1522,6 +1531,20 @@ export function registerPluginRoutes(
       );
     }
 
+    const callerResolution = plugins.resolveRpcCaller(
+      context.req.header(PLUGIN_RPC_CALLER_HEADER),
+    );
+
+    if (!callerResolution.ok)
+      return context.json(
+        { ok: false, error: "Invalid plugin caller credential" },
+        403,
+      );
+    context.set(
+      OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY as never,
+      getRequestCallerSurface(context, callerResolution.caller) as never,
+    );
+
     return plugins.invokeHttpRoute(fresh.owner, fresh.value, context);
   });
 
@@ -1619,6 +1642,7 @@ export function registerPluginRoutes(
       callerResolution.caller,
       context.req.raw.signal,
       getRequestPrincipal(context),
+      getRequestCallerSurface(context, callerResolution.caller),
     );
 
     if (!outcome.ok) {

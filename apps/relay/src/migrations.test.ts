@@ -46,6 +46,7 @@ const RELAY_LOCAL_TAGS = [
   "0006_relay_label_limit_kinds",
   "0007_relay_workflow_share",
   "0008_relay_server_team",
+  "0009_relay_admin_role",
 ];
 
 const RELAY_TABLES = [

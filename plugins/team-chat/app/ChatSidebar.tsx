@@ -1102,7 +1102,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       ) : null}
 
       {teamMe &&
-      teamMe.role === "member" &&
+      teamMe.role !== "owner" &&
       !teamMe.hasExecutionHost &&
       !dismissedMachineCard ? (
         <div

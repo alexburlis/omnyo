@@ -83,7 +83,22 @@ async function openWs(
   const ws = new WebSocket(url, headers ? { headers } : undefined);
 
   await new Promise<void>((resolvePromise, rejectPromise) => {
-    ws.once("open", () => resolvePromise());
+    if (new URL(url).pathname === "/ws") {
+      ws.once("message", (raw) => {
+        try {
+          expect(JSON.parse(String(raw))).toMatchObject({
+            type: "pong",
+            realtimeSeq: expect.any(Number),
+          });
+          resolvePromise();
+        } catch (error) {
+          rejectPromise(error);
+        }
+      });
+    } else {
+      ws.once("open", () => resolvePromise());
+    }
+
     ws.once("error", rejectPromise);
   });
 

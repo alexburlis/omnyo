@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { Buffer } from "node:buffer";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -36,7 +37,10 @@ describe("NotificationHub", () => {
     const hub = new NotificationHub();
     const socket = createMockHubSocket();
 
-    hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
+    subscribeMockHubSocket(hub, socket, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
     hub.notifyThread("thread-1", ["archived-changed"], OWNER_AUDIENCE, {
       projectId: "project-1",
     });
@@ -58,7 +62,10 @@ describe("NotificationHub", () => {
     const resolver = vi.fn(() => listEntry);
 
     hub.setThreadListEntryResolver(resolver);
-    hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
+    subscribeMockHubSocket(hub, socket, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
 
     for (const changes of [
       ["title-changed"],
@@ -103,7 +110,7 @@ describe("NotificationHub", () => {
     const hub = new NotificationHub();
     const socket = createMockHubSocket();
 
-    hub.subscribe(socket, {
+    subscribeMockHubSocket(hub, socket, {
       kind: "environment-detail",
       environmentId: "environment-1",
     });
@@ -126,8 +133,14 @@ describe("NotificationHub", () => {
     const hub = new NotificationHub();
     const socket = createMockHubSocket();
 
-    hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
-    hub.subscribe(socket, { kind: "project-detail", projectId: "project-1" });
+    subscribeMockHubSocket(hub, socket, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
+    subscribeMockHubSocket(hub, socket, {
+      kind: "project-detail",
+      projectId: "project-1",
+    });
     hub.unregisterClient(socket);
     hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
     hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE);
@@ -321,9 +334,18 @@ describe("NotificationHub", () => {
     const socket2 = createMockHubSocket();
     const socket3 = createMockHubSocket();
 
-    hub.subscribe(socket1, { kind: "thread-detail", threadId: "thread-1" });
-    hub.subscribe(socket2, { kind: "thread-detail", threadId: "thread-1" });
-    hub.subscribe(socket3, { kind: "thread-detail", threadId: "thread-2" });
+    subscribeMockHubSocket(hub, socket1, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
+    subscribeMockHubSocket(hub, socket2, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
+    subscribeMockHubSocket(hub, socket3, {
+      kind: "thread-detail",
+      threadId: "thread-2",
+    });
     hub.notifyThread("thread-1", ["status-changed"], OWNER_AUDIENCE);
 
     expect(socket1.messages).toHaveLength(1);
@@ -778,7 +800,10 @@ describe("NotificationHub", () => {
     try {
       const hub = new NotificationHub();
       const socket = createMockHubSocket();
-      hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
+      subscribeMockHubSocket(hub, socket, {
+        kind: "thread-detail",
+        threadId: "thread-1",
+      });
 
       const changes: ThreadChangeKind[] = ["events-appended"];
       appendRawChangeKind(changes, "not-a-real-change-kind");
@@ -801,7 +826,7 @@ describe("NotificationHub", () => {
     const hub = new NotificationHub();
     const socket = createMockHubSocket();
 
-    hub.subscribe(socket, { kind: "system" });
+    subscribeMockHubSocket(hub, socket, { kind: "system" });
     hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     expect(socket.messages).toHaveLength(1);
@@ -818,9 +843,15 @@ describe("NotificationHub", () => {
     const idScopedSocket = createMockHubSocket();
     const otherHostSocket = createMockHubSocket();
 
-    hub.subscribe(entityWideSocket, { kind: "host-list" });
-    hub.subscribe(idScopedSocket, { kind: "host-detail", hostId: "host-1" });
-    hub.subscribe(otherHostSocket, { kind: "host-detail", hostId: "host-2" });
+    subscribeMockHubSocket(hub, entityWideSocket, { kind: "host-list" });
+    subscribeMockHubSocket(hub, idScopedSocket, {
+      kind: "host-detail",
+      hostId: "host-1",
+    });
+    subscribeMockHubSocket(hub, otherHostSocket, {
+      kind: "host-detail",
+      hostId: "host-2",
+    });
     hub.notifyHost("host-1", ["host-connected"], OWNER_AUDIENCE);
 
     const expected = {
@@ -844,7 +875,7 @@ describe("NotificationHub", () => {
     const clientSocket = createMockHubSocket();
     const daemonSocket = createMockHubSocket();
 
-    hub.subscribe(clientSocket, { kind: "host-list" });
+    subscribeMockHubSocket(hub, clientSocket, { kind: "host-list" });
     hub.registerDaemon("session-1", "host-1", daemonSocket);
 
     expect(clientSocket.messages.map((message) => JSON.parse(message))).toEqual(
@@ -867,20 +898,23 @@ describe("NotificationHub", () => {
     const hostSocket = createMockHubSocket();
     const systemSocket = createMockHubSocket();
 
-    hub.subscribe(threadSocket, {
+    subscribeMockHubSocket(hub, threadSocket, {
       kind: "thread-detail",
       threadId: "thread-1",
     });
-    hub.subscribe(projectSocket, {
+    subscribeMockHubSocket(hub, projectSocket, {
       kind: "project-detail",
       projectId: "project-1",
     });
-    hub.subscribe(environmentSocket, {
+    subscribeMockHubSocket(hub, environmentSocket, {
       kind: "environment-detail",
       environmentId: "environment-1",
     });
-    hub.subscribe(hostSocket, { kind: "host-detail", hostId: "host-1" });
-    hub.subscribe(systemSocket, { kind: "system" });
+    subscribeMockHubSocket(hub, hostSocket, {
+      kind: "host-detail",
+      hostId: "host-1",
+    });
+    subscribeMockHubSocket(hub, systemSocket, { kind: "system" });
 
     hub.notifyThread("thread-1", [...THREAD_CHANGE_KINDS], OWNER_AUDIENCE);
     hub.notifyProject("project-1", [...PROJECT_CHANGE_KINDS], OWNER_AUDIENCE);
@@ -934,13 +968,13 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     const detailSocket = createMockHubSocket();
     const listSocket = createMockHubSocket();
     const listAndDetailSocket = createMockHubSocket();
-    hub.subscribe(detailSocket, {
+    subscribeMockHubSocket(hub, detailSocket, {
       kind: "thread-detail",
       threadId: "thread-1",
     });
-    hub.subscribe(listSocket, { kind: "thread-list" });
-    hub.subscribe(listAndDetailSocket, { kind: "thread-list" });
-    hub.subscribe(listAndDetailSocket, {
+    subscribeMockHubSocket(hub, listSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, listAndDetailSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, listAndDetailSocket, {
       kind: "thread-detail",
       threadId: "thread-1",
     });
@@ -999,7 +1033,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     vi.useFakeTimers();
     const hub = new NotificationHub();
     const listSocket = createMockHubSocket();
-    hub.subscribe(listSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, listSocket, { kind: "thread-list" });
 
     hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       eventTypes: ["item/agentMessage/delta"],
@@ -1045,7 +1079,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     vi.useFakeTimers();
     const hub = new NotificationHub();
     const listSocket = createMockHubSocket();
-    hub.subscribe(listSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, listSocket, { kind: "thread-list" });
 
     hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
     hub.notifyThread("thread-2", ["events-appended"], OWNER_AUDIENCE);
@@ -1077,12 +1111,12 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     hub.onChangedMessage((message) => {
       seen.push([...message.changes]);
     });
-    hub.subscribe(detailSocket, {
+    subscribeMockHubSocket(hub, detailSocket, {
       kind: "thread-detail",
       threadId: "thread-1",
     });
-    hub.subscribe(listSocket, { kind: "thread-list" });
-    hub.subscribe(otherDetailSocket, {
+    subscribeMockHubSocket(hub, listSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, otherDetailSocket, {
       kind: "thread-detail",
       threadId: "thread-2",
     });
@@ -1129,8 +1163,8 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     hub.registerClient(bobSocket, { userId: "usr_bob", role: "member" });
 
     for (const socket of [ownerSocket, aliceSocket, bobSocket]) {
-      hub.subscribe(socket, { kind: "host-list" });
-      hub.subscribe(socket, { kind: "thread-list" });
+      subscribeMockHubSocket(hub, socket, { kind: "host-list" });
+      subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
     }
 
     hub.notifyHost(
@@ -1144,8 +1178,8 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       audienceForUser("usr_bob"),
     );
     hub.notifySystem(["plugins-changed"], ALL_USERS_AUDIENCE);
-    hub.subscribe(ownerSocket, { kind: "system" });
-    hub.subscribe(aliceSocket, { kind: "system" });
+    subscribeMockHubSocket(hub, ownerSocket, { kind: "system" });
+    subscribeMockHubSocket(hub, aliceSocket, { kind: "system" });
     hub.notifySystem(["plugins-changed"], ALL_USERS_AUDIENCE);
 
     expect(messagesOf(ownerSocket)).toEqual([

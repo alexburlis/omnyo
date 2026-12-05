@@ -19,6 +19,7 @@ import {
 import { mutateManagedJsonFile } from "@omnyo/config/managed-json-file";
 import {
   LOCAL_AUTH_TOKEN_HEADER,
+  deriveLocalCliAuthToken,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
 import { access, readFile } from "node:fs/promises";
@@ -1554,7 +1555,7 @@ function readLauncherLocalAuthHeaders(args: {
     return {};
   }
 
-  return { [LOCAL_AUTH_TOKEN_HEADER]: token };
+  return { [LOCAL_AUTH_TOKEN_HEADER]: deriveLocalCliAuthToken(token) };
 }
 
 async function resolveClientSshTargetHostId(args: {

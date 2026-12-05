@@ -132,7 +132,7 @@ export function AppSidebar({
   const { data: teamMe, isLoading: teamMeLoading } = useTeamMe();
 
   const showOwnerBadges =
-    teamMe?.role !== "member" && !(teamMe === undefined && teamMeLoading);
+    teamMe?.role === "owner" && !(teamMe === undefined && teamMeLoading);
 
   const [addComputerDismissed, setAddComputerDismissed] = useState(() =>
     readAddComputerCardDismissed(teamMe?.userId),

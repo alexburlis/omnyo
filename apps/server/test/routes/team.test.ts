@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { getTeamMember, listAuditEvents } from "@omnyo/db";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +81,108 @@ export default function plugin(api) {
 }
 
 describe("team routes & Milestone A default-deny", () => {
+  it("keeps an admin's identity and private resources separate while admitting member management", async () => {
+    await withTestHarness(async (harness) => {
+      const headers = {
+        ...memberHeaders(harness.tunnelProofToken, "usr_admin"),
+        "x-omnyo-gate-user-role": "admin",
+        "content-type": "application/json",
+      };
+
+      const request = (path: string, method = "GET", body?: unknown) =>
+        harness.app.request(`/api/v1/${path}`, {
+          method,
+          headers,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+
+      const me = await request("team/me");
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({
+        userId: "usr_admin",
+        role: "admin",
+        hasExecutionHost: false,
+      });
+      const { host, thread } = seedThreadFixture(harness);
+      expect(
+        (
+          await request(`hosts/${host.id}`, "PATCH", {
+            name: "Managed machine",
+          })
+        ).status,
+      ).toBe(200);
+      expect((await request(`hosts/${host.id}/directory`)).status).toBe(404);
+      expect((await request("system/providers/catalog")).status).toBe(200);
+      expect((await request(`threads/${thread.id}`)).status).toBe(404);
+      expect(
+        (await request("team/workspace", "PUT", { name: "Changed" })).status,
+      ).toBe(403);
+      expect(
+        (
+          await request("team/members/role", "POST", {
+            userId: "usr_admin",
+            role: "member",
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (await request("team/members/revoke", "POST", { userId: "usr_admin" }))
+          .status,
+      ).toBe(403);
+      await harness.app.request("/api/v1/team/me", {
+        headers: memberHeaders(harness.tunnelProofToken, "usr_member"),
+      });
+      expect(
+        (await request("team/members/revoke", "POST", { userId: "usr_member" }))
+          .status,
+      ).toBe(503);
+
+      const plugins = harness.pluginService;
+      vi.spyOn(plugins, "list").mockReturnValue([
+        { id: "connect", source: "builtin:connect", enabled: true } as never,
+      ]);
+      vi.spyOn(plugins, "getRpcHandler").mockReturnValue({
+        outcome: "found",
+        owner: { pluginId: "connect" },
+        value: {},
+      } as never);
+
+      const relay = vi.spyOn(plugins, "invokeRpcHandler").mockResolvedValue({
+        ok: true,
+        result: { status: 200, body: { ok: true } },
+      });
+
+      expect(
+        (await request("team/members/revoke", "POST", { userId: "usr_member" }))
+          .status,
+      ).toBe(200);
+      expect(relay.mock.calls[0]?.[3]).toMatchObject({
+        path: "/api/connect/team/members/revoke",
+        body: { userId: "usr_member", memberOnly: true },
+      });
+      expect(listAuditEvents(harness.db, { actorUserId: "usr_admin" })).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: "team.member.role",
+            actorRole: "admin",
+            outcome: "deny",
+          }),
+          expect.objectContaining({
+            action: "team.member.revoke",
+            actorRole: "admin",
+            outcome: "allow",
+          }),
+        ]),
+      );
+
+      const reserved = await harness.app.request("/api/v1/team/me", {
+        headers: { ...headers, "x-omnyo-gate-user-id": LOCAL_OWNER_USER_ID },
+      });
+
+      expect(reserved.status).toBe(403);
+    });
+  });
+
   it("supports solo owner team/me & workspace updates and blocks member mutations", async () => {
     await withTestHarness(async (harness) => {
       const me = await harness.app.request("/api/v1/team/me");
@@ -397,6 +501,31 @@ describe("team routes & Milestone A default-deny", () => {
         null,
         { userId: "usr_alice", role: "member" },
       );
+      await harness.app.request("/api/v1/team/me", { headers: aliceHeaders });
+
+      for (const role of ["admin", "member"] as const) {
+        const changed = await harness.app.request("/api/v1/team/members/role", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ userId: "usr_alice", role }),
+        });
+
+        expect(changed.status).toBe(200);
+        expect(getTeamMember(harness.db, "usr_alice")?.role).toBe(role);
+        expect(invokeSpy).toHaveBeenCalledWith(
+          expect.anything(),
+          "teamRelay",
+          expect.anything(),
+          {
+            method: "POST",
+            path: "/api/connect/team/members/role",
+            body: { userId: "usr_alice", role },
+          },
+          { kind: "plugin", pluginId: "__omnyo_core_team__" },
+          null,
+          expect.objectContaining({ role: "owner" }),
+        );
+      }
     });
   });
 
@@ -408,9 +537,10 @@ describe("team routes & Milestone A default-deny", () => {
         headers: memberHeaders(server.tunnelProofToken, "usr_revoked_bob"),
       });
 
-      await new Promise<void>((resolve, reject) => {
-        ws.once("open", () => resolve());
-        ws.once("error", reject);
+      const [initialFrame] = await once(ws, "message");
+      expect(JSON.parse(String(initialFrame))).toMatchObject({
+        type: "pong",
+        realtimeSeq: expect.any(Number),
       });
 
       const ownerSocket = { close: vi.fn(), send: vi.fn() };
@@ -868,6 +998,7 @@ describe("team routes & Milestone A default-deny", () => {
         {
           method: "POST",
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "host_1",
             [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
@@ -925,6 +1056,7 @@ describe("team routes & Milestone A default-deny", () => {
         {
           method: "POST",
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "host_1",
             [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
@@ -993,6 +1125,7 @@ describe("team routes & Milestone A default-deny", () => {
         exportBody.result.downloadUrl,
         {
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "host_1",
             [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,

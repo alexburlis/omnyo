@@ -11,7 +11,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
-import { getRequestPrincipal } from "../request-context.js";
+import { getRequestPrincipal, isWorkspaceOwner } from "../request-context.js";
 import { readPrimaryHostIdFromDataDir } from "../services/hosts/primary-host.js";
 
 const MEMBER_EXCLUDED_BOOT_PARTS: ReadonlySet<BootPartName> =
@@ -100,10 +100,9 @@ export function registerBootRoutes(app: Hono, deps: BootRouteDeps): void {
     const principal = getRequestPrincipal(context);
     const requestedNames = parseRequestedParts(query.parts);
 
-    const names =
-      principal.role === "member"
-        ? requestedNames.filter((name) => !MEMBER_EXCLUDED_BOOT_PARTS.has(name))
-        : requestedNames;
+    const names = !isWorkspaceOwner(principal)
+      ? requestedNames.filter((name) => !MEMBER_EXCLUDED_BOOT_PARTS.has(name))
+      : requestedNames;
 
     const headers = new Headers(context.req.raw.headers);
 

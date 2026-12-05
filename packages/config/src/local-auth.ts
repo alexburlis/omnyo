@@ -27,6 +27,10 @@ export const LOCAL_AUTH_TOKEN_PREFIX = "omnyolt_";
 
 const LOCAL_SESSION_DERIVATION_CONTEXT = "omnyo-local-session-v1";
 
+const LOCAL_CLI_DERIVATION_CONTEXT = "omnyo-local-cli-v1";
+
+export const LOCAL_CLI_AUTH_TOKEN_PREFIX = "omnyoclt_";
+
 const MAX_LOCAL_AUTH_TOKEN_BYTES = 256;
 
 const LOCAL_AUTH_DIR_MODE = 0o700;
@@ -39,6 +43,10 @@ export function generateLocalAuthToken(): string {
 
 export function deriveLocalSessionCookieValue(token: string): string {
   return `v1.${createHmac("sha256", token).update(LOCAL_SESSION_DERIVATION_CONTEXT).digest("hex")}`;
+}
+
+export function deriveLocalCliAuthToken(token: string): string {
+  return `${LOCAL_CLI_AUTH_TOKEN_PREFIX}${createHmac("sha256", token).update(LOCAL_CLI_DERIVATION_CONTEXT).digest("hex")}`;
 }
 
 export function isLoopbackServerUrl(serverUrl: string): boolean {

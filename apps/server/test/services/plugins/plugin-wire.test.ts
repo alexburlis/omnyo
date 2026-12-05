@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../../helpers/mock-hub-socket.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -718,8 +719,8 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
   it("api.realtime.publish broadcasts a plugin-signal WS frame to connected clients", async () => {
     const systemSocket = createMockHubSocket();
     const threadSocket = createMockHubSocket();
-    harness.hub.subscribe(systemSocket, { kind: "system" });
-    harness.hub.subscribe(threadSocket, {
+    subscribeMockHubSocket(harness.hub, systemSocket, { kind: "system" });
+    subscribeMockHubSocket(harness.hub, threadSocket, {
       kind: "thread-detail",
       threadId: "thr_x",
     });

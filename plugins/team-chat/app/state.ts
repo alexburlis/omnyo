@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import {
   useCallback,
   useEffect,
@@ -58,7 +59,7 @@ export {
 
 export interface TeamMeSummary {
   userId: string;
-  role: "owner" | "member";
+  role: TeamChatRole;
   displayName: string;
   handle: string;
   hasExecutionHost: boolean;

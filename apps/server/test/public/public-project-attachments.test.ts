@@ -561,6 +561,7 @@ describe("attachment request body boundary", () => {
       const requestOptions: RequestInit & { duplex: "half" } = {
         method: "POST",
         headers: {
+          "x-omnyo-local-token": harness.localAuthToken,
           "content-type": "multipart/form-data; boundary=owned",
           "content-length": "3140809851",
         },
@@ -573,7 +574,7 @@ describe("attachment request body boundary", () => {
         requestOptions,
       );
 
-      const response = await harness.app.request(request);
+      const response = await harness.rawApp.request(request);
       expect(response.status).toBe(413);
       expect(await readJson(response)).toMatchObject({
         code: "invalid_request",
@@ -611,6 +612,7 @@ describe("attachment request body boundary", () => {
       const requestOptions: RequestInit & { duplex: "half" } = {
         method: "POST",
         headers: {
+          "x-omnyo-local-token": harness.localAuthToken,
           "content-type": "multipart/form-data; boundary=owned",
           "transfer-encoding": "chunked",
         },
@@ -623,7 +625,7 @@ describe("attachment request body boundary", () => {
         requestOptions,
       );
 
-      const response = await harness.app.request(request);
+      const response = await harness.rawApp.request(request);
       expect(response.status).toBe(413);
       expect(await readJson(response)).toMatchObject({
         code: "invalid_request",

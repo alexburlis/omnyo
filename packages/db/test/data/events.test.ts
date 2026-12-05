@@ -3533,7 +3533,7 @@ describe("events", () => {
     expect(spy.notifyThread).toHaveBeenCalledWith(
       thread.id,
       ["events-appended"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: thread.id },
       {
         eventTypes: ["system/error", "client/turn/requested"],
         timelineSequence: 2,
@@ -3543,7 +3543,7 @@ describe("events", () => {
     expect(spy.notifyThread).toHaveBeenCalledWith(
       thread2.id,
       ["events-appended"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: thread2.id },
       {
         eventTypes: ["system/error"],
         timelineSequence: 1,
@@ -3568,7 +3568,7 @@ describe("events", () => {
     expect(notifyThread).toHaveBeenCalledWith(
       thread.id,
       ["events-appended"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: thread.id },
       {
         eventTypes: ["system/error"],
         timelineSequence: 3,

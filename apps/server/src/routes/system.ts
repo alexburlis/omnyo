@@ -11,8 +11,10 @@ import {
   assertNotMachineGate,
   assertNotMachineOrAnonymousGate,
   getGateAuthKind,
+  isWorkspaceOwner,
   getRequestPrincipal,
   requireOwnerRole,
+  requireWorkspaceManager,
 } from "../request-context.js";
 import {
   APP_SURFACE_HEADER_NAME,
@@ -340,11 +342,11 @@ export function registerSystemRoutes(
 
     const config = await buildSystemConfigResponse(
       serverUrl,
-      principal.role === "owner",
+      isWorkspaceOwner(principal),
       omitDefaultKeybindings,
     );
 
-    if (principal.role === "member") {
+    if (!isWorkspaceOwner(principal)) {
       return context.json({
         ...config,
         generalSettings: {
@@ -721,7 +723,7 @@ export function registerSystemRoutes(
   get(routes.environmentProviders, async (context, query) => {
     const principal = getRequestPrincipal(context);
     const ownerUserId = principal.userId;
-    const isOwner = principal.role === "owner";
+    const isOwner = isWorkspaceOwner(principal);
 
     if (
       query.hostId !== undefined &&
@@ -898,7 +900,7 @@ export function registerSystemRoutes(
   });
 
   get(routes.machineProviders, async (context) => {
-    const isOwner = getRequestPrincipal(context).role === "owner";
+    const isOwner = isWorkspaceOwner(getRequestPrincipal(context));
 
     const providers = isOwner
       ? listMachineProviders()
@@ -940,13 +942,13 @@ export function registerSystemRoutes(
   );
 
   get(routes.providerCatalog, async (context) => {
-    requireOwnerRole(context, "view provider management catalog");
+    requireWorkspaceManager(context, "view provider management catalog");
     await deps.providerRegistry.whenRegistrationsSettled();
 
     return context.json(providerManagementCatalog(deps, pluginService));
   });
   put(routes.providerEnabled, async (context, payload) => {
-    requireOwnerRole(context, "enable or disable providers");
+    requireWorkspaceManager(context, "enable or disable providers");
 
     return context.json(
       await setProviderEnabled(
@@ -1012,19 +1014,19 @@ export function registerSystemRoutes(
   );
 
   get(routes.aiServices, async (context) => {
-    requireOwnerRole(context, "view AI services");
+    requireWorkspaceManager(context, "view AI services");
 
     return context.json(await buildAiServicesView(deps));
   });
 
   put(routes.setAiServiceSelection, async (context, payload) => {
-    requireOwnerRole(context, "configure AI services");
+    requireWorkspaceManager(context, "configure AI services");
 
     return context.json(await updateAiServiceSelection(deps, payload));
   });
 
   post(routes.testAiService, async (context, payload) => {
-    requireOwnerRole(context, "test AI services");
+    requireWorkspaceManager(context, "test AI services");
 
     return context.json(
       await testAiService(deps, {

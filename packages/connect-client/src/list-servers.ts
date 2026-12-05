@@ -7,6 +7,7 @@ const accountServerSchema = z.object({
   handle: z.string().min(1),
   name: z.string().min(1),
   live: z.boolean(),
+  role: z.enum(["owner", "admin", "member"]).optional(),
 });
 
 const accountServersResponseSchema = z.object({

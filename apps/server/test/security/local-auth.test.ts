@@ -1,6 +1,8 @@
 import { createNodeOmnyoSdk } from "@omnyo/sdk/node";
 import {
   LOCAL_AUTH_COOKIE_NAME,
+  deriveLocalCliAuthToken,
+  deriveLocalSessionCookieValue,
   LOCAL_AUTH_TOKEN_HEADER,
 } from "@omnyo/config/local-auth";
 import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
@@ -38,6 +40,52 @@ function rejectedWebSocketStatus(url: string): Promise<number> {
 }
 
 describe("local coordinator authentication (P0-1)", () => {
+  it("accepts a scoped CLI credential for the API but refuses browser exchange", async () => {
+    server = await startTestServer();
+    const scoped = deriveLocalCliAuthToken(server.localAuthToken);
+
+    const api = await server.rawApp.request("/api/v1/system/config", {
+      headers: {
+        [LOCAL_AUTH_TOKEN_HEADER]: scoped,
+        "x-omnyo-app-surface": "desktop",
+      },
+    });
+
+    expect(api.status).toBe(200);
+
+    const getExchange = await server.rawApp.request(
+      `/_omnyo/auth/local?token=${encodeURIComponent(scoped)}`,
+    );
+
+    expect(getExchange.status).toBe(401);
+    expect(getExchange.headers.get("set-cookie")).toBeNull();
+
+    const postExchange = await server.rawApp.request("/_omnyo/auth/local", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: scoped }),
+    });
+
+    expect(postExchange.status).toBe(401);
+    expect(postExchange.headers.get("set-cookie")).toBeNull();
+
+    const forged = await server.rawApp.request("/api/v1/system/config", {
+      headers: {
+        cookie: `${LOCAL_AUTH_COOKIE_NAME}=${deriveLocalSessionCookieValue(scoped)}`,
+      },
+    });
+
+    expect(forged.status).toBe(401);
+
+    const ownerExchange = await server.rawApp.request(
+      `/_omnyo/auth/local?token=${encodeURIComponent(server.localAuthToken)}`,
+    );
+
+    expect(ownerExchange.status).toBe(302);
+    expect(ownerExchange.headers.get("set-cookie")).toContain(
+      LOCAL_AUTH_COOKIE_NAME,
+    );
+  });
   it("fails closed with 401 across API, WS, preview, and internal loopback owner routes", async () => {
     server = await startTestServer();
     const { baseUrl, rawApp } = server;
@@ -98,9 +146,7 @@ describe("local coordinator authentication (P0-1)", () => {
     expect(forgedCookie.status).toBe(401);
 
     expect(
-      await rejectedWebSocketStatus(
-        `${baseUrl.replace(/^http/u, "ws")}/ws`,
-      ),
+      await rejectedWebSocketStatus(`${baseUrl.replace(/^http/u, "ws")}/ws`),
     ).toBe(401);
     expect(
       await rejectedWebSocketStatus(
@@ -195,6 +241,7 @@ describe("local coordinator authentication (P0-1)", () => {
         `/_omnyo/auth/local?token=${encodeURIComponent(localAuthToken)}`,
         {
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "session",
             "x-omnyo-tunnel-proof": tunnelProofToken,
           },

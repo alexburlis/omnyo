@@ -116,7 +116,10 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 function OwnerOnlyUsageCountNotice() {
   const { data: teamMe, isLoading } = useTeamMe();
 
-  if (teamMe?.role === "member" || (teamMe === undefined && isLoading)) {
+  if (
+    (teamMe !== undefined && teamMe.role !== "owner") ||
+    (teamMe === undefined && isLoading)
+  ) {
     return null;
   }
 
@@ -126,7 +129,10 @@ function OwnerOnlyUsageCountNotice() {
 function OwnerOnlyGlobalHosts() {
   const { data: teamMe, isLoading } = useTeamMe();
 
-  if (teamMe?.role === "member" || (teamMe === undefined && isLoading)) {
+  if (
+    (teamMe !== undefined && teamMe.role !== "owner") ||
+    (teamMe === undefined && isLoading)
+  ) {
     return null;
   }
 
@@ -605,7 +611,7 @@ function PluginsRoute() {
   const { search } = useLocation();
   const teamMe = useTeamMe().data;
 
-  if (teamMe?.role === "member") {
+  if (teamMe !== undefined && teamMe.role !== "owner") {
     return <Navigate to={getSettingsRoutePath("machines")} replace />;
   }
 

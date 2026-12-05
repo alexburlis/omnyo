@@ -140,6 +140,31 @@ const read: PluginRpcHandler = {
 };
 
 describe("thread plugin bootstrap collection", () => {
+  it.each(["app", "cli", "agent", "plugin"] as const)(
+    "forwards the admin principal and %s surface into a real RPC handler",
+    async (callerSurface) => {
+      const handler = vi.fn<PluginRpcHandler["handler"]>(() => null);
+
+      const owner = await loadedPlugin(
+        "principal",
+        new Map([["read", { ...read, handler }]]),
+      );
+
+      const principal = { userId: "admin-user", role: "admin" } as const;
+      await readPluginThreadBootstrap(
+        { db },
+        [["principal", owner]],
+        thread,
+        service.invokeRpcHandler,
+        undefined,
+        { experimental_callerUser: principal, callerSurface },
+      );
+      expect(handler.mock.calls[0]?.[1]).toMatchObject({
+        experimental_callerUser: principal,
+        callerSurface,
+      });
+    },
+  );
   it("executes readiness reads with the pending thread's intended machine and validates their decision", async () => {
     const host = upsertHost(db, noopNotifier, { name: "Intended machine" });
 
@@ -199,6 +224,7 @@ describe("thread plugin bootstrap collection", () => {
       result: threadDispatchReadinessSchema.parse(
         await record.handler(input, {
           experimental_caller: caller,
+          callerSurface: "cli",
           experimental_signal: signal ?? owner.stopping.signal,
         }),
       ),
@@ -237,6 +263,7 @@ describe("thread plugin bootstrap collection", () => {
       },
       {
         experimental_caller: { kind: "client" },
+        callerSurface: "cli",
         experimental_signal: expect.any(AbortSignal),
       },
     );
@@ -317,6 +344,8 @@ describe("thread plugin bootstrap collection", () => {
       { threadId: "thread-current" },
       { kind: "client" },
       controller.signal,
+      null,
+      "cli",
     );
     expect(invoke).toHaveBeenNthCalledWith(
       2,
@@ -326,6 +355,8 @@ describe("thread plugin bootstrap collection", () => {
       { threadId: "thread-current" },
       { kind: "client" },
       controller.signal,
+      null,
+      "cli",
     );
     finish?.({ ok: true, result: null });
     expect(await pending).toEqual([

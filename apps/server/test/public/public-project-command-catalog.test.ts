@@ -850,7 +850,10 @@ it("reconciles missed native events independently of catalog reads", async () =>
     await withCatalog(
       async ({ harness, metadata, changed, snapshot, complete }) => {
         const client = createMockHubSocket();
-        harness.hub.registerClient(client);
+        harness.hub.registerClient(client, {
+          userId: "local-owner",
+          role: "owner",
+        });
 
         try {
           await complete();

@@ -169,3 +169,20 @@ it.each(["failures", "acknowledgeFailure"] as const)(
       "OMNYO_SERVER_HEADERS must be a JSON object with string values",
     );
   });
+
+it("uses an API-only local credential instead of the browser session issuer", async () => {
+  const { deriveLocalCliAuthToken, LOCAL_AUTH_TOKEN_HEADER } =
+    await import("@omnyo/config/local-auth");
+
+  const issuer = "omnyolt_caller_fixture";
+  vi.stubEnv(
+    "OMNYO_SERVER_HEADERS",
+    JSON.stringify({ [LOCAL_AUTH_TOKEN_HEADER]: issuer }),
+  );
+  const { resolveCliServerAuthHeaders } = await import("../client.js");
+  expect(
+    resolveCliServerAuthHeaders("http://localhost:12345")[
+      LOCAL_AUTH_TOKEN_HEADER
+    ],
+  ).toBe(deriveLocalCliAuthToken(issuer));
+});

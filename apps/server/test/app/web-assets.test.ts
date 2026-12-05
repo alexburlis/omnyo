@@ -127,6 +127,7 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
 
     const machine = await app.request("/api/v1/system/web-assets", {
       headers: {
+        "x-omnyo-gate-user-role": "owner",
         "x-omnyo-gate-auth": "machine",
         "x-omnyo-tunnel-proof": tunnelProofToken,
       },

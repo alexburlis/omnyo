@@ -107,12 +107,19 @@ export type ExperimentalPluginRpcCaller =
 /** Authenticated user principal resolved for an incoming plugin RPC call. */
 export interface ExperimentalPluginRpcCallerUser {
   readonly userId: string;
-  readonly role: "owner" | "member";
+  readonly role: "owner" | "admin" | "member";
 }
+
+export type ExperimentalPluginCallerSurface =
+  | "app"
+  | "cli"
+  | "agent"
+  | "plugin";
 
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  readonly callerSurface: ExperimentalPluginCallerSurface;
   /** Resolved caller user principal for client/team calls, or null for plugin-to-plugin calls without a user session. */
   readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
   /**

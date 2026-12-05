@@ -432,6 +432,7 @@ describe("server move routes", () => {
       seedTopology(harness);
 
       const machine = {
+        "x-omnyo-gate-user-role": "owner",
         "x-omnyo-gate-auth": "machine",
         "x-omnyo-tunnel-proof": harness.tunnelProofToken,
       };

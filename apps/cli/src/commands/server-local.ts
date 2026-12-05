@@ -24,6 +24,7 @@ import {
 } from "@omnyo/config/runtime";
 import {
   LOCAL_AUTH_TOKEN_HEADER,
+  deriveLocalCliAuthToken,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
 import {
@@ -129,7 +130,9 @@ export async function probeMovedServer(
             serverUrl,
           });
 
-          return token === null ? null : { [LOCAL_AUTH_TOKEN_HEADER]: token };
+          return token === null
+            ? null
+            : { [LOCAL_AUTH_TOKEN_HEADER]: deriveLocalCliAuthToken(token) };
         })();
 
   if (headers === null) {

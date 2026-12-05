@@ -209,8 +209,12 @@ describe("public provider installation routes", () => {
       harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
       await read();
       expect(count()).toBe(12);
+
       const realNow = Date.now();
-      const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 30_001);
+
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(realNow + 5 * 60_000 + 1);
 
       try {
         await read();
@@ -260,7 +264,7 @@ describe("public provider installation routes", () => {
               ? request.command.providerId
               : null,
           ),
-      ).toEqual([]);
+      ).toEqual(["acp-antigravity"]);
       expect(
         responder.requests
           .filter(

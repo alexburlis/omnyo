@@ -6,6 +6,8 @@ export const MACHINE_CREDENTIAL_HEADER = "x-omnyo-connect-machine";
 
 export const GATE_AUTH_HEADER = "x-omnyo-gate-auth";
 
+export const GATE_CALLER_SURFACE_HEADER = "x-omnyo-gate-caller-surface";
+
 export const GATE_MACHINE_ID_HEADER = "x-omnyo-gate-machine-id";
 
 export const GATE_USER_ID_HEADER = "x-omnyo-gate-user-id";
@@ -34,6 +36,7 @@ export const GATE_CONTROLLED_HEADERS: readonly string[] = [
   TUNNEL_TARGET_HEADER,
   MACHINE_CREDENTIAL_HEADER,
   GATE_AUTH_HEADER,
+  GATE_CALLER_SURFACE_HEADER,
   GATE_MACHINE_ID_HEADER,
   GATE_USER_ID_HEADER,
   GATE_USER_ROLE_HEADER,

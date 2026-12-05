@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
@@ -32,7 +33,7 @@ interface ThreadPaneProps {
   mentionHandles?: ReadonlySet<string>;
   channels: readonly ChannelSummary[];
   currentUserId: string;
-  currentUserRole: "owner" | "member";
+  currentUserRole: TeamChatRole;
   customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   userGroupHandles?: ReadonlySet<string>;
   userGroups?: readonly UserGroupSummary[];

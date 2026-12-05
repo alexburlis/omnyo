@@ -181,7 +181,7 @@ export function MobileAppSection() {
   const phone = canOpenNativeScreen() ? nativeShellServerSummary() : null;
   const teamMeQuery = useTeamMe();
   const teamMe = teamMeQuery.data;
-  const isMember = teamMe?.role === "member";
+  const isMember = teamMe !== undefined && teamMe.role !== "owner";
   const isWaitingForRole = teamMe === undefined && teamMeQuery.isLoading;
 
   return (

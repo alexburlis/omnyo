@@ -5,7 +5,10 @@ import { withTestHarness } from "../helpers/test-app.js";
 
 const API = "/api/v1/system/app-update";
 
-const MACHINE_HEADERS = { "x-omnyo-gate-auth": "machine" };
+const MACHINE_HEADERS = {
+  "x-omnyo-gate-user-role": "owner",
+  "x-omnyo-gate-auth": "machine",
+};
 
 describe("/api/v1/system/app-update", () => {
   it("reports in-app updates as unavailable when Omnyo runs without the launcher shim", () =>

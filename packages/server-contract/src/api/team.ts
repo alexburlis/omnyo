@@ -1,6 +1,7 @@
+import { WORKSPACE_ROLES } from "@omnyo/domain";
 import { z } from "zod";
 
-export const teamRoleSchema = z.enum(["owner", "member"]);
+export const teamRoleSchema = z.enum(WORKSPACE_ROLES);
 
 export type TeamRole = z.infer<typeof teamRoleSchema>;
 
@@ -108,6 +109,11 @@ export const revokeTeamMemberRequestSchema = z
     userId: z.string().min(1),
   })
   .strict();
+
+export const updateTeamMemberRoleRequestSchema =
+  revokeTeamMemberRequestSchema.extend({
+    role: z.enum(["admin", "member"]),
+  });
 
 export type RevokeTeamMemberRequest = z.infer<
   typeof revokeTeamMemberRequestSchema

@@ -106,19 +106,23 @@ describe("thread shelf", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       root.id,
       expect.arrayContaining(["shelf-state-changed", "read-state-changed"]),
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: root.id },
       { projectId: project.id },
     );
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       child.id,
       ["shelf-state-changed"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: child.id },
       { projectId: project.id },
     );
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       hiddenGrandchild.id,
       ["shelf-state-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "thread",
+        resourceId: hiddenGrandchild.id,
+      },
       { projectId: project.id },
     );
 
@@ -159,7 +163,7 @@ describe("thread shelf", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       lateChild.id,
       ["shelf-state-changed"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: lateChild.id },
       { projectId: project.id },
     );
   });
@@ -180,7 +184,7 @@ describe("thread shelf", () => {
       expect(notifier.notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["shelf-state-changed"],
-        { kind: "owner" },
+        { kind: "resource", resourceKind: "thread", resourceId: thread.id },
         { projectId: project.id },
       );
     }
@@ -221,7 +225,7 @@ describe("thread shelf", () => {
       expect(notifier.notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["archived-changed"],
-        { kind: "owner" },
+        { kind: "resource", resourceKind: "thread", resourceId: thread.id },
         { projectId: project.id },
       );
   });
@@ -306,7 +310,7 @@ describe("Shelf order", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       child.id,
       ["shelf-state-changed"],
-      { kind: "owner" },
+      { kind: "resource", resourceKind: "thread", resourceId: child.id },
       { projectId: root.projectId },
     );
 

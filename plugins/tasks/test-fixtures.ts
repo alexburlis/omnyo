@@ -74,7 +74,10 @@ export function asUser(
   harness: FakePluginHost["harness"],
   user: ExperimentalPluginRpcCallerUser | null,
 ) {
-  const options = { experimental_callerUser: user };
+  const options = {
+    experimental_callerUser: user,
+    callerSurface: "app" as const,
+  };
 
   return {
     call: (method: string, input?: unknown) =>

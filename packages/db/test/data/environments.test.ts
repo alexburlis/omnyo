@@ -68,9 +68,33 @@ describe("environments", () => {
     updateHost(db, notifier, host.id, { destroyedAt: 1 });
 
     expect(vi.mocked(notifier.notifyEnvironment).mock.calls).toEqual([
-      [environment.id, ["status-changed"], { kind: "owner" }],
-      [environment.id, ["status-changed"], { kind: "owner" }],
-      [environment.id, ["status-changed"], { kind: "owner" }],
+      [
+        environment.id,
+        ["status-changed"],
+        {
+          kind: "resource",
+          resourceKind: "environment",
+          resourceId: environment.id,
+        },
+      ],
+      [
+        environment.id,
+        ["status-changed"],
+        {
+          kind: "resource",
+          resourceKind: "environment",
+          resourceId: environment.id,
+        },
+      ],
+      [
+        environment.id,
+        ["status-changed"],
+        {
+          kind: "resource",
+          resourceKind: "environment",
+          resourceId: environment.id,
+        },
+      ],
     ]);
   });
 
@@ -129,7 +153,11 @@ describe("environments", () => {
       expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
         environment.id,
         ["metadata-changed", "status-changed"],
-        { kind: "owner" },
+        {
+          kind: "resource",
+          resourceKind: "environment",
+          resourceId: environment.id,
+        },
       );
     }
   });
@@ -228,7 +256,11 @@ describe("environments", () => {
     expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
       environment.id,
       ["metadata-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environment.id,
+      },
     );
   });
 
@@ -252,7 +284,11 @@ describe("environments", () => {
     expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
       environment.id,
       ["metadata-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environment.id,
+      },
     );
   });
 
@@ -334,7 +370,11 @@ describe("environments", () => {
     expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
       environment.id,
       ["metadata-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environment.id,
+      },
     );
   });
 
@@ -371,7 +411,11 @@ describe("environments", () => {
     expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
       environment.id,
       ["metadata-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environment.id,
+      },
     );
   });
 
@@ -405,7 +449,11 @@ describe("environments", () => {
     expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
       environment.id,
       ["metadata-changed"],
-      { kind: "owner" },
+      {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environment.id,
+      },
     );
   });
 

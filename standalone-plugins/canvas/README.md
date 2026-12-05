@@ -20,10 +20,10 @@ canvases, canvas chats or chat boards.
 Agents in a member's chat get no native Canvas tools yet. People with access can
 still use shared canvases from their own agents through the `omnyo` CLI, with
 that person's access. Agents in the owner's chats can read every canvas the
-owner can. On the owner's machine, the app, CLI and agents use the same owner
-identity: an owner-authenticated `omnyo plugin rpc call canvas access.set` can
-change sharing without the app's confirmation sheet. Canvas cannot distinguish
-that call from the owner's app request.
+owner can. Sharing changes require the canvas owner's authenticated app session.
+CLI, agent and plugin calls cannot change sharing. Workspace admins keep their
+own identity and can open only canvases they own or that have been shared with
+them.
 
 ## Open and navigate
 

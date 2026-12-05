@@ -99,7 +99,9 @@ describe("hosts", () => {
     });
 
     expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-connected"], {
-      kind: "owner",
+      kind: "resource",
+      resourceKind: "host",
+      resourceId: host.id,
     });
   });
 
@@ -227,7 +229,9 @@ describe("hosts", () => {
     });
 
     expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-disconnected"], {
-      kind: "owner",
+      kind: "resource",
+      resourceKind: "host",
+      resourceId: host.id,
     });
     expect(getHost(db, host.id)).toMatchObject({
       destroyedAt: 456,

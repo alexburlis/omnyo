@@ -54,7 +54,9 @@ export function audienceForHost(
 ): NotificationAudience {
   const row = prepareCachedQuery(db, prepareHostAudience).get({ id: hostId });
 
-  return audienceForUser(row?.ownerUserId);
+  return row
+    ? { kind: "resource", resourceKind: "host", resourceId: hostId }
+    : OWNER_AUDIENCE;
 }
 
 export function audienceForEnvironment(
@@ -65,7 +67,13 @@ export function audienceForEnvironment(
     id: environmentId,
   });
 
-  return audienceForUser(row?.ownerUserId);
+  return row
+    ? {
+        kind: "resource",
+        resourceKind: "environment",
+        resourceId: environmentId,
+      }
+    : OWNER_AUDIENCE;
 }
 
 export function audienceForThread(
@@ -76,7 +84,9 @@ export function audienceForThread(
     id: threadId,
   });
 
-  return audienceForUser(row?.ownerUserId);
+  return row
+    ? { kind: "resource", resourceKind: "thread", resourceId: threadId }
+    : OWNER_AUDIENCE;
 }
 
 export function audienceForProject(
@@ -92,5 +102,7 @@ export function audienceForProject(
     id: projectId,
   });
 
-  return audienceForUser(row?.ownerUserId ?? fallbackUserId);
+  return row
+    ? { kind: "resource", resourceKind: "project", resourceId: projectId }
+    : audienceForUser(fallbackUserId);
 }

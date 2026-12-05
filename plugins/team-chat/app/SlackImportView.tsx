@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ import { formatBytes } from "./types";
 
 interface TeamMemberRosterItem {
   userId: string;
-  role: "owner" | "member";
+  role: TeamChatRole;
   displayName: string;
   handle: string;
   githubLogin: string | null;

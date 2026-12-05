@@ -39,7 +39,7 @@ export function useAppSettingsRouteMemory(): AppSettingsRouteMemory {
   const location = useLocation();
   const teamMe = useTeamMe().data;
   const pluginListQuery = usePluginList({ enabled: true });
-  const isMember = teamMe?.role === "member";
+  const isMember = teamMe !== undefined && teamMe.role !== "owner";
   const isChatOnlyMember = isMember && !teamMe.hasExecutionHost;
 
   const teamChatDisabled =

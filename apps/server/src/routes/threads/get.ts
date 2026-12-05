@@ -10,8 +10,13 @@ import {
   type ThreadWithIncludesResponse,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
+import { getRequestCallerSurface } from "../../caller-surface.js";
 import { ApiError } from "../../errors.js";
-import { getRequestPrincipal } from "../../request-context.js";
+import {
+  getRequestPrincipal,
+  type RequestPrincipal,
+} from "../../request-context.js";
+import { resourceAccessAllowed } from "../../services/authz/index.js";
 import type { AppDeps } from "../../types.js";
 import type { PluginService } from "../../services/plugins/plugin-service.js";
 import { toEnvironmentResponse } from "../../services/environments/environment-response.js";
@@ -40,6 +45,7 @@ function parseThreadIncludes(query: ThreadGetQuery): Set<ThreadIncludeOption> {
 interface BuildThreadResponseArgs {
   includes: Set<ThreadIncludeOption>;
   thread: Thread;
+  principal: RequestPrincipal;
 }
 
 function resolveIncludedThreadEnvironment(
@@ -71,19 +77,36 @@ function buildThreadResponse(
   const shouldResolveEnvironment =
     args.includes.has("environment") || args.includes.has("host");
 
-  const environment = shouldResolveEnvironment
-    ? resolveIncludedThreadEnvironment(deps, args.thread)
-    : null;
+  const environment =
+    shouldResolveEnvironment &&
+    args.thread.environmentId !== null &&
+    resourceAccessAllowed(deps.db, {
+      principal: args.principal,
+      kind: "environment",
+      id: args.thread.environmentId,
+      action: "view",
+    })
+      ? resolveIncludedThreadEnvironment(deps, args.thread)
+      : null;
 
   if (args.includes.has("environment")) {
     response.environment = environment;
   }
 
   if (args.includes.has("host")) {
-    response.host = environment
+    const canViewHost =
+      environment !== null &&
+      resourceAccessAllowed(deps.db, {
+        principal: args.principal,
+        kind: "host",
+        id: environment.hostId,
+        action: "view",
+      });
+
+    response.host = canViewHost
       ? getNonDestroyedHostWithStatus(deps, environment.hostId)
       : null;
-    response.environmentHostName = environment
+    response.environmentHostName = canViewHost
       ? (getHost(deps.db, environment.hostId)?.name ?? null)
       : null;
   }
@@ -102,18 +125,30 @@ export function registerThreadGetRoute(
 
   const routes = publicApiRoutes.threads;
   get(routes.get, async (context, query) => {
-    const thread = requirePublicThread(
-      deps.db,
-      context.req.param("id"),
-      getRequestPrincipal(context).userId,
-    );
+    const principal = getRequestPrincipal(context);
+
+    const thread = requirePublicThread(deps.db, context.req.param("id"), {
+      principal,
+      action: "view",
+    });
 
     const includes = parseThreadIncludes(query);
-    const response = buildThreadResponse(deps, { includes, thread });
+    const response = buildThreadResponse(deps, { includes, thread, principal });
 
     if (includes.has("experimental_pluginData")) {
+      if (thread.ownerUserId !== principal.userId) {
+        throw new ApiError(
+          403,
+          "forbidden",
+          "Thread plugin data requires ownership",
+        );
+      }
+
       response.experimental_pluginData = plugins
-        ? await plugins.readThreadBootstrap(thread, context.req.raw.signal)
+        ? await plugins.readThreadBootstrap(thread, context.req.raw.signal, {
+            experimental_callerUser: principal,
+            callerSurface: getRequestCallerSurface(context),
+          })
         : [];
     }
 

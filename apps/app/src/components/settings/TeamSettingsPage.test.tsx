@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
     joinUrl: "https://omnyo.link/join/code123",
   })),
   revokeInvite: vi.fn(async () => ({ ok: true as const })),
+  updateRole: vi.fn(),
   revokeMember: vi.fn(async () => ({ ok: true as const })),
   createMobileCode: vi.fn(async () => ({
     code: "1234-5678",
@@ -69,6 +70,10 @@ vi.mock("@/lib/team", async (importOriginal) => {
     }),
     useRevokeTeamInvite: () => ({
       mutateAsync: mocks.revokeInvite,
+      isPending: false,
+    }),
+    useUpdateTeamMemberRole: () => ({
+      mutate: mocks.updateRole,
       isPending: false,
     }),
     useRevokeTeamMember: () => ({
@@ -261,6 +266,29 @@ describe("Settings navigation & TeamSettingsPage", () => {
     );
 
     expect(screen.getByTestId("loc").textContent).toBe("/settings/team");
+  });
+
+  it("lets an owner promote a member while admins can manage ordinary members and invites", () => {
+    const owner = renderWithRouter(<TeamSettingsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Make admin" }));
+    expect(mocks.updateRole.mock.calls[0]?.[0]).toEqual({
+      userId: "usr_alice",
+      role: "admin",
+    });
+    owner.unmount();
+
+    mocks.teamMe = { ...mocks.teamMe!, role: "admin", userId: "usr_admin" };
+    renderWithRouter(
+      <>
+        <NavSectionsSpy />
+        <TeamSettingsPage />
+      </>,
+    );
+    expect(screen.getByTestId("sections").textContent).toContain("providers");
+    expect(screen.getByRole("button", { name: "Create Invite" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Make admin" })).toBeNull();
+    expect(screen.queryByLabelText("Workspace name")).toBeNull();
   });
 
   it("shows owner profile and disables Create Invite when Connect is unpaired", () => {

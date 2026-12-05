@@ -75,6 +75,7 @@ import {
   normalizeMemberHandle,
   revokeServerInvite,
   revokeServerMember,
+  updateServerMemberRole,
   updateMemberProfile,
 } from "../team/server-team.js";
 import { resolveLabel } from "../gate/resolve.js";
@@ -1260,7 +1261,11 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   const revokeInviteSchema = z.object({ inviteId: z.string().min(1) });
-  const revokeMemberSchema = z.object({ userId: z.string().min(1) });
+
+  const revokeMemberSchema = z.object({
+    userId: z.string().min(1),
+    memberOnly: z.boolean().optional(),
+  });
 
   const updateProfileSchema = z.object({
     userId: z.string().min(1),
@@ -1368,6 +1373,33 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     );
   });
 
+  app.post("/api/connect/team/members/role", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = z
+      .object({ userId: z.string().min(1), role: z.enum(["member", "admin"]) })
+      .safeParse(await c.req.raw.json().catch(() => null));
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+
+    if (parsed.data.userId === authSrv.srv.userId)
+      return jsonError("owner-role-immutable", 403);
+
+    if (
+      !updateServerMemberRole(
+        deps.db as RelayDb,
+        authSrv.srv.id,
+        parsed.data.userId,
+        parsed.data.role,
+      )
+    )
+      return jsonError("not-found", 404);
+
+    return Response.json({ ok: true });
+  });
+
   app.post("/api/connect/team/members/revoke", async (c) => {
     const authSrv = await requireServerCredential(c);
 
@@ -1391,6 +1423,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       authSrv.srv.id,
       parsed.data.userId,
       now(),
+      parsed.data.memberOnly,
     );
 
     if (!revoked.revoked) {

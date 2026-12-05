@@ -19,7 +19,10 @@ const person = {
 
 export const accessPersonSchema = z.object({ ...person, level: teamLevelSchema });
 
-export const rosterPersonSchema = z.object({ ...person, role: z.enum(["owner", "member"]) });
+export const rosterPersonSchema = z.object({
+  ...person,
+  role: z.enum(["owner", "admin", "member"]),
+});
 
 const fields = {
   projectId: z.string(),
@@ -54,7 +57,7 @@ export const accessSetSchema = z
 export const accessRpc = defineRpcContract({
   "access.viewer": {
     input: z.object({}),
-    output: z.object({ userId: z.string(), role: z.enum(["owner", "member"]) }),
+    output: z.object({ userId: z.string(), role: z.enum(["owner", "admin", "member"]) }),
   },
   "access.list": { input: z.object({}), output: z.array(accessListEntrySchema) },
   "access.get": { input: z.object({ projectId: z.string().min(1) }), output: canvasAccessSchema },

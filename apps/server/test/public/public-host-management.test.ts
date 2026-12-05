@@ -169,6 +169,7 @@ describe("public host management", () => {
           headers: {
             authorization: `Bearer ${issued.joinCode}`,
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "machine-cloud-1",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
@@ -209,6 +210,7 @@ describe("public host management", () => {
           headers: {
             authorization: `Bearer ${enrolled.hostKey}`,
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "machine-cloud-2",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
@@ -263,6 +265,7 @@ describe("public host management", () => {
         headers: {
           authorization: `Bearer ${issued.joinCode}`,
           "content-type": "application/json",
+          "x-omnyo-gate-user-role": "owner",
           "x-omnyo-gate-auth": "machine",
           "x-omnyo-gate-machine-id": "machine-authenticated",
           "x-omnyo-tunnel-proof": harness.tunnelProofToken,
@@ -293,6 +296,7 @@ describe("public host management", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             ...proof,
           },
@@ -302,6 +306,7 @@ describe("public host management", () => {
           method: "PATCH",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             ...proof,
           },
@@ -309,32 +314,57 @@ describe("public host management", () => {
         }),
         harness.app.request(`${API}/hosts/${host.id}`, {
           method: "DELETE",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/retry-update`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/reconnect-commands`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/suspend`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/resume`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/retry-cleanup`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine", ...proof },
+          headers: {
+            "x-omnyo-gate-user-role": "owner",
+            "x-omnyo-gate-auth": "machine",
+            ...proof,
+          },
         }),
         harness.app.request(`${API}/hosts/${host.id}/permission-ceiling`, {
           method: "PATCH",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             ...proof,
           },
@@ -435,6 +465,7 @@ describe("public host management", () => {
           method: "PATCH",
           headers: {
             "content-type": "application/json",
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "session",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },
@@ -470,7 +501,11 @@ describe("public host management", () => {
         name: "Renamed Machine",
       });
       expect(getHost(harness.db, host.id)?.name).toBe("Renamed Machine");
-      expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-connected"]);
+      expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-connected"], {
+        kind: "resource",
+        resourceKind: "host",
+        resourceId: host.id,
+      });
 
       const unknownResponse = await harness.app.request(
         `${API}/hosts/host_unknown`,
@@ -870,6 +905,7 @@ describe("public host management", () => {
         const response = await harness.app.request(path, {
           method,
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "session",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             ...(method === "POST"
@@ -887,6 +923,7 @@ describe("public host management", () => {
         {
           method: "POST",
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             "content-type": "application/json",
@@ -904,6 +941,7 @@ describe("public host management", () => {
         "/internal/server-move/pending",
         {
           headers: {
+            "x-omnyo-gate-user-role": "owner",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },
@@ -941,6 +979,7 @@ describe("public host management", () => {
   it("blocks machine-gated plugin, catalog, browser, settings, and privileged RPC mutations while preserving mobile/desktop RPCs", async () => {
     await withTestHarness(async (harness) => {
       const machineHeaders = {
+        "x-omnyo-gate-user-role": "owner",
         "x-omnyo-gate-auth": "machine",
         "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         "content-type": "application/json",

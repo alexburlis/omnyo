@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { describe, expect, it, vi } from "vitest";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { LOCAL_OWNER_USER_ID } from "../../src/request-context.js";
@@ -18,12 +19,12 @@ describe("per-user ui-preferences isolation", () => {
       const ownerSocket = { close: vi.fn(), send: vi.fn() };
       const aliceSocket = { close: vi.fn(), send: vi.fn() };
 
-      harness.hub.subscribe(ownerSocket, { kind: "system" });
+      subscribeMockHubSocket(harness.hub, ownerSocket, { kind: "system" });
       harness.hub.registerClient(ownerSocket, {
         userId: LOCAL_OWNER_USER_ID,
         role: "owner",
       });
-      harness.hub.subscribe(aliceSocket, { kind: "system" });
+      subscribeMockHubSocket(harness.hub, aliceSocket, { kind: "system" });
       harness.hub.registerClient(aliceSocket, {
         userId: "usr_alice",
         role: "member",

@@ -9,12 +9,11 @@ import {
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
-import {
-  loadCliConfig,
-  loadCliServerHeaders,
-} from "@omnyo/config/cli";
+import { loadCliConfig, loadCliServerHeaders } from "@omnyo/config/cli";
 import {
   LOCAL_AUTH_TOKEN_HEADER,
+  LOCAL_AUTH_TOKEN_PREFIX,
+  deriveLocalCliAuthToken,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
 import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk/node";
@@ -70,6 +69,14 @@ export function resolveCliServerAuthHeaders(
 ): Record<string, string> {
   const headers: Record<string, string> = { ...loadCliServerHeaders() };
 
+  for (const [name, value] of Object.entries(headers)) {
+    if (
+      name.toLowerCase() === LOCAL_AUTH_TOKEN_HEADER &&
+      value.startsWith(LOCAL_AUTH_TOKEN_PREFIX)
+    )
+      headers[name] = deriveLocalCliAuthToken(value);
+  }
+
   let resolvedUrl = targetUrl;
 
   if (resolvedUrl === undefined) {
@@ -88,7 +95,7 @@ export function resolveCliServerAuthHeaders(
     const token = readLocalAuthTokenSync({ serverUrl: resolvedUrl });
 
     if (token !== null) {
-      headers[LOCAL_AUTH_TOKEN_HEADER] = token;
+      headers[LOCAL_AUTH_TOKEN_HEADER] = deriveLocalCliAuthToken(token);
     }
   }
 

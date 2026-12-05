@@ -308,7 +308,7 @@ function MachineAgentClis({
   providerStatus: ProviderCliStatusResponse | undefined;
   providerRoster: readonly ProviderInfo[] | undefined;
 }) {
-  const isOwner = useTeamMe().data?.role !== "member";
+  const isOwner = useTeamMe().data?.role === "owner";
 
   if (providerStatus === undefined) return null;
 
@@ -973,7 +973,7 @@ function isOfflineNonAttentionHost(host: Host): boolean {
 export function MachinesSettingsSection() {
   const teamMeQuery = useTeamMe();
   const teamMe = teamMeQuery.data;
-  const isOwner = teamMe?.role !== "member" && !teamMeQuery.isLoading;
+  const isOwner = teamMe?.role === "owner" && !teamMeQuery.isLoading;
   const systemConfig = useSystemConfig();
   const updateGeneralSettings = useUpdateGeneralSettings();
   const hostsQuery = useHosts({ includeCreating: true });

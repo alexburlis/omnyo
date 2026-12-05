@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../../helpers/mock-hub-socket.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -192,7 +193,7 @@ describe("applyLoggedThreadLifecycleEvent", () => {
     const { db, hostId, hub, projectId, threadId } = setup("idle");
     connectDaemon(db, hub, hostId);
     const socket = createMockHubSocket();
-    hub.subscribe(socket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
 
     const outcome = applyLoggedThreadLifecycleEvent(
       { db, hub, logger: testLogger, providerRegistry },
@@ -227,7 +228,7 @@ describe("applyLoggedThreadLifecycleEvent", () => {
   it("reports the host-derived runtime when the thread activates without a connected daemon", () => {
     const { db, hub, threadId } = setup("idle");
     const socket = createMockHubSocket();
-    hub.subscribe(socket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
 
     applyLoggedThreadLifecycleEvent(
       { db, hub, logger: testLogger, providerRegistry },
@@ -245,7 +246,7 @@ describe("applyLoggedThreadLifecycleEvent", () => {
     connectDaemon(db, hub, hostId);
     seedOpenPlanTurnWithGoal(db, threadId);
     const socket = createMockHubSocket();
-    hub.subscribe(socket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
 
     applyLoggedThreadLifecycleEvent(
       { db, hub, logger: testLogger, providerRegistry },
@@ -270,7 +271,7 @@ describe("applyLoggedThreadLifecycleEvent", () => {
   it("does not broadcast when the event is not applied", () => {
     const { db, hub, threadId } = setup("idle");
     const socket = createMockHubSocket();
-    hub.subscribe(socket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, socket, { kind: "thread-list" });
 
     const outcome = applyLoggedThreadLifecycleEvent(
       { db, hub, logger: testLogger, providerRegistry },

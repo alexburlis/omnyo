@@ -277,7 +277,7 @@ function PrimaryPluginNavTile({ entry }: { entry: PluginNavPanelChromeEntry }) {
     isCompactViewport,
   } = useSidebar();
 
-  const isOwner = useTeamMe().data?.role !== "member";
+  const isOwner = useTeamMe().data?.role === "owner";
   const splitActions = usePaneContentSplitActions();
 
   const panelPath = getPluginPanelRoutePath({

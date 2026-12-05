@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 import {
   decodeFrame,
   encodeFrame,
+  PROTOCOL_VERSION,
   type Frame,
   type OpenHttpFrame,
 } from "@omnyo/tunnel-contract";
@@ -144,7 +145,9 @@ describe("ConnectTunnelClient", () => {
         label: "sawyer-air",
         baseDomain: "omnyo.localhost:42745",
       }),
-    ).toBe("ws://sawyer-air.omnyo.localhost:42745/__tunnel?v=2");
+    ).toBe(
+      `ws://sawyer-air.omnyo.localhost:42745/__tunnel?v=${PROTOCOL_VERSION}`,
+    );
     expect(
       buildMachineSharePublicOrigin(
         { label: "sawyer-air", baseDomain: "omnyo.localhost:42745" },
@@ -197,7 +200,7 @@ describe("ConnectTunnelClient", () => {
       { label: "sawyer-air", baseDomain: "example.test" },
     ]);
     expect(requestedUrls).toEqual([
-      "wss://sawyer-air.example.test/__tunnel?v=2",
+      `wss://sawyer-air.example.test/__tunnel?v=${PROTOCOL_VERSION}`,
     ]);
     expect(credentials).toEqual(["Bearer bbcm_machine-secret"]);
     await waitFor(() => client.status().state === "connected", "connected");

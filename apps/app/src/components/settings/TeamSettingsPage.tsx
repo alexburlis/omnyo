@@ -30,6 +30,7 @@ import {
   useTeamMe,
   useTeamMembers,
   useUpdateTeamMe,
+  useUpdateTeamMemberRole,
   useUpdateWorkspaceName,
 } from "@/lib/team";
 
@@ -105,9 +106,11 @@ export function TeamSettingsPage() {
   const createInvite = useCreateTeamInvite();
   const revokeInvite = useRevokeTeamInvite();
   const revokeMember = useRevokeTeamMember();
+  const updateRole = useUpdateTeamMemberRole();
 
   const teamMe = teamMeQuery.data;
-  const isOwner = teamMe?.role !== "member";
+  const isOwner = teamMe?.role === "owner";
+  const canManageMembers = isOwner || teamMe?.role === "admin";
   const connectPaired = teamMe?.connectPaired === true;
   const roster = teamMembersQuery.data;
 
@@ -468,7 +471,30 @@ export function TeamSettingsPage() {
                     </p>
                   </div>
                 </div>
-                {isOwner && member.role === "member" ? (
+                {isOwner && connectPaired && member.role !== "owner" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={updateRole.isPending}
+                    onClick={() =>
+                      updateRole.mutate(
+                        {
+                          userId: member.userId,
+                          role: member.role === "admin" ? "member" : "admin",
+                        },
+                        {
+                          onError: (error) => setErrorMessage(error.message),
+                          onSuccess: () => setErrorMessage(null),
+                        },
+                      )
+                    }
+                  >
+                    {member.role === "admin" ? "Make member" : "Make admin"}
+                  </Button>
+                ) : null}
+                {(isOwner && member.role !== "owner") ||
+                (canManageMembers && member.role === "member") ? (
                   <Button
                     type="button"
                     size="sm"
@@ -484,7 +510,7 @@ export function TeamSettingsPage() {
         )}
       </SettingsSection>
 
-      {isOwner ? (
+      {canManageMembers ? (
         <SettingsSection title="Invites">
           <div className="space-y-3">
             {!connectPaired ? (

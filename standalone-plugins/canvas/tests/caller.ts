@@ -4,12 +4,14 @@ import type { CanvasAccessResult } from "../access-contract";
 
 export const asOwner = {
   experimental_caller: { kind: "client" },
+  callerSurface: "app",
   experimental_callerUser: { userId: "local-owner", role: "owner" },
 } as const satisfies NonNullable<Parameters<FakePluginHost["harness"]["callRpc"]>[2]>;
 
 export function asMember(userId: string) {
   return {
     experimental_caller: { kind: "client" as const },
+    callerSurface: "app" as const,
     experimental_callerUser: { userId, role: "member" as const },
   };
 }

@@ -102,11 +102,13 @@ async function callLocalHandler(
   handlers: StateMachineRpcHandlers,
   method: keyof typeof stateMachinesRpc,
   input: JsonObject,
-  signal: AbortSignal | undefined,
+  context: PluginCliContext,
 ): Promise<StateMachineRpcResponse> {
   const rpcContext: ExperimentalPluginRpcHandlerContext = {
     experimental_caller: { kind: "client" },
-    experimental_signal: signal ?? new AbortController().signal,
+    callerSurface: context.callerSurface ?? "cli",
+    experimental_callerUser: context.experimental_callerUser ?? null,
+    experimental_signal: context.signal ?? new AbortController().signal,
   };
 
   switch (method) {
@@ -257,7 +259,7 @@ async function invoke(
             outputSchema: z.unknown(),
             signal: context.signal,
           })
-        : await callLocalHandler(handlers, method, input, context.signal);
+        : await callLocalHandler(handlers, method, input, context);
   } catch {
     throw new PluginCliError(
       "State Machines RPC is unavailable. Inspect plugin status before retrying.",

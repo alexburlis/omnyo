@@ -1,3 +1,4 @@
+import { subscribeMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { describe, expect, it } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
 import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
@@ -8,8 +9,14 @@ describe("NotificationHub.notifyThreadOpen", () => {
     const hub = new NotificationHub();
     const viewing = createMockHubSocket();
     const other = createMockHubSocket();
-    hub.subscribe(viewing, { kind: "thread-detail", threadId: "thr_1" });
-    hub.subscribe(other, { kind: "thread-detail", threadId: "thr_2" });
+    subscribeMockHubSocket(hub, viewing, {
+      kind: "thread-detail",
+      threadId: "thr_1",
+    });
+    subscribeMockHubSocket(hub, other, {
+      kind: "thread-detail",
+      threadId: "thr_2",
+    });
 
     const delivered = hub.notifyThreadOpen(
       { projectId: "proj_1", threadId: "thr_1" },
@@ -46,8 +53,8 @@ describe("NotificationHub.notifyThreadOpen", () => {
     const hub = new NotificationHub();
     const first = createMockHubSocket();
     const second = createMockHubSocket();
-    hub.registerClient(first);
-    hub.registerClient(second);
+    hub.registerClient(first, { userId: "local-owner", role: "owner" });
+    hub.registerClient(second, { userId: "local-owner", role: "owner" });
 
     expect(
       hub.notifyThreadPaneAction(

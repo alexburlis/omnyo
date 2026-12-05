@@ -1769,7 +1769,8 @@ export const teamMembers = sqliteTable(
   {
     userId: text("user_id").primaryKey(),
     relayUserId: text("relay_user_id"),
-    role: text("role", { enum: ["owner", "member"] })
+    membershipGeneration: integer("membership_generation").notNull().default(0),
+    role: text("role", { enum: ["owner", "admin", "member"] })
       .notNull()
       .default("member"),
     githubLogin: text("github_login"),
@@ -1783,6 +1784,88 @@ export const teamMembers = sqliteTable(
   (table) => [
     index("team_members_relay_user_idx").on(table.relayUserId),
     index("team_members_role_idx").on(table.role),
+  ],
+);
+
+export const resourceGrants = sqliteTable(
+  "resource_grants",
+  {
+    id: text("id").primaryKey(),
+    resourceKind: text("resource_kind").notNull(),
+    resourceId: text("resource_id").notNull(),
+    subjectType: text("subject_type", {
+      enum: ["user", "workspace"],
+    }).notNull(),
+    subjectId: text("subject_id").notNull(),
+    permission: text("permission", {
+      enum: ["view", "comment", "edit", "use"],
+    }).notNull(),
+    grantedByUserId: text("granted_by_user_id").notNull(),
+    membershipGeneration: integer("membership_generation").notNull(),
+    createdAt: integer("created_at").notNull(),
+    revokedAt: integer("revoked_at"),
+  },
+  (table) => [
+    index("resource_grants_resource_idx").on(
+      table.resourceKind,
+      table.resourceId,
+      table.revokedAt,
+    ),
+    index("resource_grants_subject_idx").on(
+      table.subjectType,
+      table.subjectId,
+      table.revokedAt,
+    ),
+    check(
+      "resource_grants_subject_type_check",
+      sql`${table.subjectType} IN ('user', 'workspace')`,
+    ),
+    check(
+      "resource_grants_permission_check",
+      sql`${table.permission} IN ('view', 'comment', 'edit', 'use')`,
+    ),
+    check(
+      "resource_grants_generation_check",
+      sql`${table.membershipGeneration} >= 0`,
+    ),
+  ],
+);
+
+export const auditEvents = sqliteTable(
+  "audit_events",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id").notNull(),
+    actorRole: text("actor_role", {
+      enum: ["owner", "admin", "member"],
+    }).notNull(),
+    action: text("action").notNull(),
+    resourceKind: text("resource_kind").notNull(),
+    resourceId: text("resource_id").notNull(),
+    outcome: text("outcome", { enum: ["allow", "deny", "error"] }).notNull(),
+    detailJson: text("detail_json").notNull().default("{}"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("audit_events_time_idx").on(table.createdAt),
+    index("audit_events_actor_time_idx").on(table.actorUserId, table.createdAt),
+    index("audit_events_resource_time_idx").on(
+      table.resourceKind,
+      table.resourceId,
+      table.createdAt,
+    ),
+    check(
+      "audit_events_actor_role_check",
+      sql`${table.actorRole} IN ('owner', 'admin', 'member')`,
+    ),
+    check(
+      "audit_events_outcome_check",
+      sql`${table.outcome} IN ('allow', 'deny', 'error')`,
+    ),
+    check(
+      "audit_events_detail_json_check",
+      sql`json_valid(${table.detailJson})`,
+    ),
   ],
 );
 

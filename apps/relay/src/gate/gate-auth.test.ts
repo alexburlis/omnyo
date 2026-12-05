@@ -190,6 +190,7 @@ describe("visitor handshake", () => {
     expect(echoed.path).toBe("/projects?tab=1");
     expect(echoed.grant).toBe("session");
     expect(echoed.headers["x-omnyo-gate-auth"]).toBe("session");
+    expect(echoed.headers["x-omnyo-gate-caller-surface"]).toBe("app");
     expect(echoed.headers["x-omnyo-gate-machine-id"]).toBeUndefined();
   });
 
@@ -610,6 +611,7 @@ describe("tenant-host account routes", () => {
 
     expect(viaPhone.status).toBe(200);
     expect(phoneHeaders["x-omnyo-gate-auth"]).toBe("machine");
+    expect(phoneHeaders["x-omnyo-gate-caller-surface"]).toBe("cli");
     expect(phoneHeaders["x-omnyo-gate-machine-id"]).toBe(phone.id);
     expect(phoneHeaders.cookie).toBeUndefined();
     const firstSeen = h.clock.now();
@@ -660,6 +662,24 @@ describe("tenant-host account routes", () => {
     });
 
     expect(viaServer.status).toBe(401);
+    const ownServer = h.addServer(alice.id, "caller-surface");
+    h.tunnels.connect("caller-surface");
+    const ownServerCookie = await issue(ownServer.credential);
+
+    const viaOwnServer = await send(h.port, {
+      host: "caller-surface.relay.test",
+      path: "/api/v1/threads",
+      headers: {
+        cookie: ownServerCookie,
+        "x-omnyo-gate-caller-surface": "app",
+        "x-omnyo-app-surface": "desktop",
+      },
+    });
+
+    expect(viaOwnServer.status).toBe(200);
+    expect(
+      JSON.parse(viaOwnServer.body).headers["x-omnyo-gate-caller-surface"],
+    ).toBe("cli");
   });
 
   it("refuses a gate cookie presented as a desktop cookie, and the reverse", async () => {

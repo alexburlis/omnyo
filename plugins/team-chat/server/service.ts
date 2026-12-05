@@ -1,3 +1,4 @@
+import type { TeamChatRole } from "../contract-shared";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import type {
@@ -78,7 +79,7 @@ interface ProfileRow {
   handle: string;
   display_name: string;
   avatar_url: string | null;
-  role: "owner" | "member";
+  role: TeamChatRole;
   updated_at: number;
   revoked_at: number | null;
 }

@@ -57,8 +57,13 @@ import type { AppDeps } from "../types.js";
 import {
   assertNotMachineGate,
   getRequestPrincipal,
+  isWorkspaceOwner,
   LOCAL_OWNER_USER_ID,
 } from "../request-context.js";
+import {
+  assertResourceAccess,
+  listGrantedResourceIds,
+} from "../services/authz/index.js";
 import { audienceForProject } from "../ws/audience.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
@@ -199,6 +204,13 @@ function buildProjectResponsesFromRows(
   }));
 }
 
+function visibleProjectSources(
+  project: ProjectResponse,
+  isOwned: boolean,
+): ProjectResponse {
+  return isOwned ? project : { ...project, sources: [] };
+}
+
 function buildProjectResponses(
   deps: AppDeps,
   projectId?: string,
@@ -214,14 +226,18 @@ function buildProjectResponses(
 interface ProjectListOptions {
   includePersonal: boolean;
   ownerUserId?: string;
+  sharedProjectIds?: readonly string[];
 }
 
 function listDiscoverableProjects(
   deps: AppDeps,
   options: ProjectListOptions,
-): ProjectResponseProjectFields[] {
+): ReturnType<typeof listPublicProjects> {
   if (!options.includePersonal) {
-    return listPublicProjects(deps.db, { ownerUserId: options.ownerUserId });
+    return listPublicProjects(deps.db, {
+      ownerUserId: options.ownerUserId,
+      sharedProjectIds: options.sharedProjectIds,
+    });
   }
 
   const personalProject = getPersonalProject(deps.db);
@@ -234,7 +250,10 @@ function listDiscoverableProjects(
     );
   }
 
-  return listActiveProjects(deps.db, { ownerUserId: options.ownerUserId });
+  return listActiveProjects(deps.db, {
+    ownerUserId: options.ownerUserId,
+    sharedProjectIds: options.sharedProjectIds,
+  });
 }
 
 function toProjectOrderResponse(
@@ -268,17 +287,6 @@ function parseProjectListIncludes(
   }
 
   return includes;
-}
-
-function buildProjectsWithThreadsResponse(
-  deps: AppDeps,
-  options: ProjectListOptions,
-): ProjectWithThreadsResponse[] {
-  return buildProjectsWithThreadsResponseFromRows(
-    deps,
-    listDiscoverableProjects(deps, options),
-    options.ownerUserId,
-  );
 }
 
 function buildProjectsWithThreadsResponseFromRows(
@@ -369,9 +377,7 @@ function buildSidebarBootstrapResponse(
     orderedProjectIds: listActiveProjects(deps.db, { ownerUserId }).map(
       (project) => project.id,
     ),
-    projects: compactIcons
-      ? projects.map(compactProjectCustomIcon)
-      : projects,
+    projects: compactIcons ? projects.map(compactProjectCustomIcon) : projects,
     personalProject: compactIcons
       ? compactProjectCustomIcon(personalProjectResponse)
       : personalProjectResponse,
@@ -461,7 +467,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const ownerUserId = principal.userId;
 
     const project =
-      principal.role === "owner"
+      isWorkspaceOwner(principal)
         ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
         : requirePublicStandardProject(
             deps.db,
@@ -488,7 +494,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const ownerUserId = principal.userId;
 
     const project =
-      principal.role === "owner"
+      isWorkspaceOwner(principal)
         ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
         : requirePublicStandardProject(
             deps.db,
@@ -520,7 +526,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const ownerUserId = principal.userId;
 
     const project =
-      principal.role === "owner"
+      isWorkspaceOwner(principal)
         ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
         : requirePublicStandardProject(
             deps.db,
@@ -548,7 +554,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       principal.userId,
     );
 
-    if (project.kind === "personal" && principal.role !== "owner") {
+    if (project.kind === "personal" && !isWorkspaceOwner(principal)) {
       return context.json({
         builtInGit: {
           status: "disabled" as const,
@@ -568,19 +574,49 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   get(routes.list, (context, query) => {
     const includes = parseProjectListIncludes(query);
 
+    const principal = getRequestPrincipal(context);
+
     const options: ProjectListOptions = {
       includePersonal: query.includePersonal === "true",
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId: principal.userId,
+      sharedProjectIds: listGrantedResourceIds(deps.db, {
+        principal,
+        kind: "project",
+        action: "view",
+      }),
     };
 
+    const rows = listDiscoverableProjects(deps, options);
+
+    const ownedIds = new Set(
+      rows
+        .filter(
+          (project) =>
+            project.ownerUserId === principal.userId ||
+            project.id === PERSONAL_PROJECT_ID,
+        )
+        .map((project) => project.id),
+    );
+
     if (includes.has("threads")) {
-      return context.json(buildProjectsWithThreadsResponse(deps, options));
+      return context.json(
+        buildProjectsWithThreadsResponseFromRows(
+          deps,
+          rows,
+          principal.userId,
+        ).map((project) => ({
+          ...project,
+          ...visibleProjectSources(project, ownedIds.has(project.id)),
+          defaultExecutionOptions: ownedIds.has(project.id)
+            ? project.defaultExecutionOptions
+            : null,
+        })),
+      );
     }
 
     return context.json(
-      buildProjectResponsesFromRows(
-        deps,
-        listDiscoverableProjects(deps, options),
+      buildProjectResponsesFromRows(deps, rows).map((project) =>
+        visibleProjectSources(project, ownedIds.has(project.id)),
       ),
     );
   });
@@ -645,24 +681,27 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     );
   });
 
-  get(routes.get, (context) =>
-    context.json(
-      buildProjectResponsesFromRows(deps, [
-        requirePublicProject(
-          deps.db,
-          context.req.param("id"),
-          getRequestPrincipal(context).userId,
-        ),
-      ])[0],
-    ),
-  );
+  get(routes.get, (context) => {
+    const principal = getRequestPrincipal(context);
+
+    const row = requirePublicProject(deps.db, context.req.param("id"), {
+      principal,
+      action: "view",
+    });
+
+    const project = buildProjectResponsesFromRows(deps, [row])[0]!;
+
+    return context.json(
+      visibleProjectSources(project, row.ownerUserId === principal.userId),
+    );
+  });
 
   get(routes.defaultExecutionOptions, (context) => {
     const projectId = context.req.param("id");
     const principal = getRequestPrincipal(context);
     requirePublicProject(deps.db, projectId, principal.userId);
 
-    if (projectId === PERSONAL_PROJECT_ID && principal.role !== "owner") {
+    if (projectId === PERSONAL_PROJECT_ID && !isWorkspaceOwner(principal)) {
       return context.json(null);
     }
 
@@ -691,8 +730,16 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   });
 
   patch(routes.update, async (context, payload) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
-    requirePublicStandardProject(deps.db, context.req.param("id"), ownerUserId);
+    const principal = getRequestPrincipal(context);
+    const id = context.req.param("id");
+
+    requirePublicStandardProject(deps.db, id, { principal, action: "view" });
+    assertResourceAccess(deps.db, {
+      principal,
+      kind: "project",
+      id,
+      action: "edit",
+    });
 
     const project = updateProject(
       deps.db,
@@ -706,7 +753,10 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     }
 
     return context.json(
-      buildProjectResponses(deps, project.id, ownerUserId)[0],
+      visibleProjectSources(
+        buildProjectResponsesFromRows(deps, [project])[0]!,
+        project.ownerUserId === principal.userId,
+      ),
     );
   });
 
@@ -715,7 +765,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const ownerUserId = principal.userId;
     const projectId = context.req.param("id");
 
-    if (principal.role === "owner") {
+    if (isWorkspaceOwner(principal)) {
       requirePublicProject(deps.db, projectId, ownerUserId);
     } else {
       requirePublicStandardProject(deps.db, projectId, ownerUserId);
@@ -1440,9 +1490,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       etag,
     });
 
-    if (
-      requestMatchesEntityTag(context.req.header("if-none-match"), etag)
-    ) {
+    if (requestMatchesEntityTag(context.req.header("if-none-match"), etag)) {
       return new Response(null, { status: 304, headers });
     }
 

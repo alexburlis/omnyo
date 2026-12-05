@@ -1,13 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   experimental_getHttpCallerUser,
+  experimental_getHttpCallerSurface,
   type PluginApi,
   type ExperimentalPluginRpcHandlersWithContext,
   type ExperimentalPluginRpcHandlerContext,
+  type ExperimentalPluginRpcCallerUser,
   type PluginCliContext,
   type JsonValue,
 } from "@omnyo/plugin-sdk";
-import type { Context } from "hono";
 import { z } from "zod";
 import {
   rpcAccess,
@@ -29,7 +30,7 @@ import type { CanvasService } from "./service";
 
 export type Actor = {
   userId: string;
-  role: "owner" | "member";
+  role: "owner" | "admin" | "member";
   via: "rpc" | "http" | "agent" | "cli";
 };
 
@@ -37,9 +38,12 @@ export type AccessTarget = { projectId: string } | { board: string };
 
 type Source =
   | { kind: "rpc"; context: ExperimentalPluginRpcHandlerContext }
-  | { kind: "http"; context: Context }
+  | { kind: "http"; context: Parameters<typeof experimental_getHttpCallerUser>[0] }
   | { kind: "agent"; context: { threadId: string } }
-  | { kind: "cli"; context: Pick<PluginCliContext, "threadId"> };
+  | {
+      kind: "cli";
+      context: Pick<PluginCliContext, "threadId" | "experimental_callerUser" | "callerSurface">;
+    };
 
 interface CanvasRow {
   project_id: string;
@@ -82,27 +86,50 @@ export class CanvasAccess {
 
     return (scope.roster ??= this.team.listMembers());
   }
+  private principalActor(principal: ExperimentalPluginRpcCallerUser, via: Actor["via"]): Actor {
+    if ((principal.userId === LOCAL_OWNER) !== (principal.role === "owner"))
+      throw new CanvasError("Canvas caller identity is inconsistent.");
+
+    return { ...principal, via };
+  }
   resolveActor(source: Extract<Source, { kind: "http" }>): Actor | null;
   resolveActor(source: Exclude<Source, { kind: "http" }>): Actor;
   resolveActor(source: Source): Actor | null {
     if (source.kind === "rpc") {
-      if (source.context.experimental_caller?.kind === "plugin")
+      if (
+        source.context.experimental_caller?.kind === "plugin" ||
+        source.context.callerSurface === "plugin"
+      )
         throw new CanvasError("Canvas is not available to other plugins.");
       const user = source.context.experimental_callerUser;
 
       if (!user) throw new CanvasError("Authentication required");
 
-      return { ...user, via: "rpc" };
+      return this.principalActor(user, "rpc");
     }
 
     if (source.kind === "http") {
+      if (experimental_getHttpCallerSurface(source.context) === "plugin")
+        throw new CanvasError("Canvas is not available to other plugins.");
       const user = experimental_getHttpCallerUser(source.context);
 
-      return user ? { ...user, via: "http" } : null;
+      return user ? this.principalActor(user, "http") : null;
     }
 
-    if (source.kind === "cli" && !source.context.threadId)
+    if (source.kind === "cli" && source.context.experimental_callerUser) {
+      if (source.context.callerSurface === "plugin")
+        throw new CanvasError("Canvas is not available to other plugins.");
+
+      return this.principalActor(source.context.experimental_callerUser, "cli");
+    }
+
+    if (source.kind === "cli" && !source.context.threadId) {
+      if ("experimental_callerUser" in source.context)
+        throw new CanvasError("Authentication required");
+
       return { userId: LOCAL_OWNER, role: "owner", via: "cli" };
+    }
+
     const threadId = source.context.threadId;
     const userId = threadId ? this.threadOwner(threadId) : null;
 
@@ -486,6 +513,9 @@ export function guardRpc(
 
           if (!access.canAdmin(actor, { projectId }))
             throw new CanvasError("Only the canvas owner can change sharing.");
+
+          if (context.callerSurface !== "app")
+            throw new CanvasError("Change canvas sharing in the Omnyo app.");
         }
 
         if (

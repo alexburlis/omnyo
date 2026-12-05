@@ -35,6 +35,8 @@ import {
   type ExperimentalPluginProviderModelNotice,
   type ExperimentalPluginProviderModelNoticeContext,
   type PluginRpcError,
+  type ExperimentalPluginCallerSurface,
+  type ExperimentalPluginRpcHandlerContext,
   type ExperimentalPluginRpcCaller,
   type ExperimentalPluginRpcCallerUser,
 } from "@omnyo/plugin-sdk";
@@ -398,6 +400,10 @@ export interface PluginService {
   readThreadBootstrap(
     thread: Thread,
     signal?: AbortSignal,
+    callerContext?: Pick<
+      ExperimentalPluginRpcHandlerContext,
+      "experimental_callerUser" | "callerSurface"
+    >,
   ): Promise<
     NonNullable<ThreadWithIncludesResponse["experimental_pluginData"]>
   >;
@@ -430,6 +436,7 @@ export interface PluginService {
     caller: ExperimentalPluginRpcCaller,
     signal: AbortSignal | null,
     callerUser?: ExperimentalPluginRpcCallerUser | null,
+    callerSurface?: ExperimentalPluginCallerSurface,
   ): Promise<
     { ok: true; result: JsonValue } | { ok: false; error: PluginRpcError }
   >;
@@ -2492,13 +2499,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return loaded.get(id)?.manifest.multiUser === true;
     },
 
-    readThreadBootstrap(thread, signal) {
+    readThreadBootstrap(thread, signal, callerContext) {
       return readPluginThreadBootstrap(
         deps,
         loaded,
         thread,
         this.invokeRpcHandler,
         signal,
+        callerContext,
       );
     },
 
@@ -2577,6 +2585,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       caller,
       signal,
       callerUser = null,
+      callerSurface = "cli",
     ) {
       const outcome = await invokeWrapped(
         owner,
@@ -2591,6 +2600,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
           const result = await handler.handler(parsedInput, {
             experimental_caller: caller,
+            callerSurface: caller.kind === "plugin" ? "plugin" : callerSurface,
             experimental_callerUser: callerUser,
             experimental_signal: invocationSignal,
           });
