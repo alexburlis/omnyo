@@ -8,6 +8,7 @@ import {
   type PluginRpcTestHandlers,
 } from "@omnyo/plugin-sdk/testing/app";
 import { createStore, registerTasksApi } from "../api";
+import { asUser, OWNER } from "../test-fixtures";
 import { tasksRpcContract, type TasksRpcContract } from "../shared/contract";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -27,7 +28,7 @@ function setup() {
     Object.entries(tasksRpcContract).map(([method, contract]) => [
       method,
       async (input: unknown) =>
-        contract.output.parse(await harness.callRpc(method, input)),
+        contract.output.parse(await asUser(harness, OWNER).call(method, input)),
     ]),
   ) as PluginRpcTestHandlers<TasksRpcContract>;
 
@@ -86,7 +87,7 @@ it.each(["list", "board"])(
       );
 
       await slot.findByText("Parent task");
-      await harness.callRpc("deleteTask", { taskId: parent.id });
+      await asUser(harness, OWNER).call("deleteTask", { taskId: parent.id });
       expect(store.tasks.getTask(child.id)?.parentTaskId).toBeNull();
 
       for (const signal of harness.realtimeSignals)

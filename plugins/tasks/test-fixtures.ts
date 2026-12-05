@@ -1,3 +1,8 @@
+import type {
+  ExperimentalPluginRpcCallerUser,
+  ExperimentalPluginTeamMember,
+} from "@omnyo/plugin-sdk";
+import type { FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { Task } from "./shared/contract.js";
 
 export function makeTask(overrides: Partial<Task> = {}): Task {
@@ -32,4 +37,53 @@ export function rpcInput(input: unknown): Record<string, unknown> {
   }
 
   return Object.fromEntries(Object.entries(input));
+}
+
+export const OWNER = { userId: "local-owner", role: "owner" } as const;
+
+export const PRIYA = { userId: "usr_priya", role: "member" } as const;
+
+export const SAM = { userId: "usr_sam", role: "member" } as const;
+
+export const TEAM: ExperimentalPluginTeamMember[] = [
+  {
+    ...OWNER,
+    displayName: "Alex",
+    handle: "alex",
+    avatarUrl: null,
+    githubLogin: "alexburlis",
+  },
+  {
+    ...PRIYA,
+    displayName: "Priya Shah",
+    handle: "priya",
+    avatarUrl: null,
+    githubLogin: "priya-s",
+  },
+  {
+    ...SAM,
+    displayName: "Sam Ortiz",
+    handle: "sam",
+    avatarUrl: null,
+    githubLogin: null,
+  },
+];
+
+export function asUser(
+  harness: FakePluginHost["harness"],
+  user: ExperimentalPluginRpcCallerUser | null,
+) {
+  const options = { experimental_callerUser: user };
+
+  return {
+    call: (method: string, input?: unknown) =>
+      harness.callRpc(method, input, options),
+    callParsed: <T>(
+      method: string,
+      input: unknown,
+      config: { schema: { parse(value: unknown): T } },
+    ) => harness.callRpcParsed(method, input, { ...options, ...config }),
+    fetch: (method: string, path: string, init?: RequestInit) =>
+      harness.fetchHttp(method, path, init, options),
+  };
 }

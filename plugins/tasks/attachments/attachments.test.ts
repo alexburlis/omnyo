@@ -10,7 +10,25 @@ import {
 import { registerAttachments } from ".";
 
 function setup(options?: Parameters<typeof registerAttachments>[2]) {
-  const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
+  const { api, harness: rawHarness } = createFakePluginHost({
+    pluginId: "tasks",
+  });
+
+  const harness = {
+    ...rawHarness,
+    fetchHttp: (
+      ...[method, path, init, options]: Parameters<typeof rawHarness.fetchHttp>
+    ) =>
+      rawHarness.fetchHttp(
+        method,
+        path,
+        init,
+        options ?? {
+          experimental_callerUser: { userId: "local-owner", role: "owner" },
+        },
+      ),
+  };
+
   const db = api.storage.database();
   const store = createTasksStore(db);
 
@@ -93,9 +111,133 @@ describe("task attachments", () => {
       expect(harness.realtimeSignals).toEqual([
         {
           channel: "tasks:changed",
+          userIds: ["local-owner"],
           payload: { taskId: task.id, projectId: task.projectId },
         },
       ]);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("masks missing callers before downloading or deleting an attachment", async () => {
+    const { harness, store, task } = setup();
+
+    try {
+      const attachment = store.createAttachment({
+        taskId: task.id,
+        fileName: "private.txt",
+        mime: "text/plain",
+        sizeBytes: 1,
+        blobPath: "blobs/private.txt",
+        isImage: false,
+      });
+
+      for (const [method, path] of [
+        ["GET", "download"],
+        ["DELETE", "delete"],
+      ]) {
+        const response = await harness.fetchHttp(
+          method!,
+          `/attachments/${path}?attachmentId=${attachment.id}`,
+          undefined,
+          { experimental_callerUser: null },
+        );
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toEqual({ error: "not_found" });
+      }
+
+      expect(store.getAttachment(attachment.id)).toBeDefined();
+      expect(harness.realtimeSignals).toEqual([]);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("allows member downloads and checks comment attachments against their task creator", async () => {
+    const { harness, store, task } = setup();
+
+    try {
+      const comment = store.createComment({
+        taskId: task.id,
+        kind: "user",
+        authorName: "Alex",
+        body: "File",
+      });
+
+      const uploaded = await harness.fetchHttp(
+        "POST",
+        `/attachments/upload?commentId=${comment.id}&fileName=note.txt&mime=text%2Fplain`,
+        { body: "note", headers: { "content-type": "text/plain" } },
+      );
+
+      const { attachmentId } = await uploaded.json();
+
+      const member = {
+        experimental_callerUser: {
+          userId: "usr_priya",
+          role: "member" as const,
+        },
+      };
+
+      const download = await harness.fetchHttp(
+        "GET",
+        `/attachments/download?attachmentId=${attachmentId}`,
+        undefined,
+        member,
+      );
+
+      expect(download.status).toBe(200);
+      await expect(download.text()).resolves.toBe("note");
+
+      const denied = await harness.fetchHttp(
+        "DELETE",
+        `/attachments/delete?attachmentId=${attachmentId}`,
+        undefined,
+        member,
+      );
+
+      expect(denied.status).toBe(404);
+      await expect(denied.json()).resolves.toEqual({ error: "not_found" });
+      expect(store.getAttachment(attachmentId)).toBeDefined();
+      store.createTask({
+        projectId: task.projectId,
+        title: "Member task",
+        creatorUserId: "usr_priya",
+      });
+
+      const memberTask = store
+        .listTasks()
+        .find((item) => item.creatorUserId === "usr_priya");
+
+      if (!memberTask) throw new Error("member task missing");
+
+      const ownUpload = await upload(
+        harness,
+        memberTask.id,
+        "owned",
+        "owned.txt",
+        "text/plain",
+      );
+
+      const own = await ownUpload.json();
+
+      const deleted = await harness.fetchHttp(
+        "DELETE",
+        `/attachments/delete?attachmentId=${own.attachmentId}`,
+        undefined,
+        member,
+      );
+
+      expect(deleted.status).toBe(200);
+      expect(store.listComments(memberTask.id)).toContainEqual(
+        expect.objectContaining({
+          kind: "system",
+          authorUserId: "usr_priya",
+          body: "usr_priya removed owned.txt",
+        }),
+      );
     } finally {
       await harness.dispose();
     }
@@ -358,10 +500,17 @@ describe("task attachments", () => {
       expect(harness.realtimeSignals).toEqual([
         {
           channel: "tasks:changed",
+          userIds: ["local-owner"],
           payload: { taskId: task.id, projectId: task.projectId },
         },
         {
+          channel: "comments:changed",
+          userIds: ["local-owner"],
+          payload: { taskId: task.id },
+        },
+        {
           channel: "tasks:changed",
+          userIds: ["local-owner"],
           payload: { taskId: task.id, projectId: task.projectId },
         },
       ]);
@@ -459,7 +608,7 @@ describe("task attachments", () => {
       await expect(
         stat(dirname(join(root, attachment.blobPath))),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(harness.realtimeSignals).toHaveLength(signalsBeforeDelete + 1);
+      expect(harness.realtimeSignals).toHaveLength(signalsBeforeDelete + 2);
     } finally {
       await harness.dispose();
     }

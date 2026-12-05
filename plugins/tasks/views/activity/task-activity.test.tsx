@@ -11,6 +11,7 @@ import {
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { cliActor } from "../../access";
 import { createComment, createStore } from "../../api/index.js";
 import type { Attachment, DisplayComment } from "../../shared/contract.js";
 import {
@@ -347,16 +348,21 @@ async function renderComposerWithTask(options?: {
     };
 
     return {
-      comment: await createComment(api, store, {
-        taskId: request.taskId,
-        kind: "user",
-        authorName: "You",
-        presetName: null,
-        threadId: null,
-        body: request.body,
-        notify: request.notify,
-        awaitDelivery: false,
-      }),
+      comment: await createComment(
+        api,
+        store,
+        {
+          taskId: request.taskId,
+          kind: "user",
+          authorName: "You",
+          presetName: null,
+          threadId: null,
+          body: request.body,
+          notify: request.notify,
+          awaitDelivery: false,
+        },
+        cliActor(api),
+      ),
     };
   });
 

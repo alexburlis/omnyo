@@ -4,6 +4,7 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { createStore } from "../api";
+import { OWNER, PRIYA, TEAM, asUser } from "../test-fixtures";
 import type { Comment, Project, Task } from "../db";
 import { delegationRpcContract } from "./contract";
 import { buildSeedPrompt, registerDelegation } from ".";
@@ -60,11 +61,12 @@ describe("task delegation", () => {
       status: "todo",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
     const preset = createTestPreset(store);
 
     const result = delegationRpcContract.delegate.output.parse(
-      await harness.callRpc("delegate", {
+      await asUser(harness, OWNER).call("delegate", {
         taskId: task.id,
         presetId: preset.id,
         extraInstructions: "Run the focused tests before reporting back.",
@@ -120,12 +122,21 @@ describe("task delegation", () => {
       ]),
     );
     expect(harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: task.id } },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: task.id },
+      },
       {
         channel: "tasks:changed",
+        userIds: ["local-owner"],
         payload: { taskId: task.id, projectId: project.id },
       },
-      { channel: "comments:changed", payload: { taskId: task.id } },
+      {
+        channel: "comments:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: task.id },
+      },
     ]);
 
     await harness.dispose();
@@ -157,10 +168,11 @@ describe("task delegation", () => {
       title: "Transition during spawn",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
     const preset = createTestPreset(store);
 
-    await harness.callRpc("delegate", {
+    await asUser(harness, OWNER).call("delegate", {
       taskId: task.id,
       presetId: preset.id,
     });
@@ -204,10 +216,11 @@ describe("task delegation", () => {
       title: "调".repeat(100),
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
     const preset = createTestPreset(store);
 
-    await harness.callRpc("delegate", {
+    await asUser(harness, OWNER).call("delegate", {
       taskId: task.id,
       presetId: preset.id,
     });
@@ -246,6 +259,7 @@ describe("task delegation", () => {
       title: "Use a fresh checkout",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
 
     const preset = createTestPreset(store, {
@@ -254,7 +268,7 @@ describe("task delegation", () => {
       machineId: "host_remote",
     });
 
-    await harness.callRpc("delegate", {
+    await asUser(harness, OWNER).call("delegate", {
       taskId: task.id,
       presetId: preset.id,
     });
@@ -310,13 +324,14 @@ describe("task delegation", () => {
       title: "Use default worktree target",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
 
     const preset = createTestPreset(store, {
       environmentKind: "new-worktree",
     });
 
-    await harness.callRpc("delegate", {
+    await asUser(harness, OWNER).call("delegate", {
       taskId: task.id,
       presetId: preset.id,
     });
@@ -371,6 +386,7 @@ describe("task delegation", () => {
       title: "Reject bad machine",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
 
     const preset = createTestPreset(store, {
@@ -380,7 +396,7 @@ describe("task delegation", () => {
     });
 
     await expect(
-      harness.callRpc("delegate", {
+      asUser(harness, OWNER).call("delegate", {
         taskId: task.id,
         presetId: preset.id,
       }),
@@ -421,10 +437,11 @@ describe("task delegation", () => {
       title: "Attach current worker",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
 
     await expect(
-      harness.callRpc("taskThreadsAttach", {
+      asUser(harness, OWNER).call("taskThreadsAttach", {
         taskId: task.id,
         threadId: "thr_existing",
       }),
@@ -436,14 +453,20 @@ describe("task delegation", () => {
       expect.objectContaining({
         threadId: "thr_existing",
         presetName: "Attached",
+        ownerUserId: "local-owner",
         title: "𠮷".repeat(60),
         liveStatus: "working",
       }),
     ]);
     expect(harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: task.id } },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: task.id },
+      },
       {
         channel: "tasks:changed",
+        userIds: ["local-owner"],
         payload: { taskId: task.id, projectId: project.id },
       },
     ]);
@@ -486,24 +509,25 @@ describe("task thread detach", () => {
       title: "Other work",
     });
 
+    harness.experimental_setTeamMembers(TEAM);
     registerDelegation(api, store);
 
-    await harness.callRpc("taskThreadsAttach", {
+    await asUser(harness, OWNER).call("taskThreadsAttach", {
       taskId: task.id,
       threadId: "thr_dead",
     });
-    await harness.callRpc("taskThreadsAttach", {
+    await asUser(harness, OWNER).call("taskThreadsAttach", {
       taskId: task.id,
       threadId: "thr_live",
     });
-    await harness.callRpc("taskThreadsAttach", {
+    await asUser(harness, OWNER).call("taskThreadsAttach", {
       taskId: otherTask.id,
       threadId: "thr_dead",
     });
     harness.realtimeSignals.length = 0;
 
     await expect(
-      harness.callRpc("taskThreadsDetach", {
+      asUser(harness, OWNER).call("taskThreadsDetach", {
         taskId: task.id,
         threadId: "thr_dead",
       }),
@@ -518,15 +542,25 @@ describe("task thread detach", () => {
         .map((thread) => thread.threadId),
     ).toEqual(["thr_dead"]);
     expect(harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: task.id } },
+      {
+        channel: "comments:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: task.id },
+      },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: task.id },
+      },
       {
         channel: "tasks:changed",
+        userIds: ["local-owner"],
         payload: { taskId: task.id, projectId: project.id },
       },
     ]);
 
     await expect(
-      harness.callRpc("taskThreadsDetach", {
+      asUser(harness, OWNER).call("taskThreadsDetach", {
         taskId: task.id,
         threadId: "thr_dead",
       }),
@@ -668,5 +702,83 @@ describe("delegation seed prompt", () => {
       Run the backend gates.
       "
     `);
+  });
+});
+
+describe("delegation access", () => {
+  it("allows members to detach only their own chats and records their identity", async () => {
+    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
+
+    try {
+      harness.experimental_setTeamMembers(TEAM);
+      const store = createStore(api);
+
+      const project = store.tasks.createProject({
+        name: "Work",
+        prefix: "WK",
+        color: "blue",
+      });
+
+      const task = store.tasks.createTask({
+        projectId: project.id,
+        title: "Shared work",
+      });
+
+      store.tasks.upsertTaskThread({
+        taskId: task.id,
+        threadId: "thr_owner",
+        presetName: "Owner",
+        title: "Owner chat",
+        liveStatus: "working",
+        ownerUserId: "local-owner",
+      });
+      store.tasks.upsertTaskThread({
+        taskId: task.id,
+        threadId: "thr_member",
+        presetName: "Member",
+        title: "Member chat",
+        liveStatus: "working",
+        ownerUserId: PRIYA.userId,
+      });
+      registerDelegation(api, store);
+      await expect(
+        asUser(harness, PRIYA).call("taskThreadsAttach", {
+          taskId: task.id,
+          threadId: "thr_owner",
+        }),
+      ).rejects.toThrow("Only the workspace owner can attach chats.");
+      expect(harness.sdk.callsTo("threads.get")).toEqual([]);
+      await expect(
+        asUser(harness, PRIYA).call("taskThreadsDetach", {
+          taskId: task.id,
+          threadId: "thr_owner",
+        }),
+      ).rejects.toThrow(
+        "Only the workspace owner or the chat's owner can unlink this chat.",
+      );
+      await expect(
+        asUser(harness, PRIYA).call("taskThreadsDetach", {
+          taskId: task.id,
+          threadId: "thr_member",
+        }),
+      ).resolves.toEqual({ threadId: "thr_member" });
+      expect(
+        store.tasks.listTaskThreads(task.id).map((row) => row.threadId),
+      ).toEqual(["thr_owner"]);
+      expect(store.tasks.listComments(task.id)).toContainEqual(
+        expect.objectContaining({
+          kind: "system",
+          body: "Priya Shah unlinked a chat",
+        }),
+      );
+      expect(
+        harness.realtimeSignals.every(
+          (signal) =>
+            JSON.stringify(signal.userIds) === JSON.stringify(["local-owner"]),
+        ),
+      ).toBe(true);
+    } finally {
+      await harness.dispose();
+    }
   });
 });

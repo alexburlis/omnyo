@@ -505,6 +505,7 @@ export const tasksRpcContract = defineRpcContract({
         dueDate: dueDateSchema.nullable().default(null),
         parentTaskId: idSchema.nullable().default(null),
         labelIds: taskLabelsSchema.default([]),
+        ownerUserId: z.string().min(1).nullable().optional(),
       })
       .strict(),
     output: taskMutationResultSchema,

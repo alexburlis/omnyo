@@ -1,3 +1,4 @@
+import type { WorkActor } from "../access";
 import type { registerHandlers } from "../api";
 import { tasksRpcContract, type Task } from "../shared/contract";
 import { allocatePrefix } from "./prefix";
@@ -16,6 +17,7 @@ interface SeedDemoResult {
 
 async function createTask(
   domain: TasksDomain,
+  actor: WorkActor,
   input: {
     projectId: string;
     title: string;
@@ -30,7 +32,7 @@ async function createTask(
   const parsed = tasksRpcContract.createTask.input.parse(input);
 
   const result = tasksRpcContract.createTask.output.parse(
-    await domain.createTask(parsed),
+    await domain.createTask(parsed, actor),
   );
 
   if (!result.ok) throw new Error(result.error.message);
@@ -53,6 +55,7 @@ function nextPrefix(base: string, used: Set<string>): string {
 export async function seedDemo(
   domain: TasksDomain,
   linkedAppProjectId: string | undefined,
+  actor: WorkActor,
 ): Promise<SeedDemoResult> {
   const existing = tasksRpcContract.listProjects.output.parse(
     await domain.listProjects(tasksRpcContract.listProjects.input.parse({})),
@@ -133,7 +136,7 @@ export async function seedDemo(
 
   const tasks: Task[] = [];
 
-  const taskOne = await createTask(domain, {
+  const taskOne = await createTask(domain, actor, {
     projectId: projects[0]!.id,
     title: "Polish the task detail panel",
     description: "Finish the detail view and verify markdown rendering.",
@@ -145,7 +148,7 @@ export async function seedDemo(
 
   tasks.push(taskOne);
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[0]!.id,
       title: "Add CLI smoke coverage",
       description: "Cover the canonical create, list, show, and update flow.",
@@ -155,7 +158,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[0]!.id,
       title: "Document project linking",
       status: "todo",
@@ -165,7 +168,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[0]!.id,
       title: "Archive the old prototype notes",
       status: "done",
@@ -173,7 +176,7 @@ export async function seedDemo(
     }),
   );
 
-  const opsParent = await createTask(domain, {
+  const opsParent = await createTask(domain, actor, {
     projectId: projects[1]!.id,
     title: "Prepare the weekly release",
     description: "Coordinate checks, notes, and the rollout window.",
@@ -185,7 +188,7 @@ export async function seedDemo(
 
   tasks.push(opsParent);
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[1]!.id,
       title: "Confirm CI is green",
       status: "todo",
@@ -195,7 +198,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[1]!.id,
       title: "Rotate staging credentials",
       status: "backlog",
@@ -204,7 +207,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[1]!.id,
       title: "Publish release notes",
       status: "done",
@@ -213,7 +216,7 @@ export async function seedDemo(
     }),
   );
 
-  const homeParent = await createTask(domain, {
+  const homeParent = await createTask(domain, actor, {
     projectId: projects[2]!.id,
     title: "Plan the weekend reset",
     description: "A short list for getting the house back in shape.",
@@ -224,7 +227,7 @@ export async function seedDemo(
 
   tasks.push(homeParent);
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[2]!.id,
       title: "Pick up groceries",
       status: "todo",
@@ -235,7 +238,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[2]!.id,
       title: "Repair the hallway shelf",
       status: "backlog",
@@ -244,7 +247,7 @@ export async function seedDemo(
     }),
   );
   tasks.push(
-    await createTask(domain, {
+    await createTask(domain, actor, {
       projectId: projects[2]!.id,
       title: "Book a dentist appointment",
       status: "canceled",
@@ -267,6 +270,7 @@ export async function seedDemo(
         body,
         notify: false,
       }),
+      actor,
     );
   }
 

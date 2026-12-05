@@ -1,0 +1,624 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  createCleanupStack,
+  createFakePluginHost,
+  makeThreadResponse,
+} from "@omnyo/plugin-sdk/testing";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { createStore } from "../api";
+import plugin from "../server";
+import { tasksRpcContract } from "../shared/contract";
+import { delegationRpcContract } from "../delegate/contract";
+import { attachmentDownloadUrl } from "../shared/attachments";
+import { OWNER, PRIYA, SAM, TEAM, asUser } from "../test-fixtures";
+import { ALL_RPC_ACCESS, HTTP_ACCESS, OWNER_ACTIONS } from "./rules";
+
+const cleanups = createCleanupStack();
+
+afterEach(() => cleanups.run());
+
+async function setup(creatorUserId: string = PRIYA.userId) {
+  const { api, harness } = createFakePluginHost({
+    pluginId: "tasks",
+    sdk: {
+      threads: {
+        get: async ({ threadId }) =>
+          makeThreadResponse({ id: threadId, status: "active" }),
+      },
+    },
+  });
+
+  cleanups.add(() => harness.dispose());
+  harness.experimental_setTeamMembers(TEAM);
+  await plugin(api);
+  const store = createStore(api);
+
+  const project = store.tasks.createProject({
+    name: "Work",
+    prefix: "WORK",
+    color: "blue",
+  });
+
+  const destination = store.tasks.createProject({
+    name: "Other",
+    prefix: "OTHER",
+    color: "green",
+  });
+
+  const folder = store.tasks.createFolder({ name: "Folder" });
+
+  const task = store.tasks.createTask({
+    projectId: project.id,
+    title: "Shared work",
+    creatorUserId,
+  });
+
+  const label = store.tasks.createLabel({
+    projectId: project.id,
+    name: "Feature",
+    color: "blue",
+  });
+
+  const comment = store.tasks.createComment({
+    taskId: task.id,
+    kind: "user",
+    authorName: "Priya Shah",
+    authorUserId: PRIYA.userId,
+    body: "Context",
+  });
+
+  const preset = store.tasks.createPreset({
+    name: "Worker",
+    providerId: "codex",
+    modelId: "test-model",
+    reasoningLevel: "high",
+    serviceTier: "fast",
+    permissionMode: "full",
+    environmentKind: "project-default",
+    baseBranch: null,
+    machineId: null,
+    instructions: "",
+  });
+
+  store.tasks.upsertTaskThread({
+    taskId: task.id,
+    threadId: "thr_priya",
+    presetName: "Linked chat",
+    title: "Member chat",
+    liveStatus: "working",
+    ownerUserId: PRIYA.userId,
+  });
+
+  const upload = await harness.fetchHttp(
+    "POST",
+    `/attachments/upload?${new URLSearchParams({ taskId: task.id, fileName: "proof.txt", mime: "text/plain" })}`,
+    { body: "proof", headers: { "content-type": "text/plain" } },
+  );
+
+  expect(upload.status).toBe(201);
+
+  const { attachmentId } = z
+    .object({ attachmentId: z.string() })
+    .parse(await upload.json());
+
+  harness.realtimeSignals.length = 0;
+
+  return {
+    api,
+    harness,
+    store,
+    project,
+    destination,
+    folder,
+    task,
+    label,
+    comment,
+    preset,
+    attachmentId,
+  };
+}
+
+function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
+  const {
+    task,
+    project,
+    destination,
+    folder,
+    label,
+    comment,
+    preset,
+    attachmentId,
+  } = seed;
+
+  return {
+    ping: null,
+    createFolder: { name: "New folder" },
+    renameFolder: { folderId: folder.id, name: "Renamed" },
+    moveFolder: { folderId: folder.id, parentFolderId: null },
+    deleteFolder: { folderId: folder.id },
+    listFolders: null,
+    createProject: { name: "New project", prefix: "NEW", color: "blue" },
+    updateProject: { projectId: project.id, name: "Renamed" },
+    renameProjectPrefix: { projectId: project.id, prefix: "RENAMED" },
+    deleteProject: { projectId: project.id },
+    listProjects: {},
+    createTask: { projectId: project.id, title: "Created by member" },
+    getTask: { taskId: task.id },
+    getTaskByKey: { taskKey: task.key },
+    updateTask: { taskId: task.id, title: "Edited by member" },
+    deleteTask: { taskId: task.id },
+    listTasks: { projectId: project.id },
+    boardMove: { taskId: task.id, status: "in_review" },
+    moveTaskToProject: { taskId: task.id, projectId: destination.id },
+    createLabel: { projectId: project.id, name: "Inline", color: "blue" },
+    updateLabel: { labelId: label.id, name: "Renamed" },
+    deleteLabel: { labelId: label.id },
+    listLabels: { projectId: project.id },
+    createComment: { taskId: task.id, body: comment.body, notify: false },
+    listComments: { taskId: task.id },
+    listAttachments: { taskId: task.id },
+    deleteAttachment: { attachmentId },
+    listTaskThreads: { taskId: task.id },
+    listTaskPullRequests: { taskId: task.id },
+    createPreset: {
+      name: "New worker",
+      providerId: "codex",
+      modelId: "test-model",
+      reasoningLevel: "high",
+      permissionMode: "full",
+    },
+    updatePreset: { presetId: preset.id, name: "Renamed" },
+    deletePreset: { presetId: preset.id },
+    listPresets: null,
+    listMachines: {},
+    searchThreads: { query: "Work" },
+    listAppProjects: null,
+    sidebarOpenTaskCount: null,
+    sidebarSummary: null,
+    delegate: { taskId: task.id, presetId: preset.id },
+    taskThreadsAttach: { taskId: task.id, threadId: "thr_priya" },
+    taskThreadsDetach: { taskId: task.id, threadId: "thr_priya" },
+  } satisfies Record<keyof typeof ALL_RPC_ACCESS, unknown>;
+}
+
+function snapshot(seed: Awaited<ReturnType<typeof setup>>) {
+  const db = seed.api.storage.database();
+
+  return {
+    rows: [
+      "tasks",
+      "projects",
+      "folders",
+      "labels",
+      "comments",
+      "presets",
+      "attachments",
+      "task_threads",
+    ].map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()),
+    signals: [...seed.harness.realtimeSignals],
+    sends: [...seed.harness.sdk.callsTo("threads.send")],
+    spawns: [...seed.harness.sdk.callsTo("threads.spawn")],
+  };
+}
+
+describe("Work access through the fake plugin host", () => {
+  it("enumerates every registered RPC and HTTP route with a valid input fixture", async () => {
+    const seed = await setup();
+    const inputs = rpcInputs(seed);
+    const contracts = { ...tasksRpcContract, ...delegationRpcContract };
+
+    expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
+      Object.keys(ALL_RPC_ACCESS).sort(),
+    );
+    expect(Object.keys(inputs).sort()).toEqual(
+      Object.keys(ALL_RPC_ACCESS).sort(),
+    );
+    expect(
+      Object.entries(ALL_RPC_ACCESS)
+        .filter(([, rule]) => rule === "open")
+        .map(([method]) => method),
+    ).toEqual(["ping"]);
+
+    for (const [method, rule] of Object.entries(ALL_RPC_ACCESS)) {
+      if (rule === "owner")
+        expect(OWNER_ACTIONS[method]).toEqual(expect.any(String));
+    }
+
+    for (const method of Object.keys(contracts) as Array<
+      keyof typeof contracts
+    >) {
+      expect(
+        await contracts[method].input["~standard"].validate(inputs[method]),
+        method,
+      ).not.toHaveProperty("issues");
+    }
+
+    expect(
+      seed.harness.registrations.httpRoutes
+        .map((route) => `${route.method} ${route.path}`)
+        .sort(),
+    ).toEqual(Object.keys(HTTP_ACCESS).sort());
+
+    for (const route of seed.harness.registrations.httpRoutes) {
+      const expected = route.method === "POST" ? "token" : "local";
+      expect(route.auth).toBe(expected);
+    }
+  });
+
+  it("denies every non-health RPC for null or plugin principals before side effects", async () => {
+    const seed = await setup();
+    const inputs = rpcInputs(seed);
+    const before = snapshot(seed);
+
+    for (const method of Object.keys(inputs) as Array<keyof typeof inputs>) {
+      if (method === "ping") continue;
+      await expect(
+        seed.harness.callRpc(method, inputs[method], {
+          experimental_callerUser: null,
+        }),
+        method,
+      ).rejects.toThrow("Work needs a signed-in team member.");
+      await expect(
+        seed.harness.callRpc(method, inputs[method], {
+          experimental_caller: { kind: "plugin", pluginId: "other" },
+          experimental_callerUser: OWNER,
+        }),
+        method,
+      ).rejects.toThrow("Work does not accept calls from other plugins.");
+    }
+
+    await expect(seed.harness.callRpc("ping", null)).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      seed.harness.callRpc("ping", null, {
+        experimental_caller: { kind: "plugin", pluginId: "other" },
+        experimental_callerUser: OWNER,
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(snapshot(seed)).toEqual(before);
+  });
+
+  it("denies every owner RPC for a member before domain or SDK work", async () => {
+    const seed = await setup();
+    const inputs = rpcInputs(seed);
+    const before = snapshot(seed);
+
+    for (const method of Object.keys(inputs) as Array<keyof typeof inputs>) {
+      if (ALL_RPC_ACCESS[method] !== "owner") continue;
+      await expect(
+        asUser(seed.harness, PRIYA).call(method, inputs[method]),
+        method,
+      ).rejects.toThrow(
+        `Only the workspace owner can ${OWNER_ACTIONS[method]}.`,
+      );
+    }
+
+    expect(snapshot(seed)).toEqual(before);
+  });
+
+  it.each(
+    Object.entries(ALL_RPC_ACCESS)
+      .filter(([, rule]) => rule === "member")
+      .map(([method]) => method),
+  )("permits a valid member call to %s", async (method) => {
+    const seed = await setup();
+    const inputs: Record<string, unknown> = rpcInputs(seed);
+
+    await expect(
+      asUser(seed.harness, PRIYA).call(method, inputs[method]),
+    ).resolves.toBeDefined();
+  });
+
+  it("uses creator rights for deletion and authenticated actor metadata for writes", async () => {
+    const seed = await setup(OWNER.userId);
+    const priya = asUser(seed.harness, PRIYA);
+
+    await expect(
+      priya.call("deleteTask", { taskId: seed.task.id }),
+    ).rejects.toThrow(
+      `Only the workspace owner or the person who created ${seed.task.key} can delete it.`,
+    );
+    expect(seed.store.tasks.getTask(seed.task.id)).toBeDefined();
+    await priya.call("updateTask", {
+      taskId: seed.task.id,
+      ownerUserId: PRIYA.userId,
+    });
+    await expect(
+      priya.call("deleteTask", { taskId: seed.task.id }),
+    ).rejects.toThrow("Only the workspace owner");
+    await expect(
+      priya.call("updateTask", {
+        taskId: seed.task.id,
+        ownerUserId: "usr_ghost",
+      }),
+    ).rejects.toThrow("That person is not on this team.");
+    await priya.call("updateTask", {
+      taskId: seed.task.id,
+      status: "in_review",
+      authorName: "Forged owner",
+    });
+    expect(seed.store.tasks.getTask(seed.task.id)?.statusSource).toBe("manual");
+    expect(seed.store.tasks.listComments(seed.task.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          body: "Status changed to In Review by Priya Shah",
+        }),
+      ]),
+    );
+
+    const created = tasksRpcContract.createTask.output.parse(
+      await priya.call("createTask", {
+        projectId: seed.project.id,
+        title: "Member creation",
+        ownerUserId: SAM.userId,
+      }),
+    );
+
+    expect(created).toMatchObject({
+      ok: true,
+      task: { creatorUserId: PRIYA.userId, ownerUserId: SAM.userId },
+    });
+
+    if (!created.ok) throw new Error(created.error.message);
+    await expect(
+      priya.call("deleteTask", { taskId: created.task.id }),
+    ).resolves.toEqual({ deleted: true });
+    await expect(
+      asUser(seed.harness, OWNER).call("deleteTask", { taskId: seed.task.id }),
+    ).resolves.toEqual({ deleted: true });
+  });
+
+  it("stores a member comment without notifying an owner's agent", async () => {
+    const seed = await setup();
+    seed.store.tasks.createComment({
+      taskId: seed.task.id,
+      kind: "agent",
+      authorName: "Owner agent",
+      threadId: "thr_owner",
+      body: "Prior reply",
+    });
+
+    const result = tasksRpcContract.createComment.output.parse(
+      await asUser(seed.harness, PRIYA).call("createComment", {
+        taskId: seed.task.id,
+        body: "Member comment",
+        notify: true,
+      }),
+    );
+
+    expect(result.comment).toMatchObject({
+      authorName: "Priya Shah",
+      authorUserId: PRIYA.userId,
+      notifiedCount: 0,
+    });
+    expect(seed.harness.sdk.callsTo("threads.send")).toEqual([]);
+  });
+
+  it("keeps every M2 realtime audience explicitly owner-only", async () => {
+    const seed = await setup();
+    await asUser(seed.harness, PRIYA).call("updateTask", {
+      taskId: seed.task.id,
+      title: "Updated",
+    });
+
+    expect(seed.harness.realtimeSignals.length).toBeGreaterThan(0);
+
+    for (const signal of seed.harness.realtimeSignals)
+      expect(signal.userIds).toEqual(["local-owner"]);
+  });
+
+  it("handles the fixed owner identity with an empty roster", async () => {
+    const seed = await setup();
+    seed.store.tasks.updateTask(seed.task.id, { ownerUserId: PRIYA.userId });
+    seed.harness.experimental_setTeamMembers([]);
+
+    await expect(
+      asUser(seed.harness, OWNER).call("updateTask", {
+        taskId: seed.task.id,
+        ownerUserId: OWNER.userId,
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(seed.store.tasks.listComments(seed.task.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ body: "Owner changed to Owner by Owner" }),
+      ]),
+    );
+  });
+
+  it.each([
+    "owner",
+    "owner cleared",
+    "title",
+    "description",
+    "parent",
+    "board move",
+    "project move",
+    "attachment delete",
+    "chat unlink",
+  ])("records the member in activity for %s", async (change) => {
+    const seed = await setup();
+
+    const parent = seed.store.tasks.createTask({
+      projectId: seed.project.id,
+      title: "Parent item",
+    });
+
+    const writes = {
+      owner: {
+        method: "updateTask",
+        input: { taskId: seed.task.id, ownerUserId: PRIYA.userId },
+        body: "Owner changed to Priya Shah by Priya Shah",
+      },
+      "owner cleared": {
+        method: "updateTask",
+        input: { taskId: seed.task.id, ownerUserId: null },
+        body: "Owner removed by Priya Shah",
+      },
+      title: {
+        method: "updateTask",
+        input: { taskId: seed.task.id, title: "Edited" },
+        body: "Title changed by Priya Shah",
+      },
+      description: {
+        method: "updateTask",
+        input: { taskId: seed.task.id, description: "Edited" },
+        body: "Description edited by Priya Shah",
+      },
+      parent: {
+        method: "updateTask",
+        input: { taskId: seed.task.id, parentTaskId: parent.id },
+        body: "Parent item changed by Priya Shah",
+      },
+      "board move": {
+        method: "boardMove",
+        input: {
+          taskId: seed.task.id,
+          status: "in_review",
+          authorName: "Forged name",
+        },
+        body: "Status changed to In Review by Priya Shah",
+      },
+      "project move": {
+        method: "moveTaskToProject",
+        input: {
+          taskId: seed.task.id,
+          projectId: seed.destination.id,
+          authorName: "Forged name",
+        },
+        body: `Moved from ${seed.task.key} to OTHER-1 by Priya Shah`,
+      },
+      "attachment delete": {
+        method: "deleteAttachment",
+        input: { attachmentId: seed.attachmentId },
+        body: "Priya Shah removed proof.txt",
+      },
+      "chat unlink": {
+        method: "taskThreadsDetach",
+        input: { taskId: seed.task.id, threadId: "thr_priya" },
+        body: "Priya Shah unlinked a chat",
+      },
+    };
+
+    if (!(change in writes)) throw new Error(`Missing activity case ${change}`);
+    const write = writes[change as keyof typeof writes];
+    await asUser(seed.harness, PRIYA).call(write.method, write.input);
+    expect(seed.store.tasks.listComments(seed.task.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "system", body: write.body }),
+      ]),
+    );
+  });
+
+  it("lets a member remove their own attachment over HTTP", async () => {
+    const seed = await setup();
+
+    const response = await asUser(seed.harness, PRIYA).fetch(
+      "DELETE",
+      `/attachments/delete?attachmentId=${seed.attachmentId}`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(seed.store.tasks.getAttachment(seed.attachmentId)).toBeUndefined();
+    expect(seed.store.tasks.listComments(seed.task.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ body: "Priya Shah removed proof.txt" }),
+      ]),
+    );
+  });
+
+  it.each(["task", "comment"])(
+    "guards %s attachments over HTTP and RPC before removing blobs or references",
+    async (ownership) => {
+      const seed = await setup(OWNER.userId);
+
+      const uploadQuery = new URLSearchParams({
+        fileName: "shared.txt",
+        mime: "text/plain",
+      });
+
+      uploadQuery.set(
+        ownership === "task" ? "taskId" : "commentId",
+        ownership === "task" ? seed.task.id : seed.comment.id,
+      );
+
+      const uploaded = await seed.harness.fetchHttp(
+        "POST",
+        `/attachments/upload?${uploadQuery}`,
+        { body: "shared proof" },
+      );
+
+      const { attachmentId } = z
+        .object({ attachmentId: z.string() })
+        .parse(await uploaded.json());
+
+      const attachment = seed.store.tasks.getAttachment(attachmentId);
+
+      if (!attachment) throw new Error("Expected uploaded attachment");
+
+      const database = seed.api.storage
+        .database()
+        .prepare<[], { file: string }>("PRAGMA database_list")
+        .all()[0];
+
+      if (!database) throw new Error("Expected plugin database");
+      const blob = join(dirname(database.file), attachment.blobPath);
+      const description = attachmentDownloadUrl(attachmentId);
+      seed.store.tasks.updateTask(seed.task.id, { description });
+      seed.harness.realtimeSignals.length = 0;
+      const before = snapshot(seed);
+
+      for (const method of ["GET", "DELETE"]) {
+        const path = method === "GET" ? "download" : "delete";
+
+        const response = await seed.harness.fetchHttp(
+          method,
+          `/attachments/${path}?attachmentId=${attachmentId}`,
+        );
+
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "not_found" });
+      }
+
+      const download = await asUser(seed.harness, PRIYA).fetch(
+        "GET",
+        `/attachments/download?attachmentId=${attachmentId}`,
+      );
+
+      expect(download.status).toBe(200);
+      expect(await download.text()).toBe("shared proof");
+
+      const denied = await asUser(seed.harness, PRIYA).fetch(
+        "DELETE",
+        `/attachments/delete?attachmentId=${attachmentId}&removeDescriptionReferences=true`,
+      );
+
+      expect(denied.status).toBe(404);
+      expect(await denied.json()).toEqual({ error: "not_found" });
+      await expect(
+        asUser(seed.harness, PRIYA).call("deleteAttachment", {
+          attachmentId,
+          removeDescriptionReferences: true,
+        }),
+      ).rejects.toThrow("Only the workspace owner");
+      expect(snapshot(seed)).toEqual(before);
+      expect(await readFile(blob, "utf8")).toBe("shared proof");
+      expect(seed.store.tasks.getTask(seed.task.id)?.description).toBe(
+        description,
+      );
+
+      seed.store.tasks.updateTask(seed.task.id, { description: "" });
+
+      const deleted = await asUser(seed.harness, OWNER).fetch(
+        "DELETE",
+        `/attachments/delete?attachmentId=${attachmentId}`,
+      );
+
+      expect(deleted.status).toBe(200);
+      expect(seed.store.tasks.getAttachment(attachmentId)).toBeUndefined();
+      await expect(readFile(blob)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+});

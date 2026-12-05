@@ -124,7 +124,7 @@ function stdout(result: {
 
 describe("omnyo tasks CLI", () => {
   it("lists seed-demo in help while retaining the explicit confirmation guard", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     expect(stdout(await harness.runCli(["--help"]))).toContain(
       "omnyo tasks seed-demo          Create sample folders, projects, labels, tasks, and comments",
@@ -280,11 +280,11 @@ describe("omnyo tasks CLI", () => {
       expect.arrayContaining([
         expect.objectContaining({
           kind: "system",
-          body: "Status changed to In Progress by cli",
+          body: "Status changed to In Progress by Owner",
         }),
         expect.objectContaining({
           kind: "system",
-          body: "Priority changed to High by cli",
+          body: "Priority changed to High by Owner",
         }),
         expect.objectContaining({
           kind: "agent",
@@ -319,7 +319,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("moves a task to another project and still resolves its old key", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     for (const [name, prefix] of [
       ["Operations", "OPS"],
@@ -353,7 +353,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("assigns and promotes task parents by key or ID with stable JSON output", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     stdout(
       await harness.runCli([
@@ -434,7 +434,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("rejects conflicting or invalid parent updates without mutation", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     for (const project of [
       { name: "Relationships", prefix: "REL" },
@@ -541,7 +541,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("sorts list output by priority or due date and rejects unknown sorts", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     stdout(
       await harness.runCli([
@@ -722,7 +722,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("defaults create and list to the tracker project linked to CLI project context", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     const context = { projectId: "proj_linked" };
 
     stdout(
@@ -770,7 +770,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("returns single-line friendly errors for invalid statuses and unknown keys", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -824,7 +824,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("validates combined project and folder updates before mutating", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -880,7 +880,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("deletes a folder by name or id and unfiles its projects and subfolders", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     const parent = (
       await cliJson(harness, ["folder", "create", "--name", "Parent", "--json"])
@@ -1127,7 +1127,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("reports friendly preset target validation errors", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     const required = [
       "preset",
@@ -1798,6 +1798,7 @@ describe("omnyo tasks CLI", () => {
       expect(harness.realtimeSignals.slice(signalsBeforePng)).toEqual([
         {
           channel: "tasks:changed",
+          userIds: ["local-owner"],
           payload: {
             taskId: pngAttachment.taskId,
             projectId: expect.any(String),
@@ -2101,7 +2102,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("returns a friendly dispatch error when the task project is not linked", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -2165,7 +2166,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("prints help at every level and never runs a command for it", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     const top = await harness.runCli(["--help"]);
     expect(top).toMatchObject({ exitCode: 0, stderr: "" });
@@ -2220,7 +2221,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("rejects unknown flags and stray arguments instead of ignoring them", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -2261,7 +2262,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("reports every missing required value at once, in JSON when asked", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
 
     const missing = await harness.runCli(["preset", "create"]);
     expect(missing).toMatchObject({ exitCode: 1, stdout: "" });
@@ -2292,7 +2293,7 @@ describe("omnyo tasks CLI", () => {
   });
 
   it("answers `omnyo tasks get` and points --project at tracker projects", async () => {
-    const { api, harness } = await createCliHost();
+    const { harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",

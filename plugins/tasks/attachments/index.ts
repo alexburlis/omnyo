@@ -3,6 +3,13 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type { Attachment, TasksStore } from "../db";
 import {
+  canDeleteTask,
+  requireDeleteTask,
+  resolveHttpActor,
+  type WorkActor,
+} from "../access";
+import { publishTasksSignal } from "../access/audience";
+import {
   attachmentDownloadUrl,
   MAX_ATTACHMENT_SIZE_BYTES,
 } from "../shared/attachments";
@@ -478,6 +485,7 @@ export async function deleteAttachmentById(
   options: {
     removeBlobs?: typeof removeAttachmentBlobs;
     removeDescriptionReferences?: boolean;
+    actor?: WorkActor;
   } = {},
 ): Promise<Attachment | null> {
   const attachment = store.getAttachment(attachmentId);
@@ -491,6 +499,12 @@ export async function deleteAttachmentById(
       : undefined);
 
   const ownerTask = taskId ? store.getTask(taskId) : undefined;
+
+  if (options.actor) {
+    if (!ownerTask) return null;
+    requireDeleteTask(options.actor, ownerTask);
+  }
+
   let nextDescription: string | undefined;
 
   if (ownerTask?.description.includes(attachmentDownloadUrl(attachment.id))) {
@@ -521,6 +535,18 @@ export async function deleteAttachmentById(
   }
 
   if (!store.deleteAttachment(attachment.id)) return null;
+
+  if (options.actor && ownerTask) {
+    store.createComment({
+      taskId: ownerTask.id,
+      kind: "system",
+      authorName: options.actor.displayName,
+      authorUserId: options.actor.userId,
+      body: `${options.actor.displayName} removed ${attachment.fileName}`,
+    });
+    publishTasksSignal(api, "comments:changed", { taskId: ownerTask.id });
+  }
+
   publishAttachmentChanged(api, store, attachment);
 
   return attachment;
@@ -545,7 +571,7 @@ export function publishAttachmentChanged(
     return;
   }
 
-  api.realtime.publish("tasks:changed", {
+  publishTasksSignal(api, "tasks:changed", {
     taskId: task.id,
     projectId: task.projectId,
   });
@@ -595,6 +621,10 @@ export function registerAttachments(
   );
 
   api.http.route("GET", DOWNLOAD_PATH, async (context) => {
+    if (!resolveHttpActor(api, context)) {
+      return context.json({ error: "not_found" }, 404);
+    }
+
     const attachmentId = context.req.query("attachmentId")?.trim();
 
     const attachment = attachmentId
@@ -630,11 +660,31 @@ export function registerAttachments(
   });
 
   api.http.route("DELETE", DELETE_PATH, async (context) => {
+    const actor = resolveHttpActor(api, context);
+
+    if (!actor) return context.json({ error: "not_found" }, 404);
     const attachmentId = context.req.query("attachmentId")?.trim();
+
+    const existing = attachmentId
+      ? store.getAttachment(attachmentId)
+      : undefined;
+
+    const taskId =
+      existing?.taskId ??
+      (existing?.commentId
+        ? store.getComment(existing.commentId)?.taskId
+        : undefined);
+
+    const task = taskId ? store.getTask(taskId) : undefined;
+
+    if (!existing || !task || !canDeleteTask(actor, task)) {
+      return context.json({ error: "not_found" }, 404);
+    }
 
     try {
       const attachment = attachmentId
         ? await deleteAttachmentById(api, store, attachmentId, {
+            actor,
             removeBlobs: options.removeBlobs,
             removeDescriptionReferences:
               context.req.query("removeDescriptionReferences") === "true",

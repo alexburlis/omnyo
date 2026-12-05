@@ -1,5 +1,12 @@
-import type { PluginApi, PluginRpcHandlers } from "@omnyo/plugin-sdk";
+import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import {
+  registerGuardedRpc,
+  requireUnlinkChat,
+  type WorkActor,
+} from "../access";
+import { DELEGATION_RPC_ACCESS } from "../access/rules";
+import { publishTasksSignal } from "../access/audience";
 import type {
   Attachment,
   Comment,
@@ -292,7 +299,7 @@ export function createSystemComment(
 
 export function publishThreadsChanged(api: PluginApi, taskId: string): void {
   const payload: ThreadsChangedEvent = { taskId };
-  api.realtime.publish("threads:changed", payload);
+  publishTasksSignal(api, "threads:changed", { ...payload });
 }
 
 type SdkThread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["get"]>>;
@@ -314,12 +321,12 @@ function taskThreadLiveStatus(thread: SdkThread): TaskThreadLiveStatus {
   }
 }
 
-export function handlers(
-  api: PluginApi,
-  store: TasksApiStore,
-): PluginRpcHandlers<typeof delegationRpcContract> {
+export function handlers(api: PluginApi, store: TasksApiStore) {
   return {
-    async delegate(input) {
+    async delegate(
+      input: z.output<typeof delegationRpcContract.delegate.input>,
+      _actor: WorkActor,
+    ) {
       const task = requireTask(store.tasks, input.taskId);
       const project = requireProject(store.tasks, task.projectId);
       const linkedAppProjectId = requireLinkedOmnyoProject(project);
@@ -369,6 +376,8 @@ export function handlers(
           taskId: task.id,
           threadId: thread.id,
           presetName: preset.name,
+          ownerUserId: "local-owner",
+          providerId: preset.providerId,
           title,
           liveStatus: "starting",
         });
@@ -418,7 +427,10 @@ export function handlers(
       return { threadId: thread.id };
     },
 
-    async taskThreadsAttach(input) {
+    async taskThreadsAttach(
+      input: z.output<typeof delegationRpcContract.taskThreadsAttach.input>,
+      _actor: WorkActor,
+    ) {
       const task = requireTask(store.tasks, input.taskId);
       const thread = await api.sdk.threads.get({ threadId: input.threadId });
 
@@ -431,6 +443,8 @@ export function handlers(
         taskId: task.id,
         threadId: thread.id,
         presetName: MANUAL_PRESET_NAME,
+        ownerUserId: "local-owner",
+        providerId: thread.providerId,
         title,
         liveStatus: taskThreadLiveStatus(thread),
       });
@@ -441,7 +455,10 @@ export function handlers(
       return { threadId: thread.id };
     },
 
-    async taskThreadsDetach(input) {
+    async taskThreadsDetach(
+      input: z.output<typeof delegationRpcContract.taskThreadsDetach.input>,
+      actor: WorkActor,
+    ) {
       const task = requireTask(store.tasks, input.taskId);
 
       const taskThread = store.tasks.getTaskThreadByThreadId(
@@ -455,7 +472,15 @@ export function handlers(
         );
       }
 
+      requireUnlinkChat(actor, taskThread);
       store.tasks.deleteTaskThread(taskThread.id);
+      store.tasks.createComment({
+        taskId: task.id,
+        kind: "system",
+        authorName: SYSTEM_AUTHOR_NAME,
+        body: `${actor.displayName} unlinked a chat`,
+      });
+      publishCommentsChanged(api, task.id);
 
       publishThreadsChanged(api, task.id);
       publishTasksChanged(api, task.id, task.projectId);
@@ -466,5 +491,10 @@ export function handlers(
 }
 
 export function registerDelegation(api: PluginApi, store: TasksApiStore): void {
-  api.rpc.register(delegationRpcContract, handlers(api, store));
+  registerGuardedRpc(
+    api,
+    delegationRpcContract,
+    DELEGATION_RPC_ACCESS,
+    handlers(api, store),
+  );
 }

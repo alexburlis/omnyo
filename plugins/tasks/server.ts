@@ -1,6 +1,8 @@
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+import { registerGuardedRpc } from "./access";
+import { SERVER_RPC_ACCESS } from "./access/rules";
 import { createStore, registerTasksApi } from "./api";
 import { registerAttachments } from "./attachments";
 import { registerTasksCli } from "./cli";
@@ -34,7 +36,7 @@ export default async function plugin(api: PluginApi) {
   registerMentions(api, store);
   await registerLifecycle(api, store);
 
-  api.rpc.register(tasksRpcContract, {
+  registerGuardedRpc(api, tasksRpcContract, SERVER_RPC_ACCESS, {
     ping(): { ok: true; version: string } {
       return { ok: true, version: TASKS_PLUGIN_VERSION };
     },

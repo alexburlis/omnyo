@@ -63,6 +63,118 @@ function trackedThreadFixture(
 }
 
 describe("task thread lifecycle", () => {
+  it("keeps member-owned chats working without querying the owner SDK", async () => {
+    const fixture = trackedThreadFixture("working", "active");
+    fixture.harness.experimental_setThreadOwner("thr_worker", "usr_priya");
+    await registerLifecycle(fixture.api, fixture.store);
+    expect(fixture.harness.sdk.callsTo("threads.get")).toEqual([]);
+    expect(
+      fixture.store.tasks.getTaskThread(fixture.taskThreadId)?.liveStatus,
+    ).toBe("working");
+    await fixture.harness.dispose();
+  });
+
+  it("completes chats whose owner lookup proves they no longer exist", async () => {
+    const fixture = trackedThreadFixture("working", "active");
+    fixture.harness.experimental_setThreadOwner("thr_worker", null);
+    await registerLifecycle(fixture.api, fixture.store);
+    expect(fixture.harness.sdk.callsTo("threads.get")).toEqual([]);
+    expect(
+      fixture.store.tasks.getTaskThread(fixture.taskThreadId)?.liveStatus,
+    ).toBe("completed");
+    await fixture.harness.dispose();
+  });
+
+  it("records member chat event evidence and fills previously unknown ownership", async () => {
+    const fixture = trackedThreadFixture("working", "active");
+    fixture.harness.experimental_setThreadOwner("thr_worker", "usr_priya");
+    fixture.store.tasks.upsertTaskThread({
+      taskId: fixture.taskId,
+      threadId: "thr_member",
+      ownerUserId: null,
+      presetName: "Member preset",
+      title: "Old title",
+      liveStatus: "starting",
+    });
+    fixture.harness.experimental_setThreadOwner("thr_member", "usr_priya");
+    await registerLifecycle(fixture.api, fixture.store);
+    await fixture.harness.emitThreadEvent("thread.active", {
+      thread: makeThreadResponse({
+        id: "thr_member",
+        title: "Member worker",
+        providerId: "codex",
+        status: "active",
+      }),
+    });
+    expect(
+      fixture.store.tasks.getTaskThreadByThreadId(fixture.taskId, "thr_member"),
+    ).toMatchObject({
+      ownerUserId: "usr_priya",
+      providerId: "codex",
+      title: "Member worker",
+      liveStatus: "working",
+      statusReportedAt: expect.any(String),
+    });
+    await fixture.harness.dispose();
+  });
+
+  it("overlaps startup reconciliation with at most four SDK requests", async () => {
+    let active = 0;
+    let peak = 0;
+    let release!: () => void;
+
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const host = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        threads: {
+          get: async ({ threadId }) => {
+            active += 1;
+            peak = Math.max(peak, active);
+            await gate;
+            active -= 1;
+
+            return makeThreadResponse({ id: threadId, status: "active" });
+          },
+        },
+      },
+    });
+
+    const store = createStore(host.api);
+
+    const project = store.tasks.createProject({
+      name: "Parallel",
+      prefix: "PAR",
+      color: "blue",
+    });
+
+    const task = store.tasks.createTask({
+      projectId: project.id,
+      title: "Parallel reconciliation",
+    });
+
+    for (let index = 0; index < 7; index += 1) {
+      store.tasks.upsertTaskThread({
+        taskId: task.id,
+        threadId: `thr_parallel_${index}`,
+        presetName: "Default",
+        title: "Parallel worker",
+        liveStatus: "working",
+      });
+    }
+
+    const registration = registerLifecycle(host.api, store);
+    expect(active).toBe(4);
+    release();
+    await registration;
+    expect(peak).toBe(4);
+    expect(host.harness.sdk.callsTo("threads.get")).toHaveLength(7);
+    await host.harness.dispose();
+  });
+
   it("reconciles each non-terminal task thread once during startup", async () => {
     const fixture = trackedThreadFixture("working", "active");
 
@@ -104,8 +216,16 @@ describe("task thread lifecycle", () => {
     );
     expect(fixture.store.tasks.listComments(fixture.taskId)).toHaveLength(1);
     expect(fixture.harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: fixture.taskId } },
-      { channel: "comments:changed", payload: { taskId: fixture.taskId } },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
+      {
+        channel: "comments:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
     ]);
 
     await fixture.harness.dispose();
@@ -139,8 +259,16 @@ describe("task thread lifecycle", () => {
       }),
     );
     expect(fixture.harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: fixture.taskId } },
-      { channel: "comments:changed", payload: { taskId: fixture.taskId } },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
+      {
+        channel: "comments:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
     ]);
 
     await fixture.harness.emitThreadEvent("thread.active", {
@@ -172,8 +300,16 @@ describe("task thread lifecycle", () => {
       fixture.store.tasks.getTaskThread(fixture.taskThreadId)?.liveStatus,
     ).toBe("idle");
     expect(fixture.harness.realtimeSignals).toEqual([
-      { channel: "threads:changed", payload: { taskId: fixture.taskId } },
-      { channel: "comments:changed", payload: { taskId: fixture.taskId } },
+      {
+        channel: "threads:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
+      {
+        channel: "comments:changed",
+        userIds: ["local-owner"],
+        payload: { taskId: fixture.taskId },
+      },
     ]);
 
     await fixture.harness.dispose();

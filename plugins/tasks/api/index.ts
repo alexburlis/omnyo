@@ -1,4 +1,13 @@
-import type { PluginApi, PluginRpcHandlers } from "@omnyo/plugin-sdk";
+import type { PluginApi } from "@omnyo/plugin-sdk";
+import {
+  registerGuardedRpc,
+  requireDeleteTask,
+  requireTeamMember,
+  type GuardedHandlers,
+  type WorkActor,
+} from "../access";
+import { publishTasksSignal } from "../access/audience";
+import { TASKS_RPC_ACCESS } from "../access/rules";
 import {
   createTasksStore,
   type Attachment as StoredAttachment,
@@ -13,6 +22,7 @@ import {
   removeAttachmentBlobs,
 } from "../attachments";
 import { deliverCommentToLatestAgent } from "../steer";
+import { mapWithConcurrency } from "../shared/concurrency";
 import { displayName } from "../shared/display-name";
 import { errorMessage } from "../shared/errors";
 import { isSideChatShapedThread } from "../shared/side-chat";
@@ -184,7 +194,7 @@ export function publishTasksChanged(
   projectId: string,
 ): void {
   const payload: TasksChangedEvent = { taskId, projectId };
-  api.realtime.publish("tasks:changed", payload);
+  publishTasksSignal(api, "tasks:changed", payload);
 }
 
 export function publishProjectsChanged(
@@ -192,12 +202,12 @@ export function publishProjectsChanged(
   projectId: string | null,
 ): void {
   const payload: ProjectsChangedEvent = { projectId };
-  api.realtime.publish("projects:changed", payload);
+  publishTasksSignal(api, "projects:changed", payload);
 }
 
 export function publishCommentsChanged(api: PluginApi, taskId: string): void {
   const payload: CommentsChangedEvent = { taskId };
-  api.realtime.publish("comments:changed", payload);
+  publishTasksSignal(api, "comments:changed", payload);
 }
 
 function apiTask(store: TasksApiStore, task: StoredTask): Task {
@@ -316,17 +326,18 @@ function labelChangeBody(
     : `Labels changed to ${names.join(", ")} by ${authorName}`;
 }
 
-function writeSystemComments(
+export function writeSystemComments(
   store: TasksApiStore,
   taskId: string,
-  authorName: string,
+  actor: WorkActor,
   bodies: readonly string[],
 ): void {
   for (const body of bodies) {
     store.tasks.createComment({
       taskId,
       kind: "system",
-      authorName,
+      authorName: actor.displayName,
+      authorUserId: actor.userId,
       body,
     });
   }
@@ -447,12 +458,14 @@ export async function createComment(
   api: PluginApi,
   store: TasksApiStore,
   input: CreateCommentInput,
+  actor: WorkActor,
 ): Promise<StoredComment> {
   const comment = store.transaction(() =>
     store.tasks.createComment({
       taskId: input.taskId,
       kind: input.kind,
-      authorName: input.authorName,
+      authorName: input.kind === "user" ? actor.displayName : input.authorName,
+      authorUserId: input.kind === "user" ? actor.userId : null,
       presetName: input.presetName,
       threadId: input.threadId,
       body: input.body,
@@ -461,7 +474,7 @@ export async function createComment(
 
   publishCommentsChanged(api, input.taskId);
 
-  if (!input.notify) return comment;
+  if (!input.notify || actor.role !== "owner") return comment;
 
   const deliver = async (): Promise<StoredComment> => {
     const notifiedCount = await deliverCommentToLatestAgent(api, store.tasks, {
@@ -496,30 +509,6 @@ interface TaskPullRequestsResult {
 }
 
 const PULL_REQUEST_LOOKUP_CONCURRENCY = 4;
-
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-
-  const workers = Array.from(
-    { length: Math.min(limit, items.length) },
-    async () => {
-      while (nextIndex < items.length) {
-        const index = nextIndex;
-        nextIndex += 1;
-        results[index] = await work(items[index]!);
-      }
-    },
-  );
-
-  await Promise.all(workers);
-
-  return results;
-}
 
 async function listTaskPullRequests(
   api: PluginApi,
@@ -628,10 +617,7 @@ async function listTaskPullRequests(
   };
 }
 
-export function registerHandlers(
-  api: PluginApi,
-  store: TasksApiStore,
-): PluginRpcHandlers<typeof tasksRpcContract> {
+export function registerHandlers(api: PluginApi, store: TasksApiStore) {
   return {
     createFolder(input) {
       const folder = store.tasks.createFolder(input);
@@ -731,10 +717,15 @@ export function registerHandlers(
     listProjects(input) {
       return { projects: store.tasks.listProjects(input.folderId) };
     },
-    createTask(input) {
+    createTask(input, actor) {
       try {
         validateTaskParent(store, input.projectId, input.parentTaskId);
         validateTaskLabels(store, input.projectId, input.labelIds);
+
+        const ownerUserId =
+          input.ownerUserId === undefined
+            ? actor.userId
+            : requireTeamMember(api, input.ownerUserId);
 
         const task = store.transaction(() => {
           const created = store.tasks.createTask({
@@ -745,6 +736,8 @@ export function registerHandlers(
             priority: input.priority,
             dueDate: input.dueDate,
             parentTaskId: input.parentTaskId,
+            ownerUserId,
+            creatorUserId: actor.userId,
           });
 
           replaceTaskLabels(store, created.id, input.labelIds);
@@ -770,7 +763,7 @@ export function registerHandlers(
 
       return { task: task ? apiTask(store, task) : null };
     },
-    updateTask(input) {
+    updateTask(input, actor) {
       try {
         const current = store.tasks.getTask(input.taskId);
 
@@ -787,6 +780,11 @@ export function registerHandlers(
           validateTaskLabels(store, current.projectId, input.labelIds);
         }
 
+        const ownerUserId =
+          input.ownerUserId === undefined
+            ? undefined
+            : requireTeamMember(api, input.ownerUserId);
+
         const result = store.transaction(() => {
           const beforeLabelIds = store.tasks
             .listTaskLabels(current.id)
@@ -799,6 +797,11 @@ export function registerHandlers(
             priority: input.priority,
             dueDate: input.dueDate,
             parentTaskId: input.parentTaskId,
+            ownerUserId,
+            statusSource:
+              input.status !== undefined && actor.via === "app"
+                ? "manual"
+                : undefined,
           });
 
           if (input.labelIds) {
@@ -809,29 +812,52 @@ export function registerHandlers(
 
           if (updated.status !== current.status) {
             bodies.push(
-              `Status changed to ${displayName(updated.status)} by ${input.authorName}`,
+              `Status changed to ${displayName(updated.status)} by ${actor.displayName}`,
             );
           }
 
           if (updated.priority !== current.priority) {
             bodies.push(
-              `Priority changed to ${displayName(updated.priority)} by ${input.authorName}`,
+              `Priority changed to ${displayName(updated.priority)} by ${actor.displayName}`,
             );
           }
 
           if (updated.dueDate !== current.dueDate) {
             bodies.push(
               updated.dueDate === null
-                ? `Due date removed by ${input.authorName}`
-                : `Due date changed to ${updated.dueDate} by ${input.authorName}`,
+                ? `Due date removed by ${actor.displayName}`
+                : `Due date changed to ${updated.dueDate} by ${actor.displayName}`,
             );
           }
 
           if (input.labelIds && labelsChanged(beforeLabelIds, input.labelIds)) {
-            bodies.push(labelChangeBody(store, current.id, input.authorName));
+            bodies.push(labelChangeBody(store, current.id, actor.displayName));
           }
 
-          writeSystemComments(store, current.id, input.authorName, bodies);
+          if (updated.ownerUserId !== current.ownerUserId) {
+            const ownerName = api.experimental_team
+              ?.listMembers()
+              .find(
+                (member) => member.userId === updated.ownerUserId,
+              )?.displayName;
+
+            bodies.push(
+              updated.ownerUserId === null
+                ? `Owner removed by ${actor.displayName}`
+                : `Owner changed to ${ownerName ?? (updated.ownerUserId === "local-owner" ? "Owner" : updated.ownerUserId)} by ${actor.displayName}`,
+            );
+          }
+
+          if (updated.title !== current.title)
+            bodies.push(`Title changed by ${actor.displayName}`);
+
+          if (updated.description !== current.description)
+            bodies.push(`Description edited by ${actor.displayName}`);
+
+          if (updated.parentTaskId !== current.parentTaskId)
+            bodies.push(`Parent item changed by ${actor.displayName}`);
+
+          writeSystemComments(store, current.id, actor, bodies);
 
           return {
             task: apiTask(store, updated),
@@ -851,8 +877,10 @@ export function registerHandlers(
         throw error;
       }
     },
-    async deleteTask(input) {
+    async deleteTask(input, actor) {
       const task = store.tasks.getTask(input.taskId);
+
+      if (task) requireDeleteTask(actor, task);
       const subtasks = task ? store.tasks.listSubtasks(task.id) : [];
       const attachments = attachmentsForTasks(store.tasks, [input.taskId]);
       const deleted = store.tasks.deleteTask(input.taskId);
@@ -887,7 +915,7 @@ export function registerHandlers(
         nextCursor: page.nextCursor,
       };
     },
-    boardMove(input) {
+    boardMove(input, actor) {
       const current = store.tasks.getTask(input.taskId);
 
       if (!current) throw new Error(`Task not found: ${input.taskId}`);
@@ -897,26 +925,28 @@ export function registerHandlers(
           status: input.status,
           beforeTaskId: input.beforeTaskId,
           afterTaskId: input.afterTaskId,
+          statusSource: actor.via === "app" ? "manual" : undefined,
         });
 
-        const statusChanged = moved.status !== current.status;
+        const activity =
+          moved.status !== current.status
+            ? `Status changed to ${displayName(moved.status)} by ${actor.displayName}`
+            : moved.position !== current.position
+              ? `Moved within ${displayName(moved.status)} by ${actor.displayName}`
+              : null;
 
-        if (statusChanged) {
-          writeSystemComments(store, current.id, input.authorName, [
-            `Status changed to ${displayName(moved.status)} by ${input.authorName}`,
-          ]);
-        }
+        if (activity) writeSystemComments(store, current.id, actor, [activity]);
 
-        return { task: apiTask(store, moved), statusChanged };
+        return { task: apiTask(store, moved), activity };
       });
 
       publishTasksChanged(api, result.task.id, result.task.projectId);
 
-      if (result.statusChanged) publishCommentsChanged(api, result.task.id);
+      if (result.activity) publishCommentsChanged(api, result.task.id);
 
       return { ok: true, task: result.task };
     },
-    moveTaskToProject(input) {
+    moveTaskToProject(input, actor) {
       const current = store.tasks.getTask(input.taskId);
 
       if (!current) throw new Error(`Task not found: ${input.taskId}`);
@@ -928,8 +958,8 @@ export function registerHandlers(
         );
 
         for (const { previousKey, task } of outcome.moved) {
-          writeSystemComments(store, task.id, input.authorName, [
-            `Moved from ${previousKey} to ${task.key} by ${input.authorName}`,
+          writeSystemComments(store, task.id, actor, [
+            `Moved from ${previousKey} to ${task.key} by ${actor.displayName}`,
           ]);
         }
 
@@ -975,17 +1005,22 @@ export function registerHandlers(
     listLabels(input) {
       return { labels: store.tasks.listLabels(input.projectId) };
     },
-    async createComment(input) {
-      const comment = await createComment(api, store, {
-        taskId: input.taskId,
-        kind: "user",
-        authorName: "You",
-        presetName: null,
-        threadId: null,
-        body: input.body,
-        notify: input.notify,
-        awaitDelivery: false,
-      });
+    async createComment(input, actor) {
+      const comment = await createComment(
+        api,
+        store,
+        {
+          taskId: input.taskId,
+          kind: "user",
+          authorName: "You",
+          presetName: null,
+          threadId: null,
+          body: input.body,
+          notify: input.notify,
+          awaitDelivery: false,
+        },
+        actor,
+      );
 
       return { comment };
     },
@@ -1032,7 +1067,7 @@ export function registerHandlers(
         attachments: attachments.map(attachmentMetadata),
       };
     },
-    async deleteAttachment(input) {
+    async deleteAttachment(input, actor) {
       try {
         const attachment = await deleteAttachmentById(
           api,
@@ -1040,6 +1075,7 @@ export function registerHandlers(
           input.attachmentId,
           {
             removeDescriptionReferences: input.removeDescriptionReferences,
+            actor,
           },
         );
 
@@ -1166,9 +1202,14 @@ export function registerHandlers(
     sidebarSummary() {
       return { projects: store.sidebarSummary() };
     },
-  };
+  } satisfies GuardedHandlers<typeof tasksRpcContract>;
 }
 
 export function registerTasksApi(api: PluginApi, store: TasksApiStore): void {
-  api.rpc.register(tasksRpcContract, registerHandlers(api, store));
+  registerGuardedRpc(
+    api,
+    tasksRpcContract,
+    TASKS_RPC_ACCESS,
+    registerHandlers(api, store),
+  );
 }

@@ -2,6 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { publishCommentsChanged, type TasksApiStore } from "../api";
 import type { TaskThread, TaskThreadLiveStatus } from "../db";
 import { createSystemComment, publishThreadsChanged } from "../delegate";
+import { mapWithConcurrency } from "../shared/concurrency";
 import { errorMessage } from "../shared/errors";
 
 const TERMINAL_LIVE_STATUSES = new Set<TaskThreadLiveStatus>(["completed"]);
@@ -88,10 +89,21 @@ function transitionThread(
 function transitionTrackedThread(
   api: PluginApi,
   store: TasksApiStore,
-  threadId: string,
+  eventThread: SdkThread,
   liveStatus: TaskThreadLiveStatus,
 ): void {
-  for (const thread of store.tasks.listTaskThreadsByThreadId(threadId)) {
+  const at = new Date().toISOString();
+
+  for (const thread of store.tasks.listTaskThreadsByThreadId(eventThread.id)) {
+    store.tasks.updateTaskThreadEvidence(thread.id, {
+      ownerUserId:
+        thread.ownerUserId === null
+          ? api.experimental_team?.getThreadOwnerUserId(eventThread.id)
+          : undefined,
+      providerId: eventThread.providerId,
+      title: eventThread.title ?? undefined,
+      statusReportedAt: at,
+    });
     transitionThread(api, store, thread, liveStatus);
   }
 }
@@ -101,6 +113,18 @@ async function reconcileTrackedThread(
   store: TasksApiStore,
   trackedThread: TaskThread,
 ): Promise<void> {
+  const ownerUserId = api.experimental_team
+    ? api.experimental_team.getThreadOwnerUserId(trackedThread.threadId)
+    : trackedThread.ownerUserId;
+
+  if (ownerUserId === null) {
+    transitionThread(api, store, trackedThread, "completed");
+
+    return;
+  }
+
+  if (ownerUserId !== "local-owner") return;
+
   try {
     const thread = await api.sdk.threads.get({
       threadId: trackedThread.threadId,
@@ -130,9 +154,9 @@ async function reconcileTrackedThreads(
     (thread) => !TERMINAL_LIVE_STATUSES.has(thread.liveStatus),
   );
 
-  for (const trackedThread of nonTerminalThreads) {
-    await reconcileTrackedThread(api, store, trackedThread);
-  }
+  await mapWithConcurrency(nonTerminalThreads, 4, (thread) =>
+    reconcileTrackedThread(api, store, thread),
+  );
 }
 
 export async function registerLifecycle(
@@ -140,24 +164,19 @@ export async function registerLifecycle(
   store: TasksApiStore,
 ): Promise<void> {
   api.events.on("thread.created", ({ thread }) => {
-    transitionTrackedThread(
-      api,
-      store,
-      thread.id,
-      liveStatusFromThread(thread),
-    );
+    transitionTrackedThread(api, store, thread, liveStatusFromThread(thread));
   });
   api.events.on("thread.active", ({ thread }) => {
-    transitionTrackedThread(api, store, thread.id, "working");
+    transitionTrackedThread(api, store, thread, "working");
   });
   api.events.on("thread.idle", ({ thread }) => {
-    transitionTrackedThread(api, store, thread.id, "idle");
+    transitionTrackedThread(api, store, thread, "idle");
   });
   api.events.on("thread.failed", ({ thread }) => {
-    transitionTrackedThread(api, store, thread.id, "failed");
+    transitionTrackedThread(api, store, thread, "failed");
   });
   api.events.on("thread.deleted", ({ thread }) => {
-    transitionTrackedThread(api, store, thread.id, "completed");
+    transitionTrackedThread(api, store, thread, "completed");
   });
 
   await reconcileTrackedThreads(api, store);

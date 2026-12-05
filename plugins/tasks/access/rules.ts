@@ -1,0 +1,87 @@
+import { tasksRpcContract } from "../shared/contract";
+import { delegationRpcContract } from "../delegate/contract";
+import type { AccessRule } from ".";
+
+export const TASKS_RPC_ACCESS = {
+  createFolder: "owner",
+  renameFolder: "owner",
+  moveFolder: "owner",
+  deleteFolder: "owner",
+  listFolders: "member",
+  createProject: "owner",
+  updateProject: "owner",
+  renameProjectPrefix: "owner",
+  deleteProject: "owner",
+  listProjects: "member",
+  createTask: "member",
+  getTask: "member",
+  getTaskByKey: "member",
+  updateTask: "member",
+  deleteTask: "member",
+  listTasks: "member",
+  boardMove: "member",
+  moveTaskToProject: "member",
+  createLabel: "member",
+  updateLabel: "owner",
+  deleteLabel: "owner",
+  listLabels: "member",
+  createComment: "member",
+  listComments: "member",
+  listAttachments: "member",
+  deleteAttachment: "member",
+  listTaskThreads: "member",
+  listTaskPullRequests: "member",
+  createPreset: "owner",
+  updatePreset: "owner",
+  deletePreset: "owner",
+  listPresets: "owner",
+  listMachines: "owner",
+  searchThreads: "owner",
+  listAppProjects: "owner",
+  sidebarOpenTaskCount: "member",
+  sidebarSummary: "member",
+} as const satisfies { [Method in keyof typeof tasksRpcContract]: AccessRule };
+
+export const DELEGATION_RPC_ACCESS = {
+  delegate: "owner",
+  taskThreadsAttach: "owner",
+  taskThreadsDetach: "member",
+} as const satisfies {
+  [Method in keyof typeof delegationRpcContract]: AccessRule;
+};
+
+export const SERVER_RPC_ACCESS = { ping: "open" } as const;
+
+export const ALL_RPC_ACCESS = {
+  ...TASKS_RPC_ACCESS,
+  ...DELEGATION_RPC_ACCESS,
+  ...SERVER_RPC_ACCESS,
+} as const;
+
+export const OWNER_ACTIONS: Readonly<Record<string, string>> = {
+  createFolder: "manage folders",
+  renameFolder: "manage folders",
+  moveFolder: "manage folders",
+  deleteFolder: "manage folders",
+  createProject: "manage Work projects",
+  updateProject: "manage Work projects",
+  renameProjectPrefix: "manage Work projects",
+  deleteProject: "manage Work projects",
+  updateLabel: "manage labels",
+  deleteLabel: "manage labels",
+  createPreset: "manage agent presets",
+  updatePreset: "manage agent presets",
+  deletePreset: "manage agent presets",
+  listPresets: "manage agent presets",
+  listMachines: "browse machines",
+  searchThreads: "search chats",
+  listAppProjects: "link Omnyo projects",
+  delegate: "start agent chats from Work",
+  taskThreadsAttach: "attach chats",
+};
+
+export const HTTP_ACCESS = {
+  "POST /attachments/upload": "token",
+  "GET /attachments/download": "member",
+  "DELETE /attachments/delete": "member",
+} as const;

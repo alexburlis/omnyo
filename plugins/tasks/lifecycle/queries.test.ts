@@ -186,7 +186,9 @@ describe("lifecycle SQL scope", () => {
               error: "failed",
             });
           else await f.harness.emitThreadEvent("thread.deleted", { thread });
-          expect(f.queries).toHaveLength(1 + count * statementsPerMapping);
+          expect(f.queries).toHaveLength(
+            1 + count * (statementsPerMapping + 3),
+          );
           expect(f.harness.realtimeSignals.length - signalsBefore).toBe(
             statementsPerMapping === 0 ? 0 : count * 2,
           );
@@ -195,8 +197,16 @@ describe("lifecycle SQL scope", () => {
             expect(f.harness.realtimeSignals.slice(signalsBefore)).toEqual(
               expect.arrayContaining(
                 f.tasks.slice(0, count).flatMap((task) => [
-                  { channel: "threads:changed", payload: { taskId: task.id } },
-                  { channel: "comments:changed", payload: { taskId: task.id } },
+                  {
+                    channel: "threads:changed",
+                    userIds: ["local-owner"],
+                    payload: { taskId: task.id },
+                  },
+                  {
+                    channel: "comments:changed",
+                    userIds: ["local-owner"],
+                    payload: { taskId: task.id },
+                  },
                 ]),
               ),
             );
@@ -259,7 +269,7 @@ describe("lifecycle SQL scope", () => {
         await f.harness.emitThreadEvent("thread.created", {
           thread: makeThreadResponse({ id: "thr_worker_0", status, deletedAt }),
         });
-        expect(f.queries).toHaveLength(statements);
+        expect(f.queries).toHaveLength(statements + 3);
         expect(f.store.tasks.getTaskThread(f.mappings[0]!.id)?.liveStatus).toBe(
           expected,
         );
@@ -288,7 +298,7 @@ describe("lifecycle SQL scope", () => {
           thread: makeThreadResponse({ id: "thr_worker_0", status: "idle" }),
           lastAssistantText: null,
         });
-        expect(f.queries).toHaveLength(status === "todo" ? 4 : 1);
+        expect(f.queries).toHaveLength(status === "todo" ? 7 : 4);
         expect(f.store.tasks.getTaskThread(f.mappings[0]!.id)?.liveStatus).toBe(
           "idle",
         );

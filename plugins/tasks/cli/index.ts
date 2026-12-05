@@ -9,6 +9,7 @@ import {
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { cliActor, type WorkActor } from "../access";
 
 import {
   createComment,
@@ -92,9 +93,13 @@ interface PluginStatus {
   version: string;
 }
 
-type TasksDomain = ReturnType<typeof registerHandlers>;
+type TasksDomain = {
+  handlers: ReturnType<typeof registerHandlers>;
+  actor: WorkActor;
+};
 
-type DomainMethod = keyof TasksDomain & keyof typeof tasksRpcContract;
+type DomainMethod = keyof TasksDomain["handlers"] &
+  keyof typeof tasksRpcContract;
 
 async function callDomain<K extends DomainMethod>(
   domain: TasksDomain,
@@ -103,14 +108,18 @@ async function callDomain<K extends DomainMethod>(
 ): Promise<z.output<(typeof tasksRpcContract)[K]["output"]>> {
   const entry = tasksRpcContract[method];
   const input = entry.input.parse(raw);
-  const handler = domain[method] as (arg: typeof input) => Promise<unknown>;
 
-  return entry.output.parse(await handler(input)) as z.output<
+  const handler = domain.handlers[method] as (
+    arg: typeof input,
+    actor: WorkActor,
+  ) => Promise<unknown>;
+
+  return entry.output.parse(await handler(input, domain.actor)) as z.output<
     (typeof tasksRpcContract)[K]["output"]
   >;
 }
 
-type ListTasksInput = Parameters<TasksDomain["listTasks"]>[0];
+type ListTasksInput = Parameters<TasksDomain["handlers"]["listTasks"]>[0];
 
 class CliError extends PluginCliError {
   constructor(
@@ -738,7 +747,11 @@ export function registerTasksCli(
   store: TasksApiStore,
   status: PluginStatus,
 ): void {
-  const domain = registerHandlers(api, store);
+  const domain: TasksDomain = {
+    handlers: registerHandlers(api, store),
+    actor: cliActor(api),
+  };
+
   api.cli.register(
     defineCli({
       name: "tasks",
@@ -1364,7 +1377,7 @@ export function registerTasksCli(
 
               const task = unwrapTask(
                 tasksRpcContract.createTask.output.parse(
-                  await domain.createTask(created),
+                  await domain.handlers.createTask(created, domain.actor),
                 ),
               );
 
@@ -2032,16 +2045,21 @@ export function registerTasksCli(
                 throw new CliError("comment body must not be blank");
               }
 
-              const comment = await createComment(api, store, {
-                taskId: task.id,
-                kind: ctx.threadId ? "agent" : "user",
-                authorName: input.options.author ?? taskAuthor(ctx),
-                presetName: null,
-                threadId: ctx.threadId ?? null,
-                body,
-                notify: input.options.notify,
-                awaitDelivery: true,
-              });
+              const comment = await createComment(
+                api,
+                store,
+                {
+                  taskId: task.id,
+                  kind: ctx.threadId ? "agent" : "user",
+                  authorName: input.options.author ?? taskAuthor(ctx),
+                  presetName: null,
+                  threadId: ctx.threadId ?? null,
+                  body,
+                  notify: input.options.notify,
+                  awaitDelivery: true,
+                },
+                domain.actor,
+              );
 
               return input.options.json
                 ? JSON.stringify({ comment })
@@ -2757,6 +2775,7 @@ export function registerTasksCli(
                     presetId: preset.id,
                     extraInstructions: input.options.instructions,
                   }),
+                  domain.actor,
                 ),
               );
 
@@ -2799,6 +2818,7 @@ export function registerTasksCli(
                       taskId: task.id,
                       threadId,
                     }),
+                    domain.actor,
                   ),
                 );
 
@@ -2841,6 +2861,7 @@ export function registerTasksCli(
                       taskId: task.id,
                       threadId,
                     }),
+                    domain.actor,
                   ),
                 );
 
@@ -2901,7 +2922,11 @@ export function registerTasksCli(
                 );
               }
 
-              const result = await seedDemo(domain, ctx.projectId);
+              const result = await seedDemo(
+                domain.handlers,
+                ctx.projectId,
+                domain.actor,
+              );
 
               return input.options.json
                 ? JSON.stringify(result)

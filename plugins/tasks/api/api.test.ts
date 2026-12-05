@@ -6,6 +6,8 @@ import {
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { cliActor } from "../access";
+import { OWNER, TEAM, asUser } from "../test-fixtures";
 import { registerAttachments } from "../attachments";
 import { attachmentDownloadUrl } from "../shared/attachments";
 import { tasksRpcContract } from "../shared/contract";
@@ -25,6 +27,7 @@ function createApiHost(
 ) {
   const host = createFakePluginHost({ pluginId: "tasks", ...options });
   cleanups.add(() => host.harness.dispose());
+  host.harness.behavior.experimental_setTeamMembers(TEAM);
 
   const store = createStore(host.api);
   registerTasksApi(host.api, store);
@@ -81,8 +84,8 @@ describe("Tasks RPC domain API", () => {
       });
       let responseReturned = false;
 
-      const response = harness
-        .callRpc("createComment", {
+      const response = asUser(harness, OWNER)
+        .call("createComment", {
           taskId: task.id,
           body: "New context",
           notify: true,
@@ -100,15 +103,27 @@ describe("Tasks RPC domain API", () => {
         const { comment } = await response;
         expect(comment.notifiedCount).toBe(0);
         expect(harness.realtimeSignals).toEqual([
-          { channel: "comments:changed", payload: { taskId: task.id } },
+          {
+            channel: "comments:changed",
+            payload: { taskId: task.id },
+            userIds: [OWNER.userId],
+          },
         ]);
         releaseDelivery();
         await expect
           .poll(() => store.tasks.getComment(comment.id)?.notifiedCount)
           .toBe(1);
         expect(harness.realtimeSignals).toEqual([
-          { channel: "comments:changed", payload: { taskId: task.id } },
-          { channel: "comments:changed", payload: { taskId: task.id } },
+          {
+            channel: "comments:changed",
+            payload: { taskId: task.id },
+            userIds: [OWNER.userId],
+          },
+          {
+            channel: "comments:changed",
+            payload: { taskId: task.id },
+            userIds: [OWNER.userId],
+          },
         ]);
       } finally {
         releaseDelivery();
@@ -153,7 +168,7 @@ describe("Tasks RPC domain API", () => {
         body: "Prior reply",
       });
 
-      const { comment } = await harness.callRpcParsed(
+      const { comment } = await asUser(harness, OWNER).callParsed(
         "createComment",
         {
           taskId: task.id,
@@ -194,7 +209,7 @@ describe("Tasks RPC domain API", () => {
       title: "Referenced image",
     });
 
-    const uploaded = await harness.fetchHttp(
+    const uploaded = await asUser(harness, OWNER).fetch(
       "POST",
       `/attachments/upload?taskId=${task.id}&fileName=diagram.png&mime=image%2Fpng`,
       { body: "image", headers: { "content-type": "image/png" } },
@@ -209,7 +224,7 @@ describe("Tasks RPC domain API", () => {
     });
     const signalsBeforeConflict = harness.realtimeSignals.length;
 
-    const conflict = await harness.callRpcParsed(
+    const conflict = await asUser(harness, OWNER).callParsed(
       "deleteAttachment",
       { attachmentId },
       { schema: tasksRpcContract.deleteAttachment.output },
@@ -226,7 +241,7 @@ describe("Tasks RPC domain API", () => {
     expect(store.tasks.getAttachment(attachmentId)).toBeDefined();
     expect(harness.realtimeSignals).toHaveLength(signalsBeforeConflict);
 
-    const deleted = await harness.callRpcParsed(
+    const deleted = await asUser(harness, OWNER).callParsed(
       "deleteAttachment",
       {
         attachmentId,
@@ -243,12 +258,13 @@ describe("Tasks RPC domain API", () => {
     expect(store.tasks.getAttachment(attachmentId)).toBeUndefined();
     expect(store.tasks.getTask(task.id)?.description).toBe("");
     expect(harness.realtimeSignals.at(-1)).toEqual({
+      userIds: [OWNER.userId],
       channel: "tasks:changed",
       payload: { taskId: task.id, projectId: project.id },
     });
 
     await expect(
-      harness.callRpc("deleteAttachment", { attachmentId }),
+      asUser(harness, OWNER).call("deleteAttachment", { attachmentId }),
     ).resolves.toEqual({ ok: true, deleted: false, attachment: null });
   });
 
@@ -307,7 +323,7 @@ describe("Tasks RPC domain API", () => {
       body: "Latest reply",
     });
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "createComment",
       {
         taskId: task.id,
@@ -325,6 +341,7 @@ describe("Tasks RPC domain API", () => {
       [expect.objectContaining({ threadId: "thr_two" })],
     ]);
     expect(harness.realtimeSignals.at(-1)).toEqual({
+      userIds: [OWNER.userId],
       channel: "comments:changed",
       payload: { taskId: task.id },
     });
@@ -439,7 +456,7 @@ describe("Tasks RPC domain API", () => {
       body: "Human note",
     });
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "listComments",
       { taskId: task.id },
       { schema: tasksRpcContract.listComments.output },
@@ -555,7 +572,7 @@ describe("Tasks RPC domain API", () => {
       body: "Human note",
     });
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "listComments",
       { taskId: task.id },
       { schema: tasksRpcContract.listComments.output },
@@ -615,9 +632,13 @@ describe("Tasks RPC domain API", () => {
 
     registerTasksApi(api, createStore(api));
 
-    const result = await harness.callRpcParsed("listAppProjects", null, {
-      schema: tasksRpcContract.listAppProjects.output,
-    });
+    const result = await asUser(harness, OWNER).callParsed(
+      "listAppProjects",
+      null,
+      {
+        schema: tasksRpcContract.listAppProjects.output,
+      },
+    );
 
     expect(harness.sdk.callsTo("projects.list")).toHaveLength(1);
     expect(result.appProjects).toEqual([
@@ -652,7 +673,9 @@ describe("Tasks RPC domain API", () => {
 
     registerTasksApi(api, createStore(api));
 
-    await expect(harness.callRpc("listMachines", {})).resolves.toEqual({
+    await expect(
+      asUser(harness, OWNER).call("listMachines", {}),
+    ).resolves.toEqual({
       machines: [
         { id: "host_primary", name: "Sawyer Air" },
         { id: "host_remote", name: "Build box" },
@@ -710,7 +733,10 @@ describe("Tasks RPC domain API", () => {
     registerTasksApi(api, createStore(api));
 
     await expect(
-      harness.callRpc("searchThreads", { query: "match", limit: 2 }),
+      asUser(harness, OWNER).call("searchThreads", {
+        query: "match",
+        limit: 2,
+      }),
     ).resolves.toEqual({
       threads: [
         { id: "thr_new", title: "New fallback", status: "active" },
@@ -718,7 +744,7 @@ describe("Tasks RPC domain API", () => {
       ],
     });
     await expect(
-      harness.callRpc("searchThreads", { query: "" }),
+      asUser(harness, OWNER).call("searchThreads", { query: "" }),
     ).resolves.toEqual({
       threads: [
         { id: "thr_recent_new", title: "Recent new", status: "starting" },
@@ -759,7 +785,7 @@ describe("Tasks RPC domain API", () => {
       liveStatus: "working",
     });
 
-    const quietResult = await harness.callRpcParsed(
+    const quietResult = await asUser(harness, OWNER).callParsed(
       "createComment",
       {
         taskId: task.id,
@@ -769,26 +795,33 @@ describe("Tasks RPC domain API", () => {
       { schema: tasksRpcContract.createComment.output },
     );
 
-    const agentComment = await createComment(api, store, {
-      taskId: task.id,
-      kind: "agent",
-      authorName: "Worker",
-      presetName: null,
-      threadId: "thr_worker",
-      body: "Reporting progress.",
-      notify: true,
-      awaitDelivery: true,
-    });
+    const agentComment = await createComment(
+      api,
+      store,
+      {
+        taskId: task.id,
+        kind: "agent",
+        authorName: "Worker",
+        presetName: null,
+        threadId: "thr_worker",
+        body: "Reporting progress.",
+        notify: true,
+        awaitDelivery: true,
+      },
+      cliActor(api),
+    );
 
     expect(quietResult.comment.notifiedCount).toBe(0);
     expect(agentComment.notifiedCount).toBe(0);
     expect(harness.sdk.callsTo("threads.send")).toEqual([]);
     expect(harness.realtimeSignals.slice(-2)).toEqual([
       {
+        userIds: [OWNER.userId],
         channel: "comments:changed",
         payload: { taskId: task.id },
       },
       {
+        userIds: [OWNER.userId],
         channel: "comments:changed",
         payload: { taskId: task.id },
       },
@@ -796,7 +829,7 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("allows an empty comment body only with attachment intent", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
     const project = store.tasks.createProject({
       name: "Attachment comments",
@@ -810,7 +843,7 @@ describe("Tasks RPC domain API", () => {
     });
 
     await expect(
-      harness.callRpc("createComment", {
+      asUser(harness, OWNER).call("createComment", {
         taskId: task.id,
         body: "",
         notify: false,
@@ -818,7 +851,7 @@ describe("Tasks RPC domain API", () => {
     ).rejects.toMatchObject({ code: "invalid_input" });
 
     await expect(
-      harness.callRpc("createComment", {
+      asUser(harness, OWNER).call("createComment", {
         taskId: task.id,
         body: "",
         notify: false,
@@ -888,7 +921,7 @@ describe("Tasks RPC domain API", () => {
       body: "Latest reply",
     });
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "createComment",
       {
         taskId: task.id,
@@ -937,13 +970,13 @@ describe("Tasks RPC domain API", () => {
     });
 
     try {
-      const taskUpload = await harness.fetchHttp(
+      const taskUpload = await asUser(harness, OWNER).fetch(
         "POST",
         `/attachments/upload?taskId=${task.id}&fileName=task.txt&mime=text%2Fplain`,
         { body: "task blob", headers: { "content-type": "text/plain" } },
       );
 
-      const commentUpload = await harness.fetchHttp(
+      const commentUpload = await asUser(harness, OWNER).fetch(
         "POST",
         `/attachments/upload?commentId=${comment.id}&fileName=comment.txt&mime=text%2Fplain`,
         { body: "comment blob", headers: { "content-type": "text/plain" } },
@@ -978,7 +1011,7 @@ describe("Tasks RPC domain API", () => {
       );
 
       await expect(
-        harness.callRpc("deleteTask", { taskId: task.id }),
+        asUser(harness, OWNER).call("deleteTask", { taskId: task.id }),
       ).resolves.toEqual({ deleted: true });
 
       for (const blobDirectory of blobDirectories) {
@@ -1006,7 +1039,7 @@ describe("Tasks RPC domain API", () => {
     });
 
     try {
-      const upload = await harness.fetchHttp(
+      const upload = await asUser(harness, OWNER).fetch(
         "POST",
         `/attachments/upload?taskId=${task.id}&fileName=project.txt&mime=text%2Fplain`,
         { body: "project blob", headers: { "content-type": "text/plain" } },
@@ -1032,7 +1065,7 @@ describe("Tasks RPC domain API", () => {
       );
 
       await expect(
-        harness.callRpc("deleteProject", {
+        asUser(harness, OWNER).call("deleteProject", {
           projectId: project.id,
           force: true,
         }),
@@ -1045,9 +1078,9 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("runs the project and task flow with comments, filtering, summary SQL, and invalidations", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
-    const projectResult = await harness.callRpcParsed(
+    const projectResult = await asUser(harness, OWNER).callParsed(
       "createProject",
       {
         name: "Plugin",
@@ -1059,7 +1092,7 @@ describe("Tasks RPC domain API", () => {
 
     const project = projectResult.project;
 
-    const labelResult = await harness.callRpcParsed(
+    const labelResult = await asUser(harness, OWNER).callParsed(
       "createLabel",
       {
         projectId: project.id,
@@ -1069,7 +1102,7 @@ describe("Tasks RPC domain API", () => {
       { schema: tasksRpcContract.createLabel.output },
     );
 
-    const createResult = await harness.callRpcParsed(
+    const createResult = await asUser(harness, OWNER).callParsed(
       "createTask",
       {
         projectId: project.id,
@@ -1082,7 +1115,7 @@ describe("Tasks RPC domain API", () => {
 
     if (!createResult.ok) throw new Error(createResult.error.message);
 
-    const updateResult = await harness.callRpcParsed(
+    const updateResult = await asUser(harness, OWNER).callParsed(
       "updateTask",
       {
         taskId: createResult.task.id,
@@ -1103,26 +1136,26 @@ describe("Tasks RPC domain API", () => {
       expect.arrayContaining([
         expect.objectContaining({
           kind: "system",
-          authorName: "Sawyer",
-          body: "Status changed to In Review by Sawyer",
+          authorName: "Alex",
+          body: "Status changed to In Review by Alex",
           notifiedCount: 0,
         }),
         expect.objectContaining({
           kind: "system",
-          body: "Priority changed to High by Sawyer",
+          body: "Priority changed to High by Alex",
         }),
         expect.objectContaining({
           kind: "system",
-          body: "Due date changed to 2026-07-20 by Sawyer",
+          body: "Due date changed to 2026-07-20 by Alex",
         }),
         expect.objectContaining({
           kind: "system",
-          body: "Labels changed to Backend by Sawyer",
+          body: "Labels changed to Backend by Alex",
         }),
       ]),
     );
 
-    const moveResult = await harness.callRpcParsed(
+    const moveResult = await asUser(harness, OWNER).callParsed(
       "boardMove",
       {
         taskId: createResult.task.id,
@@ -1142,7 +1175,7 @@ describe("Tasks RPC domain API", () => {
       liveStatus: "working",
     });
 
-    const listResult = await harness.callRpcParsed(
+    const listResult = await asUser(harness, OWNER).callParsed(
       "listTasks",
       {
         projectId: project.id,
@@ -1184,7 +1217,7 @@ describe("Tasks RPC domain API", () => {
       status: "canceled",
     });
 
-    const openCount = await harness.callRpcParsed(
+    const openCount = await asUser(harness, OWNER).callParsed(
       "sidebarOpenTaskCount",
       null,
       { schema: tasksRpcContract.sidebarOpenTaskCount.output },
@@ -1192,9 +1225,13 @@ describe("Tasks RPC domain API", () => {
 
     expect(openCount).toEqual({ openTaskCount: 2 });
 
-    const summary = await harness.callRpcParsed("sidebarSummary", null, {
-      schema: tasksRpcContract.sidebarSummary.output,
-    });
+    const summary = await asUser(harness, OWNER).callParsed(
+      "sidebarSummary",
+      null,
+      {
+        schema: tasksRpcContract.sidebarSummary.output,
+      },
+    );
 
     expect(summary).toEqual({
       projects: [
@@ -1206,7 +1243,7 @@ describe("Tasks RPC domain API", () => {
       ],
     });
     await expect(
-      harness.callRpc("deleteProject", { projectId: project.id }),
+      asUser(harness, OWNER).call("deleteProject", { projectId: project.id }),
     ).resolves.toEqual({
       ok: false,
       error: {
@@ -1218,14 +1255,17 @@ describe("Tasks RPC domain API", () => {
     expect(harness.realtimeSignals).toEqual(
       expect.arrayContaining([
         {
+          userIds: [OWNER.userId],
           channel: "projects:changed",
           payload: { projectId: project.id },
         },
         {
+          userIds: [OWNER.userId],
           channel: "tasks:changed",
           payload: { taskId: createResult.task.id, projectId: project.id },
         },
         {
+          userIds: [OWNER.userId],
           channel: "comments:changed",
           payload: { taskId: createResult.task.id },
         },
@@ -1233,7 +1273,7 @@ describe("Tasks RPC domain API", () => {
     );
 
     await expect(
-      harness.callRpc("updateProject", {
+      asUser(harness, OWNER).call("updateProject", {
         projectId: project.id,
         prefix: "NEW",
       }),
@@ -1241,7 +1281,7 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("resolves task keys case-insensitively and degrades bad keys to null", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
     const project = store.tasks.createProject({
       name: "Plugin",
@@ -1262,7 +1302,7 @@ describe("Tasks RPC domain API", () => {
 
     store.tasks.addTaskLabel(task.id, label.id);
 
-    const found = await harness.callRpcParsed(
+    const found = await asUser(harness, OWNER).callParsed(
       "getTaskByKey",
       { taskKey: task.key },
       { schema: tasksRpcContract.getTaskByKey.output },
@@ -1274,7 +1314,7 @@ describe("Tasks RPC domain API", () => {
       labelIds: [label.id],
     });
 
-    const caseInsensitive = await harness.callRpcParsed(
+    const caseInsensitive = await asUser(harness, OWNER).callParsed(
       "getTaskByKey",
       {
         taskKey: task.key.toLowerCase(),
@@ -1285,7 +1325,7 @@ describe("Tasks RPC domain API", () => {
     expect(caseInsensitive.task?.id).toBe(task.id);
 
     for (const taskKey of ["PLUG-999", "NOPE-1", "not a key", "PLUG-"]) {
-      const missing = await harness.callRpcParsed(
+      const missing = await asUser(harness, OWNER).callParsed(
         "getTaskByKey",
         { taskKey },
         { schema: tasksRpcContract.getTaskByKey.output },
@@ -1296,7 +1336,7 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("moves a task and its sub-tasks to another project, keeping old keys resolvable", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
     const ops = store.tasks.createProject({
       name: "Ops",
@@ -1352,7 +1392,7 @@ describe("Tasks RPC domain API", () => {
     store.tasks.addTaskLabel(parent.id, opsInfra.id);
     store.tasks.addTaskLabel(child.id, opsInfra.id);
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "moveTaskToProject",
       {
         taskId: parent.id,
@@ -1397,7 +1437,7 @@ describe("Tasks RPC domain API", () => {
       ["ops-2", child.id],
       ["HOME-3", parent.id],
     ] as const) {
-      const found = await harness.callRpcParsed(
+      const found = await asUser(harness, OWNER).callParsed(
         "getTaskByKey",
         { taskKey },
         { schema: tasksRpcContract.getTaskByKey.output },
@@ -1408,19 +1448,21 @@ describe("Tasks RPC domain API", () => {
 
     expect(store.tasks.listComments(parent.id).at(-1)).toMatchObject({
       kind: "system",
-      body: "Moved from OPS-1 to HOME-3 by Jem",
+      body: "Moved from OPS-1 to HOME-3 by Alex",
     });
     expect(store.tasks.listComments(child.id).at(-1)).toMatchObject({
       kind: "system",
-      body: "Moved from OPS-2 to HOME-4 by Jem",
+      body: "Moved from OPS-2 to HOME-4 by Alex",
     });
     expect(harness.realtimeSignals).toEqual(
       expect.arrayContaining([
         {
+          userIds: [OWNER.userId],
           channel: "tasks:changed",
           payload: { taskId: parent.id, projectId: ops.id },
         },
         {
+          userIds: [OWNER.userId],
           channel: "tasks:changed",
           payload: { taskId: parent.id, projectId: home.id },
         },
@@ -1429,7 +1471,7 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("detaches a sub-task moved on its own and lets live keys win over aliases", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
     const ops = store.tasks.createProject({
       name: "Ops",
@@ -1454,7 +1496,7 @@ describe("Tasks RPC domain API", () => {
       parentTaskId: parent.id,
     });
 
-    const moved = await harness.callRpcParsed(
+    const moved = await asUser(harness, OWNER).callParsed(
       "moveTaskToProject",
       {
         taskId: child.id,
@@ -1471,7 +1513,7 @@ describe("Tasks RPC domain API", () => {
 
     const signalsBeforeNoop = harness.realtimeSignals.length;
 
-    const noop = await harness.callRpcParsed(
+    const noop = await asUser(harness, OWNER).callParsed(
       "moveTaskToProject",
       {
         taskId: child.id,
@@ -1500,7 +1542,7 @@ describe("Tasks RPC domain API", () => {
 
     expect(store.tasks.getTaskByKey("OPS-2")?.id).toBe(fresh.id);
 
-    const back = await harness.callRpcParsed(
+    const back = await asUser(harness, OWNER).callParsed(
       "moveTaskToProject",
       {
         taskId: child.id,
@@ -1518,7 +1560,7 @@ describe("Tasks RPC domain API", () => {
     const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
     registerTasksApi(api, createStore(api));
 
-    const projectResult = await harness.callRpcParsed(
+    const projectResult = await asUser(harness, OWNER).callParsed(
       "createProject",
       {
         name: "Depth",
@@ -1528,7 +1570,7 @@ describe("Tasks RPC domain API", () => {
       { schema: tasksRpcContract.createProject.output },
     );
 
-    const parentResult = await harness.callRpcParsed(
+    const parentResult = await asUser(harness, OWNER).callParsed(
       "createTask",
       {
         projectId: projectResult.project.id,
@@ -1539,7 +1581,7 @@ describe("Tasks RPC domain API", () => {
 
     if (!parentResult.ok) throw new Error(parentResult.error.message);
 
-    const childResult = await harness.callRpcParsed(
+    const childResult = await asUser(harness, OWNER).callParsed(
       "createTask",
       {
         projectId: projectResult.project.id,
@@ -1552,7 +1594,7 @@ describe("Tasks RPC domain API", () => {
     if (!childResult.ok) throw new Error(childResult.error.message);
 
     await expect(
-      harness.callRpc("createTask", {
+      asUser(harness, OWNER).call("createTask", {
         projectId: projectResult.project.id,
         title: "Grandchild",
         parentTaskId: childResult.task.id,
@@ -1567,7 +1609,7 @@ describe("Tasks RPC domain API", () => {
   });
 
   it("allows legacy built-in rows to be renamed and deleted", async () => {
-    const { api, harness, store } = createApiHost();
+    const { harness, store } = createApiHost();
 
     const preset = store.tasks.createPreset({
       name: "Sonnet · high",
@@ -1583,7 +1625,7 @@ describe("Tasks RPC domain API", () => {
       builtin: true,
     });
 
-    const updated = await harness.callRpc("updatePreset", {
+    const updated = await asUser(harness, OWNER).call("updatePreset", {
       presetId: preset.id,
       name: "Renamed",
       modelId: "claude-sonnet-6",
@@ -1599,7 +1641,7 @@ describe("Tasks RPC domain API", () => {
       },
     });
     await expect(
-      harness.callRpc("deletePreset", { presetId: preset.id }),
+      asUser(harness, OWNER).call("deletePreset", { presetId: preset.id }),
     ).resolves.toEqual({ deleted: true });
     expect(store.tasks.getPreset(preset.id)).toBeUndefined();
   });
@@ -1685,7 +1727,7 @@ describe("Tasks RPC domain API", () => {
       });
     }
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "listTaskPullRequests",
       { taskId: task.id },
       { schema: tasksRpcContract.listTaskPullRequests.output },
@@ -1789,7 +1831,7 @@ describe("Tasks RPC domain API", () => {
       });
     }
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "listTaskPullRequests",
       { taskId: task.id },
       { schema: tasksRpcContract.listTaskPullRequests.output },
@@ -1853,7 +1895,7 @@ describe("Tasks RPC domain API", () => {
       });
     }
 
-    const resultPromise = harness.callRpc("listTaskPullRequests", {
+    const resultPromise = asUser(harness, OWNER).call("listTaskPullRequests", {
       taskId: task.id,
     });
 
@@ -1950,7 +1992,7 @@ describe("Tasks RPC domain API", () => {
       });
     }
 
-    const result = await harness.callRpcParsed(
+    const result = await asUser(harness, OWNER).callParsed(
       "listTaskPullRequests",
       { taskId: task.id },
       { schema: tasksRpcContract.listTaskPullRequests.output },
