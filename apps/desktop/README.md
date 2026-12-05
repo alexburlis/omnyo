@@ -69,7 +69,13 @@ notification behavior but cannot forward activation tokens.
 Electron downloads its development runtime lazily; the desktop test command
 installs it before starting parallel workers.
 
-The macOS bundle declares macOS 13 as its minimum. The release feed generator
+The macOS bundle declares macOS 13 as its minimum. Packaging stable and public
+beta builds requires Xcode 26 or newer to compile `build/Omnyo.icon` into a
+light and dark icon catalog and an ICNS for older macOS versions. macOS 26 and
+newer follow the system's Icon & widget style. Choose Dark with Auto in
+Appearance settings to switch with system appearance.
+
+The release feed generator
 writes the corresponding Darwin kernel minimum, 22.0.0, into both JSON and YAML
 update feeds. Run it before publishing release artifacts so older Macs reject
 incompatible updates.

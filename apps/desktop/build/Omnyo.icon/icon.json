@@ -1,0 +1,28 @@
+{
+  "fill-specializations": [
+    { "value": { "solid": "srgb:1.00000,1.00000,1.00000,1.00000" } },
+    { "appearance": "dark", "value": "system-dark" }
+  ],
+  "groups": [
+    {
+      "layers": [
+        { "name": "Orange dot", "image-name": "dot.svg", "glass": false },
+        {
+          "name": "Ring",
+          "image-name": "ring.svg",
+          "glass": false,
+          "fill-specializations": [
+            { "value": { "solid": "srgb:0.03137,0.03137,0.03137,1.00000" } },
+            {
+              "appearance": "dark",
+              "value": { "solid": "srgb:0.98039,0.97647,0.96471,1.00000" }
+            }
+          ]
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.3 },
+      "specular": false
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

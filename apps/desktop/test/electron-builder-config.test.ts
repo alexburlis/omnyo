@@ -733,6 +733,7 @@ describe("electron-builder signing config", () => {
       `${framework}/Resources/en.lproj/locale.pak`,
       `${framework}/Resources/v8_context_snapshot.arm64.bin`,
       `${framework}/Resources/icudtl.dat`,
+      `${app}/Resources/Assets.car`,
       `${app}/Resources/app.asar`,
       `${unpacked}/node-pty/prebuilds/win32-x64/conpty.node`,
       `${unpacked}/node-pty/prebuilds/linux-x64/pty.node`,
@@ -825,6 +826,20 @@ describe("electron-builder signing config", () => {
 
     expect(config.publish).toEqual([]);
   });
+
+  it.each(["latest", "public-beta"])(
+    "packages the appearance-aware macOS icon for %s",
+    async (channel) => {
+      const { config } = await readResolvedConfig({
+        OMNYO_DESKTOP_RELEASE_CHANNEL: channel,
+      });
+
+      expect(config.mac.icon).toBe("build/Omnyo.icon");
+      await expect(
+        access(resolve(desktopPackageRoot, config.mac.icon, "icon.json")),
+      ).resolves.toBeUndefined();
+    },
+  );
 
   it("creates a separate nightly app identity and update feed", async () => {
     const { config } = await readResolvedConfig({

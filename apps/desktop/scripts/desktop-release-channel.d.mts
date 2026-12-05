@@ -23,7 +23,7 @@ export interface DesktopReleaseConfig extends Omit<
   appId: "dev.omnyo.beta" | "dev.omnyo.private" | "dev.omnyo.private.nightly";
   artifactName: string;
   linuxExecutableName: "omnyo-private" | "omnyo-private-nightly";
-  macIconPath: "assets/icon.icns" | "assets/icon-nightly.icns";
+  macIconPath: "build/Omnyo.icon" | "assets/icon-nightly.icns";
   updateMetadataFileNames: DesktopUpdateMetadataFileNames;
   windowsInstallGuid: "11c43a4e-5f09-59c3-a447-6f25f5982512" | null;
   windowsInstallName: "omnyo-private" | "omnyo-private-nightly";

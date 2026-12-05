@@ -126,7 +126,7 @@ export function createDesktopReleaseConfig(channel, buildPlatform) {
     appId: "dev.omnyo.private",
     artifactName: "omnyo-private-${version}-${arch}.${ext}",
     linuxExecutableName: "omnyo-private",
-    macIconPath: "assets/icon.icns",
+    macIconPath: "build/Omnyo.icon",
     windowsInstallGuid: "11c43a4e-5f09-59c3-a447-6f25f5982512",
     windowsInstallName: "omnyo-private",
     updateMetadataFileNames: {

@@ -48,11 +48,11 @@
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",
     "gatekeeperAssess": false,
     "hardenedRuntime": true,
-    "icon": "assets/icon.icns",
+    "icon": "build/Omnyo.icon",
     "identity": null,
     "notarize": false,
     "signIgnore": [
-      "\\.(br|gz|pak|png|ico|icns|woff2?|ttf|nib|dat|bin|json|cjs|asar)$",
+      "\\.(br|gz|pak|png|ico|icns|car|woff2?|ttf|nib|dat|bin|json|cjs|asar)$",
       "/prebuilds/(android|linux|linuxmusl|win32)-[^/]+(/|\\.node$)",
       "/node_modules/omnyo-app/(dist|server/dist|host-daemon/dist|app/dist)/"
     ],
