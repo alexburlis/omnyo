@@ -8,22 +8,18 @@ import { cn } from "@/lib/utils";
 import { workCardChips } from "./chips";
 import { WORK_COPY, WORK_STAGE_LABELS } from "./copy";
 import { WorkGlyph } from "./icons";
+import { personInitials, useProviderName } from "./people";
 
 export const WORK_DRAG_TYPE = "application/x-omnyo-work-item";
 
 export function WorkOwnerMark({ item }: { item: WorkItem }) {
   const name = item.owner?.displayName ?? "No owner";
-
-  const initials = name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
+  const initials = personInitials(name);
+  const delegateName = useProviderName(item.delegate?.providerId ?? null);
 
   return (
     <span
-      className="relative inline-flex size-5 shrink-0"
+      className="relative mr-1 inline-flex size-5 shrink-0"
       title={name}
       aria-label={name}
     >
@@ -36,13 +32,13 @@ export function WorkOwnerMark({ item }: { item: WorkItem }) {
         </AvatarFallback>
       </Avatar>
       {item.delegate?.providerId ? (
-        <span className="absolute -bottom-0.5 -right-0.5 flex size-3 items-center justify-center rounded-sm bg-secondary ring-1 ring-card">
+        <span className="absolute -bottom-1 -right-1.5 flex size-2.5 items-center justify-center rounded-[3px] bg-secondary ring-2 ring-card">
           <ProviderIcon
             providerKind="agent"
             provider={{ id: item.delegate.providerId }}
             fallback="Bot"
-            className="size-2.5"
-            aria-label={item.delegate.providerId}
+            className="size-2"
+            aria-label={delegateName ?? item.delegate.providerId}
           />
         </span>
       ) : null}

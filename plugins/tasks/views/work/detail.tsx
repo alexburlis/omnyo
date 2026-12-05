@@ -8,12 +8,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { StepIndicator } from "@/components/ui/step-indicator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WorkItemDetail, WorkSession } from "../../shared/work-contract";
 import { errorMessage } from "../../shared/errors";
 import { Hint } from "../../components/hint";
 import { TaskActivity } from "../activity/task-activity";
+import { WorkLifecycleTrack } from "./lifecycle-track";
+import { personInitials, useProviderName } from "./people";
 import { formatRelativeTime } from "../activity/time";
 import {
   WORK_COPY,
@@ -75,6 +76,7 @@ export function WorkDetail({
 
   const ownerName = detail.owner?.displayName ?? WORK_DETAIL_COPY.noOwner;
   const review = detail.needsReview;
+  const delegateName = useProviderName(detail.delegate?.providerId ?? null);
 
   return (
     <aside
@@ -126,7 +128,9 @@ export function WorkDetail({
                 <Avatar className="size-5">
                   <AvatarImage src={detail.owner?.avatarUrl ?? undefined} />
                   <AvatarFallback className="text-2xs">
-                    {detail.owner?.displayName.slice(0, 1) ?? "–"}
+                    {detail.owner
+                      ? personInitials(detail.owner.displayName)
+                      : "–"}
                   </AvatarFallback>
                 </Avatar>
                 <span>{ownerName}</span>
@@ -168,19 +172,17 @@ export function WorkDetail({
               ) : (
                 <WorkGlyph name="progress" className="size-4" />
               )}
-              {detail.delegate.providerId}
+              {delegateName}
               <span className="text-muted-foreground">
                 {WORK_DETAIL_COPY.delegate}
               </span>
             </span>
           ) : null}
         </div>
-        <StepIndicator
-          steps={WORK_LIFECYCLE_STEPS.map((label) => ({
-            id: label.toLowerCase(),
-            label,
-          }))}
+        <WorkLifecycleTrack
+          steps={WORK_LIFECYCLE_STEPS}
           currentIndex={detail.lifecycleIndex}
+          attention={Boolean(review)}
           ariaLabel={WORK_DETAIL_COPY.lifecycle}
           className="mt-5"
         />
@@ -205,14 +207,16 @@ export function WorkDetail({
         ) : null}
         <Tabs defaultValue="activity" className="mt-5">
           <TabsList aria-label={detail.key} className="w-full">
-            <TabsTrigger value="activity">
+            <TabsTrigger value="activity" className="flex-1">
               {WORK_DETAIL_COPY.activity}
             </TabsTrigger>
-            <TabsTrigger value="chats">
+            <TabsTrigger value="chats" className="flex-1">
               {WORK_DETAIL_COPY.chats} {detail.chats.length}
             </TabsTrigger>
-            <TabsTrigger value="pr">{WORK_DETAIL_COPY.pr}</TabsTrigger>
-            <TabsTrigger value="deploys">
+            <TabsTrigger value="pr" className="flex-1">
+              {WORK_DETAIL_COPY.pr}
+            </TabsTrigger>
+            <TabsTrigger value="deploys" className="flex-1">
               {WORK_DETAIL_COPY.deploys}
             </TabsTrigger>
           </TabsList>

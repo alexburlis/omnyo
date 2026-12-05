@@ -15,6 +15,7 @@ import { useWorkActions, useWorkItem, useWorkItems } from "./data";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
 import { WorkList } from "./list";
+import { ProviderNamesContext, useHostProviderNames } from "./people";
 import { WorkTopBar, type WorkFilters, type WorkSort } from "./topbar";
 
 const activeStages: WorkStage[] = [
@@ -78,6 +79,7 @@ function successfulTaskMutation(
 }
 
 export function WorkView({ route }: { route: WorkRoute }) {
+  const providerNames = useHostProviderNames();
   const navigation = useTasksNavigation();
   const navigate = experimental_useAppNavigate();
   const viewer = useWorkSession();
@@ -198,176 +200,182 @@ export function WorkView({ route }: { route: WorkRoute }) {
   };
 
   return (
-    <section className="@container flex h-full min-h-0 flex-col bg-background">
-      <WorkTopBar
-        title={topBarTitle(route.who, projectName)}
-        layout={route.layout}
-        onLayoutChange={(layout) => navigation.go({ ...route, layout })}
-        earlier={route.earlier}
-        onEarlierChange={(earlier) => navigation.go({ ...route, earlier })}
-        itemCount={items.length}
-        filters={filters}
-        onFiltersChange={setFilters}
-        sort={sort}
-        onSortChange={changeSort}
-        members={session?.members ?? []}
-      />
-      {ledger.data?.truncated ? (
-        <p className="px-4 py-1 text-xs text-muted-foreground">
-          {WORK_COPY.truncated}
-        </p>
-      ) : null}
-      {canConnect && scopedSource ? (
-        <div className="flex justify-end px-4 py-1">
-          <Button size="xs" variant="ghost" onClick={connect}>
-            Deploy source
-          </Button>
-        </div>
-      ) : null}
-      <div className="flex min-h-0 flex-1">
-        <div
-          className={cn(
-            "min-w-0 flex-1 overflow-auto",
-            route.itemKey && "hidden @[1040px]:block",
-          )}
-        >
-          {ledger.error ? (
-            <div className="p-4 text-sm" role="alert">
-              {ledger.error}{" "}
-              <Button size="xs" variant="outline" onClick={ledger.refresh}>
-                Try again
-              </Button>
-            </div>
-          ) : ledger.data === undefined ? (
-            <p className="p-4 text-xs text-muted-foreground" role="status">
-              Loading Work…
-            </p>
-          ) : (
-            <>
-              {items.length === 0 ? (
-                <div
-                  className={cn(
-                    "mx-4 mt-3 rounded-lg border border-border-hairline p-3 text-sm",
-                    route.view === "needs_review" &&
-                      session?.currentUser.githubLogin === null &&
-                      "md:hidden",
-                  )}
-                >
-                  {route.view === "needs_review" ? (
-                    <p>
-                      {session?.currentUser.githubLogin === null
-                        ? WORK_COPY.noGithubLogin
-                        : WORK_COPY.noReviews}
-                    </p>
-                  ) : (
-                    <>
-                      <div className="font-medium">{WORK_COPY.emptyTitle}</div>
-                      <p className="text-muted-foreground">
-                        {WORK_COPY.emptyBody}
+    <ProviderNamesContext.Provider value={providerNames}>
+      <section className="@container flex h-full min-h-0 flex-col bg-background">
+        <WorkTopBar
+          title={topBarTitle(route.who, projectName)}
+          layout={route.layout}
+          onLayoutChange={(layout) => navigation.go({ ...route, layout })}
+          earlier={route.earlier}
+          onEarlierChange={(earlier) => navigation.go({ ...route, earlier })}
+          itemCount={items.length}
+          filters={filters}
+          onFiltersChange={setFilters}
+          sort={sort}
+          onSortChange={changeSort}
+          members={session?.members ?? []}
+        />
+        {ledger.data?.truncated ? (
+          <p className="px-4 py-1 text-xs text-muted-foreground">
+            {WORK_COPY.truncated}
+          </p>
+        ) : null}
+        {canConnect && scopedSource ? (
+          <div className="flex justify-end px-4 py-1">
+            <Button size="xs" variant="ghost" onClick={connect}>
+              Deploy source
+            </Button>
+          </div>
+        ) : null}
+        <div className="flex min-h-0 flex-1">
+          <div
+            className={cn(
+              "min-w-0 flex-1 overflow-auto",
+              route.itemKey && "hidden @[1040px]:block",
+            )}
+          >
+            {ledger.error ? (
+              <div className="p-4 text-sm" role="alert">
+                {ledger.error}{" "}
+                <Button size="xs" variant="outline" onClick={ledger.refresh}>
+                  Try again
+                </Button>
+              </div>
+            ) : ledger.data === undefined ? (
+              <p className="p-4 text-xs text-muted-foreground" role="status">
+                Loading Work…
+              </p>
+            ) : (
+              <>
+                {items.length === 0 ? (
+                  <div
+                    className={cn(
+                      "mx-4 mt-3 rounded-lg border border-border-hairline p-3 text-sm",
+                      route.view === "needs_review" &&
+                        session?.currentUser.githubLogin === null &&
+                        "md:hidden",
+                    )}
+                  >
+                    {route.view === "needs_review" ? (
+                      <p>
+                        {session?.currentUser.githubLogin === null
+                          ? WORK_COPY.noGithubLogin
+                          : WORK_COPY.noReviews}
                       </p>
-                    </>
-                  )}
-                </div>
-              ) : null}
-              {route.layout === "board" ? (
-                <WorkBoard
-                  columns={columns}
+                    ) : (
+                      <>
+                        <div className="font-medium">
+                          {WORK_COPY.emptyTitle}
+                        </div>
+                        <p className="text-muted-foreground">
+                          {WORK_COPY.emptyBody}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+                {route.layout === "board" ? (
+                  <WorkBoard
+                    columns={columns}
+                    now={now}
+                    selectedKey={route.itemKey}
+                    onSelect={select}
+                    onMove={move}
+                    canConnectDeploySource={canConnect}
+                    onConnectDeploySource={connect}
+                    deploySourceCount={ledger.data.deploySources.length}
+                    projectsWithoutDeploySource={noSources}
+                    projectWithoutDeploySource={scopedMissing !== undefined}
+                  />
+                ) : (
+                  <WorkList
+                    groups={columns}
+                    now={now}
+                    selectedKey={route.itemKey}
+                    onSelect={select}
+                  />
+                )}
+              </>
+            )}
+          </div>
+          {route.itemKey ? (
+            <aside className="min-w-0 flex-1 overflow-y-auto border-l border-border-hairline @[1040px]:w-[404px] @[1040px]:flex-none">
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => select(null)}
+                className="m-2 @[1040px]:hidden"
+              >
+                Back to Work
+              </Button>
+              {detail.error || viewer.error ? (
+                <p className="p-4 text-sm" role="alert">
+                  {detail.error ?? viewer.error}
+                </p>
+              ) : itemDetail && session ? (
+                <WorkDetail
+                  key={itemDetail.key}
+                  detail={itemDetail}
+                  session={session}
                   now={now}
-                  selectedKey={route.itemKey}
-                  onSelect={select}
-                  onMove={move}
-                  canConnectDeploySource={canConnect}
-                  onConnectDeploySource={connect}
-                  deploySourceCount={ledger.data.deploySources.length}
-                  projectsWithoutDeploySource={noSources}
-                  projectWithoutDeploySource={scopedMissing !== undefined}
+                  onClose={() => select(null)}
+                  onOpenTaskPage={() =>
+                    navigation.go({ kind: "task", taskKey: itemDetail.key })
+                  }
+                  onOpenChat={(threadId) => navigate.toThread(threadId)}
+                  onOwnerChange={(userId) =>
+                    changeItem(async () => {
+                      successfulTaskMutation(
+                        await actions.setOwner(itemDetail.id, userId),
+                      );
+                    })
+                  }
+                  onFollowEvidence={() =>
+                    changeItem(() => actions.followEvidence(itemDetail.id))
+                  }
+                  onReviewPr={(url) => navigate.openUrl(url)}
+                  onLinkPullRequest={(url) =>
+                    changeItem(() =>
+                      actions.linkPullRequest(itemDetail.id, url),
+                    )
+                  }
+                  onUnlinkPullRequest={(repo, number) =>
+                    changeItem(() =>
+                      actions.unlinkPullRequest(itemDetail.id, repo, number),
+                    )
+                  }
+                  onRefresh={() =>
+                    changeItem(() => actions.refresh(itemDetail.id))
+                  }
+                  onApproveRepository={(repo) =>
+                    changeItem(() => actions.approveWorkRepository(repo))
+                  }
                 />
               ) : (
-                <WorkList
-                  groups={columns}
-                  now={now}
-                  selectedKey={route.itemKey}
-                  onSelect={select}
-                />
+                <p className="p-4 text-xs text-muted-foreground" role="status">
+                  Loading Work item…
+                </p>
               )}
-            </>
-          )}
+            </aside>
+          ) : null}
         </div>
-        {route.itemKey ? (
-          <aside className="min-w-0 flex-1 overflow-y-auto border-l border-border-hairline @[1040px]:w-[404px] @[1040px]:flex-none">
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => select(null)}
-              className="m-2 @[1040px]:hidden"
-            >
-              Back to Work
-            </Button>
-            {detail.error || viewer.error ? (
-              <p className="p-4 text-sm" role="alert">
-                {detail.error ?? viewer.error}
-              </p>
-            ) : itemDetail && session ? (
-              <WorkDetail
-                key={itemDetail.key}
-                detail={itemDetail}
-                session={session}
-                now={now}
-                onClose={() => select(null)}
-                onOpenTaskPage={() =>
-                  navigation.go({ kind: "task", taskKey: itemDetail.key })
-                }
-                onOpenChat={(threadId) => navigate.toThread(threadId)}
-                onOwnerChange={(userId) =>
-                  changeItem(async () => {
-                    successfulTaskMutation(
-                      await actions.setOwner(itemDetail.id, userId),
-                    );
-                  })
-                }
-                onFollowEvidence={() =>
-                  changeItem(() => actions.followEvidence(itemDetail.id))
-                }
-                onReviewPr={(url) => navigate.openUrl(url)}
-                onLinkPullRequest={(url) =>
-                  changeItem(() => actions.linkPullRequest(itemDetail.id, url))
-                }
-                onUnlinkPullRequest={(repo, number) =>
-                  changeItem(() =>
-                    actions.unlinkPullRequest(itemDetail.id, repo, number),
-                  )
-                }
-                onRefresh={() =>
-                  changeItem(() => actions.refresh(itemDetail.id))
-                }
-                onApproveRepository={(repo) =>
-                  changeItem(() => actions.approveWorkRepository(repo))
-                }
-              />
-            ) : (
-              <p className="p-4 text-xs text-muted-foreground" role="status">
-                Loading Work item…
-              </p>
-            )}
-          </aside>
+        {project && canConnect ? (
+          <DeploySourceDialog
+            open
+            project={project}
+            suggestedRepo={
+              selectedMissing?.suggestedRepo ?? selectedSource?.repo ?? null
+            }
+            onOpenChange={(open) => {
+              if (!open) setDeployProjectId(null);
+            }}
+            onSaved={() => {
+              ledger.refresh();
+              setDeployProjectId(null);
+            }}
+          />
         ) : null}
-      </div>
-      {project && canConnect ? (
-        <DeploySourceDialog
-          open
-          project={project}
-          suggestedRepo={
-            selectedMissing?.suggestedRepo ?? selectedSource?.repo ?? null
-          }
-          onOpenChange={(open) => {
-            if (!open) setDeployProjectId(null);
-          }}
-          onSaved={() => {
-            ledger.refresh();
-            setDeployProjectId(null);
-          }}
-        />
-      ) : null}
-    </section>
+      </section>
+    </ProviderNamesContext.Provider>
   );
 }

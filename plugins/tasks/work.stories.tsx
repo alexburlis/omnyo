@@ -10,6 +10,7 @@ import { WorkCard } from "./views/work/card";
 import { WorkList } from "./views/work/list";
 import { WorkSidebar } from "./views/work/sidebar";
 import { WorkDetail } from "./views/work/detail";
+import { ProviderNamesContext } from "./views/work/people";
 import {
   WorkTopBar,
   type WorkFilters,
@@ -44,6 +45,11 @@ const route: WorkRoute = {
 
 const noop = () => undefined;
 
+const STORY_PROVIDER_NAMES: ReadonlyMap<string, string> = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+]);
+
 function Frame({
   children,
   width = 1560,
@@ -57,7 +63,9 @@ function Frame({
         className="overflow-hidden rounded-xl border border-border bg-background text-foreground"
         style={{ width, minHeight: 480 }}
       >
-        {children}
+        <ProviderNamesContext.Provider value={STORY_PROVIDER_NAMES}>
+          {children}
+        </ProviderNamesContext.Provider>
       </div>
     </div>
   );

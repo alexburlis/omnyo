@@ -109,7 +109,7 @@ export function WorkSidebar({
                   className={cn(
                     "tabular-nums text-muted-foreground",
                     attention &&
-                      "rounded-full bg-attention px-1.5 font-medium text-attention-text",
+                      "rounded-full bg-attention px-1.5 font-medium text-[color-mix(in_oklch,var(--attention)_30%,black)]",
                   )}
                 >
                   {value}
