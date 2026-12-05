@@ -1,4 +1,4 @@
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { describe, expect, it, vi } from "vitest";
 import { completeWorkflowCli } from "./workflow-cli.js";
 import { registerWorkflowService } from "./workflow-service.js";

@@ -2,12 +2,13 @@ import type { PoolTelemetry } from "./telemetry.js";
 import {
   PluginCliError,
   cliCommand,
-  defineCli,
+  defineCli as defineOwnerCli,
   experimental_cliJsonOption,
   experimental_cliOutput,
   experimental_withCliError,
   type PluginApi,
   type PluginCliResult,
+  type PluginCliContext,
 } from "@omnyo/plugin-sdk";
 import { setTimeout as wait } from "node:timers/promises";
 import {
@@ -39,6 +40,25 @@ import type { PoolOperations } from "./operations.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
 import type { AccountPoolHub } from "./hub.js";
 import { codexRedeemResetInputSchema } from "./codex-reset-contract.js";
+
+function defineCli(spec: Parameters<typeof defineOwnerCli>[0]) {
+  const registration = defineOwnerCli(spec);
+
+  return {
+    ...registration,
+    run(argv: string[], context: PluginCliContext) {
+      if (
+        context.experimental_callerUser?.userId !== "local-owner" ||
+        context.experimental_callerUser.role !== "owner"
+      )
+        throw new Error(
+          "Account Pooler requires the owner's authenticated session.",
+        );
+
+      return registration.run(argv, context);
+    },
+  };
+}
 
 const DESCRIPTION = [
   "Accounts run sequentially by priority, then order added. The current fallback stays active until unavailable.",

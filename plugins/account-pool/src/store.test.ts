@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import type { PluginKvStorage } from "@omnyo/plugin-sdk";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Account } from "./contracts.js";
 import {
@@ -76,6 +76,9 @@ describe("AccountStore", () => {
     const account = (
       label: string,
     ): Omit<Account, "id" | "createdAt" | "lastUsedAt" | "lastUsedHostId"> => ({
+      ownerUserId: "local-owner",
+      audience: "personal",
+      allowedUserIds: [],
       provider: "claude",
       kind: "api-key",
       label,
@@ -105,6 +108,9 @@ describe("AccountStore", () => {
 
     const account = await store.add(
       {
+        ownerUserId: "local-owner",
+        audience: "personal",
+        allowedUserIds: [],
         provider: "claude",
         kind: "api-key",
         label: "work",
@@ -173,6 +179,9 @@ describe("AccountStore", () => {
 
     const legacy: Account = {
       id,
+      ownerUserId: "local-owner",
+      audience: "personal",
+      allowedUserIds: [],
       provider: "claude",
       kind: "api-key",
       label: "Existing API key",

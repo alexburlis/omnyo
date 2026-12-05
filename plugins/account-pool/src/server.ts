@@ -1,3 +1,4 @@
+import { requirePoolOwner } from "./access.js";
 import { registerWorkflowService } from "./workflow-service.js";
 import {
   PoolTelemetry,
@@ -40,6 +41,7 @@ import {
   PARENT_TOKEN_ENV,
   PARENT_URL_ENV,
   ParentAvailability,
+  parentAllowsActor,
   readParentPool,
   type ParentPool,
 } from "./parent-pool.js";
@@ -50,7 +52,6 @@ import {
 } from "./hub.js";
 
 import { PoolOperations } from "./operations.js";
-import { poolModelNotice } from "./model-notice.js";
 import {
   accountPoolRpcContract,
   createRpcHandlers,
@@ -171,13 +172,29 @@ export function createAccountPoolPlugin(
     const telemetry = new PoolTelemetry(db, now);
     const quotas = new QuotaStore(db, (quota) => telemetry.observeQuota(quota));
     api.rpc.register(telemetryRpcContract, {
-      "experimental_telemetry.v1.report": ({ accountId }, context) => {
+      "experimental_telemetry.v1.report": async ({ accountId }, context) => {
+        requirePoolOwner(context);
+
+        if (
+          accountId !== null &&
+          (await accounts.get(accountId))?.ownerUserId !== "local-owner"
+        )
+          throw new Error("Telemetry account is not authorized");
+
         if (
           context.experimental_caller.kind !== "client" &&
           (context.experimental_caller.kind !== "plugin" ||
             context.experimental_caller.pluginId !== "omnyo--account-usage")
         )
           throw new Error("Telemetry caller is not authorized");
+
+        if (
+          accountId === null &&
+          (await accounts.list()).some(
+            (account) => account.ownerUserId !== "local-owner",
+          )
+        )
+          throw new Error("Select an owned account for telemetry.");
 
         return telemetry.report(accountId);
       },
@@ -202,6 +219,12 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
+      isActorAuthorized: (actor, threadId) =>
+        api.experimental_team?.getThreadOwnerUserId(threadId) === actor &&
+        (actor === "local-owner" ||
+          api.experimental_team
+            .listMembers()
+            .some((member) => member.userId === actor)),
       onUpstreamError: (provider, error) =>
         api.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -265,16 +288,18 @@ export function createAccountPoolPlugin(
       () => api.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
       (accountId) => hub.refreshUsage(accountId, true),
       parentStatus,
+      (threadId) =>
+        api.experimental_team?.getThreadOwnerUserId(threadId) ?? null,
     );
 
     const codexLogin = new CodexDeviceLogin({
       fetch: upstreamFetch,
       now,
       authBaseUrl: options.codexAuthBaseUrl,
-      validateTarget: (target) =>
-        operations.validateLoginTarget("codex", target),
-      saveLogin: (authenticated, target) =>
-        operations.addCodexOAuth(authenticated, target),
+      validateTarget: (target, actorUserId) =>
+        operations.validateLoginTarget("codex", target, actorUserId),
+      saveLogin: (authenticated, target, actorUserId) =>
+        operations.addCodexOAuth(authenticated, target, actorUserId),
     });
 
     if ((await accounts.listRoutable()).every((account) => !account.enabled)) {
@@ -326,12 +351,25 @@ export function createAccountPoolPlugin(
         modelFamily(request.data.execution.model),
         request.data.execution.model,
         request.data.execution.serviceTier ?? null,
+        api.experimental_team?.getThreadOwnerUserId(input.threadId) ?? "",
       );
     };
 
     api.rpc.register(
       retryAvailabilityContract,
-      { [retryAvailabilityMethod]: retryAvailability },
+      {
+        [retryAvailabilityMethod]: (input, context) => {
+          requirePoolOwner(context);
+
+          if (
+            api.experimental_team?.getThreadOwnerUserId(input.threadId) !==
+            context.experimental_callerUser?.userId
+          )
+            throw new Error("Thread routing is not authorized");
+
+          return retryAvailability(input);
+        },
+      },
       {
         experimental_discoverable: true,
         experimental_description:
@@ -349,14 +387,23 @@ export function createAccountPoolPlugin(
     );
     registerPoolCli(api, operations, codexLogin, config, hub, telemetry);
 
-    const canServe = async (provider: PoolProvider): Promise<boolean> => {
+    const canServe = async (
+      provider: PoolProvider,
+      actorUserId = "local-owner",
+    ): Promise<boolean> => {
       if (!(await operations.isRoutingEnabled(provider))) return false;
 
       if (proxyingParent() !== null && availability !== null) {
-        return (await availability.get())[provider];
+        const parent = proxyingParent();
+
+        return (
+          parent !== null &&
+          parentAllowsActor(parent, actorUserId, provider) &&
+          (await availability.get())[provider]
+        );
       }
 
-      return operations.hasUsableEnabledAccount(provider);
+      return operations.hasUsableEnabledAccount(provider, actorUserId);
     };
 
     const markerEntries = (token: string): PoolEnvEntry[] => [
@@ -420,35 +467,11 @@ export function createAccountPoolPlugin(
         (await hub.hasClaudeApiKeyAffinity(
           context.hostId,
           completion.data.providerThreadId,
+          api.experimental_team?.getThreadOwnerUserId(context.threadId) ?? "",
+          context.threadId,
         ))
       );
     };
-
-    const retiredClaudeEntries = async (
-      hostId: string,
-    ): Promise<PoolEnvEntry[]> => [
-      ...legacyClaudeOverrides,
-      {
-        name: "OMNYO_CLAUDE_MODELS_URL",
-        value: "",
-        reason: CLAUDE_POOL_THREAD_RETIRED,
-      },
-      {
-        name: "ANTHROPIC_BASE_URL",
-        value: { serverPath: `${HUB_BASE_PATH}${RETIRED_CLAUDE_PATH}` },
-        reason: CLAUDE_POOL_THREAD_RETIRED,
-      },
-      {
-        name: "ANTHROPIC_AUTH_TOKEN",
-        value: await hubTokens.forHost(hostId),
-        reason: "Account Pooler hub token for this machine",
-      },
-      {
-        name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
-        value: "1",
-        reason: CLAUDE_POOL_THREAD_RETIRED,
-      },
-    ];
 
     const contributeFor =
       (
@@ -457,15 +480,50 @@ export function createAccountPoolPlugin(
       ) =>
       async (context: ExperimentalPluginProviderEnvContext) => {
         if (context.purpose === "model-list") {
-          if (await canServe(provider)) {
-            return serving(await hubTokens.forHost(context.hostId));
-          }
+          if (
+            (await operations.isRoutingEnabled(provider)) &&
+            (await accounts.listRoutable()).some(
+              (account) => account.enabled && account.provider === provider,
+            )
+          )
+            throw new Error(
+              "Account Pooler model listing requires an authenticated actor context.",
+            );
 
           return parentPool === null ? [] : neutralized(provider);
         }
 
+        const actorUserId = api.experimental_team?.getThreadOwnerUserId(
+          context.threadId,
+        );
+
+        if (
+          !actorUserId ||
+          (actorUserId !== "local-owner" &&
+            !api.experimental_team
+              ?.listMembers()
+              .some((member) => member.userId === actorUserId))
+        )
+          throw new Error(
+            "Account Pooler could not authenticate the thread owner.",
+          );
+
+        const parent = proxyingParent();
+
+        if (
+          parent !== null &&
+          !parentAllowsActor(parent, actorUserId, provider)
+        )
+          throw new Error(
+            "The parent pool has no authenticated capability for this actor and provider.",
+          );
         const routeKey = `retry-route:${context.threadId}`;
         const bypassed = await routing.isBypassed(context.threadId);
+
+        if (bypassed && actorUserId !== "local-owner")
+          throw new Error(
+            "Pool bypass requires authorization for the direct credential.",
+          );
 
         if (
           !bypassed &&
@@ -474,14 +532,20 @@ export function createAccountPoolPlugin(
           (await api.storage.kv.get(routeKey)) === "claude" &&
           !(await canKeepOldClaudeRoute(context))
         )
-          return retiredClaudeEntries(context.hostId);
+          throw new Error(CLAUDE_POOL_THREAD_RETIRED);
 
-        if (!bypassed && (await canServe(provider))) {
+        if (!bypassed && (await canServe(provider, actorUserId))) {
           await api.storage.kv.set(
             routeKey,
             provider === "claude" ? claudeApiKeyRoute : provider,
           );
-          const token = await hubTokens.forHost(context.hostId);
+
+          const token = await hubTokens.forRun({
+            hostId: context.hostId,
+            actorUserId,
+            provider,
+            sessionId: context.threadId,
+          });
 
           if (provider === "claude") {
             await routing.recordRouted(context.threadId, context.hostId);
@@ -490,21 +554,16 @@ export function createAccountPoolPlugin(
           return [...(await serving(token)), ...markerEntries(token)];
         }
 
+        if (actorUserId !== "local-owner")
+          throw new Error(
+            "No authorized pooled account is available for this thread.",
+          );
         await api.storage.kv.delete(routeKey);
 
         return parentPool === null ? [] : neutralized(provider);
       };
 
-    const proxiedHealth = async (provider: PoolProvider) =>
-      (await canServe(provider))
-        ? {
-            label: "Proxied",
-            statusMessage:
-              proxyingParent() === null
-                ? "Credentials are provided by the Account Pooler hub."
-                : "Credentials are proxied to the parent Omnyo server's Account Pooler.",
-          }
-        : null;
+    const proxiedHealth = async () => null;
 
     api.providers.experimental_contributeEnv(
       "claude-code",
@@ -541,7 +600,7 @@ export function createAccountPoolPlugin(
       ]),
     );
     api.providers.experimental_contributeEnvHealth("claude-code", () =>
-      proxiedHealth("claude"),
+      proxiedHealth(),
     );
     api.providers.experimental_contributeEnv(
       "codex",
@@ -559,18 +618,9 @@ export function createAccountPoolPlugin(
       ]),
     );
     api.providers.experimental_contributeEnvHealth("codex", () =>
-      proxiedHealth("codex"),
+      proxiedHealth(),
     );
-    api.providers.experimental_contributeModelNotice("codex", async () =>
-      proxyingParent() === null && (await operations.isRoutingEnabled("codex"))
-        ? poolModelNotice(
-            (await operations.status()).accounts,
-            "codex",
-            currentSettings.switchThreshold,
-            Date.now(),
-          )
-        : null,
-    );
+    api.providers.experimental_contributeModelNotice("codex", async () => null);
     api.onDispose(async () => {
       codexLogin.dispose();
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -668,14 +718,18 @@ export function createAccountPoolPlugin(
       "GET",
       AVAILABILITY_PATH,
       async (context) => {
-        if ((await hub.authenticate(context.req.raw)) === null) {
-          return new Response(null, { status: 401 });
-        }
+        const identity = await hub.authenticateRun(context.req.raw);
+
+        if (identity === null) return new Response(null, { status: 401 });
 
         return Response.json(
           poolAvailabilitySchema.parse({
-            claude: await canServe("claude"),
-            codex: await canServe("codex"),
+            claude:
+              identity.provider === "claude" &&
+              (await canServe("claude", identity.actorUserId)),
+            codex:
+              identity.provider === "codex" &&
+              (await canServe("codex", identity.actorUserId)),
           }),
           { headers: { [CLAUDE_API_KEY_PROXY_HEADER]: "1" } },
         );
@@ -686,8 +740,9 @@ export function createAccountPoolPlugin(
       "GET",
       "/retry-availability",
       async (context) => {
-        if ((await hub.authenticate(context.req.raw)) === null)
-          return new Response(null, { status: 401 });
+        const identity = await hub.authenticateRun(context.req.raw);
+
+        if (identity === null) return new Response(null, { status: 401 });
 
         const query = z
           .object({
@@ -702,12 +757,16 @@ export function createAccountPoolPlugin(
 
         if (!query.success) return new Response(null, { status: 400 });
 
+        if (identity.provider !== query.data.provider)
+          return new Response(null, { status: 403 });
+
         return Response.json(
           await hub.retryAvailability(
             query.data.provider,
             query.data.family,
             query.data.model ?? null,
             query.data.serviceTier ?? null,
+            identity.actorUserId,
           ),
         );
       },

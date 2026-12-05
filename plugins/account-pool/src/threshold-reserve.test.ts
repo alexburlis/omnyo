@@ -14,6 +14,9 @@ function account(
 ): AccountSummary {
   return {
     id: "00000000-0000-4000-8000-000000000001",
+    ownerUserId: "local-owner",
+    audience: "personal",
+    allowedUserIds: [],
     provider: "codex",
     kind: "oauth",
     label: "first@example.com",

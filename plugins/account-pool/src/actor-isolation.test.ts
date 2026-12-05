@@ -1,0 +1,322 @@
+import { createHmac } from "node:crypto";
+import Database from "better-sqlite3";
+import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  accountSchema,
+  canUseAccount,
+  accountPoolConfigSchema,
+} from "./contracts.js";
+import {
+  AccountStore,
+  HubTokenStore,
+  PoolAffinityStore,
+  QUOTA_MIGRATIONS,
+  QuotaStore,
+} from "./store.js";
+import { createHub } from "./hub.js";
+import { HUB_TOKEN_HEADER } from "./parent-pool.js";
+import { createAccountPoolPlugin } from "./server.js";
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function fixture() {
+  const { api, harness } = createFakePluginHost({ pluginId: "account-pool" });
+  const db = new Database(":memory:");
+
+  for (const migration of QUOTA_MIGRATIONS) db.exec(migration);
+  const accounts = new AccountStore(api.storage.kv, api.experimental_secrets);
+  const tokens = new HubTokenStore(api.experimental_secrets, () => 1000);
+  const upstream = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+  let authorized = true;
+
+  const hub = createHub({
+    accounts,
+    quotas: new QuotaStore(db),
+    affinity: new PoolAffinityStore(db),
+    hubTokens: tokens,
+    getSettings: () => accountPoolConfigSchema.parse({}),
+    fetch: upstream,
+    now: () => 1000,
+    isActorAuthorized: () => authorized,
+  });
+
+  const stop = new AbortController();
+  const running = hub.start(stop.signal);
+  cleanups.push(async () => {
+    stop.abort();
+    await running;
+    db.close();
+    await harness.lifecycle.dispose();
+  });
+
+  const add = (
+    ownerUserId: string,
+    audience: "personal" | "restricted" | "workspace" = "personal",
+    allowedUserIds: string[] = [],
+  ) =>
+    accounts.add(
+      {
+        ownerUserId,
+        audience,
+        allowedUserIds,
+        provider: "codex",
+        kind: "api-key",
+        label: ownerUserId,
+        email: null,
+        accountUuid: null,
+        subscriptionType: null,
+        rateLimitTier: null,
+        enabled: true,
+        priority: 1,
+      },
+      { kind: "api-key", apiKey: `fixture-${ownerUserId}` },
+    );
+
+  const request = async (actorUserId: string, sessionId = "thread-a") => {
+    const token = await tokens.forRun({
+      actorUserId,
+      hostId: "host-test",
+      provider: "codex",
+      sessionId,
+    });
+
+    return new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: {
+        [HUB_TOKEN_HEADER]: token,
+        session_id: "same-provider-session",
+      },
+      body: JSON.stringify({ model: "fixture-model", input: [] }),
+    });
+  };
+
+  return {
+    api,
+    harness,
+    db,
+    accounts,
+    tokens,
+    hub,
+    upstream,
+    add,
+    request,
+    revokeActor() {
+      authorized = false;
+    },
+  };
+}
+
+it("migrates legacy account metadata to a personal local owner", () => {
+  const account = accountSchema.parse({
+    id: "00000000-0000-4000-8000-000000000001",
+    provider: "codex",
+    kind: "api-key",
+    label: "legacy",
+    email: null,
+    subscriptionType: null,
+    rateLimitTier: null,
+    enabled: true,
+    priority: 1,
+    createdAt: 1,
+  });
+
+  expect(account).toMatchObject({
+    ownerUserId: "local-owner",
+    audience: "personal",
+    allowedUserIds: [],
+  });
+  expect(canUseAccount(account, "user-a")).toBe(false);
+  expect(
+    canUseAccount(
+      { ...account, audience: "restricted", allowedUserIds: ["user-a"] },
+      "user-a",
+    ),
+  ).toBe(true);
+  expect(canUseAccount({ ...account, audience: "workspace" }, "user-a")).toBe(
+    true,
+  );
+});
+
+it("filters account authority before quota selection and never follows another actor's affinity", async () => {
+  const f = await fixture();
+  const first = await f.add("user-a");
+  const second = await f.add("user-b");
+
+  const firstResponse = await f.hub.handle(
+    await f.request("user-a"),
+    "codex",
+    "/v1/responses",
+  );
+
+  expect(firstResponse.status).toBe(200);
+  await firstResponse.text();
+
+  const secondResponse = await f.hub.handle(
+    await f.request("user-b"),
+    "codex",
+    "/v1/responses",
+  );
+
+  expect(secondResponse.status).toBe(200);
+  await secondResponse.text();
+  const used = await f.accounts.list();
+  expect(used.find((account) => account.id === first.id)?.lastUsedAt).toBe(
+    1000,
+  );
+  expect(used.find((account) => account.id === second.id)?.lastUsedAt).toBe(
+    1000,
+  );
+
+  const headers = f.upstream.mock.calls.map(([, init]) =>
+    new Headers(init?.headers).get("authorization"),
+  );
+
+  expect(headers).toEqual(["Bearer fixture-user-a", "Bearer fixture-user-b"]);
+  const rows = f.db.prepare("SELECT affinity_key FROM pool_affinity").all();
+  expect(JSON.stringify(rows)).toContain("user-a");
+  expect(JSON.stringify(rows)).toContain("user-b");
+  expect(
+    (await f.hub.handle(await f.request("user-c"), "codex", "/v1/responses"))
+      .status,
+  ).not.toBe(200);
+  expect(f.upstream).toHaveBeenCalledTimes(2);
+});
+
+it("rechecks restricted access and actor revocation before using a credential", async () => {
+  const f = await fixture();
+  const account = await f.add("local-owner", "restricted", ["user-a"]);
+  const request = await f.request("user-a");
+  await f.accounts.setAccess(account.id, {
+    audience: "personal",
+    allowedUserIds: [],
+  });
+  expect(
+    (await f.hub.handle(request, "codex", "/v1/responses")).status,
+  ).not.toBe(200);
+  await f.accounts.setAccess(account.id, {
+    audience: "workspace",
+    allowedUserIds: [],
+  });
+  f.revokeActor();
+  expect(
+    (await f.hub.handle(await f.request("user-a"), "codex", "/v1/responses"))
+      .status,
+  ).toBe(401);
+  expect(f.upstream).not.toHaveBeenCalled();
+});
+
+it("does not let a machine bearer mint actor authority or cross providers", async () => {
+  const f = await fixture();
+
+  const token = await f.tokens.forRun({
+    actorUserId: "user-a",
+    hostId: "host-test",
+    provider: "codex",
+    sessionId: "thread-a",
+  });
+
+  const [, body] = token.split(".");
+
+  if (!body) throw new Error("Missing signed body");
+  const hostBearer = await f.tokens.forHost("host-test");
+  const forged = `run1.${body}.${createHmac("sha256", hostBearer).update(body).digest("base64url")}`;
+  expect(await f.tokens.authenticateRun(forged)).toBeNull();
+  expect(await f.tokens.authenticateRun(`${token}x`)).toBeNull();
+  expect(
+    (await f.hub.handle(await f.request("user-a"), "claude", "/v1/messages"))
+      .status,
+  ).toBe(403);
+  expect(f.upstream).not.toHaveBeenCalled();
+});
+
+it("isolates account management by authenticated owner without admin privilege escalation", async () => {
+  const { api, harness } = createFakePluginHost({
+    pluginId: "account-pool",
+    sdk: { hosts: { list: async () => [] } },
+  });
+
+  cleanups.push(() => harness.lifecycle.dispose());
+  await createAccountPoolPlugin({ env: {} })(api);
+  await expect(harness.callRpc("status.get", null)).rejects.toThrow("owner");
+
+  const member = {
+    experimental_callerUser: { userId: "user-a", role: "member" as const },
+  };
+
+  const admin = {
+    experimental_callerUser: { userId: "admin-a", role: "admin" as const },
+  };
+
+  const input = {
+    provider: "codex",
+    apiKey: "fixture-key",
+    priority: 1,
+    label: "fixture",
+  };
+
+  const added = accountSchema.parse(
+    await harness.callRpc("account.add", input, member),
+  );
+
+  expect(added).toMatchObject({ ownerUserId: "user-a", audience: "personal" });
+  expect(await harness.callRpc("account.list", null, admin)).toEqual([]);
+  await expect(
+    harness.callRpc(
+      "account.add",
+      { ...input, ownerUserId: "admin-a" },
+      member,
+    ),
+  ).rejects.toThrow();
+  await harness.callRpc(
+    "account.setAccess",
+    {
+      accountId: added.id,
+      audience: "restricted",
+      allowedUserIds: ["admin-a"],
+    },
+    member,
+  );
+  expect(await harness.callRpc("account.list", null, admin)).toMatchObject([
+    { id: added.id },
+  ]);
+
+  const other = accountSchema.parse(
+    await harness.callRpc("account.add", { ...input, label: "second" }, admin),
+  );
+
+  await expect(
+    harness.callRpc(
+      "account.reorder",
+      { provider: "codex", accountIds: [added.id, other.id] },
+      admin,
+    ),
+  ).rejects.toThrow("owner");
+  await expect(
+    harness.callRpc("account.disable", { id: added.id }, admin),
+  ).rejects.toThrow("owner");
+  await expect(
+    harness.callRpc(
+      "account.remove",
+      { id: added.id },
+      { experimental_callerUser: { userId: "local-owner", role: "owner" } },
+    ),
+  ).rejects.toThrow("owner");
+  await expect(
+    harness.callRpc("token.rotate", { machine: "host-test" }, member),
+  ).rejects.toThrow("owner");
+  await expect(
+    harness.callRpc(
+      "bypass.set",
+      { threadId: "someone-elses-thread", bypassed: true },
+      member,
+    ),
+  ).rejects.toThrow("owner");
+  expect(
+    await harness.callRpc("account.disable", { id: added.id }, member),
+  ).toMatchObject({ account: { enabled: false } });
+});

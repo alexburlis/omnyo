@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { accountPoolConfigSchema, type PoolProvider } from "./contracts.js";
@@ -170,7 +170,14 @@ async function createPool(provider: PoolProvider, refreshFailureStatus = 400) {
     await host.harness.lifecycle.dispose();
     await fs.rm(dataDir, { recursive: true, force: true });
   });
-  const token = await initial.hubTokens.forHost("synthetic-host");
+
+  const token = await initial.hubTokens.forRun({
+    hostId: "synthetic-host",
+    actorUserId: "local-owner",
+    provider: provider,
+    sessionId: "synthetic-thread",
+  });
+
   const route = provider === "claude" ? "/v1/messages" : "/v1/responses";
 
   return {

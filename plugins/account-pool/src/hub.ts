@@ -45,6 +45,7 @@ import {
   CLAUDE_POOL_LOGIN_RETIRED,
   CLAUDE_POOL_THREAD_RETIRED,
   isLegacyClaudeAccount,
+  canUseAccount,
 } from "./contracts.js";
 import type {
   Account,
@@ -54,7 +55,7 @@ import type {
   ModelCatalogSummary,
   ModelFamily,
   PoolProvider,
-  PoolStatus,
+  StoredPoolStatus,
 } from "./contracts.js";
 import { createClaudeAdapter } from "./claude-adapter.js";
 import {
@@ -93,9 +94,6 @@ import {
   routeRank,
   isSubscriptionRank,
   rejoinAt,
-  blockingResetAt,
-  governingWeeklyResetAt,
-  hasExtraUsage,
   hasUnknownPastThresholdReset,
   isSharedQuotaExhausted,
   isUsageRestricted,
@@ -104,12 +102,17 @@ import {
 } from "./quota.js";
 import type {
   AccountBinding,
+  PoolRunIdentity,
   AccountStore,
   HubTokenStore,
   PoolAffinityStore,
   QuotaStore,
 } from "./store.js";
-import { parentRequestHeaders, type ParentPool } from "./parent-pool.js";
+import {
+  parentAllowsActor,
+  parentRequestHeaders,
+  type ParentPool,
+} from "./parent-pool.js";
 
 const ROUTE = "/api/v1/plugins/account-pool/http";
 
@@ -185,6 +188,7 @@ interface HubOptions {
   now: () => number;
   drainTimeoutMs: number;
   getParentRoute: () => ParentPool | null;
+  isActorAuthorized: (actorUserId: string, sessionId: string) => boolean;
   onAccountsChanged: () => void;
   onUpstreamError: (provider: PoolProvider, error: unknown) => void;
   onUpstreamDiagnostic: (
@@ -210,6 +214,7 @@ interface SelectedAccount {
 
 interface WorkflowLease {
   input: PoolWorkflowInput;
+  actorUserId: string;
   account: Account;
   controller: AbortController;
   used: boolean;
@@ -286,7 +291,7 @@ export class AccountPoolHub {
   >();
   private readonly pacingByAccount = new Map<string, PacingFlight>();
   private affinityBindings = new Map<string, AccountBinding>();
-  private activeAccounts = new Map<PoolProvider, ActiveAccount>();
+  private activeAccounts = new Map<string, ActiveAccount>();
   private readonly usageRefreshes = new Map<string, Promise<void>>();
   private readonly lastUsageRefreshAt = new Map<string, number>();
   private readonly usageFailures = new Map<string, UsageCheckFailure>();
@@ -299,14 +304,37 @@ export class AccountPoolHub {
   constructor(private readonly options: HubOptions) {}
 
   activeAccountId(provider: PoolProvider): string | null {
-    return this.activeAccounts.get(provider)?.accountId ?? null;
+    return (
+      [...this.activeAccounts].reverse().find(([key]) => {
+        try {
+          const scope: unknown = JSON.parse(key);
+
+          return (
+            Array.isArray(scope) &&
+            scope[0] === "local-owner" &&
+            scope[1] === provider
+          );
+        } catch {
+          return false;
+        }
+      })?.[1].accountId ?? null
+    );
   }
 
   async hasClaudeApiKeyAffinity(
     hostId: string,
     sessionId: string,
+    actorUserId = "local-owner",
+    threadId = sessionId,
   ): Promise<boolean> {
-    const key = JSON.stringify(["claude", hostId, `session:${sessionId}`]);
+    const key = JSON.stringify([
+      actorUserId,
+      "claude",
+      hostId,
+      threadId,
+      `session:${sessionId}`,
+    ]);
+
     const binding = this.affinityBindings.get(key);
 
     if (
@@ -319,7 +347,8 @@ export class AccountPoolHub {
     return (
       account?.provider === "claude" &&
       account.kind === "api-key" &&
-      account.enabled
+      account.enabled &&
+      canUseAccount(account, actorUserId)
     );
   }
 
@@ -328,7 +357,14 @@ export class AccountPoolHub {
       this.options.now() - AFFINITY_IDLE_TTL_MS,
       MAX_AFFINITY_BINDINGS,
     );
-    this.activeAccounts = this.options.affinity.loadActiveAccounts();
+    this.activeAccounts = new Map(
+      [...this.affinityBindings]
+        .filter(([key]) => key.startsWith("active:"))
+        .map(([key, binding]) => [
+          key.slice(7),
+          { accountId: binding.accountId },
+        ]),
+    );
     this.pacingByAccount.clear();
     this.transportBackoffs.clear();
     this.stopped = new AbortController();
@@ -355,7 +391,7 @@ export class AccountPoolHub {
     }
   }
 
-  async authenticate(request: Request): Promise<string | null> {
+  async authenticateRun(request: Request): Promise<PoolRunIdentity | null> {
     const header = readHubHeaderV1(request.headers);
 
     const token =
@@ -363,7 +399,17 @@ export class AccountPoolHub {
         ? header.token
         : readBearer(request.headers.get("authorization"));
 
-    return this.options.hubTokens.authenticate(token);
+    const identity = await this.options.hubTokens.authenticateRun(token);
+
+    if (identity !== null)
+      return this.options.isActorAuthorized(
+        identity.actorUserId,
+        identity.sessionId,
+      )
+        ? identity
+        : null;
+
+    return null;
   }
 
   async replaceSecret(accountId: string, secret: AccountSecret): Promise<void> {
@@ -426,11 +472,18 @@ export class AccountPoolHub {
       return this.forwardWorkflow(request, workflowCapability, provider);
     }
 
-    const hostId = await this.authenticate(request);
+    const identity = await this.authenticateRun(request);
 
-    if (hostId === null) {
+    if (identity === null) {
       return adapter.errorResponse(401, "Invalid Account Pooler bearer token.");
     }
+
+    if (identity.provider !== provider)
+      return adapter.errorResponse(
+        403,
+        "This Account Pooler capability is for another provider.",
+      );
+    const hostId = identity.hostId;
 
     if (!this.accepting)
       return adapter.errorResponse(
@@ -440,7 +493,13 @@ export class AccountPoolHub {
     const parent = this.options.getParentRoute();
 
     if (parent !== null) {
-      return this.forwardToParent(request, adapter, routePath, parent);
+      return this.forwardToParent(
+        request,
+        adapter,
+        routePath,
+        parent,
+        identity.actorUserId,
+      );
     }
 
     if (
@@ -448,7 +507,7 @@ export class AccountPoolHub {
       routePath === CODEX_MODELS_PATH &&
       request.method === "GET"
     )
-      return this.listCodexModels(request, adapter, hostId);
+      return this.listCodexModels(request, adapter, identity);
 
     return this.forward(
       request,
@@ -456,13 +515,16 @@ export class AccountPoolHub {
       adapter,
       hostId,
       routePath,
+      undefined,
+      identity.actorUserId,
+      identity.sessionId,
     );
   }
 
   private async listCodexModels(
     request: Request,
     adapter: ProviderAdapter,
-    hostId: string,
+    identity: PoolRunIdentity,
   ): Promise<Response> {
     const served: { account: Account | null } = { account: null };
 
@@ -470,11 +532,13 @@ export class AccountPoolHub {
       request,
       new Uint8Array(),
       adapter,
-      hostId,
+      identity.hostId,
       CODEX_MODELS_PATH,
       (account) => {
         served.account = account;
       },
+      identity.actorUserId,
+      identity.sessionId,
     );
 
     const account = served.account;
@@ -550,6 +614,7 @@ export class AccountPoolHub {
     const others = (await this.options.accounts.listRoutable())
       .filter(
         (other) =>
+          canUseAccount(other, identity.actorUserId) &&
           other.provider === "codex" &&
           other.enabled &&
           other.id !== account.id,
@@ -562,6 +627,7 @@ export class AccountPoolHub {
       adapter,
       clientVersion,
       changed,
+      identity.actorUserId,
     );
 
     const now = this.options.now();
@@ -573,6 +639,7 @@ export class AccountPoolHub {
 
       return latest !== undefined &&
         latest.enabled &&
+        canUseAccount(latest, identity.actorUserId) &&
         this.options.quotas.get(latest.id).error === null &&
         catalog !== null &&
         isActiveModelCatalog(latest, catalog, now)
@@ -666,6 +733,7 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     clientVersion: string | null,
     force: boolean,
+    actorUserId: string,
   ): Promise<void> {
     const now = this.options.now();
 
@@ -692,12 +760,15 @@ export class AccountPoolHub {
 
         if (existing !== undefined) return existing;
 
-        const probe = this.probeModelCatalog(account, request, adapter).finally(
-          () => {
-            if (this.catalogProbes.get(account.id) === probe)
-              this.catalogProbes.delete(account.id);
-          },
-        );
+        const probe = this.probeModelCatalog(
+          account,
+          request,
+          adapter,
+          actorUserId,
+        ).finally(() => {
+          if (this.catalogProbes.get(account.id) === probe)
+            this.catalogProbes.delete(account.id);
+        });
 
         this.catalogProbes.set(account.id, probe);
 
@@ -719,6 +790,7 @@ export class AccountPoolHub {
     account: Account,
     request: Request,
     adapter: ProviderAdapter,
+    actorUserId: string,
   ): Promise<void> {
     const signal = AbortSignal.any([
       this.stopped.signal,
@@ -744,6 +816,9 @@ export class AccountPoolHub {
       );
 
       for (const retry of [false, true]) {
+        const current = await this.options.accounts.get(account.id);
+
+        if (!current?.enabled || !canUseAccount(current, actorUserId)) return;
         const probe = new Request(url, { signal });
         const tracked = this.trackRequest(probe);
 
@@ -880,17 +955,22 @@ export class AccountPoolHub {
     );
   }
 
-  async hasWorkflowAccounts(provider: PoolProvider): Promise<boolean> {
+  async hasWorkflowAccounts(
+    provider: PoolProvider,
+    actorUserId = "local-owner",
+  ): Promise<boolean> {
     if (provider === "claude") return false;
 
     return (await this.options.accounts.listRoutable()).some(
-      (account) => account.provider === provider,
+      (account) =>
+        canUseAccount(account, actorUserId) && account.provider === provider,
     );
   }
 
   async workflowAccount(
     provider: PoolProvider,
     signal: AbortSignal,
+    actorUserId = "local-owner",
   ): Promise<Account> {
     if (provider === "claude") throw new Error(CLAUDE_WORKFLOW_UNAVAILABLE);
 
@@ -901,6 +981,7 @@ export class AccountPoolHub {
 
     const accounts = (await this.options.accounts.listRoutable()).filter(
       (account) =>
+        canUseAccount(account, actorUserId) &&
         account.provider === provider &&
         account.kind === "oauth" &&
         account.enabled,
@@ -915,7 +996,9 @@ export class AccountPoolHub {
     const account = current
       .filter(
         (account) =>
-          account.provider === provider && this.includedWorkflowQuota(account),
+          canUseAccount(account, actorUserId) &&
+          account.provider === provider &&
+          this.includedWorkflowQuota(account),
       )
       .sort((a, b) => a.priority - b.priority)[0];
 
@@ -932,9 +1015,10 @@ export class AccountPoolHub {
   async prepareWorkflow(
     input: PoolWorkflowInput,
     signal: AbortSignal,
+    actorUserId = "local-owner",
   ): Promise<{ capability: string; revoke: () => void }> {
     const provider = input.providerId === "codex" ? "codex" : "claude";
-    const account = await this.workflowAccount(provider, signal);
+    const account = await this.workflowAccount(provider, signal, actorUserId);
     signal.throwIfAborted();
 
     if (this.workflowLeases.size >= 16)
@@ -954,6 +1038,7 @@ export class AccountPoolHub {
     this.workflowLeases.set(capability, {
       input,
       account,
+      actorUserId,
       controller,
       used: false,
       revoke,
@@ -973,6 +1058,7 @@ export class AccountPoolHub {
     schema: ReturnType<typeof composerPredictionSchema>,
     signal: AbortSignal,
     validateSource: () => Promise<void>,
+    actorUserId = "local-owner",
   ): Promise<string> {
     const job: PoolWorkflowInput = {
       ...input,
@@ -980,10 +1066,12 @@ export class AccountPoolHub {
       maxOutputBytes: 64_000,
     };
 
-    const lease = await this.prepareWorkflow(job, signal).catch(() => {
-      signal.throwIfAborted();
-      throw new Error("Predictions need fresh included Codex allowance.");
-    });
+    const lease = await this.prepareWorkflow(job, signal, actorUserId).catch(
+      () => {
+        signal.throwIfAborted();
+        throw new Error("Predictions need fresh included Codex allowance.");
+      },
+    );
 
     try {
       const response = await this.forwardWorkflow(
@@ -1078,7 +1166,11 @@ export class AccountPoolHub {
         (account) => account.id === lease.account.id,
       );
 
-      if (account === undefined || !this.includedWorkflowQuota(account))
+      if (
+        account === undefined ||
+        !canUseAccount(account, lease.actorUserId) ||
+        !this.includedWorkflowQuota(account)
+      )
         return adapter.errorResponse(
           429,
           "Included subscription allowance is unavailable.",
@@ -1097,6 +1189,7 @@ export class AccountPoolHub {
 
       if (
         currentAccount === undefined ||
+        !canUseAccount(currentAccount, lease.actorUserId) ||
         secret.kind !== "oauth" ||
         !this.includedWorkflowQuota(currentAccount)
       )
@@ -1254,7 +1347,13 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     routePath: string,
     parent: ParentPool,
+    actorUserId: string,
   ): Promise<Response> {
+    if (!parentAllowsActor(parent, actorUserId, adapter.provider))
+      return adapter.errorResponse(
+        403,
+        "The parent pool cannot preserve this actor's authorization.",
+      );
     const { controller, release } = this.trackRequest(request);
 
     try {
@@ -1378,7 +1477,8 @@ export class AccountPoolHub {
       !account.enabled ||
       account.provider !== "codex" ||
       account.kind !== "oauth" ||
-      !account.codexAccountId
+      !account.codexAccountId ||
+      account.ownerUserId !== "local-owner"
     )
       throw new Error("Choose an enabled Codex OAuth account for resets.");
 
@@ -1398,7 +1498,8 @@ export class AccountPoolHub {
         !current.enabled ||
         current.provider !== "codex" ||
         current.kind !== "oauth" ||
-        current.codexAccountId !== account.codexAccountId
+        current.codexAccountId !== account.codexAccountId ||
+        current.ownerUserId !== "local-owner"
       )
         throw new Error("Choose an enabled Codex OAuth account for resets.");
     };
@@ -1494,6 +1595,7 @@ export class AccountPoolHub {
     attempted: ReadonlySet<string>,
     family: ModelFamily,
     signal?: AbortSignal,
+    actorUserId = "local-owner",
   ): Promise<boolean> {
     const now = this.options.now();
     const threshold = this.options.getSettings().switchThreshold;
@@ -1501,6 +1603,7 @@ export class AccountPoolHub {
     const accounts = (await this.options.accounts.listRoutable()).filter(
       (account) => {
         if (
+          !canUseAccount(account, actorUserId) ||
           !candidateIds.has(account.id) ||
           attempted.has(account.id) ||
           !account.enabled ||
@@ -1661,20 +1764,26 @@ export class AccountPoolHub {
     }
   }
 
-  async status(): Promise<Omit<PoolStatus, "routing" | "parent">> {
+  async status(
+    actorUserId = "local-owner",
+  ): Promise<Omit<StoredPoolStatus, "routing" | "parent">> {
     const settings = this.options.getSettings();
     const now = this.options.now();
 
-    const accounts = (await this.options.accounts.list()).sort(
-      (left, right) => left.priority - right.priority,
-    );
+    const accounts = (await this.options.accounts.list())
+      .filter((account) => canUseAccount(account, actorUserId))
+      .sort((left, right) => left.priority - right.priority);
 
     return {
       route: ROUTE,
       enabledAccountCount: accounts.filter(
         (account) => account.enabled && !isLegacyClaudeAccount(account),
       ).length,
-      inFlight: this.inFlightCount(),
+      inFlight: accounts.reduce(
+        (total, account) =>
+          total + (this.inFlightByAccount.get(account.id) ?? 0),
+        0,
+      ),
       accepting: this.accepting,
       hosts: await this.options.hubTokens.list(),
       accounts: accounts.map((account) => {
@@ -1729,7 +1838,9 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     hostId: string,
     routePath: string,
-    served?: (account: Account) => void,
+    served: ((account: Account) => void) | undefined,
+    actorUserId: string,
+    sessionId: string,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -1753,6 +1864,7 @@ export class AccountPoolHub {
 
     const accounts = (await this.options.accounts.list()).filter(
       (account) =>
+        canUseAccount(account, actorUserId) &&
         account.provider === adapter.provider &&
         (routePath !== "/v1/alpha/search" || account.kind === "oauth"),
     );
@@ -1778,15 +1890,35 @@ export class AccountPoolHub {
     const affinityKey =
       parsed.affinityId === null
         ? null
-        : JSON.stringify([adapter.provider, hostId, parsed.affinityId]);
+        : JSON.stringify([
+            actorUserId,
+            adapter.provider,
+            hostId,
+            sessionId,
+            parsed.affinityId,
+          ]);
 
     const parentAffinityKey =
       affinityKey === null || parsed.parentAffinityId === null
         ? null
-        : JSON.stringify([adapter.provider, hostId, parsed.parentAffinityId]);
+        : JSON.stringify([
+            actorUserId,
+            adapter.provider,
+            hostId,
+            sessionId,
+            parsed.parentAffinityId,
+          ]);
 
     if (adapter.provider === "claude" && !metadata) {
-      const retiredAffinity = [affinityKey, parentAffinityKey].some((key) => {
+      const retiredKeys = [affinityKey, parentAffinityKey];
+
+      if (actorUserId === "local-owner") {
+        for (const id of [parsed.affinityId, parsed.parentAffinityId])
+          if (id !== null)
+            retiredKeys.push(JSON.stringify([adapter.provider, hostId, id]));
+      }
+
+      const retiredAffinity = retiredKeys.some((key) => {
         if (key === null) return false;
         const binding = this.affinityBindings.get(key);
 
@@ -1844,7 +1976,17 @@ export class AccountPoolHub {
           previousAccountId,
           routing,
           signal,
-          { metadata, serviceTier },
+          {
+            metadata,
+            serviceTier,
+            actorUserId,
+            activeKey: JSON.stringify([
+              actorUserId,
+              adapter.provider,
+              hostId,
+              sessionId,
+            ]),
+          },
         );
 
         if (
@@ -1855,7 +1997,13 @@ export class AccountPoolHub {
           usageRefreshed = true;
 
           const refreshed = await abortable(
-            this.refreshExhaustedUsage(candidateIds, attempted, family, signal),
+            this.refreshExhaustedUsage(
+              candidateIds,
+              attempted,
+              family,
+              signal,
+              actorUserId,
+            ),
             signal,
           );
 
@@ -1928,6 +2076,13 @@ export class AccountPoolHub {
 
         try {
           signal.throwIfAborted();
+          const current = await this.options.accounts.get(selected.account.id);
+
+          if (!current || !canUseAccount(current, actorUserId))
+            return adapter.errorResponse(
+              403,
+              "Account Pooler authorization changed.",
+            );
           secret = await abortable(
             this.freshSecret(selected.account, adapter, { kind: "normal" }),
             signal,
@@ -1977,6 +2132,19 @@ export class AccountPoolHub {
           let upstream: UpstreamResult;
 
           try {
+            const current = await this.options.accounts.get(
+              selected.account.id,
+            );
+
+            if (
+              !current?.enabled ||
+              !canUseAccount(current, actorUserId) ||
+              !this.options.isActorAuthorized(actorUserId, sessionId)
+            )
+              return adapter.errorResponse(
+                403,
+                "Account Pooler authorization changed.",
+              );
             upstream = await this.fetchUpstream(
               request,
               body,
@@ -2410,11 +2578,18 @@ export class AccountPoolHub {
     {
       metadata = false,
       serviceTier = null,
-    }: { metadata?: boolean; serviceTier?: string | null } = {},
+      actorUserId = "local-owner",
+      activeKey = provider,
+    }: {
+      metadata?: boolean;
+      serviceTier?: string | null;
+      actorUserId?: string;
+      activeKey?: string;
+    } = {},
   ): Promise<SelectedAccount | null> {
-    const accounts = (await this.options.accounts.listRoutable()).sort(
-      (left, right) => left.priority - right.priority,
-    );
+    const accounts = (await this.options.accounts.listRoutable())
+      .filter((account) => canUseAccount(account, actorUserId))
+      .sort((left, right) => left.priority - right.priority);
 
     signal.throwIfAborted();
     const now = this.options.now();
@@ -2542,7 +2717,7 @@ export class AccountPoolHub {
       }
     }
 
-    let active = this.activeAccounts.get(provider);
+    let active = this.activeAccounts.get(activeKey);
 
     const activeAccount = ranked.find(
       ({ account, rank }) =>
@@ -2608,7 +2783,7 @@ export class AccountPoolHub {
 
     if (active === undefined) {
       active = { accountId: selected.account.id };
-      this.activeAccounts.set(provider, active);
+      this.activeAccounts.set(activeKey, active);
     }
 
     routing.binding ??= binding ?? null;
@@ -2659,9 +2834,14 @@ export class AccountPoolHub {
           this.affinityBindings.set(affinityKey, accepted);
         }
 
-        if (advance && this.activeAccounts.get(provider) === active) {
-          this.options.affinity.putActiveAccount(provider, selected.account.id);
-          this.activeAccounts.set(provider, { accountId: selected.account.id });
+        if (advance && this.activeAccounts.get(activeKey) === active) {
+          this.options.affinity.putBinding(`active:${activeKey}`, {
+            accountId: selected.account.id,
+            lastUsedAt: this.options.now(),
+          });
+          this.activeAccounts.set(activeKey, {
+            accountId: selected.account.id,
+          });
         }
       },
     };
@@ -3098,6 +3278,7 @@ export class AccountPoolHub {
     family: ModelFamily,
     model: string | null,
     tier: string | null = null,
+    actorUserId = "local-owner",
   ): Promise<RetryAvailability> {
     const serviceTier =
       provider === "codex" ? requestedCodexServiceTier(tier) : null;
@@ -3105,6 +3286,9 @@ export class AccountPoolHub {
     const parent = this.options.getParentRoute();
 
     if (parent !== null) {
+      if (!parentAllowsActor(parent, actorUserId, provider))
+        return { kind: "unavailable", reason: "source-unavailable" };
+
       try {
         const query = new URLSearchParams({ provider, family });
 
@@ -3132,7 +3316,8 @@ export class AccountPoolHub {
     }
 
     const accounts = (await this.options.accounts.listRoutable()).filter(
-      (account) => account.provider === provider,
+      (account) =>
+        canUseAccount(account, actorUserId) && account.provider === provider,
     );
 
     return this.accountAvailability(
@@ -3607,6 +3792,7 @@ export function createHub(options: {
   drainTimeoutMs?: number;
   maxAffinityBindings?: number;
   getParentRoute?: () => ParentPool | null;
+  isActorAuthorized?: HubOptions["isActorAuthorized"];
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
   onUpstreamDiagnostic?: HubOptions["onUpstreamDiagnostic"];
@@ -3639,6 +3825,8 @@ export function createHub(options: {
     drainTimeoutMs:
       options.drainTimeoutMs ?? DEFAULT_ACCOUNT_POOL_DRAIN_TIMEOUT_MS,
     getParentRoute: options.getParentRoute ?? (() => null),
+    isActorAuthorized:
+      options.isActorAuthorized ?? ((actor) => actor === "local-owner"),
     onAccountsChanged: options.onAccountsChanged ?? (() => {}),
     onUpstreamError: options.onUpstreamError ?? (() => {}),
     onUpstreamDiagnostic: options.onUpstreamDiagnostic ?? (() => {}),

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import {
   PREDICTION_CONTEXT_BUDGET_BYTES,
   predictionContext,

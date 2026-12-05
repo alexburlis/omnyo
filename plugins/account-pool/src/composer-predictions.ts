@@ -64,6 +64,19 @@ export function registerComposerPredictions(
       ) => {
         authorize(context);
 
+        const actorUserId = api.experimental_team?.getThreadOwnerUserId(
+          input.threadId,
+        );
+
+        if (
+          !actorUserId ||
+          (actorUserId !== "local-owner" &&
+            !api.experimental_team
+              ?.listMembers()
+              .some((member) => member.userId === actorUserId))
+        )
+          throw new Error("Prediction thread owner is unavailable");
+
         if (disposed)
           throw new Error("Account Pooler predictions are unavailable");
 
@@ -194,6 +207,16 @@ export function registerComposerPredictions(
               bounded(api.sdk.hosts.get({ hostId, signal }));
 
             const assertSource = async () => {
+              if (
+                api.experimental_team?.getThreadOwnerUserId(input.threadId) !==
+                  actorUserId ||
+                (actorUserId !== "local-owner" &&
+                  !api.experimental_team
+                    ?.listMembers()
+                    .some((member) => member.userId === actorUserId))
+              )
+                throw new Error("Prediction owner changed");
+
               const [now, completion, machine] = await Promise.all([
                 readThread(),
                 readCompletion(),
@@ -254,6 +277,7 @@ export function registerComposerPredictions(
                 composerPredictionSchema(input.tags, input.force),
                 signal,
                 assertSource,
+                actorUserId,
               ),
             );
 

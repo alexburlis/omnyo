@@ -1,3 +1,4 @@
+import { requirePoolOwner } from "./access.js";
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import type { ProviderUsage } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
@@ -69,7 +70,30 @@ export function registerNativeClaudeRouting(
   }
 
   api.rpc.register(contract, {
-    [method]: async ({ hostId, profileIds }): Promise<RoutingDecision> => {
+    [method]: async (
+      { hostId, profileIds },
+      context,
+    ): Promise<RoutingDecision> => {
+      requirePoolOwner(context);
+
+      if (context.experimental_caller.kind !== "client")
+        throw new Error("Native Claude routing caller is not authorized");
+      const primaryHostId = (await api.sdk.system.config()).primaryHostId;
+
+      if (hostId !== primaryHostId)
+        throw new Error("Native Claude profiles require the primary machine.");
+      const listing = await api.sdk.providers.claudeProfiles.list({ hostId });
+
+      if (
+        !listing.supported ||
+        profileIds.some(
+          (id) =>
+            !listing.profiles.some(
+              (profile) => profile.id === id && profile.status === "ready",
+            ),
+        )
+      )
+        throw new Error("A selected Claude profile is not eligible.");
       const time = now();
       const switchThreshold = threshold();
 

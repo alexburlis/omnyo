@@ -1,4 +1,4 @@
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { expect, it, vi } from "vitest";
 import { registerNativeClaudeRouting } from "./native-claude-routing.js";
 
@@ -28,7 +28,25 @@ it("routes around an exhausted profile and shares usage readings across launches
   }));
 
   const { api, harness } = createFakePluginHost({
-    sdk: { providers: { claudeProfiles: { usage } } },
+    sdk: {
+      system: { config: async () => ({ primaryHostId: "host_mac" }) },
+      providers: {
+        claudeProfiles: {
+          usage,
+          list: async () => ({
+            action: "list",
+            supported: true,
+            defaultSelection: { kind: "automatic" },
+            profiles: profileIds.map((id) => ({
+              id,
+              label: "fixture",
+              status: "ready",
+              loginExpiresAt: null,
+            })),
+          }),
+        },
+      },
+    },
   });
 
   let now = 0;
@@ -45,6 +63,26 @@ it("routes around an exhausted profile and shares usage readings across launches
     });
 
   try {
+    for (const principal of [
+      null,
+      { userId: "admin-a", role: "admin" },
+      { userId: "user-a", role: "member" },
+    ] as const)
+      await expect(
+        harness.callRpc(
+          "experimental_nativeClaudeRouting.v1.select",
+          { hostId: "host_mac", profileIds },
+          { experimental_callerUser: principal },
+        ),
+      ).rejects.toThrow("owner");
+    expect(usage).not.toHaveBeenCalled();
+    await expect(
+      harness.callRpc("experimental_nativeClaudeRouting.v1.select", {
+        hostId: "host_mac",
+        profileIds: ["00000000-0000-4000-8000-000000000099"],
+      }),
+    ).rejects.toThrow("eligible");
+    expect(usage).not.toHaveBeenCalled();
     const expected = { kind: "selected", profileId: profileIds[1] };
     await expect(select()).resolves.toEqual(expected);
     await expect(select()).resolves.toEqual(expected);

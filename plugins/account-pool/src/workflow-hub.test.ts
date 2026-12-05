@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { createHub } from "./hub.js";
 import { DEFAULT_ACCOUNT_POOL_CONFIG } from "./contracts.js";
 import {

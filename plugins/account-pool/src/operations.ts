@@ -1,12 +1,14 @@
+import { canUseAccount } from "./contracts.js";
 import type {
   Account,
   AccountAddInput,
   AccountSecret,
-  AccountSummary,
+  StoredAccountSummary,
   HubTokenSummary,
   LoginTarget,
   PoolProvider,
   PoolStatus,
+  StoredPoolStatus,
   RoutedThreadStatus,
 } from "./contracts.js";
 import type { AccountPoolHub } from "./hub.js";
@@ -87,11 +89,27 @@ export class PoolOperations {
     private readonly parentStatus: () => Promise<
       PoolStatus["parent"]
     > = async () => null,
+    private readonly threadOwner: (threadId: string) => string | null = () =>
+      null,
   ) {}
 
-  async add(input: AccountAddInput): Promise<Account> {
+  private async requireOwnedAccount(
+    id: string,
+    actorUserId: string,
+  ): Promise<void> {
+    const account = await this.accounts.get(id);
+
+    if (account !== null && account.ownerUserId !== actorUserId)
+      throw new Error("Account management requires its owner.");
+  }
+
+  async add(
+    input: AccountAddInput,
+    actorUserId = "local-owner",
+  ): Promise<Account> {
     const account = await this.accounts.add(
       {
+        ownerUserId: actorUserId,
         provider: input.provider,
         kind: "api-key",
         label:
@@ -103,6 +121,8 @@ export class PoolOperations {
         rateLimitTier: null,
         enabled: true,
         priority: input.priority,
+        audience: input.audience,
+        allowedUserIds: input.allowedUserIds,
       },
       { kind: "api-key", apiKey: input.apiKey },
     );
@@ -116,16 +136,18 @@ export class PoolOperations {
   async validateLoginTarget(
     provider: PoolProvider,
     target: LoginTarget,
+    actorUserId = "local-owner",
   ): Promise<void> {
     if (target.kind === "relogin") {
-      await this.reloginAccount(provider, target.accountId);
+      await this.reloginAccount(provider, target.accountId, actorUserId);
     }
   }
 
   async addCodexOAuth(
     authenticated: CodexDeviceAccount,
     target: LoginTarget,
-  ): Promise<AccountSummary> {
+    actorUserId = "local-owner",
+  ): Promise<StoredAccountSummary> {
     const account = await this.saveLogin(
       {
         provider: "codex",
@@ -144,9 +166,12 @@ export class PoolOperations {
         },
       },
       target,
+      actorUserId,
     );
 
-    const summary = (await this.list()).find((item) => item.id === account.id);
+    const summary = (await this.list(actorUserId)).find(
+      (item) => item.id === account.id,
+    );
 
     if (summary === undefined) {
       throw new Error("Saved Codex account could not be read back.");
@@ -158,13 +183,15 @@ export class PoolOperations {
   private async saveLogin(
     login: OAuthLogin,
     target: LoginTarget,
+    actorUserId: string,
   ): Promise<Account> {
     if (target.kind === "relogin") {
-      return this.relogin(login, target.accountId);
+      return this.relogin(login, target.accountId, actorUserId);
     }
 
     const account = await this.accounts.add(
       {
+        ownerUserId: actorUserId,
         provider: login.provider,
         kind: "oauth",
         label: target.label ?? login.label,
@@ -190,8 +217,14 @@ export class PoolOperations {
   private async relogin(
     login: OAuthLogin,
     accountId: string,
+    actorUserId: string,
   ): Promise<Account> {
-    const account = await this.reloginAccount(login.provider, accountId);
+    const account = await this.reloginAccount(
+      login.provider,
+      accountId,
+      actorUserId,
+    );
+
     const mismatch = identityMismatch(account, login);
 
     if (mismatch !== null) throw new LoginTargetError(mismatch);
@@ -212,7 +245,9 @@ export class PoolOperations {
   private async reloginAccount(
     provider: PoolProvider,
     accountId: string,
+    actorUserId: string,
   ): Promise<Account> {
+    await this.requireOwnedAccount(accountId, actorUserId);
     const account = await this.accounts.get(accountId);
 
     if (account === null) {
@@ -234,11 +269,12 @@ export class PoolOperations {
     return account;
   }
 
-  async list(): Promise<AccountSummary[]> {
-    return (await this.status()).accounts;
+  async list(actorUserId = "local-owner"): Promise<StoredAccountSummary[]> {
+    return (await this.status(actorUserId)).accounts;
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, actorUserId = "local-owner"): Promise<boolean> {
+    await this.requireOwnedAccount(id, actorUserId);
     const removed = await this.accounts.remove(id);
 
     if (removed) {
@@ -249,7 +285,11 @@ export class PoolOperations {
     return removed;
   }
 
-  async enable(id: string): Promise<Account | null> {
+  async enable(
+    id: string,
+    actorUserId = "local-owner",
+  ): Promise<Account | null> {
+    await this.requireOwnedAccount(id, actorUserId);
     const account = await this.accounts.setEnabled(id, true);
 
     if (account === null) return null;
@@ -261,7 +301,11 @@ export class PoolOperations {
     return account;
   }
 
-  async disable(id: string): Promise<Account | null> {
+  async disable(
+    id: string,
+    actorUserId = "local-owner",
+  ): Promise<Account | null> {
+    await this.requireOwnedAccount(id, actorUserId);
     const account = await this.accounts.setEnabled(id, false);
 
     if (account !== null) this.onAccountsChanged();
@@ -269,7 +313,12 @@ export class PoolOperations {
     return account;
   }
 
-  async setPriority(id: string, priority: number): Promise<Account | null> {
+  async setPriority(
+    id: string,
+    priority: number,
+    actorUserId = "local-owner",
+  ): Promise<Account | null> {
+    await this.requireOwnedAccount(id, actorUserId);
     const account = await this.accounts.setPriority(id, priority);
 
     if (account !== null) this.onAccountsChanged();
@@ -277,19 +326,44 @@ export class PoolOperations {
     return account;
   }
 
-  async reorder(provider: PoolProvider, accountIds: string[]): Promise<void> {
-    await this.accounts.reorder(provider, accountIds);
+  async setAccess(
+    accountId: string,
+    access: Pick<Account, "audience" | "allowedUserIds">,
+    actorUserId = "local-owner",
+  ): Promise<Account | null> {
+    await this.requireOwnedAccount(accountId, actorUserId);
+    const account = await this.accounts.setAccess(accountId, access);
+
+    if (account !== null) this.onAccountsChanged();
+
+    return account;
+  }
+
+  async reorder(
+    provider: PoolProvider,
+    accountIds: string[],
+    actorUserId = "local-owner",
+  ): Promise<void> {
+    for (const id of accountIds)
+      await this.requireOwnedAccount(id, actorUserId);
+    await this.accounts.reorder(provider, accountIds, actorUserId);
     this.onAccountsChanged();
   }
 
-  async refreshUsage(id: string): Promise<AccountSummary | null> {
+  async refreshUsage(
+    id: string,
+    actorUserId = "local-owner",
+  ): Promise<StoredAccountSummary | null> {
+    await this.requireOwnedAccount(id, actorUserId);
+
     if ((await this.accounts.get(id)) === null) return null;
     await this.hub.refreshUsage(id, true);
     this.onAccountsChanged();
 
     return (
-      (await this.status()).accounts.find((account) => account.id === id) ??
-      null
+      (await this.status(actorUserId)).accounts.find(
+        (account) => account.id === id,
+      ) ?? null
     );
   }
 
@@ -302,10 +376,10 @@ export class PoolOperations {
     return this.routing.isProviderEnabled(provider);
   }
 
-  async status(): Promise<PoolStatus> {
+  async status(actorUserId = "local-owner"): Promise<StoredPoolStatus> {
     const hosts = await this.listHosts();
     await this.hubTokens.prune(hosts.map((host) => host.id));
-    const status = await this.hub.status();
+    const status = await this.hub.status(actorUserId);
     const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
 
     const [claude, codex] = await Promise.all([
@@ -315,10 +389,13 @@ export class PoolOperations {
 
     return {
       ...status,
-      hosts: status.hosts.map((token) => ({
-        ...token,
-        hostName: hostNames.get(token.hostId) ?? null,
-      })),
+      hosts:
+        actorUserId !== "local-owner"
+          ? []
+          : status.hosts.map((token) => ({
+              ...token,
+              hostName: hostNames.get(token.hostId) ?? null,
+            })),
       accounts: status.accounts.map((account) => ({
         ...account,
         lastUsedHostName:
@@ -327,7 +404,7 @@ export class PoolOperations {
             : (hostNames.get(account.lastUsedHostId) ?? null),
       })),
       routing: { claude, codex },
-      parent: await this.parentStatus(),
+      parent: actorUserId === "local-owner" ? await this.parentStatus() : null,
     };
   }
 
@@ -359,14 +436,26 @@ export class PoolOperations {
     threadId: string;
     bypassed: boolean;
   }> {
+    if (this.threadOwner(threadId) !== "local-owner")
+      throw new Error(
+        "Pool bypass requires the thread owner and authorized direct credentials.",
+      );
     await this.routing.setBypassed(threadId, bypassed);
 
     return { threadId, bypassed };
   }
 
-  async hasUsableEnabledAccount(provider: PoolProvider): Promise<boolean> {
+  async hasUsableEnabledAccount(
+    provider: PoolProvider,
+    actorUserId = "local-owner",
+  ): Promise<boolean> {
     for (const account of await this.accounts.listRoutable()) {
-      if (!account.enabled || account.provider !== provider) continue;
+      if (
+        !canUseAccount(account, actorUserId) ||
+        !account.enabled ||
+        account.provider !== provider
+      )
+        continue;
 
       try {
         await this.accounts.readSecret(account);

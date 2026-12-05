@@ -1,3 +1,4 @@
+import { requirePoolOwner } from "./access.js";
 import type {
   PluginApi,
   ExperimentalPluginRpcHandlerContext,
@@ -29,9 +30,14 @@ export function registerWorkflowService(
   const authorized = (
     context: ExperimentalPluginRpcHandlerContext,
     providerId: string,
-  ) =>
-    context.experimental_caller.kind === "plugin" &&
-    context.experimental_caller.pluginId === `provider-${providerId}`;
+  ) => {
+    requirePoolOwner(context);
+
+    return (
+      context.experimental_caller.kind === "plugin" &&
+      context.experimental_caller.pluginId === `provider-${providerId}`
+    );
+  };
 
   const denial = {
     code: "caller_not_allowed" as const,

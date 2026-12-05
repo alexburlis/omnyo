@@ -6,10 +6,10 @@ import { experimental_providerUsageSourceV1 } from "@omnyo/plugin-sdk/provider-u
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { zstdCompressSync } from "node:zlib";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import {
   createCleanupStack,
   createDeferred,
-  createFakePluginHost,
   createTempDirTracker,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1133,10 +1133,7 @@ describe("Account Pool plugin", () => {
       host.harness.behavior.resolveProviderEnvHealth("codex", {
         hostId: "host-one",
       }),
-    ).resolves.toEqual({
-      label: "Proxied",
-      statusMessage: "Credentials are provided by the Account Pooler hub.",
-    });
+    ).resolves.toBeNull();
 
     const httpResponse = await fetchPool(host, "POST", "/v1/responses", {
       headers: {
@@ -2011,10 +2008,7 @@ describe("Account Pool plugin", () => {
       fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
         hostId: "host-one",
       }),
-    ).resolves.toEqual({
-      label: "Proxied",
-      statusMessage: "Credentials are provided by the Account Pooler hub.",
-    });
+    ).resolves.toBeNull();
 
     const secondToken = await resolveToken(
       fixture.host,
@@ -5046,7 +5040,10 @@ describe("Account Pool plugin", () => {
 
                 expect(child.status).toBe(200);
                 await child.text();
-                expect(attempts).toEqual(["sk-first", "sk-second"]);
+                expect(attempts).toEqual([
+                  "sk-first",
+                  reason === "other host" ? "sk-first" : "sk-second",
+                ]);
               } finally {
                 await held.body?.cancel();
               }
@@ -5123,7 +5120,10 @@ describe("Account Pool plugin", () => {
         const codex = forkRequest("codex-fork", "unrelated-session", null);
 
         const held = [
-          await postPool(fixture, "/v1/messages", { body: claude.body }),
+          await postPool(fixture, "/v1/messages", {
+            key: await resolveToken(fixture.host),
+            body: claude.body,
+          }),
           await fetchPool(fixture, "POST", "/v1/responses", {
             headers: { ...authHeaders(fixture.key), ...codex.headers },
             body: codex.body,
@@ -5259,13 +5259,13 @@ describe("Account Pool plugin", () => {
           await rpc(fixture, "account.enable", {
             id: fixture.account.id,
           });
-          expect(await send(fixture.key, "{}", {})).toBe(keyFor("sk-second"));
+          expect(await send(fixture.key, "{}", {})).toBe(keyFor("sk-first"));
           now += 64 * 60 * 1_000;
           expect(await send(fixture.key, body)).toBe(keyFor("sk-first"));
           now += 2 * 60 * 1_000;
           expect(await send(fixture.key, body)).toBe(keyFor("sk-first"));
           now += 66 * 60 * 1_000;
-          expect(await send(fixture.key, body)).toBe(keyFor("sk-second"));
+          expect(await send(fixture.key, body)).toBe(keyFor("sk-first"));
         } finally {
           await held.body?.cancel();
         }
@@ -5718,8 +5718,13 @@ describe("Account Pool plugin", () => {
       if (codexSecond === undefined)
         throw new Error("Missing second Codex account.");
 
+      const claudeToken = await resolveToken(fixture.host);
+
       const sendClaude = () =>
-        postPool(fixture, "/v1/messages", { body: claudeBody(sessionId) });
+        postPool(fixture, "/v1/messages", {
+          key: claudeToken,
+          body: claudeBody(sessionId),
+        });
 
       const sendCodex = () =>
         fetchPool(fixture, "POST", "/v1/responses", {
@@ -5985,7 +5990,7 @@ describe("Account Pool plugin", () => {
       },
     });
 
-    const second = accountSchema.parse(
+    accountSchema.parse(
       await addExistingAccount(fixture, "codex", {
         label: "second",
         priority: 200,
@@ -6015,13 +6020,10 @@ describe("Account Pool plugin", () => {
     }
 
     const responses = await Promise.all(requests);
-    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(responses.map((response) => response.status)).toEqual([403, 200]);
     await Promise.all(responses.map((response) => response.text()));
     expect(refreshes).toEqual(["refresh-1", "refresh-2"]);
-    expect(authorizations).toEqual([
-      "Bearer new-refresh-2",
-      "Bearer new-refresh-1",
-    ]);
+    expect(authorizations).toEqual(["Bearer new-refresh-2"]);
   });
 
   describe.each<{ provider: "claude" | "codex"; route: string }>([
@@ -7415,7 +7417,7 @@ it("stops fanning out across pooled accounts and backs off per provider on host-
   expect(attempts).toEqual(["sk-first"]);
 
   const codexResponse = await fetchPool(fixture, "POST", "/v1/responses", {
-    headers: authHeaders(fixture.key),
+    headers: authHeaders((await resolveCodexToken(fixture.host)).token),
     body: "{}",
   });
 
@@ -7704,7 +7706,7 @@ it("publishes an empty shared usage group before any accounts or settings are co
 });
 
 describe("Account Pool nested proxy", () => {
-  const PARENT_TOKEN = "vqMIj4xUiI3PyvKS2SllSKHsOfxLF_sAZwzNAAvV9TQ";
+  const PARENT_TOKEN = `run1.${Buffer.from(JSON.stringify({ actorUserId: "local-owner", hostId: "parent-host", provider: "claude", sessionId: "parent-thread", expiresAt: 9007199254740991 })).toString("base64url")}.${"A".repeat(43)}`;
 
   interface ParentRecord {
     url: string;
@@ -7880,16 +7882,14 @@ describe("Account Pool nested proxy", () => {
       ...(args.parentMode === undefined ? {} : { parentMode: args.parentMode }),
     });
 
-    await expect(
-      host.harness.behavior.resolveProviderEnv(
-        args.provider === "claude" ? "claude-code" : "codex",
-        {
-          threadId: "thread-one",
-          projectId: "project-one",
-          hostId: "host-one",
-        },
-      ),
-    ).resolves.toEqual(neutralised(args.provider));
+    const resolving = host.harness.behavior.resolveProviderEnv(
+      args.provider === "claude" ? "claude-code" : "codex",
+      { threadId: "thread-one", projectId: "project-one", hostId: "host-one" },
+    );
+
+    if (args.provider === "codex")
+      await expect(resolving).rejects.toThrow("could not prepare");
+    else await expect(resolving).resolves.toEqual(neutralised(args.provider));
   });
 
   it("contributes self-pointing routing and the marker while proxying", async () => {

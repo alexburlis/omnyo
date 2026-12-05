@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { accountPoolConfigSchema } from "./contracts.js";
 import { createHub } from "./hub.js";
@@ -138,7 +138,13 @@ async function createStreamingPool() {
     await host.harness.lifecycle.dispose();
     await fs.rm(dataDir, { recursive: true, force: true });
   });
-  const token = await hubTokens.forHost("synthetic-host");
+
+  const token = await hubTokens.forRun({
+    hostId: "synthetic-host",
+    actorUserId: "local-owner",
+    provider: "codex",
+    sessionId: "synthetic-thread",
+  });
 
   return {
     account,

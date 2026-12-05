@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -232,16 +232,7 @@ describe("Account Pooler logins", () => {
     ).resolves.toEqual([]);
     await expect(
       behavior.resolveProviderEnv("claude-code", threadContext("old-thread")),
-    ).resolves.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "ANTHROPIC_BASE_URL",
-          value: {
-            serverPath: expect.stringContaining("/retired-claude-pool"),
-          },
-        }),
-      ]),
-    );
+    ).rejects.toThrow("could not prepare");
 
     const retired = await behavior.fetchHttp(
       "POST",
@@ -354,38 +345,18 @@ describe("Account Pooler logins", () => {
     ).toBeNull();
     await host.api.storage.kv.set("retry-route:old-api-thread", "claude");
 
-    const proven = await behavior.resolveProviderEnv(
-      "claude-code",
-      threadContext("old-api-thread"),
-    );
-
-    expect(proven).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "ANTHROPIC_BASE_URL",
-          value: { serverPath: "/api/v1/plugins/account-pool/http" },
-        }),
-      ]),
-    );
+    await expect(
+      behavior.resolveProviderEnv(
+        "claude-code",
+        threadContext("old-api-thread"),
+      ),
+    ).rejects.toThrow("could not prepare");
     expect(await host.api.storage.kv.get("retry-route:old-api-thread")).toBe(
-      "claude-api-key",
+      "claude",
     );
-
-    const ambiguous = await behavior.resolveProviderEnv(
-      "claude-code",
-      threadContext("old-thread"),
-    );
-
-    expect(ambiguous).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "ANTHROPIC_BASE_URL",
-          value: {
-            serverPath: expect.stringContaining("/retired-claude-pool"),
-          },
-        }),
-      ]),
-    );
+    await expect(
+      behavior.resolveProviderEnv("claude-code", threadContext("old-thread")),
+    ).rejects.toThrow("could not prepare");
     await behavior.callRpc("bypass.set", {
       threadId: "old-thread",
       bypassed: true,
@@ -425,48 +396,15 @@ describe("Account Pooler logins", () => {
     const behavior = host.harness.behavior;
     const before = fetch.mock.calls.length;
 
-    const historical = await behavior.resolveProviderEnv(
-      "claude-code",
-      threadContext("old-thread"),
-    );
-
-    expect(historical).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "ANTHROPIC_BASE_URL",
-          value: {
-            serverPath: expect.stringContaining("/retired-claude-pool"),
-          },
-        }),
-      ]),
-    );
+    await expect(
+      behavior.resolveProviderEnv("claude-code", threadContext("old-thread")),
+    ).rejects.toThrow("could not prepare");
     expect(fetch.mock.calls).toHaveLength(before);
-    expect(historical).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
-          value: "",
-        }),
-        expect.objectContaining({
-          name: "ENABLE_PROMPT_CACHING_1H",
-          value: "",
-        }),
-      ]),
-    );
 
-    const current = await behavior.resolveProviderEnv(
-      "claude-code",
-      threadContext("api-thread"),
-    );
-
-    expect(current).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "ANTHROPIC_BASE_URL",
-          value: { serverPath: "/api/v1/plugins/account-pool/http" },
-        }),
-      ]),
-    );
+    await expect(
+      behavior.resolveProviderEnv("claude-code", threadContext("new-thread")),
+    ).rejects.toThrow("could not prepare");
+    expect(fetch.mock.calls).toHaveLength(before);
   });
 
   it("re-logs a Codex account in place through the device flow and refuses another workspace", async () => {

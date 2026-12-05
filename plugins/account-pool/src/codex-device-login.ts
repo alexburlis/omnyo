@@ -6,7 +6,11 @@ import {
   CHATGPT_PROFILE_CLAIM,
   codexAccessTokenExpiresAt,
 } from "./credentials.js";
-import type { AccountSummary, LoginTarget } from "./contracts.js";
+import {
+  accountSummarySchema,
+  type AccountSummary,
+  type LoginTarget,
+} from "./contracts.js";
 import { LoginTargetError } from "./operations.js";
 
 const LOGIN_SESSION_TTL_MS = 10 * 60 * 1_000;
@@ -75,6 +79,7 @@ const idTokenPayloadSchema = z
 
 interface DeviceLoginSession {
   sessionId: string;
+  actorUserId: string;
   deviceAuthId: string;
   userCode: string;
   intervalMs: number;
@@ -98,10 +103,11 @@ export interface CodexDeviceLoginOptions {
   fetch?: typeof fetch;
   now?: () => number;
   authBaseUrl?: string;
-  validateTarget: (target: LoginTarget) => Promise<void>;
+  validateTarget: (target: LoginTarget, actorUserId: string) => Promise<void>;
   saveLogin: (
     authenticated: CodexDeviceAccount,
     target: LoginTarget,
+    actorUserId: string,
   ) => Promise<AccountSummary>;
 }
 
@@ -115,7 +121,7 @@ export interface CodexDeviceLoginStart {
 
 export type CodexDeviceLoginPoll =
   | { status: "pending" }
-  | { status: "complete"; account: AccountSummary }
+  | { status: "complete"; account: z.output<typeof accountSummarySchema> }
   | { status: "error"; message: string };
 
 function expiresAt(
@@ -189,8 +195,11 @@ export class CodexDeviceLogin {
     );
   }
 
-  async start(target: LoginTarget): Promise<CodexDeviceLoginStart> {
-    await this.options.validateTarget(target);
+  async start(
+    target: LoginTarget,
+    actorUserId = "local-owner",
+  ): Promise<CodexDeviceLoginStart> {
+    await this.options.validateTarget(target, actorUserId);
     const pruneBefore = this.now();
 
     for (const [sessionId, session] of this.sessions) {
@@ -228,6 +237,7 @@ export class CodexDeviceLogin {
 
     const session: DeviceLoginSession = {
       sessionId: randomUUID(),
+      actorUserId,
       deviceAuthId: parsed.data.device_auth_id,
       userCode: parsed.data.user_code,
       intervalMs,
@@ -249,10 +259,13 @@ export class CodexDeviceLogin {
     };
   }
 
-  async poll(input: { sessionId: string }): Promise<CodexDeviceLoginPoll> {
+  async poll(
+    input: { sessionId: string },
+    actorUserId = "local-owner",
+  ): Promise<CodexDeviceLoginPoll> {
     const session = this.sessions.get(input.sessionId);
 
-    if (session === undefined) {
+    if (session === undefined || session.actorUserId !== actorUserId) {
       return {
         status: "error",
         message: "Login session was not found. Start again.",
@@ -364,7 +377,11 @@ export class CodexDeviceLogin {
 
       this.deleteSession(session.sessionId);
 
-      return await this.exchange(parsed.data, session.target);
+      return await this.exchange(
+        parsed.data,
+        session.target,
+        session.actorUserId,
+      );
     } catch {
       if (this.now() < session.expiresAt) return { status: "pending" };
       this.deleteSession(session.sessionId);
@@ -383,7 +400,10 @@ export class CodexDeviceLogin {
     return Math.max(0, session.nextPollAt - this.now());
   }
 
-  cancel(input: { sessionId: string }): boolean {
+  cancel(input: { sessionId: string }, actorUserId = "local-owner"): boolean {
+    if (this.sessions.get(input.sessionId)?.actorUserId !== actorUserId)
+      return false;
+
     return this.deleteSession(input.sessionId);
   }
 
@@ -415,6 +435,7 @@ export class CodexDeviceLogin {
   private async exchange(
     authorized: z.infer<typeof deviceTokenResponseSchema>,
     target: LoginTarget,
+    actorUserId: string,
   ): Promise<CodexDeviceLoginPoll> {
     const response = await this.fetch(`${this.authBaseUrl}/oauth/token`, {
       method: "POST",
@@ -465,9 +486,13 @@ export class CodexDeviceLogin {
           expiresAt: codexAccessTokenExpiresAt(parsed.data.access_token),
         },
         target,
+        actorUserId,
       );
 
-      return { status: "complete", account };
+      return {
+        status: "complete",
+        account: accountSummarySchema.parse(account),
+      };
     } catch (error) {
       return {
         status: "error",

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFakePluginHost } from "./fixtures/owner-host.js";
 import {
-  createFakePluginHost,
   experimental_threadIndicatorCases,
   makeHostResponse,
   makeThreadResponse,

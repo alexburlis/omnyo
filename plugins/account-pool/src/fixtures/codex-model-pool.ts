@@ -152,7 +152,10 @@ export async function createPool(
     ),
     quotas: new QuotaStore(database),
     affinity: new PoolAffinityStore(database),
-    hubTokens: new HubTokenStore(host.api.experimental_secrets, now),
+    hubTokens: new HubTokenStore(
+      host.api.experimental_secrets,
+      () => 1_800_000_000_000,
+    ),
   });
 
   const initial = stores();
@@ -364,7 +367,13 @@ export async function createPool(
     await host.harness.lifecycle.dispose();
     await fs.rm(dataDir, { recursive: true, force: true });
   });
-  const hubCredential = await initial.hubTokens.forHost("synthetic-host");
+
+  const hubCredential = await initial.hubTokens.forRun({
+    hostId: "synthetic-host",
+    actorUserId: "local-owner",
+    provider: "codex",
+    sessionId: "synthetic-thread",
+  });
 
   const id = (name: string) => {
     const value = ids.get(name);

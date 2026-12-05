@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { readPoolRunIdentity } from "./store.js";
+import type { PoolProvider } from "./contracts.js";
 import {
   poolAvailabilitySchema,
   UNAVAILABLE_POOL,
@@ -45,11 +47,30 @@ const parentUrlSchema = z.string().refine((value) => {
   }
 }, "Must be an HTTP or HTTPS URL.");
 
-const parentTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+const parentTokenSchema = z
+  .string()
+  .refine(
+    (value) =>
+      /^[A-Za-z0-9_-]{43}$/u.test(value) || readPoolRunIdentity(value) !== null,
+  );
 
 export interface ParentPool {
   baseUrl: string;
   token: string;
+}
+
+export function parentAllowsActor(
+  parent: ParentPool,
+  actorUserId: string,
+  provider: PoolProvider,
+): boolean {
+  const identity = readPoolRunIdentity(parent.token);
+
+  return (
+    identity !== null &&
+    identity.actorUserId === actorUserId &&
+    identity.provider === provider
+  );
 }
 
 export function readParentPool(

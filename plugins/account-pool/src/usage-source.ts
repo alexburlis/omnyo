@@ -1,3 +1,4 @@
+import { requirePoolOwner } from "./access.js";
 import { type PluginApi } from "@omnyo/plugin-sdk";
 import { isLegacyClaudeAccount, type AccountSummary } from "./contracts.js";
 import type { AccountPoolHub } from "./hub.js";
@@ -71,7 +72,8 @@ export function registerUsageSource(
   api.rpc.register(
     usageSourceRpcContract,
     {
-      async [usageListMethod]() {
+      async [usageListMethod](_input, context) {
+        requirePoolOwner(context);
         const { accounts } = await hub.status();
 
         return {
@@ -90,7 +92,9 @@ export function registerUsageSource(
             })),
         };
       },
-      async [usageFetchMethod]({ resourceId, refresh }) {
+      async [usageFetchMethod]({ resourceId, refresh }, context) {
+        requirePoolOwner(context);
+
         if (
           !(await hub.status()).accounts.some(
             (account) =>

@@ -870,6 +870,9 @@ describe("requestHeaders", () => {
       }),
       {
         id: ACCOUNT_ID,
+        ownerUserId: "local-owner",
+        audience: "personal",
+        allowedUserIds: [],
         provider: "codex",
         kind: "oauth",
         label: "codex",

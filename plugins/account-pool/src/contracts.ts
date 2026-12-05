@@ -137,6 +137,11 @@ export type LimitWindow = z.infer<typeof limitWindowSchema>;
 export const accountSchema = z
   .object({
     id: z.string().uuid(),
+    ownerUserId: z.string().min(1).default("local-owner"),
+    audience: z
+      .enum(["personal", "restricted", "workspace"])
+      .default("personal"),
+    allowedUserIds: z.array(z.string().min(1)).default([]),
     provider: providerSchema,
     kind: accountKindSchema,
     label: z.string().min(1),
@@ -154,6 +159,18 @@ export const accountSchema = z
   .strict();
 
 export type Account = z.infer<typeof accountSchema>;
+
+export function canUseAccount(
+  account: Pick<Account, "ownerUserId" | "audience" | "allowedUserIds">,
+  actorUserId: string,
+): boolean {
+  return (
+    account.ownerUserId === actorUserId ||
+    account.audience === "workspace" ||
+    (account.audience === "restricted" &&
+      account.allowedUserIds.includes(actorUserId))
+  );
+}
 
 export const CLAUDE_POOL_LOGIN_RETIRED =
   "Claude subscription sign-in in Account Pooler has been retired. Sign in directly in Claude Code or add an Anthropic API key.";
@@ -290,7 +307,16 @@ export const accountSummarySchema = accountSchema.extend({
   status: z.enum(["disabled", "ready", "held", "exhausted", "error"]),
 });
 
-export type AccountSummary = z.infer<typeof accountSummarySchema>;
+export type StoredAccountSummary = z.output<typeof accountSummarySchema>;
+
+export type AccountSummary = Omit<
+  StoredAccountSummary,
+  "ownerUserId" | "audience" | "allowedUserIds"
+> &
+  Pick<
+    z.input<typeof accountSchema>,
+    "ownerUserId" | "audience" | "allowedUserIds"
+  >;
 
 export const hubTokenSummarySchema = z
   .object({
@@ -335,7 +361,11 @@ export const statusSchema = z
   })
   .strict();
 
-export type PoolStatus = z.infer<typeof statusSchema>;
+export type StoredPoolStatus = z.output<typeof statusSchema>;
+
+export type PoolStatus = Omit<StoredPoolStatus, "accounts"> & {
+  accounts: AccountSummary[];
+};
 
 export const routedThreadStatusListSchema = z.array(routedThreadStatusSchema);
 
@@ -343,11 +373,16 @@ export const statusReportSchema = statusSchema
   .extend({ routedThreadsWithoutLocalLogin: routedThreadStatusListSchema })
   .strict();
 
-export type PoolStatusReport = z.infer<typeof statusReportSchema>;
+export type PoolStatusReport = Omit<
+  z.output<typeof statusReportSchema>,
+  "accounts"
+> & { accounts: AccountSummary[] };
 
 export const accountAddInputSchema = z
   .object({
     provider: providerSchema,
+    audience: accountSchema.shape.audience.optional(),
+    allowedUserIds: accountSchema.shape.allowedUserIds.optional(),
     apiKey: z
       .string()
       .trim()
@@ -403,6 +438,14 @@ export const codexLoginPollSchema = z.discriminatedUnion("status", [
 
 export const accountIdInputSchema = z
   .object({ id: z.string().uuid() })
+  .strict();
+
+export const accountAccessInputSchema = z
+  .object({
+    accountId: z.string().uuid(),
+    audience: accountSchema.shape.audience,
+    allowedUserIds: accountSchema.shape.allowedUserIds,
+  })
   .strict();
 
 export const accountPriorityInputSchema = z

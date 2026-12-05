@@ -69,6 +69,9 @@ function jwt(payload: object): string {
 function summary(account: CodexDeviceAccount): AccountSummary {
   return {
     id: "11111111-1111-4111-8111-111111111111",
+    ownerUserId: "local-owner",
+    audience: "personal",
+    allowedUserIds: [],
     provider: "codex",
     kind: "oauth",
     label: account.label,
@@ -223,36 +226,53 @@ describe("Codex device login", () => {
     });
 
     const added: CodexDeviceAccount[] = [];
+    const savedActors: string[] = [];
 
     const login = new CodexDeviceLogin({
       authBaseUrl,
       now: () => now,
       validateTarget: async () => {},
-      saveLogin: async (account) => {
+      saveLogin: async (account, _target, actorUserId) => {
         added.push(account);
+        savedActors.push(actorUserId);
 
         return summary(account);
       },
     });
 
-    const started = await login.start(NEW_ACCOUNT);
+    const started = await login.start(NEW_ACCOUNT, "user-a");
+    expect(
+      await login.poll({ sessionId: started.sessionId }, "user-b"),
+    ).toMatchObject({ status: "error" });
+    expect(login.cancel({ sessionId: started.sessionId }, "user-b")).toBe(
+      false,
+    );
+    expect(polls).toBe(0);
     expect(started).toMatchObject({
       verificationUri: `${authBaseUrl}/codex/device`,
       userCode: "USER-SECRET",
       intervalMs: 5_000,
       expiresAt: Date.parse("2026-09-04T12:10:00Z"),
     });
-    expect(await login.poll({ sessionId: started.sessionId })).toEqual({
+    expect(
+      await login.poll({ sessionId: started.sessionId }, "user-a"),
+    ).toEqual({
       status: "pending",
     });
     expect(polls).toBe(0);
     now += 5_000;
-    expect(await login.poll({ sessionId: started.sessionId })).toEqual({
+    expect(
+      await login.poll({ sessionId: started.sessionId }, "user-a"),
+    ).toEqual({
       status: "pending",
     });
     expect(polls).toBe(1);
     now += 5_000;
-    const completed = await login.poll({ sessionId: started.sessionId });
+
+    const completed = await login.poll(
+      { sessionId: started.sessionId },
+      "user-a",
+    );
 
     expect(completed).toMatchObject({
       status: "complete",
@@ -261,6 +281,7 @@ describe("Codex device login", () => {
         email: "codex@example.com",
       },
     });
+    expect(savedActors).toEqual(["user-a"]);
     expect(added).toEqual([
       expect.objectContaining({
         accountId: "chatgpt-account-1",

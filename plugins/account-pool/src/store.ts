@@ -1,5 +1,6 @@
 import {
   createHash,
+  createHmac,
   randomBytes,
   randomUUID,
   timingSafeEqual,
@@ -42,6 +43,8 @@ const ACCOUNT_SECRETS_DIRECTORY = "accounts/";
 
 const HUB_TOKEN_PREFIX = `${ACCOUNT_SECRETS_DIRECTORY}hub-token-`;
 
+const RUN_SIGNING_SECRET_NAME = "run-capability-signing-v1";
+
 const HUB_TOKEN_GRACE_MS = 10 * 60 * 1_000;
 
 const HUB_TOKEN_LAST_USED_PERSIST_MS = 60 * 1_000;
@@ -65,6 +68,35 @@ function refreshTokenFingerprint(refreshToken: string): string {
 }
 
 const tokenValueSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+
+export const poolRunIdentitySchema = z
+  .object({
+    actorUserId: z.string().min(1),
+    hostId: z.string().min(1),
+    provider: providerSchema,
+    sessionId: z.string().min(1),
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+
+export type PoolRunIdentity = z.infer<typeof poolRunIdentitySchema>;
+
+export function readPoolRunIdentity(token: string): PoolRunIdentity | null {
+  const parts = token.split(".");
+
+  if (parts.length !== 3 || parts[0] !== "run1" || !parts[1] || !parts[2])
+    return null;
+
+  try {
+    const result = poolRunIdentitySchema.safeParse(
+      JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")),
+    );
+
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
 
 const priorHubTokenSchema = z
   .object({
@@ -123,7 +155,17 @@ export class AccountStore {
   }
 
   async add(
-    input: Omit<Account, "id" | "createdAt" | "lastUsedAt" | "lastUsedHostId">,
+    input: Omit<
+      Account,
+      | "id"
+      | "createdAt"
+      | "lastUsedAt"
+      | "lastUsedHostId"
+      | "ownerUserId"
+      | "audience"
+      | "allowedUserIds"
+    > &
+      Partial<Pick<Account, "ownerUserId" | "audience" | "allowedUserIds">>,
     secret: AccountSecret,
   ): Promise<Account> {
     return this.serialized(async () => {
@@ -177,6 +219,15 @@ export class AccountStore {
     return this.update(id, (account) => ({ ...account, priority }));
   }
 
+  async setAccess(
+    id: string,
+    access: Pick<Account, "audience" | "allowedUserIds">,
+  ): Promise<Account | null> {
+    return this.update(id, (account) =>
+      accountSchema.parse({ ...account, ...access }),
+    );
+  }
+
   async setSubscriptionType(
     id: string,
     subscriptionType: string,
@@ -184,12 +235,17 @@ export class AccountStore {
     return this.update(id, (account) => ({ ...account, subscriptionType }));
   }
 
-  async reorder(provider: PoolProvider, accountIds: string[]): Promise<void> {
+  async reorder(
+    provider: PoolProvider,
+    accountIds: string[],
+    actorUserId = "local-owner",
+  ): Promise<void> {
     return this.serialized(async () => {
       const accounts = await this.list();
 
       const current = accounts.filter(
-        (account) => account.provider === provider,
+        (account) =>
+          account.provider === provider && account.ownerUserId === actorUserId,
       );
 
       const positions = new Map(accountIds.map((id, index) => [id, index]));
@@ -396,6 +452,7 @@ export class HubTokenStore {
   private readonly tokens = new Map<string, StoredHubToken>();
   private readonly persistedLastUsedAt = new Map<string, number | null>();
   private initialization: Promise<void> | null = null;
+  private signingSecret: string | null = null;
 
   constructor(
     private readonly secrets: PluginSecrets,
@@ -408,6 +465,15 @@ export class HubTokenStore {
   }
 
   private async load(): Promise<void> {
+    const existing = await this.secrets.get(RUN_SIGNING_SECRET_NAME);
+    this.signingSecret =
+      existing === undefined
+        ? randomBytes(32).toString("base64url")
+        : tokenValueSchema.parse(existing);
+
+    if (existing === undefined)
+      await this.secrets.set(RUN_SIGNING_SECRET_NAME, this.signingSecret);
+
     for (const name of await this.secrets.list(HUB_TOKEN_PREFIX)) {
       if (!name.endsWith(".json")) continue;
       const value = await this.secrets.get(name);
@@ -432,6 +498,70 @@ export class HubTokenStore {
 
       return created.value;
     });
+  }
+
+  async forRun(input: Omit<PoolRunIdentity, "expiresAt">): Promise<string> {
+    const key = await this.forHost(input.hostId);
+
+    const identity = poolRunIdentitySchema.parse({
+      ...input,
+      expiresAt:
+        Math.floor(this.now() / 3600000) * 3600000 + 24 * 60 * 60 * 1000,
+    });
+
+    const body = Buffer.from(JSON.stringify(identity)).toString("base64url");
+
+    return `run1.${body}.${this.signRun(body, key)}`;
+  }
+
+  async authenticateRun(
+    presented: string | null,
+  ): Promise<PoolRunIdentity | null> {
+    if (presented === null) return null;
+    const identity = readPoolRunIdentity(presented);
+
+    if (identity === null || identity.expiresAt <= this.now()) return null;
+    await this.initialize();
+    const stored = this.read(identity.hostId);
+
+    if (stored === null) return null;
+    const [, body, signature] = presented.split(".");
+
+    if (!body || !signature || !tokenValueSchema.safeParse(signature).success)
+      return null;
+
+    const keys = [
+      stored.value,
+      ...stored.previous
+        .filter((value) => value.expiresAt > this.now())
+        .map((value) => value.value),
+    ];
+
+    const matched = keys.find((key) => {
+      const actual = Buffer.from(signature);
+      const expected = Buffer.from(this.signRun(body, key));
+
+      return (
+        actual.byteLength === expected.byteLength &&
+        timingSafeEqual(actual, expected)
+      );
+    });
+
+    return matched !== undefined &&
+      (await this.authenticate(matched)) === identity.hostId
+      ? identity
+      : null;
+  }
+
+  private signRun(body: string, hostToken: string): string {
+    if (this.signingSecret === null)
+      throw new Error("Account Pooler signing is not initialized.");
+
+    const key = createHmac("sha256", this.signingSecret)
+      .update(hostToken)
+      .digest();
+
+    return createHmac("sha256", key).update(body).digest("base64url");
   }
 
   async rotate(hostId: string): Promise<HubTokenSummary> {
