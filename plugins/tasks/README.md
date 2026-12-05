@@ -1,9 +1,10 @@
 # Tasks
 
-Tasks is a Linear-style tracker inside Omnyo for planning work, delegating it to
-agents, and keeping the task record connected to the threads doing the work.
-It provides projects and folders, task keys, statuses and priorities, labels,
-subtasks, Markdown comments, attachments, agent presets, and a full CLI.
+The Tasks plugin opens **Work**, where the team can see running chats, pull
+requests, recent merges, and releases on a board or a list. Use **Me** for your
+items, **Needs my review** for GitHub review requests, and **Everyone** for the
+whole team's work. **All tasks** opens the tracker with projects, folders,
+priorities, labels, subtasks, comments, and attachments.
 
 ## Install
 
@@ -13,14 +14,46 @@ Install Tasks from the official plugins that Omnyo includes:
 omnyo plugin install tasks
 ```
 
-The plugin adds the Tasks sidebar panel, the `omnyo tasks` command, and an agent
-skill that teaches workers how to report progress back to tasks.
+The plugin adds the Work panel, the owner-only `omnyo tasks` command, and a
+skill for agents working on tracked items.
+
+## How Work tracks progress
+
+| Stage            | Evidence                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| Backlog or To do | The task's stored status before active work.                                                                 |
+| In progress      | A running linked chat, a linked branch, or a draft pull request.                                             |
+| In review        | An open pull request that is ready for review.                                                               |
+| Merged           | A merged pull request or a task marked done. The board shows the last seven days.                            |
+| Live             | A successful deployment after the merge that includes the merge commit. The board shows the last seven days. |
+
+Changing status by hand takes precedence over evidence. Choose **Follow
+evidence** in the Work detail to resume automatic status updates.
+
+Work reads pull requests, checks, review requests, and deployments using `gh`
+on the machine running the Omnyo server. Install GitHub CLI there and sign in
+with `gh auth login`. The owner can approve repositories for Work and connect
+a GitHub repository and environment as each project's deploy source. A project
+without a deploy source stops at Merged. Work shows when a repository is
+awaiting approval, GitHub CLI is missing or signed out, a status check is
+unavailable, or a merge is waiting for a release. **Needs my review** matches
+requests using your GitHub username when Omnyo knows it.
+
+## Team access
+
+Team members can read Work items, comments, attachments, and linked chat titles.
+They can create and update items, change owners, comment, link pull requests,
+download attachments, and open their own linked chats. Deleting an item or
+removing an attachment requires workspace ownership or authorship of that item
+or attachment. Only the workspace owner can upload attachments, manage projects
+and presets, delegate from Work, notify agents from comments, approve
+repositories, and configure deploy sources.
 
 ## Quick start
 
-Install the plugin with `omnyo plugin install tasks`. Then use the `omnyo tasks` CLI
-to create a tracker project. Link it to the Omnyo project where delegated agents
-will run:
+As the workspace owner, run the `omnyo tasks` CLI on the Omnyo server machine
+to create a tracker project and link it to the Omnyo project where delegated
+agents will run.
 
 ```sh
 omnyo tasks project create \
@@ -44,10 +77,11 @@ When the CLI runs inside a linked Omnyo project, `create` and `list` infer the
 tracker project, so `--project` can be omitted. Task keys are case-insensitive
 at the CLI boundary. You can also delegate from a task's **Delegate** menu,
 choose or create presets under **Manage → Presets**, and type `@` in the Omnyo
-composer to send a task mention to an agent.
+composer to send a task mention to an agent. Agents in members' chats link their
+work through `work_link_chat`.
 
-The comment composer shows a **Notify last responding agent** switch. When the
-task has an agent reply, leave it on to send the new comment to the thread that
+The owner's comment composer shows a **Notify last responding agent** switch.
+When the task has an agent reply, leave it on to send the new comment to the thread that
 authored the latest reply, resuming that thread when it is idle. Turn it off to
 keep the comment in Tasks only. If no agent has replied, the disabled control
 says so explicitly. Agents and scripts can use the same behavior with
@@ -123,19 +157,19 @@ comments, preset instructions, and a report-back contract. Its installed Tasks
 skill tells it to inspect the task, leave substantive milestone comments,
 attach artifacts, and move completed work to `in_review`.
 
-If work begins outside the Delegate action, the agent can associate its current
-thread with `omnyo tasks attach KEY`. The inverse is `omnyo tasks detach KEY
-[--thread <id>]`, and each thread card on the task page has a detach control;
-use either to drop a thread that died or moved on to other work. The task
-page and `omnyo tasks threads` list live threads before completed or failed ones,
-newest first.
+If work begins outside the Delegate action, the agent can link its current chat
+with `work_link_chat`. Call `work_unlink_chat` when the chat stops working on
+the item. The server owner can also use `omnyo tasks attach KEY` and `omnyo tasks
+detach KEY`. The task page and `omnyo tasks threads` list live threads before
+completed or failed ones, newest first.
 
 ## Task mentions
 
-Type `@` in the Omnyo composer and select **Tasks** to search by task key or title.
+As the workspace owner, type `@` in the Omnyo composer and select **Tasks** to
+search by task key or title.
 Sending the mention gives the agent the task's description, status, priority,
-labels, subtasks, attachments, recent comments, attached threads, and CLI
-action contract as context. Tasks linked to the current Omnyo project rank first.
+labels, subtasks, attachments, recent comments, attached threads, and Work tool
+instructions. Tasks linked to the current Omnyo project rank first.
 
 Inside a task description or comment, `@` also inserts a task pill. These
 references are stored in Markdown as `[PROD-1](bbtask://PROD-1)`, so they remain

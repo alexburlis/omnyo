@@ -1,6 +1,8 @@
-Delegation presets are user-defined; Tasks ships with none. Before dispatching
-work, use `omnyo tasks preset list` and create a preset if the required one does
-not already exist. Dispatch requires an existing preset.
+Only the workspace owner can delegate from Work or manage delegation presets.
+Agents in members' chats use `work_link_chat` from inside their own chat.
+
+Dispatch requires a user-defined preset. As the owner, run `omnyo tasks preset
+list` on the Omnyo server machine and create a preset if you need one.
 
 Create or update the same execution selection exposed in the Tasks UI with
 `--provider`, `--model`, `--reasoning`, and optional

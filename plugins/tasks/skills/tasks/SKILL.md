@@ -5,13 +5,24 @@ description: "Work on or manage records in Omnyo Tasks, including task keys such
 
 # Tasks
 
-Use the `omnyo tasks` CLI to understand the assigned task, keep its record useful,
-and report the outcome where the work is tracked.
+Read the assigned Work item and link the chat doing the work. The `omnyo tasks`
+CLI is available to the workspace owner on the Omnyo server machine. Agents in
+members' chats use the Work tools for reading items and linking their own chat.
 
 For task dispatch and execution presets, read
 [references/delegation.md](references/delegation.md).
 
-## Work a task
+## Link your chat to Work
+
+- Call `work_get_item` with `taskKey` to read the item, its owner and stage,
+  recent comments, and pull requests.
+- Call `work_link_chat` with `taskKey` when this chat starts work on the item.
+  Call it again with `branch` or `pullRequestUrl` when those exist. Repeated
+  calls update the same link.
+- Call `work_unlink_chat` with `taskKey` when this chat should stop appearing on
+  the item, for example when handing off or switching to another item.
+
+## Work a task using the owner CLI
 
 1. Find and read the task before acting:
 
@@ -82,8 +93,9 @@ For task dispatch and execution presets, read
    specific blocker, what you tried, and what would unblock it. Do not mark a
    blocked task complete.
 
-6. Delegated threads are attached automatically. If this thread was not
-   delegated from Tasks, attach it yourself so the task shows the active work:
+6. Delegated threads are linked automatically. Use the Work tools inside a chat
+   to keep that chat's link current. The owner can also attach the current
+   thread with the CLI on the server machine.
 
    ```sh
    omnyo tasks attach ABC-12
