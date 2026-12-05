@@ -336,6 +336,18 @@ export const MIGRATIONS = [
       CHECK (repo GLOB '?*/?*')
     );
   `,
+  `
+    CREATE TABLE work_needs_you_dismissals (
+      user_id TEXT NOT NULL,
+      item_key TEXT NOT NULL,
+      pr_id TEXT NOT NULL REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      reviewer_login TEXT NOT NULL COLLATE NOCASE,
+      dismissed_at TEXT NOT NULL,
+      token TEXT NOT NULL,
+      PRIMARY KEY (user_id, item_key)
+    );
+    CREATE INDEX idx_work_needs_you_dismissals_pr ON work_needs_you_dismissals(pr_id);
+  `,
 ] as const;
 
 export function initializeTasksSchema(

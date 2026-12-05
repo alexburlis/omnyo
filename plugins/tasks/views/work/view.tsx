@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_useAppNavigate,
+  experimental_useScope,
+} from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -82,6 +85,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const providerNames = useHostProviderNames();
   const navigation = useTasksNavigation();
   const navigate = experimental_useAppNavigate();
+  const { projectId: appProjectId } = experimental_useScope();
   const viewer = useWorkSession();
   const session = viewer.data;
   const now = useNowTick();
@@ -98,7 +102,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
     who: route.who,
     view: route.view,
     projectId: route.projectId,
-    appProjectId: null,
+    appProjectId,
     earlierStages: route.earlier,
   });
 

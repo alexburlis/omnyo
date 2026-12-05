@@ -181,6 +181,12 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
     sidebarOpenTaskCount: null,
     sidebarSummary: null,
     workSession: null,
+    listWorkReviewAttention: {},
+    dismissNeedsYou: { key: "review:github:example/work#1:usr_priya" },
+    restoreNeedsYou: {
+      key: "review:github:example/work#1:usr_priya",
+      token: "test",
+    },
     setWorkStatusSource: { taskId: task.id, source: "derived" },
     linkPullRequest: {
       taskId: task.id,
@@ -231,6 +237,7 @@ function snapshot(seed: Awaited<ReturnType<typeof setup>>) {
       "attachments",
       "task_threads",
       "work_pull_requests",
+      "work_needs_you_dismissals",
       "work_repositories",
       "work_deploy_sources",
       "work_pr_deploys",
@@ -248,7 +255,7 @@ describe("Work access through the fake plugin host", () => {
     const inputs = rpcInputs(seed);
     const contracts = { ...tasksRpcContract, ...delegationRpcContract };
 
-    expect(seed.harness.registrations.rpcMethods).toHaveLength(53);
+    expect(seed.harness.registrations.rpcMethods).toHaveLength(56);
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );
@@ -365,6 +372,36 @@ describe("Work access through the fake plugin host", () => {
   )("permits a valid member call to %s", async (method) => {
     const seed = await setup();
     const inputs: Record<string, unknown> = rpcInputs(seed);
+
+    if (method === "dismissNeedsYou") {
+      const pr = seed.store.work.upsertPullRequest({
+        repo: "example/work",
+        number: 1,
+        url: "https://github.com/example/work/pull/1",
+      });
+
+      seed.store.work.approveRepository(
+        pr.repo,
+        "owner_approved",
+        OWNER.userId,
+        new Date().toISOString(),
+      );
+      seed.store.work.linkPullRequest({
+        prId: pr.id,
+        taskId: seed.task.id,
+        source: "manual",
+        threadId: null,
+        linkedByUserId: OWNER.userId,
+      });
+      seed.store.database
+        .prepare("UPDATE work_pull_requests SET state = 'open' WHERE id = ?")
+        .run(pr.id);
+      seed.store.work.replaceReviewRequests(
+        pr.id,
+        [{ kind: "user", login: "priya-s", requestedAt: null }],
+        new Date().toISOString(),
+      );
+    }
 
     await expect(
       asUser(seed.harness, PRIYA).call(method, inputs[method]),

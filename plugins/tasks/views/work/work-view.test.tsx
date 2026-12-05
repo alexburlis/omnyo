@@ -85,7 +85,13 @@ function RouteHarness({ subPath }: { subPath: string }) {
   );
 }
 
-function setup(options: { session?: WorkSession; subPath?: string } = {}) {
+function setup(
+  options: {
+    session?: WorkSession;
+    subPath?: string;
+    projectScope?: { projectId: string | null };
+  } = {},
+) {
   const session = options.session ?? WORK_SESSION;
 
   const state = {
@@ -107,13 +113,35 @@ function setup(options: { session?: WorkSession; subPath?: string } = {}) {
 
   const rpc = {
     workSession: () => session,
-    workSummary: () => WORK_SUMMARY,
+    workSummary: (raw: unknown) => {
+      const { appProjectId } = tasksRpcContract.workSummary.input.parse(raw);
+
+      if (appProjectId === null) return WORK_SUMMARY;
+
+      const scoped = WORK_ITEMS.filter(
+        (item) => item.appProjectId === appProjectId,
+      );
+
+      return {
+        ...WORK_SUMMARY,
+        counts: { ...WORK_SUMMARY.counts, all: scoped.length },
+        projects: WORK_SUMMARY.projects.filter((project) =>
+          scoped.some((item) => item.projectId === project.projectId),
+        ),
+      };
+    },
     listProjects: () => ({ projects }),
     listWorkItems: (raw: unknown) => {
       state.reads++;
       const filters = workLedgerFiltersSchema.parse(raw);
 
       const items = state.items.filter((item) => {
+        if (
+          filters.appProjectId !== null &&
+          item.appProjectId !== filters.appProjectId
+        )
+          return false;
+
         if (filters.projectId !== null && item.projectId !== filters.projectId)
           return false;
 
@@ -196,7 +224,7 @@ function setup(options: { session?: WorkSession; subPath?: string } = {}) {
   const slot = renderSlot(
     { component: RouteHarness },
     { subPath: options.subPath ?? "" },
-    { rpc },
+    { rpc, projectScope: options.projectScope },
   );
 
   return { slot, state };
@@ -292,6 +320,59 @@ describe("the Work app route", () => {
       expect(button.textContent).toContain(String(count));
     }
   });
+
+  it.each(["board", "list"] as const)(
+    "scopes the Work %s and sidebar as the app project changes",
+    async (layout) => {
+      const subPath = layout === "list" ? "work/all?layout=list" : "";
+      const projectScope: { projectId: string | null } = { projectId: null };
+      const { slot } = setup({ subPath, projectScope });
+      const sidebar = within(slot.getByRole("navigation", { name: "Work" }));
+
+      const omnyo = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_omn",
+      )!;
+
+      const paraspeech = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_para",
+      )!;
+
+      await slot.findByText(paraspeech.title);
+      expect(slot.getByText(omnyo.title)).toBeTruthy();
+      expect(
+        sidebar.getByRole("button", { name: "All active work 35" }),
+      ).toBeTruthy();
+
+      const select = async (projectId: string | null) => {
+        projectScope.projectId = projectId;
+        await act(async () =>
+          slot.lifecycle.rerender(<RouteHarness subPath={subPath} />),
+        );
+      };
+
+      await select("proj_omn");
+      await waitFor(() =>
+        expect(slot.queryByText(paraspeech.title)).toBeNull(),
+      );
+      expect(slot.getByText(omnyo.title)).toBeTruthy();
+
+      const scopedCount = WORK_ITEMS.filter(
+        (item) => item.appProjectId === "proj_omn",
+      ).length;
+
+      expect(
+        await sidebar.findByRole("button", {
+          name: `All active work ${scopedCount}`,
+        }),
+      ).toBeTruthy();
+
+      await select(null);
+      expect(await slot.findByText(paraspeech.title)).toBeTruthy();
+      expect(
+        await sidebar.findByRole("button", { name: "All active work 35" }),
+      ).toBeTruthy();
+    },
+  );
 
   it("sends the selected Me or Everyone scope through actual route navigation", async () => {
     const { slot } = setup();

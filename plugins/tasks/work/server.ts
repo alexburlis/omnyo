@@ -30,6 +30,12 @@ import {
 } from "./github";
 
 import {
+  dismissWorkReviewAttention,
+  listWorkReviewAttention,
+  restoreWorkReviewAttention,
+} from "./attention";
+
+import {
   buildWorkItemDetail,
   buildWorkLedger,
   buildWorkSummary,
@@ -162,7 +168,32 @@ export function createWorkServer(
     return { ...(await ghAuthStatus(gh)), checkedAt: deps.now().toISOString() };
   }
 
+  function notifyAttention(userId: string) {
+    api.realtime.publish("work:changed", {}, { userIds: [userId] });
+  }
+
   const handlers = {
+    listWorkReviewAttention(_input, actor) {
+      return { items: listWorkReviewAttention(store.database, actor) };
+    },
+    dismissNeedsYou({ key }, actor) {
+      const token = dismissWorkReviewAttention(
+        store.database,
+        actor,
+        key,
+        deps.now().toISOString(),
+      );
+
+      if (token !== null) notifyAttention(actor.userId);
+
+      return { token };
+    },
+    restoreNeedsYou({ key, token }, actor) {
+      if (restoreWorkReviewAttention(store.database, actor.userId, key, token))
+        notifyAttention(actor.userId);
+
+      return { ok: true };
+    },
     async workSession(_input, actor) {
       const roster = api.experimental_team?.listMembers() ?? [];
 

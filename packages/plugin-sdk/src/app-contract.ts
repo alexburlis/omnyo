@@ -1894,6 +1894,16 @@ export interface ExperimentalNeedsYouItem {
   /** Null or omitted for items that span projects. */
   projectId?: string | null;
   since?: number;
+  /** Shared identity for review items; Work owns a matching GitHub review. */
+  experimental_review?: {
+    repository: string;
+    number: number;
+    /** GitHub login of the requested reviewer, not the Omnyo user ID. */
+    reviewer: string;
+    source: "work" | "github";
+    /** Retain an archived Work claim until Undo or the request disappears. */
+    archived?: boolean;
+  };
   open(): void;
   /** Archive the item and return the operation that restores it. */
   dismiss(): Promise<() => void | Promise<void>>;

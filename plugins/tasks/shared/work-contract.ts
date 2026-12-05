@@ -299,12 +299,44 @@ export type WorkLedger = z.infer<typeof workLedgerSchema>;
 
 export type WorkSummary = z.infer<typeof workSummarySchema>;
 
+export const workReviewAttentionItemSchema = z.object({
+  key: z.string(),
+  repo: z.string(),
+  number: z.number().int().positive(),
+  url: z.string().url(),
+  taskKey: z.string(),
+  title: z.string(),
+  appProjectId: z.string().nullable(),
+  appProjectIds: z.array(z.string()),
+  reviewerLogin: z.string(),
+  requestedAt: z.string(),
+  dismissed: z.boolean(),
+});
+
+export type WorkReviewAttentionItem = z.infer<
+  typeof workReviewAttentionItemSchema
+>;
+
 export function createWorkRpcMethods<TaskSchema extends z.ZodType>(
   idSchema: z.ZodString,
   taskSchema: TaskSchema,
 ) {
   return defineRpcContract({
     workSession: { input: z.null(), output: workSessionSchema },
+    listWorkReviewAttention: {
+      input: z.object({}).strict(),
+      output: z.object({ items: z.array(workReviewAttentionItemSchema) }),
+    },
+    dismissNeedsYou: {
+      input: z.object({ key: z.string().min(1) }).strict(),
+      output: z.object({ token: z.string().nullable() }),
+    },
+    restoreNeedsYou: {
+      input: z
+        .object({ key: z.string().min(1), token: z.string().min(1) })
+        .strict(),
+      output: z.object({ ok: z.literal(true) }),
+    },
     setWorkStatusSource: {
       input: z
         .object({ taskId: idSchema, source: z.literal("derived") })

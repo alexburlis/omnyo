@@ -135,7 +135,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 11 });
+    ).toEqual({ count: 12 });
     expect(
       db
         .prepare(
@@ -198,7 +198,7 @@ test("pins statement hashes for v9 through v11", () => {
   ).toEqual(appliedStatementHashesV9toV11);
 });
 
-test("the previous build tolerates schema version 11", async () => {
+test("the previous build tolerates schema version 12", async () => {
   const { db, harness } = legacyFixture();
 
   try {
@@ -208,7 +208,7 @@ test("the previous build tolerates schema version 11", async () => {
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 11 });
+    ).toEqual({ count: 12 });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,

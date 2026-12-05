@@ -43,6 +43,12 @@ export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
       id: itemKey(item),
       space: "tools",
       kind: "review",
+      experimental_review: {
+        repository: item.repo.toLowerCase(),
+        number: item.number,
+        reviewer: viewer.toLowerCase(),
+        source: "github",
+      },
       title: item.title,
       description: `${item.repo} #${item.number} · Your review is requested`,
       projectId: projects.get(item.repo.toLowerCase()) ?? null,

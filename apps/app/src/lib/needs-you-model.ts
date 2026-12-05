@@ -37,6 +37,49 @@ export interface NeedsYouRow extends ExperimentalNeedsYouItem {
   details?: readonly string[];
 }
 
+function reviewIdentity(row: NeedsYouRow): string | null {
+  const review = row.experimental_review;
+
+  return row.kind === "review" && review
+    ? JSON.stringify([
+        review.repository.trim().toLowerCase(),
+        review.number,
+        review.reviewer.trim().toLowerCase(),
+      ])
+    : null;
+}
+
+function reviewPriority(row: NeedsYouRow): number {
+  const review = row.experimental_review;
+
+  return review?.source === "work" ? (review.archived ? 2 : 1) : 0;
+}
+
+export function reconcileNeedsYouReviews(
+  rows: readonly NeedsYouRow[],
+): NeedsYouRow[] {
+  const claims = new Map<string, { index: number; priority: number }>();
+
+  for (const [index, row] of rows.entries()) {
+    const identity = reviewIdentity(row);
+
+    if (identity === null) continue;
+    const priority = reviewPriority(row);
+    const current = claims.get(identity);
+
+    if (current === undefined || priority > current.priority)
+      claims.set(identity, { index, priority });
+  }
+
+  return rows.filter((row, index) => {
+    const identity = reviewIdentity(row);
+
+    if (identity === null) return true;
+
+    return claims.get(identity)?.index === index && reviewPriority(row) !== 2;
+  });
+}
+
 export function inboxNeedsYouEntries(
   snapshot: InboxSnapshot | null,
 ): InboxEntry[] {

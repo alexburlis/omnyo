@@ -3,6 +3,7 @@ import { TasksAppShell } from "./shell/app-shell.js";
 import { TasksSidebarAccessory } from "./shell/sidebar-accessory.js";
 import { TasksNavigationPanel } from "./shell/navigation-panel.js";
 import { TaskDirectiveCard, TaskEmbedPanel } from "./views/embed/index.js";
+import { useWorkBadge, useWorkNeedsYou } from "./views/work/needs-you.js";
 
 export default definePluginApp((app) => {
   app.slots.navPanel({
@@ -11,6 +12,7 @@ export default definePluginApp((app) => {
     icon: "ListTodo",
     path: "tasks",
     component: TasksAppShell,
+    experimental_useBadge: useWorkBadge,
     experimental_sidebarAccessory: TasksSidebarAccessory,
     fixedTabs: [
       {
@@ -22,6 +24,10 @@ export default definePluginApp((app) => {
         layout: "flush",
       },
     ],
+  });
+  app.slots.experimental_needsYouSource({
+    id: "work-reviews",
+    useItems: useWorkNeedsYou,
   });
   app.slots.threadPanelAction({
     id: "task",

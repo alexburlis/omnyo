@@ -19,6 +19,7 @@ import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import {
   countNeedsYou,
   inboxNeedsYouEntries,
+  reconcileNeedsYouReviews,
   NEEDS_YOU_ROUTE_PATH,
   RECENT_NOTIFICATIONS_PATH,
   type NeedsYouRow,
@@ -266,14 +267,15 @@ export function NeedsYouHost({
   );
 
   const allRows = useMemo(
-    () => [
-      ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
-        toInboxRow(entry, navigate, inbox.refresh),
-      ),
-      ...Array.from(pluginItems, ([key, items]) =>
-        items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
-      ).flat(),
-    ],
+    () =>
+      reconcileNeedsYouReviews([
+        ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
+          toInboxRow(entry, navigate, inbox.refresh),
+        ),
+        ...Array.from(pluginItems, ([key, items]) =>
+          items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
+        ).flat(),
+      ]),
     [inbox.snapshot, inbox.refresh, navigate, pluginItems],
   );
 
