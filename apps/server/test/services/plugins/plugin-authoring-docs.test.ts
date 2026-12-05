@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import type { ComponentProps } from "react";
 import * as pluginSdkApp from "@omnyo/plugin-sdk/app";
 import {
   type PluginApi,
@@ -313,9 +312,12 @@ type SlotPropsByName = {
   sidebarFooterAction: PluginSidebarFooterActionProps;
   experimental_threadList: PluginThreadListProps;
   experimental_threadHeaderAction: PluginThreadHeaderActionProps;
-  experimental_threadInfoSection: ComponentProps<
-    ExperimentalThreadInfoSectionRegistration["component"]
-  >;
+  experimental_threadInfoSection: Parameters<
+    Extract<
+      ExperimentalThreadInfoSectionRegistration["component"],
+      (props: never) => unknown
+    >
+  >[0];
   experimental_needsYouSource: Record<never, never>;
   experimental_threadCompanion: ExperimentalThreadCompanionProps;
   experimental_threadView: PluginThreadViewProps;
@@ -730,9 +732,11 @@ describe("omnyo-plugin-authoring skill", () => {
   });
 
   it("accounts for every @omnyo/plugin-sdk/app type export", () => {
-    for (const name of FRONTEND_TYPE_EXPORT_NAMES) {
-      expect(skill, `${name} is not documented in the skill`).toContain(name);
-    }
+    const missing = FRONTEND_TYPE_EXPORT_NAMES.filter(
+      (name) => !skill.includes(name),
+    );
+
+    expect(missing).toEqual([]);
   });
 
   it("accounts for every frontend testing export", () => {
@@ -742,9 +746,11 @@ describe("omnyo-plugin-authoring skill", () => {
   });
 
   it("accounts for every public backend and provider entrypoint export", () => {
-    for (const name of PUBLIC_PLUGIN_SDK_EXPORT_NAMES) {
-      expect(skill, `${name} is not documented in the skill`).toContain(name);
-    }
+    const missing = PUBLIC_PLUGIN_SDK_EXPORT_NAMES.filter(
+      (name) => !skill.includes(name),
+    );
+
+    expect(missing).toEqual([]);
   });
 
   it("keeps fake-host and distribution examples aligned with implementation", () => {

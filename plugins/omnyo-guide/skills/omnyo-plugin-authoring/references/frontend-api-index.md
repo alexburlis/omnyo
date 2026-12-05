@@ -366,6 +366,14 @@ Read the installed SDK declarations for the exact current signatures.
 - `ExperimentalProviderModelPickerProps`
 - `ExperimentalPermissionModePickerProps`
 - `NewThreadRequest`
+- `ExperimentalNewThreadPendingChat` — the `experimental_pendingChat` option
+  of `NewThreadComposerProps`, used instead of `onSubmit`. Omnyo opens a
+  provisional chat and sidebar row on Send while `spawn(request)` creates the
+  real thread in the background. Forward the request, plus plugin filing
+  fields, to `sdk.threads.spawn` and return the result. Use `onOpen` to close
+  a hosting modal synchronously before navigation, and `onError` to handle a
+  failed spawn. While mounted, the provisional chat also shows the failure
+  and recovers the user's messages to New chat.
 - `NewThreadComposerProps`
 - `ExperimentalVoiceInputTextareaProps`
 - `MarkdownProps`

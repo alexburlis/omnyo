@@ -232,6 +232,13 @@ Read the installed declarations for exact current signatures.
 - `ExperimentalPluginRpcCallerUser`
 - `experimental_getHttpCallerUser`
 - `OMNYO_HTTP_CALLER_USER_CONTEXT_KEY`
+- `ExperimentalPluginCallerSurface` — the caller surface: `"app"`, `"cli"`,
+  `"agent"`, or `"plugin"`; available as `callerSurface` in RPC handler context.
+- `experimental_getHttpCallerSurface(context)` — reads the HTTP caller surface
+  from the host-populated context; returns `"cli"` if the value is missing or
+  unrecognized.
+- `OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY` — the HTTP context key used by
+  `experimental_getHttpCallerSurface`, with the value `"omnyoPluginCallerSurface"`.
 - `ExperimentalPluginNavPanelBadge`
 - `ExperimentalPluginNavPanelSidebarProps`
 - `ExperimentalPluginPaletteItem`
