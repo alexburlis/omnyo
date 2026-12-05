@@ -44,6 +44,7 @@ export function useFollowUpComposerController({
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
     queuedMessageDraftSession,
   } = useInlineQueuedMessageEditing({
     ownerThreadId,
@@ -155,6 +156,7 @@ export function useFollowUpComposerController({
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
     promptDraft,
     currentPromptDraft,
     currentPromptDraftInput,

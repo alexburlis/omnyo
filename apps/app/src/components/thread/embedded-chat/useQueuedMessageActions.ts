@@ -23,6 +23,7 @@ import {
   type QueuedMessageReorderRequest,
 } from "@/lib/queued-message-reorder";
 import type { InlineQueuedMessageEditState } from "./useInlineQueuedMessageEditing";
+import type { BeginQueuedMessageEditSave } from "./useQueuedMessageEditHold";
 
 type QueuedMessageSendGuard = "current-head" | "exists" | "none";
 
@@ -130,6 +131,7 @@ interface UseQueuedMessageActionsArgs {
   onSendSuccess?: () => void;
   onSaveSuccess?: () => void;
   inlineEditingQueuedMessage: InlineQueuedMessageEditState | null;
+  beginQueuedMessageEditSave?: BeginQueuedMessageEditSave | undefined;
   dismissInlineQueuedMessageEditor: () => void;
   activeComposerDraftInput: PromptInput[];
 }
@@ -157,6 +159,7 @@ export function useQueuedMessageActions({
   onSendSuccess,
   onSaveSuccess,
   inlineEditingQueuedMessage,
+  beginQueuedMessageEditSave,
   dismissInlineQueuedMessageEditor,
   activeComposerDraftInput,
 }: UseQueuedMessageActionsArgs): UseQueuedMessageActionsResult {
@@ -278,8 +281,15 @@ export function useQueuedMessageActions({
       inlineEditingQueuedMessage,
     );
 
+    const editHoldSave = beginQueuedMessageEditSave?.({
+      queuedMessageId,
+      threadId: ownerThreadId,
+    });
+
     onSaveSuccess?.();
     dismissInlineQueuedMessageEditor();
+
+    let saveSettled = false;
 
     try {
       const updated = await updateQueuedMessage.mutateAsync({
@@ -289,6 +299,9 @@ export function useQueuedMessageActions({
         input: activeComposerDraftInput,
         queuedMessageId,
       });
+
+      saveSettled = true;
+      editHoldSave?.finish("saved");
 
       if (previous !== undefined) {
         let latestUpdatedAt = updated.updatedAt;
@@ -315,14 +328,25 @@ export function useQueuedMessageActions({
         );
       }
     } catch (error) {
+      if (!saveSettled) {
+        saveSettled = true;
+        editHoldSave?.finish("failed");
+      }
+
       showMutationErrorToast({
         error,
         fallbackMessage: "Failed to update queued message",
         lifecycleOperation: "update_queued_message",
       });
+    } finally {
+      if (!saveSettled) {
+        saveSettled = true;
+        editHoldSave?.finish("failed");
+      }
     }
   }, [
     activeComposerDraftInput,
+    beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
     history,
     inlineEditingQueuedMessage,

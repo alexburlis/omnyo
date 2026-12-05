@@ -453,6 +453,7 @@ export function ThreadDetailPromptArea({
     inlineEditingQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
     promptDraft,
     currentPromptDraft,
     currentPromptDraftInput,
@@ -909,6 +910,7 @@ export function ThreadDetailPromptArea({
     onSendSuccess: () => setInlineAttachmentError(null),
     onSaveSuccess: () => setInlineAttachmentError(null),
     inlineEditingQueuedMessage,
+    beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
     activeComposerDraftInput,
   });

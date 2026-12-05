@@ -554,6 +554,7 @@ export {
 export type { HostDaemonSessionRow } from "./sessions.js";
 
 export {
+  areQueuedThreadMessageClaimsActive,
   claimQueuedThreadMessageGroup,
   claimNextQueuedThreadMessageGroup,
   clearQueuedThreadMessageWaitingOn,

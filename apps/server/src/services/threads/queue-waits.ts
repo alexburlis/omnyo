@@ -38,6 +38,37 @@ export const QUEUED_MESSAGE_CLAIM_LOST_CODE = "queued_message_claim_lost";
 export const QUEUED_MESSAGE_AUTO_SEND_PAUSED_CODE =
   "queued_message_auto_send_paused";
 
+const preemptableQueuedMessageClaimTokens = new Set<string>();
+
+export function addPreemptableQueuedMessageClaims(
+  claims: readonly { claimToken: string }[],
+): void {
+  for (const claim of claims) {
+    preemptableQueuedMessageClaimTokens.add(claim.claimToken);
+  }
+}
+
+export function stopPreemptableQueuedMessageClaims(
+  claims: readonly { claimToken: string }[],
+): void {
+  for (const claim of claims) {
+    preemptableQueuedMessageClaimTokens.delete(claim.claimToken);
+  }
+}
+
+export function isPreemptableQueuedMessageClaim(
+  claimToken: string | null | undefined,
+): boolean {
+  return (
+    typeof claimToken === "string" &&
+    preemptableQueuedMessageClaimTokens.has(claimToken)
+  );
+}
+
+export function preemptableQueuedMessageClaims(): ReadonlySet<string> {
+  return preemptableQueuedMessageClaimTokens;
+}
+
 export function createQueuedMessageClaimLostError(): ApiError {
   return new ApiError(
     409,

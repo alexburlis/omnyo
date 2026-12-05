@@ -73,6 +73,8 @@ import {
   requestEditReleasedQueuedMessageDispatch,
   sendQueuedMessageNow,
 } from "../../services/threads/queued-messages.js";
+import { preemptableQueuedMessageClaims } from "../../services/threads/queue-waits.js";
+import { requestQueuedMessageDispatch } from "../../services/threads/queued-message-dispatch.js";
 import {
   ensureThreadIsNotAwaitingUserInteraction,
   ensureThreadIsWritable,
@@ -462,19 +464,28 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
     ensureThreadQueueIsWritable(thread);
 
-    return context.json(
-      toQueuedMessageOrderResponse(
-        reorderQueuedThreadMessage({
-          db: deps.db,
-          notifier: deps.hub,
-          threadId: thread.id,
-          queuedMessageId: context.req.param("queuedMessageId"),
-          previousQueuedMessageId: payload.previousQueuedMessageId,
-          nextQueuedMessageId: payload.nextQueuedMessageId,
-          groupBoundaryQueuedMessageId: payload.groupBoundaryQueuedMessageId,
-        }),
-      ),
-    );
+    const result = reorderQueuedThreadMessage({
+      db: deps.db,
+      notifier: deps.hub,
+      preemptableClaimTokens: preemptableQueuedMessageClaims(),
+      threadId: thread.id,
+      queuedMessageId: context.req.param("queuedMessageId"),
+      previousQueuedMessageId: payload.previousQueuedMessageId,
+      nextQueuedMessageId: payload.nextQueuedMessageId,
+      groupBoundaryQueuedMessageId: payload.groupBoundaryQueuedMessageId,
+    });
+
+    const response = toQueuedMessageOrderResponse(result);
+
+    if (result.kind === "reordered" && result.preemptedClaim === true) {
+      requestQueuedMessageDispatch(deps, {
+        kind: "thread-ready",
+        threadId: thread.id,
+      });
+      requestQueuedMessageDispatch(deps, { kind: "plugin-recheck" });
+    }
+
+    return context.json(response);
   });
 
   patch(routes.setQueuedMessageGroupBoundary, (context, payload) => {
@@ -486,18 +497,27 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
     ensureThreadQueueIsWritable(thread);
 
-    return context.json(
-      toQueuedMessageGroupBoundaryResponse(
-        setQueuedThreadMessageGroupBoundary({
-          db: deps.db,
-          notifier: deps.hub,
-          threadId: thread.id,
-          expectedGroupedPrefixQueuedMessageIds:
-            payload.expectedGroupedPrefixQueuedMessageIds,
-          groupBoundaryQueuedMessageId: payload.groupBoundaryQueuedMessageId,
-        }),
-      ),
-    );
+    const result = setQueuedThreadMessageGroupBoundary({
+      db: deps.db,
+      notifier: deps.hub,
+      preemptableClaimTokens: preemptableQueuedMessageClaims(),
+      threadId: thread.id,
+      expectedGroupedPrefixQueuedMessageIds:
+        payload.expectedGroupedPrefixQueuedMessageIds,
+      groupBoundaryQueuedMessageId: payload.groupBoundaryQueuedMessageId,
+    });
+
+    const response = toQueuedMessageGroupBoundaryResponse(result);
+
+    if (result.kind === "updated" && result.preemptedClaim === true) {
+      requestQueuedMessageDispatch(deps, {
+        kind: "thread-ready",
+        threadId: thread.id,
+      });
+      requestQueuedMessageDispatch(deps, { kind: "plugin-recheck" });
+    }
+
+    return context.json(response);
   });
 
   patch(routes.updateQueuedMessage, async (context, payload) => {
@@ -543,6 +563,7 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
             },
       expectedUpdatedAt: payload.expectedUpdatedAt,
       id: context.req.param("queuedMessageId"),
+      preemptableClaimTokens: preemptableQueuedMessageClaims(),
       threadId: thread.id,
     });
 
@@ -566,7 +587,7 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       );
     }
 
-    if (result.releasedEditHold) {
+    if (result.releasedEditHold || result.preemptedClaim) {
       requestEditReleasedQueuedMessageDispatch(deps, {
         queuedMessageId: result.queuedMessage.id,
         threadId: thread.id,

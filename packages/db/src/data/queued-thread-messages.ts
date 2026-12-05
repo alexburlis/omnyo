@@ -115,6 +115,7 @@ export interface UpdateQueuedThreadMessageInput {
   > | null;
   expectedUpdatedAt: number;
   id: string;
+  preemptableClaimTokens?: ReadonlySet<string>;
   threadId: string;
 }
 
@@ -135,6 +136,7 @@ export interface ReorderQueuedThreadMessageArgs {
   groupBoundaryQueuedMessageId?: string;
   nextQueuedMessageId: string | null;
   notifier: DbNotifier;
+  preemptableClaimTokens?: ReadonlySet<string>;
   previousQueuedMessageId: string | null;
   queuedMessageId: string;
   threadId: string;
@@ -145,6 +147,7 @@ export interface SetQueuedThreadMessageGroupBoundaryArgs {
   expectedGroupedPrefixQueuedMessageIds: readonly string[];
   groupBoundaryQueuedMessageId: string;
   notifier: DbNotifier;
+  preemptableClaimTokens?: ReadonlySet<string>;
   threadId: string;
 }
 
@@ -170,6 +173,7 @@ export interface ReleaseStaleQueuedMessageClaimsArgs {
 
 export interface ReorderQueuedThreadMessageSuccess {
   kind: "reordered";
+  preemptedClaim?: boolean;
   queuedMessages: QueuedThreadMessageRow[];
 }
 
@@ -196,6 +200,7 @@ export interface ReorderQueuedThreadMessageInvalidNeighborOrder {
 
 export interface QueuedThreadMessageGroupBoundarySuccess {
   kind: "updated";
+  preemptedClaim?: boolean;
   queuedMessages: QueuedThreadMessageRow[];
 }
 
@@ -242,6 +247,7 @@ export type SetQueuedThreadMessageGroupBoundaryResult =
 export type UpdateQueuedThreadMessageResult =
   | {
       kind: "updated";
+      preemptedClaim: boolean;
       queuedMessage: QueuedThreadMessageRow;
       releasedEditHold: boolean;
     }
@@ -256,6 +262,7 @@ export interface QueuedThreadMessageEditHoldArgs {
 
 export interface HoldQueuedThreadMessageForEditArgs extends QueuedThreadMessageEditHoldArgs {
   heldUntil: number;
+  preemptableClaimTokens?: ReadonlySet<string>;
 }
 
 export type HoldQueuedThreadMessageForEditResult =
@@ -269,6 +276,12 @@ export type ReleaseQueuedMessageClaimArgs =
 class ReorderQueuedThreadMessageRollback extends Error {
   constructor(readonly result: ReorderQueuedThreadMessageResult) {
     super("Queued message reorder rolled back");
+  }
+}
+
+class SetQueuedThreadMessageGroupBoundaryRollback extends Error {
+  constructor(readonly result: SetQueuedThreadMessageGroupBoundaryResult) {
+    super("Queued message group boundary rolled back");
   }
 }
 
@@ -949,6 +962,86 @@ function findPendingDuplicateQueuedThreadMessage(
   );
 }
 
+function releaseClaimTokenInTransaction(
+  tx: DbTransaction,
+  args: { claimToken: string; threadId: string },
+): void {
+  tx.update(queuedThreadMessages)
+    .set({ claimedAt: null, claimToken: null })
+    .where(
+      and(
+        eq(queuedThreadMessages.threadId, args.threadId),
+        eq(queuedThreadMessages.claimToken, args.claimToken),
+      ),
+    )
+    .run();
+}
+
+function preemptThreadClaimTokensInTransaction(
+  tx: DbTransaction,
+  threadId: string,
+  preemptableClaimTokens: ReadonlySet<string> | undefined,
+): boolean {
+  if (
+    preemptableClaimTokens === undefined ||
+    preemptableClaimTokens.size === 0
+  ) {
+    return false;
+  }
+
+  const claimedRows = tx
+    .select({ claimToken: queuedThreadMessages.claimToken })
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        eq(queuedThreadMessages.threadId, threadId),
+        isNotNull(queuedThreadMessages.claimToken),
+      ),
+    )
+    .all();
+
+  const tokensToRelease = new Set<string>();
+
+  for (const row of claimedRows) {
+    if (row.claimToken !== null && preemptableClaimTokens.has(row.claimToken)) {
+      tokensToRelease.add(row.claimToken);
+    }
+  }
+
+  for (const claimToken of tokensToRelease) {
+    releaseClaimTokenInTransaction(tx, { claimToken, threadId });
+  }
+
+  return tokensToRelease.size > 0;
+}
+
+export function areQueuedThreadMessageClaimsActive(
+  db: DbQueryConnection,
+  claims: readonly ClaimedQueuedThreadMessageMutationArgs[],
+): boolean {
+  if (claims.length === 0) return false;
+  const claimToken = claims[0]!.claimToken;
+
+  if (claims.some((claim) => claim.claimToken !== claimToken)) {
+    return false;
+  }
+
+  const ids = claims.map((claim) => claim.id);
+
+  const existingRows = db
+    .select({ id: queuedThreadMessages.id })
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        inArray(queuedThreadMessages.id, ids),
+        eq(queuedThreadMessages.claimToken, claimToken),
+      ),
+    )
+    .all();
+
+  return existingRows.length === ids.length;
+}
+
 export function updateQueuedThreadMessage(
   db: DbConnection,
   notifier: DbNotifier,
@@ -962,12 +1055,26 @@ export function updateQueuedThreadMessage(
         return { kind: "not_found" };
       }
 
-      if (isQueuedThreadMessageClaimed(existing)) {
+      const claimed = isQueuedThreadMessageClaimed(existing);
+
+      const canPreemptClaim =
+        claimed &&
+        existing.claimToken !== null &&
+        (input.preemptableClaimTokens?.has(existing.claimToken) ?? false);
+
+      if (claimed && !canPreemptClaim) {
         return { kind: "claimed" };
       }
 
       if (existing.updatedAt !== input.expectedUpdatedAt) {
         return { kind: "stale" };
+      }
+
+      if (canPreemptClaim && existing.claimToken !== null) {
+        releaseClaimTokenInTransaction(tx, {
+          claimToken: existing.claimToken,
+          threadId: input.threadId,
+        });
       }
 
       acquireProjectAttachmentOwnership(
@@ -996,6 +1103,7 @@ export function updateQueuedThreadMessage(
 
       return {
         kind: "updated",
+        preemptedClaim: canPreemptClaim,
         queuedMessage,
         releasedEditHold: existing.editHeldUntil !== null,
       };
@@ -1023,7 +1131,17 @@ export function holdQueuedThreadMessageForEdit(
       }
 
       if (isQueuedThreadMessageClaimed(existing)) {
-        return { kind: "claimed" };
+        if (
+          existing.claimToken === null ||
+          !(args.preemptableClaimTokens?.has(existing.claimToken) ?? false)
+        ) {
+          return { kind: "claimed" };
+        }
+
+        releaseClaimTokenInTransaction(tx, {
+          claimToken: existing.claimToken,
+          threadId: args.threadId,
+        });
       }
 
       tx.update(queuedThreadMessages)
@@ -1503,7 +1621,7 @@ function claimQueuedThreadMessageIdsInTransaction(
 
   const updated = tx
     .update(queuedThreadMessages)
-    .set({ claimedAt: now, claimToken, updatedAt: now })
+    .set({ claimedAt: now, claimToken })
     .where(
       and(
         inArray(queuedThreadMessages.id, [...ids]),
@@ -1712,6 +1830,7 @@ export function reorderQueuedThreadMessage({
   groupBoundaryQueuedMessageId,
   nextQueuedMessageId,
   notifier,
+  preemptableClaimTokens,
   previousQueuedMessageId,
   queuedMessageId,
   threadId,
@@ -1721,14 +1840,47 @@ export function reorderQueuedThreadMessage({
   try {
     result = db.transaction(
       (tx): ReorderQueuedThreadMessageResult => {
-        const movedQueuedMessage = getQueuedThreadMessage(tx, queuedMessageId);
+        const existingMovedQueuedMessage = getQueuedThreadMessage(
+          tx,
+          queuedMessageId,
+        );
 
-        if (!movedQueuedMessage || movedQueuedMessage.threadId !== threadId) {
+        if (
+          !existingMovedQueuedMessage ||
+          existingMovedQueuedMessage.threadId !== threadId
+        ) {
           return { kind: "not_found" };
         }
 
+        const preemptedClaim = preemptThreadClaimTokensInTransaction(
+          tx,
+          threadId,
+          preemptableClaimTokens,
+        );
+
+        const rollbackOrReturn = (
+          outcome: Exclude<
+            ReorderQueuedThreadMessageResult,
+            ReorderQueuedThreadMessageSuccess
+          >,
+        ): ReorderQueuedThreadMessageResult => {
+          if (preemptedClaim) {
+            throw new ReorderQueuedThreadMessageRollback(outcome);
+          }
+
+          return outcome;
+        };
+
+        const movedQueuedMessage = preemptedClaim
+          ? getQueuedThreadMessage(tx, queuedMessageId)
+          : existingMovedQueuedMessage;
+
+        if (!movedQueuedMessage || movedQueuedMessage.threadId !== threadId) {
+          return rollbackOrReturn({ kind: "not_found" });
+        }
+
         if (isQueuedThreadMessageClaimed(movedQueuedMessage)) {
-          return { kind: "claimed" };
+          return rollbackOrReturn({ kind: "claimed" });
         }
 
         const previousQueuedMessage = resolveQueuedThreadMessageNeighbor(tx, {
@@ -1744,7 +1896,7 @@ export function reorderQueuedThreadMessage({
         });
 
         if (previousQueuedMessage === false || nextQueuedMessage === false) {
-          return { kind: "stale_neighbor" };
+          return rollbackOrReturn({ kind: "stale_neighbor" });
         }
 
         if (
@@ -1752,7 +1904,7 @@ export function reorderQueuedThreadMessage({
           nextQueuedMessage !== null &&
           previousQueuedMessage.sortKey >= nextQueuedMessage.sortKey
         ) {
-          return { kind: "invalid_neighbor_order" };
+          return rollbackOrReturn({ kind: "invalid_neighbor_order" });
         }
 
         const currentQueuedMessages = listQueuedThreadMessages(tx, threadId);
@@ -1783,16 +1935,23 @@ export function reorderQueuedThreadMessage({
             );
 
             if (mapped) {
-              return mapped;
+              if (mapped.kind !== "reordered") {
+                return rollbackOrReturn(mapped);
+              }
+
+              return {
+                ...mapped,
+                ...(preemptedClaim ? { preemptedClaim: true } : {}),
+              };
             }
           }
 
-          return {
+          return rollbackOrReturn({
             kind: "unchanged",
             queuedMessages: listQueuedThreadMessages(tx, threadId, {
               includeClaimed: true,
             }),
-          };
+          });
         }
 
         const sortKey = createOrderKeyBetween({
@@ -1814,7 +1973,7 @@ export function reorderQueuedThreadMessage({
           .get();
 
         if (!updated) {
-          return { kind: "stale_neighbor" };
+          return rollbackOrReturn({ kind: "stale_neighbor" });
         }
 
         if (groupBoundaryQueuedMessageId !== undefined) {
@@ -1832,7 +1991,10 @@ export function reorderQueuedThreadMessage({
           }
 
           if (mapped) {
-            return mapped;
+            return {
+              ...mapped,
+              ...(preemptedClaim ? { preemptedClaim: true } : {}),
+            };
           }
         } else {
           applyPreservedLeadGroupAfterReorder(
@@ -1844,6 +2006,7 @@ export function reorderQueuedThreadMessage({
 
         return {
           kind: "reordered",
+          ...(preemptedClaim ? { preemptedClaim: true } : {}),
           queuedMessages: listQueuedThreadMessages(tx, threadId, {
             includeClaimed: true,
           }),
@@ -1871,18 +2034,49 @@ export function setQueuedThreadMessageGroupBoundary({
   expectedGroupedPrefixQueuedMessageIds,
   groupBoundaryQueuedMessageId,
   notifier,
+  preemptableClaimTokens,
   threadId,
 }: SetQueuedThreadMessageGroupBoundaryArgs): SetQueuedThreadMessageGroupBoundaryResult {
-  const result = db.transaction(
-    (tx) =>
-      applyQueuedThreadMessageGroupBoundary(
-        tx,
-        expectedGroupedPrefixQueuedMessageIds,
-        threadId,
-        groupBoundaryQueuedMessageId,
-      ),
-    { behavior: "immediate" },
-  );
+  let result: SetQueuedThreadMessageGroupBoundaryResult;
+
+  try {
+    result = db.transaction(
+      (tx): SetQueuedThreadMessageGroupBoundaryResult => {
+        const preemptedClaim = preemptThreadClaimTokensInTransaction(
+          tx,
+          threadId,
+          preemptableClaimTokens,
+        );
+
+        const outcome = applyQueuedThreadMessageGroupBoundary(
+          tx,
+          expectedGroupedPrefixQueuedMessageIds,
+          threadId,
+          groupBoundaryQueuedMessageId,
+        );
+
+        if (outcome.kind !== "updated") {
+          if (preemptedClaim) {
+            throw new SetQueuedThreadMessageGroupBoundaryRollback(outcome);
+          }
+
+          return outcome;
+        }
+
+        return {
+          ...outcome,
+          ...(preemptedClaim ? { preemptedClaim: true } : {}),
+        };
+      },
+      { behavior: "immediate" },
+    );
+  } catch (error) {
+    if (error instanceof SetQueuedThreadMessageGroupBoundaryRollback) {
+      result = error.result;
+    } else {
+      throw error;
+    }
+  }
 
   if (result.kind === "updated") {
     notifyThreadQueueChanged(db, notifier, threadId);
@@ -1910,53 +2104,38 @@ export function requeueClaimedQueuedThreadMessages(
   const queued = db.transaction(
     (tx) => {
       assertThreadAcceptsQueuedMessage(tx, args.threadId);
-      const now = Date.now();
+      let requeuedLead: QueuedThreadMessageRow | null = null;
 
       for (const claim of args.claims) {
-        tx.update(queuedThreadMessages)
-          .set({
-            claimedAt: null,
-            claimToken: null,
-            waitingOn: JSON.stringify(args.waitingOn),
-            waitHolder: waitHolderFor(args.waitingOn),
-            sendAt: args.sendAt,
-            failureReason: null,
-            failureCount: 0,
-            nextAttemptAt: null,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(queuedThreadMessages.id, claim.id),
-              eq(queuedThreadMessages.claimToken, claim.claimToken),
-            ),
-          )
-          .run();
+        const updated =
+          tx
+            .update(queuedThreadMessages)
+            .set({
+              claimedAt: null,
+              claimToken: null,
+              waitingOn: JSON.stringify(args.waitingOn),
+              waitHolder: waitHolderFor(args.waitingOn),
+              sendAt: args.sendAt,
+              failureReason: null,
+              failureCount: 0,
+              nextAttemptAt: null,
+            })
+            .where(
+              and(
+                eq(queuedThreadMessages.id, claim.id),
+                eq(queuedThreadMessages.threadId, args.threadId),
+                eq(queuedThreadMessages.claimToken, claim.claimToken),
+              ),
+            )
+            .returning()
+            .get() ?? null;
+
+        if (claim.id === lead.id) {
+          requeuedLead = updated;
+        }
       }
 
-      return (
-        tx
-          .update(queuedThreadMessages)
-          .set({
-            waitingOn: JSON.stringify(args.waitingOn),
-            waitHolder: waitHolderFor(args.waitingOn),
-            sendAt: args.sendAt,
-
-            failureReason: null,
-            failureCount: 0,
-            nextAttemptAt: null,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(queuedThreadMessages.id, lead.id),
-              eq(queuedThreadMessages.threadId, args.threadId),
-              liveQueuedThreadMessage(),
-            ),
-          )
-          .returning()
-          .get() ?? null
-      );
+      return requeuedLead;
     },
     { behavior: "immediate" },
   );
@@ -1976,7 +2155,7 @@ function releaseClaimsMatching(
 ): number {
   const result = db
     .update(queuedThreadMessages)
-    .set({ claimedAt: null, claimToken: null, updatedAt: Date.now() })
+    .set({ claimedAt: null, claimToken: null })
     .where(whereClause)
     .run();
 
@@ -2303,7 +2482,6 @@ export function setQueuedThreadMessageWaitingOn(
         failureReason: null,
         failureCount: 0,
         nextAttemptAt: null,
-        updatedAt: Date.now(),
       })
       .where(
         and(
@@ -2358,7 +2536,6 @@ export function setQueuedThreadMessageFailureReason(
             failureReason: args.failureReason,
             failureCount,
             nextAttemptAt: delayMs === undefined ? null : args.now + delayMs,
-            updatedAt: args.now,
           })
           .where(
             and(
@@ -2419,7 +2596,6 @@ export function clearQueuedThreadMessageWaitingOn(
             : JSON.stringify({ kind: "time" }),
         waitHolder: null,
         sendAt: args.retainSendAt ?? null,
-        updatedAt: Date.now(),
       })
       .where(
         and(

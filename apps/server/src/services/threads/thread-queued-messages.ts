@@ -20,11 +20,13 @@ import type {
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
 import { resolveDispatchAuthor } from "./dispatch-author.js";
+import { isPreemptableQueuedMessageClaim } from "./queue-waits.js";
 
 interface StoredQueuedThreadMessageRow {
   origin: ThreadCreateOrigin | null;
   originPluginId: string | null;
   claimedAt: number | null;
+  claimToken?: string | null;
   content: string;
   createdAt: number;
   failureReason: string | null;
@@ -226,7 +228,10 @@ export function toThreadQueuedMessage(
     failureReason: row.failureReason,
     payload: toQueuedMessagePayload(row),
 
-    editable: row.payloadKind === "inline" && row.claimedAt === null,
+    editable:
+      row.payloadKind === "inline" &&
+      (row.claimedAt === null ||
+        isPreemptableQueuedMessageClaim(row.claimToken)),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });

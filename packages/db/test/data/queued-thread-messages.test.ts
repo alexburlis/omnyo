@@ -3,6 +3,7 @@ import { threadScope, type PromptInput } from "@omnyo/domain";
 import { noopNotifier } from "../../src/notifier.js";
 import { insertEvents } from "../../src/data/events.js";
 import {
+  areQueuedThreadMessageClaimsActive,
   claimNextQueuedThreadMessageGroup,
   claimQueuedThreadMessageGroup,
   clearQueuedThreadMessageWaitingOn,
@@ -1808,6 +1809,262 @@ describe("queued thread messages", () => {
           threadId: thread.id,
         }),
       ).toEqual({ kind: "claimed" });
+    });
+
+    it("preserves updatedAt across claim, requeue, and claim release", () => {
+      const { db, thread } = setup();
+      const queued = queueTurnEndMessage(db, thread.id, defaultInput);
+      const originalUpdatedAt = queued.updatedAt;
+
+      const fixedNow = originalUpdatedAt + 50_000;
+      const dateNow = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
+
+      try {
+        const claims = claimNextQueuedThreadMessageGroup(
+          db,
+          noopNotifier,
+          thread.id,
+          () => true,
+        );
+
+        expect(claims).not.toBeNull();
+        expect(getQueuedThreadMessage(db, queued.id)?.updatedAt).toBe(
+          originalUpdatedAt,
+        );
+        expect(areQueuedThreadMessageClaimsActive(db, claims!)).toBe(true);
+
+        const requeued = requeueClaimedQueuedThreadMessages(db, noopNotifier, {
+          claims: claims!.map(({ id, claimToken }) => ({ id, claimToken })),
+          threadId: thread.id,
+          waitingOn: {
+            kind: "plugin",
+            pluginId: "concurrency-limit",
+            reason: "At capacity",
+          },
+          sendAt: null,
+        });
+
+        expect(requeued?.updatedAt).toBe(originalUpdatedAt);
+        expect(areQueuedThreadMessageClaimsActive(db, claims!)).toBe(false);
+
+        const secondClaims = claimQueuedThreadMessageGroup(
+          db,
+          noopNotifier,
+          queued.id,
+          {
+            kind: "automatic",
+            isGroupEligible: () => true,
+            retryingFailure: false,
+          },
+        );
+
+        expect(secondClaims).not.toBeNull();
+        expect(
+          releaseQueuedMessageClaim(db, noopNotifier, {
+            id: secondClaims![0]!.id,
+            claimToken: secondClaims![0]!.claimToken,
+          }),
+        ).toBe(true);
+        expect(getQueuedThreadMessage(db, queued.id)?.updatedAt).toBe(
+          originalUpdatedAt,
+        );
+      } finally {
+        dateNow.mockRestore();
+      }
+    });
+
+    it("returns null without overwriting when requeuing a claim that was preempted", () => {
+      const { db, thread } = setup();
+      const queued = queueTurnEndMessage(db, thread.id, defaultInput);
+
+      const claims = claimNextQueuedThreadMessageGroup(
+        db,
+        noopNotifier,
+        thread.id,
+        () => true,
+      )!;
+
+      const preemptableClaimTokens = new Set([claims[0]!.claimToken]);
+
+      expect(
+        updateQueuedThreadMessage(db, noopNotifier, {
+          content: altInput,
+          execution: null,
+          expectedUpdatedAt: queued.updatedAt,
+          id: queued.id,
+          preemptableClaimTokens,
+          threadId: thread.id,
+        }),
+      ).toMatchObject({ kind: "updated", preemptedClaim: true });
+
+      expect(
+        requeueClaimedQueuedThreadMessages(db, noopNotifier, {
+          claims: claims.map(({ id, claimToken }) => ({ id, claimToken })),
+          threadId: thread.id,
+          waitingOn: {
+            kind: "plugin",
+            pluginId: "concurrency-limit",
+            reason: "At capacity",
+          },
+          sendAt: null,
+        }),
+      ).toBeNull();
+
+      const stored = getQueuedThreadMessage(db, queued.id);
+      expect(stored?.content).toBe(JSON.stringify(altInput));
+      expect(stored?.waitingOn).toBe(JSON.stringify({ kind: "thread-busy" }));
+    });
+
+    it("preempts claims listed in preemptableClaimTokens for hold, update, reorder, and grouping while keeping non-preemptable claims protected", () => {
+      const { db, thread } = setup();
+      const first = queueTurnEndMessage(db, thread.id, defaultInput);
+      const second = queueTurnEndMessage(db, thread.id, altInput);
+
+      const claims = claimNextQueuedThreadMessageGroup(
+        db,
+        noopNotifier,
+        thread.id,
+        () => true,
+      )!;
+
+      const preemptable = new Set([claims[0]!.claimToken]);
+
+      expect(
+        updateQueuedThreadMessage(db, noopNotifier, {
+          content: textInput("stale edit"),
+          execution: null,
+          expectedUpdatedAt: first.updatedAt - 1,
+          id: first.id,
+          preemptableClaimTokens: preemptable,
+          threadId: thread.id,
+        }),
+      ).toEqual({ kind: "stale" });
+      expect(areQueuedThreadMessageClaimsActive(db, claims)).toBe(true);
+
+      expect(
+        holdQueuedThreadMessageForEdit(db, {
+          heldUntil: Date.now() + 60_000,
+          id: first.id,
+          preemptableClaimTokens: preemptable,
+          threadId: thread.id,
+        }),
+      ).toEqual({ kind: "held" });
+      expect(areQueuedThreadMessageClaimsActive(db, claims)).toBe(false);
+
+      expect(
+        updateQueuedThreadMessage(db, noopNotifier, {
+          content: textInput("edited after hold"),
+          execution: null,
+          expectedUpdatedAt: first.updatedAt,
+          id: first.id,
+          preemptableClaimTokens: preemptable,
+          threadId: thread.id,
+        }),
+      ).toMatchObject({
+        kind: "updated",
+        releasedEditHold: true,
+        preemptedClaim: false,
+      });
+
+      const reorderedClaim = claimNextQueuedThreadMessageGroup(
+        db,
+        noopNotifier,
+        thread.id,
+        () => true,
+      )!;
+
+      const reorderPreemptable = new Set([reorderedClaim[0]!.claimToken]);
+
+      expect(
+        reorderQueuedThreadMessage({
+          db,
+          notifier: noopNotifier,
+          preemptableClaimTokens: reorderPreemptable,
+          threadId: thread.id,
+          queuedMessageId: second.id,
+          previousQueuedMessageId: first.id,
+          nextQueuedMessageId: null,
+        }),
+      ).toMatchObject({ kind: "unchanged" });
+      expect(areQueuedThreadMessageClaimsActive(db, reorderedClaim)).toBe(true);
+
+      const reordered = reorderQueuedThreadMessage({
+        db,
+        notifier: noopNotifier,
+        preemptableClaimTokens: reorderPreemptable,
+        threadId: thread.id,
+        queuedMessageId: second.id,
+        previousQueuedMessageId: null,
+        nextQueuedMessageId: first.id,
+      });
+
+      expect(reordered).toMatchObject({
+        kind: "reordered",
+        preemptedClaim: true,
+      });
+      expect(areQueuedThreadMessageClaimsActive(db, reorderedClaim)).toBe(
+        false,
+      );
+
+      const groupClaim = claimNextQueuedThreadMessageGroup(
+        db,
+        noopNotifier,
+        thread.id,
+        () => true,
+      )!;
+
+      const groupPreemptable = new Set([groupClaim[0]!.claimToken]);
+
+      expect(
+        setQueuedThreadMessageGroupBoundary({
+          db,
+          notifier: noopNotifier,
+          preemptableClaimTokens: groupPreemptable,
+          threadId: thread.id,
+          expectedGroupedPrefixQueuedMessageIds: [first.id, second.id],
+          groupBoundaryQueuedMessageId: first.id,
+        }),
+      ).toMatchObject({ kind: "stale_neighbor" });
+      expect(areQueuedThreadMessageClaimsActive(db, groupClaim)).toBe(true);
+
+      expect(
+        setQueuedThreadMessageGroupBoundary({
+          db,
+          notifier: noopNotifier,
+          preemptableClaimTokens: groupPreemptable,
+          threadId: thread.id,
+          expectedGroupedPrefixQueuedMessageIds: [second.id, first.id],
+          groupBoundaryQueuedMessageId: first.id,
+        }),
+      ).toMatchObject({ kind: "updated", preemptedClaim: true });
+      expect(areQueuedThreadMessageClaimsActive(db, groupClaim)).toBe(false);
+
+      const nonPreemptable = claimQueuedThreadMessageGroup(
+        db,
+        noopNotifier,
+        second.id,
+        { kind: "explicit-send" },
+      )!;
+
+      expect(
+        holdQueuedThreadMessageForEdit(db, {
+          heldUntil: Date.now() + 60_000,
+          id: second.id,
+          preemptableClaimTokens: groupPreemptable,
+          threadId: thread.id,
+        }),
+      ).toEqual({ kind: "claimed" });
+      expect(
+        updateQueuedThreadMessage(db, noopNotifier, {
+          content: altInput,
+          execution: null,
+          expectedUpdatedAt: second.updatedAt,
+          id: second.id,
+          preemptableClaimTokens: groupPreemptable,
+          threadId: thread.id,
+        }),
+      ).toEqual({ kind: "claimed" });
+      expect(areQueuedThreadMessageClaimsActive(db, nonPreemptable)).toBe(true);
     });
   });
 });

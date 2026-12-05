@@ -4,7 +4,10 @@ import type { QueuedMessageEditRequest } from "@/components/promptbox/banner/Laz
 import type { PromptDraftState } from "@omnyo/client-core";
 import { queuedInputToDraft } from "@omnyo/client-core";
 import type { InlineComposerDraftSession } from "./useActiveComposerDraft";
-import { useQueuedMessageEditHold } from "./useQueuedMessageEditHold";
+import {
+  useQueuedMessageEditHold,
+  type BeginQueuedMessageEditSave,
+} from "./useQueuedMessageEditHold";
 
 export interface InlineQueuedMessageEditState {
   draft: PromptDraftState;
@@ -38,6 +41,7 @@ interface UseInlineQueuedMessageEditingResult {
   ) => void;
   dismissInlineQueuedMessageEditor: () => void;
   beginEditQueuedMessage: (request: QueuedMessageEditRequest) => void;
+  beginQueuedMessageEditSave: BeginQueuedMessageEditSave;
   queuedMessageDraftSession: InlineComposerDraftSession | null;
 }
 
@@ -121,7 +125,8 @@ export function useInlineQueuedMessageEditing({
     inlineEditingQueuedMessage,
     inlineEditingQueuedMessageState,
   ]);
-  useQueuedMessageEditHold({
+
+  const beginQueuedMessageEditSave = useQueuedMessageEditHold({
     queuedMessageId: inlineEditingQueuedMessage?.queuedMessageId ?? null,
     threadId: inlineEditingQueuedMessage?.ownerThreadId ?? null,
     onRejected: dismissInlineQueuedMessageEditor,
@@ -182,6 +187,7 @@ export function useInlineQueuedMessageEditing({
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
     queuedMessageDraftSession,
   };
 }

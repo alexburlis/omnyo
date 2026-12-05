@@ -341,4 +341,70 @@ describe("useQueuedMessageActions history", () => {
       groupBoundaryQueuedMessageId: "qmsg_a",
     });
   });
+
+  it("hands off the edit hold before dismissing and finishes with saved or failed", async () => {
+    const message = queued("qmsg_a");
+    const callOrder: string[] = [];
+    const finish = vi.fn<(outcome: "saved" | "failed") => void>();
+
+    const beginQueuedMessageEditSave = vi.fn(() => {
+      callOrder.push("beginSave");
+
+      return { finish };
+    });
+
+    const dismiss = vi.fn(() => {
+      callOrder.push("dismiss");
+    });
+
+    const edit: InlineQueuedMessageEditState = {
+      draft: queuedInputToDraft(message.content),
+      editSessionId: 1,
+      expectedUpdatedAt: message.updatedAt,
+      model: message.model,
+      ownerThreadId: message.threadId,
+      permissionMode: message.permissionMode,
+      queuedMessageId: message.id,
+      queuedMessageIndex: 0,
+      reasoningLevel: message.reasoningLevel,
+      serviceTier: message.serviceTier,
+    };
+
+    mocks.update.mockResolvedValueOnce({ ...message, updatedAt: 2 });
+
+    const { result } = renderHook(
+      () =>
+        useQueuedMessageActions({
+          threadId: "thr_1",
+          queuedMessages: [message],
+          sendProcessingPersistence: "clear-on-settle",
+          inlineEditingQueuedMessage: edit,
+          beginQueuedMessageEditSave,
+          dismissInlineQueuedMessageEditor: dismiss,
+          activeComposerDraftInput: message.content,
+        }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.handleSaveInlineQueuedMessage();
+    });
+
+    expect(beginQueuedMessageEditSave).toHaveBeenCalledWith({
+      queuedMessageId: "qmsg_a",
+      threadId: "thr_1",
+    });
+    expect(callOrder).toEqual(["beginSave", "dismiss"]);
+    expect(finish).toHaveBeenCalledWith("saved");
+
+    finish.mockClear();
+    mocks.update.mockRejectedValueOnce(new Error("boom"));
+
+    await act(async () => {
+      await result.current.handleSaveInlineQueuedMessage();
+    });
+
+    expect(finish).toHaveBeenCalledWith("failed");
+    expect(mocks.toastError).toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,6 @@
 import {
   claimNextQueuedThreadMessageGroup,
+  claimQueuedThreadMessageGroup,
   createQueuedThreadMessage,
   listEvents,
   getQueuedThreadMessage,
@@ -8,6 +9,8 @@ import {
   setQueuedThreadMessageGroupBoundary,
 } from "@omnyo/db";
 import { turnRequestEventDataSchema } from "@omnyo/domain";
+import { threadQueuedMessageListResponseSchema } from "@omnyo/server-contract";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { PluginHookName } from "@omnyo/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1352,6 +1355,305 @@ describe("a plugin hold beside other queued work", () => {
           waitingOn: { kind: "thread-busy" },
         })),
       );
+    });
+  });
+
+  it("allows editing and saving a queued message held by concurrency-limit without 409", async () => {
+    await withTestHarness(async (harness) => {
+      installHooks({
+        "message.dispatch": [
+          {
+            pluginId: "concurrency-limit",
+            handler: async () => {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+
+              return {
+                action: "wait",
+                reason: "1 of 1 running on host",
+              } as const;
+            },
+          },
+        ],
+      });
+
+      const { thread } = seedRunnableThread(harness, {
+        hostId: "host-edit-concurrency-held",
+        status: "idle",
+      });
+
+      const turnsBefore = turnRequests(harness, thread.id).length;
+
+      const queued = seedQueuedMessage(harness.deps, {
+        threadId: thread.id,
+        content: textInput("ORIGINAL"),
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "1 of 1 running on host",
+        },
+      });
+
+      const holdRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}/edit-hold`,
+        { method: "POST" },
+      );
+
+      expect(holdRes.status).toBe(200);
+
+      const patchRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedUpdatedAt: queued.updatedAt,
+            input: textInput("EDITED TEXT"),
+          }),
+        },
+      );
+
+      expect(patchRes.status).toBe(200);
+
+      await vi.waitFor(() => {
+        const rows = listQueuedThreadMessages(harness.db, thread.id);
+        expect(rows).toHaveLength(1);
+        expect(JSON.parse(rows[0]!.content)).toEqual(textInput("EDITED TEXT"));
+        expect(rows[0]!.failureReason).toBeNull();
+        expect(rows[0]!.waitingOn).toBe(
+          JSON.stringify({
+            kind: "plugin",
+            pluginId: "concurrency-limit",
+            reason: "1 of 1 running on host",
+          }),
+        );
+      });
+      expect(turnRequests(harness, thread.id)).toHaveLength(turnsBefore);
+    });
+  });
+
+  it("preempts an in-flight plugin-recheck claim on edit-hold or patch and dispatches edited text cleanly", async () => {
+    await withTestHarness(async (harness) => {
+      const hookEntered = createDeferredPromise<void>();
+
+      const hookDecision = createDeferredPromise<
+        { action: "proceed" } | { action: "wait"; reason: string }
+      >();
+
+      let firstPass = true;
+
+      installHooks({
+        "message.dispatch": [
+          {
+            pluginId: "concurrency-limit",
+            handler: async () => {
+              if (firstPass) {
+                firstPass = false;
+                hookEntered.resolve();
+
+                return hookDecision.promise;
+              }
+
+              return { action: "proceed" } as const;
+            },
+          },
+        ],
+      });
+
+      const { thread } = seedRunnableThread(harness, {
+        hostId: "host-preempt-mid-hook",
+        status: "idle",
+      });
+
+      const turnsBefore = turnRequests(harness, thread.id).length;
+
+      const queued = seedQueuedMessage(harness.deps, {
+        threadId: thread.id,
+        content: textInput("BEFORE PREEMPT"),
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "1 of 1 running on host",
+        },
+      });
+
+      const recheckPromise = runPluginWake(harness);
+      await hookEntered.promise;
+
+      const listDuringHook = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages`,
+      );
+
+      expect(listDuringHook.status).toBe(200);
+      expect(
+        threadQueuedMessageListResponseSchema.parse(
+          await listDuringHook.json(),
+        ),
+      ).toMatchObject([{ id: queued.id, editable: true }]);
+
+      const holdRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}/edit-hold`,
+        { method: "POST" },
+      );
+
+      expect(holdRes.status).toBe(200);
+
+      hookDecision.resolve({ action: "proceed" });
+      await recheckPromise;
+
+      expect(turnRequests(harness, thread.id)).toHaveLength(turnsBefore);
+
+      const storedAfterHold = getQueuedThreadMessage(harness.db, queued.id);
+      expect(storedAfterHold).not.toBeNull();
+      expect(storedAfterHold!.failureReason).toBeNull();
+      expect(storedAfterHold!.updatedAt).toBe(queued.updatedAt);
+
+      const patchRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedUpdatedAt: queued.updatedAt,
+            input: textInput("AFTER PREEMPT"),
+          }),
+        },
+      );
+
+      expect(patchRes.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(turnInputs(harness, thread.id)).toContainEqual(
+          textInput("AFTER PREEMPT"),
+        );
+      });
+      expect(turnInputs(harness, thread.id)).not.toContainEqual(
+        textInput("BEFORE PREEMPT"),
+      );
+    });
+  });
+
+  it("preempts an in-flight plugin-recheck claim directly on PATCH even when hook returns proceed", async () => {
+    await withTestHarness(async (harness) => {
+      const hookEntered = createDeferredPromise<void>();
+      const hookDecision = createDeferredPromise<{ action: "proceed" }>();
+      let firstPass = true;
+
+      installHooks({
+        "message.dispatch": [
+          {
+            pluginId: "concurrency-limit",
+            handler: async () => {
+              if (firstPass) {
+                firstPass = false;
+                hookEntered.resolve();
+
+                return hookDecision.promise;
+              }
+
+              return { action: "proceed" } as const;
+            },
+          },
+        ],
+      });
+
+      const { thread } = seedRunnableThread(harness, {
+        hostId: "host-preempt-direct-patch",
+        status: "idle",
+      });
+
+      const queued = seedQueuedMessage(harness.deps, {
+        threadId: thread.id,
+        content: textInput("UNEDITED"),
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "1 of 1 running on host",
+        },
+      });
+
+      const recheckPromise = runPluginWake(harness);
+      await hookEntered.promise;
+
+      const patchRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedUpdatedAt: queued.updatedAt,
+            input: textInput("EDITED DIRECTLY"),
+          }),
+        },
+      );
+
+      expect(patchRes.status).toBe(200);
+
+      hookDecision.resolve({ action: "proceed" });
+      await recheckPromise;
+
+      await vi.waitFor(() => {
+        expect(turnInputs(harness, thread.id)).toContainEqual(
+          textInput("EDITED DIRECTLY"),
+        );
+      });
+      expect(turnInputs(harness, thread.id)).not.toContainEqual(
+        textInput("UNEDITED"),
+      );
+    });
+  });
+
+  it("keeps explicit-send claims protected with 409", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedRunnableThread(harness, {
+        hostId: "host-explicit-send-409",
+        status: "idle",
+      });
+
+      const queued = seedQueuedMessage(harness.deps, {
+        threadId: thread.id,
+        content: textInput("EXPLICIT SEND"),
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "1 of 1 running on host",
+        },
+      });
+
+      const claims = claimQueuedThreadMessageGroup(
+        harness.db,
+        harness.hub,
+        queued.id,
+        { kind: "explicit-send" },
+      );
+
+      expect(claims).not.toBeNull();
+
+      const holdRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}/edit-hold`,
+        { method: "POST" },
+      );
+
+      expect(holdRes.status).toBe(409);
+      expect(await holdRes.json()).toMatchObject({
+        message: "Queued message is already being sent",
+      });
+
+      const patchRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/queued-messages/${queued.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedUpdatedAt: queued.updatedAt,
+            input: textInput("SHOULD FAIL"),
+          }),
+        },
+      );
+
+      expect(patchRes.status).toBe(409);
+      expect(await patchRes.json()).toMatchObject({
+        message: "Queued message is already being sent",
+      });
     });
   });
 });

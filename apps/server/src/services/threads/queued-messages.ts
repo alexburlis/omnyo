@@ -79,6 +79,9 @@ import { attemptDispatch, threadTargetHostId } from "./dispatch-attempt.js";
 import {
   QUEUED_MESSAGE_AUTO_SEND_PAUSED_CODE,
   QUEUED_MESSAGE_CLAIM_LOST_CODE,
+  addPreemptableQueuedMessageClaims,
+  preemptableQueuedMessageClaims,
+  stopPreemptableQueuedMessageClaims,
 } from "./queue-waits.js";
 import { recordQueuedMessageDrainFailure } from "./queue-drain-failure.js";
 import {
@@ -476,14 +479,21 @@ function releaseQueuedMessageClaims(
 async function withActiveQueuedMessageClaims<T>(
   queuedMessages: readonly ClaimedQueuedMessage[],
   task: () => Promise<T>,
+  options?: { preemptable?: boolean },
 ): Promise<T> {
   for (const queuedMessage of queuedMessages) {
     activeQueuedMessageClaimTokens.add(queuedMessage.claimToken);
   }
 
+  if (options?.preemptable === true) {
+    addPreemptableQueuedMessageClaims(queuedMessages);
+  }
+
   try {
     return await task();
   } finally {
+    stopPreemptableQueuedMessageClaims(queuedMessages);
+
     for (const queuedMessage of queuedMessages) {
       activeQueuedMessageClaimTokens.delete(queuedMessage.claimToken);
     }
@@ -720,19 +730,23 @@ async function sendClaimedQueuedMessageGroup(
   }
 
   try {
-    return await withActiveQueuedMessageClaims(queuedMessages, () =>
-      sendClaimedQueuedMessage(deps, {
-        mode: args.mode,
-        requestId: args.requestId,
-        queuedMessages,
-        sendNow,
-        threadId: args.threadId,
-      }),
+    return await withActiveQueuedMessageClaims(
+      queuedMessages,
+      () =>
+        sendClaimedQueuedMessage(deps, {
+          mode: args.mode,
+          requestId: args.requestId,
+          queuedMessages,
+          sendNow,
+          threadId: args.threadId,
+        }),
+      { preemptable: !sendNow },
     );
   } catch (error) {
     releaseQueuedMessageClaims(deps, queuedMessages);
 
     if (
+      (!sendNow && isQueuedMessageClaimLostError(error)) ||
       isQueuedMessageAutoSendPausedError(error) ||
       error instanceof ThreadContextClearInProgressError
     ) {
@@ -944,13 +958,16 @@ export async function sendNextQueuedMessageIfPresent(
   }
 
   try {
-    await withActiveQueuedMessageClaims(nextQueuedMessages, () =>
-      sendClaimedQueuedMessageForThread(deps, {
-        mode: "auto",
-        queuedMessages: nextQueuedMessages,
-        sendNow: false,
-        thread,
-      }),
+    await withActiveQueuedMessageClaims(
+      nextQueuedMessages,
+      () =>
+        sendClaimedQueuedMessageForThread(deps, {
+          mode: "auto",
+          queuedMessages: nextQueuedMessages,
+          sendNow: false,
+          thread,
+        }),
+      { preemptable: true },
     );
   } catch (error) {
     releaseQueuedMessageClaims(deps, nextQueuedMessages);
@@ -1030,6 +1047,7 @@ export function holdQueuedMessageForEdit(
   const result = holdQueuedThreadMessageForEdit(deps.db, {
     heldUntil: Date.now() + QUEUED_MESSAGE_EDIT_HOLD_LEASE_MS,
     id: args.queuedMessageId,
+    preemptableClaimTokens: preemptableQueuedMessageClaims(),
     threadId: args.threadId,
   });
 

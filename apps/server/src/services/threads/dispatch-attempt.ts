@@ -13,6 +13,7 @@ import {
 } from "../machines/lifecycle.js";
 import { and, eq, inArray } from "drizzle-orm";
 import {
+  areQueuedThreadMessageClaimsActive,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   getEnvironment,
   getHost,
@@ -81,6 +82,7 @@ import {
   createQueuedMessageClaimLostError,
   recordQueuedMessageWait,
   settleQueueRowDispatched,
+  stopPreemptableQueuedMessageClaims,
   type QueuedDispatchMessage,
 } from "./queue-waits.js";
 import { applyLoggedThreadLifecycleEventInTransaction } from "./lifecycle-outcome.js";
@@ -538,6 +540,14 @@ async function runDispatchAttempt(
   };
 
   const continueThroughCoreWaits = async (): Promise<void> => {
+    if (claimed !== null && !sendNow) {
+      stopPreemptableQueuedMessageClaims(claimed);
+
+      if (!areQueuedThreadMessageClaimsActive(deps.db, claimed)) {
+        throw createQueuedMessageClaimLostError();
+      }
+    }
+
     const sendAt = payload.sendAt ?? null;
 
     if (!sendNow && sendAt !== null && sendAt > Date.now()) {
@@ -796,10 +806,6 @@ async function runDispatchAttempt(
     });
 
     if (outcome.kind === "wait") {
-      if (claimed !== null) {
-        noteDispatchRequeued(thread.id, outcome.waiter.pluginId);
-      }
-
       const held = waitOn(
         {
           kind: "plugin",
@@ -808,6 +814,10 @@ async function runDispatchAttempt(
         },
         outcome.waiter.sendAt,
       );
+
+      if (claimed !== null && held.kind === "queued") {
+        noteDispatchRequeued(thread.id, outcome.waiter.pluginId);
+      }
 
       if (
         held.kind === "queued" &&

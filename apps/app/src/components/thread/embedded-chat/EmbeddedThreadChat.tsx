@@ -382,6 +382,7 @@ function EmbeddedThreadChatWithComposer({
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
     promptDraft,
     currentPromptDraft,
     currentPromptDraftInput,
@@ -443,6 +444,7 @@ function EmbeddedThreadChatWithComposer({
     sendProcessingPersistence: "clear-on-settle",
     onSaveSuccess: () => setInlineAttachmentError(null),
     inlineEditingQueuedMessage,
+    beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
     activeComposerDraftInput,
   });
@@ -1019,6 +1021,7 @@ function EmbeddedThreadChatWithComposer({
       updateInlineQueuedMessage,
       dismissInlineQueuedMessageEditor,
       beginEditQueuedMessage,
+      beginQueuedMessageEditSave,
       promptDraft,
       currentPromptDraft,
       currentPromptDraftInput,
