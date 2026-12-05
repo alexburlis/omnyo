@@ -21,6 +21,7 @@ import {
   type HostDaemonLoadedEnvironment,
   type HostDaemonProjectAttachmentContentQuery,
   type HostDaemonSessionOpenRequest,
+  type HostDaemonIsolationReport,
   type HostDaemonSessionOpenResponse,
   type HostDaemonToolCallRequest,
   type HostDaemonToolCallResponse,
@@ -179,6 +180,7 @@ export type FetchFn = (
 ) => ReturnType<typeof fetch>;
 
 interface CreateServerClientOptions {
+  isolationReport?: () => HostDaemonIsolationReport | undefined;
   serverUrl: string;
   hostKey: string;
   logger: HostDaemonLogger;
@@ -540,6 +542,9 @@ export function createServerClient(
       args: OpenSessionArgs,
     ): Promise<HostDaemonSessionOpenResponse> {
       const payload: HostDaemonSessionOpenRequest = {
+        ...(options.isolationReport?.() === undefined
+          ? {}
+          : { isolationReport: options.isolationReport?.() }),
         hostId: args.hostId,
         instanceId: args.instanceId,
         hostName: args.hostName,

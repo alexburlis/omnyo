@@ -693,7 +693,7 @@ async function loadSystemProviderModels(
   }
 
   if (args.claudeProfileId !== undefined) {
-    requireThreadClaudeProfile(deps, {
+    await requireThreadClaudeProfile(deps, {
       binding: { hostId: args.hostId, profileId: args.claudeProfileId },
       hostId: args.hostId,
       providerId: args.provider.id,

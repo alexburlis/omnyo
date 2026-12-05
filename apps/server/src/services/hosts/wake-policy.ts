@@ -1,6 +1,7 @@
 import { type HostDaemonRpcCommand } from "@omnyo/host-daemon-contract";
 
 const hostCommandWakePolicy = {
+  "shared.run.prepare": "work",
   "claude-profile/manage": "never",
   "host.housekeeping.status": "never",
   "host.preview.status": "never",

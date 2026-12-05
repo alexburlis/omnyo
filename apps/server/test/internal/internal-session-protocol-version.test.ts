@@ -30,6 +30,64 @@ function createHostDaemonClient(baseUrl: string, hostKey: string) {
 }
 
 describe("internal session protocol version", () => {
+  it("binds a Darwin Seatbelt report to one authenticated daemon session", async () => {
+    const server = await startTestServer();
+
+    try {
+      const hostId = "shared-host";
+      const key = createTestDaemonHostKey({ hostId });
+      upsertHost(server.db, server.hub, { id: hostId, name: "Shared host" });
+      const client = createHostDaemonClient(server.baseUrl, key);
+
+      const handshake = async (withReport: boolean) => {
+        const response = await client.session.open.$post({
+          json: {
+            hostId,
+            instanceId: "host-instance",
+            hostName: "Shared host",
+            hasMachineCredential: true,
+            platform: "darwin",
+            dataDir: "/tmp/shared-host-fixture",
+            localApiPort: null,
+            protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+            activeThreads: [],
+            undeliveredEventThreadIds: [],
+            loadedEnvironments: [],
+            runtimeVersion: null,
+            automaticUpdates: false,
+            ...(withReport
+              ? {
+                  isolationReport: {
+                    backend: "darwin-seatbelt" as const,
+                    version: 1 as const,
+                    verified: true as const,
+                  },
+                }
+              : {}),
+          },
+        });
+
+        expect(response.status).toBe(201);
+
+        return hostDaemonSessionOpenResponseSchema.parse(await response.json());
+      };
+
+      const verified = await handshake(true);
+      expect(server.hub.getVerifiedDaemonIsolation(verified.sessionId)).toBe(
+        "sandboxed",
+      );
+      const replacement = await handshake(false);
+      expect(
+        server.hub.getVerifiedDaemonIsolation(replacement.sessionId),
+      ).toBeNull();
+      expect(
+        server.hub.getVerifiedDaemonIsolation(verified.sessionId),
+      ).toBeNull();
+    } finally {
+      await server.close();
+    }
+  });
+
   it("sends current socket policy after an enabled HTTP handshake became stale", async () => {
     const server = await startTestServer({
       isDevelopment: false,

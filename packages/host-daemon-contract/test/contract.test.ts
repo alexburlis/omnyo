@@ -214,6 +214,11 @@ const DIRECT_PROBE_OWNER = {
 };
 
 const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
+  "shared.run.prepare": {
+    workspacePath: "/workspace/shared",
+    runId: "run-shared",
+    expiresAt: 1700000000000,
+  },
   "claude-profile/manage": { action: "list", supported: true, profiles: [] },
   "host.housekeeping.status": {
     status: "complete",
@@ -1060,6 +1065,10 @@ function terminalDataBase64(byteLength: number): string {
 }
 
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
+  "hostDaemonCommandSchema.executionContext":
+    "Shared starts require a verified actor and daemon session. Personal starts omit the run context.",
+  "hostDaemonCommandSchema.resumeContext.executionContext":
+    "Shared turns resume inside their verified run. Personal turns omit the run context.",
   "hostDaemonCommandSchema.claudeProfileBinding":
     "a selected native Claude profile pins this runtime to its host-owned account; absence keeps the ordinary provider authentication path.",
   "hostDaemonCommandSchema.resumeContext.claudeProfileBinding":
@@ -1560,7 +1569,7 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(269);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(270);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 

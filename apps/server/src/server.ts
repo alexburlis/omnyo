@@ -1,3 +1,4 @@
+import { authenticateSharedRunRequest } from "./services/threads/shared-run-request.js";
 import {
   resourceAccessAllowed,
   recordAuditEvent,
@@ -1032,6 +1033,29 @@ export function createApp(
     if (signal.aborted) await context.res.body?.cancel(signal.reason);
   });
   app.use("*", async (context, next) => {
+    if (
+      context.req.header("x-omnyo-run-id") !== undefined ||
+      context.req.header("x-omnyo-run-principal-id") !== undefined
+    ) {
+      if (
+        hasAnyGateHeader(context) &&
+        !verifyTunnelProof(getTunnelProofHeader(context), tunnelProofToken)
+      )
+        throw new ApiError(403, "forbidden", "Missing or invalid tunnel proof");
+      setRequestPrincipal(
+        context,
+        await authenticateSharedRunRequest(context, deps),
+      );
+      setRequestAuthSource(context, "daemon-run");
+      setAuthenticatedCallerSurface(context, "cli");
+      markStrippedCallerHeaders(context, {
+        stripThread: false,
+        stripAutomation: true,
+      });
+
+      return next();
+    }
+
     if (hasAnyGateHeader(context)) {
       if (!verifyTunnelProof(getTunnelProofHeader(context), tunnelProofToken)) {
         throw new ApiError(403, "forbidden", "Missing or invalid tunnel proof");
@@ -2171,6 +2195,7 @@ export function createApp(
 
     if (
       principal !== null &&
+      getRequestAuthSource(context) !== "daemon-run" &&
       !isPermittedWorkspacePath(
         principal,
         context.req.method,

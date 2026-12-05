@@ -44,7 +44,7 @@ export function queueInputForStartingTurn(
       }
 
       const entry = recordQueuedMessageWait(
-        { db: tx, hub: notifications },
+        { db: tx, hub: notifications, hostSessions: deps.hub },
         {
           thread,
           message: args.input,

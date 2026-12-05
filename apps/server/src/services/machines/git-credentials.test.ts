@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveGitCredentials, machineGitHealth } from "./git-credentials.js";
+import {
+  resolveGitCredentials,
+  machineGitHealth,
+  githubRepositoryIdentity,
+} from "./git-credentials.js";
 
 const exec = promisify(execFile);
 
@@ -15,6 +19,37 @@ const ownerScope = {
   connectionId: "server-gh",
   repo: "example/repo",
 };
+
+it("derives an exact GitHub repository without treating credentials or another host as identity", async () => {
+  for (const remote of [
+    "git@github.com:Example/Repo.git",
+    "ssh://git@github.com/Example/Repo.git",
+    "https://github.com/Example/Repo.git",
+  ])
+    expect(githubRepositoryIdentity(remote)).toBe("example/repo");
+
+  for (const remote of [
+    null,
+    "https://gitlab.com/example/repo",
+    "https://fixture@github.com/example/repo",
+    "https://github.com/example/repo?token=fixture",
+    "git@github.com:example/repo/extra",
+    "https://github.com/example",
+  ])
+    expect(githubRepositoryIdentity(remote)).toBeNull();
+
+  const run = vi.fn(async () => {
+    throw new Error("Credential source must not run");
+  });
+
+  for (const scope of [
+    { ...ownerScope, repo: "" },
+    { ...ownerScope, repo: "health" },
+    { ...ownerScope, principalKey: "member-a" },
+  ])
+    expect(await resolveGitCredentials(scope, run)).toEqual([]);
+  expect(run).not.toHaveBeenCalled();
+});
 
 const cleanup: Array<() => Promise<void>> = [];
 

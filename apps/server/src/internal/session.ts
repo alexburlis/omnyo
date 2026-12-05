@@ -212,6 +212,15 @@ export function registerInternalSessionRoutes(
     forgetDaemonEventReceiptsForOtherInstances(deps.db, receiptKey);
 
     deps.hub.recordDaemonSessionPlatform(session.id, payload.platform);
+
+    if (
+      payload.platform === "darwin" &&
+      payload.isolationReport?.backend === "darwin-seatbelt" &&
+      payload.isolationReport.verified
+    ) {
+      deps.hub.recordDaemonSeatbeltVerification(session.id);
+    }
+
     deps.hub.recordDaemonSessionLocalApiPort(session.id, payload.localApiPort);
     deps.hub.recordDaemonSessionRuntimeUpdate(session.id, {
       runtimeVersion: payload.runtimeVersion,

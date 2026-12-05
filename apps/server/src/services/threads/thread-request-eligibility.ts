@@ -2,7 +2,7 @@ import {
   type LocalPathProjectSource,
   PERSONAL_PROJECT_ID,
 } from "@omnyo/domain";
-import type { EnvironmentRow } from "@omnyo/db";
+import { getEnvironment, getHost, type EnvironmentRow } from "@omnyo/db";
 import type { EnvironmentArgs } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
@@ -13,6 +13,10 @@ import {
   requireConnectedPrimaryHostId,
 } from "../hosts/primary-host.js";
 import { requireSourceForHost } from "./thread-create-helpers.js";
+import {
+  assertHostAllowsExecutionForUser,
+  assertSharedSourceUse,
+} from "./thread-host-admission.js";
 
 type ThreadRequestEnvironment = EnvironmentArgs;
 
@@ -139,6 +143,34 @@ export function resolveReuseThreadRequestEnvironment(
   projectId: string,
   ownerUserId?: string,
 ): ResolvedReuseThreadRequestEnvironment {
+  const source = getEnvironment(deps.db, environment.environmentId);
+
+  if (
+    source &&
+    ownerUserId &&
+    getHost(deps.db, source.hostId)?.ownerUserId !== ownerUserId
+  ) {
+    assertHostAllowsExecutionForUser(deps, {
+      hostId: source.hostId,
+      ownerUserId,
+    });
+    assertSharedSourceUse(deps.db, source.id, ownerUserId);
+
+    if (
+      source.projectId !== projectId ||
+      source.status !== "ready" ||
+      source.teardownStatus !== null ||
+      !source.path
+    )
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "Shared execution requires a ready source environment in this project",
+      );
+
+    return { type: "reuse", environment: source };
+  }
+
   let reusedEnvironment = requireEnvironment(
     deps.db,
     environment.environmentId,

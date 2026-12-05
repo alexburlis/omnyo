@@ -1,10 +1,14 @@
 import { emitPluginTerminalInput } from "../plugins/plugin-thread-events.js";
 import { audienceForThread } from "../../ws/audience.js";
-import { resolveHostEnvironment } from "../hosts/host-environment.js";
+import {
+  resolveHostEnvironment,
+  hostEnvironmentRun,
+} from "../hosts/host-environment.js";
 import { randomUUID } from "node:crypto";
 import {
   createTerminalSession,
   getHost,
+  getProject,
   getSessionById,
   getTerminalSession,
   countTerminalSessions,
@@ -867,6 +871,7 @@ export class TerminalSessionLifecycle {
       assertHostAllowsExecutionForUser(this.options, {
         hostId: launchTarget.hostId,
         ownerUserId: args.ownerUserId,
+        ownerOnly: true,
       });
     }
 
@@ -896,6 +901,16 @@ export class TerminalSessionLifecycle {
       type: "terminal.open",
       contributedEnv: await resolveHostEnvironment(this.options, {
         hostId: launchTarget.hostId,
+        run: hostEnvironmentRun(
+          args.ownerUserId ?? "",
+          launchTarget.environmentId === null
+            ? null
+            : (getProject(
+                this.options.db,
+                requireEnvironment(this.options.db, launchTarget.environmentId)
+                  .projectId,
+              )?.gitRemoteUrl ?? null),
+        ),
         projectId:
           launchTarget.environmentId === null
             ? null

@@ -1,6 +1,7 @@
 import type { ChildProcess, StdioOptions } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
@@ -17,6 +18,36 @@ export interface DarwinSeatbeltSandbox {
   workspacePath: string;
   readOnlyPaths: readonly string[];
   proxyUrl: string;
+}
+
+const trustedSandboxLaunch = new AsyncLocalStorage<{
+  sandbox: DarwinSeatbeltSandbox;
+  env: NodeJS.ProcessEnv;
+  executable: { source: string; provisioned: string };
+  nodeArgs?: readonly string[];
+  isActive(): boolean;
+}>();
+
+export function withPortableProcessSandbox<T>(
+  context: {
+    sandbox: DarwinSeatbeltSandbox;
+    env: NodeJS.ProcessEnv;
+    executable: { source: string; provisioned: string };
+    nodeArgs?: readonly string[];
+    isActive(): boolean;
+  },
+  work: () => T,
+): T {
+  const current = trustedSandboxLaunch.getStore();
+
+  if (current !== undefined && current !== context)
+    throw new Error("A sandboxed run cannot replace its trusted launch scope");
+
+  return trustedSandboxLaunch.run(context, work);
+}
+
+export function withoutPortableProcessSandbox<T>(work: () => T): T {
+  return trustedSandboxLaunch.exit(work);
 }
 
 export interface PortableSpawnRequest {
@@ -70,8 +101,8 @@ export function createDarwinSeatbeltProfile(
   sandbox: DarwinSeatbeltSandbox,
 ): string {
   const root = canonicalSandboxPath(sandbox.provisionedRootPath);
-  const hostHome = realpathSync(homedir());
-  const usersRoot = dirname(hostHome);
+  const hostHome = realpathSync(userInfo().homedir);
+  const usersRoot = "/Users";
 
   const rootStats = statSync(root);
 
@@ -132,13 +163,28 @@ export function createDarwinSeatbeltProfile(
       throw new Error("Seatbelt cannot grant host or other user home roots");
   }
 
+  const ancestors = new Set<string>();
+
+  for (const granted of [...writable, ...readOnly]) {
+    let current = dirname(granted);
+
+    while (true) {
+      ancestors.add(current);
+      const parent = dirname(current);
+
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+
   return [
     "(version 1)",
     "(deny default)",
     '(import "dyld-support.sb")',
+    `(allow file-read-metadata ${[...ancestors].map((path) => `(literal ${JSON.stringify(path)})`).join(" ")})`,
     "(allow process-exec process-fork)",
     "(allow signal (target same-sandbox))",
-    '(allow sysctl-read (sysctl-name-regex #"^hw\\.") (sysctl-name "kern.osrelease" "kern.ostype" "kern.osversion" "kern.version" "kern.maxfilesperproc"))',
+    '(allow sysctl-read (sysctl-name-regex #"^hw\\.") (sysctl-name "kern.osrelease" "kern.ostype" "kern.osversion" "kern.version" "kern.hostname" "kern.maxfilesperproc"))',
     '(allow file-read* file-map-executable (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes/OS") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/usr/share") (subpath "/bin") (subpath "/sbin") (subpath "/Library/Apple"))',
     '(allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero"))',
     '(allow file-read* (literal "/dev/random") (literal "/dev/urandom"))',
@@ -180,7 +226,15 @@ export function createDarwinSandboxEnvironment(args: {
     if (args.env[name] !== undefined) env[name] = args.env[name];
   }
 
-  for (const name of ["OMNYO_RUN_TOKEN", "OMNYO_CALLER_THREAD_ID"]) {
+  for (const name of [
+    "OMNYO_RUN_TOKEN",
+    "OMNYO_CALLER_THREAD_ID",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CODEX_OPENAI_BASE_URL",
+    "CODEX_POOL_AUTH_TOKEN",
+  ]) {
     if (args.env[name] !== undefined) env[name] = args.env[name];
   }
 
@@ -218,7 +272,18 @@ interface PortableOutputChildProcess extends PortableChildProcess {
 export function spawnPortableProcess(
   request: PortableSpawnRequest,
 ): PortableChildProcess {
-  const sandbox = request.sandbox;
+  const trusted = trustedSandboxLaunch.getStore();
+
+  if (trusted !== undefined && !trusted.isActive())
+    throw new Error("The sandboxed run lease is no longer active");
+
+  if (
+    trusted !== undefined &&
+    request.sandbox !== undefined &&
+    trusted.sandbox !== request.sandbox
+  )
+    throw new Error("A sandboxed process cannot replace its assigned boundary");
+  const sandbox = trusted?.sandbox ?? request.sandbox;
 
   if (sandbox !== undefined && process.platform !== "darwin") {
     throw new Error(
@@ -254,7 +319,10 @@ export function spawnPortableProcess(
   const env =
     sandbox === undefined
       ? request.env
-      : createDarwinSandboxEnvironment({ sandbox, env: request.env ?? {} });
+      : createDarwinSandboxEnvironment({
+          sandbox,
+          env: trusted?.env ?? request.env ?? {},
+        });
 
   const cwd =
     sandbox === undefined
@@ -272,8 +340,14 @@ export function spawnPortableProcess(
   }
 
   const launch = resolveWorkloadQosLaunch({
-    command: request.command,
-    args: request.args,
+    command:
+      trusted !== undefined && request.command === trusted.executable.source
+        ? trusted.executable.provisioned
+        : request.command,
+    args:
+      trusted !== undefined && request.command === trusted.executable.source
+        ? [...(trusted.nodeArgs ?? []), ...request.args]
+        : request.args,
     ...(cwd === undefined ? {} : { cwd }),
     ...(env === undefined ? {} : { env }),
     ...(request.qosClamp === undefined ? {} : { qosClamp: request.qosClamp }),

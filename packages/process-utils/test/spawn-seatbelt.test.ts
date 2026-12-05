@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -134,10 +134,10 @@ describe.skipIf(process.platform === "win32")("Darwin Seatbelt launch", () => {
     ).toThrow("home roots");
     expect(createDarwinSeatbeltProfile(sandbox)).toContain("(deny default)");
     expect(createDarwinSeatbeltProfile(sandbox)).toContain(
-      join(homedir(), ".omnyo"),
+      join(userInfo().homedir, ".omnyo"),
     );
     expect(createDarwinSeatbeltProfile(sandbox)).toContain(
-      join(homedir(), ".ssh"),
+      join(userInfo().homedir, ".ssh"),
     );
   });
 

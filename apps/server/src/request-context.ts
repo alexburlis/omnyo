@@ -37,7 +37,8 @@ export type RequestAuthSource =
   | "gate-machine"
   | "gate-anonymous"
   | "local-owner"
-  | "daemon-machine";
+  | "daemon-machine"
+  | "daemon-run";
 
 export const OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY =
   "omnyoStripThreadCallerHeader";

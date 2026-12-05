@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +148,103 @@ afterEach(async () => {
 });
 
 describe("startMachineAuthProxy", () => {
+  it("strips reserved run authority from unscoped requests", async () => {
+    let received: http.IncomingHttpHeaders | undefined;
+
+    const upstream = http.createServer((request, response) => {
+      received = request.headers;
+      response.end();
+    });
+
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: { authorization: "Bearer synthetic-machine" },
+    });
+
+    proxies.push(proxy);
+    expect(
+      (
+        await fetch(proxy.serverUrl, {
+          headers: {
+            "x-omnyo-run-id": "forged",
+            "x-omnyo-run-principal-id": "forged",
+            "x-omnyo-run-session-id": "forged",
+            [OMNYO_RUN_TOKEN_HEADER]: "forged",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(received?.authorization).toBe("Bearer synthetic-machine");
+
+    for (const name of [
+      "x-omnyo-run-id",
+      "x-omnyo-run-principal-id",
+      "x-omnyo-run-session-id",
+      OMNYO_RUN_TOKEN_HEADER,
+    ])
+      expect(received?.[name]).toBeUndefined();
+  });
+
+  it("normalizes provider bearer and API-key headers independently of machine authentication", async () => {
+    const poolCredential = `run1.${randomUUID()}`;
+    const received: http.IncomingHttpHeaders[] = [];
+
+    const upstream = http.createServer((request, response) => {
+      received.push(request.headers);
+      response.end();
+    });
+
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: { authorization: "Bearer synthetic-machine" },
+      runScope: {
+        runId: "run-fixture",
+        principalId: "actor-fixture",
+        threadId: "thread-fixture",
+        expiresAt: Date.now() + 60_000,
+        authorizeRequest: ({ headers, target, method }) =>
+          method === "GET" &&
+          target === "/api/v1/plugins/account-pool/http/v1/models" &&
+          headers["x-omnyo-account-pool-token"] === poolCredential,
+      },
+    });
+
+    proxies.push(proxy);
+
+    const variants: Array<Record<string, string>> = [
+      { authorization: `Bearer ${poolCredential}` },
+      { "x-api-key": poolCredential },
+      { "x-omnyo-account-pool-token": poolCredential },
+    ];
+
+    for (const headers of variants) {
+      expect(
+        (
+          await fetch(
+            `${proxy.serverUrl}/api/v1/plugins/account-pool/http/v1/models`,
+            {
+              headers: {
+                ...headers,
+                [OMNYO_RUN_TOKEN_HEADER]: proxy.runToken ?? "",
+              },
+            },
+          )
+        ).status,
+      ).toBe(200);
+    }
+
+    expect(received).toHaveLength(3);
+
+    for (const headers of received) {
+      expect(headers.authorization).toBe("Bearer synthetic-machine");
+      expect(headers["x-omnyo-account-pool-token"]).toBe(poolCredential);
+      expect(headers["x-api-key"]).toBeUndefined();
+    }
+  });
   it.runIf(process.platform === "darwin")(
     "accepts only the signed request from a Seatbelt child",
     async () => {

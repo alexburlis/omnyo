@@ -181,7 +181,7 @@ interface AppendAndQueueSendThreadMessageArgs {
   retryOf?: TurnRequestRetryMarker;
   beforeAppendInTransaction?: SendThreadMessageTransactionPreflight;
   db: DbConnection;
-  hub: DbNotifier;
+  hub: LoggedPendingInteractionWorkSessionDeps["hub"];
   environmentId: string | null;
   execution: ResolvedThreadExecutionOptions;
   initiator: ThreadTurnInitiator;
@@ -464,7 +464,7 @@ function appendAndQueueSendThreadMessageInTransaction({
 
   const request = db.transaction(
     (tx) => {
-      assertThreadHostAcceptsWork(tx, thread);
+      assertThreadHostAcceptsWork(tx, thread, undefined, hub);
       beforeAppendInTransaction?.({
         kind: "turn",
         requestId,

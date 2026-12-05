@@ -101,6 +101,41 @@ export interface GitCredentialScope {
   readonly repo: string;
 }
 
+export function githubRepositoryIdentity(remote: string | null): string | null {
+  if (remote === null) return null;
+  let path: string;
+  const scp = /^git@github\.com:([^?#]+)$/iu.exec(remote);
+
+  if (scp?.[1]) path = scp[1];
+  else {
+    try {
+      const url = new URL(remote);
+
+      if (
+        url.hostname.toLowerCase() !== "github.com" ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        url.port ||
+        (url.protocol !== "https:" && url.protocol !== "ssh:") ||
+        (url.username && (url.protocol !== "ssh:" || url.username !== "git"))
+      )
+        return null;
+      path = url.pathname.slice(1);
+    } catch {
+      return null;
+    }
+  }
+
+  const repo = path.replace(/\.git$/iu, "").replace(/\/$/u, "");
+
+  return /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(
+    repo,
+  )
+    ? repo.toLowerCase()
+    : null;
+}
+
 const ownerHealthScope: GitCredentialScope = {
   principalKey: "local-owner",
   connectionId: "server-gh",
@@ -122,7 +157,10 @@ async function cachedGitCredentials(
   if (
     scope.principalKey !== "local-owner" ||
     scope.connectionId !== "server-gh" ||
-    !scope.repo.trim()
+    (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(
+      scope.repo,
+    ) &&
+      !(refresh && scope === ownerHealthScope))
   )
     return [];
 

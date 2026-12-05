@@ -285,6 +285,57 @@ function providerProcessEnvFromShellEnv(
 }
 
 export class RuntimeManager {
+  forkForSharedRun(args: {
+    dataDir: string;
+    workspacePath: string;
+    bridgeBundleDir: string;
+    shellEnv: NonNullable<AgentRuntimeOptions["shellEnv"]>;
+    createRuntime: NonNullable<RuntimeManagerOptions["createRuntime"]>;
+  }): RuntimeManager {
+    const unavailable = async (): Promise<never> => {
+      throw new Error(
+        "Shared workspace operations require the run's contained process",
+      );
+    };
+
+    const workspace: HostWorkspace = {
+      path: args.workspacePath,
+      isGitRepo: true,
+      isWorktree: false,
+      getDefaultBranch: unavailable,
+      getCurrentBranch: unavailable,
+      getHeadSha: unavailable,
+      getLocalStateFingerprint: unavailable,
+      getSharedGitRefsFingerprint: unavailable,
+      getAdditionalWorkspaceWriteRoots: async () => [],
+      getStatus: unavailable,
+      getDiff: unavailable,
+      diffFiles: unavailable,
+      diffPatch: unavailable,
+      getPullRequest: unavailable,
+      runPullRequestAction: unavailable,
+      commit: unavailable,
+    };
+
+    return new RuntimeManager({
+      ...this.options,
+      dataDir: args.dataDir,
+      dataDirSkillsRootPath: null,
+      hostWatcher: undefined,
+      fetchSkillTree: undefined,
+      applyMachineEnvironment: undefined,
+      threadStorageRootPath: args.dataDir,
+      bridgeBundleDir: args.bridgeBundleDir,
+      shellEnv: args.shellEnv,
+      createRuntime: args.createRuntime,
+      provisionWorkspace: async (provision) => {
+        if (provision.path !== args.workspacePath)
+          throw new Error("Shared runtime workspace cannot change");
+
+        return workspace;
+      },
+    });
+  }
   private housekeepingStatus: HostHousekeepingStatus = { status: "not-run" };
 
   getHousekeepingStatus(): HostHousekeepingStatus {
@@ -1168,9 +1219,9 @@ export class RuntimeManager {
 
     try {
       await Promise.all([
-      ...this.pendingMaintenanceShutdowns,
-      this.shutdownProviderMaintenanceRuntime(),
-    ]);
+        ...this.pendingMaintenanceShutdowns,
+        this.shutdownProviderMaintenanceRuntime(),
+      ]);
     } catch (error) {
       this.options.logger?.warn(
         { err: error },

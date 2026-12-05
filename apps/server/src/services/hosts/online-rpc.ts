@@ -1,3 +1,4 @@
+import { assertSharedCommandAdmission } from "../threads/thread-host-admission.js";
 import {
   isServerMoveFrozen,
   serverMovingError,
@@ -427,6 +428,7 @@ function requestHostOnlineRpcResponse(
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
 ): Promise<HostDaemonOnlineRpcResponseMessage> {
   args.signal?.throwIfAborted();
+  assertSharedCommandAdmission(deps.db, deps.hub, args.hostId, args.command);
 
   if (
     args.command.type === "provider.installation.run" ||

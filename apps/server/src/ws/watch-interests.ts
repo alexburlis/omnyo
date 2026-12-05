@@ -1,3 +1,4 @@
+import { isSharedRunWorkspace } from "../services/threads/thread-host-admission.js";
 import { environments, threads, type DbConnection } from "@omnyo/db";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
@@ -453,6 +454,7 @@ export class WatchInterestCoordinator {
           id: environments.id,
           hostId: environments.hostId,
           path: environments.path,
+          resource: environments.resource,
         })
         .from(environments)
         .where(
@@ -470,7 +472,8 @@ export class WatchInterestCoordinator {
         .all();
 
       for (const environment of rows) {
-        if (!environment.path) continue;
+        if (!environment.path || isSharedRunWorkspace(environment.resource))
+          continue;
         resolved.set(
           realtimeSubscriptionTargetKey({
             kind: "environment-detail",
@@ -498,6 +501,7 @@ export class WatchInterestCoordinator {
         .select({
           id: threads.id,
           environmentId: environments.id,
+          resource: environments.resource,
           hostId: environments.hostId,
         })
         .from(threads)
@@ -516,6 +520,7 @@ export class WatchInterestCoordinator {
         .all();
 
       for (const thread of rows) {
+        if (isSharedRunWorkspace(thread.resource)) continue;
         resolved.set(
           realtimeSubscriptionTargetKey({
             kind: "thread-detail",

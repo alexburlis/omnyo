@@ -29,9 +29,16 @@ import {
   emitPluginMessageQueued,
 } from "../plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
-import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
+import {
+  assertThreadHostAcceptsWork,
+  type HostIsolationSource,
+} from "./thread-host-admission.js";
 
-type QueueWaitDeps = { db: DbQueryConnection; hub: DbNotifier };
+type QueueWaitDeps = {
+  db: DbQueryConnection;
+  hub: DbNotifier;
+  hostSessions?: HostIsolationSource;
+};
 
 export const QUEUED_MESSAGE_CLAIM_LOST_CODE = "queued_message_claim_lost";
 
@@ -124,7 +131,12 @@ function recordQueuedMessageWaitInternal(
   if (leadClaim === undefined) {
     const queued = deps.db.transaction(
       (tx) => {
-        assertThreadHostAcceptsWork(tx, args.thread);
+        assertThreadHostAcceptsWork(
+          tx,
+          args.thread,
+          undefined,
+          deps.hostSessions,
+        );
 
         return createUniqueQueuedThreadMessageInTransaction(tx, {
           threadId: args.thread.id,

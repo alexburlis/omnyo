@@ -1,6 +1,9 @@
 import type { ToolCallResponse } from "@omnyo/domain";
 import type { HostDaemonContributedEnvEntry } from "@omnyo/host-daemon-contract";
-import type { ExperimentalPluginProviderEnvContext } from "@omnyo/plugin-sdk";
+import type {
+  ExperimentalPluginProviderEnvContext,
+  ExperimentalPluginRpcCallerUser,
+} from "@omnyo/plugin-sdk";
 import type {
   PluginAgentConfigurationContext,
   PluginAgentToolContext,
@@ -125,6 +128,7 @@ export async function resolvePluginProviderModelNotice(args: {
 export async function selectAccountPoolerClaudeProfile(
   hostId: string,
   profileIds: readonly string[],
+  caller: ExperimentalPluginRpcCallerUser,
 ) {
   const active = contributions;
 
@@ -142,7 +146,7 @@ export async function selectAccountPoolerClaudeProfile(
     { hostId, profileIds },
     { kind: "client" },
     AbortSignal.timeout(35_000),
-    null,
+    caller,
   );
 }
 

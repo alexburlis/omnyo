@@ -89,7 +89,7 @@ const alternateSetting =
   /^(?:apiKeyHelper|awsAuthRefresh|awsCredentialExport|gcpAuthRefresh|forceLoginMethod)$/u;
 
 const profileSchema = claudeProfileSchema
-  .pick({ id: true, label: true })
+  .pick({ id: true, label: true, disabledAt: true })
   .extend({
     location: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("separate") }),
@@ -101,7 +101,6 @@ const profileSchema = claudeProfileSchema
     ]),
     fingerprint: z.string().nullable(),
     removed: z.literal(true).optional(),
-    disabledAt: z.iso.datetime().optional(),
   });
 
 const nativeStatusSchema = z.object({
@@ -651,7 +650,15 @@ function profileInfo(
   status: ClaudeProfile["status"],
   loginExpiresAt: string | null = null,
 ): ClaudeProfile {
-  return { id: profile.id, label: profile.label, status, loginExpiresAt };
+  return {
+    id: profile.id,
+    label: profile.label,
+    status: profile.disabledAt === undefined ? status : "unavailable",
+    loginExpiresAt,
+    ...(profile.disabledAt === undefined
+      ? {}
+      : { disabledAt: profile.disabledAt }),
+  };
 }
 
 async function inspectProfile(
@@ -856,22 +863,10 @@ function inheritedEnvironment(
   return { ...process.env, ...options.runtimeManager.getShellEnv() };
 }
 
-type DisableProfileRequest = { action: "disable"; profileId: string };
-
-type DisableProfileResult = DisableProfileRequest & { disabledAt: string };
-
-export function manageClaudeProfiles(
+export async function manageClaudeProfiles(
   request: ClaudeProfileManagementRequest,
   options: CommandDispatchOptions,
-): Promise<ClaudeProfileManagementResult>;
-export function manageClaudeProfiles(
-  request: DisableProfileRequest,
-  options: CommandDispatchOptions,
-): Promise<DisableProfileResult>;
-export async function manageClaudeProfiles(
-  request: ClaudeProfileManagementRequest | DisableProfileRequest,
-  options: CommandDispatchOptions,
-): Promise<ClaudeProfileManagementResult | DisableProfileResult> {
+): Promise<ClaudeProfileManagementResult> {
   if (request.action === "disable") {
     const disabledAt = await disableClaudeProfile({
       profileId: request.profileId,

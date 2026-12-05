@@ -15,7 +15,11 @@ import {
   reportQueuedCommandError,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
-import { seedHostSession, seedProjectWithSource } from "../helpers/seed.js";
+import {
+  seedHostSession,
+  seedProjectWithSource,
+  seedThread,
+} from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import { ApiError } from "../../src/errors.js";
 
@@ -138,7 +142,13 @@ it("resolves fresh setup values at dispatch without retaining them in the reques
     const command = buildEnvironmentProvisionCommand({
       environmentId: environment.id,
       hostId: host.id,
-      initiator: null,
+      initiator: {
+        threadId: seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+        }).id,
+        provisioningId: "provision-test",
+      },
       path: "/tmp/setup-values",
       setupScriptTimeoutMs: 1000,
     });
@@ -237,7 +247,13 @@ it("fails provisioning if saved setup variables cannot be decrypted", async () =
     const command = buildEnvironmentProvisionCommand({
       environmentId: environment.id,
       hostId: host.id,
-      initiator: null,
+      initiator: {
+        threadId: seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+        }).id,
+        provisioningId: "provision-test",
+      },
       path: "/tmp/setup-values",
       setupScriptTimeoutMs: 1000,
     });

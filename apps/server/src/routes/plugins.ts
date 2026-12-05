@@ -24,6 +24,7 @@ import {
   assertNotThreadCaller,
   getGateAuthKind,
   getOptionalRequestPrincipal,
+  getRequestAuthSource,
   getRequestPrincipal,
   requireOwnerRole,
   isWorkspaceOwner,
@@ -435,7 +436,11 @@ function assertMultiUserPluginForMember(
   if (
     principal !== null &&
     !isWorkspaceOwner(principal) &&
-    !owner.manifest.multiUser
+    !owner.manifest.multiUser &&
+    !(
+      owner.pluginId === "account-pool" &&
+      getRequestAuthSource(context) === "daemon-run"
+    )
   ) {
     throw new ApiError(
       403,

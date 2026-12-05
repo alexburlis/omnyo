@@ -873,6 +873,16 @@ export class NotificationHub implements DbNotifier {
     }
   }
 
+  private readonly seatbeltSessions = new Set<string>();
+
+  recordDaemonSeatbeltVerification(sessionId: string): void {
+    this.seatbeltSessions.add(sessionId);
+  }
+
+  getVerifiedDaemonIsolation(sessionId: string): "sandboxed" | null {
+    return this.seatbeltSessions.has(sessionId) ? "sandboxed" : null;
+  }
+
   recordDaemonSessionPlatform(sessionId: string, platform: HostPlatform): void {
     this.daemonSessionPlatformsBySessionId.set(sessionId, platform);
   }
@@ -960,6 +970,7 @@ export class NotificationHub implements DbNotifier {
   }
 
   unregisterDaemon(sessionId: string): void {
+    this.seatbeltSessions.delete(sessionId);
     this.daemonSessionLocalApiPortsBySessionId.delete(sessionId);
     this.daemonSessionPlatformsBySessionId.delete(sessionId);
     this.daemonSessionRuntimeUpdatesBySessionId.delete(sessionId);

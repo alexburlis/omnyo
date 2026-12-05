@@ -18,6 +18,7 @@ import {
 } from "@omnyo/config/machine-service";
 import { prepareWorkerIdentityAdoptionRestart } from "./identity-adoption-update.js";
 import { createAgentProcessContainment } from "./agent-process-containment.js";
+import { SharedAgentExecution } from "./shared-agent-execution.js";
 import { startDesktopBrowserBroker } from "./desktop-browser-broker.js";
 import { MachineEnvironment } from "./machine-environment.js";
 import { CommandRouter } from "./command-router.js";
@@ -187,6 +188,7 @@ interface StartIdleProviderSessionReaperArgs {
 const OBSERVER_MEMORY_CHECK_INTERVAL_MS = 10 * 60_000;
 
 interface CreateHostDaemonAppOptions {
+  isolationMode?: "full" | "sandboxed";
   dataDir: string;
   serverUrl: string;
   hostKey: string;
@@ -413,6 +415,7 @@ export async function createHostDaemonApp(
   let interruptAbort: AbortController | null = null;
 
   let runtimeManager: RuntimeManager;
+  let sharedExecution: SharedAgentExecution | undefined;
   let watchManager: WatchManagerClient;
 
   const workspaceReads = new WorkspaceReadCoalescer({
@@ -469,6 +472,7 @@ export async function createHostDaemonApp(
   }
 
   const serverClient = createServerClient({
+    isolationReport: () => sharedExecution?.isolationReport,
     serverUrl: options.serverUrl,
     hostKey: options.hostKey,
     logger: options.logger,
@@ -1129,7 +1133,9 @@ export async function createHostDaemonApp(
     }),
     getRuntimeUpdateActivity: ({ ownerId, scope }) => ({
       commands: router.getDirectAccessActivityCount(),
-      runtimes: runtimeManager.getRuntimeUpdateActivityCount(scope),
+      runtimes:
+        runtimeManager.getRuntimeUpdateActivityCount(scope) +
+        (sharedExecution?.runtimeActivity(scope) ?? 0),
       terminals: terminalManager.getDirectAccessActivityCount(),
       previews: managedPreviews.activityCount(),
       pluginHosts: pluginHostManager.getRuntimeUpdateActivityCount(),
@@ -1157,7 +1163,23 @@ export async function createHostDaemonApp(
       requestServerMoveShutdown(reason, exitCode),
   });
 
+  sharedExecution = new SharedAgentExecution({
+    logger: options.logger,
+    dataDir: options.dataDir,
+    bridgeBundleDir: options.bridgeBundleDir,
+    serverUrl: options.serverUrl,
+    serverHeaders: {
+      ...options.serverHeaders,
+      authorization: `Bearer ${options.hostKey}`,
+    },
+    runtimeManager,
+    getSessionId: () => sessionState.value,
+    isolationMode: options.isolationMode,
+  });
+  await sharedExecution.verify();
+
   const router = new CommandRouter({
+    sharedExecution,
     workspaceReads,
     managedPreviews,
     terminals: terminalManager,
@@ -1304,20 +1326,44 @@ export async function createHostDaemonApp(
       machineEnvironment.replace(environment.entries),
     onDiagnosticsPolicy: setProcessErrorReportingEnabled,
     createWebSocket: options.createWebSocket,
-    getActiveThreads: () => runtimeManager.listActiveThreads(),
+    getActiveThreads: () => [
+      ...runtimeManager.listActiveThreads(),
+      ...(sharedExecution
+        ?.activeManagers()
+        .flatMap((manager) => manager.listActiveThreads()) ?? []),
+    ],
     getUndeliveredEventThreadIds: () => eventSink.listUndeliveredThreadIds(),
     getOpenThreadWork: () =>
       collectOpenThreadWork({
-        backgroundWork: runtimeManager.listOpenBackgroundWork(),
+        backgroundWork: [
+          ...runtimeManager.listOpenBackgroundWork(),
+          ...(sharedExecution
+            ?.activeManagers()
+            .flatMap((manager) => manager.listOpenBackgroundWork()) ?? []),
+        ],
         interactiveRequests: interactiveRequestRegistry.listOpenRequests(),
       }),
-    getLoadedEnvironments: () => runtimeManager.listLoadedEnvironments(),
+    getLoadedEnvironments: () => [
+      ...runtimeManager.listLoadedEnvironments(),
+      ...(sharedExecution
+        ?.activeManagers()
+        .flatMap((manager) => manager.listLoadedEnvironments()) ?? []),
+    ],
     onHostRpcRequest: async (message) => {
       const response = await router.handleOnlineRpcRequest(message);
       sendServerMessage(response);
     },
     onCatalogRetain: (scopes) => commandMetadata.retain(scopes),
     onWatchSetReplace: async (message) => {
+      if (sharedExecution?.hasProtectedWorkspaces)
+        await Promise.all(
+          message.workspaceTargets.map((target) =>
+            sharedExecution!.assertUnscopedPath(
+              target.workspaceContext.workspacePath,
+            ),
+          ),
+        );
+
       for (const target of message.workspaceTargets)
         workspaceReads.trackEnvironment(
           target.environmentId,
@@ -1339,11 +1385,33 @@ export async function createHostDaemonApp(
     onTerminalMessage: async (message) => {
       try {
         serverMove.assertDirectAccessAdmission();
+
+        if (
+          message.type === "terminal.open" &&
+          sharedExecution?.hasProtectedWorkspaces
+        ) {
+          if (
+            message.threadId !== undefined &&
+            sharedExecution.forThread(message.threadId) !== undefined
+          )
+            throw new ExpectedCommandDispatchError(
+              "shared_execution_unavailable",
+              "Shared terminals require a supported contained terminal backend",
+            );
+
+          const target =
+            message.target.kind === "workspace"
+              ? message.target.workspaceContext.workspacePath
+              : message.target.cwd;
+
+          if (target !== null) await sharedExecution.assertUnscopedPath(target);
+        }
       } catch (error) {
         if (
           !(error instanceof ExpectedCommandDispatchError) ||
           (error.code !== "runtime_update_held" &&
-            error.code !== "direct_access_held") ||
+            error.code !== "direct_access_held" &&
+            error.code !== "shared_execution_unavailable") ||
           (message.type !== "terminal.open" &&
             message.type !== "terminal.attach")
         )
@@ -1400,6 +1468,14 @@ export async function createHostDaemonApp(
         );
       }
 
+      if (sharedExecution?.hasProtectedWorkspaces)
+        await Promise.all(
+          session.watchSet.workspaceTargets.map((target) =>
+            sharedExecution!.assertUnscopedPath(
+              target.workspaceContext.workspacePath,
+            ),
+          ),
+        );
       await watchManager.replaceAuthoritativeWatchSet(session.watchSet);
       void eventSink.flush().catch((error) => {
         options.logger.warn(
@@ -1414,6 +1490,15 @@ export async function createHostDaemonApp(
       void protocolSelfUpdater.checkForUpdates();
     },
     setSession: (session) => {
+      if (session?.sessionId !== sessionState.value)
+        void sharedExecution
+          ?.revokeAll()
+          .catch((error: unknown) =>
+            options.logger.warn(
+              { err: error },
+              "Could not stop a revoked shared run",
+            ),
+          );
       sessionState.value = session?.sessionId ?? null;
       desktopBrowserBroker.setConnected(session !== null);
 
@@ -1507,6 +1592,7 @@ export async function createHostDaemonApp(
       await watchManager.shutdown();
       await terminalManager.shutdownAll();
       terminalManager.dispose();
+      await sharedExecution?.revokeAll();
       await runtimeManager.shutdownAll();
       agentProcessContainment?.dispose();
       await eventSink.flush();

@@ -17,7 +17,7 @@ import { replaceMachineEnvironment } from "../machines/environment-settings.js";
 import { HostEnvironmentSync } from "./host-environment-sync.js";
 import { openSecretVault } from "../secret-storage/index.js";
 
-it("synchronizes configured variables to every connected host", async () => {
+it("keeps owner-held settings out of actorless host handshakes and sync updates", async () => {
   const db = createConnection(":memory:");
   const dataDir = await mkdtemp(join(tmpdir(), "omnyo-machine-env-sync-"));
   const vault = await openSecretVault(dataDir);
@@ -48,12 +48,8 @@ it("synchronizes configured variables to every connected host", async () => {
       logger: { warn: vi.fn() },
     });
 
-    expect((await sync.snapshot("remote")).entries).toContainEqual(
-      expect.objectContaining({ name: "MACHINE_VALUE", value: "first" }),
-    );
-    expect((await sync.snapshot("local")).entries).toContainEqual(
-      expect.objectContaining({ name: "MACHINE_VALUE", value: "first" }),
-    );
+    expect((await sync.snapshot("remote")).entries).toEqual([]);
+    expect((await sync.snapshot("local")).entries).toEqual([]);
     const sent: string[] = [];
     hub.registerDaemon("session-1", "remote", {
       send: (data) => {
@@ -65,9 +61,7 @@ it("synchronizes configured variables to every connected host", async () => {
     expect(JSON.parse(sent[0]!)).toMatchObject({
       type: "machine-environment.replace",
       environment: {
-        entries: [
-          expect.objectContaining({ name: "MACHINE_VALUE", value: "first" }),
-        ],
+        entries: [],
       },
     });
     await replaceMachineEnvironment(db, vault, {
@@ -76,7 +70,7 @@ it("synchronizes configured variables to every connected host", async () => {
     hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(JSON.parse(sent[1]!)).toMatchObject({
-      environment: { entries: [expect.objectContaining({ value: "second" })] },
+      environment: { entries: [] },
     });
     await replaceMachineEnvironment(db, vault, { variables: [] });
     hub.notifySystem(["config-changed"], OWNER_AUDIENCE);

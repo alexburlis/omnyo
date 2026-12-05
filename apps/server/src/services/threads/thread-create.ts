@@ -1169,16 +1169,34 @@ export async function createThreadFromRequest(
     sourceThread,
   });
 
+  const sharedHost =
+    childHostId !== null
+      ? assertHostAllowsExecutionForUser(deps, {
+          hostId: childHostId,
+          ownerUserId,
+        })
+      : null;
+
+  if (
+    sharedHost &&
+    (requestedEnvironment.type !== "reuse" ||
+      (request.claudeProfile && request.claudeProfile.kind !== "unprofiled") ||
+      request.originKind === "fork")
+  ) {
+    throw new ApiError(
+      403,
+      "host_execution_forbidden",
+      "Shared runs require an assigned source environment and an independent provider session",
+    );
+  }
+
   if (childHostId !== null) {
-    assertHostAllowsExecutionForUser(deps, {
-      hostId: childHostId,
-      ownerUserId,
-    });
     await ensureHostSessionReadyForWork(deps, { hostId: childHostId });
   }
 
-  const modelCatalogCwd =
-    resolvedEnvironment !== null
+  const modelCatalogCwd = sharedHost
+    ? undefined
+    : resolvedEnvironment !== null
       ? modelCatalogCwdForResolvedEnvironment(resolvedEnvironment)
       : request.environment.type === "provider" &&
           request.environment.machine?.type === "existing"
@@ -1204,8 +1222,11 @@ export async function createThreadFromRequest(
         "A native fork must keep its source Claude profile. Use a handoff to choose another account.",
       );
     request.claudeProfileBinding = sourceBinding;
+  } else if (sharedHost) {
+    request.claudeProfileBinding = null;
   } else {
     request.claudeProfileBinding = await resolveNewThreadClaudeProfile(deps, {
+      callerUserId: ownerUserId,
       providerId: request.providerId,
       hostId: childHostId,
       projectId: request.projectId,

@@ -1,0 +1,484 @@
+import { build } from "esbuild";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import type { HostWorkspace } from "@omnyo/host-workspace";
+import type {
+  HostDaemonExecutionContext,
+  HostDaemonBridgeLaunch,
+} from "@omnyo/host-daemon-contract";
+import { SharedAgentExecution } from "./shared-agent-execution.js";
+import { RuntimeManager } from "./runtime-manager.js";
+import {
+  dispatchCommand,
+  dispatchOnlineRpcCommand,
+} from "./command-dispatch.js";
+import {
+  makeDispatchOptions,
+  createThreadStartCommand,
+  createTurnSubmitCommand,
+} from "../test/command/dispatch-helpers.js";
+
+const execute = promisify(execFile);
+
+const disposals: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  for (const dispose of disposals.splice(0).reverse()) await dispose();
+});
+
+function workspaceFixture(workspacePath: string): HostWorkspace {
+  const unavailable = async (): Promise<never> => {
+    throw new Error("Fixture host operation unavailable");
+  };
+
+  return {
+    path: workspacePath,
+    isGitRepo: true,
+    isWorktree: false,
+    getDefaultBranch: unavailable,
+    getCurrentBranch: unavailable,
+    getHeadSha: unavailable,
+    getLocalStateFingerprint: unavailable,
+    getSharedGitRefsFingerprint: unavailable,
+    getAdditionalWorkspaceWriteRoots: async () => [],
+    getStatus: unavailable,
+    getDiff: unavailable,
+    diffFiles: unavailable,
+    diffPatch: unavailable,
+    getPullRequest: unavailable,
+    runPullRequestAction: unavailable,
+    commit: unavailable,
+  };
+}
+
+describe.runIf(process.platform === "darwin")("shared daemon execution", () => {
+  it("runs an ordinary provider bridge in a dedicated Seatbelt context with only synthetic pool egress", async () => {
+    const root = await realpath(
+      await mkdtemp(path.join(tmpdir(), "omnyo-shared-runtime-test-")),
+    );
+
+    disposals.push(() => rm(root, { recursive: true, force: true }));
+    const privateHome = path.join(root, "host-home");
+    const sourcePath = path.join(root, "source");
+    const bundle = path.join(root, "bundles");
+    await Promise.all([mkdir(privateHome), mkdir(sourcePath), mkdir(bundle)]);
+    const privateGh = path.join(privateHome, "gh-fixture");
+    await mkdir(privateGh);
+
+    const gitEnv = {
+      PATH: "/usr/bin:/bin",
+      HOME: privateHome,
+      GH_CONFIG_DIR: privateGh,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@users.invalid",
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@users.invalid",
+    };
+
+    await execute("/usr/bin/git", ["init", "--quiet", sourcePath], {
+      env: gitEnv,
+    });
+    await writeFile(path.join(sourcePath, "source.txt"), "tracked fixture");
+    await writeFile(
+      path.join(root, "host-private-fixture"),
+      "synthetic private",
+    );
+    await execute("/usr/bin/git", ["-C", sourcePath, "add", "source.txt"], {
+      env: gitEnv,
+    });
+    await execute(
+      "/usr/bin/git",
+      ["-C", sourcePath, "commit", "--quiet", "-m", "fixture"],
+      { env: gitEnv },
+    );
+    await build({
+      entryPoints: [
+        fileURLToPath(
+          import.meta
+            .resolve("@omnyo/provider-bridge-protocol/bridge-worker-entry"),
+        ),
+      ],
+      outfile: path.join(bundle, "omnyo-provider-bridge-worker.mjs"),
+      platform: "node",
+      format: "esm",
+      target: "node22",
+      bundle: true,
+      conditions: ["source"],
+      banner: {
+        js: "import{createRequire as fixtureRequire}from'node:module';const require=fixtureRequire(import.meta.url);",
+      },
+      logLevel: "silent",
+    });
+    const received: http.IncomingHttpHeaders[] = [];
+
+    const upstream = http.createServer((request, response) => {
+      received.push(request.headers);
+      response.end('{"data":[]}');
+    });
+
+    await new Promise<void>((resolve) =>
+      upstream.listen(0, "localhost", resolve),
+    );
+    disposals.push(
+      () => new Promise<void>((resolve) => upstream.close(() => resolve())),
+    );
+    const address = upstream.address();
+
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture upstream");
+
+    const manager = new RuntimeManager({
+      dataDir: path.join(root, "daemon"),
+      shellEnv: {
+        ...gitEnv,
+        PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      },
+      provisionWorkspace: async ({ path: target }) => workspaceFixture(target),
+    });
+
+    disposals.push(() => manager.shutdownAll());
+    await manager.ensureEnvironment({
+      environmentId: "source-environment",
+      workspacePath: sourcePath,
+    });
+
+    const controller = new SharedAgentExecution({
+      dataDir: path.join(root, "daemon"),
+      bridgeBundleDir: bundle,
+      serverUrl: `http://localhost:${address.port}`,
+      serverHeaders: { "x-omnyo-connect-machine": "synthetic-machine" },
+      runtimeManager: manager,
+      getSessionId: () => "session-fixture",
+      isolationMode: "sandboxed",
+    });
+
+    disposals.push(() => controller.revokeAll());
+    await controller.verify();
+    expect(controller.isolationReport).toEqual({
+      backend: "darwin-seatbelt",
+      version: 1,
+      verified: true,
+    });
+
+    const personal = new SharedAgentExecution({
+      dataDir: path.join(root, "personal", "nonexistent", "daemon"),
+      serverUrl: `http://localhost:${address.port}`,
+      serverHeaders: {},
+      runtimeManager: manager,
+      getSessionId: () => "session-fixture",
+    });
+
+    await personal.verify();
+    expect(personal.hasProtectedWorkspaces).toBe(false);
+    expect(personal.isolationReport).toBeUndefined();
+
+    const context: HostDaemonExecutionContext = {
+      isolationMode: "sandboxed",
+      runId: "run-fixture",
+      sessionId: "session-fixture",
+      actorUserId: "member-fixture",
+      threadId: "thread-fixture",
+      sourceEnvironmentId: "source-environment",
+      expiresAt: Date.now() + 60_000,
+    };
+
+    const prepared = await controller.prepare(context, sourcePath);
+
+    const run = controller.require(
+      context,
+      context.threadId,
+      prepared.workspacePath,
+    );
+
+    const token = `run1.${randomUUID()}`;
+
+    const fixtureBridge = await readFile(
+      fileURLToPath(
+        new URL(
+          "../../../packages/agent-runtime/dist/test-bridges/scripted-echo-provider.mjs",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+
+    const script =
+      fixtureBridge +
+      `\nconst fixtureFs=await import('node:fs');const originalFixtureLine=experimental_providerBridge.handleLine;experimental_providerBridge.handleLine=async line=>{const request=JSON.parse(line);if(request.method==='thread/start'){const env=request.params?.options?.envVars;if(!env?.CODEX_POOL_AUTH_TOKEN||!env?.CODEX_OPENAI_BASE_URL||!env?.ANTHROPIC_AUTH_TOKEN||!env?.ANTHROPIC_BASE_URL)throw Error('missing contributed credentials');let denied=false;try{fixtureFs.readFileSync(${JSON.stringify(path.join(root, "host-private-fixture"))})}catch{denied=true}if(!denied)throw Error('missing boundary');let crossActorDenied=true;if(process.cwd()!==${JSON.stringify(prepared.workspacePath)}){crossActorDenied=false;try{fixtureFs.readFileSync(${JSON.stringify(path.join(prepared.workspacePath, "runtime-proof.json"))})}catch{crossActorDenied=true}}if(!crossActorDenied)throw Error('cross actor read');const catalog=await fetch(env.CODEX_OPENAI_BASE_URL+'/models',{headers:{authorization:'Bearer '+env.CODEX_POOL_AUTH_TOKEN}});const anthropic=await fetch(env.ANTHROPIC_BASE_URL+'/v1/messages',{method:'POST',headers:{'x-api-key':env.ANTHROPIC_AUTH_TOKEN,'content-type':'application/json'},body:JSON.stringify({model:'fixture',messages:[],max_tokens:1})});if(catalog.status!==200||anthropic.status!==200)throw Error('pool denied');fixtureFs.writeFileSync('runtime-proof.json',JSON.stringify({privateDenied:denied,home:process.env.HOME,processId:process.pid,contributedCredentials:true,crossActorDenied}));}return originalFixtureLine(line)};\n`;
+
+    const artifact = path.join(root, "fixture-provider.mjs");
+    await writeFile(artifact, script);
+    const digest = createHash("sha256").update(script).digest("hex");
+
+    const bridge: HostDaemonBridgeLaunch = {
+      pluginId: "provider-scripted-echo",
+      source: {
+        kind: "artifact",
+        digest,
+        byteLength: Buffer.byteLength(script),
+      },
+      capabilities: {
+        providerInstallation: false,
+        supportsServiceTier: false,
+        permissionModes: ["full", "auto", "accept-edits"],
+        supportsThreadArchive: true,
+        supportsThreadRename: true,
+        fork: "checkpoint",
+      },
+      providerOptions: {},
+      envPassthrough: [],
+    };
+
+    const options = makeDispatchOptions({
+      runtimeManager: manager,
+      dataDir: path.join(root, "daemon"),
+      threadStorageRootPath: path.join(root, "threads"),
+    });
+
+    options.sharedExecution = controller;
+    options.fetchPluginHostArtifact = async () =>
+      new Uint8Array(Buffer.from(script));
+
+    const executionOptions = {
+      model: "fixture",
+      serviceTier: "default",
+      reasoningLevel: "medium",
+      providerOptions: {},
+      permissionMode: "full",
+      permissionScope: "full",
+      approvalReviewer: null,
+      permissionEscalation: null,
+    } as const;
+
+    const contributedEnv = [
+      {
+        name: "CODEX_POOL_AUTH_TOKEN",
+        value: token,
+        source: { plugin: "account-pool" },
+        reason: "fixture",
+      },
+      {
+        name: "CODEX_OPENAI_BASE_URL",
+        value: { serverPath: "/api/v1/plugins/account-pool/http/v1" },
+        source: { plugin: "account-pool" },
+        reason: "fixture",
+      },
+      {
+        name: "ANTHROPIC_AUTH_TOKEN",
+        value: token,
+        source: { plugin: "account-pool" },
+        reason: "fixture",
+      },
+      {
+        name: "ANTHROPIC_BASE_URL",
+        value: { serverPath: "/api/v1/plugins/account-pool/http" },
+        source: { plugin: "account-pool" },
+        reason: "fixture",
+      },
+    ];
+
+    const started = await dispatchCommand(
+      createThreadStartCommand({
+        environmentId: "shared-environment",
+        threadId: context.threadId,
+        executionContext: context,
+        workspaceContext: { workspacePath: prepared.workspacePath },
+        projectId: "project-fixture",
+        providerId: "fixture",
+        bridgeLaunch: bridge,
+        options: executionOptions,
+        instructions: "Fixture",
+        dynamicTools: [],
+        contributedEnv,
+        injectedSkillSources: [],
+        input: [{ type: "text", text: "fixture", mentions: [] }],
+      }),
+      options,
+    );
+
+    const proof = JSON.parse(
+      await readFile(
+        path.join(prepared.workspacePath, "runtime-proof.json"),
+        "utf8",
+      ),
+    );
+
+    expect(proof.privateDenied).toBe(true);
+    expect(proof.home).toBe(run.sandbox.sandbox.homePath);
+    expect(received).toHaveLength(2);
+    expect(received[0]?.["x-omnyo-account-pool-token"]).toBe(token);
+    expect(received[0]?.["x-omnyo-run-token"]).toBeUndefined();
+
+    const again = await controller.prepare(
+      { ...context, expiresAt: context.expiresAt + 1000 },
+      sourcePath,
+    );
+
+    expect(again.expiresAt).toBe(context.expiresAt);
+    expect(
+      controller.require(context, context.threadId, prepared.workspacePath),
+    ).toBe(run);
+    expect(run.manager).not.toBe(manager);
+    const entry = await run.manager.getOrAwait("shared-environment");
+
+    if (entry === undefined) throw new Error("Missing dedicated runtime");
+    await entry.runtime.waitForActiveTurn(context.threadId, {
+      timeoutMs: 5_000,
+    });
+
+    const follow = createTurnSubmitCommand({
+      environmentId: "shared-environment",
+      threadId: context.threadId,
+      requestValue: 2,
+      bridgeLaunch: bridge,
+      options: executionOptions,
+    });
+
+    follow.resumeContext = {
+      ...follow.resumeContext,
+      executionContext: context,
+      workspaceContext: { workspacePath: prepared.workspacePath },
+      projectId: "project-fixture",
+      providerId: "fixture",
+      providerThreadId: started.providerThreadId,
+      bridgeLaunch: bridge,
+      contributedEnv,
+    };
+    await dispatchCommand(follow, options);
+    expect(
+      JSON.parse(
+        await readFile(
+          path.join(prepared.workspacePath, "runtime-proof.json"),
+          "utf8",
+        ),
+      ).processId,
+    ).toBe(proof.processId);
+    expect(received).toHaveLength(2);
+
+    const otherContext = {
+      ...context,
+      actorUserId: "other-member",
+      threadId: "other-thread",
+      runId: "other-run",
+    };
+
+    const other = await controller.prepare(otherContext, sourcePath);
+    expect(other.workspacePath).not.toBe(prepared.workspacePath);
+
+    const otherCredential = `run1.${randomUUID()}`;
+
+    const otherContributions = contributedEnv.map((entry) =>
+      entry.name.endsWith("TOKEN")
+        ? { ...entry, value: otherCredential }
+        : entry,
+    );
+
+    await dispatchCommand(
+      createThreadStartCommand({
+        environmentId: "other-environment",
+        threadId: otherContext.threadId,
+        executionContext: otherContext,
+        workspaceContext: { workspacePath: other.workspacePath },
+        projectId: "project-fixture",
+        providerId: "fixture",
+        bridgeLaunch: bridge,
+        options: executionOptions,
+        instructions: "Fixture",
+        contributedEnv: otherContributions,
+      }),
+      options,
+    );
+
+    const otherProof = JSON.parse(
+      await readFile(
+        path.join(other.workspacePath, "runtime-proof.json"),
+        "utf8",
+      ),
+    );
+
+    expect(otherProof.processId).not.toBe(proof.processId);
+    expect(otherProof.home).not.toBe(proof.home);
+    expect(otherProof.crossActorDenied).toBe(true);
+    expect(received).toHaveLength(4);
+    expect(received[2]?.["x-omnyo-run-principal-id"]).toBe("other-member");
+    expect(received[2]?.["x-omnyo-account-pool-token"]).toBe(otherCredential);
+    expect(() =>
+      controller.require(
+        otherContext,
+        context.threadId,
+        prepared.workspacePath,
+      ),
+    ).toThrow("matching prepared");
+    await expect(
+      dispatchOnlineRpcCommand(
+        {
+          type: "host.read_file",
+          path: path.join(prepared.workspacePath, "source.txt"),
+        },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "shared_execution_unavailable" });
+    const oldProxy = run.proxy.serverUrl;
+    const oldToken = run.proxy.runToken ?? "";
+    await dispatchCommand(
+      {
+        type: "thread.stop",
+        environmentId: "shared-environment",
+        threadId: context.threadId,
+        intent: "interrupt",
+      },
+      options,
+    );
+    expect(controller.forThread(context.threadId)).toBeUndefined();
+    await expect(
+      fetch(oldProxy, { headers: { "x-omnyo-run-token": oldToken } }),
+    ).rejects.toThrow();
+
+    const restarted = await controller.prepare(
+      { ...context, runId: "run-restarted" },
+      sourcePath,
+    );
+
+    expect(restarted.workspacePath).toBe(prepared.workspacePath);
+    expect(
+      controller.require(
+        { ...context, runId: "run-restarted" },
+        context.threadId,
+        restarted.workspacePath,
+      ).sandbox.sandbox.homePath,
+    ).not.toBe(run.sandbox.sandbox.homePath);
+    await controller.revokeAll();
+    expect(
+      await readFile(path.join(prepared.workspacePath, "source.txt"), "utf8"),
+    ).toBe("tracked fixture");
+
+    const disabled = new SharedAgentExecution({
+      dataDir: path.join(root, "daemon"),
+      serverUrl: `http://localhost:${address.port}`,
+      serverHeaders: {},
+      runtimeManager: manager,
+      getSessionId: () => "session-fixture",
+    });
+
+    await disabled.verify();
+    expect(disabled.isolationReport).toBeUndefined();
+    expect(disabled.hasProtectedWorkspaces).toBe(true);
+  }, 30_000);
+});

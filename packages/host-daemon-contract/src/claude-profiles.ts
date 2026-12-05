@@ -16,6 +16,7 @@ export const claudeProfileSchema = z
       "check-timed-out",
     ]),
     loginExpiresAt: z.iso.datetime().nullable(),
+    disabledAt: z.iso.datetime().optional(),
   })
   .strict();
 
@@ -42,6 +43,12 @@ export const claudeProfileManagementRequestSchema = z.discriminatedUnion(
       .strict(),
     z
       .object({ action: z.literal("remove"), profileId: claudeProfileIdSchema })
+      .strict(),
+    z
+      .object({
+        action: z.literal("disable"),
+        profileId: claudeProfileIdSchema,
+      })
       .strict(),
     z
       .object({
@@ -90,6 +97,13 @@ export const claudeProfileManagementResultSchema = z.discriminatedUnion(
       .strict(),
     z
       .object({ action: z.literal("remove"), profileId: claudeProfileIdSchema })
+      .strict(),
+    z
+      .object({
+        action: z.literal("disable"),
+        profileId: claudeProfileIdSchema,
+        disabledAt: z.iso.datetime(),
+      })
       .strict(),
     loginResult,
   ],

@@ -780,6 +780,7 @@ export async function resolveProviderOperationContext(
       statusMessage: "Setting up project on machine",
     });
     checkout = await ensureProjectSourceOnHost(deps, {
+      ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
       report: {
         step: (step) =>
           reportMachineProgress(deps, thread.id, { step, log: "" }),

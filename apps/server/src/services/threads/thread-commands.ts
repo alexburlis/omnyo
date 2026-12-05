@@ -314,7 +314,10 @@ export async function buildThreadStartCommand(
 
   return {
     type: "thread.start",
-    environmentId: args.environment.id,
+    environmentId: runtimeContext.environmentId ?? args.environment.id,
+    ...(runtimeContext.executionContext
+      ? { executionContext: runtimeContext.executionContext }
+      : {}),
     threadId: args.thread.id,
     workspaceContext: workspaceContextFromPath({
       path: runtimeContext.workspacePath,
@@ -342,7 +345,9 @@ export async function buildThreadStartCommand(
       : { claudeProfileBinding: runtimeContext.claudeProfileBinding }),
     injectedSkillSources: runtimeContext.injectedSkillSources,
     instructionMode: runtimeContext.instructionMode,
-    threadStoragePath: runtimeContext.threadStoragePath,
+    ...(runtimeContext.threadStoragePath === undefined
+      ? {}
+      : { threadStoragePath: runtimeContext.threadStoragePath }),
     ...(args.fork ? { fork: args.fork } : {}),
   };
 }
@@ -375,6 +380,9 @@ function buildPreparedTurnSubmitCommandPayload(
     }),
     target: args.target,
     resumeContext: {
+      ...(args.runtimeContext.executionContext
+        ? { executionContext: args.runtimeContext.executionContext }
+        : {}),
       workspaceContext: workspaceContextFromPath({
         path: args.runtimeContext.workspacePath,
       }),
@@ -424,7 +432,7 @@ export async function prepareTurnSubmitCommandPayload(
   return buildPreparedTurnSubmitCommandPayload({
     deps,
     steerSource: args.steerSource,
-    environmentId: args.environment.id,
+    environmentId: runtimeContext.environmentId ?? args.environment.id,
     hostId: args.environment.hostId,
     execution: args.execution,
     permissionEscalation: args.permissionEscalation,

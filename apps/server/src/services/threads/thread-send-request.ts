@@ -36,7 +36,7 @@ export async function acceptThreadSendRequest(
     sendAt: args.payload.sendAt,
     senderThreadId: args.payload.senderThreadId,
   });
-  assertThreadHostAcceptsWork(deps.db, args.thread, deps.config);
+  assertThreadHostAcceptsWork(deps.db, args.thread, deps.config, deps.hub);
   const { compactFirst, ...request } = args.payload;
 
   if (isStandaloneBuiltinClearCommand(request.input)) {

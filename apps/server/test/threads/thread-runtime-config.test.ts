@@ -1,3 +1,5 @@
+import { callHostOnlineRpcForWork } from "../../src/services/hosts/online-rpc.js";
+import { eq } from "drizzle-orm";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -5,6 +7,12 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import * as workspaceAgentContext from "../../src/services/threads/workspace-agent-context.js";
 import * as hostEnvironment from "../../src/services/hosts/host-environment.js";
 import {
+  createResourceGrant,
+  getEnvironment,
+  getThread,
+  revokeResourceGrant,
+  threads,
+  upsertTeamMember,
   archiveThread,
   markThreadDeleted,
   setExperiments,
@@ -16,7 +24,10 @@ import {
   normalizeProviderNativeRoots,
 } from "@omnyo/domain";
 import { validatePluginProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
-import type { PluginAgentConfigurationContext } from "@omnyo/plugin-sdk";
+import {
+  experimental_getHttpCallerUser,
+  type PluginAgentConfigurationContext,
+} from "@omnyo/plugin-sdk";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import type { DiscoveredSkill } from "@omnyo/host-daemon-contract";
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
@@ -45,11 +56,33 @@ import {
 } from "../helpers/provider-registry.js";
 import type { TestAppHarness } from "../helpers/test-app.js";
 import { textInput } from "../helpers/prompt-input.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import {
+  createTestDaemonHostKey,
+  startTestServer,
+  withTestHarness,
+} from "../helpers/test-app.js";
 
 interface WriteRuntimeSkillArgs {
   name: string;
   rootPath: string;
+}
+
+function interceptPoolModels(harness: TestAppHarness) {
+  const lookup = harness.pluginService.getHttpRoute(
+    "account-pool",
+    "GET",
+    "/v1/models",
+  );
+
+  if (lookup.outcome !== "found")
+    throw new Error(`Built-in model route is unavailable (${lookup.outcome})`);
+
+  return vi.spyOn(lookup.value, "handler").mockImplementation((context) =>
+    context.json({
+      principal: experimental_getHttpCallerUser(context),
+      machineCredentialVisible: context.req.raw.headers.has("authorization"),
+    }),
+  );
 }
 
 async function writeRuntimeSkill(args: WriteRuntimeSkillArgs): Promise<string> {
@@ -170,6 +203,243 @@ function registerRemoteRuntimeFileResponder(
 }
 
 describe("thread runtime config", () => {
+  it("keeps the source private and binds every shared command to its live session and actor", async () => {
+    const harness = await startTestServer();
+
+    try {
+      harness.pluginService.bindSdk({ baseUrl: harness.baseUrl });
+      const { host, session, environment, thread } = seedThreadFixture(harness);
+
+      const actor = "test-member";
+      const db = harness.deps.db;
+      upsertTeamMember(db, {
+        userId: actor,
+        role: "member",
+        handle: "peer",
+        displayName: "Peer",
+        membershipGeneration: 1,
+      });
+      db.update(threads)
+        .set({ ownerUserId: actor })
+        .where(eq(threads.id, thread.id))
+        .run();
+
+      const grant = (kind: "host" | "environment", id: string) =>
+        createResourceGrant(db, {
+          resourceKind: kind,
+          resourceId: id,
+          grantedByUserId: "local-owner",
+          subjectType: "user",
+          subjectId: actor,
+          membershipGeneration: 1,
+          permission: "use",
+        });
+
+      grant("host", host.id);
+      const sourceGrant = grant("environment", environment.id);
+
+      const workspacePath = path.join(
+        harness.deps.config.dataDir,
+        "fixture-workspace",
+      );
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: ({ command }) => {
+          if (command.type !== "shared.run.prepare")
+            throw new Error("Unexpected personal workspace command");
+          expect(command.sourceWorkspacePath).toBe(environment.path);
+          expect(command.executionContext).toMatchObject({
+            actorUserId: actor,
+            threadId: thread.id,
+            sourceEnvironmentId: environment.id,
+            sessionId: session.id,
+          });
+
+          return {
+            ok: true,
+            result: {
+              workspacePath,
+              runId: command.executionContext.runId,
+              expiresAt: command.executionContext.expiresAt,
+            },
+          };
+        },
+      });
+
+      harness.deps.hub.recordDaemonSeatbeltVerification(session.id);
+      const request = { environment, thread, model: "fixture" };
+
+      try {
+        const initial = await resolveThreadRuntimeCommandConfig(
+          harness.deps,
+          request,
+        );
+
+        expect(initial).toMatchObject({
+          workspacePath,
+          executionContext: { actorUserId: actor, sessionId: session.id },
+          dynamicTools: [],
+          injectedSkillSources: [],
+        });
+        expect(initial.threadStoragePath).toBeUndefined();
+        expect(getEnvironment(db, environment.id)?.path).toBe(environment.path);
+        const currentId = getThread(db, thread.id)?.environmentId;
+        expect(currentId).toBe(initial.environmentId);
+        expect(currentId).not.toBe(environment.id);
+        const current = currentId && getEnvironment(db, currentId);
+
+        if (!current) throw new Error("Missing scoped workspace");
+
+        const resumed = await resolveThreadRuntimeCommandConfig(harness.deps, {
+          ...request,
+          environment: current,
+        });
+
+        expect(resumed.executionContext?.runId).toBe(
+          initial.executionContext?.runId,
+        );
+        expect(resumed.environmentId).toBe(current.id);
+
+        const turn = {
+          environment: current,
+          thread,
+          permissionEscalation: "ask",
+          input: textInput("fixture"),
+          execution: {
+            model: "fixture",
+            reasoningLevel: "medium",
+            permissionMode: "accept-edits",
+            serviceTier: "default",
+            source: "client/turn/requested",
+          },
+        } as const;
+
+        const start = await buildThreadStartCommand(harness.deps, {
+          ...turn,
+          projectId: thread.projectId,
+          providerId: thread.providerId,
+          requestId: encodeClientTurnRequestIdNumber({ value: 1 }),
+          syncGeneratedTitle: false,
+          fork: null,
+        });
+
+        const submit = await prepareTurnSubmitCommandPayload(harness.deps, {
+          ...turn,
+          providerThreadId: "fixture-session",
+          target: { mode: "start" },
+        });
+
+        expect(start.environmentId).toBe(current.id);
+        expect(start.executionContext?.runId).toBe(
+          initial.executionContext?.runId,
+        );
+        expect(submit.environmentId).toBe(current.id);
+        expect(submit.resumeContext?.executionContext?.runId).toBe(
+          start.executionContext?.runId,
+        );
+
+        if (!start.executionContext) throw new Error("Missing ready run");
+
+        await expect(
+          callHostOnlineRpcForWork(harness.deps, {
+            hostId: host.id,
+            expectedSessionId: session.id,
+            timeoutMs: 1000,
+            command: {
+              ...start,
+              executionContext: {
+                ...start.executionContext,
+                runId: "other-run",
+              },
+            },
+          }),
+        ).rejects.toThrow("no longer matches");
+        await harness.pluginService.setEnabled("account-pool", true);
+
+        const poolPath = "/api/v1/plugins/account-pool/http/v1/models";
+
+        const runHeaders = {
+          authorization: `Bearer ${createTestDaemonHostKey({ hostId: host.id })}`,
+          "x-omnyo-caller-thread-id": thread.id,
+          "x-omnyo-run-principal-id": actor,
+          "x-omnyo-run-id": start.executionContext.runId,
+        };
+
+        const unauthenticatedPool = await harness.rawApp.request(poolPath, {
+          headers: runHeaders,
+        });
+
+        expect(unauthenticatedPool.status).toBe(401);
+        const modelsHandler = interceptPoolModels(harness);
+
+        const models = await harness.rawApp.request(poolPath, {
+          headers: runHeaders,
+        });
+
+        expect(models.status).toBe(200);
+        expect(await models.json()).toMatchObject({
+          principal: { userId: actor, role: "member" },
+          machineCredentialVisible: false,
+        });
+
+        for (const overrides of [
+          { authorization: "" },
+          { "x-omnyo-run-principal-id": "local-owner" },
+          { "x-omnyo-caller-thread-id": "other-thread" },
+          { "x-omnyo-run-id": "other-run" },
+          { upgrade: "websocket" },
+        ] satisfies Record<string, string>[]) {
+          const headers = new Headers(runHeaders);
+
+          for (const [key, value] of Object.entries(overrides))
+            headers.set(key, value);
+          expect(
+            (await harness.rawApp.request(poolPath, { headers })).status,
+          ).toBe(403);
+        }
+
+        expect(
+          (
+            await harness.rawApp.request(
+              "/api/v1/plugins/account-pool/rpc/listAccounts",
+              { method: "POST", headers: runHeaders },
+            )
+          ).status,
+        ).toBe(403);
+        revokeResourceGrant(db, {
+          id: sourceGrant.id,
+          membershipGeneration: 1,
+        });
+        expect(
+          (await harness.rawApp.request(poolPath, { headers: runHeaders }))
+            .status,
+        ).toBe(403);
+        await expect(
+          resolveThreadRuntimeCommandConfig(harness.deps, {
+            ...request,
+            environment: current,
+          }),
+        ).rejects.toThrow("source environment");
+        await expect(
+          callHostOnlineRpcForWork(harness.deps, {
+            hostId: host.id,
+            expectedSessionId: session.id,
+            timeoutMs: 1000,
+            command: start,
+          }),
+        ).rejects.toThrow("source environment");
+        expect(modelsHandler).toHaveBeenCalledTimes(1);
+        expect(responder.requests).toHaveLength(4);
+      } finally {
+        responder.unregister();
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("prepares the environment concurrently and admits workspace identity before reading instructions", async () => {
     await withTestHarness(async (harness) => {
       const { host, session, environment, thread } = seedThreadFixture(
@@ -236,7 +506,7 @@ describe("thread runtime config", () => {
       });
 
       try {
-        expect(env).toHaveBeenCalled();
+        await vi.waitFor(() => expect(env).toHaveBeenCalled());
         await preparationStarted.promise;
         expect(workspace).not.toHaveBeenCalled();
         preparation.resolve();

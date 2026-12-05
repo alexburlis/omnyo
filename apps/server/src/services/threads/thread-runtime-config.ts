@@ -2,11 +2,13 @@ import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
 import {
   resolveHostEnvironment,
+  hostEnvironmentRun,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
 import {
   getEnvironment,
   getHost,
+  getThread,
   getProject,
   listThreadQuestions,
   listThreadCallbacks,
@@ -22,9 +24,17 @@ import type {
 } from "@omnyo/domain";
 import type {
   HostDaemonContributedEnvEntry,
+  HostDaemonExecutionContext,
   HostDaemonInjectedSkillSource,
 } from "@omnyo/host-daemon-contract";
 import { ApiError } from "../../errors.js";
+import {
+  assertHostAllowsExecutionForUser,
+  assertSharedSourceUse,
+  isSharedRunWorkspace,
+  sharedSourceEnvironmentId,
+} from "./thread-host-admission.js";
+import { prepareSharedRunWorkspace } from "./shared-run-workspace.js";
 import type { LoggedWorkSessionDeps } from "../../types.js";
 import { throwEnvironmentNotReady } from "../lib/lifecycle-api-errors.js";
 import { requireLiveThreadStoragePath } from "./thread-storage.js";
@@ -92,6 +102,8 @@ interface ResolvePermissionEscalationArgs {
 }
 
 export interface ResolvedThreadRuntimeCommandConfig {
+  executionContext?: HostDaemonExecutionContext;
+  environmentId?: string;
   claudeProfileBinding: { profileId: string } | null;
   contributedEnv: HostDaemonContributedEnvEntry[];
   dynamicTools: DynamicTool[];
@@ -100,7 +112,7 @@ export interface ResolvedThreadRuntimeCommandConfig {
   instructions: string;
   projectId: string;
   providerId: string;
-  threadStoragePath: string;
+  threadStoragePath?: string;
   workspacePath: string;
 }
 
@@ -195,8 +207,80 @@ export async function resolveThreadRuntimeCommandConfig(
     throw new ApiError(404, "host_not_found", "Host not found");
   }
 
+  const actorUserId = getThread(deps.db, args.thread.id)?.ownerUserId;
+
+  if (!actorUserId)
+    throw new ApiError(
+      403,
+      "host_execution_forbidden",
+      "The thread has no execution principal",
+    );
+
+  const shared = assertHostAllowsExecutionForUser(deps, {
+    hostId: host.id,
+    ownerUserId: actorUserId,
+  });
+
+  if (!shared && isSharedRunWorkspace(environment.resource))
+    throw new ApiError(
+      403,
+      "host_execution_forbidden",
+      "A shared workspace requires its verified session",
+    );
+
+  if (shared) {
+    if (
+      shared.mode !== "sandboxed" ||
+      args.thread.claudeProfileBinding ||
+      environment.projectId !== project.id ||
+      environment.hostId !== host.id
+    )
+      throw new ApiError(
+        403,
+        "host_execution_forbidden",
+        "The requested provider context is unavailable for this shared run",
+      );
+    assertSharedSourceUse(
+      deps.db,
+      sharedSourceEnvironmentId(environment, args.thread.id, actorUserId),
+      actorUserId,
+    );
+
+    const providerEnv = await resolvePluginProviderEnv({
+      providerId: args.thread.providerId,
+      context: {
+        purpose: "thread",
+        threadId: args.thread.id,
+        projectId: project.id,
+        hostId: host.id,
+      },
+    });
+
+    const workspace = await prepareSharedRunWorkspace(deps, {
+      actorUserId,
+      threadId: args.thread.id,
+      environment,
+      sessionId: shared.sessionId,
+    });
+
+    return {
+      ...workspace,
+      claudeProfileBinding: null,
+      contributedEnv: providerEnv.filter(
+        (entry) =>
+          "plugin" in entry.source && entry.source.plugin === "account-pool",
+      ),
+      dynamicTools: [],
+      injectedSkillSources: [],
+      instructionMode: "append",
+      instructions: "Work in the assigned shared workspace.",
+      projectId: project.id,
+      providerId: args.thread.providerId,
+    };
+  }
+
   const claudeProfileBinding = args.thread.claudeProfileBinding;
-  requireThreadClaudeProfile(deps, {
+  await requireThreadClaudeProfile(deps, {
     binding: claudeProfileBinding,
     hostId: host.id,
     providerId: args.thread.providerId,
@@ -297,6 +381,7 @@ export async function resolveThreadRuntimeCommandConfig(
     resolveHostEnvironment(deps, {
       hostId: host.id,
       projectId: project.id,
+      run: hostEnvironmentRun(actorUserId, project.gitRemoteUrl),
     }),
     claudeProfileBinding === null
       ? resolvePluginProviderEnv({

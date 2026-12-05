@@ -8,6 +8,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
+import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
+
 const LOOPBACK_HOST = "127.0.0.1";
 
 export const OMNYO_RUN_TOKEN_HEADER = "x-omnyo-run-token";
@@ -16,6 +18,7 @@ export interface MachineAuthRunScope {
   runId: string;
   principalId: string;
   threadId: string;
+  sessionId?: string;
   expiresAt: number;
   /** Authorize the exact method, unmodified target, body and upgrade intent. */
   authorizeRequest(request: {
@@ -42,6 +45,7 @@ interface StartMachineAuthProxyOptions {
 
 export interface MachineAuthProxy {
   serverUrl: string;
+  connectUrl?: string;
   runToken?: string;
   close(): Promise<void>;
 }
@@ -192,7 +196,7 @@ async function authorizeRunRequest(
     target: request.url ?? "",
     body,
     upgrade: false,
-    headers: allowedRunRequestHeaders(request.headers),
+    headers: allowedRunRequestHeaders(request.headers, request.url),
   });
 
   return allowed && !run.revoked && Date.now() < run.scope.expiresAt
@@ -202,6 +206,7 @@ async function authorizeRunRequest(
 
 function allowedRunRequestHeaders(
   headers: IncomingHttpHeaders,
+  target?: string,
 ): Record<string, string> {
   const allowed: Record<string, string> = {};
 
@@ -212,10 +217,26 @@ function allowedRunRequestHeaders(
     "content-length",
     "user-agent",
     "x-request-id",
+    "x-omnyo-account-pool-token",
+    "anthropic-version",
+    "anthropic-beta",
   ]) {
     const value = headers[name];
 
     if (typeof value === "string") allowed[name] = value;
+  }
+
+  if (target?.startsWith(`${SHARED_PROVIDER_BASE_PATH}/`)) {
+    const authorization = headers.authorization;
+
+    const token =
+      headers["x-omnyo-account-pool-token"] ??
+      (authorization?.startsWith("Bearer ")
+        ? authorization.slice(7)
+        : headers["x-api-key"]);
+
+    if (typeof token === "string")
+      allowed["x-omnyo-account-pool-token"] = token;
   }
 
   return allowed;
@@ -232,6 +253,9 @@ function scopedUpstreamHeaders(
     "x-omnyo-run-id": run.scope.runId,
     "x-omnyo-run-principal-id": run.scope.principalId,
     "x-omnyo-caller-thread-id": run.scope.threadId,
+    ...(run.scope.sessionId === undefined
+      ? {}
+      : { "x-omnyo-run-session-id": run.scope.sessionId }),
   };
 }
 
@@ -246,9 +270,12 @@ function openUpstreamRequest(
   const headers =
     run === undefined
       ? { ...request.headers }
-      : allowedRunRequestHeaders(request.headers);
+      : allowedRunRequestHeaders(request.headers, request.url);
 
   delete headers[OMNYO_RUN_TOKEN_HEADER];
+
+  for (const name of Object.keys(headers))
+    if (name.startsWith("x-omnyo-run-")) delete headers[name];
 
   if (run !== undefined) {
     headers.connection = "close";
@@ -627,6 +654,11 @@ export async function startMachineAuthProxy(
 
   return {
     serverUrl: `http://${run === undefined ? LOOPBACK_HOST : "localhost"}:${address.port}`,
+    ...(run === undefined
+      ? {}
+      : {
+          connectUrl: `http://${address.family === "IPv6" ? `[${address.address}]` : address.address}:${address.port}`,
+        }),
     ...(run === undefined ? {} : { runToken: run.token }),
     close(): Promise<void> {
       if (run !== undefined) run.revoked = true;

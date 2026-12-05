@@ -839,6 +839,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const source =
       payload.type === "clone"
         ? await cloneProjectSourceOnHost(deps, {
+            ownerUserId,
             projectId,
             projectName: project.name,
             hostId: payload.hostId,

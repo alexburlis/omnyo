@@ -3,6 +3,7 @@ import * as gitCredentials from "../../src/services/machines/git-credentials.js"
 import {
   createTerminalSession,
   getAppSettings,
+  setProjectGitRemoteUrlIfMissing,
   getTerminalSession,
   listTerminalSessions,
   setAppSettings,
@@ -192,6 +193,12 @@ describe("public terminal routes", () => {
       for (const primary of [true, false]) {
         const fixture = await createTerminalRouteFixture();
         harnesses.push(fixture.harness);
+        setProjectGitRemoteUrlIfMissing(
+          fixture.harness.db,
+          fixture.harness.hub,
+          fixture.thread.projectId,
+          "https://github.com/example/repo.git",
+        );
         setAppSettings(fixture.harness.db, {
           ...getAppSettings(fixture.harness.db),
           machineGitCredentialsEnabled: true,
@@ -217,12 +224,28 @@ describe("public terminal routes", () => {
         );
         const pending = await startPendingTerminalOpen(fixture);
         expect(pending.openMessage.contributedEnv).toEqual([
-          ...(!primary ? await resolve() : []),
+          ...(!primary
+            ? [
+                {
+                  name: "GH_TOKEN",
+                  value: "terminal-secret",
+                  source: { core: "machine-git" },
+                  reason: "Server gh login",
+                },
+              ]
+            : []),
           expect.objectContaining({
             name: "CUSTOM_TERMINAL",
             value: "terminal-value",
           }),
         ]);
+
+        if (!primary)
+          expect(resolve).toHaveBeenLastCalledWith({
+            principalKey: "local-owner",
+            connectionId: "server-gh",
+            repo: "example/repo",
+          });
         acknowledgeTerminalOpen(fixture, pending.openMessage);
         expect((await pending.responsePromise).status).toBe(201);
         expect(

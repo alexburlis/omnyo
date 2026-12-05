@@ -1,6 +1,9 @@
 import { providerFailureMetadataSchema } from "@omnyo/domain";
-import { getEnvironment } from "@omnyo/db";
-import { resolveHostEnvironment } from "./host-environment.js";
+import { getEnvironment, getThread, getProject } from "@omnyo/db";
+import {
+  resolveHostEnvironment,
+  hostEnvironmentRun,
+} from "./host-environment.js";
 import { randomUUID } from "node:crypto";
 import {
   type HostDaemonCommand,
@@ -251,6 +254,26 @@ export async function runLiveHostCommand<
     const call = callHostOnlineRpcForWork;
     const sourceCommand: HostDaemonCommand = args.command;
 
+    const environment =
+      sourceCommand.type === "environment.attach"
+        ? getEnvironment(deps.db, sourceCommand.environmentId)
+        : null;
+
+    const initiator =
+      sourceCommand.type === "environment.attach" &&
+      sourceCommand.initiator !== null
+        ? getThread(deps.db, sourceCommand.initiator.threadId)
+        : null;
+
+    const actorUserId =
+      environment &&
+      initiator &&
+      initiator.projectId === environment.projectId &&
+      (initiator.environmentId === environment.id ||
+        environment.ownerThreadId === initiator.id)
+        ? initiator.ownerUserId
+        : "";
+
     const command = {
       ...args.command,
       ...(sourceCommand.type === "environment.attach"
@@ -260,9 +283,14 @@ export async function runLiveHostCommand<
                 ? []
                 : await resolveHostEnvironment(deps, {
                     hostId: args.hostId,
-                    projectId:
-                      getEnvironment(deps.db, sourceCommand.environmentId)
-                        ?.projectId ?? null,
+                    run: hostEnvironmentRun(
+                      actorUserId,
+                      environment
+                        ? (getProject(deps.db, environment.projectId)
+                            ?.gitRemoteUrl ?? null)
+                        : null,
+                    ),
+                    projectId: environment?.projectId ?? null,
                   }),
           }
         : {}),

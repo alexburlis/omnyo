@@ -1,13 +1,10 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { createDeferredPromise } from "@omnyo/test-helpers";
-import { afterEach, describe, expect, it } from "vitest";
+import { claudeProfileManagementRequestSchema } from "@omnyo/host-daemon-contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupTempDirs,
-  createFakeRuntime,
-  createFakeWorkspace,
-  makeDispatchOptions,
-  makeTempDir,
+  createThreadStartCommand,
+  createTurnSubmitCommand,
 } from "../test/command/dispatch-helpers.js";
 import {
   isSupportedClaudeCodeVersion,
@@ -18,98 +15,13 @@ import {
   withClaudeProfileEnvironment,
   withClaudeProfileUse,
 } from "./claude-profiles.js";
-import { RuntimeManager } from "./runtime-manager.js";
+import { createClaudeProfileFixture as fixture } from "../test/command/claude-profile-fixture.js";
+import {
+  dispatchCommand,
+  dispatchOnlineRpcCommand,
+} from "./command-dispatch.js";
 
 afterEach(cleanupTempDirs);
-
-async function fixture(optionsInput?: {
-  versionOutput?: string;
-  extraShellEnv?: Record<string, string>;
-}) {
-  const dataDir = await makeTempDir("omnyo-native-claude-profiles-");
-  const executable = path.join(dataDir, "claude");
-  const versionOutput = optionsInput?.versionOutput ?? "2.1.331 (Claude Code)";
-  await fs.writeFile(
-    executable,
-    `#!${process.execPath}
-const slowMarker = require("node:path").join(
-  require("node:path").dirname(process.argv[1]),
-  process.argv[2] === "--version" ? "slow-version" : "slow-auth",
-);
-if (require("node:fs").existsSync(slowMarker)) {
-  setTimeout(() => {}, 10_000);
-} else if (process.argv[2] === "--version") {
-  console.log(${JSON.stringify(versionOutput)});
-} else {
-  const fs = require("node:fs");
-  const path = require("node:path");
-  const configDirectory = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude");
-  const file = path.join(configDirectory, "test-account.json");
-  console.log(JSON.stringify({
-    authMethod: "claude.ai",
-    apiProvider: "firstParty",
-    configDirectory,
-    loggedIn: fs.existsSync(file),
-    ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}),
-  }));
-}
-`,
-    { mode: 0o700 },
-  );
-
-  const { runtime, state: runtimeState, threadControls } = createFakeRuntime();
-
-  const runtimeManager = new RuntimeManager({
-    createRuntime: () => runtime,
-    provisionWorkspace: async () => createFakeWorkspace(dataDir).workspace,
-    shellEnv: {
-      ...Object.fromEntries(Object.keys(process.env).map((key) => [key, ""])),
-      HOME: dataDir,
-      OMNYO_CLAUDE_CODE_EXECUTABLE: executable,
-      ...optionsInput?.extraShellEnv,
-    },
-  });
-
-  const options = makeDispatchOptions({ dataDir, runtimeManager });
-
-  const add = async (label: string, adoptExisting?: true) => {
-    const result = await manageClaudeProfiles(
-      { action: "add", label, adoptExisting },
-      options,
-    );
-
-    if (result.action !== "add") throw new Error("Expected a Claude profile");
-
-    return result.profile;
-  };
-
-  const signIn = async (directory: string, email: string, orgId: string) => {
-    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    await fs.writeFile(
-      path.join(directory, "test-account.json"),
-      JSON.stringify({ email, orgId }),
-      { mode: 0o600 },
-    );
-  };
-
-  const slow = (check: "version" | "auth", enabled: boolean) =>
-    enabled
-      ? fs.writeFile(path.join(dataDir, `slow-${check}`), "")
-      : fs.rm(path.join(dataDir, `slow-${check}`));
-
-  return {
-    add,
-    options,
-    runtime,
-    runtimeState,
-    threadControls,
-    slow,
-    profileConfig: (profileId: string) =>
-      path.join(dataDir, "native-claude-profiles", profileId, "claude"),
-    existingConfig: path.join(dataDir, ".claude"),
-    signIn,
-  };
-}
 
 describe.skipIf(process.platform !== "darwin")(
   "native Claude account identity",
@@ -220,10 +132,20 @@ describe.skipIf(process.platform !== "darwin")(
         options,
       );
 
-      const { disabledAt } = await manageClaudeProfiles(
-        { action: "disable", profileId: original.id },
+      const result = await dispatchOnlineRpcCommand(
+        {
+          type: "claude-profile/manage",
+          request: claudeProfileManagementRequestSchema.parse({
+            action: "disable",
+            profileId: original.id,
+          }),
+        },
         options,
       );
+
+      if (result.action !== "disable")
+        throw new Error("Unexpected disable response");
+      const { disabledAt } = result;
 
       expect(disabledAt).toEqual(expect.any(String));
 
@@ -251,6 +173,36 @@ describe.skipIf(process.platform !== "darwin")(
             throw new Error("Disabled profile was admitted");
           },
         }),
+      ).rejects.toThrow("disabled");
+      await expect(
+        manageClaudeProfiles(
+          { action: "status", profileId: original.id },
+          options,
+        ),
+      ).resolves.toMatchObject({
+        profile: { status: "unavailable", disabledAt },
+      });
+
+      const start = createThreadStartCommand({
+        providerId: "claude-code",
+        claudeProfileBinding: { profileId: original.id },
+      });
+
+      await expect(dispatchCommand(start, options)).rejects.toThrow("disabled");
+      forgetClaudeProfileThread({ options, threadId: start.threadId });
+      const submit = createTurnSubmitCommand();
+      await expect(
+        dispatchCommand(
+          {
+            ...submit,
+            resumeContext: {
+              ...submit.resumeContext,
+              providerId: "claude-code",
+              claudeProfileBinding: { profileId: original.id },
+            },
+          },
+          options,
+        ),
       ).rejects.toThrow("disabled");
     });
 
@@ -322,6 +274,54 @@ describe.skipIf(process.platform !== "darwin")(
           }),
         ).rejects.toThrow("binding");
       }
+    });
+
+    it("keeps disable persisted when stopping fails and retries termination", async () => {
+      const { add, existingConfig, options, runtime, signIn } = await fixture();
+      await signIn(existingConfig, "person@example.com", "example-org");
+      const profile = await add("Original", true);
+
+      const start = createThreadStartCommand({
+        providerId: "claude-code",
+        claudeProfileBinding: { profileId: profile.id },
+        workspaceContext: { workspacePath: options.dataDir },
+      });
+
+      await dispatchCommand(start, options);
+      vi.spyOn(runtime, "stopThread").mockRejectedValueOnce(
+        new Error("Stop failed"),
+      );
+
+      const command = {
+        type: "claude-profile/manage",
+        request: { action: "disable", profileId: profile.id },
+      } satisfies Parameters<
+        typeof dispatchOnlineRpcCommand<"claude-profile/manage">
+      >[0];
+
+      await expect(dispatchOnlineRpcCommand(command, options)).rejects.toThrow(
+        "Stop failed",
+      );
+
+      const status = await manageClaudeProfiles(
+        { action: "status", profileId: profile.id },
+        options,
+      );
+
+      expect(status).toMatchObject({
+        profile: { status: "unavailable", disabledAt: expect.any(String) },
+      });
+      await expect(
+        dispatchCommand({ ...start, threadId: "new-chat" }, options),
+      ).rejects.toThrow("disabled");
+      await expect(
+        dispatchOnlineRpcCommand(command, options),
+      ).resolves.toMatchObject({
+        action: "disable",
+        profileId: profile.id,
+        disabledAt: expect.any(String),
+      });
+      expect(runtime.hasThread(start.threadId)).toBe(false);
     });
 
     it("rechecks late launches that settle while the first stop is flushing", async () => {

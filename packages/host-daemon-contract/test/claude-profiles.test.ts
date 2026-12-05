@@ -4,8 +4,66 @@ import {
   parseHostDaemonOnlineRpcResultForCommand,
 } from "../src/commands.js";
 import { hostDaemonOnlineRpcResponseMessageSchema } from "../src/session.js";
+import { claudeProfileSchema } from "../src/claude-profiles.js";
+import {
+  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
+  HOST_DAEMON_PROTOCOL_VERSION,
+} from "../src/protocol.js";
 
 describe("native Claude profile host RPC", () => {
+  it("reports revocation through disabledAt without extending profile statuses", () => {
+    const profile = {
+      id: "00000000-0000-4000-8000-000000000001",
+      label: "Work",
+      status: "unavailable",
+      loginExpiresAt: null,
+      disabledAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    expect(claudeProfileSchema.parse(profile)).toEqual(profile);
+    expect(
+      claudeProfileSchema.safeParse({ ...profile, status: "disabled" }).success,
+    ).toBe(false);
+  });
+  it("parses immediate disable and its persisted timestamp through the wire", () => {
+    const profileId = "00000000-0000-4000-8000-000000000001";
+
+    const command = hostDaemonOnlineRpcCommandSchema.parse({
+      type: "claude-profile/manage",
+      request: { action: "disable", profileId },
+    });
+
+    if (command.type !== "claude-profile/manage")
+      throw new Error("Unexpected command");
+
+    const result = {
+      action: "disable",
+      profileId,
+      disabledAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    expect(parseHostDaemonOnlineRpcResultForCommand(command, result)).toEqual(
+      result,
+    );
+    expect(
+      hostDaemonOnlineRpcResponseMessageSchema.parse({
+        type: "host-rpc.response",
+        requestId: "native-claude-profile-disable",
+        commandType: command.type,
+        ok: true,
+        result,
+      }),
+    ).toMatchObject({ result });
+    expect(() =>
+      parseHostDaemonOnlineRpcResultForCommand(command, {
+        ...result,
+        disabledAt: "invalid",
+      }),
+    ).toThrow();
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBeGreaterThanOrEqual(
+      CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
+    );
+  });
   it.each(["provider.list_models", "provider.health"])(
     "preserves protocol 264 requests with and without a profile for %s",
     (type) => {

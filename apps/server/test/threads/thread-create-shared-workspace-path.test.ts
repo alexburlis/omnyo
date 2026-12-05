@@ -1,4 +1,11 @@
-import { ensurePersonalProject, listEnvironments } from "@omnyo/db";
+import { eq } from "drizzle-orm";
+import {
+  createResourceGrant,
+  ensurePersonalProject,
+  listEnvironments,
+  projects,
+  upsertTeamMember,
+} from "@omnyo/db";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type { PluginEnvironmentProviderValidateContext } from "@omnyo/plugin-sdk/environment-provider";
 import { describe, expect, it } from "vitest";
@@ -24,6 +31,67 @@ import { withTestHarness } from "../helpers/test-app.js";
 const SHARED_PATH = "/tmp/shared-workspace-path-repo";
 
 describe("thread creation on a path another project already uses", () => {
+  it("admits a member thread only after a verified daemon reports isolation for its assigned source", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const source = seedEnvironment(harness.deps, {
+        hostId: host.id,
+        projectId: project.id,
+        path: SHARED_PATH,
+      });
+
+      const db = harness.deps.db;
+      const actor = "test-member";
+      upsertTeamMember(db, {
+        userId: actor,
+        role: "member",
+        handle: "peer",
+        displayName: "Peer",
+        membershipGeneration: 1,
+      });
+      db.update(projects)
+        .set({ ownerUserId: actor })
+        .where(eq(projects.id, project.id))
+        .run();
+
+      for (const resource of [
+        { resourceKind: "host", resourceId: host.id },
+        { resourceKind: "environment", resourceId: source.id },
+      ] as const) {
+        createResourceGrant(db, {
+          ...resource,
+          grantedByUserId: "local-owner",
+          subjectType: "user",
+          subjectId: actor,
+          membershipGeneration: 1,
+          permission: "use",
+        });
+      }
+
+      const create = () =>
+        createThreadFromRequest(harness.deps, {
+          ownerUserId: actor,
+          projectId: project.id,
+          providerId: "codex",
+          origin: "app",
+          startedOnBehalfOf: null,
+          input: [],
+          environment: { type: "reuse", environmentId: source.id },
+        });
+
+      await expect(create()).rejects.toThrow("verified isolation");
+      harness.deps.hub.recordDaemonSeatbeltVerification(session.id);
+      const thread = await create();
+      expect(thread.projectId).toBe(project.id);
+      expect(thread.environmentId).toBe(source.id);
+    });
+  });
+
   it("creates a project-owned environment instead of failing on the personal claim", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps, {

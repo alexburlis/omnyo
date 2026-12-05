@@ -7,23 +7,110 @@ import {
   getHost,
   setAppSettings,
 } from "@omnyo/db";
-import {
-  copyFile,
-  mkdtemp,
-  writeFile,
-  mkdir,
-  rm,
-  readFile,
-} from "node:fs/promises";
+import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { createDeferredPromise } from "@omnyo/test-helpers";
-import { expect, it, vi } from "vitest";
-import { resolveHostEnvironment } from "./host-environment.js";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  resolveHostEnvironment,
+  hostEnvironmentRun,
+} from "./host-environment.js";
 import { replaceMachineEnvironment } from "../machines/environment-settings.js";
 import * as machineEnvironment from "../machines/environment-settings.js";
 import * as gitCredentials from "../machines/git-credentials.js";
 import { openSecretVault } from "../secret-storage/index.js";
+
+beforeEach(() => {
+  vi.spyOn(gitCredentials, "resolveGitCredentials").mockImplementation(
+    async () => {
+      throw new Error("Tests must explicitly mock Git credentials");
+    },
+  );
+});
+
+function mockGitCredentials(): void {
+  vi.spyOn(gitCredentials, "resolveGitCredentials").mockResolvedValue([
+    ...gitCredentials.githubGitConfiguration(),
+    {
+      name: "GH_TOKEN",
+      value: "test-gh-secret",
+      source: { core: "machine-git" },
+      reason: "Synthetic fixture",
+    },
+  ]);
+}
+
+it("does not decrypt or merge owner settings for actorless, member, foreign-host or sandboxed runs", async () => {
+  const db = createConnection(":memory:");
+  const dataDir = await mkdtemp(join(tmpdir(), "omnyo-scoped-host-env-"));
+  const vault = await openSecretVault(dataDir);
+
+  try {
+    migrate(db);
+    upsertHost(db, noopNotifier, { id: "personal", name: "Personal" });
+    upsertHost(db, noopNotifier, {
+      id: "member-machine",
+      name: "Member",
+      ownerUserId: "member-a",
+    });
+    await replaceMachineEnvironment(db, vault, {
+      variables: [
+        { name: "GH_TOKEN", value: "fixture-owner-token", note: null },
+        { name: "INNOCENT_NAME", value: "fixture-owner-secret", note: null },
+      ],
+    });
+
+    const settings = vi.spyOn(
+      machineEnvironment,
+      "resolveUserMachineEnvironment",
+    );
+
+    const credentials = vi
+      .spyOn(gitCredentials, "resolveGitCredentials")
+      .mockResolvedValue([]);
+
+    const deps = { db, vault, config: { dataDir } };
+    const remote = "https://github.com/example/repo.git";
+
+    for (const context of [
+      { hostId: "personal", projectId: null },
+      {
+        hostId: "personal",
+        projectId: null,
+        run: hostEnvironmentRun("member-a", remote),
+      },
+      {
+        hostId: "member-machine",
+        projectId: null,
+        run: hostEnvironmentRun("local-owner", remote),
+      },
+    ])
+      expect(await resolveHostEnvironment(deps, context)).toEqual([]);
+    expect(
+      await resolveHostEnvironment(
+        {
+          ...deps,
+          hub: {
+            getDaemonSessionIdForHost: () => "session-a",
+            getVerifiedDaemonIsolation: () => "sandboxed",
+          },
+        },
+        {
+          hostId: "personal",
+          projectId: null,
+          run: hostEnvironmentRun("local-owner", remote),
+        },
+      ),
+    ).toEqual([]);
+    expect(settings).not.toHaveBeenCalled();
+    expect(credentials).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    db.$client.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 
 it("starts user environment reads while the independent Git lookup is pending", async () => {
   const db = createConnection(":memory:");
@@ -49,7 +136,14 @@ it("starts user environment reads while the independent Git lookup is pending", 
 
     const pending = resolveHostEnvironment(
       { db, config: { dataDir }, vault },
-      { hostId: "remote", projectId: "project" },
+      {
+        hostId: "remote",
+        projectId: "project",
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
+      },
     );
 
     try {
@@ -69,31 +163,6 @@ it("starts user environment reads while the independent Git lookup is pending", 
     await rm(dataDir, { recursive: true, force: true });
   }
 });
-
-async function writeFakeGh(bin: string): Promise<void> {
-  if (process.platform !== "win32") {
-    await writeFile(
-      join(bin, "gh"),
-      `#!/bin/sh
-if [ "$1" = auth ]; then printf 'test-gh-secret\\n'; else printf '{"login":"octocat","id":123,"email":null}\\n'; fi
-`,
-      { mode: 0o700 },
-    );
-
-    return;
-  }
-
-  const preload = join(bin, "fake-gh.cjs");
-  await writeFile(
-    preload,
-    `const out = require("node:path").basename(process.argv[1] ?? "") === "auth" ? "test-gh-secret\\n" : '{"login":"octocat","id":123,"email":null}\\n';
-require("node:fs").writeSync(1, out);
-process.exit(0);
-`,
-  );
-  await copyFile(process.execPath, join(bin, "gh.exe"));
-  vi.stubEnv("NODE_OPTIONS", `--require ${JSON.stringify(preload)}`);
-}
 
 it("gives every host user environment while forwarding automatic gh credentials only to non-primary hosts", async () => {
   const db = createConnection(":memory:");
@@ -125,15 +194,16 @@ it("gives every host user environment while forwarding automatic gh credentials 
     await replaceMachineEnvironment(db, vault, {
       variables: [{ name: "MACHINE_VALUE", value: "configured", note: null }],
     });
-    const bin = join(dataDir, "bin");
-    await mkdir(bin);
-    await writeFakeGh(bin);
-    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+    mockGitCredentials();
     const deps = { db, config: { dataDir }, vault };
     expect(
       await resolveHostEnvironment(deps, {
         hostId: "legacy-remote",
         projectId: null,
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
       }),
     ).toEqual(
       expect.arrayContaining([
@@ -148,6 +218,10 @@ it("gives every host user environment while forwarding automatic gh credentials 
       await resolveHostEnvironment(deps, {
         hostId: "local-daemon",
         projectId: null,
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
       }),
     ).toEqual([
       expect.objectContaining({
@@ -160,6 +234,10 @@ it("gives every host user environment while forwarding automatic gh credentials 
       await resolveHostEnvironment(deps, {
         hostId: "providerless",
         projectId: null,
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
       }),
     ).toEqual(
       expect.arrayContaining([
@@ -175,6 +253,10 @@ it("gives every host user environment while forwarding automatic gh credentials 
     const disabled = await resolveHostEnvironment(deps, {
       hostId: "legacy-remote",
       projectId: null,
+      run: hostEnvironmentRun(
+        "local-owner",
+        "https://github.com/example/repo.git",
+      ),
     });
 
     expect(disabled.some((row) => row.name === "GH_TOKEN")).toBe(false);
@@ -189,6 +271,10 @@ it("gives every host user environment while forwarding automatic gh credentials 
     const overridden = await resolveHostEnvironment(deps, {
       hostId: "legacy-remote",
       projectId: null,
+      run: hostEnvironmentRun(
+        "local-owner",
+        "https://github.com/example/repo.git",
+      ),
     });
 
     expect(overridden.find((row) => row.name === "GH_TOKEN")?.value).toBe(
@@ -198,6 +284,10 @@ it("gives every host user environment while forwarding automatic gh credentials 
     const localOverride = await resolveHostEnvironment(deps, {
       hostId: "local-daemon",
       projectId: null,
+      run: hostEnvironmentRun(
+        "local-owner",
+        "https://github.com/example/repo.git",
+      ),
     });
 
     expect(localOverride.find((row) => row.name === "GH_TOKEN")?.value).toBe(
@@ -221,13 +311,17 @@ it("forwards automatic gh credentials to every machine when the server has no lo
   try {
     migrate(db);
     upsertHost(db, noopNotifier, { id: "remote", name: "Remote" });
-    const bin = join(dataDir, "bin");
-    await mkdir(bin);
-    await writeFakeGh(bin);
-    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+    mockGitCredentials();
     const deps = { db, config: { dataDir }, vault };
     expect(
-      await resolveHostEnvironment(deps, { hostId: "remote", projectId: null }),
+      await resolveHostEnvironment(deps, {
+        hostId: "remote",
+        projectId: null,
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
+      }),
     ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "GH_TOKEN", value: "test-gh-secret" }),
@@ -239,7 +333,14 @@ it("forwards automatic gh credentials to every machine when the server has no lo
       machineGitCredentialsEnabled: false,
     });
     expect(
-      await resolveHostEnvironment(deps, { hostId: "remote", projectId: null }),
+      await resolveHostEnvironment(deps, {
+        hostId: "remote",
+        projectId: null,
+        run: hostEnvironmentRun(
+          "local-owner",
+          "https://github.com/example/repo.git",
+        ),
+      }),
     ).toEqual([]);
   } finally {
     vi.unstubAllEnvs();

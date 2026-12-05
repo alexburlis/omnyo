@@ -38,6 +38,7 @@ import {
 } from "./commands.js";
 import { HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES } from "./protocol.js";
 import { hostPlatformSchema } from "./local.js";
+import { hostDaemonIsolationReportSchema } from "./execution-isolation.js";
 
 const HOST_DAEMON_WEBSOCKET_PROTOCOL = "omnyo-host-daemon.v1";
 
@@ -150,6 +151,7 @@ export const hostDaemonSessionOpenRequestSchema = z
     loadedEnvironments: z.array(hostDaemonLoadedEnvironmentSchema).default([]),
     runtimeVersion: z.string().min(1).nullable().default(null),
     automaticUpdates: z.boolean().default(false),
+    isolationReport: hostDaemonIsolationReportSchema.optional(),
   })
   .strict();
 

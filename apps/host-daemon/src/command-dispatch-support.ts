@@ -1,4 +1,5 @@
 import type { AgentProcessContainment } from "./agent-process-containment.js";
+import type { SharedAgentExecution } from "./shared-agent-execution.js";
 import type { IsolatedFilesystemMutator } from "./workspace-read-client.js";
 import type { WorkspaceReadCoalescer } from "./workspace-read-coalescer.js";
 import type { CommandMetadataCatalog } from "./command-metadata.js";
@@ -64,6 +65,8 @@ export type CommandOf<TType extends DispatchCommand["type"]> = Extract<
 >;
 
 export interface CommandDispatchOptions {
+  sharedExecution?: SharedAgentExecution;
+  sharedRun?: ReturnType<SharedAgentExecution["require"]>;
   managedPreviews?: ManagedPreviewManager;
   terminals?: Pick<TerminalManager, "foreground">;
   previewTransport?: PreviewHostTransport;
@@ -164,7 +167,11 @@ export async function resolveRuntimeBridgeLaunch(
   bridgeLaunch: HostDaemonBridgeLaunch,
   options: Pick<
     CommandDispatchOptions,
-    "dataDir" | "fetchPluginHostArtifact" | "logger"
+    | "dataDir"
+    | "fetchPluginHostArtifact"
+    | "logger"
+    | "sharedExecution"
+    | "sharedRun"
   >,
 ): Promise<AgentRuntimeBridgeLaunch> {
   const capabilities = {
@@ -197,7 +204,7 @@ export async function resolveRuntimeBridgeLaunch(
     logger: options.logger,
   });
 
-  return {
+  const resolved: AgentRuntimeBridgeLaunch = {
     pluginId: bridgeLaunch.pluginId,
     dataDir,
     source: {
@@ -209,6 +216,11 @@ export async function resolveRuntimeBridgeLaunch(
     providerOptions,
     envPassthrough,
   };
+
+  return options.sharedRun !== undefined &&
+    options.sharedExecution !== undefined
+    ? options.sharedExecution.bridge(options.sharedRun, resolved)
+    : resolved;
 }
 
 export function getErrorCode(error: unknown): string {

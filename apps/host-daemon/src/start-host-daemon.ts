@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { hostDaemonIsolationConfigurationSchema } from "@omnyo/host-daemon-contract";
 import { loadHostDaemonStartConfig } from "@omnyo/config/host-daemon";
 import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
 import { admitConfiguredOmnyoStateWrites } from "@omnyo/config/omnyo-state-startup";
@@ -51,6 +53,17 @@ export async function startHostDaemon(
   setDefaultWorkloadQosClamp("utility");
   const resolvedConfig = loadHostDaemonStartConfig({});
   const dataDir = resolvedConfig.dataDir;
+  let isolationMode: "full" | "sandboxed" = "full";
+
+  try {
+    isolationMode = hostDaemonIsolationConfigurationSchema.parse(
+      JSON.parse(await readFile(join(dataDir, "isolation.json"), "utf8")),
+    ).isolationMode;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+      throw error;
+  }
+
   await admitConfiguredOmnyoStateWrites(dataDir);
   enableProcessLauncherWorker();
   const hostDaemonConfig = resolvedConfig.connectionConfig;
@@ -195,6 +208,7 @@ export async function startHostDaemon(
     const runtimeShellEnv = await resolveRuntimeShellEnv();
     const runtimeShellEnvResolvedAtMs = Date.now();
     app = await createHostDaemonApp({
+      isolationMode,
       dataDir,
       serverUrl,
       hostKey,

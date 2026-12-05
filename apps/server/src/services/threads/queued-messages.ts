@@ -252,6 +252,7 @@ export interface CreateQueuedMessageForThreadArgs {
 
 function admitQueuedMessage(
   db: DbQueryConnection,
+  deps: Pick<AppDeps, "config" | "hub">,
   thread: Thread,
 ): { hasProviderSession: boolean } {
   ensureThreadQueueIsWritable(thread);
@@ -270,7 +271,7 @@ function admitQueuedMessage(
   }
 
   const environment = getEnvironment(db, thread.environmentId);
-  assertThreadHostAcceptsWork(db, thread);
+  assertThreadHostAcceptsWork(db, thread, deps.config, deps.hub);
 
   const goneDetails = environment
     ? goneThreadEnvironmentDetails(environment)
@@ -333,7 +334,12 @@ export async function prepareQueuedMessageAcceptance(
         throw new ApiError(404, "thread_not_found", "Thread not found");
       }
 
-      const { hasProviderSession } = admitQueuedMessage(tx, currentThread);
+      const { hasProviderSession } = admitQueuedMessage(
+        tx,
+        deps,
+        currentThread,
+      );
+
       admitted = { currentThread, hasProviderSession };
 
       const queuedInput: CreateQueuedThreadMessageInput = {

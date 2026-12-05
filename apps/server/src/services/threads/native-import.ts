@@ -230,6 +230,7 @@ export async function importNativeThread(
   assertHostAllowsExecutionForUser(deps, {
     hostId: request.hostId,
     ownerUserId,
+    ownerOnly: true,
   });
   requireEnvironmentPlacementHost(deps, request.hostId, ownerUserId);
   await ensureHostSessionReadyForWork(deps, { hostId: request.hostId });

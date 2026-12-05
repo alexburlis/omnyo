@@ -1,7 +1,10 @@
 import { createCloneProgressReporter } from "./clone-progress.js";
 import type { PluginEnvironmentProviderProgress } from "@omnyo/plugin-sdk/environment-provider";
 import { registerEnvironmentProgressReport } from "../environments/environment-hooks.js";
-import { resolveHostEnvironment } from "../hosts/host-environment.js";
+import {
+  resolveHostEnvironment,
+  hostEnvironmentRun,
+} from "../hosts/host-environment.js";
 import {
   createProjectSource,
   getProjectSourceByHost,
@@ -75,6 +78,7 @@ export async function cloneProjectSourceOnHost(
   args: {
     projectId: string;
     projectName: string;
+    ownerUserId?: string;
     hostId: string;
     remoteUrl: string | null;
     targetPath?: string;
@@ -92,6 +96,7 @@ export async function cloneProjectSourceOnHost(
   const contributedEnv = await resolveHostEnvironment(deps, {
     hostId: args.hostId,
     projectId: args.projectId,
+    run: hostEnvironmentRun(args.ownerUserId ?? "", args.remoteUrl),
   });
 
   const progress =
@@ -137,6 +142,7 @@ export async function cloneProjectSourceOnHost(
 }
 
 interface EnsureProjectSourceArgs {
+  ownerUserId?: string;
   report?: PluginEnvironmentProviderProgress;
   projectId: string;
   projectName: string;
@@ -178,7 +184,13 @@ export async function ensureProjectSourceOnHost(
     pendingSetups.set(deps.db, pending);
   }
 
-  const key = JSON.stringify([args.projectId, args.hostId]);
+  const key = JSON.stringify([
+    args.ownerUserId ?? null,
+    args.projectId,
+    args.hostId,
+    args.remoteUrl,
+  ]);
+
   const active = pending.get(key);
 
   if (active !== undefined) return active.promise;

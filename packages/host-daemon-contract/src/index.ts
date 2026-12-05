@@ -27,3 +27,5 @@ export * from "./desktop-browser-cookie-sync.js";
 export * from "./housekeeping.js";
 
 export * from "./provider-detection.js";
+
+export * from "./execution-isolation.js";

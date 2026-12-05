@@ -1,3 +1,4 @@
+import { hostDaemonExecutionContextSchema } from "./execution-isolation.js";
 import {
   claudeProfileIdSchema,
   claudeProfileManageCommandSchema,
@@ -83,6 +84,7 @@ export {
   HOST_ARTIFACT_MAX_BYTES,
   HOST_DAEMON_PROTOCOL_VERSION,
   CLAUDE_PROFILE_USAGE_PROTOCOL_VERSION,
+  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
 } from "./protocol.js";
 
 export {
@@ -283,6 +285,7 @@ const hostPreviewEnsureCommandSchema = z
 
 const hostDaemonThreadRuntimeContextSchema = z
   .object({
+    executionContext: hostDaemonExecutionContextSchema.optional(),
     workspaceContext: workspaceContextSchema,
     claudeProfileBinding: z
       .object({ profileId: claudeProfileIdSchema })
@@ -1948,6 +1951,23 @@ export const hostDaemonCommandRegistry = {
     hostListFilesCommandSchema,
     fileListResultSchema,
     true,
+  ),
+  "shared.run.prepare": onlineRpc(
+    "shared.run.prepare",
+    z
+      .object({
+        type: z.literal("shared.run.prepare"),
+        executionContext: hostDaemonExecutionContextSchema,
+        sourceWorkspacePath: z.string().min(1),
+      })
+      .strict(),
+    z
+      .object({
+        workspacePath: z.string().min(1),
+        runId: z.string().min(1),
+        expiresAt: z.number().int().positive(),
+      })
+      .strict(),
   ),
   "host.list_paths": onlineRpc(
     "host.list_paths",

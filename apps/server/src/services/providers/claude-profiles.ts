@@ -13,6 +13,7 @@ import type {
 } from "@omnyo/domain";
 import {
   CLAUDE_PROFILE_USAGE_PROTOCOL_VERSION,
+  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
   type ClaudeProfile,
   type ClaudeProfileManagementRequest,
   type ClaudeProfileManagementResult,
@@ -23,6 +24,7 @@ import type {
 } from "@omnyo/server-contract";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
+import { LOCAL_OWNER_USER_ID } from "../../request-context.js";
 import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { WorkSessionDeps } from "../../types.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
@@ -139,7 +141,11 @@ function unavailable(): never {
   );
 }
 
-function supportedHost(deps: WorkSessionDeps, hostId: string): boolean {
+function supportedHost(
+  deps: WorkSessionDeps,
+  hostId: string,
+  minimumProtocol = NATIVE_CLAUDE_PROFILE_PROTOCOL,
+): boolean {
   if (
     !deps.config.nativeClaudeProfilesOwnerPilotAvailable ||
     hostId !== resolvePrimaryHostId(deps)
@@ -154,7 +160,7 @@ function supportedHost(deps: WorkSessionDeps, hostId: string): boolean {
     session !== null &&
     session.status === "active" &&
     deps.hub.getDaemonPlatformForHost(hostId) === "darwin" &&
-    session.protocolVersion >= NATIVE_CLAUDE_PROFILE_PROTOCOL
+    session.protocolVersion >= minimumProtocol
   );
 }
 
@@ -202,27 +208,39 @@ async function manageHost(
   });
 }
 
-async function readProfileStatus(
+async function readProfile(
   deps: WorkSessionDeps,
   hostId: string,
   profileId: string,
-): Promise<ClaudeProfile["status"]> {
+): Promise<ClaudeProfile> {
   const result = await manageHost(deps, hostId, {
     action: "status",
     profileId,
   });
 
-  if (result.action !== "status")
+  if (result.action !== "status" || result.profile.id !== profileId)
     throw new ApiError(
       502,
       "invalid_host_response",
       "The machine returned an unexpected profile response.",
     );
 
-  return result.profile.status;
+  return result.profile;
 }
 
-function requireReadyProfile(status: ClaudeProfile["status"]): void {
+function requireEnabledProfile(profile: ClaudeProfile): void {
+  if (profile.disabledAt !== undefined)
+    throw new ApiError(
+      409,
+      "claude_profile_disabled",
+      "This Claude account is disabled. Choose another account for a new chat.",
+    );
+}
+
+function requireReadyProfile(profile: ClaudeProfile): void {
+  requireEnabledProfile(profile);
+  const { status } = profile;
+
   if (status === "removed")
     throw new ApiError(
       409,
@@ -302,7 +320,10 @@ export async function manageClaudeProfiles(
           (option) =>
             option?.kind === "unprofiled" ||
             (option?.kind === "profile" &&
-              result.profiles.some(({ id }) => id === option.profileId)),
+              result.profiles.some(
+                ({ id, disabledAt }) =>
+                  id === option.profileId && disabledAt === undefined,
+              )),
         )
       : null;
 
@@ -314,8 +335,24 @@ export async function manageClaudeProfiles(
 
   requireProfileHost(deps, request.hostId);
 
+  if (
+    request.action === "disable" &&
+    !supportedHost(
+      deps,
+      request.hostId,
+      CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
+    )
+  )
+    throw new ApiError(
+      409,
+      "claude_profile_disable_unavailable",
+      "Update this machine before disabling a Claude account.",
+    );
+
   if (request.action === "usage") {
     const { hostId, profileId } = request;
+
+    requireEnabledProfile(await readProfile(deps, hostId, profileId));
 
     const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
 
@@ -357,11 +394,7 @@ export async function manageClaudeProfiles(
 
     if (request.selection.kind === "profile")
       requireReadyProfile(
-        await readProfileStatus(
-          deps,
-          request.hostId,
-          request.selection.profileId,
-        ),
+        await readProfile(deps, request.hostId, request.selection.profileId),
       );
     setNativeClaudeProfileDefault(deps.db, {
       hostId: request.hostId,
@@ -373,7 +406,20 @@ export async function manageClaudeProfiles(
   }
 
   const { hostId, ...hostRequest } = request;
-  const result = await manageHost(deps, hostId, hostRequest);
+  let result: ClaudeProfileManagementResult;
+
+  try {
+    result = await manageHost(deps, hostId, hostRequest);
+  } finally {
+    if (hostRequest.action === "disable") {
+      invalidateClaudeProfileCachesForHost(deps, hostId, hostRequest.profileId);
+      deps.lifecycleDedupers.providerModelCatalogs.forgetClaudeProfile(
+        deps,
+        hostId,
+        hostRequest.profileId,
+      );
+    }
+  }
 
   if (result.action === "list" || result.action !== hostRequest.action)
     throw new ApiError(
@@ -385,7 +431,8 @@ export async function manageClaudeProfiles(
   const affectedProfileId =
     "profileId" in hostRequest ? hostRequest.profileId : undefined;
 
-  invalidateClaudeProfileCachesForHost(deps, hostId, affectedProfileId);
+  if (hostRequest.action !== "disable")
+    invalidateClaudeProfileCachesForHost(deps, hostId, affectedProfileId);
 
   if (
     affectedProfileId !== undefined &&
@@ -401,7 +448,10 @@ export async function manageClaudeProfiles(
     );
   }
 
-  if (hostRequest.action === "remove" && result.action === "remove") {
+  if (
+    (hostRequest.action === "remove" || hostRequest.action === "disable") &&
+    (result.action === "remove" || result.action === "disable")
+  ) {
     if (hostRequest.profileId !== result.profileId)
       throw new ApiError(
         502,
@@ -445,6 +495,7 @@ export async function resolveNewThreadClaudeProfile(
     hostId: string | null;
     projectId: string;
     selection: ClaudeProfileSelection | undefined;
+    callerUserId: string;
   },
 ): Promise<ClaudeProfileBinding | null> {
   if (args.providerId !== "claude-code") {
@@ -473,10 +524,17 @@ export async function resolveNewThreadClaudeProfile(
 
   if (args.selection?.kind === "unprofiled") return null;
 
+  if (args.callerUserId !== LOCAL_OWNER_USER_ID)
+    throw new ApiError(
+      403,
+      "forbidden",
+      "Native Claude profiles are available only to the owner.",
+    );
+
   if (args.selection?.kind === "profile") {
     requireProfileHost(deps, args.hostId);
     const { profileId } = args.selection;
-    requireReadyProfile(await readProfileStatus(deps, args.hostId, profileId));
+    requireReadyProfile(await readProfile(deps, args.hostId, profileId));
 
     return { profileId, hostId: args.hostId };
   }
@@ -498,7 +556,10 @@ export async function resolveNewThreadClaudeProfile(
   );
 
   if (enrolled.length === 0) return null;
-  const ready = enrolled.filter(({ status }) => status === "ready");
+
+  const ready = enrolled.filter(
+    ({ status, disabledAt }) => status === "ready" && disabledAt === undefined,
+  );
 
   if (ready.length === 0)
     throw new ApiError(
@@ -522,6 +583,7 @@ export async function resolveNewThreadClaudeProfile(
           ...profileIds.filter((id) => id !== preferred.profileId),
         ]
       : profileIds,
+    { userId: args.callerUserId, role: "owner" },
   );
 
   if (outcome === null || !outcome.ok)
@@ -556,14 +618,14 @@ export async function resolveNewThreadClaudeProfile(
   return { profileId, hostId: args.hostId };
 }
 
-export function requireThreadClaudeProfile(
+export async function requireThreadClaudeProfile(
   deps: WorkSessionDeps,
   args: {
     binding: ClaudeProfileBinding | null;
     hostId: string;
     providerId: string;
   },
-): void {
+): Promise<void> {
   if (args.binding === null) return;
 
   if (args.providerId !== "claude-code" || args.binding.hostId !== args.hostId)
@@ -573,4 +635,7 @@ export function requireThreadClaudeProfile(
       "This chat must run on the machine assigned to its Claude profile.",
     );
   requireProfileHost(deps, args.hostId);
+  requireEnabledProfile(
+    await readProfile(deps, args.hostId, args.binding.profileId),
+  );
 }

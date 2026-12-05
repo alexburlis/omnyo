@@ -388,7 +388,7 @@ async function runDispatchAttempt(
   }
 
   ensureThreadIsWritable(thread, true);
-  assertThreadHostAcceptsWork(deps.db, thread, deps.config);
+  assertThreadHostAcceptsWork(deps.db, thread, deps.config, deps.hub);
 
   if (
     payload.mode === "queue-if-active" &&
@@ -509,16 +509,19 @@ async function runDispatchAttempt(
     waitingOn: QueuedMessageWaitingOn,
     sendAt: number | null,
   ): DispatchAttemptOutcome => {
-    const entry = recordQueuedMessageWait(deps, {
-      thread,
-      message: queuedMessage,
-      waitingOn,
-      sendAt:
-        !sendNow && (payload.sendAt ?? 0) > Date.now()
-          ? Math.max(payload.sendAt ?? 0, sendAt ?? 0)
-          : sendAt,
-      claimed,
-    });
+    const entry = recordQueuedMessageWait(
+      { db: deps.db, hub: deps.hub, hostSessions: deps.hub },
+      {
+        thread,
+        message: queuedMessage,
+        waitingOn,
+        sendAt:
+          !sendNow && (payload.sendAt ?? 0) > Date.now()
+            ? Math.max(payload.sendAt ?? 0, sendAt ?? 0)
+            : sendAt,
+        claimed,
+      },
+    );
 
     if (entry === null) {
       return { kind: "dispatched" };

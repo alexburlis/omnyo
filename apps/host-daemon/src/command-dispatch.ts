@@ -30,7 +30,7 @@ import {
 } from "@omnyo/host-daemon-contract";
 import { homedir } from "node:os";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type {
   AgentRuntime,
   AgentRuntimeBridgeLaunch,
@@ -660,6 +660,18 @@ const commandHandlers: CommandHandlerMap = {
 };
 
 const onlineRpcHandlers: OnlineRpcHandlerMap = {
+  "shared.run.prepare": (command, options) => {
+    if (options.sharedExecution === undefined)
+      throw new ExpectedCommandDispatchError(
+        "shared_execution_unavailable",
+        "Shared execution is not enabled on this daemon",
+      );
+
+    return options.sharedExecution.prepare(
+      command.executionContext,
+      command.sourceWorkspacePath,
+    );
+  },
   "terminal.foreground": async (command, options) => {
     if (options.terminals === undefined) {
       throw new ExpectedCommandDispatchError(
@@ -993,12 +1005,150 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
     requireServerMove(options).deleteOldCopy(),
 };
 
+async function dispatchSharedCommand(
+  command: HostDaemonCommand,
+  options: CommandDispatchOptions,
+): Promise<{ handled: false } | { handled: true; result: unknown }> {
+  const sharedExecution = options.sharedExecution;
+
+  const executionContext =
+    "executionContext" in command
+      ? command.executionContext
+      : "resumeContext" in command
+        ? command.resumeContext.executionContext
+        : undefined;
+
+  const knownShared =
+    "threadId" in command
+      ? sharedExecution?.forThread(command.threadId)
+      : undefined;
+
+  if (executionContext !== undefined || knownShared !== undefined) {
+    if (sharedExecution === undefined)
+      throw new ExpectedCommandDispatchError(
+        "shared_execution_unavailable",
+        "This daemon has no verified shared execution boundary",
+      );
+
+    const workspacePath =
+      "workspaceContext" in command
+        ? command.workspaceContext.workspacePath
+        : "resumeContext" in command
+          ? command.resumeContext.workspaceContext.workspacePath
+          : knownShared?.workspacePath;
+
+    const run =
+      executionContext !== undefined &&
+      "threadId" in command &&
+      workspacePath !== undefined
+        ? sharedExecution.require(
+            executionContext,
+            command.threadId,
+            workspacePath,
+          )
+        : knownShared;
+
+    if (run === undefined)
+      throw new ExpectedCommandDispatchError(
+        "shared_execution_unavailable",
+        "The shared run has not been prepared",
+      );
+
+    const scoped: CommandDispatchOptions = {
+      ...options,
+      sharedRun: run,
+      runtimeManager: run.manager,
+      threadStorageRootPath: run.sandbox.sandbox.homePath,
+      refreshShellEnv: async () => undefined,
+      providerInstallationStatus: (args) =>
+        run.manager.withProviderMaintenanceRuntime(
+          { dataDir: run.sandbox.sandbox.homePath },
+          (runtime) => runtime.providerInstallationStatus(args),
+        ),
+    };
+
+    if (command.type === "thread.stop") {
+      const result = await stopThreadRuntime(command, scoped);
+
+      if (result.activeTurnRetained !== true)
+        await sharedExecution.closeRun(run);
+
+      return { handled: true, result };
+    }
+
+    if (executionContext === undefined)
+      throw new ExpectedCommandDispatchError(
+        "shared_execution_unavailable",
+        "Shared runtime commands require their current execution context",
+      );
+
+    if (command.type === "thread.start")
+      return {
+        handled: true,
+        result: await startThread(
+          {
+            ...command,
+            injectedSkillSources: [],
+            contributedEnv: sharedExecution.environment(
+              run,
+              command.contributedEnv,
+            ),
+          },
+          scoped,
+        ),
+      };
+
+    if (command.type === "turn.submit") {
+      const resolved = {
+        ...command,
+        resumeContext: {
+          ...command.resumeContext,
+          injectedSkillSources: [],
+          contributedEnv: sharedExecution.environment(
+            run,
+            command.resumeContext.contributedEnv,
+          ),
+        },
+      };
+
+      const entry = await ensureThreadRuntime(resolved, scoped);
+
+      return {
+        handled: true,
+        result: await submitTurn(resolved, entry, scoped),
+      };
+    }
+
+    throw new ExpectedCommandDispatchError(
+      "shared_execution_unavailable",
+      "This operation is not supported by the shared execution boundary",
+    );
+  }
+
+  return { handled: false };
+}
+
 export async function dispatchCommand<
   TType extends HostDaemonSettledCommandType,
 >(
   command: Extract<HostDaemonCommand, { type: TType }>,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonCommandResult<TType>> {
+  const hasExecutionContext =
+    ("executionContext" in command && command.executionContext !== undefined) ||
+    ("resumeContext" in command &&
+      command.resumeContext.executionContext !== undefined);
+
+  if (
+    options.sharedExecution?.hasProtectedWorkspaces === true ||
+    hasExecutionContext
+  ) {
+    const shared = await dispatchSharedCommand(command, options);
+
+    if (shared.handled) return shared.result as HostDaemonCommandResult<TType>;
+    await assertNoUnscopedSharedPath(command, options);
+  }
+
   try {
     return await withVcsProcessPriority("interactive", () =>
       commandHandlers[command.type](command, options),
@@ -1042,6 +1192,12 @@ export async function dispatchOnlineRpcCommand<
   command: Extract<HostDaemonOnlineRpcCommand, { type: TType }>,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonOnlineRpcResult<TType>> {
+  if (
+    command.type !== "shared.run.prepare" &&
+    options.sharedExecution?.hasProtectedWorkspaces === true
+  )
+    await assertNoUnscopedSharedPath(command, options);
+
   try {
     return await withVcsProcessPriority(
       command.type === "workspace.pull_request"
@@ -1054,4 +1210,31 @@ export async function dispatchOnlineRpcCommand<
   } catch (error) {
     throwExpectedWorkspacePathNotFoundOrRethrow(error);
   }
+}
+
+async function assertNoUnscopedSharedPath(
+  command: unknown,
+  options: CommandDispatchOptions,
+): Promise<void> {
+  if (options.sharedExecution === undefined) return;
+
+  const visit = async (value: unknown, name: string): Promise<void> => {
+    if (
+      typeof value === "string" &&
+      (name.toLowerCase().endsWith("path") ||
+        name.toLowerCase().endsWith("paths") ||
+        ["cwd", "directory", "root", "roots"].includes(name)) &&
+      isAbsolute(value)
+    ) {
+      await options.sharedExecution?.assertUnscopedPath(value);
+    } else if (Array.isArray(value)) {
+      await Promise.all(value.map((entry) => visit(entry, name)));
+    } else if (value !== null && typeof value === "object") {
+      await Promise.all(
+        Object.entries(value).map(([key, entry]) => visit(entry, key)),
+      );
+    }
+  };
+
+  await visit(command, "");
 }

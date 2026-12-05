@@ -68,6 +68,7 @@ interface ReadWriteLaneIdleArgs {
 type CommandRouterTask = Promise<HostDaemonCommandResultForCommand>;
 
 export interface CommandRouterOptions {
+  sharedExecution?: CommandDispatchOptions["sharedExecution"];
   managedPreviews?: CommandDispatchOptions["managedPreviews"];
   terminals?: CommandDispatchOptions["terminals"];
   previewTransport?: CommandDispatchOptions["previewTransport"];
@@ -463,6 +464,7 @@ export class CommandRouter {
         [],
       threadStorageRootPath: this.options.threadStorageRootPath,
       agentProcessContainment: this.options.agentProcessContainment,
+      sharedExecution: this.options.sharedExecution,
       commandMetadata: this.options.commandMetadata,
       filesystemMutator: this.filesystemMutator,
       logger: this.options.logger,

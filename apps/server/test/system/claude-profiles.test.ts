@@ -1,6 +1,10 @@
-import { writeFile } from "node:fs/promises";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
+import { systemClaudeProfilesResultSchema } from "@omnyo/server-contract";
 import {
   getNativeClaudeProfileDefault,
   getNativeClaudeProfilesOwnerPilot,
@@ -13,6 +17,10 @@ import {
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
   HOST_ID_FILE_NAME,
+  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
+  hostDaemonOnlineRpcCommandSchema,
+  hostDaemonOnlineRpcResponseMessageSchema,
+  type HostDaemonOnlineRpcRequestMessage,
 } from "@omnyo/host-daemon-contract";
 import {
   manageClaudeProfiles,
@@ -20,11 +28,415 @@ import {
   resolveNewThreadClaudeProfile,
 } from "../../src/services/providers/claude-profiles.js";
 import * as pluginContributions from "../../src/services/plugins/plugin-agent-contributions.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import { readJson } from "../helpers/json.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 
+async function createNativeDaemonFixture(homeDir: string) {
+  let dataDir: string | undefined;
+
+  const child = fork(
+    new URL(
+      "../../../host-daemon/test/command/claude-profile-rpc-fixture.ts",
+      import.meta.url,
+    ),
+    {
+      execArgv: ["--conditions=source", "--import", "tsx"],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      env: {
+        PATH: process.env.PATH,
+        TMPDIR: process.env.TMPDIR,
+        HOME: homeDir,
+        GH_CONFIG_DIR: join(homeDir, "gh"),
+        OMNYO_DATA_DIR: homeDir,
+        NODE_ENV: "test",
+      },
+    },
+  );
+
+  onTestFinished(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, "exit");
+
+    if (child.connected) child.disconnect();
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 3_000);
+
+    try {
+      await exited;
+
+      if (dataDir !== undefined)
+        await expect(access(dataDir)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
+  const [input] = await once(child, "message", {
+    signal: AbortSignal.timeout(5_000),
+  });
+
+  const ready = z
+    .object({
+      dataDir: z.string().min(1),
+      profileId: z.uuid(),
+      otherProfileId: z.uuid(),
+      hasThread: z.boolean(),
+    })
+    .parse(input);
+
+  dataDir = ready.dataDir;
+
+  let hasThread = ready.hasThread;
+
+  return {
+    profile: { id: ready.profileId },
+    other: { id: ready.otherProfileId },
+    hasThread: () => hasThread,
+    request: async (message: HostDaemonOnlineRpcRequestMessage) => {
+      const received = once(child, "message", {
+        signal: AbortSignal.timeout(5_000),
+      });
+
+      child.send(message);
+      const [input] = await received;
+
+      const result = z
+        .object({
+          response: hostDaemonOnlineRpcResponseMessageSchema,
+          hasThread: z.boolean(),
+        })
+        .parse(input);
+
+      hasThread = result.hasThread;
+
+      return result.response;
+    },
+  };
+}
+
+async function registerProfileHost(
+  harness: TestAppHarness,
+  protocolVersion: number = HOST_DAEMON_PROTOCOL_VERSION,
+) {
+  const { db, deps } = harness;
+  const host = upsertHost(db, noopNotifier, { name: "owner-mac" });
+  await writeFile(join(deps.config.dataDir, HOST_ID_FILE_NAME), host.id);
+
+  const session = openSession(db, {
+    hostId: host.id,
+    hostName: host.name,
+    instanceId: "owner-daemon",
+    dataDir: deps.config.dataDir,
+    protocolVersion,
+    heartbeatIntervalMs: 30_000,
+    leaseTimeoutMs: 90_000,
+  });
+
+  deps.hub.registerDaemon(session.id, host.id, createMockHubSocket());
+  vi.spyOn(deps.hub, "getDaemonPlatformForHost").mockReturnValue("darwin");
+  setNativeClaudeProfilesOwnerPilot(db, true);
+
+  return host;
+}
+
 describe("native Claude profile owner pilot", () => {
+  it.each([
+    { role: "member", auth: "session" },
+    { role: "admin", auth: "session" },
+    { role: "owner", auth: "machine" },
+  ])(
+    "refuses disable for a $role using $auth authentication",
+    async ({ role, auth }) => {
+      await withTestHarness(
+        { nativeClaudeProfilesOwnerPilotAvailable: true },
+        async (harness) => {
+          const hostRpc = vi.spyOn(harness.deps.hub, "requestHostOnlineRpc");
+
+          const response = await harness.app.request(
+            "/api/v1/system/providers/claude-profiles",
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-omnyo-gate-user-role": role,
+                "x-omnyo-gate-user-id": "test-user",
+                "x-omnyo-gate-auth": auth,
+                "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+              },
+              body: JSON.stringify({
+                action: "disable",
+                hostId: "test-host",
+                profileId: "00000000-0000-4000-8000-000000000001",
+              }),
+            },
+          );
+
+          expect(response.status).toBe(403);
+          expect(hostRpc).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
+
+  it("requires the disable capability while preserving retirement on older hosts", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const host = await registerProfileHost(
+          harness,
+          CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION - 1,
+        );
+
+        const hostRpc = vi
+          .spyOn(harness.deps.hub, "requestHostOnlineRpc")
+          .mockImplementation(async ({ message }) => {
+            if (
+              message.command.type !== "claude-profile/manage" ||
+              message.command.request.action !== "remove"
+            )
+              throw new Error("Unexpected host request");
+
+            return {
+              type: "host-rpc.response",
+              requestId: message.requestId,
+              commandType: message.command.type,
+              ok: true,
+              result: {
+                action: "remove",
+                profileId: message.command.request.profileId,
+              },
+            };
+          });
+
+        const target = {
+          hostId: host.id,
+          profileId: "00000000-0000-4000-8000-000000000001",
+        };
+
+        const response = await harness.app.request(
+          "/api/v1/system/providers/claude-profiles",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "disable", ...target }),
+          },
+        );
+
+        expect(response.status).toBe(409);
+        expect(await readJson(response)).toMatchObject({
+          code: "claude_profile_disable_unavailable",
+        });
+        expect(hostRpc).not.toHaveBeenCalled();
+        await expect(
+          manageClaudeProfiles(harness.deps, { action: "remove", ...target }),
+        ).resolves.toEqual({ action: "remove", profileId: target.profileId });
+      },
+    );
+  });
+
+  it("invalidates primed profile caches when the disable reply is lost", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const host = await registerProfileHost(harness);
+        const profileId = "00000000-0000-4000-8000-000000000001";
+        let listCalls = 0;
+        vi.spyOn(harness.deps.hub, "requestHostOnlineRpc").mockImplementation(
+          async ({ message }) => {
+            if (message.command.type !== "claude-profile/manage")
+              throw new Error("Unexpected host request");
+
+            if (message.command.request.action === "disable")
+              throw new Error("Disable reply lost");
+
+            if (message.command.request.action !== "list")
+              throw new Error("Unexpected profile action");
+            listCalls += 1;
+
+            return {
+              type: "host-rpc.response",
+              requestId: message.requestId,
+              commandType: message.command.type,
+              ok: true,
+              result: { action: "list", supported: true, profiles: [] },
+            };
+          },
+        );
+
+        const forget = vi.spyOn(
+          harness.deps.lifecycleDedupers.providerModelCatalogs,
+          "forgetClaudeProfile",
+        );
+
+        await manageClaudeProfiles(harness.deps, {
+          action: "list",
+          hostId: host.id,
+        });
+        await expect(
+          manageClaudeProfiles(harness.deps, {
+            action: "disable",
+            hostId: host.id,
+            profileId,
+          }),
+        ).rejects.toThrow("Disable reply lost");
+        await manageClaudeProfiles(harness.deps, {
+          action: "list",
+          hostId: host.id,
+        });
+        expect(listCalls).toBe(2);
+        expect(forget).toHaveBeenCalledExactlyOnceWith(
+          harness.deps,
+          host.id,
+          profileId,
+        );
+      },
+    );
+  });
+
+  it.skipIf(process.platform !== "darwin")(
+    "disables through the owner HTTP route, parsed host RPC and daemon lifecycle",
+    async () => {
+      await withTestHarness(
+        { nativeClaudeProfilesOwnerPilotAvailable: true },
+        async (harness) => {
+          const host = await registerProfileHost(harness);
+
+          const native = await createNativeDaemonFixture(
+            harness.config.dataDir,
+          );
+
+          const { profile, other } = native;
+          expect(native.hasThread()).toBe(true);
+          let listCalls = 0;
+          vi.spyOn(harness.deps.hub, "requestHostOnlineRpc").mockImplementation(
+            async ({ message }) => {
+              const command = hostDaemonOnlineRpcCommandSchema.parse(
+                message.command,
+              );
+
+              if (command.type !== "claude-profile/manage")
+                throw new Error("Unexpected host request");
+
+              if (command.request.action === "list") listCalls += 1;
+
+              return native.request(message);
+            },
+          );
+
+          const forgetCatalog = vi.spyOn(
+            harness.deps.lifecycleDedupers.providerModelCatalogs,
+            "forgetClaudeProfile",
+          );
+
+          setNativeClaudeProfileDefault(harness.db, {
+            hostId: host.id,
+            projectId: "project",
+            selection: { kind: "profile", profileId: profile.id },
+          });
+          setNativeClaudeProfileDefault(harness.db, {
+            hostId: host.id,
+            projectId: null,
+            selection: { kind: "profile", profileId: other.id },
+          });
+
+          for (let index = 0; index < 2; index += 1)
+            await manageClaudeProfiles(harness.deps, {
+              action: "list",
+              hostId: host.id,
+            });
+          expect(listCalls).toBe(1);
+
+          const response = await harness.app.request(
+            "/api/v1/system/providers/claude-profiles",
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                action: "disable",
+                hostId: host.id,
+                profileId: profile.id,
+              }),
+            },
+          );
+
+          expect(response.status).toBe(200);
+
+          const body = systemClaudeProfilesResultSchema.parse(
+            await readJson(response),
+          );
+
+          expect(body).toMatchObject({
+            action: "disable",
+            profileId: profile.id,
+            disabledAt: expect.any(String),
+          });
+          expect(native.hasThread()).toBe(false);
+          expect(forgetCatalog).toHaveBeenCalledWith(
+            harness.deps,
+            host.id,
+            profile.id,
+          );
+          expect(
+            getNativeClaudeProfileDefault(harness.db, {
+              hostId: host.id,
+              projectId: "project",
+            }),
+          ).toBeNull();
+          expect(
+            getNativeClaudeProfileDefault(harness.db, {
+              hostId: host.id,
+              projectId: null,
+            }),
+          ).toEqual({ kind: "profile", profileId: other.id });
+          await expect(
+            manageClaudeProfiles(harness.deps, {
+              action: "list",
+              hostId: host.id,
+            }),
+          ).resolves.toMatchObject({
+            profiles: expect.arrayContaining([
+              expect.objectContaining({
+                id: profile.id,
+                status: "unavailable",
+                disabledAt: expect.any(String),
+              }),
+            ]),
+          });
+          expect(listCalls).toBe(2);
+          await expect(
+            requireThreadClaudeProfile(harness.deps, {
+              binding: { hostId: host.id, profileId: profile.id },
+              hostId: host.id,
+              providerId: "claude-code",
+            }),
+          ).rejects.toThrow("disabled");
+          await expect(
+            resolveNewThreadClaudeProfile(harness.deps, {
+              providerId: "claude-code",
+              hostId: host.id,
+              projectId: "project",
+              selection: { kind: "profile", profileId: profile.id },
+              callerUserId: "local-owner",
+            }),
+          ).rejects.toThrow("disabled");
+          await expect(
+            manageClaudeProfiles(harness.deps, {
+              action: "defaultsSet",
+              hostId: host.id,
+              selection: { kind: "profile", profileId: profile.id },
+            }),
+          ).rejects.toThrow("disabled");
+          await expect(
+            manageClaudeProfiles(harness.deps, {
+              action: "disable",
+              hostId: host.id,
+              profileId: profile.id,
+            }),
+          ).resolves.toEqual(body);
+        },
+      );
+    },
+  );
   it("hides unsupported profiles and refuses enabling without a supported coordinator host", async () => {
     await withTestHarness(
       { seedFirstPartyProviders: false },
@@ -61,6 +473,7 @@ describe("native Claude profile owner pilot", () => {
             hostId: "old-worker",
             projectId: "project",
             selection: undefined,
+            callerUserId: "local-owner",
           }),
         ).toBeNull();
       },
@@ -104,19 +517,20 @@ describe("native Claude profile owner pilot", () => {
           profileId: "00000000-0000-4000-8000-000000000001",
         };
 
-        expect(() =>
+        await expect(
           requireThreadClaudeProfile(harness.deps, {
             binding,
             hostId: "worker",
             providerId: "claude-code",
           }),
-        ).toThrow("assigned");
+        ).rejects.toThrow("assigned");
         await expect(
           resolveNewThreadClaudeProfile(harness.deps, {
             providerId: "codex",
             hostId: "owner-mac",
             projectId: "project",
             selection: { kind: "profile", profileId: binding.profileId },
+            callerUserId: "local-owner",
           }),
         ).rejects.toThrow("Claude Code");
       },
@@ -128,24 +542,7 @@ describe("native Claude profile owner pilot", () => {
       { nativeClaudeProfilesOwnerPilotAvailable: true },
       async (harness) => {
         const { db, deps } = harness;
-        const host = upsertHost(db, noopNotifier, { name: "owner-mac" });
-        await writeFile(join(deps.config.dataDir, HOST_ID_FILE_NAME), host.id);
-
-        const session = openSession(db, {
-          hostId: host.id,
-          hostName: host.name,
-          instanceId: "owner-daemon",
-          dataDir: deps.config.dataDir,
-          protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-          heartbeatIntervalMs: 30_000,
-          leaseTimeoutMs: 90_000,
-        });
-
-        deps.hub.registerDaemon(session.id, host.id, createMockHubSocket());
-        vi.spyOn(deps.hub, "getDaemonPlatformForHost").mockReturnValue(
-          "darwin",
-        );
-        setNativeClaudeProfilesOwnerPilot(db, true);
+        const host = await registerProfileHost(harness);
 
         const removed = {
           kind: "profile",
@@ -156,6 +553,13 @@ describe("native Claude profile owner pilot", () => {
           kind: "profile",
           profileId: "00000000-0000-4000-8000-000000000002",
         } as const;
+
+        const disabled = {
+          kind: "profile",
+          profileId: "00000000-0000-4000-8000-000000000003",
+        } as const;
+
+        const disabledAt = "2026-01-01T00:00:00.000Z";
 
         setNativeClaudeProfileDefault(db, {
           hostId: host.id,
@@ -206,6 +610,13 @@ describe("native Claude profile owner pilot", () => {
                             status: "ready",
                             loginExpiresAt: null,
                           },
+                          {
+                            id: disabled.profileId,
+                            label: "Disabled",
+                            status: "ready",
+                            disabledAt,
+                            loginExpiresAt: null,
+                          },
                         ],
                       }
                     : {
@@ -217,6 +628,9 @@ describe("native Claude profile owner pilot", () => {
                             request.profileId === removed.profileId
                               ? "removed"
                               : "ready",
+                          ...(request.profileId === disabled.profileId
+                            ? { disabledAt }
+                            : {}),
                           loginExpiresAt: null,
                         },
                       },
@@ -228,6 +642,7 @@ describe("native Claude profile owner pilot", () => {
           hostId: host.id,
           projectId: "project",
           providerId: "claude-code",
+          callerUserId: "local-owner",
         };
 
         const route = vi
@@ -247,9 +662,11 @@ describe("native Claude profile owner pilot", () => {
             hostId: host.id,
             profileId: remaining.profileId,
           });
-          expect(route).toHaveBeenCalledExactlyOnceWith(host.id, [
-            remaining.profileId,
-          ]);
+          expect(route).toHaveBeenCalledExactlyOnceWith(
+            host.id,
+            [remaining.profileId],
+            { userId: "local-owner", role: "owner" },
+          );
         } finally {
           route.mockRestore();
         }
@@ -260,6 +677,34 @@ describe("native Claude profile owner pilot", () => {
             selection: removed,
           }),
         ).rejects.toThrow("removed");
+
+        await expect(
+          resolveNewThreadClaudeProfile(deps, {
+            ...target,
+            selection: disabled,
+          }),
+        ).rejects.toThrow("disabled");
+        await expect(
+          requireThreadClaudeProfile(deps, {
+            binding: { hostId: host.id, profileId: disabled.profileId },
+            hostId: host.id,
+            providerId: "claude-code",
+          }),
+        ).rejects.toThrow("disabled");
+        await expect(
+          resolveNewThreadClaudeProfile(deps, {
+            ...target,
+            selection: remaining,
+            callerUserId: "team-member",
+          }),
+        ).rejects.toThrow("only to the owner");
+        await expect(
+          requireThreadClaudeProfile(deps, {
+            binding: { hostId: host.id, profileId: removed.profileId },
+            hostId: host.id,
+            providerId: "claude-code",
+          }),
+        ).resolves.toBeUndefined();
 
         const response = await harness.app.request(
           "/api/v1/system/providers/claude-profiles",
@@ -299,25 +744,8 @@ describe("native Claude profile owner pilot", () => {
     await withTestHarness(
       { nativeClaudeProfilesOwnerPilotAvailable: true },
       async (harness) => {
-        const { db, deps } = harness;
-        const host = upsertHost(db, noopNotifier, { name: "owner-mac" });
-        await writeFile(join(deps.config.dataDir, HOST_ID_FILE_NAME), host.id);
-
-        const session = openSession(db, {
-          hostId: host.id,
-          hostName: host.name,
-          instanceId: "owner-daemon",
-          dataDir: deps.config.dataDir,
-          protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-          heartbeatIntervalMs: 30_000,
-          leaseTimeoutMs: 90_000,
-        });
-
-        deps.hub.registerDaemon(session.id, host.id, createMockHubSocket());
-        vi.spyOn(deps.hub, "getDaemonPlatformForHost").mockReturnValue(
-          "darwin",
-        );
-        setNativeClaudeProfilesOwnerPilot(db, true);
+        const { deps } = harness;
+        const host = await registerProfileHost(harness);
 
         const profileId = "00000000-0000-4000-8000-000000000010";
         let listCalls = 0;
