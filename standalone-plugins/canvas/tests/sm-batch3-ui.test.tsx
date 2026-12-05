@@ -165,6 +165,7 @@ describe("SM-007 useWorkspaceEditor synchronous thread scoping", () => {
       {
         pluginId: "canvas",
         rpc: {
+          "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
           "board.historySummary": (input) => {
             const { threadId } = z.object({ threadId: z.string() }).parse(input);
 
@@ -407,6 +408,7 @@ describe("SM-014 MovedNotice scoped by chat", () => {
       {
         pluginId: "canvas",
         rpc: {
+          "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
           "mode.get": (): CanvasMode => ({
             canvas: false,
             unseen: false,
@@ -477,6 +479,7 @@ describe("SM-016 ReturnBoard scoped by projectId + re-entry lock", () => {
       {
         pluginId: "canvas",
         rpc: {
+          "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
           "project.get": (input) => {
             const { projectId } = z.object({ projectId: z.string() }).parse(input);
 
@@ -550,6 +553,7 @@ describe("SM-025 ChatSwitch disabling state", () => {
         pluginId: "canvas",
         composer: { scope: { kind: "thread", threadId: "t-mode" } },
         rpc: {
+          "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
           "mode.get": (): CanvasMode => ({
             canvas: true,
             unseen: false,
@@ -585,6 +589,7 @@ describe("SM-026 Connections sync re-entry lock", () => {
       {
         pluginId: "canvas",
         rpc: {
+          "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
           "board.link": () => {
             calls += 1;
 

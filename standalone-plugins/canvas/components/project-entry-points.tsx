@@ -1,3 +1,6 @@
+import { readCachedCanvasViewer } from "./shared-rpc";
+import { LOCAL_OWNER } from "../access-contract";
+import { useCanvasViewer } from "./access-data";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
@@ -178,9 +181,11 @@ function useProjectActions({
   threadIds,
   projectIds,
 }: PluginThreadActionDataInput & { projectIds?: readonly string[] }) {
+  const viewer = useCanvasViewer();
+  const owner = viewer?.userId === LOCAL_OWNER;
   const rpc = useRpc<CanvasRpcContract>();
   const remember = useProjectHistory();
-  const key = [...new Set(threadIds)].sort().join("\n");
+  const key = owner ? [...new Set(threadIds)].sort().join("\n") : "";
   const ids = useMemo(() => (key === "" ? [] : key.split("\n")), [key]);
 
   const projectKey = projectIds === undefined ? null : [...new Set(projectIds)].sort().join("\n");
@@ -196,16 +201,22 @@ function useProjectActions({
   );
 
   const read = useCallback(async () => {
+    if (!owner) return [];
     const batches: Array<Promise<ActionRow[]>> = [];
 
     for (let index = 0; index < ids.length; index += 200)
       batches.push(rpc.call("project.actions", { threadIds: ids.slice(index, index + 200) }));
 
     return (await Promise.all(batches)).flat();
-  }, [rpc, ids]);
+  }, [rpc, ids, owner]);
 
-  const refresh = useCallback(() => actionCache.load(key, read, true), [key, read]);
-  useEffect(() => actionCache.load(key, read), [key, read]);
+  const refresh = useCallback(() => {
+    if (owner) actionCache.load(key, read, true);
+  }, [key, read, owner]);
+
+  useEffect(() => {
+    if (owner) return actionCache.load(key, read);
+  }, [key, read, owner]);
 
   const connection = useRealtimeConnectionState();
   const previousConnection = useRef(connection);
@@ -257,7 +268,13 @@ function useProjectActions({
       refresh();
   });
 
-  return { rows: entry.value, error: entry.error, rpc, refresh, remember };
+  return {
+    rows: owner ? entry.value : viewer === null ? null : [],
+    error: owner ? entry.error : null,
+    rpc,
+    refresh,
+    remember,
+  };
 }
 
 export const projectThreadAction: PluginThreadActionRegistration<
@@ -335,6 +352,8 @@ export const projectThreadAction: PluginThreadActionRegistration<
 };
 
 export function ProjectEntryPoints() {
+  const viewer = useCanvasViewer();
+  const owner = viewer?.userId === LOCAL_OWNER;
   useCanvasCacheAnchor();
   const navigate = experimental_useAppNavigate();
   const context = experimental_useAppContext();
@@ -369,11 +388,29 @@ export function ProjectEntryPoints() {
       if (!(event instanceof CustomEvent)) return;
       const input = openInput.safeParse(event.detail);
 
-      if (input.success) navigate.toPluginPanel("p", { subPath: input.data.projectId ?? "" });
+      if (input.success) {
+        void readCachedCanvasViewer(rpc).then(
+          (current) =>
+            navigate.toPluginPanel("p", {
+              subPath: current.userId === LOCAL_OWNER ? (input.data.projectId ?? "") : "",
+            }),
+          (reason) =>
+            setOverlay((current) => ({
+              ...current,
+              error: {
+                message:
+                  reason instanceof Error
+                    ? reason.message
+                    : "Canvas could not identify this viewer.",
+                retryView: null,
+              },
+            })),
+        );
+      }
     };
 
     const adopted = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return;
+      if (!owner || !(event instanceof CustomEvent)) return;
       const input = adoptionInput.safeParse(event.detail);
 
       if (input.success)
@@ -387,7 +424,7 @@ export function ProjectEntryPoints() {
       window.removeEventListener(openEvent, open);
       window.removeEventListener(adoptionEvent, adopted);
     };
-  }, [navigate]);
+  }, [navigate, owner, rpc]);
 
   const resolveView = useCallback(
     (target: ViewResolveTarget) => {

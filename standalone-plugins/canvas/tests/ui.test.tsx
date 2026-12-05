@@ -953,10 +953,11 @@ describe("composer + menu", () => {
       {
         pluginId: "canvas",
         composer: { text: "Fix the thread list", scope: { kind: "new-thread", projectId: "p" } },
+        rpc: rpc(() => off),
       },
     );
 
-    fireEvent.click(screen.getByRole("switch", { name: "Canvas" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Canvas" }));
 
     await waitFor(() => expect(hasCanvasPill(view.composer.draft.mentions)).toBe(true));
     expect(view.composer.text).toContain("Fix the thread list");

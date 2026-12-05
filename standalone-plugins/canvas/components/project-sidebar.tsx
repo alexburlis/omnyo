@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../access-contract";
+import { useCanvasViewer } from "./access-data";
 import {
   experimental_copyToClipboard,
   experimental_useAppNavigate,
@@ -35,6 +37,8 @@ function viewInput(view: ProjectView) {
 function useItems({
   projects,
 }: Parameters<ExperimentalProjectSidebarItemsRegistration["useItems"]>[0]) {
+  const viewer = useCanvasViewer();
+  const owner = viewer?.userId === LOCAL_OWNER;
   const rpc = useRpc<CanvasRpcContract>();
   const remember = useProjectHistory();
   const pluginId = experimental_usePluginId();
@@ -44,7 +48,9 @@ function useItems({
     experimental_lifecycles: ["active", "shelved"],
   });
 
-  const { entry, refresh } = useProjectSidebarData(projects);
+  const { entry, refresh } = useProjectSidebarData(owner ? projects : []);
+
+  if (!owner) return [];
 
   return projects.map(({ id: projectId }) => {
     const data = entry.value?.find((row) => row.projectId === projectId);

@@ -1,10 +1,10 @@
 import { useCallback, useRef } from "react";
-import { experimental_useActionHistory, useRpc } from "@omnyo/plugin-sdk/app";
-import type { CanvasRpcContract } from "../contract";
+import { experimental_useActionHistory } from "@omnyo/plugin-sdk/app";
 import type { ProjectCanvas } from "../project-contract";
+import { useCanvasRpc } from "./access-data";
 
 export function useProjectHistory(onChanged?: (project: ProjectCanvas) => void) {
-  const rpc = useRpc<CanvasRpcContract>();
+  const rpc = useCanvasRpc();
   const { record } = experimental_useActionHistory();
   const changed = useRef(onChanged);
   changed.current = onChanged;

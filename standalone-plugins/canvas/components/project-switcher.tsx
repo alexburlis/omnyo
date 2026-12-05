@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../access-contract";
+import { useCanvasViewer } from "./access-data";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   experimental_Icon as Icon,
@@ -14,11 +16,13 @@ type CanvasRow = { projectId: string; unread: boolean };
 
 const canvases = new ModelCache<readonly CanvasRow[]>("Other canvases could not load.");
 
-export function useOtherCanvases(projectId: string, search: string) {
+export function useOtherCanvases(projectId: string, search: string, enabled = true) {
+  const viewer = useCanvasViewer();
+  const active = enabled && viewer?.userId === LOCAL_OWNER;
   const rpc = useRpc<CanvasRpcContract>();
   const { projects } = experimental_useSidebarThreads();
 
-  const key = projects
+  const key = (active ? projects : [])
     .map((project) => project.id)
     .filter((id) => id !== projectId)
     .sort()
@@ -30,6 +34,7 @@ export function useOtherCanvases(projectId: string, search: string) {
   );
 
   const read = useCallback(async () => {
+    if (!active) return [];
     const ids = key === "" ? [] : key.split(",");
     const rows: CanvasRow[] = [];
     let cursor = 0;
@@ -50,13 +55,18 @@ export function useOtherCanvases(projectId: string, search: string) {
     );
 
     return rows;
-  }, [rpc, key]);
+  }, [rpc, key, active]);
 
-  useEffect(() => canvases.load(key, read), [key, read]);
+  useEffect(() => {
+    if (active) return canvases.load(key, read);
+  }, [key, read, active]);
 
-  const retry = useCallback(() => canvases.load(key, read, true), [key, read]);
+  const retry = useCallback(() => {
+    if (active) canvases.load(key, read, true);
+  }, [key, read, active]);
 
   const list = useMemo(() => {
+    if (!active) return [];
     const query = search.toLowerCase();
 
     return projects.flatMap((project): OtherCanvas[] => {
@@ -66,9 +76,9 @@ export function useOtherCanvases(projectId: string, search: string) {
         ? [{ projectId: project.id, name: project.name, unread: row.unread }]
         : [];
     });
-  }, [entry.value, projects, search]);
+  }, [entry.value, projects, search, active]);
 
-  return { canvases: list, error: entry.error, retry };
+  return { canvases: list, error: active ? entry.error : null, retry };
 }
 
 export function OtherCanvases({

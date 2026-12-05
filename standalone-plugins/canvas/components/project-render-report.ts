@@ -1,9 +1,9 @@
 import { useCallback, useRef, type RefObject } from "react";
-import { useRpc } from "@omnyo/plugin-sdk/app";
-import type { Board, CanvasRpcContract } from "../contract";
+import type { Board } from "../contract";
 import type { RenderReport } from "../workspace-contract";
 import { readRenderReports } from "./render-report";
 import { useRenderReporting, type InteractionPauseController } from "./render-reporting";
+import { useCanvasRpc } from "./access-data";
 
 export function useProjectRenderReport({
   root,
@@ -24,7 +24,7 @@ export function useProjectRenderReport({
   pauseController?: InteractionPauseController;
   onError(): void;
 }) {
-  const rpc = useRpc<CanvasRpcContract>();
+  const rpc = useCanvasRpc();
   const previousRenders = useRef(new Map<string, Map<string, RenderReport>>());
 
   const report = useCallback(

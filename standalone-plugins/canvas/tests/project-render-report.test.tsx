@@ -15,6 +15,7 @@ import {
 } from "./fixtures/project-canvas";
 import { projectFit } from "../components/project-geometry";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { asOwner, ownerProjectAccess } from "./caller";
 
 beforeEach(() => {
   localStorage.clear();
@@ -62,7 +63,10 @@ it("zooms into the real project modules while retaining one world and its neighb
 
   const view = renderSlot<
     { subPath: string },
-    Pick<CanvasRpcContract, "project.get" | "project.unseen" | "board.get">
+    Pick<
+      CanvasRpcContract,
+      "project.get" | "project.unseen" | "board.get" | "access.viewer" | "access.list"
+    >
   >(
     { component: ProjectCanvasPage },
     { subPath: "" },
@@ -79,6 +83,8 @@ it("zooms into the real project modules while retaining one world and its neighb
         })),
       },
       rpc: {
+        "access.viewer": () => asOwner.experimental_callerUser,
+        "access.list": () => [],
         "project.get": ({ projectId }) => {
           const name = projects.find(({ id }) => id === projectId)?.section;
 
@@ -260,6 +266,8 @@ function fixture(
     CanvasRpcContract,
     | "project.get"
     | "project.info"
+    | "access.viewer"
+    | "access.get"
     | "project.unseen"
     | "board.get"
     | "board.markSeen"
@@ -271,6 +279,8 @@ function fixture(
   >;
 
   const rpc: PluginRpcTestHandlers<ReportingContract> = {
+    "access.viewer": () => asOwner.experimental_callerUser,
+    "access.get": ({ projectId }) => ownerProjectAccess(projectId),
     "project.get": () => project,
     "project.info": () => ({ name: "Reports" }),
     "project.unseen": () => ({ sectionIds: [] }),

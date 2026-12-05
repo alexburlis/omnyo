@@ -9,6 +9,7 @@ import { ProjectChatSurface } from "../components/project-chat";
 import { ProjectSectionLayer } from "../components/project-section";
 import { ProjectCanvasHeader } from "../components/project-header";
 import { ProjectEntryPoints } from "../components/project-entry-points";
+import { asOwner, ownerProjectAccess } from "./caller";
 
 function pending<Value>() {
   let resolve: (value: Value) => void = () => {};
@@ -150,6 +151,8 @@ describe("SM-003/004/005 ProjectCanvasPage state machines", () => {
       {
         pluginId: "canvas",
         rpc: {
+          "access.viewer": () => asOwner.experimental_callerUser,
+          "access.get": () => ownerProjectAccess("proj_1"),
           "project.get": () => makeProject(),
           "project.journal": () => [],
           "project.chat.changes": () => [],

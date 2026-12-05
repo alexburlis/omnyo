@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
+import { useRealtime } from "@omnyo/plugin-sdk/app";
 import { z } from "zod";
-import type { Board, HistorySummary, CanvasNode, CanvasRpcContract } from "../contract";
+import type { Board, HistorySummary, CanvasNode } from "../contract";
 import { sourceRealtimeChannel, type NodeBinding, type SourceState } from "../source-contract";
 import type { EditorActions, WorkbenchMode } from "./editor";
 import { useUndoable } from "./undo";
 import { boundSourceSignature } from "../lib/node-rendering";
+import { useCanvasRpc } from "./access-data";
 
 const changedSource = z.object({ threadId: z.string() });
 
@@ -47,7 +48,7 @@ export function useWorkspaceEditor(
   reportRender: (nodeId: string) => Promise<void>,
   workbench: WorkbenchMode | null = null,
 ) {
-  const rpc = useRpc<CanvasRpcContract>();
+  const rpc = useCanvasRpc();
   const undoable = useUndoable(threadId);
   const activeThread = useRef(threadId);
   activeThread.current = threadId;

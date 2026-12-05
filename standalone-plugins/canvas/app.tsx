@@ -1,3 +1,4 @@
+import { CanvasSidebar } from "./components/canvas-sidebar";
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
 import { panelAction } from "./components/thread-panel-action";
 import { CanvasHeaderButton, compactCanvasAction } from "./components/header";
@@ -30,6 +31,7 @@ export default definePluginApp((app) => {
     path: "p",
     component: ProjectCanvasPage,
     headerContent: ProjectCanvasHeader,
+    experimental_sidebar: CanvasSidebar,
   });
   app.slots.threadPanelAction({
     id: panelAction.actionId,

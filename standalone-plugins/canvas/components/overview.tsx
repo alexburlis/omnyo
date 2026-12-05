@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../access-contract";
+import { CanvasSidebarView, useCanvasGroups } from "./canvas-sidebar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
@@ -44,6 +46,25 @@ const contentZoom = 0.1;
 const sectionKeys = z.array(z.string());
 
 export function CanvasOverview() {
+  const state = useCanvasGroups();
+
+  if (state.viewer?.userId === LOCAL_OWNER) return <OwnerCanvasOverview />;
+
+  return (
+    <CanvasSidebarView
+      groups={state.groups}
+      teamName={state.teamName}
+      activeProjectId={null}
+      error={state.error}
+      loading={state.loading}
+      onRetry={state.reload}
+      onOpen={state.open}
+      density="page"
+    />
+  );
+}
+
+function OwnerCanvasOverview() {
   const navigate = experimental_useAppNavigate();
 
   const { projects, threads, status } = experimental_useSidebarThreads({

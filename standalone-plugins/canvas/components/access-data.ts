@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import { experimental_errorMessage } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { accessRealtimeChannel } from "../access-contract";
+import { LOCAL_OWNER, accessRealtimeChannel, rpcAccess, type AccessRule } from "../access-contract";
 import type { CanvasRpcContract } from "../contract";
 import { readCachedCanvasViewer } from "./shared-rpc";
 
@@ -70,6 +80,73 @@ export function useCanvasList() {
   useRealtime(accessRealtimeChannel, reload);
 
   return { entries: value, error, reload };
+}
+
+const accessContext = createContext<ReturnType<typeof useCanvasAccess> | null>(null);
+
+export function CanvasAccessProvider({
+  projectId,
+  children,
+}: {
+  projectId: string;
+  children: ReactNode;
+}) {
+  const value = useCanvasAccess(projectId);
+
+  return createElement(accessContext.Provider, { value }, children);
+}
+
+export function useCanvasAccessState() {
+  return useContext(accessContext);
+}
+
+export function useCanvasCapabilities() {
+  const level = useCanvasAccessState()?.access?.level ?? null;
+
+  return { level, edit: level === "edit" || level === "owner", owner: level === "owner" };
+}
+
+export function useCanvasRpc() {
+  const rpc = useRpc<CanvasRpcContract>();
+  const scope = useCanvasAccessState();
+  const scoped = scope !== null;
+  const access = useRef(scope?.access);
+  access.current = scope?.access;
+
+  return useMemo(() => {
+    if (!scoped) return rpc;
+
+    const guarded: typeof rpc = {
+      ...rpc,
+      call(method, ...args) {
+        const rule: AccessRule = rpcAccess[method];
+
+        if (rule.kind === "read" || rule.kind === "filter" || rule.kind === "signedIn")
+          return rpc.call(method, ...args);
+
+        const level = access.current?.level ?? null;
+
+        if (level === null || level === "view")
+          return Promise.reject(new Error("This canvas is view only."));
+
+        if (
+          rule.kind === "workspaceOwner" &&
+          (level !== "owner" || access.current?.ownerUserId !== LOCAL_OWNER)
+        )
+          return Promise.reject(new Error("Only the workspace owner can change data sources."));
+
+        if (
+          (rule.kind === "canvasOwner" || rule.kind === "ownerChat" || rule.kind === "sharing") &&
+          level !== "owner"
+        )
+          return Promise.reject(new Error("Only the canvas owner can do that."));
+
+        return rpc.call(method, ...args);
+      },
+    };
+
+    return guarded;
+  }, [rpc, scoped]);
 }
 
 export function useWorkspaceName(): string | null {

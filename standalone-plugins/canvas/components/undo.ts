@@ -1,9 +1,10 @@
 import { useCallback } from "react";
-import { experimental_useActionHistory, useRpc } from "@omnyo/plugin-sdk/app";
-import type { CanvasRpcContract, MutationResult } from "../contract";
+import { experimental_useActionHistory } from "@omnyo/plugin-sdk/app";
+import type { MutationResult } from "../contract";
+import { useCanvasRpc } from "./access-data";
 
 export function useUndoable(threadId: string) {
-  const rpc = useRpc<CanvasRpcContract>();
+  const rpc = useCanvasRpc();
   const { record } = experimental_useActionHistory();
 
   return useCallback(

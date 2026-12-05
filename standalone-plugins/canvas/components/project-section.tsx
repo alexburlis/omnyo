@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
-import type { Board, CanvasNode, CanvasRpcContract } from "../contract";
+import { useRealtime } from "@omnyo/plugin-sdk/app";
+import type { Board, CanvasNode } from "../contract";
 import type { ProjectSection } from "../project-contract";
 import type { IslandFrame, Rect } from "../lib/layout";
 import type { SemanticDetail } from "../lib/semantic";
@@ -11,6 +11,7 @@ import { readCachedWorkspace } from "./shared-rpc";
 import { getCachedSources, setCachedSources } from "./canvas-cache";
 import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
+import { useCanvasAccessState, useCanvasRpc } from "./access-data";
 
 export type ProjectLayerModel = ReturnType<typeof useBoardLayer>;
 
@@ -67,7 +68,9 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   onMoveNode?(sectionId: string, id: string, position: { x: number; y: number }): void;
   onMoveIsland?(sectionId: string, id: string, position: { x: number; y: number }): void;
 }) {
-  const rpc = useRpc<CanvasRpcContract>();
+  const rpc = useCanvasRpc();
+  const access = useCanvasAccessState();
+  const canMarkSeen = access === null || access.access?.level === "owner";
   const [sectionWorkspace, setSectionWorkspace] = useState(workspace);
   const bound = boundSourceSignature(board.nodes);
 
@@ -110,7 +113,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   useEffect(() => {
     let active = true;
 
-    if (!section.originThreadId) {
+    if (!canMarkSeen || !section.originThreadId) {
       setSectionWorkspace(workspace);
 
       return;
@@ -131,7 +134,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     return () => {
       active = false;
     };
-  }, [rpc, section.originThreadId]);
+  }, [rpc, section.originThreadId, workspace, canMarkSeen]);
 
   const cachedSourcesHit =
     bound !== "" &&
@@ -187,7 +190,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   const tilesOnly = detail === "map";
 
   useEffect(() => {
-    if (!inView || tilesOnly || board.revision <= board.seenRevision) return;
+    if (!canMarkSeen || !inView || tilesOnly || board.revision <= board.seenRevision) return;
     let active = true;
 
     void rpc
@@ -202,7 +205,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     return () => {
       active = false;
     };
-  }, [rpc, section.id, board.revision, board.seenRevision, inView, tilesOnly]);
+  }, [rpc, section.id, board.revision, board.seenRevision, inView, tilesOnly, canMarkSeen]);
 
   const layer = useBoardLayer({ board, origin: { x: section.x, y: section.y } });
 

@@ -80,7 +80,11 @@ it("opens the selected project's Canvas from the palette", async () => {
   const view = renderSlot(
     { component: ProjectEntryPoints },
     {},
-    { pluginId: "canvas", context: { projectId: "proj_entries", threadId: "thr_palette" } },
+    {
+      pluginId: "canvas",
+      context: { projectId: "proj_entries", threadId: "thr_palette" },
+      rpc: { "access.viewer": () => ({ userId: "local-owner", role: "owner" }) },
+    },
   );
 
   await act(async () => {
@@ -104,6 +108,7 @@ it("leaves a chat without a board out of the menu", async () => {
     {
       pluginId: "canvas",
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => [
           { threadId: "thr_no_board", projectId: "proj_entries", boardTitle: null, link: null },
         ],
@@ -139,6 +144,7 @@ it.each([
     {
       pluginId: "canvas",
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => [
           {
             threadId: row.threadId,
@@ -169,6 +175,7 @@ it("adopts a board through a fresh revision and opens its resulting section", as
     {
       pluginId: "canvas",
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => [
           {
             threadId: "thr_adopt_menu",
@@ -239,13 +246,16 @@ it("resolves a view link in an ordinary chat and leaves modified clicks alone", 
     {
       pluginId: "canvas",
       context: { projectId: "proj_entries", threadId: "thr_normal" },
-      rpc: { "project.view.resolve": () => ({ projectId: "proj_entries", viewId: "view_apps" }) },
+      rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
+        "project.view.resolve": () => ({ projectId: "proj_entries", viewId: "view_apps" }),
+      },
     },
   );
 
   const link = view.getByRole("link", { name: "Apps" });
   fireEvent.click(link, { ctrlKey: true });
-  expect(view.rpcCalls).toEqual([]);
+  expect(view.rpcCalls.filter((call) => call.method !== "access.viewer")).toEqual([]);
   fireEvent.click(link);
   await waitFor(() =>
     expect(view.navigateCalls).toContainEqual({
@@ -276,7 +286,10 @@ it("shows a missing view without navigating to a fabricated destination", async 
     {
       pluginId: "canvas",
       context: { projectId: "proj_entries", threadId: "thr_normal_missing" },
-      rpc: { "project.view.resolve": () => null },
+      rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
+        "project.view.resolve": () => null,
+      },
     },
   );
 
@@ -333,6 +346,7 @@ it("offers the shared return drawer before Undo removes anchored views", async (
     {
       pluginId: "canvas",
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.get": () => project,
         "project.return": () => ({ ...project, revision: 22, sections: [], views: [] }),
         "project.journal": () => [
@@ -349,6 +363,7 @@ it("offers the shared return drawer before Undo removes anchored views", async (
     },
   );
 
+  await act(async () => {});
   act(() => {
     window.dispatchEvent(
       new CustomEvent("canvas-project-adopted", {
@@ -453,7 +468,10 @@ it("marks ordinary adopted and joined rows, then clears changed links and unload
     {
       pluginId: "canvas",
       sidebarThreads: { threads: rows.map((row) => sidebarThread(row.threadId)) },
-      rpc: { "project.actions": () => rows },
+      rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
+        "project.actions": () => rows,
+      },
     },
   );
 
@@ -499,6 +517,7 @@ it("keeps a replacement generation's marks when the previous script disposes", a
       pluginId: "canvas",
       sidebarThreads: { threads: [sidebarThread("thr_mark_generation")] },
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => [
           {
             threadId: "thr_mark_generation",
@@ -594,6 +613,7 @@ it("keeps background project.actions errors out of the global overlay and retrie
       pluginId: "canvas",
       sidebarThreads: { threads: [sidebarThread("thr_bg_reconnect")] },
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => {
           attempts += 1;
 
@@ -651,6 +671,7 @@ it("retries failed background project.actions when the browser comes back online
       pluginId: "canvas",
       sidebarThreads: { threads: [sidebarThread("thr_bg_online")] },
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => {
           attempts += 1;
 
@@ -706,7 +727,10 @@ it("refreshes sidebar row marks on project change even when initial project.acti
     {
       pluginId: "canvas",
       sidebarThreads: { threads: [sidebarThread("thr_zero_to_one")] },
-      rpc: { "project.actions": () => rows },
+      rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
+        "project.actions": () => rows,
+      },
     },
   );
 
@@ -742,6 +766,7 @@ it("offers Retry Canvas actions in the thread menu after failure and recovers on
     {
       pluginId: "canvas",
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.actions": () => {
           attempts += 1;
 
@@ -787,6 +812,7 @@ it("supports Retry and Dismiss in the overlay when opening a canvas view fails",
       pluginId: "canvas",
       context: { projectId: "proj_entries", threadId: "thr_view_retry" },
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.view.resolve": () => {
           attempts += 1;
 

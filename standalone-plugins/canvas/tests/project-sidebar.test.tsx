@@ -160,6 +160,7 @@ function setup(
       pluginId: "test-canvas",
       sidebarThreads: { threads },
       rpc: {
+        "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.get": () => {
           if (fail) throw new Error("Canvas unavailable");
 
@@ -233,7 +234,7 @@ afterEach(() => {
 });
 
 async function settled(test: ReturnType<typeof setup>) {
-  await waitFor(() => expect(test.harness.rpcCalls).toHaveLength(2));
+  await waitFor(() => expect(test.harness.rpcCalls).toHaveLength(3));
   await act(async () => {});
 }
 
@@ -448,13 +449,15 @@ it("never nests a lone view under a section but keeps a lone chat", async () => 
 
 it("always exposes a childless Canvas row for an empty project without creating data", async () => {
   const test = setup({ ...canvas(), sections: [], views: [], chats: [] });
+  await settled(test);
   expect(test.rows()[0]).toMatchObject({
     label: "Canvas",
     href: "/plugins/test-canvas/p/proj_sidebar",
   });
-  await waitFor(() => expect(test.harness.rpcCalls).toHaveLength(2));
+  await waitFor(() => expect(test.harness.rpcCalls).toHaveLength(3));
   expect(test.rows()[0]?.children).toBeUndefined();
   expect(test.harness.rpcCalls.map((call) => call.method).sort()).toEqual([
+    "access.viewer",
     "project.get",
     "project.unseen",
   ]);

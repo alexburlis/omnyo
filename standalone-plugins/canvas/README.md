@@ -8,6 +8,23 @@ Use Canvas for evolving dashboards, comparisons and spatial explanations. Small
 visuals stay inline in chat. Explicit file, download and standalone-page requests
 keep their requested output.
 
+## Sharing
+
+Project canvases are private by default. The canvas owner can share with the
+team or specific people at **Can view** or **Can edit**. Every change in the app
+shows a confirmation naming the people whose access changes before it applies.
+Members open shared canvases from the Canvas sidebar or a shared link. Viewers
+can read the canvas; editors can change its content. Members cannot yet create
+canvases, canvas chats or chat boards.
+
+Agents in a member's chat get no native Canvas tools yet. People with access can
+still use shared canvases from their own agents through the `omnyo` CLI, with
+that person's access. Agents in the owner's chats can read every canvas the
+owner can. On the owner's machine, the app, CLI and agents use the same owner
+identity: an owner-authenticated `omnyo plugin rpc call canvas access.set` can
+change sharing without the app's confirmation sheet. Canvas cannot distinguish
+that call from the owner's app request.
+
 ## Open and navigate
 
 Turn Canvas on in the composer's **+** menu and send the Canvas pill with your
@@ -353,12 +370,9 @@ pnpm format:check
 omnyo plugin source canvas --json
 ```
 
-Canvas uses the verified private SDK artifact produced from the canonical
-`omnyo/packages/plugin-sdk` source and pinned in `package.json` and
-`pnpm-lock.yaml`. It provides `experimental_useActionHistory` and native
-`ThreadChat` conversations. React and test packages resolve from this plugin's
-frozen lockfile. The plugin requires Omnyo 0.46.246+private.1 and private SDK
-0.6.46 or later.
+Canvas builds against the workspace SDK from `packages/plugin-sdk` and shared
+UI from `packages/shared-ui`. Run the checks from this standalone package. The
+manifest requires Omnyo 0.46.246 or later and plugin SDK 0.6.55 or later.
 
 For an existing installation owned by the local-build runtime store instead,
 `pnpm package:runtime` creates a bundle and hash receipt. Then

@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../access-contract";
+import { useCanvasViewer } from "./access-data";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
@@ -155,8 +157,18 @@ function ChatSwitch({ composer, threadId }: { composer: PluginComposerApi; threa
 }
 
 export function CanvasModeMenu() {
+  const viewer = useCanvasViewer();
   const composer = useComposer();
   const scope = composer.scope;
+
+  if (viewer === null) return null;
+
+  if (viewer.userId !== LOCAL_OWNER)
+    return (
+      <p className="p-3 text-sm text-muted-foreground">
+        Only the workspace owner can use Canvas in chats for now.
+      </p>
+    );
 
   if (scope.kind === "new-thread") return <NewChatSwitch composer={composer} />;
 
