@@ -21,7 +21,6 @@ import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_usePluginId,
-  experimental_useSidebarThreads,
   ThreadTitle,
   useRealtime,
   useRpc,
@@ -53,7 +52,7 @@ import { WorldSurface, type BoardCommands, type WorldNode } from "./world";
 import { useSemanticDetail } from "./semantic-detail";
 import { ProjectChatSurface, type CanvasChatTarget } from "./project-chat";
 import { ProjectSectionLayer, type ProjectLayerModel } from "./project-section";
-import { readCachedWorkspace } from "./shared-rpc";
+import { readCachedProjectInfo, readCachedWorkspace } from "./shared-rpc";
 import {
   fitProjectSurface,
   intersects,
@@ -658,9 +657,22 @@ function ProjectCanvasBody({
   useEffect(() => () => window.clearTimeout(fadeTimer.current), []);
   const others = useOtherCanvases(projectId, search);
 
-  const projectName = experimental_useSidebarThreads().projects.find(
-    (entry) => entry.id === projectId,
-  )?.name;
+  const [projectName, setProjectName] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void readCachedProjectInfo(rpc, projectId).then(
+      ({ name }) => {
+        if (active) setProjectName(name);
+      },
+      () => {
+        if (active) setProjectName(null);
+      },
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [projectId, rpc]);
 
   const [fullScreen, setFullScreen] = useState(false);
 

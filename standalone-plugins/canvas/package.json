@@ -60,6 +60,7 @@
   "omnyo": {
     "name": "Canvas",
     "description": "A shared canvas for each project, with linked chat boards, saved views and conversations beside the work.",
+    "multiUser": true,
     "branding": {
       "icon": "GridView"
     },

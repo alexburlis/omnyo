@@ -6,6 +6,7 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import { rpcContract } from "../contract.ts";
+import manifest from "../package.json";
 import { rpcAccess, type AccessRule } from "../access-contract.ts";
 import { projectCanvasSchema } from "../project-contract.ts";
 import plugin from "../server.ts";
@@ -369,6 +370,9 @@ afterEach(async () => {
 });
 
 describe("Canvas RPC access boundary", () => {
+  it("opens protected Canvas endpoints to workspace members", () => {
+    expect(manifest.omnyo.multiUser).toBe(true);
+  });
   it("enumerates all 59 registered methods with schema-valid denial inputs", async () => {
     const test = await fixture();
     const registered = test.host.harness.registrations.rpcMethods;
