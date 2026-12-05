@@ -6,8 +6,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, type ContextType } from "react";
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import { afterEach, vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import {
@@ -283,7 +285,10 @@ function closeCounts(tabs: SecondaryPanelTabStripProps["tabs"]) {
   return tabs.map((tab) => vi.mocked(tab.onClose).mock.calls.length);
 }
 
-function renderCloseMenuStrip(tabs: SecondaryPanelTabStripProps["tabs"]) {
+function renderCloseMenuStrip(
+  tabs: SecondaryPanelTabStripProps["tabs"],
+  nativeBridge: ContextType<typeof NativeMenuBridgeContext> = null,
+) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -292,13 +297,17 @@ function renderCloseMenuStrip(tabs: SecondaryPanelTabStripProps["tabs"]) {
     },
   );
   render(
-    createElement(SecondaryPanelTabStrip, {
-      activeTabId: "tab-3",
-      tabs,
-      onReorderTab: vi.fn(),
-      usesDesktopChrome: false,
-      isPanelOpen: true,
-    }),
+    createElement(
+      NativeMenuBridgeContext.Provider,
+      { value: nativeBridge },
+      createElement(SecondaryPanelTabStrip, {
+        activeTabId: "tab-3",
+        tabs,
+        onReorderTab: vi.fn(),
+        usesDesktopChrome: false,
+        isPanelOpen: true,
+      }),
+    ),
   );
 }
 
@@ -363,4 +372,36 @@ describe("secondary panel tab close menu", () => {
     expect(tabs[3]?.onSelect).not.toHaveBeenCalled();
     expect(closeCounts(tabs)).toEqual([1, 1, 1, 0]);
   });
+});
+
+it("collects the real tab context menu and closes only eligible other tabs natively", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const tabs = makeCloseMenuTabs([0, 3]);
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(
+      items.filter((item) => item.type === "item").map((item) => item.label),
+    ).toEqual(["Close tab", "Close other tabs", "Close tabs to the right"]);
+    expect(
+      items.find(
+        (item) =>
+          item.type === "item" && item.label === "Close tabs to the right",
+      ),
+    ).toMatchObject({ enabled: false });
+
+    return (
+      items.find(
+        (item) => item.type === "item" && item.label === "Close other tabs",
+      )?.id ?? null
+    );
+  });
+
+  renderCloseMenuStrip(tabs, { show, navigate: vi.fn(), reportError });
+  fireEvent.contextMenu(screen.getByRole("button", { name: "file-2.ts" }));
+  await waitFor(() => expect(closeCounts(tabs)).toEqual([0, 1, 0, 0]));
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

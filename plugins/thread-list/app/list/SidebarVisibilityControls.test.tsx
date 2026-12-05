@@ -5,7 +5,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
+import type { ContextType } from "react";
+import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
@@ -135,4 +138,41 @@ describe("thread overflow submenus", () => {
     expect(screen.getByRole("button", { name: "Planning" })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Review thread" })).toBeNull();
   });
+});
+
+it("collects the real More row's custom content label in its native context menu", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const onCustomize = vi.fn();
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(items).toEqual([
+      expect.objectContaining({ type: "item", label: "Customize sections" }),
+    ]);
+
+    return items[0]?.id ?? null;
+  });
+
+  render(
+    <NativeMenuBridgeContext.Provider
+      value={{ show, reportError, navigate: vi.fn() }}
+    >
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        <SidebarMore
+          ariaLabel="More sections"
+          listLabel="Hidden sections"
+          customizeLabel="Customize sections"
+          onCustomize={onCustomize}
+        >
+          {() => null}
+        </SidebarMore>
+      </CompactViewportOverrideProvider>
+    </NativeMenuBridgeContext.Provider>,
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: "More sections" }));
+  await waitFor(() => expect(onCustomize).toHaveBeenCalledOnce());
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

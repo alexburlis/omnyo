@@ -4,31 +4,16 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import type {
-  ExperimentalFileLinkProps,
-  ExperimentalFileOpenOptions,
-} from "@omnyo/plugin-sdk";
+import type { ExperimentalFileLinkProps } from "@omnyo/plugin-sdk";
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
 import { normalizeExperimentalFileOpenOptions } from "@/lib/live-file-navigation";
-import { defineSplit } from "@/lib/define-split";
-
-const LazyExperimentalFileLinkMenu = defineSplit<{
-  intent: ExperimentalFileOpenOptions;
-}>({
-  id: "experimental-file-link-menu",
-  load: () =>
-    import("./ExperimentalFileLinkMenu").then(
-      (module) => module.ExperimentalFileLinkMenu,
-    ),
-  loading: () => <ContextMenuItem disabled>Loading…</ContextMenuItem>,
-});
+import { ExperimentalFileLinkMenu } from "./ExperimentalFileLinkMenu";
 
 function shouldHandleFileClick(
   event: ReactMouseEvent<HTMLAnchorElement>,
@@ -85,7 +70,7 @@ export function ExperimentalFileLink({
     <ContextMenu onOpenChange={setMenuOpen}>
       <ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        {isMenuOpen ? <LazyExperimentalFileLinkMenu intent={intent} /> : null}
+        {isMenuOpen ? <ExperimentalFileLinkMenu intent={intent} /> : null}
       </ContextMenuContent>
     </ContextMenu>
   );

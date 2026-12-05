@@ -1,0 +1,124 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, it } from "vitest";
+
+const provedRoots = {
+  "apps/app/src/components/pickers/ModelPickerMatrix.tsx": 1,
+  "apps/app/src/components/plugin/ExperimentalFileLink.tsx": 1,
+  "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx": 1,
+  "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx": 1,
+  "apps/app/src/components/sidebar/AppNavRail.tsx": 2,
+  "apps/app/src/components/sidebar/ProjectRail.tsx": 1,
+  "apps/app/src/components/thread/ThreadActionsMenu.tsx": 1,
+  "apps/app/src/components/thread/terminal/ThreadTerminalView.tsx": 1,
+  "apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx": 1,
+  "apps/app/src/components/ui/markdown-preview.tsx": 1,
+  "plugins/docs/app.tsx": 1,
+  "plugins/tasks/views/list/property-menus.tsx": 1,
+  "plugins/thread-list/app/list/ChatGroupRow.tsx": 1,
+  "plugins/thread-list/app/list/ProjectActionsMenu.tsx": 1,
+  "plugins/thread-list/app/list/ProjectRow.tsx": 1,
+  "plugins/thread-list/app/list/SidebarSectionRow.tsx": 1,
+  "plugins/thread-list/app/list/SidebarVisibilityControls.tsx": 1,
+};
+
+function collectsNativeMenu(attributes: ts.JsxAttributes): boolean {
+  return !attributes.properties.some(
+    (attribute) =>
+      ts.isJsxAttribute(attribute) &&
+      attribute.name.getText() === "nativeMenu" &&
+      attribute.initializer &&
+      ts.isJsxExpression(attribute.initializer) &&
+      attribute.initializer.expression?.kind === ts.SyntaxKind.FalseKeyword,
+  );
+}
+
+it("accounts for every in-tree shared context menu or its explicit HTML opt-out", () => {
+  const root = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../..",
+  );
+
+  const files = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      "apps/app/src",
+      "plugins",
+    ],
+    { cwd: root, encoding: "utf8" },
+  ).split("\0");
+
+  const actual = new Map<string, number>();
+
+  for (const file of files) {
+    if (!file.endsWith(".tsx") || /\.(?:test|stories)\.tsx$/.test(file))
+      continue;
+
+    const text = readFileSync(join(root, file), "utf8");
+
+    if (!text.includes("ContextMenu")) continue;
+
+    const source = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+
+    const roots = new Set<string>();
+
+    for (const statement of source.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        !/^(?:@omnyo\/shared-ui\/|@\/components\/ui\/)(?:responsive-)?context-menu(?:\.js)?$/.test(
+          statement.moduleSpecifier.text,
+        )
+      )
+        continue;
+
+      const bindings = statement.importClause?.namedBindings;
+
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+
+      for (const binding of bindings.elements) {
+        const imported = binding.propertyName?.text ?? binding.name.text;
+
+        if (
+          imported === "ContextMenu" ||
+          imported === "ResponsiveContextMenu"
+        ) {
+          roots.add(binding.name.text);
+        }
+      }
+    }
+
+    if (!roots.size) continue;
+
+    function visit(node: ts.Node) {
+      if (
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        roots.has(node.tagName.getText(source)) &&
+        collectsNativeMenu(node.attributes)
+      ) {
+        actual.set(file, (actual.get(file) ?? 0) + 1);
+      }
+
+      ts.forEachChild(node, visit);
+    }
+
+    visit(source);
+  }
+
+  expect(Object.fromEntries(actual)).toEqual(provedRoots);
+});

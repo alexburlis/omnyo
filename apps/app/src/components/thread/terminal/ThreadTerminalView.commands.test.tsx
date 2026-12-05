@@ -8,6 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ContextType } from "react";
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import {
   AppCommandProvider,
   useIndexedAppCommandHandlers,
@@ -29,6 +31,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/usePluginCommandBindings", () => {
   const main = { all: ["mainSurface"], none: ["modalOpen"] };
+
   const exact = (
     command: string,
     key: string,
@@ -46,6 +49,7 @@ vi.mock("@/hooks/usePluginCommandBindings", () => {
     },
     when: main,
   });
+
   const defaults = [
     exact("sidebar.toggle", "F5", {}),
     exact("notifications.open", "n", { alt: true, shift: true }),
@@ -56,6 +60,7 @@ vi.mock("@/hooks/usePluginCommandBindings", () => {
     exact("thread.shelve", "[", { control: true }),
     exact("app.back", "Escape", {}),
   ];
+
   return {
     usePluginCommandBindings: () => ({ keybindings: defaults, defaults }),
   };
@@ -98,8 +103,10 @@ const BOUND_COMMANDS = [
 function AppCommandSpies() {
   useIndexedAppCommandHandlers(BOUND_COMMANDS, (index) => {
     appCommands.ran.push(BOUND_COMMANDS[index]!);
+
     return true;
   });
+
   return null;
 }
 
@@ -131,27 +138,36 @@ async function writeOutput(seq: number, text: string) {
   );
 }
 
-async function mount() {
+async function mount(
+  bridge: ContextType<typeof NativeMenuBridgeContext> = null,
+) {
   const view = render(
-    <AppCommandProvider>
-      <AppCommandSpies />
-      <ThreadTerminalView
-        autoFocus
-        isPanelOpen
-        session={makeTerminalSession({ status: "running" })}
-      />
-    </AppCommandProvider>,
+    <NativeMenuBridgeContext.Provider value={bridge}>
+      <AppCommandProvider>
+        <AppCommandSpies />
+        <ThreadTerminalView
+          autoFocus
+          isPanelOpen
+          session={makeTerminalSession({ status: "running" })}
+        />
+      </AppCommandProvider>
+    </NativeMenuBridgeContext.Provider>,
   );
+
   const textarea = await waitFor(() => {
     const element = view.container.querySelector<HTMLTextAreaElement>(
       ".xterm-helper-textarea",
     );
+
     expect(element).not.toBeNull();
+
     return element!;
   });
+
   await waitFor(() => expect(state.onMessage).not.toBeNull());
   await writeOutput(0, "ready\r\n");
   textarea.focus();
+
   return { textarea };
 }
 
@@ -198,6 +214,7 @@ it.each(["MacIntel", "Linux x86_64"])(
   async (platform) => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const { textarea } = await mount();
+
     for (const { init, command } of APP_COMMAND_KEYS) {
       appCommands.ran.length = 0;
       fireEvent.keyDown(textarea, init);
@@ -206,11 +223,14 @@ it.each(["MacIntel", "Linux x86_64"])(
         ran: [command],
       });
     }
+
     expect(state.input).not.toHaveBeenCalled();
     appCommands.ran.length = 0;
+
     for (const { init } of SHELL_KEYS) {
       fireEvent.keyDown(textarea, init);
     }
+
     expect(appCommands.ran).toEqual([]);
     expect(state.input.mock.calls.map(([data]) => atob(data))).toEqual(
       SHELL_KEYS.map(({ data }) => data),
@@ -222,10 +242,12 @@ it("keeps a held command key's repeats out of the shell", async () => {
   const { textarea } = await mount();
   const f5 = { key: "F5", code: "F5", keyCode: 116 };
   fireEvent.keyDown(textarea, f5);
+
   const repeatsReachedPage = [
     fireEvent.keyDown(textarea, { ...f5, repeat: true }),
     fireEvent.keyDown(textarea, { ...f5, repeat: true }),
   ];
+
   fireEvent.keyUp(textarea, f5);
   expect(appCommands.ran).toEqual(["sidebar.toggle"]);
   expect(repeatsReachedPage).toEqual([false, false]);
@@ -239,4 +261,39 @@ it("keeps a held command key's repeats out of the shell", async () => {
     "\x1b",
     "\x1b",
   ]);
+});
+
+it("collects the real terminal Copy action from an xterm selection", async () => {
+  const { Terminal } = await import("@xterm/xterm");
+  const opened = vi.spyOn(Terminal.prototype, "open");
+
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const show = vi.fn<Bridge["show"]>().mockResolvedValue(null);
+  const reportError = vi.fn<Bridge["reportError"]>();
+  const { textarea } = await mount({ show, reportError, navigate: vi.fn() });
+  const terminal = opened.mock.instances[0];
+
+  if (!(terminal instanceof Terminal))
+    throw new Error("The terminal view did not open xterm");
+
+  act(() => terminal.select(0, 0, 5));
+  const screen = textarea.closest(".xterm")?.querySelector(".xterm-screen");
+
+  if (!screen) throw new Error("The terminal screen is missing");
+
+  const trigger = screen.closest("[data-state]");
+
+  if (!trigger) throw new Error("The terminal menu trigger is missing");
+
+  expect(terminal.getSelection()).toBe("ready");
+  await waitFor(() =>
+    expect(trigger.hasAttribute("data-disabled")).toBe(false),
+  );
+  fireEvent.contextMenu(screen, { button: 2, clientX: 12, clientY: 16 });
+  await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+  expect(show.mock.calls[0]?.[0].items).toMatchObject([
+    { label: "Copy", enabled: true },
+  ]);
+  expect(reportError).not.toHaveBeenCalled();
 });

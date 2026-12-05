@@ -285,11 +285,11 @@ export function ThreadListVisibilityMenuItems({
     <>
       {leadingSeparator && <ActionMenuSeparator surface={surface} />}
       {id !== null && (
-        <Item onSelect={() => state.hide(id)}>
+        <Item textValue="Hide from list" onSelect={() => state.hide(id)}>
           <SidebarVisibilityActionContent visible label="Hide from list" />
         </Item>
       )}
-      <Item onSelect={state.customize}>
+      <Item textValue="Customize list" onSelect={state.customize}>
         <SidebarCustomizeActionContent label="Customize list" />
       </Item>
     </>
