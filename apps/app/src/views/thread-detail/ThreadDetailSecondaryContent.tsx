@@ -1,6 +1,10 @@
 import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
-import { useMemo, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
+import { ThreadCommentsPanel } from "@/components/sharing/ThreadCommentsPanel";
+import { useThreadComments } from "@/lib/sharing";
+import { useTeamMe } from "@/lib/team";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   PluginComposerHostScopeProvider,
@@ -66,6 +70,9 @@ interface ThreadDetailSecondaryContentProps {
   metadata: ThreadMetadataContentProps;
   secondaryPanel: ThreadSecondaryPanelProps;
   timeline: ThreadTimelinePaneProps;
+  activeInspectorSubTab?: "details" | "comments";
+  onActiveInspectorSubTabChange?: (tab: "details" | "comments") => void;
+  commentFocusRequestCount?: number;
 }
 
 export function ThreadDetailSecondaryContent(
@@ -91,6 +98,9 @@ function ThreadDetailSecondaryContentBody({
   metadata,
   secondaryPanel,
   timeline,
+  activeInspectorSubTab,
+  onActiveInspectorSubTabChange,
+  commentFocusRequestCount = 0,
 }: ThreadDetailSecondaryContentProps) {
   const composerHost = usePluginComposerHost();
   const chatWidthClassName = useChatWidthClassName();
@@ -98,6 +108,31 @@ function ThreadDetailSecondaryContentBody({
   const git = useThreadGit();
   const inspector = useThreadInspector();
   const hasInfoSections = usePluginSlots().threadInfoSections.length > 0;
+  const teamMe = useTeamMe().data;
+  const hasTeam = Boolean(teamMe?.hasTeam);
+
+  const commentsQuery = useThreadComments(timeline.threadId, {
+    enabled: hasTeam,
+  });
+
+  const activeCommentCount = useMemo(
+    () =>
+      (commentsQuery.data?.comments ?? []).filter(
+        (comment) => comment.deletedAt === null,
+      ).length,
+    [commentsQuery.data?.comments],
+  );
+
+  const showCommentsTab = hasTeam || activeCommentCount > 0;
+
+  const [localSubTab, setLocalSubTab] = useState<"details" | "comments">(
+    "details",
+  );
+
+  const effectiveSubTab = showCommentsTab
+    ? (activeInspectorSubTab ?? localSubTab)
+    : "details";
+
   const { renderBrowserDeck, ...threadSecondaryPanelProps } = secondaryPanel;
 
   const forksQuery = useThreads(
@@ -117,8 +152,8 @@ function ThreadDetailSecondaryContentBody({
 
   const hasForks = (forksQuery.data?.length ?? 0) > 0;
 
-  const metadataContent = useMemo(
-    () =>
+  const metadataContent = useMemo(() => {
+    const detailsView =
       hasAnyThreadMetadata(metadata, hasForks) || hasInfoSections ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <ThreadGitProvider value={{ git, mergeBase: null }}>
@@ -133,9 +168,60 @@ function ThreadDetailSecondaryContentBody({
         <div className="px-4 pt-1 text-sm text-muted-foreground">
           No thread details available.
         </div>
-      ),
-    [git, hasForks, hasInfoSections, inspector, isMetadataLoading, metadata],
-  );
+      );
+
+    if (!showCommentsTab) {
+      return detailsView;
+    }
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="shrink-0 border-b border-border-hairline px-3 py-2">
+          <SegmentedControl
+            ariaLabel="Thread panel view"
+            size="sm"
+            fullWidth
+            value={effectiveSubTab}
+            onValueChange={(nextTab) => {
+              setLocalSubTab(nextTab);
+              onActiveInspectorSubTabChange?.(nextTab);
+            }}
+            options={[
+              { value: "details", label: "Details" },
+              {
+                value: "comments",
+                label:
+                  activeCommentCount > 0
+                    ? `Comments (${activeCommentCount})`
+                    : "Comments",
+              },
+            ]}
+          />
+        </div>
+        {effectiveSubTab === "comments" ? (
+          <ThreadCommentsPanel
+            threadId={timeline.threadId}
+            focusRequestCount={commentFocusRequestCount}
+          />
+        ) : (
+          detailsView
+        )}
+      </div>
+    );
+  }, [
+    activeCommentCount,
+    commentFocusRequestCount,
+    effectiveSubTab,
+    git,
+    hasForks,
+    hasInfoSections,
+    inspector,
+    isMetadataLoading,
+    metadata,
+    onActiveInspectorSubTabChange,
+    showCommentsTab,
+    timeline.threadId,
+  ]);
 
   return (
     <div

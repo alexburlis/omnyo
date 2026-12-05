@@ -43,6 +43,7 @@ import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
 import { useDefaultRequestRename } from "@/lib/thread-actions/thread-action-registry";
 import { getThreadLifecycle } from "@/lib/thread-lifecycle";
 import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
+import { SharePopover } from "@/components/sharing/SharePopover";
 import { WindowRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/ThreadCompanions";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
@@ -297,6 +298,11 @@ export function ThreadDetailHeader({
   const actions = (
     <>
       {workflowActions}
+      <SharePopover
+        threadId={threadId}
+        threadTitle={threadTitle}
+        compact={isCompactViewport}
+      />
       {isCompactViewport ? null : menu}
       <div
         className="ml-1 flex shrink-0 items-center gap-0.5"

@@ -219,6 +219,7 @@ import {
   type ThreadPromptChildThreadsSection,
 } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
+import { useSharingRealtimeSignals } from "@/lib/sharing";
 import {
   useThreadSecondaryPanelDrawerVisibility,
   useThreadSecondaryPanelVisibility,
@@ -1520,6 +1521,45 @@ function ThreadDetailViewInternal(
       }),
     [openFixedTab],
   );
+
+  useSharingRealtimeSignals({
+    resourceKind: "thread",
+    resourceId: threadId,
+  });
+
+  const [inspectorSubTabState, setInspectorSubTabState] = useState<{
+    threadId: string;
+    tab: "details" | "comments";
+  }>({ threadId, tab: "details" });
+
+  const [commentFocusRequestCount, setCommentFocusRequestCount] = useState(0);
+
+  const activeInspectorSubTab =
+    inspectorSubTabState.threadId === threadId
+      ? inspectorSubTabState.tab
+      : "details";
+
+  const handleInspectorSubTabChange = useCallback(
+    (tab: "details" | "comments") => {
+      setInspectorSubTabState({ threadId, tab });
+    },
+    [threadId],
+  );
+
+  const handleReplyWithComment = useCallback(() => {
+    setInspectorSubTabState({ threadId, tab: "comments" });
+    setCommentFocusRequestCount((count) => count + 1);
+    openSecondaryPanel("thread-info");
+
+    if (renderSecondaryPanelAsDrawer) {
+      openCompactDrawer();
+    }
+  }, [
+    openCompactDrawer,
+    openSecondaryPanel,
+    renderSecondaryPanelAsDrawer,
+    threadId,
+  ]);
 
   const openSecondaryPanelDiffPanel = useCallback(
     () =>
@@ -3053,6 +3093,7 @@ function ThreadDetailViewInternal(
       projectId={projectId}
       resolveMentionLink={resolveMentionLink}
       composerFocusRequestNonce={composerFocusRequestNonce}
+      onReplyWithComment={handleReplyWithComment}
       sendMessage={sendMessage}
       sentMessageEdit={sentMessageEdit}
       steerActiveThreadOnEnter={
@@ -3231,6 +3272,9 @@ function ThreadDetailViewInternal(
           <ThreadDetailSecondaryContent
             footer={composerFooter}
             header={timelineHeader}
+            activeInspectorSubTab={activeInspectorSubTab}
+            onActiveInspectorSubTabChange={handleInspectorSubTabChange}
+            commentFocusRequestCount={commentFocusRequestCount}
             isMetadataLoading={
               !hasThreadDetailBootstrapSettled || environmentQuery.isLoading
             }

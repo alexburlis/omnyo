@@ -169,6 +169,9 @@ import {
 import { promptHistoryEntriesToDrafts } from "@/lib/prompt-history";
 import { usePromptHistoryEnabled } from "@/hooks/usePromptHistoryEnabled";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { ContinueInOwnChatBar } from "@/components/sharing/ContinueInOwnChatBar";
+import { useResourceVisibility } from "@/lib/sharing";
+import { useTeamMe } from "@/lib/team";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import {
   buildThreadHandoffCreateRequest,
@@ -258,6 +261,7 @@ interface ThreadDetailPromptAreaProps {
   sentMessageEdit?: ThreadDetailSentMessageEdit;
   steerActiveThreadOnEnter: boolean;
   composerFocusRequestNonce: number;
+  onReplyWithComment?: () => void;
   thread: ThreadWithRuntime & { work?: ThreadWorkSummary | null };
   working: ComposerWorkingState | null;
 }
@@ -329,9 +333,25 @@ export function ThreadDetailPromptArea({
   sentMessageEdit,
   steerActiveThreadOnEnter,
   composerFocusRequestNonce,
+  onReplyWithComment,
   thread,
   working,
 }: ThreadDetailPromptAreaProps) {
+  const teamMe = useTeamMe().data;
+
+  const visibilityQuery = useResourceVisibility("thread", thread.id, {
+    enabled: Boolean(teamMe?.hasTeam),
+  });
+
+  const sharedPermission = visibilityQuery.data?.effectivePermission ?? null;
+
+  const readOnlyViewerPermission =
+    Boolean(teamMe?.hasTeam) &&
+    thread.deletedAt === null &&
+    (sharedPermission === "view" || sharedPermission === "comment")
+      ? sharedPermission
+      : null;
+
   const nativeAttention = useThreadAttention();
 
   const hasNativeAttention =
@@ -2468,107 +2488,121 @@ export function ThreadDetailPromptArea({
       />
     );
 
-  const bottomContent = (
-    <FollowUpPromptBox
-      id={THREAD_DETAIL_COMPOSER_TEXTAREA_ID}
-      machineId={environmentHostId}
-      attachments={bottomAttachmentsConfig}
-      attention={
-        <>
-          <ThreadContinueControl
-            key={thread.id}
-            threadId={thread.id}
-            model={effectiveSelectedModel}
-            modelControl={
-              <ExecutionControls {...compactExecutionConfig} selects="model" />
-            }
-            errored={
-              thread.status === "error" &&
-              thread.archivedAt === null &&
-              thread.deletedAt === null
-            }
-          />
-          {hasNativeAttention &&
-          !hasRequiredNativeQuestion &&
-          !shouldHideComposer ? (
-            <NativeThreadAttention threadId={thread.id} />
-          ) : null}
-          {ownerRecovery}
-          <ThreadInboxReason
-            threadId={thread.id}
-            parentThreadId={
-              thread.parentThreadId ?? thread.lifecycleOwnerThreadId
-            }
-          />
-          {childPendingInteractionBanners}
-          {pinnedPendingInteractionNode}
-        </>
-      }
-      stack={
-        <>
-          {pendingInteractionNode ? pendingInteractionStack : promptStack}
-          <ThreadCompanionInlineSlot />
-        </>
-      }
-      queue={
-        pendingInteractionNode ? null : (
+  const bottomContent =
+    readOnlyViewerPermission !== null ? (
+      <ContinueInOwnChatBar
+        threadId={thread.id}
+        threadTitle={thread.title ?? thread.titleFallback}
+        projectId={projectId}
+        sourceEnvironmentId={thread.environmentId}
+        defaultProviderId={thread.providerId}
+        effectivePermission={readOnlyViewerPermission}
+        onReplyWithComment={onReplyWithComment}
+      />
+    ) : (
+      <FollowUpPromptBox
+        id={THREAD_DETAIL_COMPOSER_TEXTAREA_ID}
+        machineId={environmentHostId}
+        attachments={bottomAttachmentsConfig}
+        attention={
           <>
-            <WaitingToSendCard
-              entries={waitingToSendEntries.filter(
-                (entry) =>
-                  outboxEntryPlacement(
-                    entry,
-                    thread.id,
-                    runtimeDisplayStatus,
-                    turnStartSubmissionIds,
-                  ) === "card",
-              )}
+            <ThreadContinueControl
+              key={thread.id}
+              threadId={thread.id}
+              model={effectiveSelectedModel}
+              modelControl={
+                <ExecutionControls
+                  {...compactExecutionConfig}
+                  selects="model"
+                />
+              }
+              errored={
+                thread.status === "error" &&
+                thread.archivedAt === null &&
+                thread.deletedAt === null
+              }
             />
-            {promptQueue}
+            {hasNativeAttention &&
+            !hasRequiredNativeQuestion &&
+            !shouldHideComposer ? (
+              <NativeThreadAttention threadId={thread.id} />
+            ) : null}
+            {ownerRecovery}
+            <ThreadInboxReason
+              threadId={thread.id}
+              parentThreadId={
+                thread.parentThreadId ?? thread.lifecycleOwnerThreadId
+              }
+            />
+            {childPendingInteractionBanners}
+            {pinnedPendingInteractionNode}
           </>
-        )
-      }
-      queuedMessageCount={
-        pendingInteractionNode !== null || shouldHideComposer
-          ? 0
-          : queuedMessagesPending
-            ? queuedMessageCount
-            : actionableQueuedMessages.length + pendingQueueFollowUps.length
-      }
-      pendingInteraction={pendingInteractionNode}
-      working={composerWorking}
-      activePromptMode={isHandoffSelection ? null : activePromptMode}
-      composer={shouldHideComposer ? null : bottomComposerConfig}
-      pluginComposerHost={normalPluginComposerHost}
-      voiceDraft={promptDraft}
-      pluginComposerScope={normalPluginComposerHost.scope}
-      textEffects={promptTextEffects}
-      collapseResetKey={thread.id}
-      arrivalHeight={
-        arrivesFromPendingChat ? pendingChatArrival.composerHeight : null
-      }
-      takeArrivalText={arrivesFromPendingChat ? finishTypeAhead : null}
-      focusEndKey={bottomFocusEndKey}
-      yieldsExistingFocus={bottomYieldsExistingFocus}
-      contextWindowUsage={contextWindowUsage ?? null}
-      compactBeforeSend={
-        compactBeforeSendTokens === null
-          ? null
-          : {
-              compactFirst,
-              tokens: compactBeforeSendTokens,
-              onCompactFirstChange: (next) =>
-                setFullHistoryThreadId(next ? null : thread.id),
-            }
-      }
-      autoCompaction={autoCompactionOffer}
-      execution={bottomExecutionConfig}
-      permission={bottomPermissionConfig}
-      sessionOptionsControl={sessionOptionsControl}
-      typeahead={typeaheadConfig}
-      promptActions={promptActions}
-    />
-  );
+        }
+        stack={
+          <>
+            {pendingInteractionNode ? pendingInteractionStack : promptStack}
+            <ThreadCompanionInlineSlot />
+          </>
+        }
+        queue={
+          pendingInteractionNode ? null : (
+            <>
+              <WaitingToSendCard
+                entries={waitingToSendEntries.filter(
+                  (entry) =>
+                    outboxEntryPlacement(
+                      entry,
+                      thread.id,
+                      runtimeDisplayStatus,
+                      turnStartSubmissionIds,
+                    ) === "card",
+                )}
+              />
+              {promptQueue}
+            </>
+          )
+        }
+        queuedMessageCount={
+          pendingInteractionNode !== null || shouldHideComposer
+            ? 0
+            : queuedMessagesPending
+              ? queuedMessageCount
+              : actionableQueuedMessages.length + pendingQueueFollowUps.length
+        }
+        pendingInteraction={pendingInteractionNode}
+        working={composerWorking}
+        activePromptMode={isHandoffSelection ? null : activePromptMode}
+        composer={shouldHideComposer ? null : bottomComposerConfig}
+        pluginComposerHost={normalPluginComposerHost}
+        voiceDraft={promptDraft}
+        pluginComposerScope={normalPluginComposerHost.scope}
+        textEffects={promptTextEffects}
+        collapseResetKey={thread.id}
+        arrivalHeight={
+          arrivesFromPendingChat ? pendingChatArrival.composerHeight : null
+        }
+        takeArrivalText={arrivesFromPendingChat ? finishTypeAhead : null}
+        focusEndKey={bottomFocusEndKey}
+        yieldsExistingFocus={bottomYieldsExistingFocus}
+        contextWindowUsage={contextWindowUsage ?? null}
+        compactBeforeSend={
+          compactBeforeSendTokens === null
+            ? null
+            : {
+                compactFirst,
+                tokens: compactBeforeSendTokens,
+                onCompactFirstChange: (next) =>
+                  setFullHistoryThreadId(next ? null : thread.id),
+              }
+        }
+        autoCompaction={autoCompactionOffer}
+        execution={bottomExecutionConfig}
+        permission={bottomPermissionConfig}
+        sessionOptionsControl={sessionOptionsControl}
+        typeahead={typeaheadConfig}
+        promptActions={promptActions}
+      />
+    );
 
   return (
     <>

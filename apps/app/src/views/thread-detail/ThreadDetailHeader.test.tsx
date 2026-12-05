@@ -29,6 +29,8 @@ import {
   sidebarNavigationQueryKey,
   threadQueryKey,
 } from "@/hooks/queries/query-keys";
+import { sharingVisibilityQueryKey } from "@/hooks/cache-owners/sharing-cache-owner";
+import { teamMeQueryKey } from "@/hooks/cache-owners/team-cache-owner";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import {
   makeProjectWithThreadsResponse,
@@ -1216,4 +1218,70 @@ it("keeps the project glyph and replaces split metadata with the scope label", (
   ).toBe("Scoped project");
   expect(screen.queryByTestId("thread-header-meta")).toBeNull();
   expect(screen.getByRole("img", { name: "Scoped project" })).toBeDefined();
+});
+
+it("hides the thread visibility chip in solo workspaces and shows it in team workspaces", () => {
+  queryHarness.queryClient.setQueryData(teamMeQueryKey(), {
+    userId: "usr_solo",
+    role: "owner",
+    workspaceName: null,
+    hasTeam: false,
+    hasExecutionHost: true,
+    displayName: "Alex",
+    handle: "alex",
+    avatarUrl: null,
+  });
+
+  const soloRender = render(
+    <PaneContext.Provider value={PANE_CONTEXT}>
+      <ThreadDetailHeader
+        actionsMenu={null}
+        isSecondaryPanelOpen={false}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Solo chat"
+      />
+    </PaneContext.Provider>,
+  );
+
+  expect(
+    soloRender.container.querySelector("[data-thread-visibility-chip]"),
+  ).toBeNull();
+
+  soloRender.unmount();
+
+  queryHarness.queryClient.setQueryData(teamMeQueryKey(), {
+    userId: "usr_owner",
+    role: "owner",
+    workspaceName: "Acme",
+    hasTeam: true,
+    hasExecutionHost: true,
+    displayName: "Alex",
+    handle: "alex",
+    avatarUrl: null,
+  });
+  queryHarness.queryClient.setQueryData(
+    sharingVisibilityQueryKey("thread", THREAD_ID),
+    {
+      visibility: "restricted",
+      canManage: true,
+      effectivePermission: "owner",
+    },
+  );
+
+  render(
+    <PaneContext.Provider value={PANE_CONTEXT}>
+      <ThreadDetailHeader
+        actionsMenu={null}
+        isSecondaryPanelOpen={false}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Team chat"
+      />
+    </PaneContext.Provider>,
+  );
+
+  const chip = document.querySelector("[data-thread-visibility-chip]");
+  expect(chip).not.toBeNull();
+  expect(chip?.textContent).toContain("Shared");
 });
