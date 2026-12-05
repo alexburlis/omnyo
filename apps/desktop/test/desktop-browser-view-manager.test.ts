@@ -61,7 +61,9 @@ vi.mock("electron", async () => {
 
   return {
     BrowserWindow: electronState.mock.FakeBrowserWindow,
+    Menu: electronState.mock.Menu,
     WebContentsView: electronState.mock.FakeWebContentsView,
+    clipboard: electronState.mock.clipboard,
     session: electronState.mock.session,
     nativeImage: {
       createFromBuffer: () => electronState.mock.fakeCapturedImage,
@@ -1531,6 +1533,7 @@ describe("DesktopBrowserViewManager", () => {
 
   it("resumes throttling after automation ends for an agent-created tab", async () => {
     const manager = createDesktopBrowserViewManager();
+
     const hostWindow = new FakeHostWindow({
       webContentsId: 1,
       contentBounds: { width: 1000, height: 800 },
@@ -2662,10 +2665,9 @@ describe("DesktopBrowserViewManager", () => {
       request: { tabId: child.tabId, visible: false },
     });
 
-    const nested = childContents.emitWindowOpen(
-      "https://example.com/nested",
-      { frameName: "nested" },
-    );
+    const nested = childContents.emitWindowOpen("https://example.com/nested", {
+      frameName: "nested",
+    });
 
     expect(nested.action).toBe("allow");
     expect(openTabPushesOf(hostWindow)).toEqual([]);
@@ -3382,5 +3384,126 @@ describe("DesktopBrowserViewManager", () => {
     }
 
     expect(requestGrants).toEqual([true, false, false, false, false]);
+  });
+
+  it("shows unified link, navigation, and external browser actions in embedded browser view context menus and popups", () => {
+    const openExternalUrl = vi.fn();
+
+    const manager = createDesktopBrowserViewManager({ openExternalUrl });
+
+    const hostWindow = new FakeHostWindow({
+      contentBounds: { width: 900, height: 600 },
+      webContentsId: 91,
+    });
+
+    manager.createTab({
+      hostWindow,
+      tabId: "tab-ctx",
+      threadId: "thread-1",
+      url: "https://example.com/page",
+      viewport: { width: 800, height: 600 },
+    });
+    manager.attach({
+      hostWindow,
+      request: {
+        threadId: "thread-1",
+        tabId: "tab-ctx",
+        url: "https://example.com/page",
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        visible: true,
+      },
+    });
+
+    const view = electronMock.fakeViews[0];
+
+    if (view === undefined) {
+      throw new Error("Expected embedded browser view");
+    }
+
+    view.webContents.canGoBackResult = true;
+    view.webContents.canGoForwardResult = false;
+    view.webContents.emitContextMenu({
+      linkURL: "https://example.com/article",
+      pageURL: "https://example.com/page",
+    });
+
+    const linkMenu = electronMock.builtMenuTemplates.at(-1);
+    expect(linkMenu?.map((item) => item.label)).toEqual([
+      "Open Link in New Tab",
+      "Open Link in External Browser",
+      "Copy Link",
+      "Save Link As…",
+    ]);
+
+    linkMenu?.[0]?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    linkMenu?.[1]?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/article");
+    expect(hostWindow.webContents.sentPayloads).toContainEqual({
+      url: "https://example.com/article",
+    });
+
+    view.webContents.emitContextMenu({
+      pageURL: "https://example.com/page",
+    });
+    const pageMenu = electronMock.builtMenuTemplates.at(-1);
+    expect(pageMenu?.map((item) => item.label)).toEqual([
+      "Back",
+      "Forward",
+      "Reload",
+      undefined,
+      "Open Page in External Browser",
+      "Copy Page URL",
+    ]);
+
+    pageMenu?.[0]?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    pageMenu?.[2]?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    expect(view.webContents.goBackCalls).toEqual(["goBack"]);
+    expect(view.webContents.hardReloadCalls).toBe(1);
+
+    const popupDecision = view.webContents.emitWindowOpen(
+      "https://example.com/oauth",
+      { disposition: "new-window" },
+    );
+
+    expect(popupDecision.action).toBe("allow");
+
+    const popupContents = popupDecision.createWindow?.({});
+    const popupWindow = electronMock.fakeWindows.at(-1);
+    expect(popupContents).toBeDefined();
+    expect(popupWindow).toBeDefined();
+
+    if (popupWindow !== undefined) {
+      const popupFakeWebContents = electronMock.fakeWindows.at(-1)?.webContents;
+
+      if (popupFakeWebContents && "emitContextMenu" in popupFakeWebContents) {
+        (
+          popupFakeWebContents as {
+            emitContextMenu: (params?: Record<string, unknown>) => void;
+          }
+        ).emitContextMenu({
+          pageURL: "https://example.com/oauth",
+        });
+        const popupMenu = electronMock.builtMenuTemplates.at(-1);
+        expect(popupMenu?.map((item) => item.label)).toContain(
+          "Open Page in External Browser",
+        );
+      }
+    }
   });
 });

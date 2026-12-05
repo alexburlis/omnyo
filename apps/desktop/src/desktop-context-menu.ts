@@ -27,20 +27,50 @@ interface DesktopContextMenuSpellcheckContext {
   misspelledWord: string;
 }
 
+export interface DesktopContextMenuPageNavigation {
+  canGoBack: () => boolean;
+  canGoForward: () => boolean;
+  goBack: () => void;
+  goForward: () => void;
+  reload: () => void;
+}
+
+type DesktopContextMenuTemplateWebContents = Pick<
+  DesktopContextMenuWebContents,
+  | "replaceMisspelling"
+  | "session"
+  | "downloadURL"
+  | "copyImageAt"
+  | "isDestroyed"
+>;
+
 interface BuildDesktopContextMenuTemplateArgs {
   params: ContextMenuParams;
-  webContents: Pick<
-    DesktopContextMenuWebContents,
-    | "replaceMisspelling"
-    | "session"
-    | "downloadURL"
-    | "copyImageAt"
-    | "isDestroyed"
-  >;
+  webContents: DesktopContextMenuTemplateWebContents;
+  openExternalUrl?: (url: string) => void;
+  openLinkInNewTab?: (url: string) => void;
+  pageNavigation?: DesktopContextMenuPageNavigation;
+}
+
+export interface ShowDesktopContextMenuArgs {
+  params: ContextMenuParams;
+  webContents: DesktopContextMenuTemplateWebContents;
+  openExternalUrl?: (url: string) => void;
+  openLinkInNewTab?: (url: string) => void;
+  pageNavigation?: DesktopContextMenuPageNavigation;
 }
 
 interface RegisterDesktopContextMenuArgs {
   webContents: DesktopContextMenuWebContents;
+  openExternalUrl?: (url: string) => void;
+  openLinkInNewTab?: (url: string) => void;
+  pageNavigation?: DesktopContextMenuPageNavigation;
+}
+
+const HTTP_OR_HTTPS_URL_PATTERN = /^https?:\/\//iu;
+
+function isHttpOrHttpsUrl(url: string): boolean {
+  return HTTP_OR_HTTPS_URL_PATTERN.test(url);
 }
 
 function pushSeparatorIfNeeded(template: MenuItemConstructorOptions[]): void {
@@ -97,6 +127,9 @@ function canDownloadContextUrl(url: string, isImage: boolean): boolean {
 export function buildDesktopContextMenuTemplate({
   params,
   webContents,
+  openExternalUrl,
+  openLinkInNewTab,
+  pageNavigation,
 }: BuildDesktopContextMenuTemplateArgs): MenuItemConstructorOptions[] {
   const template: MenuItemConstructorOptions[] = [];
   const spellcheckContext = getSpellcheckContextFromParams(params);
@@ -153,10 +186,34 @@ export function buildDesktopContextMenuTemplate({
         }
       },
     });
+    template.push({
+      label: "Copy Image Address",
+      click: () => {
+        clipboard.writeText(params.srcURL);
+      },
+    });
     pushSeparatorIfNeeded(template);
   }
 
   if (params.linkURL.length > 0) {
+    if (openLinkInNewTab && isHttpOrHttpsUrl(params.linkURL)) {
+      template.push({
+        label: "Open Link in New Tab",
+        click: () => {
+          openLinkInNewTab(params.linkURL);
+        },
+      });
+    }
+
+    if (openExternalUrl && isHttpOrHttpsUrl(params.linkURL)) {
+      template.push({
+        label: "Open Link in External Browser",
+        click: () => {
+          openExternalUrl(params.linkURL);
+        },
+      });
+    }
+
     template.push({
       label: "Copy Link",
       click: () => {
@@ -195,6 +252,59 @@ export function buildDesktopContextMenuTemplate({
     return trimTrailingSeparator(template);
   }
 
+  if (
+    pageNavigation &&
+    !params.isEditable &&
+    params.linkURL.length === 0 &&
+    params.mediaType !== "image" &&
+    params.selectionText.trim().length === 0
+  ) {
+    template.push(
+      {
+        label: "Back",
+        enabled: pageNavigation.canGoBack(),
+        click: () => {
+          pageNavigation.goBack();
+        },
+      },
+      {
+        label: "Forward",
+        enabled: pageNavigation.canGoForward(),
+        click: () => {
+          pageNavigation.goForward();
+        },
+      },
+      {
+        label: "Reload",
+        click: () => {
+          pageNavigation.reload();
+        },
+      },
+    );
+
+    if (params.pageURL.length > 0 && isHttpOrHttpsUrl(params.pageURL)) {
+      pushSeparatorIfNeeded(template);
+
+      if (openExternalUrl) {
+        template.push({
+          label: "Open Page in External Browser",
+          click: () => {
+            openExternalUrl(params.pageURL);
+          },
+        });
+      }
+
+      template.push({
+        label: "Copy Page URL",
+        click: () => {
+          clipboard.writeText(params.pageURL);
+        },
+      });
+    }
+
+    pushSeparatorIfNeeded(template);
+  }
+
   if (params.selectionText.length > 0 && params.editFlags.canCopy) {
     template.push({ role: "copy", enabled: true });
   }
@@ -206,15 +316,19 @@ export function buildDesktopContextMenuTemplate({
   return trimTrailingSeparator(template);
 }
 
-function showDesktopContextMenu({
+export function showDesktopContextMenu({
   params,
   webContents,
-}: RegisterDesktopContextMenuArgs & {
-  params: ContextMenuParams;
-}): void {
+  openExternalUrl,
+  openLinkInNewTab,
+  pageNavigation,
+}: ShowDesktopContextMenuArgs): void {
   const template = buildDesktopContextMenuTemplate({
     params,
     webContents,
+    openExternalUrl,
+    openLinkInNewTab,
+    pageNavigation,
   });
 
   if (template.length === 0) {
@@ -226,9 +340,18 @@ function showDesktopContextMenu({
 
 export function registerDesktopContextMenu({
   webContents,
+  openExternalUrl,
+  openLinkInNewTab,
+  pageNavigation,
 }: RegisterDesktopContextMenuArgs): void {
   webContents.session.setSpellCheckerEnabled(true);
   webContents.on("context-menu", (_event, params) => {
-    showDesktopContextMenu({ params, webContents });
+    showDesktopContextMenu({
+      params,
+      webContents,
+      openExternalUrl,
+      openLinkInNewTab,
+      pageNavigation,
+    });
   });
 }

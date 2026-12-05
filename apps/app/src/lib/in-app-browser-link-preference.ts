@@ -5,6 +5,20 @@ const OPEN_LINKS_IN_APP_BROWSER_STORAGE_KEY = "omnyo.openLinksInAppBrowser";
 
 const OPEN_LINKS_IN_APP_BROWSER_DEFAULT = true;
 
+export type LinkOpenBehavior = "in-app" | "external";
+
+export function linkOpenBehaviorFromPreference(
+  openLinksInAppBrowser: boolean,
+): LinkOpenBehavior {
+  return openLinksInAppBrowser ? "in-app" : "external";
+}
+
+export function preferenceFromLinkOpenBehavior(
+  behavior: LinkOpenBehavior,
+): boolean {
+  return behavior === "in-app";
+}
+
 type UrlOpenTarget = "in-app-browser" | "external-browser" | "unhandled";
 
 interface ResolveUrlOpenTargetArgs {
@@ -20,7 +34,7 @@ interface OpenUrlByPreferenceArgs extends ResolveUrlOpenTargetArgs {
 
 const HTTP_URL_SCHEME_PATTERN = /^https?:\/\//iu;
 
-function isHttpOrHttpsUrl(url: string): boolean {
+export function isHttpOrHttpsUrl(url: string): boolean {
   return HTTP_URL_SCHEME_PATTERN.test(url);
 }
 

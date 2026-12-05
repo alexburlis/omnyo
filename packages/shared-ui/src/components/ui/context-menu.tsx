@@ -5,11 +5,20 @@ import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
-  MENU_ITEM_LAST_HOVERED_CLASS,
-  MenuHoverProvider,
-  useMenuItemHover,
-} from "./menu-item-hover.js";
-import { FLOATING_FADE_MOTION, LIST_HOVER_TRANSITION } from "./motion.js";
+  MENU_CHECKBOX_ITEM_BASE_CLASS,
+  MENU_CONTENT_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  MENU_LABEL_BASE_CLASS,
+  MENU_RADIO_ITEM_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+  MENU_SHORTCUT_BASE_CLASS,
+  MENU_SUB_TRIGGER_BASE_CLASS,
+  preventSecondaryPointerUp,
+} from "./menu-styles.js";
+import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
+import { FLOATING_FADE_MOTION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
 
 type ContextMenuSubTriggerElement = React.ComponentRef<
@@ -46,6 +55,7 @@ type ContextMenuItemProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Item
 > & {
   inset?: boolean;
+  variant?: "default" | "destructive";
 };
 
 type ContextMenuCheckboxItemElement = React.ComponentRef<
@@ -121,13 +131,7 @@ const ContextMenuSubTrigger = React.forwardRef<
     return (
       <ContextMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(
-          "flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-xs outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          inset && "pl-8",
-          className,
-        )}
+        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-8", className)}
         {...props}
         {...hoverProps}
       >
@@ -143,47 +147,62 @@ ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName;
 const ContextMenuSubContent = React.forwardRef<
   ContextMenuSubContentElement,
   ContextMenuSubContentProps
->(({ className, ...props }, ref) => (
-  <ContextMenuPrimitive.SubContent
-    ref={ref}
-    {...usePortalScopeProps()}
-    className={cn(
-      CONTEXT_MENU_LAYER_CLASS,
-      "min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-(--radix-context-menu-content-transform-origin)",
-      FLOATING_FADE_MOTION,
-      className,
-    )}
-    {...props}
-  />
-));
+>(
+  (
+    { className, children, collisionPadding = 8, onPointerUpCapture, ...props },
+    ref,
+  ) => (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.SubContent
+        ref={ref}
+        {...usePortalScopeProps()}
+        collisionPadding={collisionPadding}
+        className={cn(
+          CONTEXT_MENU_LAYER_CLASS,
+          MENU_CONTENT_BASE_CLASS,
+          "origin-(--radix-context-menu-content-transform-origin)",
+          FLOATING_FADE_MOTION,
+          className,
+        )}
+        {...props}
+        onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
+      >
+        <MenuHoverProvider>{children}</MenuHoverProvider>
+      </ContextMenuPrimitive.SubContent>
+    </ContextMenuPrimitive.Portal>
+  ),
+);
 
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
 const ContextMenuContent = React.forwardRef<
   ContextMenuContentElement,
   ContextMenuContentProps
->(({ className, children, onPointerUpCapture, ...props }, ref) => (
-  <ContextMenuPrimitive.Portal>
-    <ContextMenuPrimitive.Content
-      ref={ref}
-      {...usePortalScopeProps()}
-      className={cn(
-        CONTEXT_MENU_LAYER_CLASS,
-        "min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-(--radix-context-menu-content-transform-origin)",
-        FLOATING_FADE_MOTION,
-        className,
-      )}
-      {...props}
-      onPointerUpCapture={(event) => {
-        onPointerUpCapture?.(event);
-
-        if (event.button !== 0) event.preventDefault();
-      }}
-    >
-      <MenuHoverProvider>{children}</MenuHoverProvider>
-    </ContextMenuPrimitive.Content>
-  </ContextMenuPrimitive.Portal>
-));
+>(
+  (
+    { className, children, collisionPadding = 8, onPointerUpCapture, ...props },
+    ref,
+  ) => (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.Content
+        ref={ref}
+        {...usePortalScopeProps()}
+        collisionPadding={collisionPadding}
+        className={cn(
+          CONTEXT_MENU_LAYER_CLASS,
+          MENU_CONTENT_BASE_CLASS,
+          "origin-(--radix-context-menu-content-transform-origin)",
+          FLOATING_FADE_MOTION,
+          className,
+        )}
+        {...props}
+        onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
+      >
+        <MenuHoverProvider>{children}</MenuHoverProvider>
+      </ContextMenuPrimitive.Content>
+    </ContextMenuPrimitive.Portal>
+  ),
+);
 
 ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName;
 
@@ -195,6 +214,7 @@ const ContextMenuItem = React.forwardRef<
     {
       className,
       inset,
+      variant = "default",
       onPointerEnter: callerPointerEnter,
       onKeyDown: callerKeyDown,
       ...props
@@ -209,10 +229,12 @@ const ContextMenuItem = React.forwardRef<
     return (
       <ContextMenuPrimitive.Item
         ref={ref}
+        data-variant={variant === "destructive" ? "destructive" : undefined}
         className={cn(
-          "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
+          MENU_ITEM_BASE_CLASS,
+          variant === "destructive"
+            ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
+            : MENU_ITEM_NEUTRAL_STATE_CLASS,
           inset && "pl-8",
           className,
         )}
@@ -248,12 +270,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
     return (
       <ContextMenuPrimitive.CheckboxItem
         ref={ref}
-        className={cn(
-          "relative flex cursor-default select-none items-center rounded-sm py-[0.3125rem] pl-2 pr-8 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          className,
-        )}
+        className={cn(MENU_CHECKBOX_ITEM_BASE_CLASS, className)}
         checked={checked}
         {...props}
         {...hoverProps}
@@ -299,12 +316,7 @@ const ContextMenuRadioItem = React.forwardRef<
     return (
       <ContextMenuPrimitive.RadioItem
         ref={ref}
-        className={cn(
-          "relative flex cursor-default select-none items-center rounded-sm py-[0.3125rem] pl-8 pr-2 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          className,
-        )}
+        className={cn(MENU_RADIO_ITEM_BASE_CLASS, className)}
         {...props}
         {...hoverProps}
       >
@@ -327,11 +339,7 @@ const ContextMenuLabel = React.forwardRef<
 >(({ className, inset, ...props }, ref) => (
   <ContextMenuPrimitive.Label
     ref={ref}
-    className={cn(
-      "px-2 py-[0.3125rem] text-xs font-medium text-muted-foreground",
-      inset && "pl-8",
-      className,
-    )}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-8", className)}
     {...props}
   />
 ));
@@ -344,7 +352,7 @@ const ContextMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ContextMenuPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-muted", className)}
+    className={cn(MENU_SEPARATOR_BASE_CLASS, className)}
     {...props}
   />
 ));
@@ -356,10 +364,7 @@ function ContextMenuShortcut({
   ...props
 }: ContextMenuShortcutProps) {
   return (
-    <span
-      className={cn("ml-auto text-xs tracking-widest opacity-60", className)}
-      {...props}
-    />
+    <span className={cn(MENU_SHORTCUT_BASE_CLASS, className)} {...props} />
   );
 }
 

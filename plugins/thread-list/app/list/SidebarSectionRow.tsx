@@ -11,6 +11,7 @@ import {
   type MouseEventHandler,
   type ReactNode,
 } from "react";
+import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
 import { SidebarStickyTier } from "../ui/sidebar.js";
 import {
   COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
@@ -257,8 +258,8 @@ function SidebarSectionRowComponent({
     </>
   );
 
-  if (stickyLevel !== undefined) {
-    return (
+  const rowElement =
+    stickyLevel !== undefined ? (
       <SidebarStickyTier
         ref={dragBindings?.setActivatorNodeRef}
         data-sidebar-rename-row=""
@@ -274,21 +275,44 @@ function SidebarSectionRowComponent({
       >
         {content}
       </SidebarStickyTier>
+    ) : (
+      <div
+        ref={dragBindings?.setActivatorNodeRef}
+        data-sidebar-rename-row=""
+        className={className}
+        style={style}
+        {...dragBindings?.attributes}
+        {...(dragBindings?.listeners ?? {})}
+        onClickCapture={
+          consumeClickSuppression ? handleClickCapture : undefined
+        }
+      >
+        {content}
+      </div>
     );
+
+  if (!hasMenuActions) {
+    return rowElement;
   }
 
   return (
-    <div
-      ref={dragBindings?.setActivatorNodeRef}
-      data-sidebar-rename-row=""
-      className={className}
-      style={style}
-      {...dragBindings?.attributes}
-      {...(dragBindings?.listeners ?? {})}
-      onClickCapture={consumeClickSuppression ? handleClickCapture : undefined}
+    <ResponsiveContextMenu
+      label={`${label} actions`}
+      disabled={Boolean(labelEditor)}
+      dragging={Boolean(dragBindings?.isDragging)}
+      onOpenChange={setIsActionsOpen}
+      onCloseAutoFocus={onCloseAutoFocus}
+      onContentClick={stopActionsClick}
+      renderItems={({ surface }) => (
+        <SidebarSectionMenuItems
+          surface={surface}
+          onRename={onRenameFromMenu ?? onRename}
+          onRemove={onRemove}
+        />
+      )}
     >
-      {content}
-    </div>
+      {rowElement}
+    </ResponsiveContextMenu>
   );
 }
 

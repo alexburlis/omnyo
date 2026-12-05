@@ -66,11 +66,15 @@ import {
   useSidebarRename,
   useSidebarRenameState,
 } from "../rows/SidebarInlineRename.js";
+import {
+  ActionMenuItem,
+  type ActionMenuSurface,
+} from "@/components/ui/action-menu-items";
+import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
@@ -650,6 +654,52 @@ function useArchiveEnvironmentThreadGroupAction({
   return { archiveThreadsPending: false, onArchiveThreads };
 }
 
+function stopEnvironmentMenuClickPropagation(
+  event: Parameters<MouseEventHandler<HTMLDivElement>>[0],
+) {
+  event.stopPropagation();
+}
+
+function EnvironmentThreadGroupMenuItems({
+  surface,
+  archiveThreadsPending,
+  onArchiveThreads,
+  onRenameEnvironment,
+}: {
+  surface: ActionMenuSurface;
+  archiveThreadsPending: boolean;
+  onArchiveThreads: () => void;
+  onRenameEnvironment: () => void;
+}) {
+  return (
+    <>
+      <ActionMenuItem
+        surface={surface}
+        icon="Edit"
+        onSelect={onRenameEnvironment}
+      >
+        Rename
+      </ActionMenuItem>
+      <ActionMenuItem
+        surface={surface}
+        icon="Archive"
+        disabled={archiveThreadsPending}
+        onSelect={(event) => {
+          if (archiveThreadsPending) {
+            event.preventDefault();
+
+            return;
+          }
+
+          onArchiveThreads();
+        }}
+      >
+        Archive
+      </ActionMenuItem>
+    </>
+  );
+}
+
 function EnvironmentThreadGroupHeaderActions({
   archiveThreadsPending,
   onArchiveThreads,
@@ -691,29 +741,12 @@ function EnvironmentThreadGroupHeaderActions({
           mobileTitle="Environment actions"
           onCloseAutoFocus={onCloseAutoFocus}
         >
-          <DropdownMenuItem
-            onSelect={() => {
-              onRenameEnvironment();
-            }}
-          >
-            <Icon name="Edit" aria-hidden="true" />
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={archiveThreadsPending}
-            onSelect={(event) => {
-              if (archiveThreadsPending) {
-                event.preventDefault();
-
-                return;
-              }
-
-              onArchiveThreads();
-            }}
-          >
-            <Icon name="Archive" aria-hidden="true" />
-            Archive
-          </DropdownMenuItem>
+          <EnvironmentThreadGroupMenuItems
+            surface="dropdown"
+            archiveThreadsPending={archiveThreadsPending}
+            onArchiveThreads={onArchiveThreads}
+            onRenameEnvironment={onRenameEnvironment}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarRowControls>
@@ -902,8 +935,8 @@ function EnvironmentThreadGroupHeader({
     </>
   );
 
-  if (stickyLevel !== undefined) {
-    return (
+  const headerElement =
+    stickyLevel !== undefined ? (
       <SidebarStickyTier
         {...dragBindings?.attributes}
         {...dragBindings?.listeners}
@@ -916,20 +949,38 @@ function EnvironmentThreadGroupHeader({
       >
         {content}
       </SidebarStickyTier>
+    ) : (
+      <div
+        {...dragBindings?.attributes}
+        {...dragBindings?.listeners}
+        ref={dragBindings?.setActivatorNodeRef}
+        data-sidebar-rename-row=""
+        className={className}
+        style={style}
+      >
+        {content}
+      </div>
     );
-  }
 
   return (
-    <div
-      {...dragBindings?.attributes}
-      {...dragBindings?.listeners}
-      ref={dragBindings?.setActivatorNodeRef}
-      data-sidebar-rename-row=""
-      className={className}
-      style={style}
+    <ResponsiveContextMenu
+      label={`${displayName} actions`}
+      disabled={rename.isEditing}
+      dragging={Boolean(dragBindings?.isDragging)}
+      onOpenChange={setIsActionsOpen}
+      onCloseAutoFocus={rename.onCloseAutoFocus}
+      onContentClick={stopEnvironmentMenuClickPropagation}
+      renderItems={({ surface }) => (
+        <EnvironmentThreadGroupMenuItems
+          surface={surface}
+          archiveThreadsPending={archiveThreadsPending}
+          onArchiveThreads={onArchiveThreads}
+          onRenameEnvironment={rename.startEditingFromMenu}
+        />
+      )}
     >
-      {content}
-    </div>
+      {headerElement}
+    </ResponsiveContextMenu>
   );
 }
 

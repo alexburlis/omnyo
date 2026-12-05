@@ -14,25 +14,25 @@ import {
   stripRadixContentProps,
 } from "./responsive-overlay.js";
 import {
-  MENU_ITEM_LAST_HOVERED_CLASS,
-  MenuHoverProvider,
-  useMenuItemHover,
-} from "./menu-item-hover.js";
+  MENU_CHECKBOX_ITEM_BASE_CLASS,
+  MENU_CONTENT_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
+  MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  MENU_LABEL_BASE_CLASS,
+  MENU_RADIO_ITEM_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+  MENU_SHORTCUT_BASE_CLASS,
+  MENU_SUB_TRIGGER_BASE_CLASS,
+} from "./menu-styles.js";
+import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
 import {
   FLOATING_FADE_MOTION,
   FLOATING_MENU_MOTION,
   LIST_HOVER_TRANSITION,
 } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
-
-const MENU_ITEM_NEUTRAL_STATE_CLASS =
-  "focus:bg-state-hover focus:text-foreground data-[last-hovered]:bg-state-hover data-[last-hovered]:text-foreground";
-
-const MENU_ITEM_DESTRUCTIVE_STATE_CLASS =
-  "text-destructive focus:bg-destructive/15 focus:text-destructive data-[last-hovered]:bg-destructive/15";
-
-const MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS =
-  "text-destructive focus:bg-destructive/15 focus:text-destructive active:bg-destructive/20 active:text-destructive";
 
 const ResponsiveMenuContext = createSimpleOverlayContext();
 
@@ -62,6 +62,7 @@ const DropdownMenuContent = React.forwardRef<
     {
       className,
       sideOffset = 4,
+      collisionPadding = 8,
       children,
       mobileTitle,
       onCloseAutoFocus,
@@ -105,11 +106,13 @@ const DropdownMenuContent = React.forwardRef<
           ref={ref}
           {...scopeProps}
           sideOffset={sideOffset}
+          collisionPadding={collisionPadding}
           onCloseAutoFocus={(event) =>
             handleDesktopOverlayCloseAutoFocus(event, onCloseAutoFocus)
           }
           className={cn(
-            "z-50 min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-(--radix-dropdown-menu-content-transform-origin)",
+            "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
+            MENU_CONTENT_BASE_CLASS,
             FLOATING_MENU_MOTION,
             className,
           )}
@@ -188,7 +191,7 @@ const DropdownMenuItem = React.forwardRef<
           aria-disabled={disabled || undefined}
           aria-checked={ariaChecked}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] max-md:pointer-coarse:py-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-[0.3125rem] max-md:pointer-coarse:py-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
             LIST_HOVER_TRANSITION,
             inset && "pl-8",
             variant === "destructive" && MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
@@ -216,8 +219,7 @@ const DropdownMenuItem = React.forwardRef<
       <DropdownMenuPrimitive.Item
         ref={ref}
         className={cn(
-          "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-xs outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-          LIST_HOVER_TRANSITION,
+          MENU_ITEM_BASE_CLASS,
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
@@ -282,7 +284,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           disabled={disabled}
           aria-disabled={disabled || undefined}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-sm py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            "relative flex w-full cursor-default select-none items-center rounded-lg py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
             LIST_HOVER_TRANSITION,
             className,
           )}
@@ -305,7 +307,10 @@ const DropdownMenuCheckboxItem = React.forwardRef<
             )}
           >
             {(checked === true || checked === "indeterminate") && (
-              <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+              <Icon
+                name={checked === "indeterminate" ? "Minus" : "Check"}
+                className={COARSE_POINTER_CHECK_SLOT_CLASS}
+              />
             )}
           </span>
           {children}
@@ -316,12 +321,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     return (
       <DropdownMenuPrimitive.CheckboxItem
         ref={ref}
-        className={cn(
-          "relative flex cursor-default select-none items-center rounded-sm py-[0.3125rem] pl-2 pr-8 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          className,
-        )}
+        className={cn(MENU_CHECKBOX_ITEM_BASE_CLASS, className)}
         checked={checked}
         onSelect={onSelect}
         onCheckedChange={onCheckedChange}
@@ -337,7 +337,10 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           )}
         >
           <DropdownMenuPrimitive.ItemIndicator>
-            <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+            <Icon
+              name={checked === "indeterminate" ? "Minus" : "Check"}
+              className={COARSE_POINTER_CHECK_SLOT_CLASS}
+            />
           </DropdownMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -464,12 +467,7 @@ const DropdownMenuRadioItem = React.forwardRef<
         onSelect={onSelect}
         disabled={disabled}
         textValue={_textValue}
-        className={cn(
-          "relative flex cursor-default select-none items-center rounded-sm py-[0.3125rem] pl-8 pr-2 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          className,
-        )}
+        className={cn(MENU_RADIO_ITEM_BASE_CLASS, className)}
         {...props}
         {...hoverProps}
       >
@@ -512,11 +510,7 @@ const DropdownMenuLabel = React.forwardRef<
   return (
     <DropdownMenuPrimitive.Label
       ref={ref}
-      className={cn(
-        "px-2 py-[0.3125rem] text-xs font-medium text-muted-foreground",
-        inset && "pl-8",
-        className,
-      )}
+      className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-8", className)}
       {...props}
     >
       {children}
@@ -536,7 +530,7 @@ const DropdownMenuSeparator = React.forwardRef<
     return (
       <hr
         ref={ref as React.RefCallback<HTMLHRElement> | null}
-        className={cn("-mx-1 my-1 h-px border-0 bg-muted", className)}
+        className={cn("mx-2 my-1 h-px border-0 bg-border-hairline", className)}
       />
     );
   }
@@ -544,7 +538,7 @@ const DropdownMenuSeparator = React.forwardRef<
   return (
     <DropdownMenuPrimitive.Separator
       ref={ref}
-      className={cn("-mx-1 my-1 h-px bg-muted", className)}
+      className={cn(MENU_SEPARATOR_BASE_CLASS, className)}
       {...props}
     />
   );
@@ -604,13 +598,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
     return (
       <DropdownMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(
-          "flex cursor-default gap-2 select-none items-center rounded-sm px-2 py-[0.3125rem] text-xs outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0",
-          LIST_HOVER_TRANSITION,
-          MENU_ITEM_LAST_HOVERED_CLASS,
-          inset && "pl-8",
-          className,
-        )}
+        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-8", className)}
         {...props}
         {...hoverProps}
       >
@@ -627,17 +615,21 @@ DropdownMenuSubTrigger.displayName =
 const DropdownMenuSubContent = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => (
+>(({ className, children, collisionPadding = 8, ...props }, ref) => (
   <DropdownMenuPrimitive.SubContent
     ref={ref}
     {...usePortalScopeProps()}
+    collisionPadding={collisionPadding}
     className={cn(
-      "z-50 min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-(--radix-dropdown-menu-content-transform-origin)",
+      "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
+      MENU_CONTENT_BASE_CLASS,
       FLOATING_FADE_MOTION,
       className,
     )}
     {...props}
-  />
+  >
+    <MenuHoverProvider>{children}</MenuHoverProvider>
+  </DropdownMenuPrimitive.SubContent>
 ));
 
 DropdownMenuSubContent.displayName =
@@ -648,10 +640,7 @@ const DropdownMenuShortcut = ({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement>) => {
   return (
-    <span
-      className={cn("ml-auto text-xs tracking-widest opacity-60", className)}
-      {...props}
-    />
+    <span className={cn(MENU_SHORTCUT_BASE_CLASS, className)} {...props} />
   );
 };
 

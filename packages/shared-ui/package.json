@@ -404,6 +404,11 @@
       "types": "./src/components/ui/rename-dialog.tsx",
       "default": "./src/components/ui/rename-dialog.tsx"
     },
+    "./responsive-context-menu": {
+      "source": "./src/components/ui/responsive-context-menu.tsx",
+      "types": "./src/components/ui/responsive-context-menu.tsx",
+      "default": "./src/components/ui/responsive-context-menu.tsx"
+    },
     "./sidebar-customize-panel": {
       "source": "./src/components/ui/sidebar-customize-panel.tsx",
       "types": "./src/components/ui/sidebar-customize-panel.tsx",

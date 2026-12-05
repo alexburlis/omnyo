@@ -14,6 +14,7 @@ export const draculaThemeCss = `
   --warning: #b8762e;
   --warning-text: #8f5a22;
   --attention: #9a7d00;
+  --attention-text: #7c6400;
   --success: #2c7a4b;
   --diff-added: #2c7a4b;
   --diff-removed: #c4314b;
@@ -64,6 +65,7 @@ export const draculaThemeCss = `
   --warning: #ffb86c;
   --warning-text: #ffb86c;
   --attention: #f1fa8c;
+  --attention-text: #f1fa8c;
   --success: #50fa7b;
   --diff-added: #50fa7b;
   --diff-removed: #ff5555;

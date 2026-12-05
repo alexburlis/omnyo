@@ -22,6 +22,7 @@ export const catppuccinThemeCss = `
   --warning: #df8e1d;
   --warning-text: #b8730a;
   --attention: #fe640b;
+  --attention-text: #b84300;
   --success: #40a02b;
   --diff-added: #40a02b;
   --diff-removed: #d20f39;
@@ -68,6 +69,7 @@ export const catppuccinThemeCss = `
   --warning: #f9e2af;
   --warning-text: #f9e2af;
   --attention: #fab387;
+  --attention-text: #fab387;
   --success: #a6e3a1;
   --diff-added: #a6e3a1;
   --diff-removed: #f38ba8;

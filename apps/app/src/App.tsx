@@ -92,6 +92,7 @@ import {
 import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShortcutOverlay";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
+import { GlobalLinkContextMenuHost } from "./components/ui/GlobalLinkContextMenuHost";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
 import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/provider-cli-install";
 import { TerminalCloseConfirmHost } from "./components/thread/terminal/terminal-close-guard";
@@ -659,6 +660,7 @@ export function App() {
                   />
                 </Routes>
                 <WindowFindHost />
+                <GlobalLinkContextMenuHost />
                 <AppCommandShortcutOverlay />
                 <DesktopZoomIndicator />
                 <ProviderCliInstallLogDialogHost />
