@@ -31,15 +31,11 @@ import { Icon } from "@/components/ui/icon";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { docsRpcContract } from "./server.js";
 import { isRecord, parseMarkdownDocument } from "./markdown-document.js";
-import {
-  handleEditorLinkClick,
-  isAllowedEditorLink,
-} from "./editor-links.js";
+import { handleEditorLinkClick, isAllowedEditorLink } from "./editor-links.js";
 import { Editor, Node, mergeAttributes } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -166,13 +162,16 @@ function dirname(value: string): string {
 
 function documentLinkPath(notePath: string, href: string): string | null {
   if (/^[/#?]/.test(href) || href.includes("\\")) return null;
+
   try {
     const target = new URL(
       href,
       `https://docs.invalid/${encodePath(notePath)}`,
     );
+
     if (target.search || target.hash) return null;
     const path = decodeURIComponent(target.pathname.slice(1));
+
     return /\.(md|mdx|markdown)$/i.test(path) ? path : null;
   } catch {
     return null;
@@ -551,6 +550,7 @@ function TiptapEditor(props: {
   const navigate = experimental_useAppNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+
   const {
     initialValue,
     previewBaseUrl,
@@ -658,8 +658,10 @@ function TiptapEditor(props: {
               relative: (href) => {
                 const path = documentLinkPath(latest.current.notePath, href);
                 const openDocument = latest.current.onOpenDocument;
+
                 if (path === null || !openDocument) return false;
                 openDocument(path);
+
                 return true;
               },
             }),
@@ -1136,181 +1138,179 @@ function InlineDocument({
     : "";
 
   return (
-    <TooltipProvider delayDuration={200}>
-      <section
-        aria-label={document.title}
-        className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
-      >
-        <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0 font-semibold">Docs</span>
-            <span className="truncate opacity-70">{document.title}</span>
-          </div>
-          {(state.busy || state.saving || asking) && (
-            <span
-              role="status"
-              className="inline-flex size-5 shrink-0 items-center justify-center"
-            >
-              <Icon name="Loading" className="size-3 animate-spin" />
-              <span className="sr-only">Updating document…</span>
-            </span>
-          )}
-          <div
-            className="flex shrink-0 items-center gap-0.5"
-            role="group"
-            aria-label="Document actions"
+    <section
+      aria-label={document.title}
+      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
+    >
+      <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 font-semibold">Docs</span>
+          <span className="truncate opacity-70">{document.title}</span>
+        </div>
+        {(state.busy || state.saving || asking) && (
+          <span
+            role="status"
+            className="inline-flex size-5 shrink-0 items-center justify-center"
           >
-            {pending && (
-              <>
-                <DocumentAction
-                  label="Accept"
-                  icon="Check"
-                  disabled={state.busy || state.saving || stale}
-                  onClick={() => void session.resolve("accept")}
-                />
-                <DocumentAction
-                  label="Reject"
-                  icon="X"
-                  disabled={state.busy}
-                  onClick={() => void session.resolve("reject")}
-                />
-              </>
-            )}
-            {undo && !state.dirty && (
-              <DocumentAction
-                label="Undo"
-                icon="ArrowTurnBackward"
-                disabled={state.busy}
-                onClick={() => void session.resolve("undo")}
-              />
-            )}
-            {redo && !state.dirty && (
-              <DocumentAction
-                label="Redo"
-                icon="ArrowTurnForward"
-                disabled={state.busy}
-                onClick={() => void session.resolve("redo")}
-              />
-            )}
-            <DocumentAction
-              label="Ask for changes"
-              icon="MessageSquare"
-              disabled={!state.loaded || state.busy || asking}
-              onClick={() => void ask()}
-            />
-            <DocumentAction
-              label="Copy"
-              icon="Copy"
-              disabled={!state.loaded}
-              onClick={() => void copy()}
-            />
-            {openInTab && (
-              <>
-                <span className="mx-1 h-4 border-l border-border" />
-                <DocumentAction
-                  label="Open in tab"
-                  icon="ExternalLink"
-                  onClick={openInTab}
-                />
-              </>
-            )}
-          </div>
-        </header>
-        {(state.error || askError) && (
-          <div
-            className="flex items-center gap-2 px-4 py-2 text-xs text-destructive"
-            role="alert"
-          >
-            <span>{state.error || askError}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                void (state.dirty ? session.flush() : session.refresh()).catch(
-                  () => undefined,
-                )
-              }
-            >
-              Retry
-            </Button>
-          </div>
-        )}
-        {stale && (
-          <p className="px-4 py-2 text-xs text-muted-foreground">
-            This document changed. Ask for an updated proposal before accepting.
-          </p>
+            <Icon name="Loading" className="size-3 animate-spin" />
+            <span className="sr-only">Updating document…</span>
+          </span>
         )}
         <div
-          className="relative"
-          style={openInTab ? { maxHeight: 400, overflow: "clip" } : undefined}
+          className="flex shrink-0 items-center gap-0.5"
+          role="group"
+          aria-label="Document actions"
         >
-          {!state.loaded ? (
-            <DocumentSkeleton />
-          ) : (
+          {pending && (
             <>
-              <div
-                ref={contentRef}
-                data-editing={editing && !truncated}
-                className="min-w-0 data-[editing=true]:bg-muted/10 data-[editing=true]:ring-1 data-[editing=true]:ring-inset data-[editing=true]:ring-ring/50"
-              >
-                {pending && baseMetadata !== candidateMetadata && (
-                  <div className="px-6 pt-4 text-xs">
-                    <p className="mb-2 font-medium">Document metadata</p>
-                    {baseMetadata && (
-                      <pre className="whitespace-pre-wrap bg-diff-removed/10 text-diff-removed">
-                        <del>{baseMetadata}</del>
-                      </pre>
-                    )}
-                    {candidateMetadata && (
-                      <pre className="whitespace-pre-wrap bg-diff-added/10 text-diff-added">
-                        {candidateMetadata}
-                      </pre>
-                    )}
-                  </div>
-                )}
-                <TiptapEditor
-                  initialValue=""
-                  value={state.draft}
-                  onOpenDocument={(path) =>
-                    navigate.toPluginPanel("docs", {
-                      subPath: `${document.vaultId}/${path}`,
-                    })
-                  }
-                  baseMarkdown={pending?.baseContent ?? null}
-                  inline
-                  disabled={state.busy || truncated}
-                  previewBaseUrl={state.previewBaseUrl}
-                  notePath={document.path}
-                  onFocusChange={setEditing}
-                  onFirstRender={() => undefined}
-                  onMarkdownChange={session.edit}
-                  onUpload={async (file) => {
-                    const result = await rpc.call("uploadAttachment", {
-                      vaultId: document.vaultId,
-                      notePath: document.path,
-                      name: file.name,
-                      content: await fileToBase64(file),
-                    });
-
-                    return { markdownPath: result.markdownPath };
-                  }}
-                />
-              </div>
-              {truncated && openInTab && (
-                <button
-                  type="button"
-                  aria-label={`Open ${document.title} in tab`}
-                  className="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={openInTab}
-                >
-                  <span className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background via-background/95 to-transparent" />
-                </button>
-              )}
+              <DocumentAction
+                label="Accept"
+                icon="Check"
+                disabled={state.busy || state.saving || stale}
+                onClick={() => void session.resolve("accept")}
+              />
+              <DocumentAction
+                label="Reject"
+                icon="X"
+                disabled={state.busy}
+                onClick={() => void session.resolve("reject")}
+              />
+            </>
+          )}
+          {undo && !state.dirty && (
+            <DocumentAction
+              label="Undo"
+              icon="ArrowTurnBackward"
+              disabled={state.busy}
+              onClick={() => void session.resolve("undo")}
+            />
+          )}
+          {redo && !state.dirty && (
+            <DocumentAction
+              label="Redo"
+              icon="ArrowTurnForward"
+              disabled={state.busy}
+              onClick={() => void session.resolve("redo")}
+            />
+          )}
+          <DocumentAction
+            label="Ask for changes"
+            icon="MessageSquare"
+            disabled={!state.loaded || state.busy || asking}
+            onClick={() => void ask()}
+          />
+          <DocumentAction
+            label="Copy"
+            icon="Copy"
+            disabled={!state.loaded}
+            onClick={() => void copy()}
+          />
+          {openInTab && (
+            <>
+              <span className="mx-1 h-4 border-l border-border" />
+              <DocumentAction
+                label="Open in tab"
+                icon="ExternalLink"
+                onClick={openInTab}
+              />
             </>
           )}
         </div>
-      </section>
-    </TooltipProvider>
+      </header>
+      {(state.error || askError) && (
+        <div
+          className="flex items-center gap-2 px-4 py-2 text-xs text-destructive"
+          role="alert"
+        >
+          <span>{state.error || askError}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void (state.dirty ? session.flush() : session.refresh()).catch(
+                () => undefined,
+              )
+            }
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+      {stale && (
+        <p className="px-4 py-2 text-xs text-muted-foreground">
+          This document changed. Ask for an updated proposal before accepting.
+        </p>
+      )}
+      <div
+        className="relative"
+        style={openInTab ? { maxHeight: 400, overflow: "clip" } : undefined}
+      >
+        {!state.loaded ? (
+          <DocumentSkeleton />
+        ) : (
+          <>
+            <div
+              ref={contentRef}
+              data-editing={editing && !truncated}
+              className="min-w-0 data-[editing=true]:bg-muted/10 data-[editing=true]:ring-1 data-[editing=true]:ring-inset data-[editing=true]:ring-ring/50"
+            >
+              {pending && baseMetadata !== candidateMetadata && (
+                <div className="px-6 pt-4 text-xs">
+                  <p className="mb-2 font-medium">Document metadata</p>
+                  {baseMetadata && (
+                    <pre className="whitespace-pre-wrap bg-diff-removed/10 text-diff-removed">
+                      <del>{baseMetadata}</del>
+                    </pre>
+                  )}
+                  {candidateMetadata && (
+                    <pre className="whitespace-pre-wrap bg-diff-added/10 text-diff-added">
+                      {candidateMetadata}
+                    </pre>
+                  )}
+                </div>
+              )}
+              <TiptapEditor
+                initialValue=""
+                value={state.draft}
+                onOpenDocument={(path) =>
+                  navigate.toPluginPanel("docs", {
+                    subPath: `${document.vaultId}/${path}`,
+                  })
+                }
+                baseMarkdown={pending?.baseContent ?? null}
+                inline
+                disabled={state.busy || truncated}
+                previewBaseUrl={state.previewBaseUrl}
+                notePath={document.path}
+                onFocusChange={setEditing}
+                onFirstRender={() => undefined}
+                onMarkdownChange={session.edit}
+                onUpload={async (file) => {
+                  const result = await rpc.call("uploadAttachment", {
+                    vaultId: document.vaultId,
+                    notePath: document.path,
+                    name: file.name,
+                    content: await fileToBase64(file),
+                  });
+
+                  return { markdownPath: result.markdownPath };
+                }}
+              />
+            </div>
+            {truncated && openInTab && (
+              <button
+                type="button"
+                aria-label={`Open ${document.title} in tab`}
+                className="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={openInTab}
+              >
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background via-background/95 to-transparent" />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -14,7 +14,6 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import {
@@ -480,24 +479,22 @@ function SuggestReplyAction() {
     return null;
 
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="Suggest a reply"
-            className={COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => forceSuggestion(threadId)}
-          >
-            <Icon name="Sparkles" className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Suggest a reply</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label="Suggest a reply"
+          className={COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => forceSuggestion(threadId)}
+        >
+          <Icon name="Sparkles" className="size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Suggest a reply</TooltipContent>
+    </Tooltip>
   );
 }
 

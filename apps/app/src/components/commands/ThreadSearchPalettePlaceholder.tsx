@@ -2,7 +2,6 @@ import { useId, type ReactNode } from "react";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ListLoadingPlaceholder } from "@/components/ui/ListLoadingPlaceholder";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { PaletteModeChip } from "./PaletteModeChip";
 import { PALETTE_INPUT_CLASS, PaletteInputBand } from "./PaletteInputBand";
 
@@ -42,7 +41,7 @@ export function ThreadSearchPalettePlaceholder({
   const isCompact = useIsCompactViewport();
 
   return (
-    <TooltipProvider>
+    <>
       <PaletteInputBand>
         <PaletteModeChip {...threadSearchModeChip(onExit, isCompact)} />
         <input
@@ -80,6 +79,6 @@ export function ThreadSearchPalettePlaceholder({
       >
         <ListLoadingPlaceholder label="Loading threads" />
       </div>
-    </TooltipProvider>
+    </>
   );
 }

@@ -175,7 +175,7 @@ export function GithubNavIcon({ className }: { className?: string }) {
   }
 
   return (
-    <TooltipProvider delayDuration={300}>
+    <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
           <span

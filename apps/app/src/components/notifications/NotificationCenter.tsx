@@ -10,7 +10,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reveal";
@@ -273,32 +272,28 @@ export function NotificationCenter() {
               </span>
             )}
           </div>
-          <TooltipProvider delayDuration={300} disableHoverableContent>
-            <div className="flex items-center gap-0.5">
-              <HeaderAction
-                icon="Trash2"
-                label="Clear all"
-                disabled={notifications.length === 0}
-                onClick={() => {
-                  for (const notification of notifications) {
-                    if (
-                      notification.persistent &&
-                      notification.toastId !== null
-                    )
-                      appToast.dismiss(notification.toastId);
-                  }
 
-                  clearNotifications();
-                }}
-              />
-              <HeaderAction
-                icon="X"
-                label="Hide notifications"
-                disabled={false}
-                onClick={closeNotificationCenter}
-              />
-            </div>
-          </TooltipProvider>
+          <div className="flex items-center gap-0.5">
+            <HeaderAction
+              icon="Trash2"
+              label="Clear all"
+              disabled={notifications.length === 0}
+              onClick={() => {
+                for (const notification of notifications) {
+                  if (notification.persistent && notification.toastId !== null)
+                    appToast.dismiss(notification.toastId);
+                }
+
+                clearNotifications();
+              }}
+            />
+            <HeaderAction
+              icon="X"
+              label="Hide notifications"
+              disabled={false}
+              onClick={closeNotificationCenter}
+            />
+          </div>
         </div>
         {notifications.length === 0 ? (
           <EmptyStateBlock

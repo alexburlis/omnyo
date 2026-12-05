@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
@@ -1793,6 +1794,13 @@ function ThreadDetailViewInternal(
 
     return handleCloseWindowRequest();
   });
+  useDesktopMenuTitle(
+    "diff.toggle",
+    isSecondaryPanelOpen && activeFixedSecondaryTab?.kind === "git-diff"
+      ? "Hide Diff"
+      : "Show Diff",
+    isFocused,
+  );
   useAppCommandHandler("diff.toggle", () => {
     if (!isFocused || !canUseGitUi) {
       return false;

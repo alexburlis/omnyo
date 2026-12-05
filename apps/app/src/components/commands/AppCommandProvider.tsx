@@ -11,6 +11,8 @@ import {
 } from "react";
 import {
   PANE_DIRECTION_APP_COMMAND_IDS,
+  APP_MENU_COMMAND_IDS,
+  type AppCommandId,
   defaultAppSettings,
   isAppKeybindingAvailableForClient,
   keyboardPlatform,
@@ -21,6 +23,7 @@ import {
   type KeyboardCommandId,
   type AppShortcut,
 } from "@omnyo/domain";
+import type { OmnyoDesktopMenuState } from "@omnyo/desktop-contract";
 import { usePluginCommandBindings } from "@/hooks/usePluginCommandBindings";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
@@ -70,6 +73,8 @@ interface AppCommandProviderValue {
     registration: Omit<AppCommandHandlerRegistration, "sequence">,
   ) => () => void;
   suspendShortcuts: () => () => void;
+  setMenuTitle(command: AppCommandId, title: string | null): void;
+  setEditMenuState(state: Pick<OmnyoDesktopMenuState, "undo" | "redo">): void;
 }
 
 const AppCommandContextValue = createContext<AppCommandProviderValue | null>(
@@ -129,6 +134,34 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const activeContextsRef = useRef(
     new Map<AppCommandContextKey, Set<symbol>>(),
+  );
+
+  const menuTitlesRef = useRef(new Map<AppCommandId, string>());
+
+  const editMenuRef = useRef<Pick<OmnyoDesktopMenuState, "undo" | "redo">>({
+    undo: { target: "text", title: "Undo", enabled: true },
+    redo: { target: "text", title: "Redo", enabled: true },
+  });
+
+  const notifyMenu = useCallback(() => {
+    window.dispatchEvent(new Event("omnyo-menu-state-change"));
+  }, []);
+
+  const setMenuTitle = useCallback(
+    (command: AppCommandId, title: string | null) => {
+      if (title === null) menuTitlesRef.current.delete(command);
+      else menuTitlesRef.current.set(command, title);
+      notifyMenu();
+    },
+    [notifyMenu],
+  );
+
+  const setEditMenuState = useCallback(
+    (state: Pick<OmnyoDesktopMenuState, "undo" | "redo">) => {
+      editMenuRef.current = state;
+      notifyMenu();
+    },
+    [notifyMenu],
   );
 
   const sequenceRef = useRef(0);
@@ -214,45 +247,56 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const registerHandler = useCallback<
     AppCommandProviderValue["registerHandler"]
-  >((command, registration) => {
-    const token = Symbol(command);
-    const registrations = handlersRef.current.get(command) ?? new Map();
-    sequenceRef.current += 1;
-    registrations.set(token, {
-      ...registration,
-      sequence: sequenceRef.current,
-    });
-    handlersRef.current.set(command, registrations);
+  >(
+    (command, registration) => {
+      const token = Symbol(command);
+      const registrations = handlersRef.current.get(command) ?? new Map();
+      sequenceRef.current += 1;
+      registrations.set(token, {
+        ...registration,
+        sequence: sequenceRef.current,
+      });
+      handlersRef.current.set(command, registrations);
+      notifyMenu();
 
-    return () => {
-      registrations.delete(token);
+      return () => {
+        registrations.delete(token);
 
-      if (registrations.size === 0) {
-        handlersRef.current.delete(command);
-      }
-    };
-  }, []);
+        if (registrations.size === 0) {
+          handlersRef.current.delete(command);
+        }
+
+        notifyMenu();
+      };
+    },
+    [notifyMenu],
+  );
 
   const registerContext = useCallback<
     AppCommandProviderValue["registerContext"]
-  >((key, source, active) => {
-    const sources = activeContextsRef.current.get(key) ?? new Set<symbol>();
+  >(
+    (key, source, active) => {
+      const sources = activeContextsRef.current.get(key) ?? new Set<symbol>();
 
-    if (active) {
-      sources.add(source);
-      activeContextsRef.current.set(key, sources);
-    } else {
-      sources.delete(source);
+      if (active) {
+        sources.add(source);
+        activeContextsRef.current.set(key, sources);
+      } else {
+        sources.delete(source);
 
-      if (sources.size === 0) {
-        activeContextsRef.current.delete(key);
+        if (sources.size === 0) {
+          activeContextsRef.current.delete(key);
+        }
       }
-    }
 
-    if (key === "splitActive") {
-      getOmnyoDesktopInfo()?.setSplitNavigationEnabled?.(sources.size > 0);
-    }
-  }, []);
+      notifyMenu();
+
+      if (key === "splitActive") {
+        getOmnyoDesktopInfo()?.setSplitNavigationEnabled?.(sources.size > 0);
+      }
+    },
+    [notifyMenu],
+  );
 
   const dispatch = useCallback(
     (command: KeyboardCommandId, target: EventTarget | null): boolean => {
@@ -303,7 +347,11 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
   );
 
   const isCommandAvailable = useCallback(
-    (command: KeyboardCommandId, target: EventTarget | null): boolean => {
+    (
+      command: KeyboardCommandId,
+      target: EventTarget | null,
+      allowEditableFocus = false,
+    ): boolean => {
       const registrations = handlersRef.current.get(command);
 
       if (
@@ -327,8 +375,13 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       if (applicable.length === 0) return false;
       const context = currentContext(target);
 
-      return applicable.some((binding) =>
-        binding.when.all.every((key) => context[key]),
+      if (allowEditableFocus) context.editableFocus = false;
+
+      return applicable.some(
+        (binding) =>
+          binding.when.all.every((key) => context[key]) &&
+          (!allowEditableFocus ||
+            binding.when.none.every((key) => !context[key])),
       );
     },
     [currentContext, defaultKeybindings, isDesktop],
@@ -481,20 +534,92 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
     return desktop.onAppCommand((command) => {
       if (shortcutSuspensionsRef.current > 0) return;
-      dispatch(command, null);
+      const target = document.activeElement;
+
+      if (!isCommandAvailable(command, target, true)) return;
+      dispatch(command, target);
     });
-  }, [dispatch]);
+  }, [dispatch, isCommandAvailable]);
+
+  useEffect(() => {
+    const desktop = getOmnyoDesktopInfo();
+
+    if (!desktop?.setMenuState) return;
+    let frame: number | null = null;
+    let previous = "";
+
+    const publish = () => {
+      frame = null;
+      const commands: OmnyoDesktopMenuState["commands"] = {};
+
+      for (const command of APP_MENU_COMMAND_IDS) {
+        const railIndex = command.startsWith("rail.jump.")
+          ? Number(command.split(".").at(-1)) - 1
+          : null;
+
+        const railTarget =
+          railIndex === null
+            ? null
+            : document.querySelectorAll<HTMLButtonElement>(
+                "button[data-rail-scope-target]",
+              )[railIndex];
+
+        const title =
+          menuTitlesRef.current.get(command) ??
+          railTarget?.getAttribute("aria-label") ??
+          undefined;
+
+        commands[command] = {
+          enabled:
+            shortcutSuspensionsRef.current === 0 &&
+            isCommandAvailable(command, document.activeElement, true),
+          ...(title ? { title } : {}),
+        };
+      }
+
+      const state = { commands, ...editMenuRef.current };
+      const serialized = JSON.stringify(state);
+
+      if (serialized !== previous) {
+        previous = serialized;
+        desktop.setMenuState?.(state);
+      }
+    };
+
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(publish);
+    };
+
+    const events = [
+      "focusin",
+      "focusout",
+      "input",
+      "popstate",
+      "omnyo-menu-state-change",
+    ];
+
+    for (const event of events) window.addEventListener(event, schedule);
+    schedule();
+
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+
+      for (const event of events) window.removeEventListener(event, schedule);
+    };
+  }, [isCommandAvailable, keybindings]);
 
   const suspendShortcuts = useCallback(() => {
     shortcutSuspensionsRef.current += 1;
+    notifyMenu();
     let released = false;
 
     return () => {
       if (released) return;
       released = true;
       shortcutSuspensionsRef.current -= 1;
+      notifyMenu();
     };
-  }, []);
+  }, [notifyMenu]);
 
   const value = useMemo<AppCommandProviderValue>(
     () => ({
@@ -506,6 +631,8 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       registerContext,
       registerHandler,
       suspendShortcuts,
+      setMenuTitle,
+      setEditMenuState,
     }),
     [
       dispatch,
@@ -516,6 +643,8 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       registerContext,
       registerHandler,
       suspendShortcuts,
+      setMenuTitle,
+      setEditMenuState,
     ],
   );
 
@@ -562,6 +691,7 @@ export function useIndexedAppCommandHandlers(
   useLayoutEffect(() => {
     handlerRef.current = handler;
     isAvailableRef.current = isAvailable;
+    window.dispatchEvent(new Event("omnyo-menu-state-change"));
   }, [handler, isAvailable]);
   useEffect(() => {
     if (!registerHandler || !enabled) return;
@@ -676,4 +806,22 @@ export function useAppCommandShortcuts<Command extends KeyboardCommandId>(
 
     return presentations;
   }, [commands, value]);
+}
+
+export function useDesktopMenuTitle(
+  command: AppCommandId,
+  title: string,
+  enabled = true,
+): void {
+  const setMenuTitle = useContext(AppCommandContextValue)?.setMenuTitle;
+  useEffect(() => {
+    if (!enabled) return;
+    setMenuTitle?.(command, title);
+
+    return () => setMenuTitle?.(command, null);
+  }, [command, title, setMenuTitle, enabled]);
+}
+
+export function useDesktopEditMenuPublisher() {
+  return useContext(AppCommandContextValue)?.setEditMenuState;
 }

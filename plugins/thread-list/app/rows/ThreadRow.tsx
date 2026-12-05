@@ -718,7 +718,7 @@ function ThreadRowComponent({
 
   const rowClassName = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
-    "group/thread-row cursor-pointer",
+    "group/thread-row",
     rowIsWorking && "omnyo-sidebar-working-row opacity-70",
     SIDEBAR_ROW_BASE_CLASS,
     options.isChild && "text-xs",
@@ -909,10 +909,7 @@ function ThreadRowComponent({
               return;
             }
 
-            if (
-              event.detail > 0 &&
-              consumeSidebarTitleDoubleClick(thread.id)
-            ) {
+            if (event.detail > 0 && consumeSidebarTitleDoubleClick(thread.id)) {
               startEditingFromDoubleClick();
               event.preventDefault();
               event.stopPropagation();

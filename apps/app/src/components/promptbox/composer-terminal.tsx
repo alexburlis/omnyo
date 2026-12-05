@@ -11,7 +11,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
@@ -384,33 +383,31 @@ export function ComposerTerminalToggleButton({
   const shortcut = useAppCommandShortcut("composer.terminal.toggle");
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="Show terminal"
-            data-composer-terminal-toggle=""
-            {...appCommandTarget("composer.terminal.toggle")}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onToggle}
-            className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative", className)}
-          >
-            <Icon name="Terminal" className="size-4" />
-            <span
-              aria-hidden
-              className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="flex items-center gap-2">
-          Show terminal
-          {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label="Show terminal"
+          data-composer-terminal-toggle=""
+          {...appCommandTarget("composer.terminal.toggle")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onToggle}
+          className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative", className)}
+        >
+          <Icon name="Terminal" className="size-4" />
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="flex items-center gap-2">
+        Show terminal
+        {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

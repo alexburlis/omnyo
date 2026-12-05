@@ -333,6 +333,33 @@ async function createFactoryHarness(
 }
 
 describe("desktop window factory", () => {
+  it("creates a Settings utility window without persisting it as an application window", async () => {
+    const { factory, createdWindows, userDataPath } =
+      await createFactoryHarness();
+
+    await factory.createWindow({
+      initialUrl: null,
+      stateKey: null,
+      role: "settings",
+    });
+    expect(createdWindows[0]?.options).toMatchObject({
+      width: 720,
+      height: 560,
+      minWidth: 640,
+      minHeight: 420,
+      useContentSize: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      frame: true,
+      title: "Settings",
+      webPreferences: { additionalArguments: ["--omnyo-window-role=settings"] },
+    });
+    await factory.persistOpenWindows();
+    expect(await readPersistedWindowStateEntries({ userDataPath })).toEqual([]);
+    expect(factory.focusFirstWindow()).toBe(false);
+  });
+
   it.each([false, true])(
     "releases navigation ownership after a window is destroyed (quitting: %s)",
     async (quitting) => {

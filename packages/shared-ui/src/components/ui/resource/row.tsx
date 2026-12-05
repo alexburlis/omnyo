@@ -10,12 +10,7 @@ import {
 } from "../dropdown-menu";
 import { Icon, type IconName } from "../icon";
 import { Skeleton } from "../skeleton";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "../tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { cn } from "../../../lib/utils";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "../hover-reveal";
 
@@ -117,14 +112,10 @@ export function ResourceOverflowMenu({
           }
 
           return (
-            <TooltipProvider key={item.label} delayDuration={250}>
-              <Tooltip>
-                <TooltipTrigger asChild>{menuItem}</TooltipTrigger>
-                <TooltipContent side="left">
-                  {item.disabledReason}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <Tooltip key={item.label}>
+              <TooltipTrigger asChild>{menuItem}</TooltipTrigger>
+              <TooltipContent side="left">{item.disabledReason}</TooltipContent>
+            </Tooltip>
           );
         })}
       </DropdownMenuContent>
@@ -152,48 +143,44 @@ export function ResourceActionButton({
   onClick: () => void;
 }) {
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              "size-6 p-0 text-muted-foreground hover:text-foreground",
-              disabled &&
-                disabledReason !== undefined &&
-                "cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground",
-              className,
-            )}
-            aria-label={label}
-            aria-busy={loading}
-            aria-disabled={disabled || undefined}
-            disabled={disabled && disabledReason === undefined}
-            onClick={(event) => {
-              if (disabled) {
-                event.preventDefault();
-                event.stopPropagation();
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "size-6 p-0 text-muted-foreground hover:text-foreground",
+            disabled &&
+              disabledReason !== undefined &&
+              "cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground",
+            className,
+          )}
+          aria-label={label}
+          aria-busy={loading}
+          aria-disabled={disabled || undefined}
+          disabled={disabled && disabledReason === undefined}
+          onClick={(event) => {
+            if (disabled) {
+              event.preventDefault();
+              event.stopPropagation();
 
-                return;
-              }
+              return;
+            }
 
-              onClick();
-            }}
-          >
-            <Icon
-              name={loading ? "Loading" : icon}
-              className={cn("size-4", loading && "animate-spin")}
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>
-          {disabled && disabledReason
-            ? disabledReason
-            : (tooltipLabel ?? label)}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+            onClick();
+          }}
+        >
+          <Icon
+            name={loading ? "Loading" : icon}
+            className={cn("size-4", loading && "animate-spin")}
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>
+        {disabled && disabledReason ? disabledReason : (tooltipLabel ?? label)}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

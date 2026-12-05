@@ -24,7 +24,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -154,7 +153,7 @@ const ACTION_TOOLTIP_SIDE = "bottom";
 const MENU_CONTENT_WIDTH_CLASS = "max-w-[min(16rem,calc(100vw-1rem))]";
 
 const MESSAGE_TIME_CLASS =
-  "shrink-0 cursor-pointer select-none whitespace-nowrap text-2xs tabular-nums text-subtle-foreground opacity-80 transition-opacity group-hover/message:opacity-100";
+  "shrink-0 cursor-pointer select-none whitespace-nowrap text-2xs tabular-nums text-subtle-foreground opacity-80 transition-opacity group-hover/message:opacity-100 message-focus-visible:opacity-100";
 
 const ACTION_ROW_CLASS =
   "absolute top-0 flex min-w-max max-w-full items-center gap-2 overflow-hidden data-[menu-open]:[&_button]:opacity-100";
@@ -285,40 +284,35 @@ export function MessageTimestamp({
   });
 
   return (
-    <TooltipProvider delayDuration={0}>
-      <Popover>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label={`Sent ${exactTime}`}
-                className="inline-flex shrink-0 cursor-pointer items-center leading-none"
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Sent ${exactTime}`}
+              className="inline-flex shrink-0 cursor-pointer items-center leading-none"
+            >
+              <time
+                ref={timeRef}
+                dateTime={date.toISOString()}
+                className={cn(
+                  MESSAGE_TIME_CLASS,
+                  alignment === "start" ? "pl-1" : "pr-1",
+                )}
+                data-message-time=""
               >
-                <time
-                  ref={timeRef}
-                  dateTime={date.toISOString()}
-                  className={cn(
-                    MESSAGE_TIME_CLASS,
-                    alignment === "start" ? "pl-1" : "pr-1",
-                  )}
-                  data-message-time=""
-                >
-                  {label}
-                </time>
-              </button>
-            </PopoverTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="top">{exactTime}</TooltipContent>
-        </Tooltip>
-        <PopoverContent
-          className="w-auto max-w-80 px-3 py-2 text-xs"
-          side="top"
-        >
-          {exactTime}
-        </PopoverContent>
-      </Popover>
-    </TooltipProvider>
+                {label}
+              </time>
+            </button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top">{exactTime}</TooltipContent>
+      </Tooltip>
+      <PopoverContent className="w-auto max-w-80 px-3 py-2 text-xs" side="top">
+        {exactTime}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -421,57 +415,55 @@ export function MessageActionBar({
   );
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <div
-        ref={slotRef}
-        className={cn(
-          slotClass,
-          floatsOverStepWork
-            ? STEP_SLOT_HEIGHT_CLASS
-            : MESSAGE_ACTION_SLOT_HEIGHT_CLASS,
-        )}
-      >
-        <div className={rowClass} data-menu-open={isMenuOpen ? "" : undefined}>
-          {timeLeads ? messageTime : null}
-          {timeLeads ? accessory : null}
-          {rowActions.slice(0, inlineCount).map((action) => (
-            <DesktopMessageAction
-              key={action.key ?? action.label}
-              action={action}
-              className={HOVER_REVEAL_CLASS}
-              collisionBoundary={collisionBoundary}
-            />
-          ))}
-          {menuActions.length > 0 ? (
-            <DropdownMenu onOpenChange={setIsMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className={cn(
-                    ACTION_BUTTON_CLASS,
-                    HOVER_REVEAL_CLASS,
-                    inlineCount > 0 && OVERFLOW_TRIGGER_TIGHTEN_CLASS,
-                    "data-[state=open]:text-foreground data-[state=open]:opacity-100",
-                  )}
-                  aria-label="Message actions"
-                  data-no-sidebar-swipe=""
-                >
-                  <Icon name="MoreHorizontal" className="size-3" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align={alignment === "end" ? "end" : "start"}
-                mobileTitle="Message actions"
-                className={MENU_CONTENT_WIDTH_CLASS}
+    <div
+      ref={slotRef}
+      className={cn(
+        slotClass,
+        floatsOverStepWork
+          ? STEP_SLOT_HEIGHT_CLASS
+          : MESSAGE_ACTION_SLOT_HEIGHT_CLASS,
+      )}
+    >
+      <div className={rowClass} data-menu-open={isMenuOpen ? "" : undefined}>
+        {timeLeads ? messageTime : null}
+        {timeLeads ? accessory : null}
+        {rowActions.slice(0, inlineCount).map((action) => (
+          <DesktopMessageAction
+            key={action.key ?? action.label}
+            action={action}
+            className={HOVER_REVEAL_CLASS}
+            collisionBoundary={collisionBoundary}
+          />
+        ))}
+        {menuActions.length > 0 ? (
+          <DropdownMenu onOpenChange={setIsMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  ACTION_BUTTON_CLASS,
+                  HOVER_REVEAL_CLASS,
+                  inlineCount > 0 && OVERFLOW_TRIGGER_TIGHTEN_CLASS,
+                  "data-[state=open]:text-foreground data-[state=open]:opacity-100",
+                )}
+                aria-label="Message actions"
+                data-no-sidebar-swipe=""
               >
-                <MessageActionMenuItems actions={menuActions} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {timeLeads ? null : accessory}
-          {timeLeads ? null : messageTime}
-        </div>
+                <Icon name="MoreHorizontal" className="size-3" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align={alignment === "end" ? "end" : "start"}
+              mobileTitle="Message actions"
+              className={MENU_CONTENT_WIDTH_CLASS}
+            >
+              <MessageActionMenuItems actions={menuActions} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        {timeLeads ? null : accessory}
+        {timeLeads ? null : messageTime}
       </div>
-    </TooltipProvider>
+    </div>
   );
 }

@@ -479,10 +479,7 @@ export function SecondaryPanelTabStrip({
           ))}
         </SortableContext>
         {createPortal(
-          <DragOverlay
-            className="cursor-grabbing"
-            dropAnimation={dropAnimation}
-          >
+          <DragOverlay dropAnimation={dropAnimation}>
             {draggingTab === null ? null : (
               <PanelTab
                 isActive={draggingTab.tab.id === activeTabId}
@@ -629,12 +626,7 @@ function SortablePanelTab({
         <div
           ref={setTabRef}
           style={style}
-          className={cn(
-            "shrink-0",
-            !dragDisabled && "cursor-grab active:cursor-grabbing",
-            isDragging && "opacity-40",
-            noDragClass,
-          )}
+          className={cn("shrink-0", isDragging && "opacity-40", noDragClass)}
           onPointerDown={(event) => {
             onBeginTabDrag?.(tabId, event);
             sortablePointerDown?.(event);

@@ -12,11 +12,8 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-
-const TOOLTIP_DELAY_MS = 300;
 
 const GENERIC_SPEED_DESCRIPTION =
   "Asks the provider for its faster service tier, which usually costs more per request.";
@@ -100,27 +97,25 @@ export function ModelSpeedControl({
   const description = shown.description ?? GENERIC_SPEED_DESCRIPTION;
 
   return (
-    <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            data-speed-tier={index === -1 ? DEFAULT_SERVICE_TIER : shown.id}
-            aria-label={`${label}, faster responses`}
-            aria-pressed={index !== -1}
-            aria-description={description}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onChange(nextServiceTier(options, value))}
-            className={className}
-          >
-            <ModelSpeedIcon tier={shown.id} active={index !== -1} />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>
-          <span className="block font-medium">{action}</span>
-          <span className="block">{description}</span>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-speed-tier={index === -1 ? DEFAULT_SERVICE_TIER : shown.id}
+          aria-label={`${label}, faster responses`}
+          aria-pressed={index !== -1}
+          aria-description={description}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onChange(nextServiceTier(options, value))}
+          className={className}
+        >
+          <ModelSpeedIcon tier={shown.id} active={index !== -1} />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="block font-medium">{action}</span>
+        <span className="block">{description}</span>
+      </TooltipContent>
+    </Tooltip>
   );
 }

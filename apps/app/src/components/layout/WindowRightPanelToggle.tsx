@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { useEffect } from "react";
 import { atom, useAtomValue, useSetAtom } from "jotai";
 import { Button } from "@omnyo/shared-ui/button";
@@ -57,6 +58,11 @@ export function useWindowRightPanel({
 export function WindowRightPanelToggle({ className }: { className?: string }) {
   const panel = useAtomValue(windowRightPanelRegistrationsAtom).at(-1);
   const shortcut = useAppCommandShortcut("panel.toggle");
+  useDesktopMenuTitle(
+    "panel.toggle",
+    panel?.isOpen ? "Hide Panel" : "Show Panel",
+    panel !== undefined,
+  );
   const { dispatch } = useAppCommandRunner();
 
   if (panel === undefined) return null;

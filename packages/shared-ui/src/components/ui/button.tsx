@@ -7,7 +7,7 @@ import { FOCUS_RING_CLASS } from "./focus-ring.js";
 import { CONTROL_PRESS_FEEDBACK, CONTROL_PRESS_TRANSITION } from "./motion.js";
 
 const buttonVariants = cva(
-  `inline-flex cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_PRESS_TRANSITION} ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
+  `inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_PRESS_TRANSITION} ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
   {
     variants: {
       variant: {
@@ -51,6 +51,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        data-link-cursor={variant === "link" ? "" : undefined}
         {...props}
       />
     );

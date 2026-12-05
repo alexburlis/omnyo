@@ -6,6 +6,11 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import {
+  Tooltip,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,9 +55,13 @@ vi.mock("./OnboardingFlow", () => ({
     initialStep: string;
     onClose: () => void;
   }) => (
-    <button type="button" onClick={onClose}>
-      Setup guide at {initialStep}
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" onClick={onClose}>
+          Setup guide at {initialStep}
+        </button>
+      </TooltipTrigger>
+    </Tooltip>
   ),
 }));
 
@@ -70,6 +79,7 @@ function renderGate() {
     <OnboardingGate>
       <div>App shell</div>
     </OnboardingGate>,
+    { wrapper: TooltipProvider },
   );
 
   return { view };

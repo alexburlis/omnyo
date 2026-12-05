@@ -744,7 +744,7 @@ function PromptLibraryPopup() {
             className={cn(
               "relative flex size-6 shrink-0 items-center justify-center rounded text-subtle-foreground hover:text-foreground",
               !(selected || starred) && [
-                "opacity-0 group-hover:opacity-100",
+                "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
                 HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
               ],
             )}

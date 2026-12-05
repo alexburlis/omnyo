@@ -13,6 +13,7 @@ import {
   makeProviderInfo,
   makeThreadListEntry,
 } from "@omnyo/test-helpers/domain-fixtures";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { RETRY_ACTION_ICON } from "@omnyo/domain/update-state";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import type {
@@ -205,7 +206,9 @@ function renderSectionWithClient() {
   const { queryClient, wrapper } = createQueryClientTestHarness();
   render(
     <MemoryRouter>
-      <MachinesSettingsSection />
+      <TooltipProvider>
+        <MachinesSettingsSection />
+      </TooltipProvider>
       <LocationProbe />
     </MemoryRouter>,
     { wrapper },

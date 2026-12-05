@@ -30,7 +30,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import {
@@ -307,37 +306,36 @@ function FailureIndicator({
       className="-my-1 flex shrink-0 items-center self-center"
     >
       {onOpen === undefined ? null : <span className="sr-only">{reason}</span>}
-      <TooltipProvider delayDuration={250}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {onOpen === undefined ? (
-              <span
-                role="img"
-                aria-label={reason}
-                tabIndex={0}
-                className={iconClassName}
-              >
-                {icon}
-              </span>
-            ) : (
-              <button
-                type="button"
-                aria-label={openLabel}
-                className={cn(
-                  iconClassName,
-                  "cursor-pointer hover:bg-state-hover",
-                )}
-                onClick={onOpen}
-              >
-                {icon}
-              </button>
-            )}
-          </TooltipTrigger>
-          <TooltipContent>
-            {onOpen === undefined ? reason : openTooltip}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {onOpen === undefined ? (
+            <span
+              role="img"
+              aria-label={reason}
+              tabIndex={0}
+              className={iconClassName}
+            >
+              {icon}
+            </span>
+          ) : (
+            <button
+              type="button"
+              aria-label={openLabel}
+              className={cn(
+                iconClassName,
+                "cursor-pointer hover:bg-state-hover",
+              )}
+              onClick={onOpen}
+            >
+              {icon}
+            </button>
+          )}
+        </TooltipTrigger>
+        <TooltipContent>
+          {onOpen === undefined ? reason : openTooltip}
+        </TooltipContent>
+      </Tooltip>
     </span>
   );
 }
@@ -425,12 +423,10 @@ function RowStateControl({
         if (!explainOnHover) return mark;
 
         return (
-          <TooltipProvider delayDuration={250}>
-            <Tooltip>
-              <TooltipTrigger asChild>{mark}</TooltipTrigger>
-              <TooltipContent>{presentation.label}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>{mark}</TooltipTrigger>
+            <TooltipContent>{presentation.label}</TooltipContent>
+          </Tooltip>
         );
       })()
     );

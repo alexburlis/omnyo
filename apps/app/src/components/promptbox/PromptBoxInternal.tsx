@@ -81,7 +81,6 @@ import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { ComposerActionsSlot } from "@/components/plugin/PluginComposerActions";
@@ -478,19 +477,17 @@ function PromptSubmitButton({
   if (!disabledReason) return button;
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            data-promptbox-submit-disabled-reason=""
-            className="inline-flex shrink-0"
-          >
-            {button}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="top">{disabledReason}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-promptbox-submit-disabled-reason=""
+          className="inline-flex shrink-0"
+        >
+          {button}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">{disabledReason}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -4261,7 +4258,9 @@ export function PromptBoxInternal({
                     run={onFocusCommand}
                   />
                 ) : null}
-                {pluginComposerHost !== null ? <PluginComposerCommands /> : null}
+                {pluginComposerHost !== null ? (
+                  <PluginComposerCommands />
+                ) : null}
               </ComposerCommandOwnerProvider>
               <ComposerPopupHost
                 open={composerMenuOpen}

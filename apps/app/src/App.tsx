@@ -1,3 +1,5 @@
+import { SettingsWindowShell } from "./components/settings/SettingsWindowShell";
+import { getOmnyoDesktopInfo } from "./lib/omnyo-desktop";
 import {
   createPluginPortalRetention,
   PluginPortalRetentionBoundary,
@@ -29,6 +31,7 @@ import {
 } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
 import { AuthCallbackView } from "./views/AuthCallbackView";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
 import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
@@ -627,40 +630,46 @@ export function App() {
 
   return (
     <QuickCreateProjectProvider>
-      <AppCommandProvider>
-        <RouteNavigationProvider>
-          <RouteNavigationIndicator />
-          <AppNavigationUrlHost>
-            <AppFileExternalNavigationHost>
-              <HashNavigationScroll />
-              <NativeShellReporter />
-              <UiPreferencesSync />
-              <OwnerOnlyUsageCountNotice />
-              <Routes>
-                <Route
-                  path={AUTH_CALLBACK_ROUTE_PATH}
-                  element={<AuthCallbackView />}
-                />
-                <Route
-                  path="*"
-                  element={
-                    <OnboardingGate>
-                      <AppRoutes />
-                    </OnboardingGate>
-                  }
-                />
-              </Routes>
-              <WindowFindHost />
-              <AppCommandShortcutOverlay />
-              <DesktopZoomIndicator />
-              <ProviderCliInstallLogDialogHost />
-              <TerminalCloseConfirmHost />
-              <DesktopUpdatePromptHost />
-              <OwnerOnlyGlobalHosts />
-            </AppFileExternalNavigationHost>
-          </AppNavigationUrlHost>
-        </RouteNavigationProvider>
-      </AppCommandProvider>
+      <TooltipProvider>
+        <AppCommandProvider>
+          <RouteNavigationProvider>
+            <RouteNavigationIndicator />
+            <AppNavigationUrlHost>
+              <AppFileExternalNavigationHost>
+                <HashNavigationScroll />
+                <NativeShellReporter />
+                <UiPreferencesSync />
+                <OwnerOnlyUsageCountNotice />
+                <Routes>
+                  <Route
+                    path={AUTH_CALLBACK_ROUTE_PATH}
+                    element={<AuthCallbackView />}
+                  />
+                  <Route
+                    path="*"
+                    element={
+                      <OnboardingGate>
+                        {getOmnyoDesktopInfo()?.windowRole === "settings" ? (
+                          <SettingsWindowShell />
+                        ) : (
+                          <AppRoutes />
+                        )}
+                      </OnboardingGate>
+                    }
+                  />
+                </Routes>
+                <WindowFindHost />
+                <AppCommandShortcutOverlay />
+                <DesktopZoomIndicator />
+                <ProviderCliInstallLogDialogHost />
+                <TerminalCloseConfirmHost />
+                <DesktopUpdatePromptHost />
+                <OwnerOnlyGlobalHosts />
+              </AppFileExternalNavigationHost>
+            </AppNavigationUrlHost>
+          </RouteNavigationProvider>
+        </AppCommandProvider>
+      </TooltipProvider>
     </QuickCreateProjectProvider>
   );
 }

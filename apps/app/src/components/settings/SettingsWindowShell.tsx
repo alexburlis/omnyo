@@ -1,0 +1,76 @@
+import { Suspense, useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { SidebarProvider } from "@/components/ui/sidebar";
+import { SettingsSidebar } from "./SettingsSidebar";
+import { SettingsRoute } from "@/views/settings-view-split";
+import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
+import { useSettingsNavState } from "./settings-nav";
+
+const LAST_PANE = "omnyo.settings.lastPane";
+
+export function SettingsWindowShell() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const initial = useRef(true);
+  const lastSettingsPath = useRef("/settings");
+  const navigation = useSettingsNavState();
+
+  const inSettings =
+    location.pathname === "/settings" ||
+    location.pathname.startsWith("/settings/");
+
+  useEffect(() => {
+    if (!inSettings) {
+      getOmnyoDesktopInfo()?.openApplicationRoute?.(
+        `${location.pathname}${location.search}${location.hash}`,
+      );
+      void navigate(lastSettingsPath.current, { replace: true });
+
+      return;
+    }
+
+    if (initial.current) {
+      initial.current = false;
+      const saved = localStorage.getItem(LAST_PANE);
+
+      if (saved && saved.startsWith("/settings/") && !saved.startsWith("//")) {
+        lastSettingsPath.current = saved;
+        void navigate(saved, { replace: true });
+
+        return;
+      }
+    }
+
+    const search = new URLSearchParams(location.search);
+    search.delete("window");
+    const path = `${location.pathname}${search.size ? `?${search}` : ""}${location.hash}`;
+    lastSettingsPath.current = path;
+    localStorage.setItem(LAST_PANE, path);
+  }, [inSettings, location, navigate]);
+  useEffect(() => {
+    const pane = navigation.sections.find(
+      (section) => section.id === navigation.activeSection,
+    )?.label;
+
+    document.title = pane ? `${pane} — Settings` : "Settings";
+  }, [navigation.activeSection, navigation.sections]);
+
+  return (
+    <SidebarProvider
+      className="flex h-dvh min-h-0 bg-background text-foreground"
+      data-testid="settings-window-shell"
+    >
+      <aside
+        className="flex w-48 shrink-0 border-r border-border"
+        aria-label="Settings panes"
+      >
+        <SettingsSidebar isResizing={false} onResizeMouseDown={() => {}} />
+      </aside>
+      <main className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <Suspense fallback={null}>
+          {inSettings ? <SettingsRoute /> : null}
+        </Suspense>
+      </main>
+    </SidebarProvider>
+  );
+}

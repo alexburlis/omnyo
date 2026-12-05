@@ -13,7 +13,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useTasksRefresh } from "./refresh.js";
@@ -136,28 +135,26 @@ function RefreshTasksButton() {
   }, [isRefreshing, refresh]);
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip disableHoverableContent>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 shrink-0 text-muted-foreground hover:text-foreground active:bg-state-active active:text-foreground max-md:pointer-coarse:size-9"
-            aria-label={REFRESH_TASKS_LABEL}
-            aria-busy={isRefreshing}
-            disabled={isRefreshing}
-            onClick={handleRefresh}
-          >
-            <Icon
-              name={isRefreshing ? "Loading" : "RotateCcw"}
-              className={cn("size-3.5", isRefreshing && "animate-spin")}
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{REFRESH_TASKS_LABEL}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip disableHoverableContent>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground active:bg-state-active active:text-foreground max-md:pointer-coarse:size-9"
+          aria-label={REFRESH_TASKS_LABEL}
+          aria-busy={isRefreshing}
+          disabled={isRefreshing}
+          onClick={handleRefresh}
+        >
+          <Icon
+            name={isRefreshing ? "Loading" : "RotateCcw"}
+            className={cn("size-3.5", isRefreshing && "animate-spin")}
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{REFRESH_TASKS_LABEL}</TooltipContent>
+    </Tooltip>
   );
 }
 
