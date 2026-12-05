@@ -538,6 +538,15 @@ export function isPermittedWorkspacePath(
   if (isWorkspaceOwner(principal)) return true;
 
   if (
+    canManageIntegrations(principal) &&
+    ((method === "GET" && path === "/api/v1/github-app/status") ||
+      (method === "POST" &&
+        (path === "/api/v1/github-app/install" ||
+          path === "/api/v1/github-app/reconcile")))
+  )
+    return true;
+
+  if (
     canManageMembers(principal) &&
     method === "POST" &&
     (path === "/api/v1/team/invites" ||

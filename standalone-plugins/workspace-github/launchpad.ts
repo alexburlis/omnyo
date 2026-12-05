@@ -77,7 +77,11 @@ export function triage(item: Item, viewer: string | null): Triage {
     return { group: "blocked", reason: "Blocked by branch rules" };
   }
 
-  if (item.pullMerge === "CLEAN" || item.pullMerge === "HAS_HOOKS") {
+  if (
+    (item.pullMerge === "CLEAN" || item.pullMerge === "HAS_HOOKS") &&
+    item.pullReview === "approved" &&
+    item.checks === "success"
+  ) {
     return {
       group: "ready",
       reason: item.pullReview === "approved" ? "Approved" : "Ready to merge",

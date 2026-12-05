@@ -1,8 +1,8 @@
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "../testing/plugin-host";
 import { expect, it } from "vitest";
 import plugin from "../server";
 
-it("runs GitHub CLI on the machine running Omnyo and reports when that machine is missing", async () => {
+it("preserves allowed personal GitHub on the primary host when the connection selector is omitted", async () => {
   const calls: string[] = [];
   let primaryHostId: string | null = null;
 

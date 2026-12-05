@@ -48,9 +48,15 @@ const RELAY_LOCAL_TAGS = [
   "0008_relay_server_team",
   "0009_relay_admin_role",
   "0010_relay_membership_identity",
+  "0011_relay_github_app",
 ];
 
 const RELAY_TABLES = [
+  "github_app_connection",
+  "github_app_delivery",
+  "github_app_installation",
+  "github_app_setup",
+  "github_app_token_issuance",
   "mailwerk_contact",
   "mailwerk_delivery",
   "relay_email_challenge",

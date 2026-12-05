@@ -113,6 +113,7 @@ import {
   withApexSecurityHeaders,
 } from "../gate/same-origin.js";
 import { listAccountServers } from "./servers.js";
+import { createGitHubAppRoutes } from "../github-app/routes.js";
 
 export const CONNECT_CODE_HEADER = "x-omnyo-connect-code";
 
@@ -1628,6 +1629,17 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     return { srv } as const;
   }
+
+  app.route(
+    "/",
+    createGitHubAppRoutes({
+      db: input.database.db,
+      auth,
+      appUrl: input.config.appUrl,
+      now,
+      authenticateServer: requireServerCredential,
+    }),
+  );
 
   app.get("/api/connect/team/members", async (c) => {
     const authSrv = await requireServerCredential(c);

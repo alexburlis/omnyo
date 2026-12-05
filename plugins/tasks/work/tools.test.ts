@@ -57,6 +57,19 @@ function setup() {
     },
   };
 
+  Object.assign(host.api.server, {
+    experimental_githubApp: {
+      status: async () => ({
+        connected: false,
+        repositories: [],
+        appSlug: null,
+        personalFallbackAllowed: true,
+      }),
+      issue: async () => {
+        throw new Error("No installation in local legacy fixture");
+      },
+    },
+  });
   const work = createWorkServer(host.api, store, { gh, now });
   registerWorkTools(host.api, store, { now, work });
 

@@ -9,6 +9,16 @@
       "source": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./github-app": {
+      "source": "./src/github-app.ts",
+      "types": "./src/github-app.ts",
+      "default": "./src/github-app.ts"
+    },
+    "./github-app-issuer": {
+      "source": "./src/github-app-issuer.ts",
+      "types": "./src/github-app-issuer.ts",
+      "default": "./src/github-app-issuer.ts"
     }
   },
   "types": "./src/index.ts",

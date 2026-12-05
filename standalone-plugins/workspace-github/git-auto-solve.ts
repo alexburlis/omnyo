@@ -1,24 +1,10 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
 
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/u);
-
-const pullRequestsSchema = z.array(
-  z.object({
-    number: z.number(),
-    url: z.url(),
-    headRefName: z.string(),
-    baseRefName: z.string(),
-    headRefOid: shaSchema,
-    isDraft: z.boolean(),
-    body: z.string(),
-    state: z.string(),
-  }),
-);
 
 const statusRollupItemSchema = z.object({
   conclusion: z.string().nullable().optional(),
@@ -26,20 +12,6 @@ const statusRollupItemSchema = z.object({
   state: z.string().nullable().optional(),
   name: z.string().nullable().optional(),
   context: z.string().nullable().optional(),
-});
-
-const mergePullSchema = z.object({
-  number: z.number().int(),
-  url: z.url(),
-  headRefOid: shaSchema,
-  headRefName: z.string(),
-  baseRefName: z.string(),
-  body: z.string(),
-  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
-  isDraft: z.boolean(),
-  mergeCommit: z.object({ oid: shaSchema }).nullable(),
-  createdAt: z.string(),
-  statusCheckRollup: z.array(statusRollupItemSchema).default([]),
 });
 
 export function runMarker(runId: string): string {
@@ -112,7 +84,7 @@ export function resolvePrTitle(
 export function assertSafeChangedFiles(files: readonly string[]): void {
   for (const name of files) {
     if (
-      (/^\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
+      (/(?:^|\/)\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
       /(?:^|\/)(?:id_rsa|id_ed25519)$|\.(?:p12|pfx|key)$/u.test(name)
     ) {
       throw new Error("Sensitive file cannot be included in an automatic PR");
@@ -142,7 +114,7 @@ export function assertSafeDiffContent(content: string): void {
   }
 }
 
-function githubRepoFromRemote(remote: string): string | null {
+export function githubRepoFromRemote(remote: string): string | null {
   const ssh = /^git@github\.com:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/u.exec(remote);
 
   if (ssh?.[1]) return ssh[1];
@@ -167,29 +139,19 @@ function githubRepoFromRemote(remote: string): string | null {
   }
 }
 
-function childEnvironment(): NodeJS.ProcessEnv {
+export function childEnvironment(): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {
     GIT_TERMINAL_PROMPT: "0",
     GH_PROMPT_DISABLED: "1",
     GCM_INTERACTIVE: "never",
     GH_HOST: "github.com",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_NO_REPLACE_OBJECTS: "1",
   };
 
-  for (const key of [
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "SSH_AUTH_SOCK",
-    "SystemRoot",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "PATHEXT",
-  ]) {
+  for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "PATHEXT"]) {
     if (process.env[key]) result[key] = process.env[key];
   }
 
@@ -201,19 +163,20 @@ type CommandExecution = {
   output: string;
 };
 
-async function execute(
+export async function execute(
   command: string,
   args: string[],
   cwd: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  environment?: NodeJS.ProcessEnv,
 ): Promise<CommandExecution> {
   signal?.throwIfAborted();
 
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd,
-      env: childEnvironment(),
+      env: environment ?? childEnvironment(),
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -283,8 +246,33 @@ async function execute(
   });
 }
 
+export function safeGitArgs(args: string[]): string[] {
+  return [
+    "--no-pager",
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"),
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.sshCommand=false",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "protocol.file.allow=never",
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "commit.gpgSign=false",
+    "-c",
+    "tag.gpgSign=false",
+    ...args,
+  ];
+}
+
 async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
-  const result = await execute("git", args, cwd, 60_000, signal);
+  const result = await execute("git", safeGitArgs(args), cwd, 60_000, signal);
 
   if (result.exitCode !== 0) {
     const detail = result.output.trim().slice(0, 300);
@@ -292,6 +280,43 @@ async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promis
   }
 
   return result.output.trim();
+}
+
+async function disabledFilterArgs(path: string, signal?: AbortSignal): Promise<string[]> {
+  const filters = await execute(
+    "git",
+    safeGitArgs([
+      "config",
+      "--null",
+      "--name-only",
+      "--get-regexp",
+      "^filter\\..*\\.(clean|smudge|process|required)$",
+    ]),
+    path,
+    15_000,
+    signal,
+  );
+
+  if (filters.exitCode !== 0 && filters.exitCode !== 1)
+    throw new Error("Cannot inspect checkout filter configuration");
+
+  const prefixes = new Set(
+    filters.output
+      .split("\0")
+      .filter(Boolean)
+      .map((key) => key.slice(0, key.lastIndexOf("."))),
+  );
+
+  return [...prefixes].flatMap((prefix) => [
+    "-c",
+    `${prefix}.process=`,
+    "-c",
+    `${prefix}.smudge=`,
+    "-c",
+    `${prefix}.clean=`,
+    "-c",
+    `${prefix}.required=false`,
+  ]);
 }
 
 async function resolveDefaultBaseBranch(
@@ -305,7 +330,7 @@ async function resolveDefaultBaseBranch(
 
   const sym = await execute(
     "git",
-    ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+    safeGitArgs(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
     repoPath,
     15_000,
     signal,
@@ -318,7 +343,12 @@ async function resolveDefaultBaseBranch(
   for (const candidate of ["main", "master"]) {
     const probe = await execute(
       "git",
-      ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}^{commit}`],
+      safeGitArgs([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/remotes/origin/${candidate}^{commit}`,
+      ]),
       repoPath,
       15_000,
       signal,
@@ -329,7 +359,7 @@ async function resolveDefaultBaseBranch(
 
   const head = await execute(
     "git",
-    ["symbolic-ref", "--quiet", "--short", "HEAD"],
+    safeGitArgs(["symbolic-ref", "--quiet", "--short", "HEAD"]),
     repoPath,
     15_000,
     signal,
@@ -346,6 +376,7 @@ export async function prepareWorktree(input: {
   branch: string;
   baseBranch: string;
   expectedRepository: string;
+  expectedBaseSha?: string;
   signal?: AbortSignal;
 }): Promise<{ path: string; branch: string; baseBranch: string; baseSha: string }> {
   const repoPath = await realpath(input.sourcePath);
@@ -367,23 +398,42 @@ export async function prepareWorktree(input: {
   }
 
   const baseBranch = await resolveDefaultBaseBranch(repoPath, input.baseBranch, input.signal);
+  let baseSha: string;
 
-  const fetched = await execute(
-    "git",
-    ["fetch", "--no-tags", "origin", `refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
-    repoPath,
-    60_000,
-    input.signal,
-  );
+  if (input.expectedBaseSha) {
+    baseSha = shaSchema.parse(input.expectedBaseSha);
 
-  const refCandidate =
-    fetched.exitCode === 0
-      ? `refs/remotes/origin/${baseBranch}^{commit}`
-      : `${baseBranch}^{commit}`;
+    const available = await runGit(
+      repoPath,
+      ["rev-parse", "--verify", `${baseSha}^{commit}`],
+      input.signal,
+    );
 
-  const baseSha = shaSchema.parse(
-    await runGit(repoPath, ["rev-parse", "--verify", refCandidate], input.signal),
-  );
+    if (available !== baseSha)
+      throw new Error("The authorized base commit is not available in this checkout");
+  } else {
+    const fetched = await execute(
+      "git",
+      safeGitArgs([
+        "fetch",
+        "--no-tags",
+        "origin",
+        `refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`,
+      ]),
+      repoPath,
+      60_000,
+      input.signal,
+    );
+
+    const refCandidate =
+      fetched.exitCode === 0
+        ? `refs/remotes/origin/${baseBranch}^{commit}`
+        : `${baseBranch}^{commit}`;
+
+    baseSha = shaSchema.parse(
+      await runGit(repoPath, ["rev-parse", "--verify", refCandidate], input.signal),
+    );
+  }
 
   const exists = await lstat(input.worktreePath).then(
     () => true,
@@ -397,9 +447,13 @@ export async function prepareWorktree(input: {
   await mkdir(dirname(input.worktreePath), { recursive: true });
   await runGit(
     repoPath,
-    ["worktree", "add", "-b", input.branch, input.worktreePath, baseSha],
+    ["worktree", "add", "--no-checkout", "-b", input.branch, input.worktreePath, baseSha],
     input.signal,
   );
+
+  const overrides = await disabledFilterArgs(input.worktreePath, input.signal);
+
+  await runGit(input.worktreePath, [...overrides, "reset", "--hard", baseSha], input.signal);
 
   return {
     path: await realpath(input.worktreePath),
@@ -430,6 +484,34 @@ export async function publishPr(input: {
   baseBranch: string;
   draft: boolean;
 }> {
+  const { PersonalGitHubPublisher } = await import("./personal-publisher.js");
+
+  return new PersonalGitHubPublisher().publish(input, await exportChange(input));
+}
+
+export function hasPositiveCheckRollup(
+  checks: readonly z.infer<typeof statusRollupItemSchema>[],
+): boolean {
+  return (
+    checks.length > 0 &&
+    checks.every(
+      (check) =>
+        (check.state ?? "").toUpperCase() === "SUCCESS" ||
+        ((check.status ?? "").toUpperCase() === "COMPLETED" &&
+          (check.conclusion ?? "").toUpperCase() === "SUCCESS"),
+    )
+  );
+}
+
+export async function exportChange(input: {
+  path: string;
+  repository: string;
+  baseSha: string;
+  head: string;
+  branch: string;
+  allowWorkflowEdits: boolean;
+  signal?: AbortSignal;
+}): Promise<{ patch: string; subject: string; timestamp: string; commitObject: string }> {
   shaSchema.parse(input.baseSha);
   shaSchema.parse(input.head);
 
@@ -437,24 +519,12 @@ export async function publishPr(input: {
     await runGit(input.path, ["remote", "get-url", "origin"], input.signal),
   );
 
-  if (!remote || remote.toLowerCase() !== input.repository.toLowerCase()) {
-    throw new Error("Publication repository does not match origin remote");
-  }
-
   if (
+    remote?.toLowerCase() !== input.repository.toLowerCase() ||
     (await runGit(input.path, ["rev-parse", "HEAD"], input.signal)) !== input.head ||
-    (await runGit(input.path, ["branch", "--show-current"], input.signal)) !== input.branch ||
-    (await runGit(input.path, ["status", "--porcelain", "--untracked-files=all"], input.signal))
+    (await runGit(input.path, ["branch", "--show-current"], input.signal)) !== input.branch
   ) {
-    throw new Error("Worktree state changed or has uncommitted files before PR publication");
-  }
-
-  if (
-    !input.branch.startsWith("github/auto-") ||
-    input.branch === input.baseBranch ||
-    !hasRunMarker(input.body, input.runId)
-  ) {
-    throw new Error("Publication branch or run marker is invalid");
+    throw new Error("Source change no longer matches the reviewed repository and head");
   }
 
   await runGit(
@@ -464,158 +534,44 @@ export async function publishPr(input: {
   );
 
   const files = (
-    await runGit(input.path, ["diff", "--name-only", input.baseSha, input.head], input.signal)
+    await runGit(
+      input.path,
+      ["diff", "--no-ext-diff", "--no-textconv", "--name-only", input.baseSha, input.head],
+      input.signal,
+    )
   )
     .split("\n")
     .filter(Boolean);
 
   if (!files.length) throw new Error("No committed changes found for pull request");
-
   assertSafeChangedFiles(files);
   assertWorkflowPolicy(files, input.allowWorkflowEdits);
 
-  const diff = await runGit(
+  const patch = await runGit(
     input.path,
-    ["diff", "--no-ext-diff", "--no-color", input.baseSha, input.head],
+    ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", input.baseSha, input.head],
     input.signal,
   );
 
-  assertSafeDiffContent(diff);
-  assertSafeDiffContent(input.body);
+  assertSafeDiffContent(patch);
 
-  const guarded = applyLargeDiffGuard(files, input.draft, input.body);
-  let commitSubject = "";
-
-  try {
-    commitSubject = (
-      await runGit(input.path, ["log", "-1", "--format=%s", input.head], input.signal)
-    ).trim();
-  } catch {
-    // Fall back to supplied title if git log lookup fails
-  }
-
-  const effectiveTitle = resolvePrTitle(
-    input.title,
-    commitSubject,
-    input.allowWorkflowEdits && input.title.includes("[CI Config]"),
-  );
-
-  const readPulls = async () => {
-    const result = await execute(
-      "gh",
-      [
-        "pr",
-        "list",
-        "--repo",
-        input.repository,
-        "--head",
-        input.branch,
-        "--state",
-        "all",
-        "--json",
-        "number,url,headRefName,baseRefName,headRefOid,isDraft,body,state",
-      ],
-      input.path,
-      60_000,
-      input.signal,
-    );
-
-    if (result.exitCode !== 0) throw new Error("Cannot inspect existing pull requests");
-
-    return pullRequestsSchema.parse(JSON.parse(result.output));
-  };
-
-  const existing = await readPulls();
-
-  if (existing.some((item) => !hasRunMarker(item.body, input.runId))) {
-    throw new Error("A different owner already has a pull request for this branch");
-  }
-
-  if (existing.some((item) => item.state !== "OPEN")) {
-    throw new Error("The existing pull request was closed; owner action is required");
-  }
-
-  await runGit(
+  const commit = await execute(
+    "git",
+    safeGitArgs(["cat-file", "commit", input.head]),
     input.path,
-    ["push", "origin", `${input.head}:refs/heads/${input.branch}`],
+    15_000,
     input.signal,
   );
 
-  const remoteHead = (
-    await runGit(
-      input.path,
-      ["ls-remote", "--heads", "origin", `refs/heads/${input.branch}`],
-      input.signal,
-    )
-  ).split(/\s/u)[0];
-
-  if (remoteHead !== input.head) {
-    throw new Error("The remote fix ref did not match the verified commit");
-  }
-
-  if (!existing.length) {
-    const scratch = await mkdtemp(join(tmpdir(), "omnyo-github-pr-"));
-
-    try {
-      const bodyFile = join(scratch, "body.md");
-      await writeFile(bodyFile, guarded.body, { mode: 0o600 });
-
-      const createArgs = [
-        "pr",
-        "create",
-        "--repo",
-        input.repository,
-        "--head",
-        input.branch,
-        "--base",
-        input.baseBranch,
-        "--title",
-        effectiveTitle.slice(0, 200),
-        "--body-file",
-        bodyFile,
-      ];
-
-      if (guarded.draft) createArgs.push("--draft");
-
-      const created = await execute("gh", createArgs, input.path, 60_000, input.signal);
-
-      if (created.exitCode !== 0) {
-        const recovered = await readPulls();
-
-        if (!recovered.length) {
-          throw new Error(
-            guarded.draft
-              ? "Fix branch pushed; draft PR creation needs a retry"
-              : "Fix branch pushed; PR creation needs a retry",
-          );
-        }
-      }
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
-  }
-
-  const pulls = await readPulls();
-  const pr = pulls.find((item) => hasRunMarker(item.body, input.runId));
-
-  if (
-    !pr ||
-    pr.headRefOid !== input.head ||
-    pr.headRefName !== input.branch ||
-    pr.baseRefName !== input.baseBranch ||
-    pr.isDraft !== guarded.draft ||
-    pr.state !== "OPEN"
-  ) {
-    throw new Error("Pull request readback did not match the verified target");
-  }
+  if (commit.exitCode !== 0 || Buffer.byteLength(commit.output) > 128 * 1024)
+    throw new Error("Cannot export the reviewed commit object");
+  assertSafeDiffContent(commit.output);
 
   return {
-    url: pr.url,
-    number: pr.number,
-    head: input.head,
-    branch: input.branch,
-    baseBranch: input.baseBranch,
-    draft: guarded.draft,
+    patch,
+    commitObject: commit.output,
+    subject: await runGit(input.path, ["log", "-1", "--format=%s", input.head], input.signal),
+    timestamp: await runGit(input.path, ["log", "-1", "--format=%cI", input.head], input.signal),
   };
 }
 
@@ -636,189 +592,9 @@ export async function mergePr(input: {
   prUrl: string;
   reason: string | null;
 }> {
-  const remote = githubRepoFromRemote(
-    await runGit(input.path, ["remote", "get-url", "origin"], input.signal),
-  );
+  const { PersonalGitHubPublisher } = await import("./personal-publisher.js");
 
-  if (!remote || remote.toLowerCase() !== input.repository.toLowerCase()) {
-    throw new Error("Merge repository does not match configuration");
-  }
-
-  if (!input.branch.startsWith("github/auto-") || input.branch === input.baseBranch) {
-    throw new Error("Invalid GitHub repair branch for auto-merge");
-  }
-
-  const read = async () => {
-    const res = await execute(
-      "gh",
-      [
-        "pr",
-        "view",
-        String(input.prNumber),
-        "--repo",
-        input.repository,
-        "--json",
-        "number,url,headRefOid,headRefName,baseRefName,body,state,isDraft,mergeCommit,createdAt,statusCheckRollup",
-      ],
-      input.path,
-      60_000,
-      input.signal,
-    );
-
-    if (res.exitCode !== 0) throw new Error("Cannot inspect pull request for merge");
-
-    return mergePullSchema.parse(JSON.parse(res.output));
-  };
-
-  let pull = await read();
-
-  if (
-    pull.number !== input.prNumber ||
-    pull.headRefOid !== input.head ||
-    pull.headRefName !== input.branch ||
-    pull.baseRefName !== input.baseBranch ||
-    !hasRunMarker(pull.body, input.runId)
-  ) {
-    throw new Error("Pull request identity does not match the owned auto-solve repair");
-  }
-
-  if (pull.state === "MERGED") {
-    if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
-
-    return {
-      status: "merged",
-      head: input.head,
-      mergeCommit: pull.mergeCommit.oid,
-      prUrl: pull.url,
-      reason: null,
-    };
-  }
-
-  if (pull.state === "CLOSED") {
-    return {
-      status: "blocked",
-      head: input.head,
-      mergeCommit: null,
-      prUrl: pull.url,
-      reason: "Pull request was closed externally",
-    };
-  }
-
-  if (pull.isDraft) {
-    const ready = await execute(
-      "gh",
-      ["pr", "ready", String(input.prNumber), "--repo", input.repository],
-      input.path,
-      60_000,
-      input.signal,
-    );
-
-    if (ready.exitCode !== 0) throw new Error("Could not mark draft pull request ready for review");
-    pull = await read();
-  }
-
-  const failedCheck = pull.statusCheckRollup.find((item) => {
-    const conclusion = (item.conclusion ?? "").toUpperCase();
-    const state = (item.state ?? "").toUpperCase();
-
-    return (
-      ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(
-        conclusion,
-      ) || ["FAILURE", "ERROR"].includes(state)
-    );
-  });
-
-  if (failedCheck) {
-    const label = failedCheck.name ?? failedCheck.context ?? "CI check";
-
-    return {
-      status: "checks-failed",
-      head: input.head,
-      mergeCommit: null,
-      prUrl: pull.url,
-      reason: `Pull request check failed: ${label}`,
-    };
-  }
-
-  const pendingCheck = pull.statusCheckRollup.find((item) => {
-    const status = (item.status ?? "").toUpperCase();
-    const conclusion = (item.conclusion ?? "").toUpperCase();
-    const state = (item.state ?? "").toUpperCase();
-
-    return (
-      ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"].includes(status) ||
-      state === "PENDING" ||
-      (status === "" && conclusion === "" && state === "")
-    );
-  });
-
-  const createdMs = Date.parse(pull.createdAt);
-
-  if (
-    pendingCheck ||
-    (pull.statusCheckRollup.length === 0 &&
-      Number.isFinite(createdMs) &&
-      Date.now() - createdMs < 180_000)
-  ) {
-    return {
-      status: "pending",
-      head: input.head,
-      mergeCommit: null,
-      prUrl: pull.url,
-      reason: "Waiting for CI checks to finish",
-    };
-  }
-
-  const mergeRes = await execute(
-    "gh",
-    [
-      "pr",
-      "merge",
-      String(input.prNumber),
-      "--repo",
-      input.repository,
-      `--${input.mergeMethod}`,
-      "--match-head-commit",
-      input.head,
-    ],
-    input.path,
-    60_000,
-    input.signal,
-  );
-
-  pull = await read();
-
-  if (pull.state === "MERGED") {
-    if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
-
-    return {
-      status: "merged",
-      head: input.head,
-      mergeCommit: pull.mergeCommit.oid,
-      prUrl: pull.url,
-      reason: null,
-    };
-  }
-
-  const detail = mergeRes.output.trim();
-
-  if (/(?:pending|in progress|checks|review|not mergeable)/iu.test(detail)) {
-    return {
-      status: "pending",
-      head: input.head,
-      mergeCommit: null,
-      prUrl: pull.url,
-      reason: detail.slice(0, 400) || "Waiting for branch protection requirements",
-    };
-  }
-
-  return {
-    status: "blocked",
-    head: input.head,
-    mergeCommit: null,
-    prUrl: pull.url,
-    reason: detail.slice(0, 400) || "Pull request could not be merged",
-  };
+  return new PersonalGitHubPublisher().merge(input);
 }
 
 export async function cleanupWorktree(input: {
@@ -857,7 +633,16 @@ export async function cleanupWorktree(input: {
 
   if (!input.forceDiscard) {
     if (
-      await runGit(input.path, ["status", "--porcelain", "--untracked-files=all"], input.signal)
+      await runGit(
+        input.path,
+        [
+          ...(await disabledFilterArgs(input.path, input.signal)),
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+        ],
+        input.signal,
+      )
     ) {
       throw new Error("Worktree contains uncommitted or untracked content");
     }
@@ -876,10 +661,16 @@ export async function cleanupWorktree(input: {
 
   await experimental_killProcessesWithCwdUnder({ directories: [input.path] });
   await runGit(input.sourcePath, ["worktree", "remove", "--force", input.path], input.signal);
-  await execute("git", ["worktree", "prune"], input.sourcePath, 30_000, input.signal);
+  await execute("git", safeGitArgs(["worktree", "prune"]), input.sourcePath, 30_000, input.signal);
 
   if (input.forceDiscard && input.branch.startsWith("github/auto-")) {
-    await execute("git", ["branch", "-D", input.branch], input.sourcePath, 30_000, input.signal);
+    await execute(
+      "git",
+      safeGitArgs(["branch", "-D", input.branch]),
+      input.sourcePath,
+      30_000,
+      input.signal,
+    );
   }
 
   if (

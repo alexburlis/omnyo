@@ -49,3 +49,5 @@ export {
   threadAttachmentsResponseSchema,
   type ThreadAttachmentsResponse,
 } from "./api/thread-attachments.js";
+
+export * from "./github-app.js";

@@ -2854,7 +2854,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const stopping = new AbortController();
 
+    const githubApp = deps.githubApp?.forPlugin(row.id, row.source);
+
     const handle = createPluginApi({
+      ...(githubApp && { githubApp }),
       pluginId: row.id,
       logger: deps.logger,
       db: deps.db,

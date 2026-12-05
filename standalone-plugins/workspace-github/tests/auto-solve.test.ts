@@ -1,5 +1,6 @@
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { createFakePluginHost } from "../testing/plugin-host";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseTriggers, type GithubAutoSolveInvocation } from "../auto-solve.js";
 import {
@@ -81,6 +82,7 @@ it("enforces workflow file edits and secret file policies in git-auto-solve guar
 
   expect(() => assertSafeChangedFiles([".env.example", "src/app.ts"])).not.toThrow();
   expect(() => assertSafeChangedFiles([".env.local"])).toThrow("Sensitive file");
+  expect(() => assertSafeChangedFiles(["nested/.env.local"])).toThrow("Sensitive file");
   expect(() => assertSafeChangedFiles(["keys/id_ed25519"])).toThrow("Sensitive file");
 });
 
@@ -1084,6 +1086,113 @@ it("parses { path, display, isHash } inspect context and dedups same CI stream a
     });
     expect(smCalls.some((item) => item.method === "sm_instance_inspect")).toBe(true);
   } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("uses repository APIs for company CI and never falls back to personal notifications", async () => {
+  const endpoints: string[] = [];
+  const hostCalls: string[] = [];
+
+  const { api, harness } = createFakePluginHost({
+    sdk: {
+      projects: {
+        list: async () => [
+          {
+            id: "proj_app",
+            name: "App",
+            sources: [{ type: "local_path", hostId: "mac", path: "/work/app" }],
+          },
+        ],
+      },
+      hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+    },
+    experimental_callHostRpc: async (call) => {
+      hostCalls.push(call.method);
+
+      if (call.method === "autoSolveWorktreePath") return { path: "/work/isolated" };
+
+      if (call.method === "autoSolvePrepareWorktree") {
+        const prepared = discoveryContract.autoSolvePrepareWorktree.input.parse(call.input);
+        expect(prepared.expectedBaseSha).toBe("a".repeat(40));
+        expect(prepared.baseBranch).toBe("main");
+
+        return {
+          path: "/work/isolated",
+          branch: prepared.branch,
+          baseBranch: "main",
+          baseSha: prepared.expectedBaseSha,
+        };
+      }
+
+      if (call.method === "discover")
+        return { repos: [{ repo: "acme/app", path: "/work/app" }], problems: [] };
+      throw new Error("Personal host access is forbidden in this company workflow");
+    },
+  });
+
+  Object.defineProperty(api.server, "experimental_githubApp", {
+    value: {
+      status: async () => ({
+        connected: true,
+        repositories: ["acme/app"],
+        appSlug: "company-bot",
+        personalFallbackAllowed: false,
+      }),
+      issue: async () => ({
+        token: randomBytes(24).toString("hex"),
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        appId: "10",
+        appSlug: "company-bot",
+      }),
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      endpoints.push(url);
+
+      if (url.includes("/git/ref/heads/"))
+        return Response.json({ object: { sha: "a".repeat(40) } });
+
+      return Response.json(
+        url.includes("actions/runs")
+          ? { workflow_runs: [] }
+          : { full_name: "acme/app", default_branch: "main" },
+      );
+    }),
+  );
+
+  try {
+    await plugin(api);
+    await harness.behavior.setSettings({ connection: "app" });
+    expect(
+      await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events")),
+    ).toMatchObject({ result: { outcome: "no-events" } });
+    expect(endpoints.some((endpoint) => endpoint.includes("actions/runs"))).toBe(true);
+    expect(endpoints.some((endpoint) => endpoint.includes("notifications"))).toBe(false);
+    expect(hostCalls).not.toContain("gh");
+    expect(
+      await harness.behavior.callRpc(
+        "autoSolveStart",
+        baseInvocation("prepare-worktree", {
+          runId: "ghas_company",
+          githubRepository: "acme/app",
+          targetHostId: "mac",
+          targetRepoPath: "/work/app",
+        }),
+      ),
+    ).toMatchObject({ result: { outcome: "ready", payload: { baseSha: "a".repeat(40) } } });
+    expect(
+      await harness.behavior.callRpc(
+        "autoSolveStart",
+        baseInvocation("check-events", { githubConnection: "personal" }),
+      ),
+    ).toMatchObject({ result: { type: "failed" } });
+    expect(hostCalls).not.toContain("gh");
+  } finally {
+    vi.unstubAllGlobals();
     await harness.lifecycle.dispose();
   }
 });

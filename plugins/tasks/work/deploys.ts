@@ -7,7 +7,15 @@ import type {
   WorkPullRequestRecord,
   WorkPrDeployRecord,
 } from "../db";
-import { ghFailureMessage, type GhFailure, type GhRunner } from "./github";
+import {
+  buildRepositoryQuery,
+  deploymentFields,
+  deploymentSourceFields,
+  environmentFields,
+  ghFailureMessage,
+  type GhFailure,
+  type GhRunner,
+} from "./github";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1_000;
 
@@ -83,9 +91,7 @@ async function queryRepository(
 ) {
   const [owner, name] = repoSchema.parse(repo).split("/");
 
-  const query = `query($owner: String!, $name: String!${environment === undefined ? "" : ", $env: String!"}) {
-    repository(owner: $owner, name: $name) { ${fields} }
-  }`;
+  const query = buildRepositoryQuery(fields, environment !== undefined);
 
   const args = [
     "api",
@@ -104,12 +110,6 @@ async function queryRepository(
 
   return result.ok ? parseRepository(result.stdout) : result;
 }
-
-const deploymentFields = `deployments(environments: [$env], last: 30, orderBy: { field: CREATED_AT, direction: ASC }) {
-  nodes { databaseId commitOid createdAt statuses(first: 10) { nodes { state createdAt environmentUrl } } }
-}`;
-
-const environmentFields = "environments(first: 50) { nodes { name } }";
 
 function parseDeployments(
   repository: unknown,
@@ -238,10 +238,7 @@ export async function checkDeploymentSource(
   const result = await queryRepository(
     runner,
     repo,
-    `${environmentFields}
-    deployments(environments: [$env], last: 1) {
-      nodes { createdAt statuses(first: 10) { nodes { state } } }
-    }`,
+    deploymentSourceFields,
     environment,
     signal,
   );
@@ -386,7 +383,7 @@ export async function checkDeploys(
 
     if (!Array.isArray(deployments)) {
       sourceError = deployFailureMessage(deployments.kind);
-      api.log.warn(deployments.message.slice(0, 200));
+      api.log.warn(deployFailureMessage(deployments.kind));
     }
 
     for (const pr of prs) {
@@ -444,7 +441,7 @@ export async function checkDeploys(
           if (typeof contains !== "boolean") {
             error = deployFailureMessage(contains.kind);
             sourceError = error;
-            api.log.warn(contains.message.slice(0, 200));
+            api.log.warn(deployFailureMessage(contains.kind));
             break;
           }
 

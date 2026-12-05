@@ -3,7 +3,7 @@ import { delimiter, join } from "node:path";
 import {
   createFakePluginHost as createSdkHost,
   type CreateFakePluginHostOptions,
-} from "@omnyo/plugin-sdk/testing";
+} from "./plugin-host";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import hostEntry from "../host";
 

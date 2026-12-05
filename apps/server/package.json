@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@omnyo/config": "workspace:*",
+    "@omnyo/connect-client": "workspace:*",
     "@omnyo/db": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",

@@ -35,8 +35,8 @@ it.each([
   [{ checks: "pending", pullMerge: "CLEAN" }, "waiting", "Checks running"],
   [{ pullMerge: "BEHIND", baseRef: "main" }, "blocked", "Behind main"],
   [{ pullMerge: "BLOCKED" }, "blocked", "Blocked by branch rules"],
-  [{ pullReview: "approved", pullMerge: "CLEAN" }, "ready", "Approved"],
-  [{ pullMerge: "HAS_HOOKS" }, "ready", "Ready to merge"],
+  [{ pullReview: "approved", pullMerge: "CLEAN", checks: "success" }, "ready", "Approved"],
+  [{ pullMerge: "HAS_HOOKS" }, "unknown", "GitHub has not computed mergeability yet"],
   [{ pullMerge: "UNKNOWN" }, "unknown", "GitHub has not computed mergeability yet"],
   [{}, "unknown", "GitHub has not computed mergeability yet"],
   [{ state: "MERGED" }, "closed", "Merged"],
@@ -51,11 +51,19 @@ it.each([
 it("orders groups by attention and lists security updates first among ready pull requests", () => {
   const sections = groupItems(
     [
-      pull({ number: 1, pullMerge: "CLEAN", updatedAt: "2026-11-22T00:00:00Z" }),
+      pull({
+        number: 1,
+        pullMerge: "CLEAN",
+        pullReview: "approved",
+        checks: "success",
+        updatedAt: "2026-11-22T00:00:00Z",
+      }),
       pull({ number: 2, pullMerge: "BLOCKED", checks: "failure" }),
       pull({
         number: 3,
         pullMerge: "CLEAN",
+        pullReview: "approved",
+        checks: "success",
         labels: ["dependency-security"],
         updatedAt: "2026-11-01T00:00:00Z",
       }),

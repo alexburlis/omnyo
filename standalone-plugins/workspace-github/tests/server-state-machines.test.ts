@@ -1,4 +1,4 @@
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { createFakePluginHost } from "../testing/plugin-host";
 import { expect, it, vi } from "vitest";
 import hostEntry from "../host";
 import plugin, { githubRpcContract } from "../server";

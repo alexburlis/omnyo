@@ -21,6 +21,8 @@ import {
   requirePreview,
 } from "./services/previews/managed-previews.js";
 import { requireConnectedHostSession } from "./services/lib/entity-lookup.js";
+import { registerGitHubAppRoutes } from "./routes/github-app.js";
+import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
 import { registerPreviewRoutes } from "./routes/previews.js";
 import { registerInboxRoutes } from "./routes/inbox.js";
 import {
@@ -1984,7 +1986,10 @@ export function createApp(
     return next();
   });
 
+  const githubApp = createServerGitHubAppIntegration(deps);
+
   const pluginService = createPluginService({
+    githubApp,
     machineEnrollments: getMachineEnrollmentService(deps),
     db: deps.db,
     hub: deps.hub,
@@ -2261,6 +2266,7 @@ export function createApp(
   registerInboxRoutes(publicApi, deps);
   registerSystemRoutes(publicApi, deps, pluginService);
   registerTeamRoutes(publicApi, deps, pluginService);
+  registerGitHubAppRoutes(publicApi, githubApp);
   registerWebErrorReportingRoutes(publicApi, deps);
   registerBootRoutes(publicApi, {
     dataDir: deps.config.dataDir,

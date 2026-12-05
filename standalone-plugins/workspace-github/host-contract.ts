@@ -126,6 +126,10 @@ export const discoveryContract = defineRpcContract({
         branch: z.string().min(1),
         baseBranch: z.string(),
         expectedRepository: z.string().min(1),
+        expectedBaseSha: z
+          .string()
+          .regex(/^[a-f0-9]{40}$/)
+          .optional(),
       })
       .strict(),
     output: z
@@ -161,6 +165,26 @@ export const discoveryContract = defineRpcContract({
         branch: z.string(),
         baseBranch: z.string(),
         draft: z.boolean(),
+      })
+      .strict(),
+  },
+  autoSolveExportPatch: {
+    input: z
+      .object({
+        path: z.string().min(1),
+        repository: z.string().min(1),
+        baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+        head: z.string().regex(/^[a-f0-9]{40}$/),
+        branch: z.string().min(1),
+        allowWorkflowEdits: z.boolean(),
+      })
+      .strict(),
+    output: z
+      .object({
+        patch: z.string().max(4 * 1024 * 1024),
+        subject: z.string().max(4096),
+        timestamp: z.iso.datetime({ offset: true }),
+        commitObject: z.string().max(128 * 1024),
       })
       .strict(),
   },

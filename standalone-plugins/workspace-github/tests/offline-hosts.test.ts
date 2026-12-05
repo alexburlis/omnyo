@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeHostResponse } from "@omnyo/plugin-sdk/testing";
+import { makeHostResponse } from "../testing/plugin-host";
 import { expect, it } from "vitest";
 import plugin from "../server";
 import { createFakePluginHost, installFakeGh } from "../testing/fake-gh";

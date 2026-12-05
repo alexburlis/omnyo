@@ -8,7 +8,6 @@ import {
   type TasksApiStore,
 } from "../api";
 import type { workRpcMethods } from "../shared/contract";
-import type { WorkSession } from "../shared/work-contract";
 import {
   checkDeploymentSource,
   checkDeploys,
@@ -24,6 +23,7 @@ import {
 } from "./evidence";
 import {
   createGhRunner,
+  createWorkGitHubRunner,
   ghAuthStatus,
   parseGitHubPullRequestUrl,
   type GhRunner,
@@ -34,8 +34,6 @@ import {
   buildWorkLedger,
   buildWorkSummary,
 } from "./ledger";
-
-const AUTH_CACHE_MS = 10 * 60_000;
 
 const REFRESH_INTERVAL_MS = 30_000;
 
@@ -53,14 +51,11 @@ export function createWorkServer(
   store: TasksApiStore,
   deps: WorkDeps = defaultWorkDeps(),
 ) {
+  const gh = createWorkGitHubRunner(api, deps.gh);
   const loadedAt = deps.now().toISOString();
   let inFlight = false;
   let deploysInFlight = false;
   let lastRequestAt: number | null = null;
-
-  let auth:
-    | { checkedAt: number; pending: Promise<WorkSession["github"]> }
-    | undefined;
 
   function requireTask(taskId: string) {
     const task = store.tasks.getTask(taskId);
@@ -95,7 +90,7 @@ export function createWorkServer(
         ? await discoverChatPullRequests(api, store, signal, { now: clock })
         : new Map<string, string | null>();
 
-      for (const [id, cause] of await refreshPullRequests(store, deps.gh, {
+      for (const [id, cause] of await refreshPullRequests(store, gh, {
         now: clock,
         onlyTaskId: taskId,
         signal,
@@ -163,20 +158,8 @@ export function createWorkServer(
     });
   }
 
-  function authStatus() {
-    const now = deps.now();
-
-    if (!auth || now.getTime() - auth.checkedAt >= AUTH_CACHE_MS) {
-      auth = {
-        checkedAt: now.getTime(),
-        pending: ghAuthStatus(deps.gh).then((status) => ({
-          ...status,
-          checkedAt: now.toISOString(),
-        })),
-      };
-    }
-
-    return auth.pending;
+  async function authStatus() {
+    return { ...(await ghAuthStatus(gh)), checkedAt: deps.now().toISOString() };
   }
 
   const handlers = {
@@ -343,7 +326,7 @@ export function createWorkServer(
     },
     checkDeploySource({ repo, environment }, _actor, ctx) {
       return checkDeploymentSource(
-        deps.gh,
+        gh,
         repo,
         environment,
         ctx?.experimental_signal,
@@ -351,7 +334,7 @@ export function createWorkServer(
     },
     async listDeployEnvironments({ repo }, _actor, ctx) {
       const environments = await fetchEnvironments(
-        deps.gh,
+        gh,
         repo,
         ctx?.experimental_signal,
       );
@@ -409,7 +392,7 @@ export function createWorkServer(
         deploysInFlight = true;
 
         try {
-          await checkDeploys(api, store, deps.gh, { now: deps.now });
+          await checkDeploys(api, store, gh, { now: deps.now });
         } finally {
           deploysInFlight = false;
         }

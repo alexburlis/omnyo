@@ -1,3 +1,4 @@
+import { GitHubAppAccess, githubAppProvider } from "./github-app.js";
 import { triage } from "./launchpad.js";
 import { assertNever } from "./assert-never.js";
 import {
@@ -22,6 +23,7 @@ import {
   cliCommand,
   defineCli,
   type PluginApi,
+  type ExperimentalPluginRpcHandlerContext,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -953,6 +955,7 @@ async function fetchRepoItems(
   gh: GhRunner,
   repo: string,
   viewer: string,
+  company = false,
 ): Promise<{ repo: string; items: CachedItem[] }> {
   const [owner, name] = repoNameSchema.parse(repo).split("/");
 
@@ -962,7 +965,7 @@ async function fetchRepoItems(
     "--hostname",
     GH_HOST,
     "-f",
-    `query=${repositoryListsQuery}`,
+    `query=${company ? repositoryListsQuery.replaceAll("filterBy: {createdBy: $viewer}, ", "").replace(", $viewer: String!", "") : repositoryListsQuery}`,
     "-f",
     `owner=${owner}`,
     "-f",
@@ -1016,17 +1019,27 @@ async function fetchRepoItems(
         ...toItem(entry, "pr"),
         ...closedPullMeta(entry),
       })),
-    ].filter((item) => isVisibleItem(item, viewer, writable)),
+    ].filter((item) => company || isVisibleItem(item, viewer, writable)),
   };
 }
 
 export default async function plugin(api: PluginApi) {
+  const provider = githubAppProvider(api.server);
+  const githubApp = new GitHubAppAccess(provider);
   const savedExclusions = await api.storage.kv.get<string[]>("repo-exclusions");
 
   let exclusions =
     savedExclusions === undefined ? [] : z.array(repoNameSchema).parse(savedExclusions);
 
   const settings = api.settings.define({
+    connection: {
+      type: "string",
+      label: "GitHub connection",
+      description:
+        "Automatic prefers the workspace app; personal access requires server permission.",
+      default: "auto",
+      experimental_schema: z.enum(["auto", "app", "personal"]),
+    },
     extraRepos: {
       type: "string",
       label: "Extra repositories",
@@ -1050,6 +1063,24 @@ export default async function plugin(api: PluginApi) {
       description: "Where agent threads spawn for repos that are not attached to an Omnyo project.",
     },
   });
+
+  async function selectedConnection(): Promise<"app" | "personal"> {
+    const selector = (await settings.get()).connection;
+    const status = await githubApp.status();
+
+    if (selector === "personal") {
+      if (!status.personalFallbackAllowed)
+        throw new Error("Personal GitHub access is not authorized");
+
+      return "personal";
+    }
+
+    if (status.connected) return "app";
+
+    if (selector === "auto" && status.personalFallbackAllowed) return "personal";
+
+    throw new Error("Connect the workspace GitHub App");
+  }
 
   const lifetime = new AbortController();
   api.onDispose(() => lifetime.abort());
@@ -1139,6 +1170,27 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function gh(args: string[], timeoutMs = 30_000, signal?: AbortSignal): Promise<string> {
+    if (githubApp) {
+      const status = await githubApp.status();
+
+      if ((await selectedConnection()) === "app") {
+        if (!status.connected) throw new Error("GitHub App is not connected");
+
+        return githubApp.readGh(args, "workspace-github-read", signal);
+      }
+
+      if (!status.personalFallbackAllowed)
+        throw new Error("Personal GitHub access is not authorized");
+    }
+
+    return personalGh(args, timeoutMs, signal);
+  }
+
+  async function personalGh(
+    args: string[],
+    timeoutMs = 30_000,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const callSignal = combineSignals(signal);
     callSignal.throwIfAborted();
     const lookup = ghHostId();
@@ -1159,6 +1211,23 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function probeAuth(signal?: AbortSignal): Promise<void> {
+    if (githubApp) {
+      const status = await githubApp.status();
+
+      if ((await selectedConnection()) === "app") {
+        if (status.connected) {
+          ghAuthState = { kind: "ready" };
+
+          return;
+        }
+
+        throw needsConfiguration("Connect the workspace GitHub App");
+      }
+
+      if (!status.personalFallbackAllowed)
+        throw needsConfiguration("Connect the workspace GitHub App");
+    }
+
     const callSignal = combineSignals(signal);
     callSignal.throwIfAborted();
     const lookup = ghHostId();
@@ -1670,9 +1739,11 @@ export default async function plugin(api: PluginApi) {
   ]);
 
   const autoSolve = new GithubAutoSolve({
+    githubApp,
+    connectionMode: selectedConnection,
     api,
     db,
-    gh,
+    gh: personalGh,
     discoveryHost: discovery,
     getPrimaryHostId: () => ghHostId(),
     getRepoLocations: async () =>
@@ -1681,6 +1752,47 @@ export default async function plugin(api: PluginApi) {
       ),
     isExcludedRepo,
   });
+
+  function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext): GithubAutoSolve {
+    const caller = context.experimental_callerUser;
+
+    if (!caller) {
+      if (
+        context.experimental_caller.kind === "plugin" &&
+        context.experimental_caller.pluginId !== "state-machines"
+      )
+        throw new Error("Only State Machines may invoke unattended GitHub workflows");
+
+      return autoSolve;
+    }
+
+    const sdk: typeof api.sdk & {
+      forCaller?: (user: NonNullable<typeof caller>) => typeof api.sdk;
+    } = api.sdk;
+
+    if (!sdk.forCaller) {
+      if (caller.role !== "owner") throw new Error("Caller-scoped GitHub execution is unavailable");
+
+      return autoSolve;
+    }
+
+    const scopedApi: PluginApi = { ...api, sdk: sdk.forCaller(caller) };
+
+    return new GithubAutoSolve({
+      api: scopedApi,
+      db,
+      githubApp,
+      connectionMode: selectedConnection,
+      gh: personalGh,
+      discoveryHost: discovery,
+      getPrimaryHostId: () => ghHostId(),
+      getRepoLocations: async () =>
+        (await discoverCatalogSnapshot(false)).repoLocations.filter(
+          ({ repo }) => !isExcludedRepo(repo),
+        ),
+      isExcludedRepo,
+    });
+  }
 
   function parseStringArray(raw: string): string[] {
     return z.array(z.string()).parse(JSON.parse(raw));
@@ -2157,7 +2269,14 @@ export default async function plugin(api: PluginApi) {
           try {
             return {
               repo,
-              fetched: await fetchRepoItems((args) => gh(args, 30_000, runSignal), repo, viewer),
+              fetched: await fetchRepoItems(
+                (args) => gh(args, 30_000, runSignal),
+                repo,
+                viewer,
+                githubApp
+                  ? (await selectedConnection()) === "app" && (await githubApp.status()).connected
+                  : false,
+              ),
             };
           } catch (error) {
             return { repo, error };
@@ -2423,6 +2542,13 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function refreshViewer(signal?: AbortSignal): Promise<string> {
+    if (githubApp) {
+      const status = await githubApp.status();
+
+      if ((await selectedConnection()) === "app" && status.connected && status.appSlug)
+        return `${status.appSlug}[bot]`;
+    }
+
     const raw = await gh(["api", "user"], 15_000, signal);
     const login = ghLoginSchema.parse(JSON.parse(raw)).login;
 
@@ -3131,12 +3257,12 @@ export default async function plugin(api: PluginApi) {
       return { links: await listAllLinks() };
     },
 
-    async autoSolveAuthorize(input) {
-      return await autoSolve.authorize(input);
+    async autoSolveAuthorize(input, context) {
+      return await autoSolveForCaller(context).authorize(input);
     },
 
-    async autoSolveStart(input) {
-      return await autoSolve.start(input);
+    async autoSolveStart(input, context) {
+      return await autoSolveForCaller(context).start(input);
     },
 
     autoSolveInspect(input) {

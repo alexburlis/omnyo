@@ -1,4 +1,8 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import type { PullRequestSnapshot } from "../db/work-store";
 
@@ -43,7 +47,7 @@ function failure(kind: GhFailure["kind"]): GhFailure {
   return { ok: false, kind, message: ghFailureMessage(kind) };
 }
 
-export function createGhRunner(): GhRunner {
+export function createGhRunner(token?: string): GhRunner {
   let binary: Promise<string | GhFailure> | undefined;
 
   function execute(
@@ -62,15 +66,32 @@ export function createGhRunner(): GhRunner {
           timeout: options.timeoutMs ?? 30_000,
           maxBuffer: 16 * 1024 * 1024,
           windowsHide: true,
-          env: {
-            ...process.env,
-            GH_HOST: "github.com",
-            GH_PROMPT_DISABLED: "1",
-          },
+          env: token
+            ? {
+                PATH: process.env.PATH,
+                SystemRoot: process.env.SystemRoot,
+                ...(args[0] === "--version" ? {} : { GH_TOKEN: token }),
+                GH_CONFIG_DIR: join(tmpdir(), `omnyo-work-${randomUUID()}`),
+                GH_HOST: "github.com",
+                GH_PROMPT_DISABLED: "1",
+                GH_PAGER: "cat",
+              }
+            : {
+                ...process.env,
+                GH_HOST: "github.com",
+                GH_PROMPT_DISABLED: "1",
+              },
         },
         (error, stdout, stderr) => {
           if (!error) {
-            resolve({ ok: true, stdout: auth ? "" : stdout });
+            resolve({
+              ok: true,
+              stdout: auth
+                ? ""
+                : token
+                  ? stdout.split(token).join("[redacted]")
+                  : stdout,
+            });
 
             return;
           }
@@ -91,12 +112,8 @@ export function createGhRunner(): GhRunner {
           }
 
           resolve({
-            ok: false,
-            kind,
-            message:
-              stderr.trim().split(/\r?\n/, 1)[0]?.slice(0, 200) ||
-              ghFailureMessage(kind),
-            stdout,
+            ...failure(kind),
+            ...(token ? {} : { stdout }),
           });
         },
       );
@@ -123,12 +140,191 @@ export function createGhRunner(): GhRunner {
 
   return {
     async run(args, options) {
+      if (token && !workReadScope(args)) return failure("http");
       binary ??= resolveBinary();
       const resolved = await binary;
 
       if (typeof resolved !== "string") return resolved;
 
       return execute(resolved, args, options);
+    },
+  };
+}
+
+export interface GitHubAppTokenProvider {
+  status(): Promise<{
+    connected: boolean;
+    repositories: string[];
+    appSlug: string | null;
+    personalFallbackAllowed: boolean;
+  }>;
+  issue(input: {
+    repository: string;
+    operation: "pr-read" | "deployments-read";
+    runId: string;
+  }): Promise<{
+    token: string;
+    expiresAt: string;
+    appId: string;
+    appSlug: string;
+  }>;
+}
+
+export const deploymentFields = `deployments(environments: [$env], last: 30, orderBy: { field: CREATED_AT, direction: ASC }) {
+  nodes { databaseId commitOid createdAt statuses(first: 10) { nodes { state createdAt environmentUrl } } }
+}`;
+
+export const environmentFields = "environments(first: 50) { nodes { name } }";
+
+export const deploymentSourceFields = `${environmentFields}
+    deployments(environments: [$env], last: 1) {
+      nodes { createdAt statuses(first: 10) { nodes { state } } }
+    }`;
+
+export function buildRepositoryQuery(
+  fields: string,
+  withEnvironment: boolean,
+): string {
+  return `query($owner: String!, $name: String!${withEnvironment ? ", $env: String!" : ""}) {
+    repository(owner: $owner, name: $name) { ${fields} }
+  }`;
+}
+
+function workReadScope(args: string[]): {
+  repository: string;
+  operation: "pr-read" | "deployments-read";
+} | null {
+  if (
+    args.length === 4 &&
+    args[0] === "api" &&
+    args[2] === "--jq" &&
+    args[3] === ".status"
+  ) {
+    const comparison =
+      /^repos\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/compare\/[a-fA-F0-9]+\.\.\.[a-fA-F0-9]+$/.exec(
+        args[1] ?? "",
+      );
+
+    return comparison?.[1] &&
+      !comparison[1].split("/").some((part) => part === "." || part === "..")
+      ? { repository: comparison[1], operation: "deployments-read" }
+      : null;
+  }
+
+  if (
+    (args.length !== 8 && args.length !== 10) ||
+    args[0] !== "api" ||
+    args[1] !== "graphql" ||
+    args[2] !== "-f" ||
+    args[4] !== "-f" ||
+    args[6] !== "-f"
+  )
+    return null;
+  const owner = /^owner=([A-Za-z0-9_.-]+)$/.exec(args[5] ?? "")?.[1];
+  const name = /^name=([A-Za-z0-9_.-]+)$/.exec(args[7] ?? "")?.[1];
+
+  if (
+    !owner ||
+    !name ||
+    [owner, name].some((part) => part === "." || part === "..")
+  )
+    return null;
+  const repository = `${owner}/${name}`;
+  const query = args[3]?.slice(6);
+
+  if (!args[3]?.startsWith("query=")) return null;
+
+  const numbers = [...(query ?? "").matchAll(/pr(\d+): pullRequest/g)].map(
+    (match) => Number(match[1]),
+  );
+
+  if (
+    args.length === 8 &&
+    numbers.length > 0 &&
+    numbers.length <= 25 &&
+    numbers.every((n) => Number.isSafeInteger(n) && n > 0) &&
+    query === buildPullRequestQuery(numbers)
+  )
+    return { repository, operation: "pr-read" };
+  const withEnvironment = args.length === 10;
+
+  if (
+    withEnvironment &&
+    (args[8] !== "-f" ||
+      !args[9]?.startsWith("env=") ||
+      !args[9].slice(4).trim() ||
+      args[9].slice(4).length > 255)
+  )
+    return null;
+
+  const fields = withEnvironment
+    ? [deploymentFields, deploymentSourceFields]
+    : [environmentFields];
+
+  return fields.some(
+    (field) => query === buildRepositoryQuery(field, withEnvironment),
+  )
+    ? { repository, operation: "deployments-read" }
+    : null;
+}
+
+export function createWorkGitHubRunner(
+  api: PluginApi,
+  legacy: GhRunner,
+): GhRunner {
+  const server: PluginApi["server"] & {
+    experimental_githubApp?: GitHubAppTokenProvider;
+  } = api.server;
+
+  const provider = server.experimental_githubApp;
+
+  return {
+    async run(args, options) {
+      const auth =
+        args.length === 4 &&
+        args.join(" ") === "auth status --hostname github.com";
+
+      const scope = workReadScope(args);
+
+      if (!auth && !scope) return failure("http");
+
+      if (!provider) return failure("signed_out");
+
+      try {
+        const status = await provider.status();
+
+        if (!status.connected) {
+          return status.personalFallbackAllowed
+            ? legacy.run(args, options)
+            : failure("signed_out");
+        }
+
+        if (auth) return { ok: true, stdout: "" };
+
+        if (
+          !scope ||
+          !status.repositories.some(
+            (repo) => repo.toLowerCase() === scope.repository.toLowerCase(),
+          )
+        )
+          return failure("http");
+
+        const grant = await provider.issue({
+          ...scope,
+          runId: `tasks-work-${randomUUID()}`,
+        });
+
+        if (
+          !grant.token ||
+          !Number.isFinite(Date.parse(grant.expiresAt)) ||
+          Date.parse(grant.expiresAt) <= Date.now()
+        )
+          return failure("signed_out");
+
+        return await createGhRunner(grant.token).run(args, options);
+      } catch {
+        return failure("http");
+      }
     },
   };
 }

@@ -776,6 +776,7 @@ function createStagedRegistrations<
 const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
+  githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
   logger: ServerLogger;
   db: DbConnection;
@@ -1536,7 +1537,27 @@ export function createPluginApi(options: {
     },
   };
 
+  const githubApp = options.githubApp;
+
   const server: PluginServerApi = {
+    ...(githubApp && {
+      experimental_githubApp: {
+        status: () => {
+          assertLive();
+
+          return githubApp.status();
+        },
+        issue: async (
+          request: import("@omnyo/server-contract").GitHubAppTokenRequest,
+        ) => {
+          assertLive();
+          const grant = await githubApp.issue(request);
+          assertLive();
+
+          return grant;
+        },
+      },
+    }),
     get experimental_appUrl(): string | null {
       assertLive();
 

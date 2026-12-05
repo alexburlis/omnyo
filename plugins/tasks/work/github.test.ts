@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPullRequestQuery,
   createGhRunner,
+  createWorkGitHubRunner,
+  type GitHubAppTokenProvider,
   fetchPullRequests,
   ghAuthStatus,
   ghFailureMessage,
@@ -427,4 +431,257 @@ describe("bounded gh runner", () => {
       ).toEqual({ status, message: ghFailureMessage(kind) });
     },
   );
+});
+
+describe("Work GitHub App boundary", () => {
+  function setup(provider?: GitHubAppTokenProvider) {
+    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
+
+    if (provider)
+      Object.assign(api.server, { experimental_githubApp: provider });
+
+    const legacy = {
+      run: vi.fn(async () => ({ ok: true as const, stdout: "legacy" })),
+    };
+
+    return { runner: createWorkGitHubRunner(api, legacy), legacy, harness };
+  }
+
+  function provider(
+    overrides: Partial<GitHubAppTokenProvider> = {},
+  ): GitHubAppTokenProvider {
+    return {
+      status: async () => ({
+        connected: true,
+        repositories: ["o/r"],
+        appSlug: "work-bot",
+        personalFallbackAllowed: false,
+      }),
+      issue: async () => ({
+        token: randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        appId: "123",
+        appSlug: "work-bot",
+      }),
+      ...overrides,
+    };
+  }
+
+  const args = [
+    "api",
+    "graphql",
+    "-f",
+    `query=${buildPullRequestQuery([9])}`,
+    "-f",
+    "owner=o",
+    "-f",
+    "name=r",
+  ];
+
+  it("fails closed without a provider or when provider status fails", async () => {
+    for (const app of [
+      undefined,
+      provider({
+        status: async () => {
+          throw new Error("private diagnostic");
+        },
+      }),
+    ]) {
+      const { runner, legacy, harness } = setup(app);
+      expect((await runner.run(args, {})).ok).toBe(false);
+      expect(legacy.run).not.toHaveBeenCalled();
+      await harness.dispose();
+    }
+  });
+
+  it("allows only explicitly authorized local legacy fallback", async () => {
+    for (const allowed of [true, false]) {
+      const { runner, legacy, harness } = setup(
+        provider({
+          status: async () => ({
+            connected: false,
+            repositories: [],
+            appSlug: null,
+            personalFallbackAllowed: allowed,
+          }),
+        }),
+      );
+
+      expect((await runner.run(args, {})).ok).toBe(allowed);
+      expect(legacy.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      await harness.dispose();
+    }
+  });
+
+  it("reports App status without executing gh or issuing a token and observes disconnection", async () => {
+    let connected = true;
+    const issue = vi.fn(provider().issue);
+
+    const { runner, legacy, harness } = setup(
+      provider({
+        issue,
+        status: async () => ({
+          connected,
+          repositories: ["o/r"],
+          appSlug: "work-bot",
+          personalFallbackAllowed: false,
+        }),
+      }),
+    );
+
+    expect(await ghAuthStatus(runner)).toEqual({
+      status: "ready",
+      message: null,
+    });
+    connected = false;
+    expect((await ghAuthStatus(runner)).status).toBe("gh_signed_out");
+    expect(issue).not.toHaveBeenCalled();
+    expect(legacy.run).not.toHaveBeenCalled();
+    await harness.dispose();
+  });
+
+  it("rejects unselected repositories and arbitrary commands before issuing", async () => {
+    const issue = vi.fn(provider().issue);
+    const { runner, legacy, harness } = setup(provider({ issue }));
+
+    for (const command of [
+      ["api", "user"],
+      ["auth", "token"],
+      ["pr", "merge", "9"],
+      [...args.slice(0, 7), "name=other"],
+      [...args, "--method", "POST"],
+      [
+        "api",
+        "graphql",
+        "-f",
+        "query=mutation { dangerous }",
+        ...args.slice(4),
+      ],
+    ])
+      expect((await runner.run(command, {})).ok).toBe(false);
+    expect(issue).not.toHaveBeenCalled();
+    expect(legacy.run).not.toHaveBeenCalled();
+    await harness.dispose();
+  });
+
+  it("never falls back after issuance failure or an expired grant", async () => {
+    for (const issue of [
+      async () => {
+        throw new Error("private diagnostic");
+      },
+      async () => ({
+        token: randomUUID(),
+        expiresAt: new Date(0).toISOString(),
+        appId: "123",
+        appSlug: "work-bot",
+      }),
+    ]) {
+      const { runner, legacy, harness } = setup(provider({ issue }));
+      const result = await runner.run(args, {});
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("private diagnostic");
+      expect(legacy.run).not.toHaveBeenCalled();
+      await harness.dispose();
+    }
+  });
+
+  it("issues scoped short-lived authority into only the fixed child command", async () => {
+    const token = randomUUID();
+
+    const issue = vi.fn(
+      async (_input: Parameters<GitHubAppTokenProvider["issue"]>[0]) => ({
+        token,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        appId: "123",
+        appSlug: "work-bot",
+      }),
+    );
+
+    execute.mockImplementation(
+      (
+        _file: string,
+        childArgs: string[],
+        _options: unknown,
+        callback: (error: null, stdout: string, stderr: string) => void,
+      ) =>
+        callback(
+          null,
+          childArgs[0] === "--version" ? "version" : `output ${token}`,
+          "",
+        ),
+    );
+    const { runner, legacy, harness } = setup(provider({ issue }));
+    const result = await runner.run(args, {});
+    expect(issue).toHaveBeenCalledWith({
+      repository: "o/r",
+      operation: "pr-read",
+      runId: expect.stringMatching(/^tasks-work-/),
+    });
+    expect(result).toEqual({ ok: true, stdout: "output [redacted]" });
+    const command = execute.mock.calls.find((call) => call[1][0] === "api");
+    expect(command?.[1]).toEqual(args);
+    expect(command?.[1].join(" ")).not.toContain(token);
+    expect(command?.[2].env).toMatchObject({
+      GH_TOKEN: token,
+      GH_HOST: "github.com",
+    });
+    expect(command?.[2].env.HOME).toBeUndefined();
+    expect(command?.[2].env.SSH_AUTH_SOCK).toBeUndefined();
+    expect(command?.[2].env.GITHUB_TOKEN).toBeUndefined();
+    execute.mockImplementation(
+      (
+        _file: string,
+        childArgs: string[],
+        _options: unknown,
+        callback: (error: Error | null, stdout: string, stderr: string) => void,
+      ) =>
+        childArgs[0] === "--version"
+          ? callback(null, "version", "")
+          : callback(
+              Object.assign(new Error("failed"), { code: 1 }),
+              token,
+              token,
+            ),
+    );
+    const failure = await runner.run(args, {});
+    expect(failure.ok).toBe(false);
+    expect(JSON.stringify(failure)).not.toContain(token);
+    expect(legacy.run).not.toHaveBeenCalled();
+    await harness.dispose();
+  });
+
+  it("uses deployments-read authority for environment, deployment and ancestry reads", async () => {
+    const {
+      fetchEnvironments,
+      fetchDeployments,
+      checkDeploymentSource,
+      commitContains,
+    } = await import("./deploys");
+
+    const issue = vi.fn(provider().issue);
+    execute.mockImplementation(
+      (
+        _file: string,
+        _args: string[],
+        _options: unknown,
+        callback: (error: null, stdout: string, stderr: string) => void,
+      ) => callback(null, "{}", ""),
+    );
+    const { runner, harness } = setup(provider({ issue }));
+    await fetchEnvironments(runner, "o/r");
+    await fetchDeployments(runner, "o/r", "production");
+    await checkDeploymentSource(runner, "o/r", "production");
+    await commitContains(runner, "o/r", "abc", "def");
+    expect(issue).toHaveBeenCalledTimes(4);
+    expect(
+      issue.mock.calls.every(
+        ([input]) =>
+          input.operation === "deployments-read" && input.repository === "o/r",
+      ),
+    ).toBe(true);
+    expect(new Set(issue.mock.calls.map(([input]) => input.runId)).size).toBe(
+      4,
+    );
+    await harness.dispose();
+  });
 });

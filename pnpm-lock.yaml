@@ -1048,6 +1048,9 @@ importers:
       '@omnyo/process-utils':
         specifier: workspace:*
         version: link:../../packages/process-utils
+      '@omnyo/server-contract':
+        specifier: workspace:*
+        version: link:../../packages/server-contract
       '@omnyo/tunnel-contract':
         specifier: workspace:*
         version: link:../../packages/tunnel-contract
@@ -1121,6 +1124,9 @@ importers:
       '@omnyo/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@omnyo/connect-client':
+        specifier: workspace:*
+        version: link:../../packages/connect-client
       '@omnyo/db':
         specifier: workspace:*
         version: link:../../packages/db

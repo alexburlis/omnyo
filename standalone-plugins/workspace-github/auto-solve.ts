@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExperimentalHostClient, PluginApi } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import type { GitHubAppAccess } from "./github-app.js";
 import { hasRunMarker, runMarker, streamMarker } from "./git-auto-solve.js";
 import type { discoveryContract } from "./host-contract.js";
 
@@ -482,6 +483,8 @@ type RpcInput = Parameters<PluginApi["sdk"]["plugins"]["callRpc"]>[0]["input"];
 
 export interface GithubAutoSolveDeps {
   api: PluginApi;
+  githubApp?: GitHubAppAccess;
+  connectionMode?(): Promise<"app" | "personal">;
   db: Database.Database;
   gh(args: string[], timeoutMs?: number): Promise<string>;
   discoveryHost: ExperimentalHostClient<typeof discoveryContract>;
@@ -492,6 +495,42 @@ export interface GithubAutoSolveDeps {
 
 export class GithubAutoSolve {
   constructor(private readonly deps: GithubAutoSolveDeps) {}
+
+  private async connection(invocation: GithubAutoSolveInvocation): Promise<"app" | "personal"> {
+    if (!this.deps.githubApp) throw new Error("The trusted GitHub App provider is unavailable");
+    const status = await this.deps.githubApp.status();
+    const connection = invocation.context.githubConnection ?? (await this.deps.connectionMode?.());
+
+    if (connection === "personal") {
+      if (!status.personalFallbackAllowed)
+        throw new Error("Personal GitHub access is not authorized");
+
+      return "personal";
+    }
+
+    if (connection !== undefined && connection !== "app")
+      throw new Error("Unknown GitHub connection");
+
+    if (!status.connected)
+      throw new Error("Connect a GitHub App or explicitly choose an allowed personal connection");
+
+    return "app";
+  }
+
+  private async gh(
+    invocation: GithubAutoSolveInvocation,
+    args: string[],
+    timeoutMs?: number,
+  ): Promise<string> {
+    if ((await this.connection(invocation)) === "app" && this.deps.githubApp) {
+      return this.deps.githubApp.read(
+        args,
+        stringField.parse(invocation.context.runId) || invocation.instanceId,
+      );
+    }
+
+    return this.deps.gh(args, timeoutMs);
+  }
 
   private async callSm<Result>(
     method: string,
@@ -536,6 +575,7 @@ export class GithubAutoSolve {
 
   async authorize(invocation: GithubAutoSolveInvocation) {
     const config = readConfig(invocation.context);
+    await this.connection(invocation);
 
     if (
       invocation.operation === "check-events" ||
@@ -586,7 +626,11 @@ export class GithubAutoSolve {
     }
 
     if (invocation.operation === "triage-github") {
-      if (config.markNotificationRead === "never") return { allowed: false };
+      if (
+        (await this.connection(invocation)) !== "personal" ||
+        config.markNotificationRead === "never"
+      )
+        return { allowed: false };
 
       return {
         allowed: true,
@@ -646,6 +690,10 @@ export class GithubAutoSolve {
       this.saveStep(invocation, obs, logs.join("\n"));
 
     try {
+      const authorization = await this.authorize(invocation);
+
+      if (!authorization.allowed) return finish(stepFailed("Workflow operation is not authorized"));
+
       switch (invocation.operation) {
         case "check-events":
           return finish(await this.runCheckEvents(invocation, logs));
@@ -743,6 +791,7 @@ export class GithubAutoSolve {
   }
 
   private async findOpenBotPull(
+    invocation: GithubAutoSolveInvocation,
     repo: string,
     baseBranch: string,
     streamKey: string | null,
@@ -753,7 +802,8 @@ export class GithubAutoSolve {
 
     if (!pulls) {
       try {
-        const raw = await this.deps.gh(
+        const raw = await this.gh(
+          invocation,
           [
             "api",
             `repos/${repo}/pulls?state=open&base=${encodeURIComponent(baseBranch)}&per_page=30`,
@@ -762,7 +812,9 @@ export class GithubAutoSolve {
         );
 
         pulls = z.array(openPullSchema).parse(JSON.parse(raw));
-      } catch {
+      } catch (error) {
+        if ((await this.connection(invocation)) === "app") throw error;
+
         pulls = [];
       }
 
@@ -874,7 +926,16 @@ export class GithubAutoSolve {
         .filter(Boolean),
     );
 
+    const connection = await this.connection(invocation);
+
+    const installed =
+      connection === "app"
+        ? (await this.deps.githubApp!.status()).repositories.map((repo) => repo.toLowerCase())
+        : null;
+
     const scopedLocations = allLocations.filter((loc) => {
+      if (installed && !installed.includes(loc.repo.toLowerCase())) return false;
+
       if (this.deps.isExcludedRepo(loc.repo)) return false;
 
       if (config.repoScope === "project" && loc.projectId !== invocation.projectId) return false;
@@ -962,12 +1023,13 @@ export class GithubAutoSolve {
       if (cached) return cached;
 
       try {
-        const raw = await this.deps.gh(["api", `repos/${repo}`], 15_000);
+        const raw = await this.gh(invocation, ["api", `repos/${repo}`], 15_000);
         const branch = repoMetaSchema.parse(JSON.parse(raw)).default_branch || "main";
         defaultBranchCache.set(key, branch);
 
         return branch;
-      } catch {
+      } catch (error) {
+        if (connection === "app") throw error;
         defaultBranchCache.set(key, "main");
 
         return "main";
@@ -981,12 +1043,18 @@ export class GithubAutoSolve {
       if (cached) return cached;
 
       try {
-        const raw = await this.deps.gh(["api", `repos/${repo}/actions/runs?per_page=20`], 20_000);
+        const raw = await this.gh(
+          invocation,
+          ["api", `repos/${repo}/actions/runs?per_page=20`],
+          20_000,
+        );
+
         const runs = workflowRunsResponseSchema.parse(JSON.parse(raw)).workflow_runs;
         runsCache.set(key, runs);
 
         return runs;
-      } catch {
+      } catch (error) {
+        if (connection === "app") throw error;
         runsCache.set(key, []);
 
         return [];
@@ -1084,8 +1152,13 @@ export class GithubAutoSolve {
 
     const onlyDirectActions = triggers.length === 1 && triggers[0] === "actions_failure";
 
-    if (!onlyDirectActions) {
-      const notifRaw = await this.deps.gh(["api", "notifications?all=true&per_page=50"], 20_000);
+    if (connection === "personal" && !onlyDirectActions) {
+      const notifRaw = await this.gh(
+        invocation,
+        ["api", "notifications?all=true&per_page=50"],
+        20_000,
+      );
+
       const notifications = z.array(notificationSchema).parse(JSON.parse(notifRaw));
 
       for (const notif of notifications) {
@@ -1146,7 +1219,7 @@ export class GithubAutoSolve {
         if (subjectEndpoint) {
           try {
             const detail = issueOrPullDetailSchema.parse(
-              JSON.parse(await this.deps.gh(["api", subjectEndpoint], 15_000)),
+              JSON.parse(await this.gh(invocation, ["api", subjectEndpoint], 15_000)),
             );
 
             if (detail.html_url) url = detail.html_url;
@@ -1164,7 +1237,7 @@ export class GithubAutoSolve {
         if (commentEndpoint && commentEndpoint !== subjectEndpoint) {
           try {
             const comment = commentDetailSchema.parse(
-              JSON.parse(await this.deps.gh(["api", commentEndpoint], 15_000)),
+              JSON.parse(await this.gh(invocation, ["api", commentEndpoint], 15_000)),
             );
 
             if (comment.html_url) url = comment.html_url;
@@ -1202,7 +1275,11 @@ export class GithubAutoSolve {
       }
     }
 
-    if (triggers.includes("actions_failure") || triggers.includes("all")) {
+    if (
+      triggers.includes("actions_failure") ||
+      triggers.includes("all") ||
+      (connection === "app" && triggers.includes("ci_activity"))
+    ) {
       for (const loc of scopedLocations.slice(0, 20)) {
         const defaultBranch = await getDefaultBranch(loc.repo);
         const runs = await getRuns(loc.repo);
@@ -1232,6 +1309,7 @@ export class GithubAutoSolve {
     for (const candidate of sorted) {
       if (candidate.eventKind === "ci-failure") {
         const openPr = await this.findOpenBotPull(
+          invocation,
           candidate.repo,
           candidate.baseBranch,
           ciStreamKey(candidate.eventKey),
@@ -1262,7 +1340,8 @@ export class GithubAutoSolve {
       const jobLines: string[] = [];
 
       try {
-        const jobsRaw = await this.deps.gh(
+        const jobsRaw = await this.gh(
+          invocation,
           ["api", `repos/${selected.repo}/actions/runs/${selected.workflowRunId}/jobs?per_page=30`],
           20_000,
         );
@@ -1600,6 +1679,7 @@ export class GithubAutoSolve {
 
     const childContext = {
       ...baseContext,
+      githubConnection: await this.connection(invocation),
       runMode: "single-event",
       triggers: config.triggers,
       repoScope: "project",
@@ -1750,7 +1830,8 @@ export class GithubAutoSolve {
 
     if (eventKind === "ci-failure" && workflowRunId) {
       try {
-        const raw = await this.deps.gh(
+        const raw = await this.gh(
+          invocation,
           ["api", `repos/${githubRepository}/actions/runs?per_page=10`],
           15_000,
         );
@@ -1782,6 +1863,7 @@ export class GithubAutoSolve {
       const eventKey = stringField.parse(invocation.context.eventKey);
 
       const openPr = await this.findOpenBotPull(
+        invocation,
         githubRepository,
         config.targetBranch.trim() || baseBranch || headBranch || "main",
         ciStreamKey(eventKey),
@@ -1819,14 +1901,46 @@ export class GithubAutoSolve {
       { hostId, timeoutMs: 30_000 },
     );
 
+    let resolvedBaseBranch = config.targetBranch.trim() || baseBranch;
+    let expectedBaseSha: string | undefined;
+
+    if ((await this.connection(invocation)) === "app" && this.deps.githubApp) {
+      if (!resolvedBaseBranch) {
+        const metadata = repoMetaSchema.parse(
+          await this.deps.githubApp.request(
+            githubRepository,
+            "clone",
+            runId,
+            `repos/${githubRepository}`,
+          ),
+        );
+
+        resolvedBaseBranch = metadata.default_branch;
+      }
+
+      const branchRef = z
+        .object({ object: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/u) }) })
+        .parse(
+          await this.deps.githubApp.request(
+            githubRepository,
+            "clone",
+            runId,
+            `repos/${githubRepository}/git/ref/heads/${resolvedBaseBranch}`,
+          ),
+        );
+
+      expectedBaseSha = branchRef.object.sha;
+    }
+
     const prepared = await this.deps.discoveryHost.call(
       "autoSolvePrepareWorktree",
       {
         sourcePath: targetRepoPath,
         worktreePath: wtPath.path,
         branch,
-        baseBranch: config.targetBranch.trim() || baseBranch,
+        baseBranch: resolvedBaseBranch,
         expectedRepository: githubRepository,
+        expectedBaseSha,
       },
       { hostId, timeoutMs: 120_000 },
     );
@@ -1924,23 +2038,41 @@ export class GithubAutoSolve {
     const body = hasRunMarker(rawBody, runId) ? rawBody : `${rawBody}\n\n${runMarker(runId)}`;
     const hostId = await this.resolveHostId(targetHostId || undefined);
 
-    const published = await this.deps.discoveryHost.call(
-      "autoSolvePublishPr",
-      {
-        path: worktreePath,
-        repository: githubRepository,
-        baseSha,
-        head: commitSha,
-        branch,
-        baseBranch,
-        runId,
-        title,
-        body,
-        draft,
-        allowWorkflowEdits,
-      },
-      { hostId, timeoutMs: 300_000 },
-    );
+    const publishInput = {
+      path: worktreePath,
+      repository: githubRepository,
+      baseSha,
+      head: commitSha,
+      branch,
+      baseBranch,
+      runId,
+      title,
+      body,
+      draft,
+      allowWorkflowEdits,
+    };
+
+    const published =
+      (await this.connection(invocation)) === "app" && this.deps.githubApp
+        ? await this.deps.githubApp.publish(
+            publishInput,
+            await this.deps.discoveryHost.call(
+              "autoSolveExportPatch",
+              {
+                path: worktreePath,
+                repository: githubRepository,
+                baseSha,
+                head: commitSha,
+                branch,
+                allowWorkflowEdits,
+              },
+              { hostId, timeoutMs: 120_000 },
+            ),
+          )
+        : await this.deps.discoveryHost.call("autoSolvePublishPr", publishInput, {
+            hostId,
+            timeoutMs: 300_000,
+          });
 
     this.updateAttempt(runId, "active", {
       classification,
@@ -2001,20 +2133,24 @@ export class GithubAutoSolve {
 
     const hostId = await this.resolveHostId(targetHostId || undefined);
 
-    const merged = await this.deps.discoveryHost.call(
-      "autoSolveMergePr",
-      {
-        runId,
-        path: worktreePath,
-        repository: githubRepository,
-        prNumber,
-        head: prHeadSha,
-        branch,
-        baseBranch,
-        mergeMethod: config.mergeMethod,
-      },
-      { hostId, timeoutMs: 120_000 },
-    );
+    const mergeInput = {
+      runId,
+      path: worktreePath,
+      repository: githubRepository,
+      prNumber,
+      head: prHeadSha,
+      branch,
+      baseBranch,
+      mergeMethod: config.mergeMethod,
+    };
+
+    const merged =
+      (await this.connection(invocation)) === "app" && this.deps.githubApp
+        ? await this.deps.githubApp.merge(mergeInput)
+        : await this.deps.discoveryHost.call("autoSolveMergePr", mergeInput, {
+            hostId,
+            timeoutMs: 120_000,
+          });
 
     logs.push(`Merge status for PR #${prNumber}: ${merged.status} ${merged.reason ?? ""}`.trim());
 
@@ -2085,13 +2221,15 @@ export class GithubAutoSolve {
     const prNumber = intField.parse(invocation.context.prNumber);
 
     const shouldMark =
+      (await this.connection(invocation)) === "personal" &&
       Boolean(notificationId) &&
       (config.markNotificationRead === "on-handled" ||
         (config.markNotificationRead === "on-pr" && prNumber > 0));
 
     if (shouldMark) {
       try {
-        await this.deps.gh(
+        await this.gh(
+          invocation,
           ["api", "--method", "PATCH", `notifications/threads/${notificationId}`],
           15_000,
         );

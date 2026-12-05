@@ -2,7 +2,13 @@ import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { lstat, mkdir, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { experimental_defineHostEntry, type ExperimentalHostRpcContext } from "@omnyo/plugin-sdk";
-import { cleanupWorktree, mergePr, prepareWorktree, publishPr } from "./git-auto-solve.js";
+import {
+  cleanupWorktree,
+  exportChange,
+  mergePr,
+  prepareWorktree,
+  publishPr,
+} from "./git-auto-solve.js";
 import { discoveryContract } from "./host-contract.js";
 
 const ignored = new Set([
@@ -338,6 +344,9 @@ export default experimental_defineHostEntry({
     },
     autoSolvePublishPr(input, context) {
       return publishPr({ ...input, signal: requestSignal(context) });
+    },
+    autoSolveExportPatch(input, context) {
+      return exportChange({ ...input, signal: requestSignal(context) });
     },
     autoSolveMergePr(input, context) {
       return mergePr({ ...input, signal: requestSignal(context) });

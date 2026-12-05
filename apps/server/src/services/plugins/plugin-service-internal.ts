@@ -91,6 +91,7 @@ export interface PluginHostArtifactSnapshot {
 }
 
 export interface PluginServiceDeps {
+  githubApp?: import("../github-app/provider.js").GitHubAppIntegration;
   machineEnrollments?: MachineEnrollmentService;
   db: DbConnection;
   sharedPorts?: Pick<

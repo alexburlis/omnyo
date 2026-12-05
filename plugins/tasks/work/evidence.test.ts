@@ -155,6 +155,19 @@ function setup(
     creatorUserId: OWNER.userId,
   });
 
+  Object.assign(api.server, {
+    experimental_githubApp: {
+      status: async () => ({
+        connected: false,
+        repositories: [],
+        appSlug: null,
+        personalFallbackAllowed: true,
+      }),
+      issue: async () => {
+        throw new Error("No installation in local legacy fixture");
+      },
+    },
+  });
   const gh = fakeGitHub(now);
   const work = createWorkServer(api, store, { gh: gh.runner, now });
   work.register();
