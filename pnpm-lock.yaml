@@ -2163,6 +2163,9 @@ importers:
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../shared-ui
       '@omnyo/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig

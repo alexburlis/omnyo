@@ -1,3 +1,10 @@
+import { experimental_usePaneContentDrag } from "@omnyo/plugin-sdk/app";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   useEffect,
   useRef,
@@ -21,7 +28,11 @@ import {
   useTasksRpc,
   type TasksRpc,
 } from "../../shell/data.js";
-import { useTasksNavigation } from "../../shell/routes.js";
+import {
+  PANEL_PATH,
+  tasksRouteToSubPath,
+  useTasksNavigation,
+} from "../../shell/routes.js";
 import { NewTaskDialog } from "../manage/new-task-dialog.js";
 import {
   applyBoardMove,
@@ -46,6 +57,10 @@ import { DueChip } from "../list/row.js";
 import { cn } from "@/lib/utils";
 
 const DRAG_THRESHOLD_PX = 5;
+
+const TOUCH_DRAG_HOLD_MS = 350;
+
+const TOUCH_SCROLL_CANCEL_PX = 8;
 
 function CardMeta({
   icon,
@@ -302,7 +317,7 @@ function WorkingAgentsChip({ threads }: { threads: TaskThread[] }) {
   if (threads.length === 0) return null;
 
   return (
-    <span className="flex min-w-0 items-center gap-1 font-medium text-success-foreground">
+    <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
       <TaskWorkingDot />
       <span className="truncate">
         {threads.length === 1
@@ -313,6 +328,19 @@ function WorkingAgentsChip({ threads }: { threads: TaskThread[] }) {
   );
 }
 
+function isNestedCardControl(
+  target: EventTarget | null,
+  currentTarget: HTMLElement,
+): boolean {
+  if (!(target instanceof Element)) return false;
+
+  const control = target.closest(
+    "button,a,input,textarea,select,[role='button'],[contenteditable='true']",
+  );
+
+  return control !== null && control !== currentTarget;
+}
+
 interface TaskCardProps {
   task: Task;
   labelsById: Map<string, Label>;
@@ -321,7 +349,7 @@ interface TaskCardProps {
   dragging?: boolean;
   cardRef?: (element: HTMLDivElement | null) => void;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onClick?: () => void;
+  onClick?: (openBeside?: () => void) => void;
 }
 
 function TaskCard({
@@ -334,11 +362,17 @@ function TaskCard({
   onPointerDown,
   onClick,
 }: TaskCardProps) {
+  const pane = experimental_usePaneContentDrag({
+    panelPath: PANEL_PATH,
+    subPath: tasksRouteToSubPath({ kind: "task", taskKey: task.key }),
+    title: `${task.key}: ${task.title}`,
+  });
+
   const labels = task.labelIds
     .map((labelId) => labelsById.get(labelId))
     .filter((label): label is Label => label !== undefined);
 
-  return (
+  const card = (
     <div
       ref={cardRef}
       data-task-key={task.key}
@@ -348,7 +382,14 @@ function TaskCard({
         onClick === undefined ? undefined : `Open ${task.key}: ${task.title}`
       }
       onPointerDown={onPointerDown}
-      onClick={onClick}
+      onClick={(event) => {
+        if (isNestedCardControl(event.target, event.currentTarget)) return;
+        onClick?.(
+          pane.canOpenBeside && (event.metaKey || event.ctrlKey)
+            ? pane.openBeside
+            : undefined,
+        );
+      }}
       onKeyDown={(event) => {
         if (onClick === undefined || event.target !== event.currentTarget) {
           return;
@@ -364,13 +405,28 @@ function TaskCard({
         "transition-opacity duration-(--motion-duration-fast)",
         ghost
           ? "scale-[1.02] animate-in shadow-md ease-out zoom-in-[0.98]"
-          : "cursor-pointer touch-none hover:border-input",
+          : "cursor-pointer touch-pan-x touch-pan-y hover:border-input",
         !ghost && FOCUS_RING_CLASS,
         dragging && "opacity-40",
       )}
     >
       <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="tabular-nums">{task.key}</span>
+        <span
+          className="tabular-nums"
+          data-task-pane-drag-handle={
+            pane.canOpenBeside && !ghost ? "" : undefined
+          }
+          onPointerDown={
+            pane.canOpenBeside && !ghost
+              ? (event) => {
+                  event.stopPropagation();
+                  pane.onPointerDown?.(event);
+                }
+              : undefined
+          }
+        >
+          {task.key}
+        </span>
         <WorkingAgentsChip threads={meta.workingThreads} />
       </div>
       <div className="mt-1 line-clamp-2 text-sm leading-snug font-medium">
@@ -420,6 +476,22 @@ function TaskCard({
         ) : null}
       </div>
     </div>
+  );
+
+  if (ghost || !pane.canOpenBeside) return card;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem
+          textValue={pane.openBesideLabel}
+          onSelect={() => onClick?.(pane.openBeside)}
+        >
+          {pane.openBesideLabel}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -613,8 +685,15 @@ export function BoardView({ projectId }: BoardViewProps) {
     event: ReactPointerEvent<HTMLDivElement>,
     task: Task,
   ) => {
-    if (event.button !== 0 || dragCleanupRef.current) return;
+    if (
+      event.button !== 0 ||
+      dragCleanupRef.current ||
+      isNestedCardControl(event.target, event.currentTarget)
+    )
+      return;
     const rect = event.currentTarget.getBoundingClientRect();
+    const pointerId = event.pointerId;
+    const isTouch = event.pointerType === "touch";
 
     const start = {
       x: event.clientX,
@@ -625,17 +704,16 @@ export function BoardView({ projectId }: BoardViewProps) {
     };
 
     let active = false;
+    let touchArmed = !isTouch;
+    let latestPoint = { clientX: start.x, clientY: start.y };
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const updateDrag = (moveEvent: PointerEvent) => {
-      const target = findDropTarget(
-        moveEvent.clientX,
-        moveEvent.clientY,
-        task.id,
-      );
+    const updateDrag = (point: { clientX: number; clientY: number }) => {
+      const target = findDropTarget(point.clientX, point.clientY, task.id);
 
       ghostPositionRef.current = {
-        x: moveEvent.clientX - start.offsetX,
-        y: moveEvent.clientY - start.offsetY,
+        x: point.clientX - start.offsetX,
+        y: point.clientY - start.offsetY,
       };
 
       scheduleGhostPosition();
@@ -656,21 +734,6 @@ export function BoardView({ projectId }: BoardViewProps) {
               dropIndex,
             },
       );
-    };
-
-    const onMove = (moveEvent: PointerEvent) => {
-      if (!active) {
-        const distance = Math.hypot(
-          moveEvent.clientX - start.x,
-          moveEvent.clientY - start.y,
-        );
-
-        if (distance < DRAG_THRESHOLD_PX) return;
-        active = true;
-      }
-
-      moveEvent.preventDefault();
-      updateDrag(moveEvent);
     };
 
     const finish = (upEvent: PointerEvent | null) => {
@@ -696,22 +759,90 @@ export function BoardView({ projectId }: BoardViewProps) {
       }, 0);
     };
 
-    const onUp = (upEvent: PointerEvent) => finish(upEvent);
-    const onCancel = () => finish(null);
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      latestPoint = { clientX: moveEvent.clientX, clientY: moveEvent.clientY };
+
+      const distance = Math.hypot(
+        moveEvent.clientX - start.x,
+        moveEvent.clientY - start.y,
+      );
+
+      if (isTouch && !touchArmed) {
+        if (distance >= TOUCH_SCROLL_CANCEL_PX) {
+          finish(null);
+        }
+
+        return;
+      }
+
+      if (!active) {
+        if (distance < DRAG_THRESHOLD_PX) return;
+        active = true;
+      }
+
+      moveEvent.preventDefault();
+      updateDrag(moveEvent);
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      finish(upEvent);
+    };
+
+    const onCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      finish(null);
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      finish(null);
+    };
+
+    const onTouchMove = (touchEvent: TouchEvent) => {
+      if (active) {
+        touchEvent.preventDefault();
+      }
+    };
+
+    if (isTouch) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        touchArmed = true;
+        active = true;
+        updateDrag(latestPoint);
+      }, TOUCH_DRAG_HOLD_MS);
+      window.addEventListener("touchmove", onTouchMove, { passive: false });
+    }
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
     dragCleanupRef.current = () => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+
+      if (isTouch) {
+        window.removeEventListener("touchmove", onTouchMove);
+      }
+
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
     };
   };
 
-  const openTask = (task: Task) => {
+  const openTask = (task: Task, openBeside?: () => void) => {
     if (suppressClickRef.current) return;
-    navigation.go({ kind: "task", taskKey: task.key });
+
+    if (openBeside) openBeside();
+    else navigation.go({ kind: "task", taskKey: task.key });
   };
 
   if (columns === undefined) {
@@ -781,7 +912,7 @@ export function BoardView({ projectId }: BoardViewProps) {
             else cardRefs.current.delete(task.id);
           }}
           onPointerDown={(event) => handleCardPointerDown(event, task)}
-          onClick={() => openTask(task)}
+          onClick={(openBeside) => openTask(task, openBeside)}
         />,
       );
     }

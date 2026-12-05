@@ -19,17 +19,12 @@ const saveDraft: ComposerSendMenuItem = {
       return;
     }
 
-    const saving = composer.submit({
-      experimental_data: { kind: "draft" },
-      experimental_expectHeld: { reason: "Draft" },
-    });
-
-    const saved = toast.success("Draft saved");
-
     try {
-      await saving;
+      await composer.submit({
+        experimental_data: { kind: "draft" },
+        experimental_expectHeld: { reason: "Draft" },
+      });
     } catch (error: unknown) {
-      toast.dismiss(saved);
       toast.error(error instanceof Error ? error.message : String(error));
     }
   },

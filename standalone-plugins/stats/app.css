@@ -1,5 +1,5 @@
 .stats-page {
-  --stats-accent: var(--success-foreground, var(--success));
+  --stats-accent: var(--success-foreground);
   --stats-signal: var(--timeline-accent, var(--primary));
   --stats-thinking: var(--warning-text, var(--attention));
   --stats-grid: color-mix(in oklab, var(--foreground) 4%, transparent);
@@ -569,7 +569,7 @@
   height: 10px;
   font-size: 8px;
   line-height: 10px;
-  color: var(--success-foreground);
+  color: var(--foreground);
   background: var(--stats-fabric-canvas);
 }
 .stats-facet-footer {

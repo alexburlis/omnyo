@@ -216,7 +216,7 @@
 
 .stm-pill--success {
   background: color-mix(in oklab, var(--success) 13%, transparent);
-  color: var(--success-foreground);
+  color: var(--foreground);
 }
 
 .stm-pill--success .stm-pill-dot {
@@ -226,7 +226,11 @@
 
 .stm-pill--warning {
   background: color-mix(in oklab, var(--warning-text) 12%, transparent);
-  color: var(--warning-text);
+  color: var(--foreground);
+}
+
+.stm-pill--warning .stm-pill-dot {
+  background: var(--warning-text);
 }
 
 .stm-pill--muted {
@@ -239,7 +243,11 @@
 
 .stm-pill--danger {
   background: var(--surface-destructive);
-  color: var(--destructive-text);
+  color: var(--foreground);
+}
+
+.stm-pill--danger .stm-pill-dot {
+  background: var(--destructive-text);
 }
 
 .stm-pill--attention {
@@ -285,7 +293,7 @@
 
 .stm-chip--success {
   background: color-mix(in oklab, var(--success) 11%, transparent);
-  color: var(--success-foreground);
+  color: var(--foreground);
 }
 
 .stm-chip--attention {

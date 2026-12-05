@@ -2071,6 +2071,27 @@ describe("PromptBoxInternal submit shortcuts", () => {
       expect(onSubmit).toHaveBeenCalledOnce();
     }));
 
+  it("inserts a newline on Option/Alt+Enter instead of submitting", async () =>
+    withPointerCoarse(false, async () => {
+      const onChange = vi.fn();
+      const onSubmit = vi.fn();
+      renderBox({ value: "First line", onChange, onSubmit });
+
+      const editor = getPromptEditorElement();
+
+      const wasNotCanceled = fireEvent.keyDown(editor, {
+        key: "Enter",
+        code: "Enter",
+        altKey: true,
+      });
+
+      expect(wasNotCanceled).toBe(false);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
+      );
+    }));
+
   it("submits a Magic Keyboard Enter on coarse-pointer iPadOS WebKit", () =>
     withPointerCoarse(true, () =>
       withIPadOSWebKit(() => {
@@ -2753,7 +2774,7 @@ describe("PromptBoxInternal size controls", () => {
       name: "Collapse prompt box",
     });
 
-    expect(collapseButton.classList).toContain("text-subtle-foreground/75");
+    expect(collapseButton.classList).toContain("text-subtle-foreground");
     expect(collapseButton.classList).toContain("w-6");
     expect(collapseButton.classList).toContain("px-0");
     expect(collapseButton.parentElement?.classList).toContain("right-[13px]");

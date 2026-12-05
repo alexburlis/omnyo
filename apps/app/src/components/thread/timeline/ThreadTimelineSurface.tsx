@@ -30,6 +30,7 @@ import {
   type ThreadTimelineRowsProps,
 } from "./ThreadTimelineRows.js";
 import { useAutoLoadOlderRows } from "./useAutoLoadOlderRows.js";
+import { useTimelineKeyboardDismiss } from "./useTimelineKeyboardDismiss";
 import { TimelineStatusIndicator } from "./TimelineStatusIndicator.js";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
 import { TimelineReasoningExpansionProvider } from "./TimelineReasoningExpansion.js";
@@ -54,6 +55,7 @@ export interface HostConnectionNotice {
 
 export interface ThreadTimelineSurfaceProps {
   completion?: ThreadTimelineRowsProps["completion"];
+  displayedPendingInteractions?: ThreadTimelineRowsProps["displayedPendingInteractions"];
   activeThinking: ActiveThinking | null;
   canSpawnChild?: boolean;
   contextBoundarySeq: number | null;
@@ -144,6 +146,7 @@ function useTimelineRowsWithPendingStop(
 export function ThreadTimelineSurface({
   completion,
   activeThinking,
+  displayedPendingInteractions,
   canSpawnChild,
   contextBoundarySeq,
   hasPagedHistory = false,
@@ -183,6 +186,8 @@ export function ThreadTimelineSurface({
   unreadDividerPlacement,
   workspaceRootPath,
 }: ThreadTimelineSurfaceProps) {
+  const keyboardDismiss = useTimelineKeyboardDismiss(readOnly);
+
   const resolveUserAttachmentImageSrc =
     useCallback<UserAttachmentImageSrcResolver>(
       (path, projectId, options) =>
@@ -259,6 +264,7 @@ export function ThreadTimelineSurface({
     <TimelineReasoningExpansionProvider key={threadId} threadId={threadId}>
       <PreviewAnnouncementsProvider>
         <ConversationTimeline
+          {...keyboardDismiss}
           className={
             isOngoingIndicatorVisible ? "flex-1 timeline-working" : "flex-1"
           }
@@ -304,6 +310,7 @@ export function ThreadTimelineSurface({
                   hasOlderTimelineRows={hasOlderTimelineRows}
                   isLoadingOlderTimelineRows={isLoadingOlderTimelineRows}
                   onLoadOlderRows={onLoadOlderRows}
+                  displayedPendingInteractions={displayedPendingInteractions}
                   timelineRows={timelineRowsWithPendingStop}
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}

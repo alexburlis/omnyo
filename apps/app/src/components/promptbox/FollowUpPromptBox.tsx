@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -703,6 +704,14 @@ function FollowUpPromptBoxWithComposer({
     [isFocusedPane],
   );
 
+  useDesktopMenuTitle(
+    "composer.terminal.toggle",
+    composerTerminal?.isShown
+      ? "Hide Composer Terminal"
+      : "Show Composer Terminal",
+    isFocusedPane,
+  );
+
   const showChat = useCallback(() => {
     composerTerminal?.hide();
     requestAnimationFrame(() => promptBoxRef.current?.focusEnd());
@@ -1167,7 +1176,7 @@ function DefaultFollowUpComposer({
   statusTray,
 }: DefaultFollowUpComposerProps) {
   const statusContent = hasPluginComposerScope ? (
-    <ComposerBannersSlot attachedToComposer={queue}>
+    <ComposerBannersSlot placement="stack" attachedToComposer={queue}>
       {stack}
     </ComposerBannersSlot>
   ) : (
@@ -1197,9 +1206,18 @@ function DefaultFollowUpComposer({
             )}
           >
             {statusTray === null ? (
-              <ComposerBannerStack className="empty:hidden md:after:content-['']">
+              <ComposerBannerStack
+                className={cn(
+                  "empty:hidden md:after:content-['']",
+                  pendingInteraction !== null &&
+                    "has-[[data-queue-attached]]:mb-0",
+                )}
+              >
                 {hasPluginComposerScope ? (
-                  <ComposerBannersSlot attachedToComposer={queue}>
+                  <ComposerBannersSlot
+                    placement="stack"
+                    attachedToComposer={queue}
+                  >
                     {attention}
                     {stack}
                   </ComposerBannersSlot>
@@ -1238,7 +1256,12 @@ function DefaultFollowUpComposer({
               </>
             )}
             <ComposerWorkingDock>
-              <div data-follow-up-composer-anchor="">{composerElement}</div>
+              <div data-follow-up-composer-anchor="">
+                {hasPluginComposerScope ? (
+                  <ComposerBannersSlot placement="adjacent" />
+                ) : null}
+                {composerElement}
+              </div>
             </ComposerWorkingDock>
           </div>
         </div>

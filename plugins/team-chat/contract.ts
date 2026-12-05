@@ -120,6 +120,7 @@ export const messageSummarySchema = z.object({
 
 export const channelSummarySchema = z.object({
   id: z.string(),
+  projectId: z.string().min(1).nullable().optional(),
   kind: channelKindSchema,
   slug: z.string().nullable(),
   name: z.string().nullable(),
@@ -285,6 +286,7 @@ export const bootstrapOutputSchema = z.object({
   totalUnreadCount: z.number().int(),
   mentionOrDmUnreadCount: z.number().int(),
   totalThreadUnreadCount: z.number().int(),
+  individuallyReadMessageIds: z.array(z.string()).optional(),
   userGroups: z.array(userGroupSchema).optional(),
   customEmojis: z.array(customEmojiSchema).optional(),
   showSlackImportOffer: z.boolean().optional(),
@@ -307,7 +309,31 @@ export const searchResultItemSchema = z.object({
   snippet: z.string(),
 });
 
+export const teamAttentionItemSchema = z.object({
+  messageId: z.string(),
+  channelId: z.string(),
+  channelKind: channelKindSchema,
+  channelName: z.string().nullable(),
+  projectId: z.string().nullable(),
+  authorUserId: z.string(),
+  body: z.string(),
+  createdAt: z.number().int(),
+  parentMessageId: z.string().nullable(),
+});
+
 export const teamChatRpcContract = defineRpcContract({
+  "attention.list": {
+    input: z.object({}).optional(),
+    output: z.object({ items: z.array(teamAttentionItemSchema) }),
+  },
+  "attention.dismiss": {
+    input: z.object({ messageId: z.string().min(1) }),
+    output: z.object({ token: z.string().nullable() }),
+  },
+  "attention.restore": {
+    input: z.object({ messageId: z.string().min(1), token: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
   bootstrap: {
     input: bootstrapInputSchema,
     output: bootstrapOutputSchema,
@@ -321,6 +347,7 @@ export const teamChatRpcContract = defineRpcContract({
   },
   "channels.create": {
     input: z.object({
+      projectId: z.string().min(1).nullable().optional(),
       kind: z.enum(["public", "private"]),
       name: z.string().trim().min(1).max(64),
       topic: z.string().trim().max(500).optional(),
@@ -332,6 +359,7 @@ export const teamChatRpcContract = defineRpcContract({
   "channels.update": {
     input: z.object({
       channelId: z.string().min(1),
+      projectId: z.string().min(1).nullable().optional(),
       name: z.string().trim().min(1).max(64).optional(),
       topic: z.string().trim().max(500).nullable().optional(),
       description: z.string().trim().max(500).nullable().optional(),

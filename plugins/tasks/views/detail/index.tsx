@@ -3,7 +3,11 @@ import { toast } from "sonner";
 import type { Task } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { DelegationRpcContract } from "../../delegate/contract.js";
-import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_useActionHistory,
+  experimental_useAppNavigate,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import {
   listAllTasks,
   useMentionItems,
@@ -38,6 +42,7 @@ interface DetailViewProps {
   taskKey: string;
   onCanonicalKey?: (taskKey: string) => void;
   onBrowse?: () => void;
+  scopedProjectIds?: readonly string[];
 }
 
 const DESCRIPTION_SAVE_DELAY_MS = 800;
@@ -174,6 +179,7 @@ function TaskDetail({
     (session.currentUser.role === "owner" ||
       task.creatorUserId === session.currentUser.userId);
 
+  const history = experimental_useActionHistory();
   const delegationRpc = useRpc<DelegationRpcContract>();
   const navigation = useTasksNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -726,6 +732,8 @@ function TaskDetail({
                       thread.ownerUserId !== session.currentUser.userId)
                   )
                     return;
+                  const input = { taskId: task.id, threadId: thread.threadId };
+
                   const previous = threads.data ?? [];
 
                   const index = previous.findIndex(
@@ -738,10 +746,7 @@ function TaskDetail({
                   );
 
                   try {
-                    await delegationRpc.call("taskThreadsDetach", {
-                      taskId: task.id,
-                      threadId: thread.threadId,
-                    });
+                    await delegationRpc.call("taskThreadsDetach", input);
                     threads.refresh();
                     pullRequests.refresh();
                   } catch (error) {
@@ -763,6 +768,20 @@ function TaskDetail({
                   } finally {
                     threads.endMutation();
                   }
+
+                  history.record({
+                    label: "Detach Chat",
+                    undo: async () => {
+                      await delegationRpc.call("taskThreadsAttach", input);
+                      threads.refresh();
+                      pullRequests.refresh();
+                    },
+                    redo: async () => {
+                      await delegationRpc.call("taskThreadsDetach", input);
+                      threads.refresh();
+                      pullRequests.refresh();
+                    },
+                  });
                 }}
                 onError={(message) => toast.error(message)}
               />
@@ -797,6 +816,7 @@ export function DetailView({
   taskKey,
   onCanonicalKey,
   onBrowse,
+  scopedProjectIds,
 }: DetailViewProps) {
   const query = useTasksQuery(
     async (rpc) => (await rpc.call("getTaskByKey", { taskKey })).task,
@@ -845,6 +865,24 @@ export function DetailView({
       />
     );
   }
+
+  if (
+    scopedProjectIds !== undefined &&
+    !scopedProjectIds.includes(query.data.projectId)
+  )
+    return (
+      <EmptyState
+        icon="ListTodo"
+        title="This task belongs to another project"
+        action={
+          onBrowse ? (
+            <Button size="sm" variant="outline" onClick={onBrowse}>
+              Show scoped tasks
+            </Button>
+          ) : undefined
+        }
+      />
+    );
 
   return (
     <TaskDetail

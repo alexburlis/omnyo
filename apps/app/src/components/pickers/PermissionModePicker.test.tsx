@@ -56,7 +56,7 @@ describe("PermissionModePicker", () => {
 
     const caret = container.querySelector('[data-icon="ChevronDown"]');
     expect(caret).not.toBeNull();
-    expect(caret!.classList).toContain("text-subtle-foreground/75");
+    expect(caret!.classList).toContain("text-subtle-foreground");
     expect(caret!.classList).not.toContain("text-warning-text");
   });
 

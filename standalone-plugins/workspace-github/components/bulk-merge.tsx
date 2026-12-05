@@ -334,7 +334,7 @@ export function BulkMergeDialog({
                 <span
                   className={cn(
                     "max-w-48 truncate text-right text-xs",
-                    row.phase === "merged" && "text-success-foreground",
+                    row.phase === "merged" && "text-foreground",
                     (row.phase === "failed" || row.phase === "blocked") && "text-destructive-text",
                     (row.phase === "checking" || row.phase === "merging") &&
                       "text-subtle-foreground",

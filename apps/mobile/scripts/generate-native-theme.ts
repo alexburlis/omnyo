@@ -35,6 +35,7 @@ const POWERLESS_HUE_CHROMA = 0.02;
 
 const WEB_ONLY_TOKEN_PATTERNS: readonly { pattern: RegExp; reason: string }[] =
   [
+    { pattern: /-on-fill$/, reason: "web text tiers inside tinted surfaces" },
     {
       pattern: /^diffs-/,
       reason: "@pierre/diffs bridge; defined per mode only",

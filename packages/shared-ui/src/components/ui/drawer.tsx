@@ -49,7 +49,7 @@ const DrawerOverlay = React.forwardRef<
     ref={ref}
     {...usePortalScopeProps()}
     className={cn(
-      "fixed inset-0 z-50 bg-black/40",
+      "fixed inset-0 z-50 bg-black/25 dark:bg-black/45",
       DRAWER_SHEET_TIMING_CLASS,
       className,
     )}

@@ -516,10 +516,10 @@ export function TypeSegments({
 const GROUP_TONE: Record<TriageSection["tone"], { icon: string; count: string }> = {
   ready: {
     icon: "text-success-foreground",
-    count: "text-success-foreground",
+    count: "text-foreground",
   },
-  blocked: { icon: "text-destructive-text", count: "text-destructive-text" },
-  attention: { icon: "text-warning-text", count: "text-warning-text" },
+  blocked: { icon: "text-destructive-text", count: "text-foreground" },
+  attention: { icon: "text-warning-text", count: "text-foreground" },
   none: { icon: "text-subtle-foreground", count: "text-muted-foreground" },
 };
 
@@ -740,9 +740,13 @@ export function WorkList({
                 <button
                   type="button"
                   onClick={() => onMergeAll(section.rows.map((row) => row.item))}
-                  className="flex h-5 shrink-0 items-center gap-1.5 rounded px-2 text-xs font-medium text-success-foreground hover:bg-success/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:text-success-foreground"
+                  className="flex h-5 shrink-0 items-center gap-1.5 rounded px-2 text-xs font-medium text-foreground hover:bg-success/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <Icon name="GitMerge" aria-hidden="true" className="size-3.5" />
+                  <Icon
+                    name="GitMerge"
+                    aria-hidden="true"
+                    className="size-3.5 text-success-foreground"
+                  />
                   Merge all {section.rows.length}…
                 </button>
               ) : null}
@@ -911,7 +915,7 @@ function WorkRow({
             aria-label={`Merge #${item.number}…`}
             onClick={onOpen}
           >
-            <Icon name="GitMerge" aria-hidden="true" className="size-3.5" />
+            <Icon name="GitMerge" aria-hidden="true" className="size-3.5 text-success-foreground" />
           </Button>
         ) : null}
         <Button
@@ -980,8 +984,7 @@ function RowMenu({
           <DropdownMenuItem
             onSelect={() => {
               void experimental_copyToClipboard({ text: item.url }).then((copied) => {
-                if (copied) toast.success("Link copied");
-                else toast.error("Could not copy the link");
+                if (!copied) toast.error("Could not copy the link");
               });
             }}
           >
@@ -1021,13 +1024,9 @@ function ViewerAssignItem({
           ? item.assignees.filter((login) => login !== viewer)
           : [...item.assignees, viewer];
 
-        setAssignees(item.repo, item.number, next)
-          .then(() =>
-            toast.success(
-              assigned ? `Unassigned from #${item.number}` : `Assigned to #${item.number}`,
-            ),
-          )
-          .catch((error) => toast.error(errorText(error)));
+        void setAssignees(item.repo, item.number, next).catch((error) => {
+          toast.error(errorText(error));
+        });
       }}
     >
       {assigned ? "Unassign me" : "Assign to me"}

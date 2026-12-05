@@ -1,3 +1,8 @@
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 import { useSetAtom } from "jotai";
 import {
   useDeferredValue,
@@ -70,6 +75,7 @@ export function getCollapsibleHeaderToneClass(isExpanded: boolean): string {
 }
 
 interface CollapsibleHeaderProps {
+  tooltip?: ReactNode;
   summaryContent: ReactNode;
   toneClassName: string;
   summaryClassName?: string;
@@ -89,6 +95,7 @@ export function CollapsibleHeader({
   isExpanded = false,
   onToggle,
   trailingContent,
+  tooltip,
 }: CollapsibleHeaderProps) {
   const rootClassName = cn(
     COLLAPSIBLE_HEADER_BUTTON_BASE_CLASS,
@@ -108,7 +115,7 @@ export function CollapsibleHeader({
     );
   }
 
-  return (
+  const button = (
     <button
       type="button"
       aria-expanded={isExpanded}
@@ -118,7 +125,7 @@ export function CollapsibleHeader({
       <span className={summaryClass}>{summaryContent}</span>
       <Chevron
         className={cn(
-          "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 [transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard),rotate_var(--motion-duration-base)_var(--motion-ease-smooth)] motion-reduce:[transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard)]",
+          "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground [transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard),rotate_var(--motion-duration-base)_var(--motion-ease-smooth)] motion-reduce:[transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard)]",
           isExpanded
             ? "rotate-90"
             : forceChevronVisible
@@ -131,6 +138,15 @@ export function CollapsibleHeader({
       />
       {trailingContent}
     </button>
+  );
+
+  return tooltip === undefined ? (
+    button
+  ) : (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -153,6 +169,7 @@ interface ExpandablePanelProps {
   className?: string;
   headerClassName?: string;
   headerTrailingContent?: ReactNode;
+  headerTooltip?: ReactNode;
   contentClassName?: string;
 }
 
@@ -270,6 +287,7 @@ export function ExpandablePanel({
   className,
   headerClassName,
   headerTrailingContent,
+  headerTooltip,
   contentClassName,
 }: ExpandablePanelProps) {
   const hasCollapsedContent =
@@ -380,6 +398,7 @@ export function ExpandablePanel({
           }
           summaryContent={summaryContent}
           trailingContent={headerTrailingContent}
+          tooltip={headerTooltip}
         />
       </div>
       {hasCollapsedContent ? (

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -106,4 +107,44 @@ describe("tooltip focus modality", () => {
 
     expect(onFocus).toHaveBeenCalledOnce();
   });
+});
+
+it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => {
+  vi.useFakeTimers();
+
+  try {
+    render(
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger>First</TooltipTrigger>
+          <TooltipContent>First details</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger>Second</TooltipTrigger>
+          <TooltipContent>Second details</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    const first = screen.getByRole("button", { name: "First" });
+    const second = screen.getByRole("button", { name: "Second" });
+
+    fireEvent.pointerMove(first, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(699));
+    expect(first.getAttribute("data-state")).toBe("closed");
+    act(() => vi.advanceTimersByTime(1));
+    expect(first.getAttribute("data-state")).toBe("delayed-open");
+
+    fireEvent.pointerLeave(first, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(499));
+    fireEvent.pointerMove(second, { pointerType: "mouse" });
+    expect(second.getAttribute("data-state")).toBe("instant-open");
+
+    fireEvent.pointerLeave(second, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.pointerMove(first, { pointerType: "mouse" });
+    expect(first.getAttribute("data-state")).toBe("closed");
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -46,9 +46,9 @@ const SHARED_FIXTURE_ANCHORS: readonly FixtureAnchor[] = [
       "Mock sidebars use Omnyo's shared button primitive, section-label token, padding, and project-row anatomy.",
   },
   {
-    file: "packages/shared-ui/src/components/ui/context-selection.ts",
-    mustContain: ['CONTEXT_SELECTION_SURFACE_CLASS = "bg-state-active"'],
-    because: "The open thread's row in the mock paints state-active.",
+    file: "apps/app/src/app.css",
+    mustContain: ["var(--sidebar-selected)"],
+    because: "The selected row uses the shared neutral selection image.",
   },
   {
     file: "apps/app/src/components/ui/theme.css",

@@ -1,3 +1,4 @@
+import type { OmnyoDesktopContextMenuRequest } from "./context-menu.js";
 import type { WorkflowImportReference } from "./workflow-import.js";
 import type { OmnyoDesktopServerChoice } from "./servers.js";
 import type { StatusResponse } from "@omnyo/host-daemon-contract";
@@ -31,6 +32,7 @@ export const omnyoDesktopInfoSchema = z.object({
   latestVersion: z.string().min(1).nullable(),
   pendingVersion: z.string().min(1).nullable(),
   platform: omnyoDesktopVersionFeedPlatformSchema,
+  windowVibrancy: z.boolean().optional(),
   serverDaemonLogsAvailable: z.boolean().optional(),
   updateAvailable: z.boolean(),
   updateDownloaded: z.boolean(),
@@ -42,6 +44,13 @@ export type OmnyoDesktopInfo = z.infer<typeof omnyoDesktopInfoSchema>;
 export const omnyoDesktopWindowStateSchema = z
   .object({
     isFullScreen: z.boolean(),
+    isFocused: z.boolean(),
+    systemAccent: z
+      .object({
+        accent: z.string().regex(/^#[0-9a-f]{6}$/),
+        selection: z.string().regex(/^#[0-9a-f]{6}$/),
+      })
+      .nullable(),
   })
   .strict();
 
@@ -173,7 +182,16 @@ export const omnyoDesktopLocalDaemonStatusPortSchema = z
   .min(1)
   .max(65_535);
 
+import type { OmnyoDesktopMenuState } from "./menu.js";
+
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
+  showContextMenu?(
+    request: OmnyoDesktopContextMenuRequest,
+  ): Promise<string | null>;
+  setMenuState?(state: OmnyoDesktopMenuState): void;
+  windowRole?: "app" | "settings";
+  openSettingsWindow?(): void;
+  openApplicationRoute?(path: string): void;
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
   onWorkflowImport?(listener: () => void): () => void;

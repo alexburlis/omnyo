@@ -91,7 +91,7 @@ function ProofRow({ entry, link }: ProofRowProps) {
   const kind = proofKinds[entry.kind];
 
   return (
-    <details className="group rounded-lg border border-border text-sm open:bg-surface-recessed">
+    <details className="group rounded-2xl border border-border text-sm open:bg-surface-recessed">
       <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-state-hover [&::-webkit-details-marker]:hidden">
         <Icon
           name="ChevronRight"
@@ -589,7 +589,7 @@ function WorkStrip({ card, showArchiveAction }: { card: WorkCard; showArchiveAct
     <section
       data-glance-work={work.primary.label}
       aria-label="Chat status"
-      className="flex min-h-8 min-w-0 grow basis-64 items-center gap-2 rounded-lg border border-border bg-surface-raised-solid py-1.5 pr-2 pl-3 text-xs"
+      className="flex min-h-8 min-w-0 grow basis-64 items-center gap-2 rounded-2xl border border-border bg-surface-raised-solid py-1.5 pr-2 pl-3 text-xs"
     >
       <StatusChip status={presentation.status} />
       <StaleStatus stale={stale} />
@@ -636,7 +636,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
   if (card.kind === "failed")
     return (
       <div
-        className="flex min-h-8 grow basis-64 items-center gap-2 rounded-lg border border-border bg-surface-raised-solid py-1 pr-1 pl-3 text-xs text-destructive-text"
+        className="flex min-h-8 grow basis-64 items-center gap-2 rounded-2xl border border-border bg-surface-raised-solid py-1 pr-1 pl-3 text-xs text-destructive-text"
         role="alert"
       >
         <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
@@ -670,7 +670,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
     <section
       data-glance-card=""
       data-glance-complete={complete || undefined}
-      className={`min-w-0 overflow-hidden rounded-lg border border-border bg-surface-raised-solid ${open ? "basis-full" : "grow basis-64"}`}
+      className={`min-w-0 overflow-hidden rounded-2xl border border-border bg-surface-raised-solid ${open ? "basis-full" : "grow basis-64"}`}
     >
       <LastLoaded current={current} loading={loading} />
       <StaleStatus stale={card.stale} />

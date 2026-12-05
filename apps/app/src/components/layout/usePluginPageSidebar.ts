@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { matchPath, useLocation } from "react-router-dom";
+import { useSidebarContentPathname } from "@/components/sidebar/sidebarScope";
+import { matchPath } from "react-router-dom";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
@@ -7,7 +8,7 @@ export function usePluginPageSidebar(
   appOpen: boolean,
   setAppOpen: (open: boolean) => void,
 ): [boolean, (open: boolean) => void] {
-  const { pathname } = useLocation();
+  const pathname = useSidebarContentPathname();
   const navPanelChrome = usePluginNavPanelChrome();
 
   const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);

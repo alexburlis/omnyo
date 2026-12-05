@@ -1,5 +1,12 @@
 import type { TeamChatRole } from "../contract-shared";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,

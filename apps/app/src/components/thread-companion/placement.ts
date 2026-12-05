@@ -1,7 +1,7 @@
+import type { ChatWidth } from "@/lib/chat-width-preference";
 import type { ExperimentalThreadCompanionPlacement } from "@omnyo/plugin-sdk";
 
 export const THREAD_COMPANION_ASIDE_GEOMETRY = {
-  chatColumnWidth: 760,
   cardWidth: 288,
   inset: 16,
   edgeReserve: 44,
@@ -10,7 +10,6 @@ export const THREAD_COMPANION_ASIDE_GEOMETRY = {
 
 const {
   cardWidth: CARD_WIDTH,
-  chatColumnWidth: CHAT_COLUMN_WIDTH,
   edgeReserve: EDGE_RESERVE,
   hysteresis: HYSTERESIS,
   inset: INSET,
@@ -21,8 +20,10 @@ const ASIDE_REQUIRED_GUTTER = INSET + CARD_WIDTH + INSET + EDGE_RESERVE;
 export function asideFitsBesideChat(
   paneWidth: number,
   previouslyFits: boolean,
+  chatWidth: ChatWidth,
 ): boolean {
-  const gutter = (paneWidth - CHAT_COLUMN_WIDTH) / 2;
+  if (chatWidth === "full") return false;
+  const gutter = (paneWidth - chatWidth) / 2;
 
   return (
     gutter >=

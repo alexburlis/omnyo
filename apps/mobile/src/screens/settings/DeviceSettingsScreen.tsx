@@ -20,7 +20,8 @@ import { PrivacyPolicyRow } from "./PrivacyPolicyRow";
 import { settingsSectionHref } from "@/screens/shell/hrefs";
 import { HeaderIconButton, SettingsSection } from "./SettingsRows";
 import { useBadgeColors } from "./settings-badges";
-import { ServerOptionsButton, useServerActions } from "./useServerActions";
+import { useServerActions } from "./useServerActions";
+import { ServerOptionsButton, ServerOptionsRow } from "./ServerOptions";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
@@ -54,6 +55,7 @@ export function DeviceSettingsScreen() {
   const optionsButton = (profile: ServerProfile) => (
     <ServerOptionsButton
       label={profile.label}
+      actions={servers.actionsFor(profile)}
       onPress={() => servers.openOptions(profile)}
       testID={`server-options-${profile.id}`}
     />
@@ -110,7 +112,8 @@ export function DeviceSettingsScreen() {
             title="Current server"
             footnote="Reload or clear cached data if the app gets stuck. Your saved servers stay paired."
           >
-            <GroupedRow
+            <ServerOptionsRow
+              actions={servers.actionsFor(activeProfile)}
               title={activeProfile.label}
               subtitle={`${modeLabel(activeProfile)} · ${serverAddress(activeProfile.serverUrl)}`}
               badge={serverBadge(activeProfile)}
@@ -118,7 +121,9 @@ export function DeviceSettingsScreen() {
               selected
               accessibilityLabel={`${activeProfile.label}, current server, ${connectionValue}, ${modeLabel(activeProfile)}, ${serverAddress(activeProfile.serverUrl)}`}
               trailing={optionsButton(activeProfile)}
-              onPress={() => servers.openOptions(activeProfile)}
+              onPress={
+                IS_IOS ? undefined : () => servers.openOptions(activeProfile)
+              }
               {...servers.rowActions(activeProfile)}
               testID={`server-row-${activeProfile.id}`}
             />
@@ -172,7 +177,8 @@ export function DeviceSettingsScreen() {
           testID="servers-list"
         >
           {otherProfiles.map((profile) => (
-            <GroupedRow
+            <ServerOptionsRow
+              actions={servers.actionsFor(profile)}
               key={profile.id}
               title={profile.label}
               subtitle={`${modeLabel(profile)} · ${serverAddress(profile.serverUrl)}`}
@@ -197,16 +203,6 @@ export function DeviceSettingsScreen() {
           footnote="Preferences for this phone."
         >
           <HapticsSettingsRow />
-          <LinkRow
-            title="Appearance"
-            badge={{
-              icon: "Palette",
-              symbol: "paintpalette",
-              color: colors.gray,
-            }}
-            href={settingsSectionHref("appearance")}
-            testID="device-appearance"
-          />
           <LinkRow
             title="Notifications"
             badge={{ icon: "Bell", symbol: "bell.badge", color: colors.red }}

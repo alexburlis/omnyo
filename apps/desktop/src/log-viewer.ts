@@ -312,15 +312,8 @@ export function createLogViewerViewUrl(
       display: grid;
       gap: 12px;
       grid-template-columns: minmax(0, 1fr) auto;
-      padding: 16px 18px 12px;
-    }
-
-    h1 {
-      font-size: 15px;
-      font-weight: 600;
-      letter-spacing: 0;
-      line-height: 1.25;
-      margin: 0 0 4px;
+      height: 36px;
+      padding: 4px 12px;
     }
 
     .path {
@@ -340,6 +333,7 @@ export function createLogViewerViewUrl(
     }
 
     button {
+      height: 28px;
       appearance: none;
       background: color-mix(in srgb, CanvasText 7%, transparent);
       border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
@@ -401,7 +395,6 @@ export function createLogViewerViewUrl(
 <body>
   <header>
     <div>
-      <h1>Server & Daemon Logs</h1>
       <div class="path" title="${escapedLogDir}">${escapedLogDir}</div>
     </div>
     <div class="actions">

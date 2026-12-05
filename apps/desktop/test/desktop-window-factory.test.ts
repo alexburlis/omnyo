@@ -271,6 +271,12 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
     this.minimized = false;
   }
 
+  sheetOffset: number | null = null;
+
+  setSheetOffset(offsetY: number): void {
+    this.sheetOffset = offsetY;
+  }
+
   setBackgroundColor(color: string): void {
     this.backgroundColor = color;
   }
@@ -333,6 +339,38 @@ async function createFactoryHarness(
 }
 
 describe("desktop window factory", () => {
+  it("creates a Settings utility window without persisting it as an application window", async () => {
+    const { factory, createdWindows, userDataPath } =
+      await createFactoryHarness();
+
+    await factory.createWindow({
+      initialUrl: null,
+      stateKey: null,
+      role: "settings",
+    });
+    expect(createdWindows[0]?.options).toMatchObject({
+      width: 720,
+      height: 560,
+      minWidth: 640,
+      minHeight: 420,
+      useContentSize: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      frame: true,
+      title: "Settings",
+      webPreferences: {
+        additionalArguments: [
+          "--omnyo-window-vibrancy=sidebar",
+          "--omnyo-window-role=settings",
+        ],
+      },
+    });
+    await factory.persistOpenWindows();
+    expect(await readPersistedWindowStateEntries({ userDataPath })).toEqual([]);
+    expect(factory.focusFirstWindow()).toBe(false);
+  });
+
   it.each([false, true])(
     "releases navigation ownership after a window is destroyed (quitting: %s)",
     async (quitting) => {
@@ -370,6 +408,7 @@ describe("desktop window factory", () => {
     async (dark) => {
       const { createdWindows, factory } = await createFactoryHarness({
         shouldUseDarkColors: () => dark,
+        isMac: false,
       });
 
       await factory.createWindow({ initialUrl: null, stateKey: null });
@@ -434,7 +473,28 @@ describe("desktop window factory", () => {
 
     expect(firstWindow).not.toBe(secondWindow);
     expect(createdWindows).toHaveLength(2);
-    expect(createdWindows[0]?.options.frame).toBe(false);
+    expect(createdWindows[0]?.options).not.toHaveProperty("frame");
+    expect(createdWindows[0]?.options).not.toHaveProperty("backgroundColor");
+    expect(createdWindows[0]?.options.vibrancy).toBe("sidebar");
+    expect(createdWindows[0]?.options.visualEffectState).toBe("followWindow");
+    expect(
+      createdWindows[0]?.options.webPreferences?.additionalArguments,
+    ).toEqual(["--omnyo-window-vibrancy=sidebar"]);
+    expect(createdWindows[0]?.sheetOffset).toBe(52);
+    expect(
+      createdWindows[0]?.webContents.listenerCount("did-change-theme-color"),
+    ).toBe(0);
+
+    const chromeCss = await readFile(
+      join(process.cwd(), "../app/src/app.css"),
+      "utf8",
+    );
+
+    const trafficLightAxis = Number(
+      chromeCss.match(/--omnyo-macos-traffic-light-axis:\s*(\d+)px/)?.[1],
+    );
+
+    expect(createdWindows[0]?.sheetOffset).toBe(2 * trafficLightAxis);
     expect(createdWindows[0]?.options.minHeight).toBe(MIN_WINDOW_HEIGHT);
     expect(createdWindows[0]?.options.minWidth).toBe(MIN_WINDOW_WIDTH);
     expect(createdWindows[0]?.options.titleBarStyle).toBe("hiddenInset");
@@ -972,7 +1032,7 @@ describe("desktop window navigation recovery", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("navigates only the targeted window when webContentsId is provided", async () => {
+  it("targets app navigation without disturbing Settings and preserves Settings on server changes", async () => {
     const { createdWindows, factory } = await createFactoryHarness();
     await factory.createWindow({
       initialUrl: "http://127.0.0.1:38886",
@@ -983,11 +1043,18 @@ describe("desktop window navigation recovery", () => {
       stateKey: "window-b",
     });
 
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886/settings?window=settings",
+      stateKey: "window-settings",
+      role: "settings",
+    });
+
     const first = createdWindows[0];
     const second = createdWindows[1];
+    const settings = createdWindows[2];
 
-    if (!first || !second) {
-      throw new Error("Expected two desktop windows");
+    if (!first || !second || !settings) {
+      throw new Error("Expected two app windows and Settings");
     }
 
     await factory.loadUrl({
@@ -1003,6 +1070,17 @@ describe("desktop window navigation recovery", () => {
       "http://127.0.0.1:38886/plugins/skill-discovery/browse/import/seo-skills/" +
         "b".repeat(64),
     ]);
+    expect(settings.loadedUrls).toEqual([
+      "http://127.0.0.1:38886/settings?window=settings",
+    ]);
+
+    await factory.loadUrl({ url: "https://new.example.test/" });
+
+    expect(first.loadedUrls.at(-1)).toBe("https://new.example.test/");
+    expect(second.loadedUrls.at(-1)).toBe("https://new.example.test/");
+    expect(settings.loadedUrls.at(-1)).toBe(
+      "https://new.example.test/settings?window=settings",
+    );
   });
 
   it("routes omnyo:// import links through openImportLink without opening an external browser", async () => {

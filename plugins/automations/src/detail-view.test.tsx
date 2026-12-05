@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ComponentProps } from "react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderInDom,
+  screen,
+} from "@testing-library/react";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExperimentalPermissionModePickerProps,
@@ -18,6 +24,10 @@ import {
   AgentAutomationDefinition,
   ScriptAutomationDefinition,
 } from "../detail-view.js";
+
+function render(ui: ReactNode) {
+  return renderInDom(ui, { wrapper: TooltipProvider });
+}
 
 vi.mock("@omnyo/plugin-sdk/app", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -752,7 +762,7 @@ describe("Automation detail recipe", () => {
       storedScript,
     );
     expect(scriptScroll.className).toContain("max-h-64");
-    expect(scriptScroll.className).toContain("transient-scrollbar");
+    expect(scriptScroll.className).not.toContain("transient-scrollbar");
     expect(scriptScroll.hasAttribute("data-scrollbar-scrolling")).toBe(false);
     Object.defineProperties(scriptScroll, {
       clientHeight: { configurable: true, value: 160 },
@@ -760,7 +770,7 @@ describe("Automation detail recipe", () => {
       scrollTop: { configurable: true, value: 0, writable: true },
     });
     fireEvent.scroll(scriptScroll);
-    expect(scriptScroll.dataset.scrollbarScrolling).toBe("true");
+    expect(scriptScroll.hasAttribute("data-scrollbar-scrolling")).toBe(false);
     expect(
       container.querySelector('[data-automation-script-fade="below"]'),
     ).not.toBeNull();
@@ -892,8 +902,8 @@ describe("Automation detail recipe", () => {
   });
 
   it.each([
-    ["failed", "Failed", "CircleX", "text-destructive"],
-    ["succeeded", "Succeeded", "CircleCheck", "text-success"],
+    ["failed", "Failed", "CircleX", "text-destructive-text"],
+    ["succeeded", "Succeeded", "CircleCheck", "text-success-foreground"],
     ["running", "Running", "Loading", "text-muted-foreground"],
     ["skipped", "Skipped", "ArrowTurnForward", "text-subtle-foreground"],
     ["recovered", "Recovered", "RotateCcw", "text-subtle-foreground"],

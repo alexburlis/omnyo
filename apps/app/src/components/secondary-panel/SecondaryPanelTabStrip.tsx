@@ -71,8 +71,6 @@ const TAB_STRIP_SCROLL_BUTTON_CLASS =
 
 const EDGE_EPSILON_PX = 1;
 
-const SECONDARY_PANEL_TAB_STRIP_FADE_TONE: OverflowFadeTone = "sidebar";
-
 class InertTouchSensor extends TouchSensor {
   static override setup(): () => void {
     return () => {};
@@ -92,6 +90,7 @@ const INITIAL_OVERFLOW_STATE: TabStripOverflowState = {
 };
 
 export interface SecondaryPanelTabStripProps {
+  tone?: OverflowFadeTone;
   activeTabId: string | null;
   tabs: readonly SecondaryPanelRenderableTab[];
   onBeginTabDrag?: (
@@ -148,6 +147,7 @@ export function SecondaryPanelTabStrip({
   onReorderTab,
   usesDesktopChrome,
   isPanelOpen,
+  tone = "sidebar",
 }: SecondaryPanelTabStripProps) {
   const stripRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -483,10 +483,7 @@ export function SecondaryPanelTabStrip({
           ))}
         </SortableContext>
         {createPortal(
-          <DragOverlay
-            className="cursor-grabbing"
-            dropAnimation={dropAnimation}
-          >
+          <DragOverlay dropAnimation={dropAnimation}>
             {draggingTab === null ? null : (
               <PanelTab
                 isActive={draggingTab.tab.id === activeTabId}
@@ -520,9 +517,10 @@ export function SecondaryPanelTabStrip({
     <div
       ref={stripRef}
       data-testid="secondary-panel-tab-strip"
-      className="group relative flex min-w-0 items-center [&_[data-tab-pill-close]]:text-muted-foreground/70 [&_[data-tab-pill-close]:hover]:text-foreground [&_[data-tab-pill-close]_[data-icon-root]]:size-3"
+      className="group relative flex min-w-0 items-center [&_[data-tab-pill-close]]:text-subtle-foreground [&_[data-tab-pill-close]:hover]:text-foreground [&_[data-tab-pill-close]_[data-icon-root]]:size-3"
     >
       <TabStripScrollButton
+        tone={tone}
         buttonRef={leftScrollButtonRef}
         direction="left"
         canScroll={overflow.canScrollLeft}
@@ -533,7 +531,7 @@ export function SecondaryPanelTabStrip({
       <div data-secondary-panel-tab-scroll-region className="relative min-w-0">
         <OverflowFade
           placement="left"
-          tone={SECONDARY_PANEL_TAB_STRIP_FADE_TONE}
+          tone={tone}
           className={cn(
             "z-10",
             overflow.canScrollLeft ? "opacity-100" : "opacity-0",
@@ -541,7 +539,7 @@ export function SecondaryPanelTabStrip({
         />
         <OverflowFade
           placement="right"
-          tone={SECONDARY_PANEL_TAB_STRIP_FADE_TONE}
+          tone={tone}
           className={cn(
             "z-10",
             overflow.canScrollRight ? "opacity-100" : "opacity-0",
@@ -565,6 +563,7 @@ export function SecondaryPanelTabStrip({
         </div>
       </div>
       <TabStripScrollButton
+        tone={tone}
         buttonRef={rightScrollButtonRef}
         direction="right"
         canScroll={overflow.canScrollRight}
@@ -643,12 +642,7 @@ function SortablePanelTab({
         <div
           ref={setTabRef}
           style={style}
-          className={cn(
-            "shrink-0",
-            !dragDisabled && "cursor-grab active:cursor-grabbing",
-            isDragging && "opacity-40",
-            noDragClass,
-          )}
+          className={cn("shrink-0", isDragging && "opacity-40", noDragClass)}
           onPointerDown={(event) => {
             onBeginTabDrag?.(tabId, event);
             sortablePointerDown?.(event);
@@ -721,6 +715,7 @@ function SortablePanelTab({
 }
 
 interface TabStripScrollButtonProps {
+  tone: OverflowFadeTone;
   buttonRef: RefObject<HTMLButtonElement | null>;
   direction: "left" | "right";
   canScroll: boolean;
@@ -730,6 +725,7 @@ interface TabStripScrollButtonProps {
 }
 
 function TabStripScrollButton({
+  tone,
   buttonRef,
   direction,
   canScroll,
@@ -750,7 +746,10 @@ function TabStripScrollButton({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "z-20 shrink-0 bg-sidebar text-muted-foreground/70 shadow-none hover:bg-surface-raised-solid hover:text-foreground focus-visible:bg-sidebar",
+        "z-20 shrink-0 text-subtle-foreground shadow-none hover:bg-surface-raised-solid hover:text-foreground",
+        tone === "background"
+          ? "bg-background focus-visible:bg-background"
+          : "bg-sidebar focus-visible:bg-sidebar",
         reservesSlot
           ? TAB_STRIP_SCROLL_BUTTON_CLASS
           : "h-7 w-0 overflow-hidden p-0 max-md:pointer-coarse:h-9",

@@ -2,6 +2,7 @@ import {
   PANE_FOCUS_APP_COMMAND_IDS,
   QUESTION_SELECT_APP_COMMAND_IDS,
   RAIL_JUMP_APP_COMMAND_IDS,
+  SPACE_OPEN_APP_COMMAND_IDS,
   THREAD_JUMP_APP_COMMAND_IDS,
   type AppCommandContextKey,
   type AppCommandId,
@@ -261,15 +262,45 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
     "thread.previous",
     "ArrowUp",
     { mod: true },
-    { ...mainWithoutModal, all: ["mainSurface", "macPlatform"] },
+    {
+      ...mainWithoutModal,
+      all: ["mainSurface", "macPlatform"],
+      none: ["modalOpen", "editableFocus"],
+    },
   ),
   binding(
     "thread.next",
     "ArrowDown",
     { mod: true },
-    { ...mainWithoutModal, all: ["mainSurface", "macPlatform"] },
+    {
+      ...mainWithoutModal,
+      all: ["mainSurface", "macPlatform"],
+      none: ["modalOpen", "editableFocus"],
+    },
   ),
   ...numberedNavigationBindings(RAIL_JUMP_APP_COMMAND_IDS, mainWithoutModal),
+  ...SPACE_OPEN_APP_COMMAND_IDS.map((command, index) =>
+    binding(
+      command,
+      String(index + 1),
+      { mod: true, alt: true },
+      {
+        ...mainWithoutModal,
+        all: [...mainWithoutModal.all, "macPlatform"],
+        desktopOnly: true,
+      },
+    ),
+  ),
+  binding(
+    "tools.open",
+    "l",
+    { mod: true, shift: true },
+    {
+      ...mainWithoutModal,
+      all: [...mainWithoutModal.all, "macPlatform"],
+      desktopOnly: true,
+    },
+  ),
   ...THREAD_JUMP_APP_COMMAND_IDS.map((command) =>
     unassignedBinding(command, mainWithoutModal),
   ),

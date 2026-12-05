@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import {
   ALL_RUNTIME_SHIM_NPM_SPECIFIERS,
   SHARED_UI_ICON_SPECIFIER,
+  SHARED_UI_NATIVE_PRESENTATION_SPECIFIER,
   SHARED_UI_QUESTION_FORM_HOST_SPECIFIER,
   SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER,
 } from "../src/runtime-shims.mjs";
@@ -26,6 +27,16 @@ const appRequire = createRequire(
 const RUNTIME_MODULE_IDS = ALL_RUNTIME_SHIM_NPM_SPECIFIERS;
 
 const RUNTIME_SOURCE_MODULES = {
+  [SHARED_UI_NATIVE_PRESENTATION_SPECIFIER]: path.join(
+    scriptDir,
+    "..",
+    "..",
+    "shared-ui",
+    "src",
+    "components",
+    "ui",
+    "native-presentation-context.tsx",
+  ),
   [SHARED_UI_QUESTION_FORM_HOST_SPECIFIER]: path.join(
     scriptDir,
     "..",

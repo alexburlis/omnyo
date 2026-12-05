@@ -1,3 +1,5 @@
+export const TOUCH_LONG_PRESS_MS = 500;
+
 const MOVING_SCROLL_WINDOW_MS = 100;
 
 const MOVING_SCROLL_MIN_PX_PER_MS = 0.05;

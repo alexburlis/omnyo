@@ -67,8 +67,6 @@ interface ContentAnchor {
 
 const BOTTOM_THRESHOLD_PX = 4;
 
-const SCROLLBAR_IDLE_DELAY_MS = 600;
-
 const USER_SCROLL_INTENT_MS = 350;
 
 const SCROLL_KEYS = new Set([
@@ -597,27 +595,9 @@ export function BottomAnchoredScrollBody({
     const scrollContent = scrollContentRef.current;
 
     if (!scrollArea || !scrollContent) return;
-    let scrollbarIdleTimeout: number | null = null;
     let anchorIdleTimeout: number | null = null;
 
     const onScroll = () => {
-      if (scrollArea.dataset.scrollbarScrolling !== "true") {
-        scrollArea.dataset.scrollbarScrolling = "true";
-      }
-
-      if (scrollbarIdleTimeout !== null) {
-        window.clearTimeout(scrollbarIdleTimeout);
-      }
-
-      if (anchorIdleTimeout !== null) {
-        window.clearTimeout(anchorIdleTimeout);
-      }
-
-      scrollbarIdleTimeout = window.setTimeout(() => {
-        scrollbarIdleTimeout = null;
-        scrollArea.removeAttribute("data-scrollbar-scrolling");
-      }, SCROLLBAR_IDLE_DELAY_MS);
-
       if (anchorIdleTimeout !== null) {
         window.clearTimeout(anchorIdleTimeout);
       }
@@ -740,15 +720,9 @@ export function BottomAnchoredScrollBody({
       document.removeEventListener("keydown", onKeyDown);
       scrollArea.removeEventListener(PAGE_SCROLL_TO_TOP_EVENT, onScrollToTop);
 
-      if (scrollbarIdleTimeout !== null) {
-        window.clearTimeout(scrollbarIdleTimeout);
-      }
-
       if (anchorIdleTimeout !== null) {
         window.clearTimeout(anchorIdleTimeout);
       }
-
-      scrollArea.removeAttribute("data-scrollbar-scrolling");
 
       if (followFrameRef.current !== null) {
         window.cancelAnimationFrame(followFrameRef.current);
@@ -782,6 +756,7 @@ export function BottomAnchoredScrollBody({
         <div
           ref={scrollAreaRef}
           data-page-scroll-viewport=""
+          data-toolbar-scroll-edge=""
           style={{ overflowAnchor: "none" }}
           className={cn(
             "thread-scrollbar @container/page col-start-1 row-start-1 min-h-0 overflow-x-hidden overflow-y-auto",

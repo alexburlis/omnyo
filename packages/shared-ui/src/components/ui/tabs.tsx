@@ -1,3 +1,7 @@
+import {
+  SEGMENTED_TRACK_CLASS,
+  SEGMENTED_SEGMENT_BASE_CLASS,
+} from "./segmented-control.js";
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
@@ -8,12 +12,17 @@ const Tabs = TabsPrimitive.Root;
 
 const TabsList = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.List>,
-  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
->(({ className, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List> & {
+    size?: "default" | "sm";
+  }
+>(({ className, size = "default", ...props }, ref) => (
   <TabsPrimitive.List
     ref={ref}
+    data-on-fill=""
     className={cn(
-      "inline-flex h-8 items-center justify-center rounded-lg bg-muted p-0.5 text-muted-foreground",
+      SEGMENTED_TRACK_CLASS,
+      size === "sm" ? "h-6 pointer-coarse:h-7" : "h-7 pointer-coarse:h-8",
+      "w-fit text-muted-foreground",
       className,
     )}
     {...props}
@@ -29,7 +38,8 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-[color,background-color,box-shadow] disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-surface-thumb data-[state=active]:text-foreground data-[state=active]:shadow-control",
+      SEGMENTED_SEGMENT_BASE_CLASS,
+      "px-3 text-sm transition-[color,background-color,box-shadow] disabled:pointer-events-none data-[state=active]:bg-surface-thumb data-[state=active]:text-foreground data-[state=active]:shadow-control",
       FOCUS_RING_CLASS,
       className,
     )}

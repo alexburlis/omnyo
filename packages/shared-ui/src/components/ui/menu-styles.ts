@@ -1,51 +1,48 @@
 import type * as React from "react";
-import { MENU_ITEM_LAST_HOVERED_CLASS } from "./menu-item-hover.js";
 import { LIST_HOVER_TRANSITION } from "./motion.js";
 
 export const MENU_CONTENT_BASE_CLASS =
-  "min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-1 text-popover-foreground shadow-(--material-shadow-raised)";
+  "min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]";
 
 export const MENU_ITEM_BASE_CLASS = [
-  "relative flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-[0.3125rem] text-xs outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+  "group/menu-item relative flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 text-sm leading-4 font-normal outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0 focus:[&_[data-icon-root]]:text-current data-[last-hovered]:[&_[data-icon-root]]:text-current data-[highlighted]:[&_[data-icon-root]]:text-current data-[state=open]:[&_[data-icon-root]]:text-current",
   LIST_HOVER_TRANSITION,
 ].join(" ");
 
-export const MENU_ITEM_NEUTRAL_STATE_CLASS = [
-  "focus:bg-state-hover focus:text-foreground",
-  MENU_ITEM_LAST_HOVERED_CLASS,
-].join(" ");
+export const MENU_ITEM_NEUTRAL_STATE_CLASS =
+  "focus:bg-(--system-accent) focus:text-(--system-accent-foreground) data-[last-hovered]:bg-(--system-accent) data-[last-hovered]:text-(--system-accent-foreground) data-[highlighted]:bg-(--system-accent) data-[highlighted]:text-(--system-accent-foreground)";
 
 export const MENU_ITEM_DESTRUCTIVE_STATE_CLASS =
-  "text-destructive-text focus:bg-destructive/15 focus:text-destructive-text data-[last-hovered]:bg-destructive/15 data-[last-hovered]:text-destructive-text";
+  "text-destructive-text focus:bg-destructive focus:text-destructive-foreground data-[last-hovered]:bg-destructive data-[last-hovered]:text-destructive-foreground data-[highlighted]:bg-destructive data-[highlighted]:text-destructive-foreground";
 
 export const MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS =
   "text-destructive-text focus:bg-destructive/15 focus:text-destructive-text active:bg-destructive/20 active:text-destructive-text";
 
 export const MENU_SUB_TRIGGER_BASE_CLASS = [
-  "flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-[0.3125rem] text-xs outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0",
-  LIST_HOVER_TRANSITION,
-  MENU_ITEM_LAST_HOVERED_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  "data-[state=open]:bg-(--system-accent) data-[state=open]:text-(--system-accent-foreground)",
 ].join(" ");
 
 export const MENU_CHECKBOX_ITEM_BASE_CLASS = [
-  "relative flex cursor-default select-none items-center gap-2 rounded-lg py-[0.3125rem] pl-2 pr-8 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-  LIST_HOVER_TRANSITION,
-  MENU_ITEM_LAST_HOVERED_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  "pl-7 pr-2",
 ].join(" ");
 
-export const MENU_RADIO_ITEM_BASE_CLASS = [
-  "relative flex cursor-default select-none items-center gap-2 rounded-lg py-[0.3125rem] pl-8 pr-2 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-  LIST_HOVER_TRANSITION,
-  MENU_ITEM_LAST_HOVERED_CLASS,
-].join(" ");
+export const MENU_RADIO_ITEM_BASE_CLASS = MENU_CHECKBOX_ITEM_BASE_CLASS;
+
+export const MENU_INDICATOR_SLOT_CLASS =
+  "absolute left-2 flex size-3.5 items-center justify-center";
 
 export const MENU_LABEL_BASE_CLASS =
-  "px-2 py-[0.3125rem] text-xs font-medium text-muted-foreground";
+  "px-2 pt-1 pb-0.5 text-caption leading-[14px] font-semibold text-muted-foreground";
 
-export const MENU_SEPARATOR_BASE_CLASS = "mx-2 my-1 h-px bg-border-hairline";
+export const MENU_SEPARATOR_BASE_CLASS =
+  "mx-2 my-[5px] h-(--hairline) bg-border-hairline";
 
 export const MENU_SHORTCUT_BASE_CLASS =
-  "ml-auto pl-4 text-xs tracking-normal tabular-nums text-subtle-foreground";
+  "ml-auto pl-4 text-sm tracking-normal tabular-nums text-subtle-foreground group-focus/menu-item:text-current group-data-[last-hovered]/menu-item:text-current group-data-[highlighted]/menu-item:text-current group-data-[state=open]/menu-item:text-current group-data-[selected=true]/menu-item:text-current";
 
 export function preventSecondaryPointerUp<T extends HTMLElement>(
   caller?: React.PointerEventHandler<T>,

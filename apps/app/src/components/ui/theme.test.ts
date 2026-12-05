@@ -50,8 +50,8 @@ const MODES = ["light", "dark"] as const;
 type Mode = (typeof MODES)[number];
 
 const ANCHORS: Record<Mode, { canvas: string; ink: string }> = {
-  light: { canvas: "oklch(0.997 0.002 268)", ink: "oklch(0.3211 0.012 268)" },
-  dark: { canvas: "oklch(0.178 0.011 268)", ink: "oklch(0.897 0.01 267)" },
+  light: { canvas: "oklch(0.997 0.002 268)", ink: "oklch(0.25 0.012 268)" },
+  dark: { canvas: "oklch(0.21 0.011 268)", ink: "oklch(0.897 0.01 267)" },
 };
 
 interface OklchColor {
@@ -154,7 +154,7 @@ describe("theme.css neutral ramp", () => {
       "linear-gradient(var(--state-active),var(--state-active))",
     );
     expect(rule).toContain(
-      "linear-gradient(var(--material-chrome-solid),var(--material-chrome-solid))",
+      "linear-gradient(var(--omnyo-sidebar-shield),var(--omnyo-sidebar-shield))",
     );
   });
 
@@ -169,7 +169,7 @@ describe("theme.css neutral ramp", () => {
       "linear-gradient(var(--sidebar-accent),var(--sidebar-accent))",
     );
     expect(rule).toContain(
-      "linear-gradient(var(--material-chrome-solid),var(--material-chrome-solid))",
+      "linear-gradient(var(--omnyo-sidebar-shield),var(--omnyo-sidebar-shield))",
     );
   });
 
@@ -180,7 +180,7 @@ describe("theme.css neutral ramp", () => {
 
     expect(rule).toContain("position: sticky");
     expect(rule).toContain("top: 0");
-    expect(rule).toContain("background-color: var(--material-chrome-solid)");
+    expect(rule).toContain("background-color: var(--omnyo-sidebar-shield)");
     expect(rule).toContain(
       "height: var(--omnyo-sidebar-sticky-stack-padding-top)",
     );
@@ -242,7 +242,7 @@ describe("theme.css neutral ramp", () => {
     expect(rule).toContain("color-mix(");
     expect(rule).toContain("in oklch");
     expect(rule).toContain("var(--sidebar-accent) 50%");
-    expect(rule).toContain("var(--material-chrome-solid)");
+    expect(rule).toContain("var(--omnyo-sidebar-shield)");
     expect(rule).not.toContain("transparent");
 
     const stickyRule = css.match(
@@ -328,6 +328,8 @@ describe("theme.css neutral ramp", () => {
         .filter(
           (token) =>
             !token.startsWith("material-") &&
+            token !== "system-accent" &&
+            token !== "window-backdrop" &&
             !token.startsWith("shadow-") &&
             token !== "popover" &&
             token !== "surface-elevated",
@@ -365,8 +367,10 @@ describe("theme.css neutral ramp", () => {
 
   it("derives translucent (transparent-mixed) tokens in oklab, not oklch", () => {
     const offenders = [
-      ...css.matchAll(/color-mix\(\s*in oklch\b[^;]*?\btransparent\b/g),
-    ].map((match) => match[0].replace(/\s+/g, " "));
+      ...css.matchAll(/color-mix\(\s*in oklch\b(?:[^()]|\([^()]*\))*\)/g),
+    ]
+      .filter((match) => /\btransparent\b/.test(match[0]))
+      .map((match) => match[0].replace(/\s+/g, " "));
 
     expect(offenders).toEqual([]);
   });
@@ -689,7 +693,7 @@ describe("theme.css shell material", () => {
       ]) {
         const alpha = alphaIn(tokens, token);
 
-        if (glow) {
+        if (glow || (token === "material-raised" && !reducedTransparency)) {
           expect(alpha, `--${token}`).toBeGreaterThan(0);
           expect(alpha, `--${token}`).toBeLessThan(1);
         } else {
@@ -1081,5 +1085,391 @@ describe("theme.css motion tokens", () => {
 
     expect(reducedBlock).toMatch(/@keyframes omnyo-motion-exit/);
     expect(reducedBlock).not.toMatch(/transform/);
+  });
+});
+
+describe("framed card contrast", () => {
+  function luminance(rgb: LinearRgb) {
+    return 0.2126 * rgb.red + 0.7152 * rgb.green + 0.0722 * rgb.blue;
+  }
+
+  function ratio(a: LinearRgb, b: LinearRgb) {
+    return (
+      (Math.max(luminance(a), luminance(b)) + 0.05) /
+      (Math.min(luminance(a), luminance(b)) + 0.05)
+    );
+  }
+
+  function encoded(v: number) {
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  }
+
+  function linear(v: number) {
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }
+
+  function composite(fg: LinearRgb, bg: LinearRgb, alpha: number): LinearRgb {
+    const channel = (a: number, b: number) =>
+      linear(encoded(a) * alpha + encoded(b) * (1 - alpha));
+
+    return {
+      red: channel(fg.red, bg.red),
+      green: channel(fg.green, bg.green),
+      blue: channel(fg.blue, bg.blue),
+    };
+  }
+
+  it.each(MODES)(
+    "keeps %s card text above AA on the neutral selection",
+    (mode) => {
+      const block = modeBlock(mode);
+      const card = oklchToLinearRgb(parseOklch(variableValue(block, "canvas")));
+      const ink = oklchToLinearRgb(parseOklch(variableValue(block, "ink")));
+      const selected = composite(ink, card, mode === "dark" ? 0.1 : 0.09);
+
+      for (const token of ["muted-foreground", "subtle-foreground"]) {
+        const color = parseOklch(variableValue(block, token));
+        const text = oklchToLinearRgb(color);
+
+        const strength =
+          mode === "light"
+            ? token === "muted-foreground"
+              ? 0.71
+              : 0.81
+            : token === "muted-foreground"
+              ? 0.49
+              : 0.71;
+
+        const inkColor = parseOklch(variableValue(block, "ink"));
+
+        const onFill = oklchToLinearRgb({
+          lightness:
+            color.lightness * strength + inkColor.lightness * (1 - strength),
+          chroma: color.chroma * strength + inkColor.chroma * (1 - strength),
+          hueDegrees:
+            color.hueDegrees * strength + inkColor.hueDegrees * (1 - strength),
+        });
+
+        expect(ratio(text, card)).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(onFill, selected)).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const backdrop =
+        mode === "dark"
+          ? parseOklch("oklch(0.155 0.007 268)")
+          : {
+              lightness: 0.997 * 0.95 + 0.25 * 0.05,
+              chroma: 0.002 * 0.95 + 0.012 * 0.05,
+              hueDegrees: 268,
+            };
+
+      expect(ratio(card, oklchToLinearRgb(backdrop))).toBeGreaterThanOrEqual(
+        1.05,
+      );
+      expect(ratio(card, oklchToLinearRgb(backdrop))).toBeLessThanOrEqual(1.2);
+    },
+  );
+  it("provides transparent native layers and opaque framed sticky shields", () => {
+    expect(css).toContain("html[data-window-vibrancy] body");
+    expect(css).toContain("background-color: transparent");
+    expect(css).toContain("--omnyo-sidebar-shield: var(--background)");
+    expect(css).toContain(
+      "--card-edge: color-mix(in oklab, var(--ink) 40%, transparent)",
+    );
+  });
+});
+
+interface TierPaint {
+  color: OklchColor;
+  alpha: number;
+}
+
+function tierPaint(
+  value: string,
+  tokens: ReadonlyMap<string, string>,
+): TierPaint {
+  const reference = value.match(/^var\(--([\w-]+)\)$/)?.[1];
+
+  if (reference) return tierPaint(tokenValue(tokens, reference), tokens);
+
+  if (value === "transparent")
+    return { color: { lightness: 0, chroma: 0, hueDegrees: 0 }, alpha: 0 };
+  const mix = value.match(/^color-mix\(in (oklch|oklab), (.+)\)$/);
+
+  if (!mix) return { color: parseOklch(value), alpha: 1 };
+
+  const operands = splitArguments(mix[2]).map((part) => {
+    const weighted = part.match(/^(.+?) ([\d.]+)%$/);
+
+    return {
+      paint: tierPaint(weighted?.[1] ?? part, tokens),
+      weight: weighted ? Number(weighted[2]) / 100 : null,
+    };
+  });
+
+  const [first, second] = operands;
+
+  if (!first || !second) throw new Error(`Expected two mix operands: ${value}`);
+
+  const weight =
+    first.weight ?? (second.weight === null ? 0.5 : 1 - second.weight);
+
+  const alpha = first.paint.alpha * weight + second.paint.alpha * (1 - weight);
+
+  if (alpha === 0) return first.paint;
+  const firstWeight = (first.paint.alpha * weight) / alpha;
+  const a = first.paint.color;
+  const b = second.paint.color;
+
+  const lerp = (x: number, y: number) =>
+    x * firstWeight + y * (1 - firstWeight);
+
+  if (mix[1] === "oklch")
+    return {
+      color: {
+        lightness: lerp(a.lightness, b.lightness),
+        chroma: lerp(a.chroma, b.chroma),
+        hueDegrees: lerp(a.hueDegrees, b.hueDegrees),
+      },
+      alpha,
+    };
+
+  const aLab = lerp(
+    a.chroma * Math.cos((a.hueDegrees * Math.PI) / 180),
+    b.chroma * Math.cos((b.hueDegrees * Math.PI) / 180),
+  );
+
+  const bLab = lerp(
+    a.chroma * Math.sin((a.hueDegrees * Math.PI) / 180),
+    b.chroma * Math.sin((b.hueDegrees * Math.PI) / 180),
+  );
+
+  return {
+    color: {
+      lightness: lerp(a.lightness, b.lightness),
+      chroma: Math.hypot(aLab, bLab),
+      hueDegrees: (Math.atan2(bLab, aLab) * 180) / Math.PI,
+    },
+    alpha,
+  };
+}
+
+function tierComposite(paint: TierPaint, canvas: OklchColor): LinearRgb {
+  const fg = oklchToLinearRgb(paint.color);
+  const bg = oklchToLinearRgb(canvas);
+
+  const encode = (v: number) =>
+    v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+
+  const decode = (v: number) =>
+    v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+
+  const channel = (a: number, b: number) =>
+    decode(encode(a) * paint.alpha + encode(b) * (1 - paint.alpha));
+
+  return {
+    red: channel(fg.red, bg.red),
+    green: channel(fg.green, bg.green),
+    blue: channel(fg.blue, bg.blue),
+  };
+}
+
+function tierContrast(text: TierPaint, background: LinearRgb): number {
+  const luminance = (rgb: LinearRgb) =>
+    0.2126 * rgb.red + 0.7152 * rgb.green + 0.0722 * rgb.blue;
+
+  const a = luminance(oklchToLinearRgb(text.color));
+  const b = luminance(background);
+
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const tierSurfaces = [
+  { token: "canvas", expected: [5.51, 4.61, 5.63, 4.58], raw: true },
+  { token: "material-raised", expected: [7.69, 5.92, 7.86, 5.67] },
+  { token: "sidebar", expected: [7.34, 5.65, 8.21, 5.93] },
+  { token: "surface-raised", expected: [7.34, 5.65, 8.39, 6.06] },
+  { token: "surface-recessed", expected: [6.85, 5.28, 7.74, 5.59] },
+  { token: "state-hover", expected: [6.87, 5.29, 6.27, 4.53] },
+  { token: "sidebar-selected", expected: [6.46, 4.97, 6.98, 5.04] },
+  { token: "secondary", expected: [6.46, 4.97, 6.82, 4.92] },
+  { token: "accent", expected: [6.46, 4.97, 6.82, 4.92] },
+  { token: "sidebar-accent", expected: [6.46, 4.97, 6.98, 5.04] },
+  { token: "surface-attention", expected: [6.88, 5.29, 7.04, 5.08] },
+  { token: "surface-destructive", expected: [6.83, 5.26, 8.39, 6.06] },
+  { token: "surface-raised-solid", expected: [7.29, 5.61, 8.48, 6.13] },
+  { token: "surface-recessed-solid", expected: [6.75, 5.2, 7.95, 5.74] },
+  { token: "surface-recessed-soft-solid", expected: [7.02, 5.41, 8.23, 5.94] },
+  { token: "muted", expected: [6.03, 4.64, 6.33, 4.57] },
+  { token: "state-active", expected: [6.1, 6.1, 4.82, 4.82], strong: true },
+  {
+    token: "surface-selected",
+    expected: [5.63, 5.63, 6.89, 6.89],
+    strong: true,
+  },
+];
+
+describe("widened text tiers on actual painted fills", () => {
+  it.each(MODES)("records the %s card and fill contrast", (mode) => {
+    const tokens = modeTokens(mode);
+    const canvas = parseOklch(resolvedValue(tokens, "canvas"));
+
+    for (const surface of tierSurfaces) {
+      const background = tierComposite(
+        tierPaint(tokenValue(tokens, surface.token), tokens),
+        canvas,
+      );
+
+      const actual = ["muted", "subtle"].map((tier) => {
+        const role = surface.strong ? "muted" : tier;
+
+        return tierContrast(
+          tierPaint(
+            tokenValue(
+              tokens,
+              `${role}-foreground${surface.raw ? "" : "-on-fill"}`,
+            ),
+            tokens,
+          ),
+          background,
+        );
+      });
+
+      for (let index = 0; index < actual.length; index += 1) {
+        expect(
+          actual[index],
+          `${mode} ${surface.token}`,
+        ).toBeGreaterThanOrEqual(4.5);
+
+        if (surface.expected)
+          expect
+            .soft(
+              Math.abs(
+                actual[index] -
+                  surface.expected[(mode === "dark" ? 2 : 0) + index],
+              ),
+              `${mode} ${surface.token}`,
+            )
+            .toBeLessThanOrEqual(0.05);
+      }
+    }
+  });
+  it.each(MODES)("keeps muted %s backdrop text above AA", (mode) => {
+    const tokens = modeTokens(mode);
+    const canvas = parseOklch(resolvedValue(tokens, "canvas"));
+
+    const value = tierContrast(
+      tierPaint(tokenValue(tokens, "muted-foreground"), tokens),
+      tierComposite(
+        tierPaint(tokenValue(tokens, "window-backdrop"), tokens),
+        canvas,
+      ),
+    );
+
+    expect(value).toBeGreaterThanOrEqual(4.5);
+    expect(
+      Math.abs(value - (mode === "light" ? 4.94 : 6.21)),
+    ).toBeLessThanOrEqual(0.05);
+  });
+  it.each(MODES)(
+    "keeps %s overlay alpha and its filter in agreement",
+    (mode) => {
+      const tokens = modeTokens(mode);
+      expect(alphaOf(tokenValue(tokens, "material-raised"), tokens)).toBe(
+        mode === "dark" ? 0.94 : 0.92,
+      );
+      expect(tokenValue(tokens, "material-raised-filter")).toBe(
+        "blur(30px) saturate(180%)",
+      );
+      const reduced = reducedTransparencyTokens(mode);
+      expect(alphaOf(tokenValue(reduced, "material-raised"), reduced)).toBe(1);
+      expect(tokenValue(reduced, "material-raised-filter")).toBe("none");
+      const contrastStart = css.lastIndexOf("@media (prefers-contrast: more)");
+
+      const contrastBlock = css.slice(
+        contrastStart,
+        css.indexOf("\n}\n", contrastStart),
+      );
+
+      expect(
+        contrastBlock.match(/--material-raised-filter: none/g),
+      ).toHaveLength(2);
+      expect(
+        contrastBlock.match(/--material-raised: var\(--popover\)/g),
+      ).toHaveLength(2);
+      expect(variableValue(modeBlock(mode), "border-hairline")).toBe(
+        `color-mix(in oklab, var(--ink) ${mode === "dark" ? 20 : 12}%, transparent)`,
+      );
+    },
+  );
+  it("uses retina hairlines but restores a whole pixel for increased contrast", () => {
+    expect(css).toMatch(
+      /@media \(min-resolution: 2dppx\)\s*\{\s*:root\s*\{\s*--hairline:\s*0\.5px/,
+    );
+    expect(css).toMatch(
+      /@media \(prefers-contrast: more\)\s*\{\s*:root,\s*\.dark\s*\{\s*--hairline:\s*1px/,
+    );
+  });
+});
+
+describe("iOS Dynamic Type", () => {
+  it("derives the phone and iPad type ramps from the existing base text sizes", () => {
+    const nativeBlocks = [
+      ...css.matchAll(/html\[data-native-platform="ios"\]\s*\{([^}]+)\}/gu),
+    ];
+
+    const desktop = nativeBlocks[0]?.[1] ?? "";
+    const phone = nativeBlocks[1]?.[1] ?? "";
+
+    function pixels(block: string, name: string): number {
+      const size = new RegExp(`--${name}: ([0-9.]+)rem;`, "u").exec(block)?.[1];
+
+      if (size === undefined) throw new Error(`No ${name} size`);
+
+      return Number(size) * 16;
+    }
+
+    const theme = /@theme\s*\{([^}]+)\}/u.exec(css)?.[1] ?? "";
+
+    const phoneBaseline =
+      /:root\s*\{([^}]*--text-sm: 0\.9375rem;[^}]+)\}/u.exec(css)?.[1] ?? "";
+
+    for (const [base, token] of [
+      ["2xs-base", "2xs"],
+      ["sm-base", "sm"],
+      ["base-size", "base"],
+    ]) {
+      expect(pixels(desktop, `omnyo-${base}`)).toBe(
+        pixels(theme, `text-${token}`),
+      );
+      expect(pixels(phone, `omnyo-${base}`)).toBe(
+        pixels(phoneBaseline, `text-${token}`),
+      );
+    }
+
+    expect(pixels(phone, "omnyo-xs-base")).toBe(
+      pixels(phoneBaseline, "text-xs"),
+    );
+
+    const readMax = Number(
+      /--omnyo-read-scale: clamp\(1, var\(--omnyo-font-scale, 1\), ([0-9.]+)\)/u.exec(
+        desktop,
+      )?.[1],
+    );
+
+    const chromeMax = Number(
+      /--omnyo-chrome-scale: clamp\(1, var\(--omnyo-font-scale, 1\), ([0-9.]+)\)/u.exec(
+        desktop,
+      )?.[1],
+    );
+
+    const phoneSmall = pixels(phone, "omnyo-sm-base");
+
+    expect(phoneSmall * Math.min(1.941, readMax)).toBeCloseTo(29.1, 1);
+    expect(phoneSmall * Math.min(1.941, chromeMax)).toBeCloseTo(20.25);
+    expect(phoneSmall * Math.min(3.118, readMax)).toBe(30);
+    expect(css).toMatch(
+      /:where\(input, textarea, \[contenteditable="true"\]\)\s*\{\s*--text-base:\s*max\(1rem,/u,
+    );
   });
 });

@@ -142,6 +142,14 @@ try {
       await selectScope(busiest[0]);
       await checkCount(busiest[1], busiest[0]);
       await checkNoOverlap("Busiest project scope");
+      assert.equal(
+        await list
+          .locator(".ct-row-link .ct-dot, .ct-row-link .ct-unread-dot, .ctf-row-project-icon")
+          .count(),
+        0,
+        "Scoped chat rows leave state to their section and omit project tiles",
+      );
+      checks.push("Scoped rows omit project tiles and leading state glyphs");
       const markedRows = await assertNotificationMarkers(page, list);
       checks.push({ notificationMarkers: markedRows });
       await page.screenshot({ path: `${evidence}/project-desktop.png` });

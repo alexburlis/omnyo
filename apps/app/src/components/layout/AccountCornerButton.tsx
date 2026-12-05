@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
-import { Icon } from "@omnyo/shared-ui/icon";
+import { AccountAvatar, useAccountConnection } from "./AccountAvatar";
+import { useId } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -8,9 +9,10 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 
-export function AppFooterSettingsButton({
+export function AccountCornerButton({
   isSettingsActive,
   settingsToggleRoutePath,
 }: {
@@ -18,6 +20,8 @@ export function AppFooterSettingsButton({
   settingsToggleRoutePath: string;
 }) {
   const navigate = useNavigate();
+  const { data, label } = useAccountConnection();
+  const descriptionId = useId();
   const shortcut = useAppCommandShortcut("settings.open");
 
   return (
@@ -28,22 +32,33 @@ export function AppFooterSettingsButton({
           variant="ghost"
           size="icon"
           aria-label="Settings"
+          aria-describedby={descriptionId}
+          data-testid="account-corner-button"
           {...appCommandTarget("settings.open")}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           aria-pressed={isSettingsActive}
           className="size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-muted-foreground ring-sidebar-ring hover:bg-state-hover hover:text-sidebar-foreground focus-visible:ring-2 [&_[data-icon-root]]:size-(--omnyo-sidebar-control-icon-size)"
           {...getSettingsRouteIntent(settingsToggleRoutePath)}
-          onClick={() => void navigate(settingsToggleRoutePath)}
+          onClick={() => {
+            const desktop = getOmnyoDesktopInfo();
+
+            if (desktop?.platform === "macos" && desktop.openSettingsWindow)
+              desktop.openSettingsWindow();
+            else void navigate(settingsToggleRoutePath);
+          }}
         >
-          <Icon name="Settings" aria-hidden="true" />
+          <AccountAvatar />
+          <span id={descriptionId} className="sr-only">
+            {data.displayName}, {label.toLowerCase()}
+          </span>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">
         {isSettingsActive
           ? "Close Settings"
           : shortcut
-            ? `Settings (${shortcut.label})`
-            : "Settings"}
+            ? `${data.displayName} · ${label} · Settings ${shortcut.label}`
+            : `${data.displayName} · ${label} · Settings`}
       </TooltipContent>
     </Tooltip>
   );

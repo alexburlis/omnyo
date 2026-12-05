@@ -51,7 +51,7 @@ export function projectInbox({
       (!selectedProject || run.route.projectId === selectedProject),
   );
 
-  const active = status?.runs.filter((run) => isActiveRun(run.state)).length ?? 0;
+  const active = runs.filter((run) => isActiveRun(run.state)).length;
   const query = search.trim().toLowerCase();
 
   const incidents = (status?.incidents ?? [])

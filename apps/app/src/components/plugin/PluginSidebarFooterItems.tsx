@@ -56,7 +56,7 @@ export type SidebarFooterItemsPlacement = "sidebar" | "footer";
 
 export const APP_FOOTER_ACTION_CLASS = cn(
   SIDEBAR_FOOTER_ACTION_CLASS,
-  "h-6 w-6 rounded-md outline-none focus-visible:bg-state-hover focus-visible:text-sidebar-foreground [&>[data-icon-root]]:size-3.5",
+  "h-6 w-6 rounded-md text-(--chrome-foreground) outline-none focus-visible:bg-state-hover focus-visible:text-sidebar-foreground [&>[data-icon-root]]:size-3.5",
 );
 
 function footerItemKey(item: PluginSidebarFooterItemSlot): string {

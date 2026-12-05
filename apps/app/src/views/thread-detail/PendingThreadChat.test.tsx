@@ -14,7 +14,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { ThreadResponse } from "@omnyo/server-contract";
-import { WindowTitleBarSlotsContext } from "@/components/layout/window-title-bar-slots";
 import { CHROME_ROW_HEIGHT_CLASS } from "@/lib/omnyo-desktop";
 import { createPendingChat } from "@/lib/pending-chat-creations";
 import {
@@ -152,16 +151,8 @@ function startPendingChat(
 
   titleBar.hostsRightPanelToggle = chromeInTitleBar;
 
-  const slots = chromeInTitleBar
-    ? {
-        pageTitle: document.createElement("div"),
-        pageActions: document.createElement("div"),
-        companionToolbar: null,
-      }
-    : null;
-
   const view = render(
-    <WindowTitleBarSlotsContext.Provider value={slots}>
+    <>
       <DefaultPaneContextProvider
         onRequestClose={null}
         navigateInPane={() => {}}
@@ -174,7 +165,7 @@ function startPendingChat(
           <PendingThreadChat pendingId={pending.id} />
         )}
       </DefaultPaneContextProvider>
-    </WindowTitleBarSlotsContext.Provider>,
+    </>,
   );
 
   return { creation, pending, view };
@@ -260,10 +251,10 @@ describe("PendingThreadChat", () => {
 
   it.each([
     { chromeInTitleBar: false, layout: "single", reserves: true },
-    { chromeInTitleBar: true, layout: "single", reserves: false },
+    { chromeInTitleBar: true, layout: "single", reserves: true },
     { chromeInTitleBar: true, layout: "split", reserves: true },
   ] as const)(
-    "reserves the thread header row only where the live chat has one (title bar chrome $chromeInTitleBar, $layout pane)",
+    "reserves the in-card thread header row in every layout (title bar chrome $chromeInTitleBar, $layout pane)",
     ({ chromeInTitleBar, layout, reserves }) => {
       const { view } = startPendingChat("plan the storage migration", {
         chromeInTitleBar,

@@ -12,6 +12,7 @@ import {
   listAllAutomations,
   listAutomationRuns,
   listAutomationsForProject,
+  listAutomationsForThread,
   listRunningAutomationRunsByThread,
   setAutomationEnabled,
   toAutomationResponse,
@@ -54,6 +55,7 @@ import {
   type RunAutomationInput,
   type ScriptExecutionUpdate,
   type UpdateAutomationInput,
+  type ThreadAutomationSchedules,
 } from "./rpc-types.js";
 import {
   computeInitialNextRunAt,
@@ -94,6 +96,7 @@ type ServiceApi = Pick<PluginApi, "realtime" | "log"> & {
 export interface AutomationService {
   overview(): Promise<AutomationsOverviewResponse>;
   list(input: { projectId: string }): AutomationReadResult[];
+  threadSchedules(input: { threadId: string }): ThreadAutomationSchedules;
   get(input: {
     projectId: string;
     automationId: string;
@@ -749,6 +752,33 @@ export function createAutomationService(args: {
       return listAutomationsForProject(db, input.projectId).map((row) =>
         toStoredAutomationReadResult(api, pluginDataDir, env, row),
       );
+    },
+
+    threadSchedules({ threadId }) {
+      return listAutomationsForThread(db, threadId).flatMap((row) => {
+        const automation = toStoredAutomationReadResult(
+          api,
+          pluginDataDir,
+          env,
+          row,
+        );
+
+        if ("problem" in automation) return [];
+
+        const {
+          id,
+          name,
+          enabled,
+          trigger,
+          nextRunAt,
+          runCount,
+          lastRunStatus,
+        } = automation;
+
+        return [
+          { id, name, enabled, trigger, nextRunAt, runCount, lastRunStatus },
+        ];
+      });
     },
 
     get(input) {

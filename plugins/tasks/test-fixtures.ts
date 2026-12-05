@@ -5,6 +5,19 @@ import type {
 import type { FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { Task } from "./shared/contract.js";
 import type { WorkSession } from "./shared/work-contract";
+import { createElement, type ComponentType } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+export function withTasksTooltipProvider<Props extends object>(registration: {
+  component: ComponentType<Props>;
+}): { component: ComponentType<Props> } {
+  const Component = registration.component;
+
+  return {
+    component: (props) =>
+      createElement(TooltipProvider, null, createElement(Component, props)),
+  };
+}
 
 export function makeTask(overrides: Partial<Task> = {}): Task {
   return {

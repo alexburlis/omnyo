@@ -440,6 +440,7 @@ function DraftComposer({
             onOpen: closeDraftForSend,
             spawn: async (request) => {
               const prompt = extractPromptText(request.input);
+
               const result = await sdk.threads.spawn({
                 ...request,
                 input: withSelectionContext(request.input, draft.selection),

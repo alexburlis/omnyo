@@ -180,6 +180,55 @@ describe("buildBridgeInjectionScript", () => {
     }
   });
 
+  it.each([
+    {
+      kind: "confirm",
+      payload: {
+        title: "Confirm",
+        actions: [{ id: "ok", label: "OK", style: "default" }],
+      },
+      result: { actionId: "ok" },
+    },
+    {
+      kind: "prompt",
+      payload: {
+        title: "Rename",
+        defaultValue: "Previous",
+        actionLabel: "Save",
+      },
+      result: { value: "New name" },
+    },
+  ])(
+    "waits for the user to answer $kind",
+    async ({ kind, payload, result }) => {
+      vi.useFakeTimers();
+
+      try {
+        const { native, posted, run } = installBridge();
+        const settled = vi.fn();
+        const promise = native.request(kind, payload).then(settled, settled);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(settled).not.toHaveBeenCalled();
+        const parsed = parsePageToShellMessage(posted[0]);
+
+        if (!parsed.ok || parsed.message.type !== "request")
+          throw new Error("Expected a native request");
+
+        run(
+          buildBridgeEventScript({
+            type: "response",
+            id: parsed.message.id,
+            response: { ok: true, result },
+          }),
+        );
+        await promise;
+        expect(settled).toHaveBeenCalledExactlyOnceWith(result);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("allows image copies longer than the default request timeout", async () => {
     vi.useFakeTimers();
 

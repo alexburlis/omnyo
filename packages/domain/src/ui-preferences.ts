@@ -101,6 +101,8 @@ export const UI_PREFERENCE_KEYS = [
   "sidebar.hiddenFooterItems",
   "sidebar.pluginPanelOrder",
   "sidebar.visiblePluginPanels",
+  "sidebar.pinnedTools",
+  "sidebar.hiddenSpaces",
   "sidebar.threadListProvider",
   "infoPanel.collapsedSections",
   "modelPicker.favorites",
@@ -190,6 +192,18 @@ export const uiPreferenceDefinitions = {
     uiPreferenceStringListSchema.nullable(),
     null,
     "Navigation entries shown in the sidebar navigation strip; null shows every entry.",
+  ),
+  "sidebar.pinnedTools": defineUiPreference(
+    uiPreferenceStringListSchema.nullable(),
+    null,
+    "Ordered tool panel keys pinned to the rail. Null uses the rail defaults.",
+  ),
+  "sidebar.hiddenSpaces": defineUiPreference(
+    z
+      .array(z.enum(["team", "canvas"]))
+      .transform((spaces) => [...new Set(spaces)]),
+    [],
+    "Optional spaces hidden from the rail.",
   ),
   "sidebar.threadListProvider": defineUiPreference(
     uiPreferenceStringSchema.transform((value) =>

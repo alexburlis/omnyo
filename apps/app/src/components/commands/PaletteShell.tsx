@@ -7,7 +7,6 @@ import {
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { PaletteModeChip, type PaletteModeChipProps } from "./PaletteModeChip";
 import { PALETTE_INPUT_CLASS, PaletteInputBand } from "./PaletteInputBand";
@@ -78,7 +77,7 @@ export function PaletteShell({
           : undefined;
 
   return (
-    <TooltipProvider>
+    <>
       <PaletteInputBand>
         {modeChip === undefined ? null : <PaletteModeChip {...modeChip} />}
         <input
@@ -134,6 +133,6 @@ export function PaletteShell({
           />
         </div>
       </div>
-    </TooltipProvider>
+    </>
   );
 }

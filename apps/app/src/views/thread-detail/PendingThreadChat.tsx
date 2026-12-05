@@ -8,7 +8,6 @@ import {
   type FocusEvent,
   type RefObject,
 } from "react";
-import { usePageTitleBarSlots } from "@/components/layout/page-title-bar-chrome";
 import { NewThreadComposer } from "@/components/promptbox/NewThreadComposer";
 import type { PromptBoxHandle } from "@/components/promptbox/PromptBoxInternal";
 import {
@@ -64,7 +63,6 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
   const { isBoundedPane } = usePaneContext();
   const promptBoxRef = useRef<PromptBoxHandle | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const reservesHeaderRow = usePageTitleBarSlots() === null;
   const request = pending?.request;
   const chatWidthClassName = useChatWidthClassName();
 
@@ -86,9 +84,11 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
       {...chatFileDropSurfaceProps}
       onFocus={(event) => insertTypeAheadOnEditorFocus(event, promptBoxRef)}
     >
-      {reservesHeaderRow ? (
-        <div aria-hidden className={cn(CHROME_ROW_HEIGHT_CLASS, "shrink-0")} />
-      ) : null}
+      <div
+        aria-hidden
+        data-pending-chat-header=""
+        className={cn(CHROME_ROW_HEIGHT_CLASS, "shrink-0")}
+      />
       <PageShell
         {...THREAD_TIMELINE_SHELL_PROPS}
         maxWidthClassName={chatWidthClassName}

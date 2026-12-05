@@ -205,7 +205,7 @@ export function ThreadStatusGlyph({
       return (
         <Icon
           name={WAITING_ICONS[kind]}
-          className={cn("text-muted-foreground/75", iconSizeClass)}
+          className={cn("text-subtle-foreground", iconSizeClass)}
           aria-label={threadIndicatorLabel(kind) ?? undefined}
         />
       );

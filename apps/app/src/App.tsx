@@ -1,3 +1,5 @@
+import { SettingsWindowShell } from "./components/settings/SettingsWindowShell";
+import { getOmnyoDesktopInfo } from "./lib/omnyo-desktop";
 import {
   createPluginPortalRetention,
   PluginPortalRetentionBoundary,
@@ -29,12 +31,16 @@ import {
   useParams,
 } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
+import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
 import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
 import { AppNavigationUrlHost } from "./lib/url-open-routing";
+import { DesktopWindowReporter } from "@/lib/desktop-window/DesktopWindowReporter";
 import { NativeShellReporter } from "./lib/native-shell";
+import { NativeShellPresentation } from "./lib/native-shell/NativeShellPresentation";
 import { UiPreferencesSync } from "@/lib/ui-preferences/UiPreferencesSync";
 import { AppFileExternalNavigationHost } from "./components/plugin/AppFileExternalNavigationHost";
 import { pluginDetailKeyFromRoute } from "./components/plugin/plugin-detail-key";
@@ -92,6 +98,7 @@ import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShort
 import { LocalAuthUnlockOverlay } from "./components/LocalAuthUnlockOverlay";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
 import { GlobalLinkContextMenuHost } from "./components/ui/GlobalLinkContextMenuHost";
+import { NativeDesktopContextMenuProvider } from "./components/ui/NativeDesktopContextMenuProvider";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
 import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/provider-cli-install";
 import { TerminalCloseConfirmHost } from "./components/thread/terminal/terminal-close-guard";
@@ -145,6 +152,12 @@ function OwnerOnlyGlobalHosts() {
     </>
   );
 }
+
+const NeedsYouRoute = defineSplit({
+  id: "needs-you-route",
+  load: () => import("./views/NeedsYouPage").then((module) => module.default),
+  loading: () => null,
+});
 
 const SplitWorkspaceRoute = defineSplit({
   id: "workspace-route",
@@ -575,6 +588,7 @@ export function AppRoutes() {
           />
           <Route path={PLUGINS_ROUTE_PATH} element={<PluginsRoute />} />
           <Route path={PLUGIN_DETAIL_ROUTE_PATH} element={<PluginsRoute />} />
+          <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
           <Route
             path="*"
             element={
@@ -635,44 +649,56 @@ export function App() {
   useRememberPluginNavPanelChrome();
 
   return (
-    <QuickCreateProjectProvider>
-      <AppCommandProvider>
-        <RouteNavigationProvider>
-          <RouteNavigationIndicator />
-          <AppNavigationUrlHost>
-            <AppFileExternalNavigationHost>
-              <HashNavigationScroll />
-              <NativeShellReporter />
-              <UiPreferencesSync />
-              <ExtendedAnalyticsViewTracker />
-              <OwnerOnlyUsageCountNotice />
-              <Routes>
-                <Route
-                  path={AUTH_CALLBACK_ROUTE_PATH}
-                  element={<AuthCallbackView />}
-                />
-                <Route
-                  path="*"
-                  element={
-                    <OnboardingGate>
-                      <AppRoutes />
-                    </OnboardingGate>
-                  }
-                />
-              </Routes>
-              <WindowFindHost />
-              <GlobalLinkContextMenuHost />
-              <AppCommandShortcutOverlay />
-              <DesktopZoomIndicator />
-              <ProviderCliInstallLogDialogHost />
-              <TerminalCloseConfirmHost />
-              <DesktopUpdatePromptHost />
-              <LocalAuthUnlockOverlay />
-              <OwnerOnlyGlobalHosts />
-            </AppFileExternalNavigationHost>
-          </AppNavigationUrlHost>
-        </RouteNavigationProvider>
-      </AppCommandProvider>
-    </QuickCreateProjectProvider>
+    <NativeShellPresentation>
+      <QuickCreateProjectProvider>
+        <TooltipProvider>
+          <AppCommandProvider>
+            <RouteNavigationProvider>
+              <NativeDesktopContextMenuProvider>
+                <RouteNavigationIndicator />
+                <AppNavigationUrlHost>
+                  <AppFileExternalNavigationHost>
+                    <HashNavigationScroll />
+                    <NativeShellReporter />
+                    <DesktopWindowReporter />
+                    <UiPreferencesSync />
+                    <ExtendedAnalyticsViewTracker />
+                    <OwnerOnlyUsageCountNotice />
+                    <Routes>
+                      <Route
+                        path={AUTH_CALLBACK_ROUTE_PATH}
+                        element={<AuthCallbackView />}
+                      />
+                      <Route
+                        path="*"
+                        element={
+                          <OnboardingGate>
+                            {getOmnyoDesktopInfo()?.windowRole ===
+                            "settings" ? (
+                              <SettingsWindowShell />
+                            ) : (
+                              <AppRoutes />
+                            )}
+                          </OnboardingGate>
+                        }
+                      />
+                    </Routes>
+                    <WindowFindHost />
+                    <GlobalLinkContextMenuHost />
+                    <AppCommandShortcutOverlay />
+                    <DesktopZoomIndicator />
+                    <ProviderCliInstallLogDialogHost />
+                    <TerminalCloseConfirmHost />
+                    <DesktopUpdatePromptHost />
+                    <LocalAuthUnlockOverlay />
+                    <OwnerOnlyGlobalHosts />
+                  </AppFileExternalNavigationHost>
+                </AppNavigationUrlHost>
+              </NativeDesktopContextMenuProvider>
+            </RouteNavigationProvider>
+          </AppCommandProvider>
+        </TooltipProvider>
+      </QuickCreateProjectProvider>
+    </NativeShellPresentation>
   );
 }

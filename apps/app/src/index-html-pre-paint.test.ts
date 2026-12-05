@@ -143,7 +143,7 @@ describe("index.html pre-paint script", async () => {
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
         ?.content,
-    ).toBe("#0f1116");
+    ).toBe("#16181d");
   });
 
   it("follows the system scheme when no preference is stored", async () => {

@@ -23,6 +23,7 @@ import {
   newChatProvidersByHostId,
   makeNewChatHosts,
 } from "@/test/fixtures/new-chat";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   NewChatDock,
@@ -159,7 +160,8 @@ function renderDock({
   };
 
   render(<NewChatDock {...props} />, {
-    wrapper: ({ children }: { children: ReactNode }) => wrapper({ children }),
+    wrapper: ({ children }: { children: ReactNode }) =>
+      wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
   });
 
   return { onProjectChange, select, props };
@@ -175,7 +177,8 @@ function renderStage(options: Parameters<typeof renderDock>[0] = {}) {
   const { wrapper } = createQueryClientTestHarness();
 
   render(<NewChatStageDock {...props} shelf={shelf} />, {
-    wrapper: ({ children }: { children: ReactNode }) => wrapper({ children }),
+    wrapper: ({ children }: { children: ReactNode }) =>
+      wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
   });
 
   return { shelf, onProjectChange, select };

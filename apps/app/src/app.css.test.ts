@@ -31,12 +31,9 @@ describe("app.css selected sidebar row", () => {
     )?.[1]
     .replace(/\s+/g, "");
 
-  it("paints a blue tint over an opaque sidebar fill without edge marks", () => {
+  it("paints one neutral selection image above sticky shields", () => {
     expect(rule).toContain(
-      "--omnyo-sidebar-selected-tint:color-mix(inoklab,var(--timeline-accent)22%,transparent);",
-    );
-    expect(rule).toContain(
-      "background-image:linear-gradient(var(--omnyo-sidebar-selected-tint),var(--omnyo-sidebar-selected-tint)),linear-gradient(var(--sidebar-accent),var(--sidebar-accent));",
+      "background-image:linear-gradient(var(--sidebar-selected),var(--sidebar-selected));",
     );
     expect(rule).not.toContain("box-shadow");
   });
@@ -46,9 +43,14 @@ describe("app.css sidebar drag cursor", () => {
   it("scopes the grabbing cursor to the sidebar panel on fine pointers only", () => {
     expect(css).not.toMatch(/body\[data-sidebar-dragging="true"\]\s*\*/);
 
-    const block = css.match(
-      /@media \(pointer: fine\) \{\s*body\[data-sidebar-dragging="true"\],\s*body\[data-sidebar-dragging="true"\] \[data-sidebar="panel"\] \* \{([^}]*)\}/,
-    )?.[1];
+    const block = css.match(/@media \(pointer: fine\) \{([^}]+)\}/)?.[1];
+
+    expect(
+      block?.match(/html:not\(\[data-desktop-platform="macos"\]\)/g),
+    ).toHaveLength(2);
+    expect(block).toMatch(
+      /body\[data-sidebar-dragging="true"\]\s*\[data-sidebar="panel"\]\s*\*/,
+    );
 
     expect(block).toBeDefined();
     expect(block).toMatch(/cursor:\s*grabbing !important;/);

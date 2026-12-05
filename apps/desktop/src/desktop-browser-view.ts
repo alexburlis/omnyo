@@ -722,6 +722,7 @@ export function createDesktopBrowserViewManager(
       }
 
       showDesktopContextMenu({
+        window: popupWindow,
         params,
         webContents: popupContents,
         openExternalUrl: args.openExternalUrl,
@@ -991,6 +992,7 @@ export function createDesktopBrowserViewManager(
       }
 
       showDesktopContextMenu({
+        window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
         params,
         webContents,
         openExternalUrl: args.openExternalUrl,

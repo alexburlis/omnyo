@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
+  experimental_useScope,
   useRpc,
   type ExperimentalPluginNavPanelSidebarProps,
 } from "@omnyo/plugin-sdk/app";
@@ -15,6 +16,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { teamChatRpcContract } from "../contract";
+import { ChannelProjectField } from "./ChannelProjectField";
+import { ChannelPaneButton } from "./ChannelPaneButton";
+import { channelsForProject } from "./channel-project";
 import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
 import {
   beginBootstrapOptimistic,
@@ -39,6 +43,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
   onNavigate,
 }: ExperimentalPluginNavPanelSidebarProps) {
   const navigate = experimental_useAppNavigate();
+  const { projectId } = experimental_useScope();
   const rpc = useRpc<typeof teamChatRpcContract>();
   const store = getChatStore(rpc);
   const bootstrapState = useTeamChatBootstrap();
@@ -52,6 +57,8 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
   const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [newProjectId, setNewProjectId] = useState<string | null>(projectId);
+  const [otherChannelsOpen, setOtherChannelsOpen] = useState(false);
   const [dmOpen, setDmOpen] = useState(false);
 
   const [selectedGroupDmMembers, setSelectedGroupDmMembers] = useState<
@@ -82,6 +89,17 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
 
   const { profilesById, regularChannels, dmChannels, teammates } =
     bootstrapState.derived;
+
+  const scopedChannels = useMemo(
+    () => channelsForProject(regularChannels, projectId),
+    [regularChannels, projectId],
+  );
+
+  const channelRows: Array<ChannelSummary | "other"> = [
+    ...scopedChannels.matching,
+    ...(scopedChannels.other.length > 0 ? ["other" as const] : []),
+    ...(otherChannelsOpen ? scopedChannels.other : []),
+  ];
 
   const currentUserId = bootstrap?.currentUserId;
   const archivedChannels = bootstrap?.archivedChannels ?? [];
@@ -159,6 +177,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       kind,
       slug,
       name: trimmedName,
+      projectId: newProjectId,
       topic,
       createdBy: resolvedUserId,
       createdAt: now,
@@ -197,6 +216,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       .call("channels.create", {
         kind,
         name: trimmedName,
+        projectId: newProjectId,
         ...(topic ? { topic } : {}),
         ...(kind === "private" && members.length > 0
           ? { memberUserIds: members }
@@ -525,20 +545,46 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
           <button
             type="button"
             aria-label="Create channel"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setNewProjectId(projectId);
+              setCreateOpen(true);
+            }}
             className="rounded p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
           </button>
         </div>
         <div className="space-y-0.5">
-          {regularChannels.map((channel) => {
+          {channelRows.map((channel) => {
+            if (channel === "other")
+              return (
+                <button
+                  key="other-channels"
+                  type="button"
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-state-hover"
+                  aria-expanded={otherChannelsOpen}
+                  onClick={() => setOtherChannelsOpen((open) => !open)}
+                >
+                  <Icon
+                    name="ChevronRight"
+                    aria-hidden
+                    className={`size-3.5 ${otherChannelsOpen ? "rotate-90" : ""}`}
+                  />
+                  <span>Other channels</span>
+                </button>
+              );
             const active = activeChannelId === channel.id;
             const hasUnread = channel.unreadCount > 0 && !channel.muted;
 
             return (
               <div key={channel.id} className="group flex items-center gap-1">
-                <button
+                <ChannelPaneButton
+                  channelId={channel.id}
+                  paneTitle={channelDisplayName(
+                    channel,
+                    profilesById,
+                    currentUserId,
+                  )}
                   type="button"
                   onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
                   onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
@@ -580,7 +626,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                   ) : hasUnread ? (
                     <span className="ml-1 size-1.5 shrink-0 rounded-full bg-foreground" />
                   ) : null}
-                </button>
+                </ChannelPaneButton>
                 {channel.isMember ? (
                   <button
                     type="button"
@@ -645,7 +691,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                     className={`rounded p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
                       channel.muted
                         ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
                     }`}
                   >
                     <Icon
@@ -705,7 +751,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           },
                         );
                     }}
-                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100"
+                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
                   >
                     <Icon name="X" className="size-3" />
                   </button>
@@ -723,10 +769,18 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                   const active = activeChannelId === channel.id;
 
                   return (
-                    <button
+                    <ChannelPaneButton
+                      channelId={channel.id}
+                      paneTitle={channelDisplayName(
+                        channel,
+                        profilesById,
+                        currentUserId,
+                      )}
                       key={channel.id}
                       type="button"
-                      onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                      onPointerDown={() =>
+                        store.prefetchChannel(rpc, channel.id)
+                      }
                       onMouseEnter={() =>
                         store.prefetchChannel(rpc, channel.id)
                       }
@@ -749,7 +803,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           currentUserId,
                         )}
                       </span>
-                    </button>
+                    </ChannelPaneButton>
                   );
                 })}
               </div>
@@ -795,7 +849,13 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
               const hasUnread = channel.unreadCount > 0 && !channel.muted;
 
               return (
-                <button
+                <ChannelPaneButton
+                  channelId={channel.id}
+                  paneTitle={channelDisplayName(
+                    channel,
+                    profilesById,
+                    currentUserId,
+                  )}
                   key={channel.id}
                   type="button"
                   onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
@@ -835,7 +895,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       {channel.unreadCount}
                     </span>
                   ) : null}
-                </button>
+                </ChannelPaneButton>
               );
             })
           )}
@@ -912,6 +972,10 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                 placeholder="Weekly design reviews"
               />
             </label>
+            <ChannelProjectField
+              value={newProjectId}
+              onChange={setNewProjectId}
+            />
             {newKind === "private" && teammates.length > 0 ? (
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-muted-foreground">

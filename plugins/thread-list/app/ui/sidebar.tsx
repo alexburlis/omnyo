@@ -97,7 +97,7 @@ export const SidebarStickyTier = React.forwardRef<
       data-sidebar-sticky-tier={tier}
       className={cn(
         tier === "label" && SIDEBAR_GROUP_LABEL_BASE_CLASS,
-        "bg-(--material-chrome-solid)",
+        "bg-(--omnyo-sidebar-shield)",
         className,
       )}
     >

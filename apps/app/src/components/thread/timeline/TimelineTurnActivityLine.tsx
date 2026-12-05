@@ -1,6 +1,5 @@
 import { Fragment } from "react";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
-import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import type { TimelineViewTurnRow } from "@omnyo/thread-view";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
 import { formatShortMessageTime } from "./MessageActionBar";
@@ -41,49 +40,36 @@ export function TimelineTurnActivityLine({
 }: {
   row: TimelineViewTurnRow;
 }) {
-  const { diffStats, duration, failureCount, warningCount } =
-    buildTurnActivityLine(row);
+  const { duration, failureCount, warningCount } = buildTurnActivityLine(row);
 
   const parts = [
-    <span
-      key="verb"
-      className={`shrink-0 text-subtle-foreground ${CONTROL_HOVER_TRANSITION} group-hover/toggle:text-muted-foreground`}
-    >
+    <span key="verb" className="shrink-0 text-subtle-foreground">
       {duration === null ? "Worked" : "Worked for"}
     </span>,
     duration === null ? null : (
       <span
         key="duration"
-        className={`shrink-0 tabular-nums text-muted-foreground ${CONTROL_HOVER_TRANSITION} group-hover/toggle:text-foreground`}
+        className="shrink-0 tabular-nums text-subtle-foreground"
       >
         {duration}
       </span>
     ),
-    diffStats === null ? null : (
-      <DiffStatsTally
-        key="diff"
-        insertions={diffStats.added}
-        deletions={diffStats.removed}
-        hideZero
-        className="shrink-0 text-xs tabular-nums"
-      />
-    ),
     warningCount > 0 ? (
-      <span key="warnings" className={`${NOTE_CLASS_NAME} text-timeline-meta`}>
+      <span
+        key="warnings"
+        className={`${NOTE_CLASS_NAME} text-subtle-foreground`}
+      >
         {warningCount === 1 ? "1 warning" : `${warningCount} warnings`}
       </span>
     ) : null,
     failureCount > 0 ? (
       <span
         key="failures"
-        className={`${NOTE_CLASS_NAME} text-destructive-text`}
+        className={`${NOTE_CLASS_NAME} text-subtle-foreground`}
       >
         {failureCount} failed
       </span>
     ) : null,
-    row.completedAt === null ? null : (
-      <ReceiptTime key="time" completedAt={row.completedAt} />
-    ),
   ].filter((part) => part !== null);
 
   return (
@@ -98,5 +84,29 @@ export function TimelineTurnActivityLine({
         </Fragment>
       ))}
     </span>
+  );
+}
+
+export function TimelineTurnActivityTooltip({
+  row,
+}: {
+  row: TimelineViewTurnRow;
+}) {
+  const { diffStats } = buildTurnActivityLine(row);
+
+  return (
+    <div className="flex items-center gap-2">
+      {diffStats === null ? null : (
+        <DiffStatsTally
+          insertions={diffStats.added}
+          deletions={diffStats.removed}
+          hideZero
+          className="text-xs tabular-nums"
+        />
+      )}
+      {row.completedAt === null ? null : (
+        <ReceiptTime completedAt={row.completedAt} />
+      )}
+    </div>
   );
 }

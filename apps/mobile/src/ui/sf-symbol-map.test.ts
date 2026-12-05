@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ICON_MAP, isIconName } from "./icon-map";
 import {
   SF_SYMBOL_MAP,
@@ -10,7 +10,23 @@ import {
   sfSymbolFor,
 } from "./sf-symbol-map";
 
-const MAX_SF_SYMBOLS_VERSION = "4.2";
+const MAX_SF_SYMBOLS_VERSION = "6.0";
+
+const mocks = vi.hoisted(() => ({ version: 18 }));
+
+vi.mock("react-native", () => ({
+  Platform: {
+    get Version() {
+      return mocks.version;
+    },
+  },
+}));
+
+vi.mock("expo-image", () => ({ Image: "SFImage" }));
+
+vi.mock("@/theme/ThemeProvider", () => ({
+  useTheme: () => ({ tokens: { foreground: "#000000" } }),
+}));
 
 function sfSymbolCatalog(): Map<string, string> {
   const require = createRequire(import.meta.url);
@@ -68,7 +84,7 @@ describe("SF_SYMBOL_MAP", () => {
     }
   });
 
-  it("uses bare symbol names that exist by the deployment target's SF Symbols release", () => {
+  it("uses bare primary symbol names available by iOS 18", () => {
     const catalog = sfSymbolCatalog();
     expect(catalog.size).toBeGreaterThan(4000);
     const problems: string[] = [];
@@ -93,6 +109,45 @@ describe("SF_SYMBOL_MAP", () => {
     expect(problems).toEqual([]);
   });
 
+  it("every mapped icon resolves within the iOS 16.4 deployment target's catalog", () => {
+    const catalog = sfSymbolCatalog();
+
+    for (const name of Object.keys(SF_SYMBOL_MAP)) {
+      if (!isIconName(name)) throw new Error(`Unknown icon: ${name}`);
+      const symbol = sfSymbolFor(name, 16);
+      expect(symbol).toBeDefined();
+      const since = symbol === undefined ? undefined : catalog.get(symbol);
+      expect(since).toBeDefined();
+
+      if (since !== undefined)
+        expect(isAtMost(since, "4.2"), `${name}: ${symbol}`).toBe(true);
+    }
+  });
+
+  it.each([16, 17, 18, 26])(
+    "the real iOS %i icon renders the supported reload symbol",
+    async (version) => {
+      if (process.env.EXPO_OS !== "ios") process.env.EXPO_OS = "ios";
+      mocks.version = version;
+      vi.resetModules();
+      const { Icon } = await import("./Icon.ios");
+      const icon = Icon({ name: "ArrowReloadHorizontal" });
+      expect(icon.props.source).toBe(
+        `sf:${version < 18 ? "arrow.clockwise" : "arrow.trianglehead.2.clockwise.rotate.90"}`,
+      );
+      expect(icon.props.style[0].fontWeight).toBe("400");
+
+      const explicit = Icon({
+        name: "ArrowReloadHorizontal",
+        symbol: "arrow.counterclockwise",
+        weight: "semibold",
+      });
+
+      expect(explicit.props.source).toBe("sf:arrow.counterclockwise");
+      expect(explicit.props.style[0].fontWeight).toBe("600");
+    },
+  );
+
   it("symbol weights are the numeric fontWeight strings expo-image parses", () => {
     expect(Object.values(SF_SYMBOL_WEIGHTS)).toEqual([
       "100",
@@ -105,6 +160,6 @@ describe("SF_SYMBOL_MAP", () => {
       "800",
       "900",
     ]);
-    expect(SF_SYMBOL_WEIGHTS[SF_SYMBOL_WEIGHT]).toBe("500");
+    expect(SF_SYMBOL_WEIGHTS[SF_SYMBOL_WEIGHT]).toBe("400");
   });
 });

@@ -73,6 +73,84 @@ describe("parsePageToShellMessage", () => {
     }
   });
 
+  it("accepts bounded UIKit confirmation and prompt requests", () => {
+    const confirm = {
+      kind: "confirm",
+      payload: {
+        title: "Delete project?",
+        message: "This also deletes its chats.",
+        actions: [
+          { id: "cancel", label: "Cancel", style: "cancel" },
+          { id: "delete", label: "Delete", style: "destructive" },
+        ],
+      },
+    };
+
+    const prompt = {
+      kind: "prompt",
+      payload: {
+        title: "Rename project",
+        defaultValue: "Current",
+        actionLabel: "Rename",
+      },
+    };
+
+    const request = (value: unknown) =>
+      parsePageToShellMessage(
+        json({ type: "request", id: "confirm-1", request: value }),
+      );
+
+    expect(request(confirm).ok).toBe(true);
+    expect(
+      request({
+        ...confirm,
+        payload: {
+          ...confirm.payload,
+          actions: [{ ...confirm.payload.actions[0], label: "a".repeat(65) }],
+        },
+      }).ok,
+    ).toBe(false);
+    expect(request(prompt).ok).toBe(true);
+    expect(
+      request({
+        ...confirm,
+        payload: { ...confirm.payload, actions: [] },
+      }).ok,
+    ).toBe(false);
+    expect(
+      request({
+        ...confirm,
+        payload: { ...confirm.payload, title: "a".repeat(201) },
+      }).ok,
+    ).toBe(false);
+    expect(
+      request({
+        ...prompt,
+        payload: { ...prompt.payload, defaultValue: "a".repeat(501) },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts a resolved appearance with a normalized canvas color", () => {
+    const appearance = {
+      type: "appearance",
+      preference: "system",
+      scheme: "dark",
+      canvas: "#abcdef",
+    };
+
+    expect(parsePageToShellMessage(json(appearance))).toEqual({
+      ok: true,
+      message: appearance,
+    });
+    expect(
+      parsePageToShellMessage(json({ ...appearance, canvas: "black" })).ok,
+    ).toBe(false);
+    expect(
+      parsePageToShellMessage(json({ ...appearance, preference: "auto" })).ok,
+    ).toBe(false);
+  });
+
   it("rejects a payload that is not a JSON string", () => {
     expect(parsePageToShellMessage({ type: "ready", path: "/" })).toEqual({
       ok: false,
@@ -215,6 +293,23 @@ describe("parseShellToPageEvent", () => {
 });
 
 describe("parseNativeShellHandshake", () => {
+  it("keeps optional iOS font-scale fields and rejects invalid sizes", () => {
+    const updated = { ...handshake, fontScale: 1.941 };
+    expect(parseNativeShellHandshake(updated)).toEqual(updated);
+    expect(
+      parseNativeShellHandshake({ ...updated, fontScale: 4.1 }),
+    ).toBeNull();
+    expect(parseShellToPageEvent({ type: "font-scale", scale: 1.941 })).toEqual(
+      {
+        type: "font-scale",
+        scale: 1.941,
+      },
+    );
+    expect(
+      parseShellToPageEvent({ type: "font-scale", scale: 0.1 }),
+    ).toBeNull();
+  });
+
   it("accepts the handshake the shell injects", () => {
     expect(parseNativeShellHandshake(handshake)).toEqual(handshake);
 

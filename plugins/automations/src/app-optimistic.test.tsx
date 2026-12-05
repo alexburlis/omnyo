@@ -6,6 +6,8 @@ import {
   loadPluginApp,
   renderSlot,
 } from "@omnyo/plugin-sdk/testing/app";
+import type { ComponentProps } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AutomationDetailResponse,
@@ -103,12 +105,24 @@ function makeDetail(id: string, name: string): AutomationDetailResponse {
   };
 }
 
+const AutomationPanel = app.navPanels[0]!.component;
+
+function AutomationPanelWithProviders(
+  props: ComponentProps<typeof AutomationPanel>,
+) {
+  return (
+    <TooltipProvider>
+      <AutomationPanel {...props} />
+    </TooltipProvider>
+  );
+}
+
 describe("AutomationsPanel optimistic actions", () => {
   it("optimistically pauses an automation and rolls back on failure", async () => {
     let rejectPause: ((reason?: unknown) => void) | undefined;
 
     renderSlot(
-      app.navPanels[0]!,
+      { component: AutomationPanelWithProviders },
       { subPath: "" },
       {
         rpc: {
@@ -154,7 +168,7 @@ describe("AutomationsPanel optimistic actions", () => {
     let rejectRun: ((reason?: unknown) => void) | undefined;
 
     renderSlot(
-      app.navPanels[0]!,
+      { component: AutomationPanelWithProviders },
       { subPath: "" },
       {
         rpc: {
@@ -196,7 +210,7 @@ describe("AutomationsPanel optimistic actions", () => {
     let rejectDelete: ((reason?: unknown) => void) | undefined;
 
     renderSlot(
-      app.navPanels[0]!,
+      { component: AutomationPanelWithProviders },
       { subPath: "" },
       {
         rpc: {
@@ -238,7 +252,7 @@ describe("AutomationsPanel optimistic actions", () => {
     let rejectRun: ((reason?: unknown) => void) | undefined;
 
     renderSlot(
-      app.navPanels[0]!,
+      { component: AutomationPanelWithProviders },
       { subPath: "proj_1/auto_opt_4" },
       {
         rpc: {

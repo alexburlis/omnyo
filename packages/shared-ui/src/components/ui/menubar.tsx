@@ -4,7 +4,18 @@ import * as MenubarPrimitive from "@radix-ui/react-menubar";
 import { cn } from "../../lib/utils";
 import { Icon } from "./icon";
 import { FLOATING_FADE_MOTION, FLOATING_MENU_MOTION } from "./motion";
-import { MENU_SHORTCUT_BASE_CLASS } from "./menu-styles.js";
+import {
+  MENU_SHORTCUT_BASE_CLASS,
+  MENU_CONTENT_BASE_CLASS,
+  MENU_SUB_TRIGGER_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  MENU_CHECKBOX_ITEM_BASE_CLASS,
+  MENU_RADIO_ITEM_BASE_CLASS,
+  MENU_INDICATOR_SLOT_CLASS,
+  MENU_LABEL_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+} from "./menu-styles.js";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 
 function MenubarMenu({
@@ -59,10 +70,7 @@ const MenubarTrigger = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <MenubarPrimitive.Trigger
     ref={ref}
-    className={cn(
-      "flex cursor-default select-none items-center rounded-lg px-3 py-1 text-sm font-medium outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground",
-      className,
-    )}
+    className={cn(MENU_SUB_TRIGGER_BASE_CLASS, "px-3", className)}
     {...props}
   />
 ));
@@ -77,11 +85,7 @@ const MenubarSubTrigger = React.forwardRef<
 >(({ className, inset, children, ...props }, ref) => (
   <MenubarPrimitive.SubTrigger
     ref={ref}
-    className={cn(
-      "flex cursor-default select-none items-center rounded-lg px-2 py-1.5 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground",
-      inset && "pl-8",
-      className,
-    )}
+    className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
     {...props}
   >
     {children}
@@ -99,7 +103,8 @@ const MenubarSubContent = React.forwardRef<
     ref={ref}
     {...usePortalScopeProps()}
     className={cn(
-      "z-50 min-w-[8rem] overflow-hidden rounded-xl bg-(--material-raised) p-1 text-popover-foreground shadow-(--material-shadow-raised) origin-(--radix-menubar-content-transform-origin)",
+      MENU_CONTENT_BASE_CLASS,
+      "z-50 min-w-[8rem] origin-(--radix-menubar-content-transform-origin)",
       FLOATING_FADE_MOTION,
       className,
     )}
@@ -125,7 +130,8 @@ const MenubarContent = React.forwardRef<
         alignOffset={alignOffset}
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-[12rem] overflow-hidden rounded-xl bg-(--material-raised) p-1 text-popover-foreground shadow-(--material-shadow-raised) origin-(--radix-menubar-content-transform-origin)",
+          MENU_CONTENT_BASE_CLASS,
+          "z-50 min-w-[12rem] origin-(--radix-menubar-content-transform-origin)",
           FLOATING_MENU_MOTION,
           className,
         )}
@@ -146,8 +152,9 @@ const MenubarItem = React.forwardRef<
   <MenubarPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center rounded-lg px-2 py-1.5 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      inset && "pl-8",
+      MENU_ITEM_BASE_CLASS,
+      MENU_ITEM_NEUTRAL_STATE_CLASS,
+      inset && "pl-7",
       className,
     )}
     {...props}
@@ -162,16 +169,13 @@ const MenubarCheckboxItem = React.forwardRef<
 >(({ className, children, checked, ...props }, ref) => (
   <MenubarPrimitive.CheckboxItem
     ref={ref}
-    className={cn(
-      "relative flex cursor-default select-none items-center rounded-lg py-1.5 pl-8 pr-2 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      className,
-    )}
+    className={cn(MENU_CHECKBOX_ITEM_BASE_CLASS, className)}
     checked={checked}
     {...props}
   >
-    <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+    <span className={MENU_INDICATOR_SLOT_CLASS}>
       <MenubarPrimitive.ItemIndicator>
-        <Icon name="Check" className="h-4 w-4" />
+        <Icon name="Check" className="size-3.5" />
       </MenubarPrimitive.ItemIndicator>
     </span>
     {children}
@@ -186,15 +190,12 @@ const MenubarRadioItem = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <MenubarPrimitive.RadioItem
     ref={ref}
-    className={cn(
-      "relative flex cursor-default select-none items-center rounded-lg py-1.5 pl-8 pr-2 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      className,
-    )}
+    className={cn(MENU_RADIO_ITEM_BASE_CLASS, className)}
     {...props}
   >
-    <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+    <span className={MENU_INDICATOR_SLOT_CLASS}>
       <MenubarPrimitive.ItemIndicator>
-        <Icon name="Circle" className="h-4 w-4 fill-current" />
+        <Icon name="Check" className="size-3.5" />
       </MenubarPrimitive.ItemIndicator>
     </span>
     {children}
@@ -211,11 +212,7 @@ const MenubarLabel = React.forwardRef<
 >(({ className, inset, ...props }, ref) => (
   <MenubarPrimitive.Label
     ref={ref}
-    className={cn(
-      "px-2 py-1.5 text-sm font-semibold",
-      inset && "pl-8",
-      className,
-    )}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
     {...props}
   />
 ));
@@ -228,7 +225,7 @@ const MenubarSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <MenubarPrimitive.Separator
     ref={ref}
-    className={cn("mx-2 my-1 h-px bg-border-hairline", className)}
+    className={cn(MENU_SEPARATOR_BASE_CLASS, className)}
     {...props}
   />
 ));
@@ -240,10 +237,7 @@ const MenubarShortcut = ({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement>) => {
   return (
-    <span
-      className={cn(MENU_SHORTCUT_BASE_CLASS, className)}
-      {...props}
-    />
+    <span className={cn(MENU_SHORTCUT_BASE_CLASS, className)} {...props} />
   );
 };
 

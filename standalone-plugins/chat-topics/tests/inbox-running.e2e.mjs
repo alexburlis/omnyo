@@ -52,7 +52,7 @@ await withChromiumPage(
     });
     await page.goto(origin);
     await page.locator("[data-chat-topics]").waitFor();
-    await page.locator('button[data-rail-tile][aria-label^="Inbox"]').first().click();
+    await page.locator('button[data-rail-space="agents"]').first().click();
     const feed = page.locator("[data-chat-topics] [data-feed]");
     const running = feed.locator('[data-feed-section="run"]');
     await running.waitFor();
@@ -64,10 +64,10 @@ await withChromiumPage(
 
     assert.deepEqual(
       sections,
-      ["inbox", "finished", "ready", "run", "waiting", "shelf"].filter((key) =>
+      ["inbox", "failed", "run", "finished", "ready", "waiting", "shelf"].filter((key) =>
         sections.includes(key),
       ),
-      "Running sits after the attention sections and before Waiting and Shelf",
+      "Running sits after attention sections and before finished, waiting and shelved chats",
     );
     assert.ok(sections.includes("run"), "Running shows while chats run");
 
@@ -81,7 +81,15 @@ await withChromiumPage(
 
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     const rows = await running.locator(directRows).count();
-    assert.ok(rows > 0, "Running chats are direct rows in one global list");
+    assert.ok(
+      rows > 0 && rows <= 5,
+      "The five most recent running chats are direct rows in one global list",
+    );
+    assert.equal(
+      await running.locator(".ctf-heading-count .ct-dot").count(),
+      0,
+      "The section count is plain text",
+    );
     assert.equal(
       await running.locator("[data-feed-row]").count(),
       rows,
@@ -105,6 +113,26 @@ await withChromiumPage(
     assert.equal(await running.locator("[data-feed-row]").count(), 0, "Running collapses");
     await toggle.click();
     assert.equal(await running.locator(directRows).count(), rows, "Running expands");
+    const more = running.locator("[data-more-running]");
+
+    if (await more.count()) {
+      const remaining = Number((await more.textContent()).match(/^([0-9]+)/u)?.[1]);
+      assert.ok(remaining > 0, "The reveal row names the remaining running chats");
+      await more.click();
+      assert.equal(
+        await running.locator(directRows).count(),
+        rows + remaining,
+        "The session reveal shows every running chat",
+      );
+      await toggle.click();
+      await toggle.click();
+      assert.equal(
+        await running.locator(directRows).count(),
+        rows + remaining,
+        "The reveal survives collapsing the section",
+      );
+    }
+
     await toggle.scrollIntoViewIfNeeded();
 
     if (process.env.OMNYO_TEST_SCREENSHOT)

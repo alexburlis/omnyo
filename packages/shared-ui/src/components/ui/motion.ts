@@ -39,7 +39,7 @@ export const CONTROL_PRESS_TRANSITION =
   "transition-[color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,scale] [transition-duration:var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-fast),var(--motion-duration-base)] [transition-timing-function:var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-standard),var(--motion-ease-snappy)] active:[transition-duration:var(--motion-duration-fast)]";
 
 export const CONTROL_PRESS_FEEDBACK =
-  "motion-safe:active:not-data-[state=open]:scale-[0.97]";
+  "pointer-fine:active:not-data-[state=open]:bg-[image:linear-gradient(var(--state-active),var(--state-active))] pointer-coarse:motion-safe:active:not-data-[state=open]:scale-[0.97]";
 
 export const LIST_HOVER_TRANSITION =
   "transition-none motion-safe:active:not-data-[state=open]:scale-100";

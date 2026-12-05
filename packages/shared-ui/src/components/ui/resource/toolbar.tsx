@@ -20,12 +20,7 @@ import {
 import { Icon, type IconName } from "../icon";
 import { Input } from "../input";
 import { useIsCompactViewport } from "../hooks/use-compact-viewport";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "../tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { cn } from "../../../lib/utils";
 
 export function ResourceToolbar({
@@ -253,26 +248,24 @@ export function ResourceToolbar({
               )}
             />
             {searchExpanded || (!searchCondensed && searchValue) ? (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label="Clear search"
-                      className="absolute inset-y-0 right-0 size-8 text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        onSearchChange("");
-                        collapseSearch();
-                      }}
-                    >
-                      <Icon name="X" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Clear search</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Clear search"
+                    className="absolute inset-y-0 right-0 size-8 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      onSearchChange("");
+                      collapseSearch();
+                    }}
+                  >
+                    <Icon name="X" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Clear search</TooltipContent>
+              </Tooltip>
             ) : null}
           </div>
         )}
@@ -415,44 +408,42 @@ export const ResourceControlButton = forwardRef<
   ref,
 ) {
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            {...props}
-            ref={ref}
-            type="button"
-            variant="outline"
-            size={text ? "sm" : "icon"}
-            className={cn(
-              "h-8 shrink-0 rounded-md text-muted-foreground",
-              text
-                ? "gap-2 px-2 text-xs @max-[19rem]/resource-toolbar:gap-1 @max-[19rem]/resource-toolbar:px-1"
-                : "size-8 p-0",
-              RESOURCE_MENU_TRIGGER_RESTING_CLASS,
-              (open || active) && RESOURCE_MENU_TRIGGER_ENGAGED_CLASS,
-              className,
-            )}
-            aria-label={label}
-          >
-            {icon ? <Icon name={icon} className="size-4" aria-hidden /> : null}
-            {text ? <span>{text}</span> : null}
-            {count !== undefined && count > 0 ? (
-              <span
-                aria-hidden
-                className="rounded bg-surface-recessed px-1 text-2xs"
-              >
-                {count}
-              </span>
-            ) : null}
-            {trailingIcon ? (
-              <Icon name={trailingIcon} className="size-4" aria-hidden />
-            ) : null}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{tooltip}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          {...props}
+          ref={ref}
+          type="button"
+          variant="outline"
+          size={text ? "sm" : "icon"}
+          className={cn(
+            "h-8 shrink-0 rounded-md text-muted-foreground",
+            text
+              ? "gap-2 px-2 text-xs @max-[19rem]/resource-toolbar:gap-1 @max-[19rem]/resource-toolbar:px-1"
+              : "size-8 p-0",
+            RESOURCE_MENU_TRIGGER_RESTING_CLASS,
+            (open || active) && RESOURCE_MENU_TRIGGER_ENGAGED_CLASS,
+            className,
+          )}
+          aria-label={label}
+        >
+          {icon ? <Icon name={icon} className="size-4" aria-hidden /> : null}
+          {text ? <span>{text}</span> : null}
+          {count !== undefined && count > 0 ? (
+            <span
+              aria-hidden
+              className="rounded bg-surface-recessed px-1 text-2xs"
+            >
+              {count}
+            </span>
+          ) : null}
+          {trailingIcon ? (
+            <Icon name={trailingIcon} className="size-4" aria-hidden />
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{tooltip}</TooltipContent>
+    </Tooltip>
   );
 });
 
@@ -975,12 +966,10 @@ export function ResourceCreateButton({
   return (
     <div className="flex shrink-0 items-stretch">
       {compactWhenNarrow ? (
-        <TooltipProvider delayDuration={250}>
-          <Tooltip>
-            <TooltipTrigger asChild>{createButton}</TooltipTrigger>
-            <TooltipContent>{label}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>{createButton}</TooltipTrigger>
+          <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
       ) : (
         createButton
       )}

@@ -8,7 +8,6 @@ import {
 import { useMemo } from "react";
 import { Platform } from "react-native";
 import { useTheme } from "@/theme";
-import { HeaderGlass } from "./HeaderGlass";
 import { LIST_SCREEN_OPTIONS, MODAL_SCREEN_OPTIONS } from "./screen-options";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
@@ -16,10 +15,6 @@ const IS_IOS = process.env.EXPO_OS === "ios";
 const IOS_MAJOR = IS_IOS ? Number.parseInt(String(Platform.Version), 10) : 0;
 
 const IOS_SYSTEM_BAR = IOS_MAJOR >= 26;
-
-const GLASS_HEADER = IS_IOS && IOS_SYSTEM_BAR;
-
-const renderHeaderGlass = () => <HeaderGlass />;
 
 const singleWebViewScreen = () => "webview";
 
@@ -44,24 +39,12 @@ export function RootNavigator() {
   }, [mode, tokens]);
 
   const headerSurface: NativeStackNavigationOptions = IS_IOS
-    ? GLASS_HEADER
-      ? {
-          headerTransparent: true,
-          headerBlurEffect: "none",
-          headerBackground: renderHeaderGlass,
-          headerLargeStyle: { backgroundColor: "transparent" },
-          scrollEdgeEffects: { top: "hidden" },
-        }
+    ? IOS_SYSTEM_BAR
+      ? { headerTransparent: true }
       : { headerTransparent: true, headerBlurEffect: "systemChromeMaterial" }
     : { headerStyle: { backgroundColor: tokens.background } };
 
-  const listScreen: NativeStackNavigationOptions = GLASS_HEADER
-    ? {
-        ...LIST_SCREEN_OPTIONS,
-        headerBackground: undefined,
-        headerBlurEffect: "regular",
-      }
-    : LIST_SCREEN_OPTIONS;
+  const listScreen = LIST_SCREEN_OPTIONS;
 
   const hiddenHeader: NativeStackNavigationOptions = {
     headerShown: false,
@@ -96,10 +79,6 @@ export function RootNavigator() {
         <Stack.Screen
           name="settings/device"
           options={{ title: "Servers", ...listScreen }}
-        />
-        <Stack.Screen
-          name="settings/appearance"
-          options={{ title: "Appearance" }}
         />
         <Stack.Screen
           name="settings/notifications"

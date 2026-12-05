@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import { reportNativeAppearance } from "@/hooks/useTheme";
 import { NativeShellNavigator } from "./NativeShellNavigator";
 import {
   getNativeShell,
@@ -13,13 +14,31 @@ export function NativeShellReporter() {
   const path = `${location.pathname}${location.search}`;
   const hasReportedReady = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shell === null) return;
+
     const root = document.documentElement;
     root.dataset.nativePlatform = shell.handshake.platform;
 
+    const applyFontScale = (scale: number) => {
+      root.style.setProperty("--omnyo-font-scale", String(scale));
+    };
+
+    const supportsFontScale =
+      shell.handshake.platform === "ios" && shell.has("font-scale");
+
+    if (supportsFontScale) applyFontScale(shell.fontScale());
+
+    const stop = supportsFontScale
+      ? shell.subscribe((event) => {
+          if (event.type === "font-scale") applyFontScale(event.scale);
+        })
+      : undefined;
+
     return () => {
+      stop?.();
       delete root.dataset.nativePlatform;
+      root.style.removeProperty("--omnyo-font-scale");
     };
   }, [shell]);
 
@@ -47,6 +66,7 @@ export function NativeShellReporter() {
     if (shell === null || hasReportedReady.current) return;
     hasReportedReady.current = true;
     shellReportReady(path);
+    reportNativeAppearance(true);
   }, [path, shell]);
 
   useEffect(() => {

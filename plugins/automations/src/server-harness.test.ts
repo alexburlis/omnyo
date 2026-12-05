@@ -92,6 +92,7 @@ const SECTION_ID = "sec_reviews";
 const rpcMethods = [
   "automations_overview",
   "automations_list",
+  "automations_threadSchedules",
   "automations_get",
   "automations_create",
   "automations_update",
@@ -2214,6 +2215,24 @@ describe("automations server plugin harness", () => {
         targetThreadId: THREAD_ID,
       },
     });
+
+    expect(
+      await harness.callRpc("automations_threadSchedules", {
+        threadId: THREAD_ID,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        id: created.id,
+        name: created.name,
+        trigger: created.trigger,
+        nextRunAt: created.nextRunAt,
+      }),
+    ]);
+    expect(
+      await harness.callRpc("automations_threadSchedules", {
+        threadId: "thr_other",
+      }),
+    ).toEqual([]);
 
     await expect(
       harness.callRpc("automations_update", {

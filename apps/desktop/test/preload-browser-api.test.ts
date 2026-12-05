@@ -79,6 +79,8 @@ const electronMock = vi.hoisted(() => {
 
   const desktopWindowState: OmnyoDesktopWindowState = {
     isFullScreen: false,
+    isFocused: true,
+    systemAccent: null,
   };
 
   const invokeCalls: string[] = [];
@@ -327,6 +329,8 @@ describe("desktop preload browser API", () => {
     await api.checkForUpdates();
     await expect(api.getWindowState?.()).resolves.toEqual({
       isFullScreen: false,
+      isFocused: true,
+      systemAccent: null,
     });
     await api.installUpdate();
 
@@ -574,7 +578,7 @@ describe("desktop preload browser API", () => {
     });
     emitIpcPayload({
       channel: OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
-      payload: { isFullScreen: true },
+      payload: { isFullScreen: true, isFocused: true, systemAccent: null },
     });
     emitIpcPayload({
       channel: OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
@@ -599,7 +603,9 @@ describe("desktop preload browser API", () => {
     expect(focusedTabs).toEqual(["browser:a"]);
     expect(snapshots).toEqual([snapshot]);
     expect(findResults).toEqual([findResult]);
-    expect(windowStates).toEqual([{ isFullScreen: true }]);
+    expect(windowStates).toEqual([
+      { isFullScreen: true, isFocused: true, systemAccent: null },
+    ]);
     expect(closeWindowRequestCount).toBe(1);
     expect(openNewTabCount).toBe(1);
     expect(appCommands).toEqual(["thread.new"]);

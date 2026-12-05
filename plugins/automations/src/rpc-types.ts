@@ -477,6 +477,26 @@ export const automationRunResponseSchema = z
 
 export type AutomationRunResponse = z.infer<typeof automationRunResponseSchema>;
 
+export const threadAutomationSchedulesInputSchema = z.strictObject({
+  threadId: z.string().min(1),
+});
+
+export const threadAutomationSchedulesSchema = z.array(
+  automationResponseSchema.pick({
+    id: true,
+    name: true,
+    enabled: true,
+    trigger: true,
+    nextRunAt: true,
+    runCount: true,
+    lastRunStatus: true,
+  }),
+);
+
+export type ThreadAutomationSchedules = z.infer<
+  typeof threadAutomationSchedulesSchema
+>;
+
 export const projectAutomationInputSchema = z
   .object({
     projectId: z.string().min(1),

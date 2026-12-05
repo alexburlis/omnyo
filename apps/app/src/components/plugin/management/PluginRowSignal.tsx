@@ -6,7 +6,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import type { PluginRowSignal } from "./plugin-status";
@@ -60,28 +59,26 @@ export function PluginRowSignalView({
         : `Update to ${readableVersion}`;
 
     return (
-      <TooltipProvider delayDuration={250}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="soft"
-              size="xs"
-              className="shrink-0"
-              aria-label={updateDescription}
-              onClick={onUpdateClick}
-            >
-              <Icon
-                name={UPDATE_ACTION_ICON}
-                style={UPDATE_ICON_STYLE}
-                aria-hidden
-              />
-              Update
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{updateDescription}</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="soft"
+            size="xs"
+            className="shrink-0"
+            aria-label={updateDescription}
+            onClick={onUpdateClick}
+          >
+            <Icon
+              name={UPDATE_ACTION_ICON}
+              style={UPDATE_ICON_STYLE}
+              aria-hidden
+            />
+            Update
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{updateDescription}</TooltipContent>
+      </Tooltip>
     );
   }
 
@@ -89,36 +86,34 @@ export function PluginRowSignalView({
     signal.detail === null ? signal.label : `${signal.label}: ${signal.detail}`;
 
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              "shrink-0 rounded-full",
-              statusPresentation === "badge"
-                ? "size-4 bg-card ring-2 ring-card hover:bg-card"
-                : "size-7",
-              signal.tone === "error"
-                ? "text-destructive-text hover:text-destructive-text"
-                : signal.tone === "warning"
-                  ? "text-warning-text hover:text-warning-text"
-                  : "text-muted-foreground hover:text-muted-foreground",
-            )}
-            aria-label={statusDescription}
-            onClick={(event) => onStatusClick(event.currentTarget)}
-          >
-            <Icon
-              name={signal.icon}
-              className={statusPresentation === "badge" ? "size-3.5" : "size-4"}
-              aria-hidden
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{statusDescription}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "shrink-0 rounded-full",
+            statusPresentation === "badge"
+              ? "size-4 bg-card ring-2 ring-card hover:bg-card"
+              : "size-7",
+            signal.tone === "error"
+              ? "text-destructive-text hover:text-destructive-text"
+              : signal.tone === "warning"
+                ? "text-warning-text hover:text-warning-text"
+                : "text-muted-foreground hover:text-muted-foreground",
+          )}
+          aria-label={statusDescription}
+          onClick={(event) => onStatusClick(event.currentTarget)}
+        >
+          <Icon
+            name={signal.icon}
+            className={statusPresentation === "badge" ? "size-3.5" : "size-4"}
+            aria-hidden
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{statusDescription}</TooltipContent>
+    </Tooltip>
   );
 }

@@ -18,7 +18,7 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     className={cn(
-      "fixed inset-0 z-50 bg-black/40",
+      "fixed inset-0 z-50 bg-black/25 dark:bg-black/45",
       MODAL_OVERLAY_MOTION,
       className,
     )}

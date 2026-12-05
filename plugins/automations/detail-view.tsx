@@ -39,7 +39,6 @@ import { OptionDisplay } from "@/components/ui/option-display";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn, formatHomePathForDisplay } from "@/lib/utils";
@@ -139,22 +138,20 @@ export function AutomationLifecycleControl({
   if (!disabled || disabledReason === undefined) return control;
 
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            className="inline-flex cursor-not-allowed rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            tabIndex={0}
-            aria-label={`${label}. ${disabledReason}`}
-          >
-            {control}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64">
-          {disabledReason}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className="inline-flex cursor-not-allowed rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          tabIndex={0}
+          aria-label={`${label}. ${disabledReason}`}
+        >
+          {control}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-64">
+        {disabledReason}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -190,11 +187,8 @@ function automationBodyLabel(execution: AutomationExecution): string {
   return "Script";
 }
 
-const SCRIPT_SCROLLBAR_IDLE_DELAY_MS = 600;
-
 export function AutomationScriptContent({ content }: { content: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollbarIdleTimeoutRef = useRef<number | null>(null);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
 
   useLayoutEffect(() => {
@@ -220,10 +214,6 @@ export function AutomationScriptContent({ content }: { content: string }) {
 
     return () => {
       resizeObserver?.disconnect();
-
-      if (scrollbarIdleTimeoutRef.current !== null) {
-        window.clearTimeout(scrollbarIdleTimeoutRef.current);
-      }
     };
   }, [content]);
 
@@ -233,16 +223,6 @@ export function AutomationScriptContent({ content }: { content: string }) {
       scrollArea.scrollTop + scrollArea.clientHeight <
         scrollArea.scrollHeight - 1,
     );
-    scrollArea.dataset.scrollbarScrolling = "true";
-
-    if (scrollbarIdleTimeoutRef.current !== null) {
-      window.clearTimeout(scrollbarIdleTimeoutRef.current);
-    }
-
-    scrollbarIdleTimeoutRef.current = window.setTimeout(() => {
-      scrollbarIdleTimeoutRef.current = null;
-      scrollArea.removeAttribute("data-scrollbar-scrolling");
-    }, SCRIPT_SCROLLBAR_IDLE_DELAY_MS);
   };
 
   return (
@@ -254,7 +234,7 @@ export function AutomationScriptContent({ content }: { content: string }) {
         tabIndex={0}
         data-automation-script-scroll=""
         onScroll={handleScroll}
-        className="transient-scrollbar max-h-64 min-w-0 overflow-auto px-3 py-3"
+        className="max-h-64 min-w-0 overflow-auto px-3 py-3"
       >
         <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed">
           {content}
@@ -282,23 +262,21 @@ function AutomationEnvironmentVariables({
   const label = `${names.length} env ${names.length === 1 ? "var" : "vars"}`;
 
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            className="inline-flex items-center gap-1.5"
-            tabIndex={0}
-            aria-label={`${names.length} environment ${names.length === 1 ? "variable" : "variables"}: ${names.join(", ")}`}
-          >
-            <Icon name="Code" className="size-3.5" aria-hidden />
-            {label}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-80">
-          {names.join(", ")}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className="inline-flex items-center gap-1.5"
+          tabIndex={0}
+          aria-label={`${names.length} environment ${names.length === 1 ? "variable" : "variables"}: ${names.join(", ")}`}
+        >
+          <Icon name="Code" className="size-3.5" aria-hidden />
+          {label}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-80">
+        {names.join(", ")}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

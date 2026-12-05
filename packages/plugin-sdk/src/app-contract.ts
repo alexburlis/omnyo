@@ -14,6 +14,7 @@ import type {
   ComponentPropsWithoutRef,
   ComponentType,
   CSSProperties,
+  PointerEvent as ReactPointerEvent,
   ReactNode,
 } from "react";
 import type {
@@ -262,9 +263,7 @@ export interface PluginThreadListProps {
 
 /**
  * Props passed to an `experimental_threadHeaderAction` component, rendered in
- * the thread's header controls: the window title bar's right cluster for a
- * single wide pane, or the pane's own header row in split panes. Phone-width
- * layouts do not mount it (see {@link PluginThreadHeaderActionRegistration}).
+ * the thread's in-card header row. Phone-width layouts do not mount it (see {@link PluginThreadHeaderActionRegistration}).
  */
 export interface PluginThreadHeaderActionProps {
   /**
@@ -887,8 +886,18 @@ export type PluginFixedTabDeclaration =
 
 /** Badge returned by `PluginNavPanelRegistration.experimental_useBadge`. */
 export interface ExperimentalPluginNavPanelBadge {
+  /** Legacy unread information; never creates a rail mark by itself. */
   dot?: boolean;
+  /** Total for this badge. Attention counts contain only items waiting on the owner. */
   count?: number;
+  /** Omitted means information: shown in tooltips and launcher rows only. */
+  tone?: "info" | "attention" | "failed";
+  /** Running work is informational and does not create a rail mark. */
+  running?: number;
+  /** The last known data may be out of date; never changes the badge tone. */
+  stale?: boolean;
+  /** Full accessible and tooltip description, including totals and freshness. */
+  label?: string;
 }
 
 /** Props passed to `PluginNavPanelRegistration.experimental_sidebar`. */
@@ -907,15 +916,17 @@ export interface PluginNavPanelRegistration {
   path: string;
   component: ComponentType<PluginNavPanelProps>;
   /**
-   * Place this panel in Omnyo's top rail cluster (`"primary"`, above the
-   * project rail) instead of `"destinations"`. Defaults to `"destinations"`.
+   * Request primary placement. The host maps Team, Work and Canvas to its
+   * fixed spaces; any other primary panel becomes a pinned tool. Defaults
+   * to `"destinations"`, available through the Tools launcher and pinning.
    *
    * Experimental: see docs/api_to_audit.md.
    */
   experimental_railPlacement?: "primary" | "destinations";
   /**
-   * Optional hook returning the live unread dot or numeric badge for this
-   * panel's rail tile. Rendered inside its own error boundary by the host.
+   * Optional hook returning this panel's counts and attention state. The host
+   * reads it for spaces, tool tiles and launcher rows under a plugin boundary.
+   * Only explicit attention or failed counts mark the rail.
    *
    * Experimental: see docs/api_to_audit.md.
    */
@@ -1829,11 +1840,9 @@ export interface PluginSidebarThreadActions {
  * renders a host-owned button and runs server-side. Use that one for "do a
  * thing"; use this one when the control must draw live state.
  *
- * For a single pane on a wide window, the host places it in the window title
- * bar's right cluster, a 40px row, before the open-in-editor button and the
- * right-panel toggle. In split panes, each pane keeps its own 48px header
- * row, with the control before the open-in-editor button, maximize, and
- * close. Both rows hold 28px controls: render one inline control that fits,
+ * The host places it in the pane's 48px header row between the companion
+ * toolbar and the open-in-editor button. The row holds 28px controls:
+ * render one inline control that fits,
  * and put anything taller in a portalled popover. When a narrow pane row runs
  * out of room, the host shrinks and clips the plugin controls horizontally
  * before it touches the thread title or its menu.
@@ -1853,6 +1862,83 @@ export interface PluginThreadHeaderActionRegistration {
    */
   title: string;
   component: ComponentType<PluginThreadHeaderActionProps>;
+}
+
+export interface ExperimentalProjectScope {
+  /** Null while All projects is selected. */
+  projectId: string | null;
+}
+
+export type ExperimentalNeedsYouSpace =
+  | "agents"
+  | "team"
+  | "work"
+  | "canvas"
+  | "tools";
+
+export type ExperimentalNeedsYouKind =
+  | "waiting"
+  | "failed"
+  | "mention"
+  | "review"
+  | "action"
+  | "comment";
+
+export interface ExperimentalNeedsYouItem {
+  /** Stable within this source until the item is handled. */
+  id: string;
+  space: ExperimentalNeedsYouSpace;
+  kind: ExperimentalNeedsYouKind;
+  title: string;
+  description?: string;
+  /** Null or omitted for items that span projects. */
+  projectId?: string | null;
+  since?: number;
+  open(): void;
+  /** Archive the item and return the operation that restores it. */
+  dismiss(): Promise<() => void | Promise<void>>;
+  /** The host displays the first two actions. */
+  actions?: readonly { label: string; run: () => void | Promise<void> }[];
+}
+
+export interface ExperimentalNeedsYouSourceRegistration {
+  id: string;
+  /** Return the owner's waiting items across all projects. */
+  useItems(): readonly ExperimentalNeedsYouItem[];
+}
+
+/** A plugin panel destination that can open beside the active pane. */
+export interface ExperimentalPaneContentDragOptions {
+  /** Path of one of the calling plugin's registered nav panels. */
+  panelPath: string;
+  subPath?: string;
+  title: string;
+}
+
+export interface ExperimentalPaneContentDrag {
+  onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
+  canOpenBeside: boolean;
+  /** Use the host action label, including when the pane limit is reached. */
+  openBesideLabel: "Open beside" | "Replace this chat";
+  /** Open the same destination in the current workspace's adjacent pane. */
+  openBeside(): void;
+}
+
+/** The inspector state of the thread that hosts the calling component. */
+export interface ExperimentalThreadInspectorState {
+  open: boolean;
+  /** "thread-info" or "git-diff" for built-in views; the tab id otherwise. */
+  activeTab: string | null;
+}
+
+/** Content contributed to the Info tab, directly below Changes. */
+export interface ExperimentalThreadInfoSectionRegistration {
+  /** Unique within the plugin; letters, digits, "-", "_". */
+  id: string;
+  /** Lower values appear first. Defaults to 0. */
+  order?: number;
+  /** Return null when this thread has no information to show. */
+  component: ComponentType<{ threadId: string; projectId: string }>;
 }
 
 /**
@@ -2769,6 +2855,14 @@ export interface PluginAppSlots {
   experimental_threadHeaderAction(
     registration: PluginThreadHeaderActionRegistration,
   ): void;
+  /** Add a section after Changes in the open thread's Info tab. */
+  experimental_threadInfoSection(
+    registration: ExperimentalThreadInfoSectionRegistration,
+  ): void;
+  /** Contribute items the owner must handle to Needs you. */
+  experimental_needsYouSource(
+    registration: ExperimentalNeedsYouSourceRegistration,
+  ): void;
   /**
    * Show a live companion beside the open thread, in the title bar, or above
    * the composer, as the host decides (see
@@ -3092,7 +3186,11 @@ export interface ComposerCustomization {
     id: string;
     /** Host chrome around the banner. Defaults to `"card"`. */
     chrome?: "card" | "bare";
-    /** `"adjacent-to-composer"` renders the banner after the host's own banners, directly above the editor, keeping registration order among such banners. While messages are queued, the queue tray stays attached to the editor and these banners sit above it. Omit to keep the default position. */
+    /**
+     * "adjacent-to-composer" places the banner at the editor's top edge,
+     * after the queue and any pending ask and status line. Adjacent banners
+     * keep their registration order. Omit for the default banner stack.
+     */
     experimental_placement?: "adjacent-to-composer";
     component: ComponentType;
   }[];
@@ -4952,10 +5050,17 @@ export interface PluginSdkApp {
    * (see {@link ExperimentalThreadGit}). Returns null outside a thread
    * (for example on the compose screen), when the thread has no git
    * workspace, when its environment is unavailable or archived, or when the
-   * owner turned Git changes off in Settings. Omnyo's thread header renders git
-   * status only through this hook. Experimental: see docs/api_to_audit.md.
+   * owner turned Git changes off in Settings. The Git composer tray reads
+   * status and actions through this hook. Experimental: see docs/api_to_audit.md.
    */
   experimental_useThreadGit(): ExperimentalThreadGit | null;
+  /**
+   * Read the inspector state of the thread hosting this component. Closed
+   * and outside-thread contexts report { open: false, activeTab: null }.
+   */
+  experimental_useThreadInspector(): ExperimentalThreadInspectorState;
+  /** Read the project selected in the rail, shared across spaces. */
+  experimental_useScope(): ExperimentalProjectScope;
   /**
    * Omnyo's merge base branch picker for the thread that hosts the calling
    * component: the same control and branch loading Omnyo uses to choose what
@@ -4963,6 +5068,10 @@ export interface PluginSdkApp {
    * when no merge base applies. Experimental: see docs/api_to_audit.md.
    */
   experimental_ThreadMergeBasePicker: ComponentType<ExperimentalThreadMergeBasePickerProps>;
+  /** Connect a plugin nav panel destination to the host's split-pane controls. */
+  experimental_usePaneContentDrag(
+    options: ExperimentalPaneContentDragOptions,
+  ): ExperimentalPaneContentDrag;
   /**
    * The host-owned source viewer (see {@link SourceCodeProps}). Renders
    * supplied source text with Omnyo's syntax highlighting, gutters, and live code

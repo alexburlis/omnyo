@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { VoiceInputTextareaProps } from "@omnyo/shared-ui/voice-input-textarea";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
@@ -133,24 +132,22 @@ export function VoiceInputTextarea({
               </Button>
             </div>
           ) : (
-            <TooltipProvider>
-              <VoiceInputButton
-                warning={voice.microphoneWarning}
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label="Start voice input"
-                className="pointer-events-auto size-8 rounded-md p-0 max-md:pointer-coarse:size-10"
-                disabled={disabled}
-                onClick={() => {
-                  if (document.activeElement instanceof HTMLElement)
-                    document.activeElement.blur();
-                  void voice.start();
-                }}
-              >
-                <Icon name="Mic" className="size-4" />
-              </VoiceInputButton>
-            </TooltipProvider>
+            <VoiceInputButton
+              warning={voice.microphoneWarning}
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label="Start voice input"
+              className="pointer-events-auto size-8 rounded-md p-0 max-md:pointer-coarse:size-10"
+              disabled={disabled}
+              onClick={() => {
+                if (document.activeElement instanceof HTMLElement)
+                  document.activeElement.blur();
+                void voice.start();
+              }}
+            >
+              <Icon name="Mic" className="size-4" />
+            </VoiceInputButton>
           )}
         </div>
       ) : null}

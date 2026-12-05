@@ -8,6 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ContextType } from "react";
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import {
   AppCommandProvider,
   useIndexedAppCommandHandlers,
@@ -136,16 +138,20 @@ async function writeOutput(seq: number, text: string) {
   );
 }
 
-async function mount() {
+async function mount(
+  bridge: ContextType<typeof NativeMenuBridgeContext> = null,
+) {
   const view = render(
-    <AppCommandProvider>
-      <AppCommandSpies />
-      <ThreadTerminalView
-        autoFocus
-        isPanelOpen
-        session={makeTerminalSession({ status: "running" })}
-      />
-    </AppCommandProvider>,
+    <NativeMenuBridgeContext.Provider value={bridge}>
+      <AppCommandProvider>
+        <AppCommandSpies />
+        <ThreadTerminalView
+          autoFocus
+          isPanelOpen
+          session={makeTerminalSession({ status: "running" })}
+        />
+      </AppCommandProvider>
+    </NativeMenuBridgeContext.Provider>,
   );
 
   const textarea = await waitFor(() => {
@@ -255,4 +261,39 @@ it("keeps a held command key's repeats out of the shell", async () => {
     "\x1b",
     "\x1b",
   ]);
+});
+
+it("collects the real terminal Copy action from an xterm selection", async () => {
+  const { Terminal } = await import("@xterm/xterm");
+  const opened = vi.spyOn(Terminal.prototype, "open");
+
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const show = vi.fn<Bridge["show"]>().mockResolvedValue(null);
+  const reportError = vi.fn<Bridge["reportError"]>();
+  const { textarea } = await mount({ show, reportError, navigate: vi.fn() });
+  const terminal = opened.mock.instances[0];
+
+  if (!(terminal instanceof Terminal))
+    throw new Error("The terminal view did not open xterm");
+
+  act(() => terminal.select(0, 0, 5));
+  const screen = textarea.closest(".xterm")?.querySelector(".xterm-screen");
+
+  if (!screen) throw new Error("The terminal screen is missing");
+
+  const trigger = screen.closest("[data-state]");
+
+  if (!trigger) throw new Error("The terminal menu trigger is missing");
+
+  expect(terminal.getSelection()).toBe("ready");
+  await waitFor(() =>
+    expect(trigger.hasAttribute("data-disabled")).toBe(false),
+  );
+  fireEvent.contextMenu(screen, { button: 2, clientX: 12, clientY: 16 });
+  await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+  expect(show.mock.calls[0]?.[0].items).toMatchObject([
+    { label: "Copy", enabled: true },
+  ]);
+  expect(reportError).not.toHaveBeenCalled();
 });

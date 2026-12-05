@@ -6,7 +6,25 @@ import { usePortalScopeProps } from "../../lib/portal-scope";
 import { TOOLTIP_MOTION } from "./motion.js";
 import { isLastInputKeyboard } from "./overlay-trigger.js";
 
-const TooltipProvider = TooltipPrimitive.Provider;
+export const TOOLTIP_DELAY_MS = 700;
+
+export const TOOLTIP_SKIP_DELAY_MS = 500;
+
+function TooltipProvider({
+  delayDuration = TOOLTIP_DELAY_MS,
+  skipDelayDuration = TOOLTIP_SKIP_DELAY_MS,
+  disableHoverableContent = true,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  return (
+    <TooltipPrimitive.Provider
+      delayDuration={delayDuration}
+      skipDelayDuration={skipDelayDuration}
+      disableHoverableContent={disableHoverableContent}
+      {...props}
+    />
+  );
+}
 
 const Tooltip = TooltipPrimitive.Root;
 
@@ -55,7 +73,7 @@ const TooltipContent = React.forwardRef<
         hideWhenDetached={hideWhenDetached}
         sideOffset={sideOffset}
         className={cn(
-          "z-50 max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-hidden rounded-md bg-(--material-raised) px-2.5 py-1 text-xs text-popover-foreground shadow-(--material-shadow-raised) break-words origin-(--radix-tooltip-content-transform-origin)",
+          "z-50 max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-hidden rounded-md bg-(--material-raised) [backdrop-filter:var(--material-raised-filter)] px-2.5 py-1 text-caption leading-[14px] text-popover-foreground shadow-(--material-shadow-raised) break-words origin-(--radix-tooltip-content-transform-origin)",
           TOOLTIP_MOTION,
           className,
         )}

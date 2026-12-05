@@ -8,12 +8,12 @@ export const THREAD_STATUS_META: Record<
   starting: {
     label: "Starting",
     dotClassName: "bg-attention animate-pulse motion-reduce:animate-none",
-    textClassName: "text-attention-text",
+    textClassName: "text-muted-foreground",
   },
   working: {
     label: "Working",
     dotClassName: "bg-success animate-pulse motion-reduce:animate-none",
-    textClassName: "text-success-foreground",
+    textClassName: "text-muted-foreground",
   },
   idle: {
     label: "Idle",
@@ -28,7 +28,7 @@ export const THREAD_STATUS_META: Record<
   failed: {
     label: "Failed",
     dotClassName: "bg-destructive",
-    textClassName: "text-destructive-text",
+    textClassName: "text-muted-foreground",
   },
 };
 

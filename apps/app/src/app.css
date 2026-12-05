@@ -81,21 +81,6 @@
     display: none;
   }
 
-  [data-sidebar-header-slot]
-    :where(
-      button,
-      a,
-      input,
-      select,
-      textarea,
-      [role="button"],
-      [role="link"],
-      [tabindex]
-    ) {
-    -webkit-app-region: no-drag;
-    app-region: no-drag;
-  }
-
   html.omnyo-app-shell-root {
     height: var(--omnyo-shell-height);
     touch-action: pan-x pan-y;
@@ -183,39 +168,15 @@
     padding-bottom: 0.5rem;
   }
 
-  * {
+  html:not([data-desktop-platform="macos"]):not([data-native-platform="ios"])
+    * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent)
       transparent;
   }
 
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  *::-webkit-scrollbar-track,
-  *::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
-    border-radius: 9999px;
-  }
-
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
-  }
-
-  /*
-   * Default the keyboard focus ring to the app's achromatic `--ring` instead of
-   * the browser's native outline, which `color-scheme` renders in the OS accent
-   * (blue in dark, the system accent in light) and clashes with the chroma-0
-   * design. Components that supply their own `focus-visible:outline-none` + ring
-   * override this from the utilities layer, so this only catches elements that
-   * would otherwise fall through to the UA focus ring.
-   */
+  /* The macOS bridge supplies the chosen system accent; Multicolor keeps
+   * Omnyo ink. Explicit component rings still override this default. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
@@ -229,8 +190,12 @@
    * no cursor, and a document-wide `*` rule would restyle every mounted
    * timeline node when the body attribute flips at drag start and end. */
   @media (pointer: fine) {
-    body[data-sidebar-dragging="true"],
-    body[data-sidebar-dragging="true"] [data-sidebar="panel"] * {
+    html:not([data-desktop-platform="macos"])
+      body[data-sidebar-dragging="true"],
+    html:not([data-desktop-platform="macos"])
+      body[data-sidebar-dragging="true"]
+      [data-sidebar="panel"]
+      * {
       cursor: grabbing !important;
     }
   }
@@ -261,17 +226,10 @@
     [data-sidebar-sticky-tier].omnyo-sidebar-selected-row:not(
       [data-sidebar-touch-armed="true"]
     ) {
-    --omnyo-sidebar-selected-tint: color-mix(
-      in oklab,
-      var(--timeline-accent) 22%,
-      transparent
+    background-image: linear-gradient(
+      var(--sidebar-selected),
+      var(--sidebar-selected)
     );
-    background-image:
-      linear-gradient(
-        var(--omnyo-sidebar-selected-tint),
-        var(--omnyo-sidebar-selected-tint)
-      ),
-      linear-gradient(var(--sidebar-accent), var(--sidebar-accent));
   }
 
   [data-app-ambient] {
@@ -810,81 +768,6 @@
   }
 
   /*
-   * Keep reading surfaces visually quiet at rest while preserving the native
-   * scroll container, its hit area, and its layout geometry. The scroll owner
-   * briefly sets `data-scrollbar-scrolling` for real scroll events, matching
-   * the platform's transient scrollbar behavior without making content reflow
-   * as the thumb appears.
-   */
-  .thread-scrollbar,
-  .transient-scrollbar {
-    scrollbar-color: transparent transparent;
-  }
-
-  .thread-scrollbar::-webkit-scrollbar-thumb,
-  .thread-scrollbar::-webkit-scrollbar-thumb:hover,
-  .transient-scrollbar::-webkit-scrollbar-thumb,
-  .transient-scrollbar::-webkit-scrollbar-thumb:hover {
-    background-color: transparent;
-  }
-
-  .thread-scrollbar[data-scrollbar-scrolling="true"],
-  .transient-scrollbar[data-scrollbar-scrolling="true"] {
-    scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent)
-      transparent;
-  }
-
-  .thread-scrollbar[data-scrollbar-scrolling="true"]::-webkit-scrollbar-thumb,
-  .transient-scrollbar[data-scrollbar-scrolling="true"]::-webkit-scrollbar-thumb {
-    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
-  }
-
-  .thread-scrollbar[data-scrollbar-scrolling="true"]::-webkit-scrollbar-thumb:hover,
-  .transient-scrollbar[data-scrollbar-scrolling="true"]::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
-  }
-
-  @media (hover: none) and (pointer: coarse) {
-    .thread-scrollbar,
-    [data-sidebar="content"] {
-      scrollbar-width: none;
-    }
-
-    .thread-scrollbar::-webkit-scrollbar,
-    [data-sidebar="content"]::-webkit-scrollbar {
-      display: none;
-    }
-  }
-
-  [data-vaul-drawer-direction] [data-sidebar="content"] {
-    scrollbar-color: transparent transparent;
-  }
-
-  [data-vaul-drawer-direction]
-    [data-sidebar="content"]::-webkit-scrollbar-thumb,
-  [data-vaul-drawer-direction]
-    [data-sidebar="content"]::-webkit-scrollbar-thumb:hover {
-    background-color: transparent;
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    [data-vaul-drawer-direction] [data-sidebar="content"]:hover {
-      scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent)
-        transparent;
-    }
-
-    [data-vaul-drawer-direction]
-      [data-sidebar="content"]:hover::-webkit-scrollbar-thumb {
-      background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
-    }
-
-    [data-vaul-drawer-direction]
-      [data-sidebar="content"]:hover::-webkit-scrollbar-thumb:hover {
-      background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
-    }
-  }
-
-  /*
    * Opt out of the global thin scrollbar into always-visible classic
    * scrollbars for two-axis data surfaces (e.g. the CSV table preview).
    * Native thin scrollbars render as macOS overlay bars that fade out and
@@ -1168,16 +1051,6 @@
   inset: 2px;
 }
 
-.omnyo-sidebar-working-row {
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--timeline-accent) 11%, transparent),
-    transparent 60%
-  );
-  box-shadow: inset 2px 0 0
-    color-mix(in oklab, var(--timeline-accent) 60%, transparent);
-}
-
 .omnyo-working-tab[data-activity="thinking"] .omnyo-working-orb-ring {
   animation-duration: 1.8s;
 }
@@ -1196,6 +1069,32 @@
   to {
     opacity: 0;
   }
+}
+
+[data-follow-up-composer-anchor]
+  > [data-composer-banner-attached]:has(
+    > [data-omnyo-plugin-root] > :not(:empty)
+  ) {
+  border-radius: 20px 20px 0 0;
+  background: var(--material-raised);
+}
+
+[data-follow-up-composer-anchor]
+  > [data-composer-banner-attached]:has(
+    > [data-omnyo-plugin-root] > :not(:empty)
+  )
+  + [data-follow-up-composer]:not([hidden])
+  > :not([hidden])
+  [data-promptbox] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
+  > [data-composer-banner-attached]:has(
+    > [data-omnyo-plugin-root] > :not(:empty)
+  ) {
+  border-radius: 16px;
 }
 
 /* Files dragged over a drop target: the same tint as the split drop overlay. */
@@ -1979,4 +1878,83 @@
 
 [data-omnyo-retention-scope][data-omnyo-retention-hidden] {
   display: none !important;
+}
+
+html[data-window-vibrancy] [data-app-ambient] {
+  display: none;
+}
+html[data-window-focused="true"]
+  [data-sidebar="content"]:focus-within
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"]) {
+  --timeline-accent: currentColor;
+  background-image: linear-gradient(
+    var(--system-selection),
+    var(--system-selection)
+  );
+  color: var(--system-selection-foreground);
+}
+html[data-window-focused="true"]
+  [data-sidebar="content"]:focus-within
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"])
+  :is(
+    [data-icon-root],
+    [data-sidebar-thread-status],
+    [data-sidebar-thread-trailing-indicator]
+  ) {
+  color: var(--system-selection-foreground);
+}
+@media (prefers-contrast: more) {
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"]) {
+    box-shadow: inset 0 0 0 1px var(--card-edge);
+  }
+}
+.account-connection-avatar {
+  mask-image: radial-gradient(
+    circle at calc(100% - 2px) calc(100% - 2px),
+    transparent 0 6px,
+    black 6px
+  );
+}
+.account-connection-dot[data-connection="connecting"] {
+  border: 2px solid var(--warning);
+  border-right-color: transparent;
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-connection-dot[data-connection="connecting"] {
+    animation: none;
+  }
+}
+
+html[data-window-vibrancy] [data-rail-tile-badge],
+html[data-window-vibrancy] [data-rail-tile-running] {
+  --tw-ring-shadow: 0 0 #0000;
+}
+html[data-window-vibrancy] button:has([data-rail-tile-badge="failed"]) {
+  --rail-mask-failed: radial-gradient(
+    circle at 100% 0,
+    transparent 0 10px,
+    black 10px
+  );
+}
+html[data-window-vibrancy] button:has([data-rail-tile-badge="needs"]) {
+  --rail-mask-needs: radial-gradient(
+    circle at 0 0,
+    transparent 0 10px,
+    black 10px
+  );
+}
+html[data-window-vibrancy] button:has([data-rail-tile-running]) {
+  --rail-mask-running: radial-gradient(
+    ellipse 9px 5px at 50% 100%,
+    transparent 99%,
+    black
+  );
+}
+html[data-window-vibrancy] [data-rail-tile-face] {
+  mask-image:
+    var(--rail-mask-failed, linear-gradient(black, black)),
+    var(--rail-mask-needs, linear-gradient(black, black)),
+    var(--rail-mask-running, linear-gradient(black, black));
+  mask-composite: intersect;
 }

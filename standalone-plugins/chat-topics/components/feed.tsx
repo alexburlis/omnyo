@@ -22,12 +22,14 @@ import {
 import type { PluginSidebarThread, PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk/app";
 import { useChatSelected } from "./chat-selection.tsx";
 import { useHint } from "./hint.tsx";
-import { rowLine, upcomingLabel } from "../lib/feed.ts";
+import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import {
   markInboxMounted,
   setRunningExpanded,
+  setRunningShowAll,
   useRunningExpanded,
+  useRunningRowsLimit,
   useRunningReveal,
 } from "../lib/feed-store.ts";
 import {
@@ -877,6 +879,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const changedAt = context.changes.get(threadId);
   const project = context.projectNames.get(entry.projectId);
   const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
+  const summary = cardSummary(card, context.now);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
 
@@ -916,7 +919,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               item={item}
               editing={titleEdit.isEditing}
               label={`${entry.title}. ${kind}${project === undefined ? "" : `. ${project}`}`}
-              summary={cardSummary(card, context.now)}
+              summary={summary}
               context={context}
             >
               <RowProject
@@ -942,6 +945,11 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               extra={menuItems}
             />
           </div>
+          {inboxSection(entry) === "need" ? (
+            <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
+              {summary}
+            </p>
+          ) : null}
           <InboxReason entry={entry} context={context} />
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {mine ? (
@@ -1353,10 +1361,7 @@ function SectionHeading({
       >
         <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
         <span className="ctf-heading-label">{label}</span>
-        <span className="ctf-heading-count" data-running={running && count > 0 ? "" : undefined}>
-          {running && count > 0 ? <StateDot kind="run" label={null} /> : null}
-          {count}
-        </span>
+        <span className="ctf-heading-count">{count}</span>
         {note === null ? null : <span className="ctf-heading-note">{note}</span>}
       </button>
       {actions}
@@ -1407,6 +1412,7 @@ export function InboxFeed({
 }: InboxFeedProps) {
   const inbox = useInbox();
   const runningExpanded = useRunningExpanded();
+  const runningLimit = useRunningRowsLimit();
   const sections = useInboxSections();
   const sectionOrder = useMemo(() => shownSections(sections), [sections]);
   const showEmpty = sections.showEmpty;
@@ -1722,6 +1728,15 @@ export function InboxFeed({
     if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
   }, [nextStatusOrder, statusOrder, snapshotReady, statusOrderHydrated, pushStatusOrder]);
 
+  const running = useMemo(
+    () =>
+      runningRows(
+        rootItems.filter((item) => !item.nested && item.section === "running"),
+        runningLimit,
+      ),
+    [rootItems, runningLimit],
+  );
+
   const items = useMemo(() => {
     const byKey = new Map(rootItems.map((item) => [item.key, item]));
     const visible: Item[] = [];
@@ -1754,7 +1769,9 @@ export function InboxFeed({
         ? inShelfOrder(rows, tree.shelf, itemThreadId)
         : section === "waiting"
           ? waitingOrder(rows, now)
-          : rows) {
+          : section === "run"
+            ? running.rows
+            : rows) {
         visible.push(item);
         const node = tree.nodes.get(itemThreadId(item));
 
@@ -1769,6 +1786,7 @@ export function InboxFeed({
     nextStatusOrder,
     isSectionFolded,
     runningExpanded,
+    running,
     sectionOrder,
     tree,
     expanded,
@@ -2693,7 +2711,19 @@ export function InboxFeed({
       "run",
       "Running",
       runningCount,
-      members(items.filter((item) => !item.nested && item.section === "running")),
+      <>
+        {members(items.filter((item) => !item.nested && item.section === "running"))}
+        {sectionOpen("run") && running.remaining > 0 ? (
+          <button
+            type="button"
+            className="ct-more ctf-more-running"
+            data-more-running=""
+            onClick={() => setRunningShowAll(true)}
+          >
+            {running.remaining} more running
+          </button>
+        ) : null}
+      </>,
       { ref: runningSection },
     ),
     waiting: block(

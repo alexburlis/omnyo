@@ -195,14 +195,14 @@
         // Pre-paint browser-chrome color so PWA/status-bar chrome doesn't
         // flash the wrong shade before the app boots; useTheme.ts owns the
         // meta tag afterwards. Mirrors the omnyo.theme preference resolution and
-        // the --canvas values in theme.css (#0f1116 = oklch(0.178 0.011 268)).
+        // the --canvas values in theme.css (#16181d = oklch(0.178 0.011 268)).
         var theme = null;
         try {
           theme = localStorage.getItem("omnyo.theme");
         } catch {}
         var darkTheme = theme === "dark" || (theme !== "light" && mq.matches);
         document.getElementById("theme-color").content = darkTheme
-          ? "#0f1116"
+          ? "#16181d"
           : "#ffffff";
         // theme.css keys every dark token off the `dark` class, so add it
         // before the stylesheet applies. Otherwise the first paint is the

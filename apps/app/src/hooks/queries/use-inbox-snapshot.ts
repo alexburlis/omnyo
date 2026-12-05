@@ -11,7 +11,9 @@ import {
   subscribeInboxSnapshot,
 } from "../cache-owners/inbox-snapshot-cache-owner";
 
-export function useInboxSnapshot() {
+export function useInboxSnapshot({
+  enabled = true,
+}: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
@@ -21,6 +23,7 @@ export function useInboxSnapshot() {
         sdk.experimental_inbox.snapshot({ signal }),
       ),
     ...INBOX_SNAPSHOT_QUERY_POLICY,
+    enabled,
   });
 
   const subscribe = useCallback(

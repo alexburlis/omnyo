@@ -83,6 +83,7 @@ export function MachineRemoveDialog({
 
   return (
     <ConfirmDeleteDialog
+      nativePresentation={false}
       open={target !== null}
       onOpenChange={(open) => {
         if (!open) {

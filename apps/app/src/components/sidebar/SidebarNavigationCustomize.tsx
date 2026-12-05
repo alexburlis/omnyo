@@ -5,43 +5,77 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import { COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
-import { isCustomizableSidebarNavigationItem } from "./sidebarNavigationItems";
+import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import {
   SidebarNavigationIcon,
-  useSidebarNavigationModel,
+  useSidebarNavigation,
 } from "./SidebarNavigationModel";
 
 export function SidebarNavigationCustomize({
   onClose,
   reorderInList,
+  tools,
+  pinnedKeys,
+  onTogglePin,
+  onMovePin,
+  spaces,
+  hiddenSpaces,
+  onToggleSpace,
 }: {
   onClose: (restoreFocus: boolean) => void;
   reorderInList: boolean;
+  tools: readonly SidebarNavigationItem[];
+  pinnedKeys: readonly string[];
+  onTogglePin: (id: string) => void;
+  onMovePin: (id: string, beforeId: string) => void;
+  spaces: readonly { id: string; label: string }[];
+  hiddenSpaces: readonly string[];
+  onToggleSpace: (id: "team" | "canvas") => void;
 }) {
-  const model = useSidebarNavigationModel();
-  const { arrangement, state } = model;
+  const state = useSidebarNavigation();
 
-  const items = useMemo<SidebarVisibilityItem[]>(
-    () =>
-      model.state.items
-        .filter(isCustomizableSidebarNavigationItem)
-        .map((item) => ({
-          id: item.id,
-          title: item.label,
-          icon: <SidebarNavigationIcon icon={item.icon} />,
-          ...(item.isDisabled ? { disabled: true } : {}),
-        })),
-    [model.state.items],
-  );
+  const items = useMemo<SidebarVisibilityItem[]>(() => {
+    const byId = new Map(tools.map((item) => [item.id, item]));
+    const pinned = new Set(pinnedKeys);
+
+    const ordered = [
+      ...pinnedKeys.flatMap((id) => byId.get(id) ?? []),
+      ...tools.filter((item) => !pinned.has(item.id)),
+    ];
+
+    return ordered.map((item) => ({
+      id: item.id,
+      title: item.label,
+      icon: <SidebarNavigationIcon icon={item.icon} />,
+      ...(item.isDisabled ? { disabled: true } : {}),
+    }));
+  }, [tools, pinnedKeys]);
+
+  const spaceToggles = spaces.map((space) => (
+    <label
+      key={space.id}
+      className="flex min-h-8 items-center gap-2 px-2 text-xs"
+    >
+      <span className="flex-1">{space.label}</span>
+      <Switch
+        checked={!hiddenSpaces.includes(space.id)}
+        aria-label={`Show ${space.label} in rail`}
+        onCheckedChange={() => onToggleSpace(space.id as "team" | "canvas")}
+      />
+    </label>
+  ));
 
   if (!reorderInList) {
     return (
-      <RailVisibilityToggles
-        items={items}
-        visibleIds={arrangement.visibleKeys}
-        onDone={() => onClose(true)}
-        onVisibleChange={arrangement.setVisible}
-      />
+      <>
+        {spaceToggles}
+        <RailVisibilityToggles
+          items={items}
+          visibleIds={pinnedKeys}
+          onDone={() => onClose(true)}
+          onVisibleChange={(id) => onTogglePin(id)}
+        />
+      </>
     );
   }
 
@@ -51,12 +85,13 @@ export function SidebarNavigationCustomize({
       data-testid="plugin-nav-sidebar-items"
       data-sidebar-navigation-customize-mode="true"
     >
+      {spaceToggles}
       <SidebarVisibilityCustomize
         title="Customize rail"
         listLabel="Sidebar navigation"
         variant="compact"
         items={items}
-        visibleIds={arrangement.visibleKeys}
+        visibleIds={pinnedKeys}
         onActivate={(item, event) =>
           state.actions.activate(item.id, {
             openInSplit: event.metaKey || event.ctrlKey,
@@ -64,8 +99,8 @@ export function SidebarNavigationCustomize({
         }
         onDone={() => onClose(true)}
         onExit={() => onClose(false)}
-        onReorder={arrangement.moveAny}
-        onVisibleChange={arrangement.setVisible}
+        onReorder={onMovePin}
+        onVisibleChange={(id) => onTogglePin(id)}
       />
     </div>
   );
@@ -83,7 +118,7 @@ function RailVisibilityToggles({
   visibleIds: readonly string[];
 }) {
   const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
-  const railOrder = useMemo(() => [...items].reverse(), [items]);
+  const railOrder = items;
 
   return (
     <SidebarCustomizePanel
@@ -133,7 +168,7 @@ function RailVisibilityToggles({
               </span>
               <Switch
                 checked={checked}
-                aria-label={`Show ${item.title} in rail`}
+                aria-label={`Pin ${item.title} to rail`}
                 onCheckedChange={(next) => onVisibleChange(item.id, next)}
               />
             </label>

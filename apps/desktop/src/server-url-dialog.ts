@@ -1,3 +1,6 @@
+import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
+import { readSystemAccent } from "./desktop-system-accent.js";
+import type { OmnyoDesktopWindowState } from "@omnyo/desktop-contract";
 import { ipcMain, type BrowserWindow } from "electron";
 import { escapeHtmlText } from "@omnyo/domain/text-utils";
 import {
@@ -24,7 +27,10 @@ interface OpenServerUrlDialogArgs {
   preloadPath: string;
 }
 
-function renderServerUrlDialogHtml(initialUrl: string | null): string {
+function renderServerUrlDialogHtml(
+  initialUrl: string | null,
+  accent: OmnyoDesktopWindowState["systemAccent"] = null,
+): string {
   return `<!doctype html>
 <html>
 <head>
@@ -32,6 +38,7 @@ function renderServerUrlDialogHtml(initialUrl: string | null): string {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <title>${initialUrl === null ? "Add Server" : "Set Server URL"}</title>
   <style>
+    ${desktopDialogAccentCss(accent)}
 ${DESKTOP_DIALOG_BASE_CSS}
 
     input {
@@ -61,9 +68,9 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     button[type="submit"] {
-      background: AccentColor;
-      border-color: AccentColor;
-      color: AccentColorText;
+      background: var(--dialog-accent);
+      border-color: var(--dialog-accent);
+      color: var(--dialog-accent-text);
     }
   </style>
 </head>
@@ -106,7 +113,7 @@ export function openServerUrlDialog(
   const result = runDesktopModalDialog<ServerUrlDialogResult>({
     dialogWindow,
     closedResult: { kind: "cancelled" },
-    html: renderServerUrlDialogHtml(args.initialUrl),
+    html: renderServerUrlDialogHtml(args.initialUrl, readSystemAccent()),
     setup(finish) {
       function handleCancel(event: { sender: { id: number } }): void {
         if (event.sender.id === dialogWindow.webContents.id) {

@@ -62,21 +62,21 @@ base theme. The anchors that drive the most are `--canvas`, `--ink`,
 
 ### Tokens worth knowing
 
-| group            | tokens                                                                                                                                          |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Surfaces         | `--canvas` `--sidebar` `--card` `--popover` `--secondary` `--muted` `--surface-recessed-solid` `--surface-scrim`                                |
-| Ink              | `--ink` (body) `--foreground` `--muted-foreground` `--subtle-foreground` `--readback-foreground` `--sidebar-foreground`                         |
-| Accent and state | `--primary` `--primary-foreground` `--file-accent` `--timeline-accent` `--surface-selected` `--state-hover` `--state-active` `--sidebar-accent` |
-| Status           | `--success` `--warning` `--warning-text` `--destructive` `--destructive-text` `--pr-merged` `--diff-added` `--diff-removed`                     |
-| Lines            | `--border` `--border-hairline` `--border-seam` `--sidebar-border` `--input` `--ring`                                                            |
-| Type             | `--font-sans` `--font-mono` `--font-terminal` (declare once in `:root`)                                                                         |
+| group            | tokens                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Surfaces         | `--canvas` `--sidebar` `--card` `--popover` `--secondary` `--muted` `--surface-recessed-solid` `--surface-scrim`                                                                   |
+| Ink              | `--ink` (body) `--foreground` `--muted-foreground` `--subtle-foreground` `--muted-foreground-on-fill` `--subtle-foreground-on-fill` `--readback-foreground` `--sidebar-foreground` |
+| Accent and state | `--primary` `--primary-foreground` `--file-accent` `--timeline-accent` `--surface-selected` `--state-hover` `--state-active` `--sidebar-accent`                                    |
+| Status           | `--success` `--warning` `--warning-text` `--destructive` `--destructive-text` `--pr-merged` `--diff-added` `--diff-removed`                                                        |
+| Lines            | `--border` `--border-hairline` `--border-seam` `--sidebar-border` `--input` `--ring`                                                                                               |
+| Type             | `--font-sans` `--font-mono` `--font-terminal` (declare once in `:root`)                                                                                                            |
 
 How Omnyo uses them (from Omnyo's own components, so you can predict the result):
-sidebar rows hover with `--sidebar-accent`, the open thread's row is
-`--state-active`, the default button is `--foreground` on `--background`
-(Omnyo has no primary-filled button; `--primary` is links, focus and accents),
-the composer sits on the canvas with a 1px `--border`, code blocks and message
-bubbles are a faint recessed wash with `--border-seam`.
+sidebar rows use neutral `--sidebar-selected` and emphasize with
+`--system-selection` only while the active sidebar has keyboard focus. macOS
+rows have no hover fill. The default button uses `--control-primary` and its
+foreground; the composer sits on `--material-raised`. Code blocks and message
+bubbles use a recessed wash with `--border-seam`.
 The integrated terminal uses `--font-terminal`, independently of
 `--font-mono`.
 
@@ -117,3 +117,18 @@ Keep dark-mode text below ~12:1 on near-black surfaces; higher blooms on OLED.
 
 For manifest-contributed themes, read
 [references/plugin-themes.md](references/plugin-themes.md).
+
+### Text tiers on tinted surfaces
+
+Bare cards use the widened `--muted-foreground` and `--subtle-foreground` tiers.
+The on-fill tokens mix each tier toward the theme's ink, so custom hues stay
+intact. A zero-specificity guard switches to those values inside shared tinted
+surfaces and only while a state fill is active. Strong selected fills use the
+muted on-fill value for both tiers.
+
+For plugin CSS that paints a fill, add `data-on-fill` to its surface, or
+`data-on-fill="strong"` for an active/selected fill. CSS can also use
+`--muted-foreground-on-fill` and `--subtle-foreground-on-fill` directly.
+Keep these tokens derived from your palette, rather than fixed grey colours.
+Backdrop text uses `--muted-foreground` or `--chrome-foreground`; it never uses
+the subtle tier directly. Verify text contrast at 4.5:1 in both appearances.

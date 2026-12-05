@@ -95,7 +95,7 @@ export function GroupedRow({
 }: GroupedRowProps) {
   const { tokens } = useTheme();
   const { fontScale } = useWindowDimensions();
-  const interactive = Boolean(onPress || onLongPress);
+  const interactive = Boolean(onPress || onLongPress || onAccessibilityAction);
   const titleColor = destructive ? tokens.destructiveText : tokens.foreground;
 
   const leadingColor = destructive

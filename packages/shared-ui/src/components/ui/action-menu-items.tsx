@@ -22,6 +22,7 @@ interface ActionMenuItemProps {
   inset?: boolean;
   icon?: IconName;
   shortcut?: string;
+  textValue?: string;
   href?: string;
   onSelect?: (event: Event) => void;
   surface: ActionMenuSurface;
@@ -44,6 +45,7 @@ export function ActionMenuItem({
   inset,
   icon,
   shortcut,
+  textValue,
   href,
   onSelect,
   surface,
@@ -71,6 +73,7 @@ export function ActionMenuItem({
         variant={variant}
         disabled={disabled}
         onSelect={onSelect}
+        textValue={textValue}
       >
         {body}
       </ContextMenuItem>
@@ -84,6 +87,7 @@ export function ActionMenuItem({
       variant={variant}
       disabled={disabled}
       onSelect={onSelect}
+      textValue={textValue}
     >
       {body}
     </DropdownMenuItem>

@@ -5,6 +5,7 @@ import Animated, {
   FadeInUp,
   FadeOutUp,
   LinearTransition,
+  ReduceMotion,
 } from "react-native-reanimated";
 import { useConnectionBanner, useProfiles } from "@/app-shell";
 import type { ConnectionBannerKind } from "@/lib/connection";
@@ -14,6 +15,8 @@ import {
   Icon,
   MOBILE_MOTION_MS,
   MOBILE_PRESS_OPACITY,
+  MOBILE_SPRING_SMOOTH,
+  Spinner,
   Text,
   type IconName,
 } from "@/ui";
@@ -88,7 +91,11 @@ export function ConnectionBanner() {
 
   const content = (
     <>
-      <Icon name={copy.icon} size={18} weight="semibold" color={color} />
+      {kind === "connecting" ? (
+        <Spinner color={color} />
+      ) : (
+        <Icon name={copy.icon} size={18} weight="semibold" color={color} />
+      )}
       <Text
         variant="footnote"
         weight="medium"
@@ -123,7 +130,11 @@ export function ConnectionBanner() {
     <Animated.View
       entering={FadeInUp.duration(MOBILE_MOTION_MS.base)}
       exiting={FadeOutUp.duration(MOBILE_MOTION_MS.fast)}
-      layout={LinearTransition.duration(MOBILE_MOTION_MS.base)}
+      layout={LinearTransition.springify()
+        .mass(MOBILE_SPRING_SMOOTH.mass)
+        .stiffness(MOBILE_SPRING_SMOOTH.stiffness)
+        .damping(MOBILE_SPRING_SMOOTH.damping)
+        .reduceMotion(ReduceMotion.System)}
     >
       {reauth ? (
         <Pressable

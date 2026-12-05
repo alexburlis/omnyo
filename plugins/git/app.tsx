@@ -1,10 +1,17 @@
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
-import { GitHeaderControl } from "./GitHeaderControl";
+import { GitChangesTray } from "./GitChangesTray";
 
 export default definePluginApp((app) => {
-  app.slots.experimental_threadHeaderAction({
+  app.composer.customize({
     id: "git",
-    title: "Git",
-    component: GitHeaderControl,
+    scopes: ["thread"],
+    banners: [
+      {
+        id: "changes",
+        chrome: "bare",
+        experimental_placement: "adjacent-to-composer",
+        component: GitChangesTray,
+      },
+    ],
   });
 });

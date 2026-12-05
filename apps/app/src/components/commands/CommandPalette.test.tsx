@@ -333,7 +333,7 @@ function renderPalette({
       <CommandPalette threadId={null} projectId={null} />
       <LocationProbe />
     </AppCommandProvider>,
-    { store, compactViewport: compact, router: true },
+    { store, compactViewport: compact, router: true, tooltip: true },
   );
 
   screen.getByTestId("origin").focus();
@@ -916,7 +916,9 @@ describe("CommandPalette", () => {
 
       expectClasses(message.parentElement, "justify-center", "px-3", "py-4");
       expectClasses(message, "text-xs", "text-subtle-foreground");
-      expectNoClasses(message, "text-subtle-foreground/60");
+      expect(message.className).not.toMatch(
+        /(?:^|\s)text-subtle-foreground\/60(?:\s|$)/u,
+      );
       expect(
         message.parentElement?.querySelector('[data-icon="MessageSquare"]'),
       ).not.toBeNull();
@@ -1190,7 +1192,9 @@ describe("CommandPalette", () => {
     expect(
       within(rows[1]).getByRole("img", { name: "Ready to archive" }),
     ).toBeTruthy();
-    expect(results.querySelector('[data-icon="Archive"]')).toBeNull();
+    expect(
+      within(results).queryByRole("img", { name: "Archived thread" }),
+    ).toBeNull();
     expectClasses(within(results).getByText("Active"), "px-2", "py-1");
     expectClasses(within(results).getByText("Archived"), "px-2", "py-1");
     const groups = within(results).getAllByRole("group");

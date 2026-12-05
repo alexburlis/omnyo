@@ -1,0 +1,245 @@
+import { useState, type KeyboardEvent } from "react";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { Button } from "@omnyo/shared-ui/button";
+import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
+import { NotificationHistory } from "@/components/notifications/NotificationCenter";
+import { appToast } from "@/components/ui/app-toast";
+import { formatRelativeTime } from "@/lib/relative-time";
+import {
+  NEEDS_YOU_SECTIONS,
+  NEEDS_YOU_SPACE_FILTERS,
+  type NeedsYouRow,
+  type NeedsYouSpaceFilter,
+} from "@/lib/needs-you-model";
+
+function notificationFocus(state: unknown): string | null {
+  if (
+    typeof state !== "object" ||
+    state === null ||
+    !("notificationId" in state)
+  )
+    return null;
+
+  return typeof state.notificationId === "string" ? state.notificationId : null;
+}
+
+function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
+  const { archive, pending } = useNeedsYou();
+
+  const handleRowKey = (event: KeyboardEvent<HTMLLIElement>) => {
+    if (event.key === "Enter" && event.target === event.currentTarget) {
+      event.preventDefault();
+      row.open();
+    }
+  };
+
+  return (
+    <li
+      tabIndex={0}
+      data-needs-you-item={row.id}
+      className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      onKeyDown={handleRowKey}
+    >
+      <Icon
+        name={row.kind === "failed" ? "CircleAlert" : "Circle"}
+        className={
+          row.kind === "failed"
+            ? "mt-0.5 size-4 shrink-0 text-destructive-text"
+            : "mt-1 size-2 shrink-0 fill-warning stroke-none"
+        }
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-medium break-words">{row.title}</h3>
+        {row.description ? (
+          <p className="text-xs break-words text-muted-foreground">
+            {row.description}
+          </p>
+        ) : null}
+        {row.details && row.details.length > 0 ? (
+          <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
+            {row.details.map((detail, index) => (
+              <li key={`${index}/${detail}`}>{detail}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {row.actions?.slice(0, 2).map((action) => (
+          <Button
+            key={action.label}
+            variant="ghost"
+            size="sm"
+            type="button"
+            onClick={() => {
+              void Promise.resolve()
+                .then(action.run)
+                .catch((error: unknown) => {
+                  appToast.error("Could not complete the action", {
+                    description:
+                      error instanceof Error ? error.message : undefined,
+                  });
+                });
+            }}
+          >
+            {action.label}
+          </Button>
+        ))}
+        <Button variant="ghost" size="sm" type="button" onClick={row.open}>
+          Open
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          type="button"
+          disabled={pending.has(row.key)}
+          onClick={() => archive(row)}
+        >
+          Archive
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+export default function NeedsYouPage() {
+  const { rows, counts, enabled, loading, unavailable, refresh, generatedAt } =
+    useNeedsYou();
+
+  const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const recent = params.get("tab") === "recent";
+
+  if (!enabled) return <Navigate to="/" replace />;
+
+  const visible =
+    filter === "all" ? rows : rows.filter((row) => row.space === filter);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="needs-you-page">
+      <AppPageHeader
+        center={<h1 className="truncate text-sm font-semibold">Needs you</h1>}
+        actions={
+          <div
+            className="flex shrink-0 items-center gap-1"
+            aria-label="Needs you views"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={!recent}
+              onClick={() => setParams({})}
+            >
+              Items
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={recent}
+              onClick={() => setParams({ tab: "recent" })}
+            >
+              Recent
+            </Button>
+          </div>
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[836px] space-y-4 py-3">
+          {recent ? (
+            <NotificationHistory
+              focusedId={notificationFocus(location.state)}
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3">
+                <div
+                  role="group"
+                  aria-label="Filter by space"
+                  className="flex flex-wrap gap-1"
+                >
+                  {NEEDS_YOU_SPACE_FILTERS.map(({ id, label }) => (
+                    <Button
+                      key={id}
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={filter === id}
+                      aria-label={`${label}, ${id === "all" ? counts.total : counts.bySpace[id]}`}
+                      onClick={() => setFilter(id)}
+                    >
+                      {label}
+                      <span className="text-xs tabular-nums text-subtle-foreground">
+                        {id === "all" ? counts.total : counts.bySpace[id]}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+                {generatedAt === null ? null : (
+                  <span className="text-xs text-subtle-foreground">
+                    Updated{" "}
+                    {formatRelativeTime({
+                      timestamp: generatedAt,
+                      now: Date.now(),
+                    })}
+                  </span>
+                )}
+              </div>
+              {unavailable ? (
+                <div
+                  role="status"
+                  className="flex items-center justify-between rounded-lg border border-hairline px-3 py-2 text-sm"
+                >
+                  Inbox unavailable
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={refresh}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : null}
+              {visible.length === 0 && !unavailable ? (
+                loading ? (
+                  <p
+                    role="status"
+                    className="px-3 text-sm text-muted-foreground"
+                  >
+                    Loading inbox…
+                  </p>
+                ) : (
+                  <EmptyStateBlock icon="Bell" title="You’re caught up" />
+                )
+              ) : null}
+              {NEEDS_YOU_SECTIONS.map(({ id, label }) => {
+                const items = visible.filter((row) => row.kind === id);
+
+                if (items.length === 0) return null;
+
+                return (
+                  <section key={id} aria-label={label}>
+                    <h2 className="px-3 pb-1 text-xs font-medium text-subtle-foreground">
+                      {label}
+                    </h2>
+                    <ul className="divide-y divide-hairline rounded-xl border border-hairline">
+                      {items.map((row) => (
+                        <NeedsYouItemRow key={row.key} row={row} />
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1389,11 +1389,7 @@ export function SectionThreadDragOverlayPortal({
   const modifiers = useSidebarThreadDragOverlayModifiers();
 
   return createPortal(
-    <DragOverlay
-      className="cursor-grabbing"
-      dropAnimation={null}
-      modifiers={modifiers}
-    >
+    <DragOverlay dropAnimation={null} modifiers={modifiers}>
       {activeThread ? <SectionThreadDragOverlay thread={activeThread} /> : null}
     </DragOverlay>,
     document.body,

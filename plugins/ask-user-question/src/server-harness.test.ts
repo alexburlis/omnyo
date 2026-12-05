@@ -398,3 +398,14 @@ describe("asking a question", () => {
     expect(host.harness.pendingInteractions).toHaveLength(0);
   });
 });
+
+it("offers dot and glyph intensity without a working-row setting", async () => {
+  const host = await createHost();
+  const descriptors = host.harness.registrations.settingsDescriptors;
+  expect(descriptors).not.toHaveProperty("working");
+  expect(descriptors.intensity?.description).toContain(
+    "dot and semibold title",
+  );
+  expect(descriptors.intensity?.description).not.toMatch(/dim|tint|rail/i);
+  expect(descriptors.callbacks?.description).not.toMatch(/dim|rail/i);
+});

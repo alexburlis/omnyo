@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,7 +13,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExperimentalThreadCompanionProps } from "@omnyo/plugin-sdk";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { WindowTitleBarSlotsContext } from "@/components/layout/window-title-bar-slots";
+import { chatWidthPreferenceAtom } from "@/lib/chat-width-preference";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -20,6 +21,7 @@ import {
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import {
   ThreadCompanionHost,
+  ThreadCompanionToolbarSlot,
   ThreadCompanionInlineSlot,
   ThreadPaneTopOverlay,
 } from "./ThreadCompanions";
@@ -64,6 +66,9 @@ function Pane({ compact, focused }: { compact: boolean; focused: boolean }) {
         projectId="proj_1"
         focused={focused}
       >
+        <header>
+          <ThreadCompanionToolbarSlot />
+        </header>
         <ThreadPaneTopOverlay goal={null} goalShown={false} />
         <ThreadCompanionInlineSlot />
       </ThreadCompanionHost>
@@ -75,27 +80,26 @@ function renderPane({
   compact = false,
   focused = true,
 }: { compact?: boolean; focused?: boolean } = {}) {
-  const toolbar = document.createElement("div");
-  document.body.append(toolbar);
   const store = createStore();
 
   const wrap = (pane: { compact: boolean; focused: boolean }) => (
     <JotaiProvider store={store}>
-      <WindowTitleBarSlotsContext.Provider
-        value={{
-          pageTitle: null,
-          pageActions: null,
-          companionToolbar: toolbar,
-        }}
-      >
+      <>
         <Pane {...pane} />
-      </WindowTitleBarSlotsContext.Provider>
+      </>
     </JotaiProvider>
   );
 
   const { rerender } = render(wrap({ compact, focused }));
 
+  const toolbar = document.querySelector<HTMLElement>(
+    "[data-thread-companion-toolbar]",
+  );
+
+  if (!toolbar) throw new Error("Expected the header toolbar slot");
+
   return {
+    store,
     aside: () =>
       document.querySelector<HTMLElement>("[data-thread-companion-aside]")!,
     inline: () =>
@@ -115,7 +119,7 @@ afterEach(() => {
 });
 
 describe("thread companions", () => {
-  it("folds into the title bar when the pane has no room beside the chat", () => {
+  it("folds into the header when the pane has no room beside the chat", () => {
     registerCompanion();
     givePaneWidth(1200);
     const { aside, toolbar } = renderPane();
@@ -179,4 +183,18 @@ describe("thread companions", () => {
 
     expect(screen.queryByRole("button")).toBeNull();
   });
+});
+
+it("repositions for live width preferences without a resize, preserving companion state", () => {
+  registerCompanion();
+  givePaneWidth(2000);
+  const { aside, toolbar, store } = renderPane();
+  fireEvent.click(within(aside()).getByRole("button"));
+  act(() => store.set(chatWidthPreferenceAtom, "full"));
+  expect(within(toolbar).getByRole("button").textContent).toBe(
+    "thr_1 toolbar 1",
+  );
+  expect(aside().childElementCount).toBe(0);
+  act(() => store.set(chatWidthPreferenceAtom, 600));
+  expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 1");
 });

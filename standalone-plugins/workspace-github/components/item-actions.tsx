@@ -458,7 +458,6 @@ export function StateChangeDialog({
       });
 
       if (requestSeqRef.current !== requestId) return;
-      toast.success(reopen ? `#${number} reopened` : `#${number} closed`);
       onOpenChange(false);
       onChanged?.();
     } catch (failure) {

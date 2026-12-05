@@ -416,8 +416,7 @@ function InspectorHeader({
               <DropdownMenuItem
                 onSelect={() => {
                   void experimental_copyToClipboard({ text: url }).then((copied) => {
-                    if (copied) toast.success("Link copied");
-                    else toast.error("Could not copy the link");
+                    if (!copied) toast.error("Could not copy the link");
                   });
                 }}
               >
@@ -638,9 +637,9 @@ const REVIEW_STATE_LABELS = new Map<string, string>(
 );
 
 function reviewStateClass(state: string): string {
-  if (state === "APPROVED") return "text-success-foreground";
+  if (state === "APPROVED") return "text-foreground";
 
-  if (state === "CHANGES_REQUESTED") return "text-warning-text";
+  if (state === "CHANGES_REQUESTED") return "text-foreground";
 
   return "text-muted-foreground";
 }

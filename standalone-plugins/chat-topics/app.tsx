@@ -1,3 +1,4 @@
+import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -27,7 +28,12 @@ import { RowAgeSlot, RowRail, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
-import type { InboxSectionKey } from "./lib/inbox-order.ts";
+import {
+  defaultInboxSectionFolded,
+  inboxSectionFoldKey,
+  inboxSectionFolded,
+  type InboxSectionKey,
+} from "./lib/inbox-order.ts";
 import { InboxViewMenu } from "./components/inbox-view-menu.tsx";
 import { TagSettings } from "./components/tag-settings.tsx";
 import { TaskManagerCard, TaskManagerToggle } from "./components/task-manager.tsx";
@@ -79,12 +85,6 @@ import "./task-manager.css";
 const VIEW_KEY = "chat-topics:view";
 
 const FOLDS_KEY = "chat-topics:folds";
-
-const INBOX_SHELF_KEY = "section:inbox:shelved";
-
-function inboxSectionFoldKey(key: InboxSectionKey): string {
-  return `section:inbox:${key}`;
-}
 
 const scopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("inbox") }),
@@ -270,6 +270,7 @@ interface ChatRowProps {
   onTag: (threadId: string, tagId: string | null) => Promise<void>;
   active: boolean;
   compact: boolean;
+  scoped: boolean;
   expanded: boolean;
   onToggle: (id: string) => void;
   onNavigate: () => void;
@@ -287,6 +288,7 @@ const ChatRow = memo(function ChatRow({
   onTag,
   active,
   compact,
+  scoped,
   expanded,
   onToggle,
   onNavigate,
@@ -397,11 +399,13 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          <StateDot kind={dot} label={label} agents={childCount} />
-          {(asking || node.state !== "run") && hasFamilyActivity(node) ? (
+          <RowStateGlyph scoped={scoped} failed={node.state === "failed"}>
+            <StateDot kind={dot} label={label} agents={childCount} />
+          </RowStateGlyph>
+          {!scoped && (asking || node.state !== "run") && hasFamilyActivity(node) ? (
             <StateDot kind="run" label="Working" agents={childCount} />
           ) : null}
-          {unread ? <span className="ct-unread-dot" aria-hidden /> : null}
+          {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
           <span className="ct-row-text">
             {titleEdit.editor ?? <span className="omnyo-thread-title ct-row-title">{title}</span>}
             {!isRenaming && summary !== null ? (
@@ -643,16 +647,12 @@ function ChatList(props: PluginThreadListProps) {
   }, []);
 
   const isInboxSectionFolded = useCallback(
-    (key: InboxSectionKey) =>
-      key === "shelf" ? isFolded(INBOX_SHELF_KEY, true) : isFolded(inboxSectionFoldKey(key), false),
-    [isFolded],
+    (key: InboxSectionKey) => inboxSectionFolded(folds, key),
+    [folds],
   );
 
   const toggleInboxSection = useCallback(
-    (key: InboxSectionKey) =>
-      key === "shelf"
-        ? toggleFold(INBOX_SHELF_KEY, true)
-        : toggleFold(inboxSectionFoldKey(key), false),
+    (key: InboxSectionKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
     [toggleFold],
   );
 
@@ -1139,6 +1139,7 @@ function ChatList(props: PluginThreadListProps) {
                         onTag={setTag}
                         active={item.thread.id === activeThreadId}
                         compact={props.isCompactViewport}
+                        scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}
                         onToggle={toggleSubchats}
                         onNavigate={onNavigate}

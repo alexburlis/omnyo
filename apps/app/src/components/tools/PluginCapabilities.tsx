@@ -72,7 +72,11 @@ function pluginActivityIcon(state: "running" | "ok" | "error" | null): {
   }
 
   if (state === "error") {
-    return { name: "CircleX", className: "text-destructive-text", label: "Failed" };
+    return {
+      name: "CircleX",
+      className: "text-destructive-text",
+      label: "Failed",
+    };
   }
 
   return {

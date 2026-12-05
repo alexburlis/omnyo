@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
+import type { ContextType } from "react";
 import {
   act,
   cleanup,
@@ -70,18 +72,24 @@ function LocationProbe() {
   );
 }
 
-function renderWithProviders(ui: ReactNode, store = createStore()) {
+function renderWithProviders(
+  ui: ReactNode,
+  store = createStore(),
+  nativeBridge: ContextType<typeof NativeMenuBridgeContext> = null,
+) {
   return render(
-    <Provider store={store}>
-      <MemoryRouter>
-        <TooltipProvider delayDuration={0}>
-          <SidebarProvider>
-            {ui}
-            <LocationProbe />
-          </SidebarProvider>
-        </TooltipProvider>
-      </MemoryRouter>
-    </Provider>,
+    <NativeMenuBridgeContext.Provider value={nativeBridge}>
+      <Provider store={store}>
+        <MemoryRouter>
+          <TooltipProvider delayDuration={0}>
+            <SidebarProvider>
+              {ui}
+              <LocationProbe />
+            </SidebarProvider>
+          </TooltipProvider>
+        </MemoryRouter>
+      </Provider>
+    </NativeMenuBridgeContext.Provider>,
   );
 }
 
@@ -750,4 +758,49 @@ describe("PluginSidebarFooterItems", () => {
     );
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+it("collects the real footer context menu and invokes Customize footer natively", async () => {
+  setPluginSlotRegistrations(
+    "native-proof",
+    collectPluginAppRegistrations(
+      definePluginApp((app) => {
+        app.experimental_sidebarFooter.register({
+          kind: "action",
+          id: "proof",
+          label: "Native footer",
+          icon: "Zap",
+          onActivate: vi.fn(),
+        });
+      }),
+    ),
+  );
+
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const reportError = vi.fn();
+  const onCustomize = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(
+      items.filter((item) => item.type === "item").map((item) => item.label),
+    ).toEqual(["Hide from footer", "Customize footer"]);
+
+    return (
+      items.find(
+        (item) => item.type === "item" && item.label === "Customize footer",
+      )?.id ?? null
+    );
+  });
+
+  renderWithProviders(
+    <FooterHarness onCustomize={onCustomize} />,
+    createStore(),
+    { show, navigate: vi.fn(), reportError },
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Native footer" }));
+  await waitFor(() => expect(onCustomize).toHaveBeenCalledOnce());
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

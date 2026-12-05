@@ -230,7 +230,7 @@ function AutomationRowLeading({
       <Icon
         name="Loading"
         className={cn(
-          "animate-spin text-muted-foreground/70",
+          "animate-spin text-subtle-foreground",
           COARSE_POINTER_ICON_SIZE_SHRINK_CLASS,
         )}
         aria-label="Running"
@@ -471,7 +471,9 @@ function AutomationProblemRow({
         <Icon
           name={repairTarget !== null ? "AlertCircle" : "CircleX"}
           className={cn(
-            repairTarget !== null ? "text-warning-text" : "text-destructive-text",
+            repairTarget !== null
+              ? "text-warning-text"
+              : "text-destructive-text",
             COARSE_POINTER_ICON_SIZE_SHRINK_CLASS,
           )}
           aria-hidden

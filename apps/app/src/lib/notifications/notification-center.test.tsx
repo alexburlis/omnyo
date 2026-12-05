@@ -3,7 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
   within,
 } from "@testing-library/react";
@@ -11,6 +11,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AppToasterView } from "@/components/AppToasterView";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { ReactElement } from "react";
 import { appToast } from "@/components/ui/app-toast";
 import {
   getNotificationCenterState,
@@ -19,6 +21,10 @@ import {
   resetNotificationStore,
 } from "./notification-store";
 import { createRecordingToast } from "./plugin-toast-recording";
+
+function render(ui: ReactElement) {
+  return renderBase(ui, { wrapper: TooltipProvider });
+}
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandHandler: vi.fn(),

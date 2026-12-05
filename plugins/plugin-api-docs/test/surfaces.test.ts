@@ -24,6 +24,8 @@ describe("product-map surfaces", () => {
       "title-bar-center",
       "thread-companion",
       "thread-header",
+      "needs-you",
+      "thread-inspector",
       "thread-actions",
       "thread-view",
       "timeline-renderers",

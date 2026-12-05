@@ -233,6 +233,7 @@ function ThreadRowHarness({
 }
 
 interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
+  scopeProjectId?: string | null;
   thread?: PluginSidebarThread;
   hasComposerDraft?: boolean;
   hiddenDraftThreadIds?: string[];
@@ -247,6 +248,7 @@ interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
 
 function renderThreadRow({
   thread = createThread(),
+  scopeProjectId = null,
   hasComposerDraft = false,
   hiddenDraftThreadIds = [],
   shortcutKey,
@@ -264,6 +266,7 @@ function renderThreadRow({
     { component: ThreadRowHarness },
     { thread, projects, providers, ...harness },
     {
+      projectScope: { projectId: scopeProjectId },
       sidebarThreads: { threads: [thread], projects },
       providers: { providers },
       sidebarDraftThreadIds: [
@@ -1431,8 +1434,10 @@ describe("ThreadRow", () => {
     expect(
       tier?.style.getPropertyValue("--omnyo-sidebar-sticky-parent-level"),
     ).toBe("1");
-    expect(tier?.style.paddingLeft).toBe("56px");
-    expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
+    expect(tier?.style.paddingLeft).toBe("52px");
+    const guide = tier?.querySelector<HTMLElement>('[aria-hidden="true"].w-px');
+    expect(guide).not.toBeNull();
+    expect(guide?.style.left).toBe("36px");
   });
 
   it("shows its Command shortcut in place of an active indicator", () => {
@@ -1646,18 +1651,26 @@ describe("ThreadRow", () => {
     ["blocked", false],
     ["open", false],
     ["ready-to-archive", false],
-  ] as const)("dims a %s row: %s", (label, dimmed) => {
-    renderThreadRow({
-      thread: createThread({ experimental_work: makeSidebarWork(label) }),
-    });
+  ] as const)(
+    "keeps a %s row free of working decoration (%s) and fading",
+    (label, _working) => {
+      renderThreadRow({
+        thread: createThread({ experimental_work: makeSidebarWork(label) }),
+      });
 
-    const row = screen
-      .getByRole("link", { name: /^Open / })
-      .closest("[data-sidebar-rename-row]");
+      const row = screen
+        .getByRole("link", { name: /^Open / })
+        .closest("[data-sidebar-rename-row]");
 
-    expect(row?.classList.contains("opacity-70")).toBe(false);
-    expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(dimmed);
-  });
+      expect(row).not.toBeNull();
+      expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(false);
+      expect(
+        Array.from(row?.classList ?? []).filter((c) =>
+          c.startsWith("opacity-"),
+        ),
+      ).toEqual([]);
+    },
+  );
 
   it("drops the subtitle while the chat is working and restores it after", () => {
     const thread = createThread({
@@ -1850,5 +1863,227 @@ describe("ThreadRow", () => {
     expect(
       await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
+  });
+});
+
+it.each([0, 2])(
+  "reserves the same lead and title geometry for read and unread rows at depth %s",
+  (depth) => {
+    const rowThread = createThread({ isUnread: false });
+
+    const slot = renderThreadRow({
+      thread: rowThread,
+      options: { kind: "default", depth, isChild: depth > 0, isCompact: false },
+    });
+
+    const geometry = () => {
+      const row = slot.container.querySelector<HTMLElement>(
+        "[data-sidebar-rename-row]",
+      );
+
+      const lead = row?.querySelector<HTMLElement>("[data-sidebar-row-lead]");
+      const title = row?.querySelector<HTMLElement>(".omnyo-thread-title");
+
+      if (!row || !lead || !title) throw new Error("missing row lead or title");
+
+      expect(lead.classList.contains("size-4")).toBe(true);
+      expect(lead.classList.contains("shrink-0")).toBe(true);
+      expect(row.style.paddingLeft).toBe(`${4 + depth * 24}px`);
+      expect(row.classList.contains("text-xs")).toBe(false);
+      expect(title.classList.contains("font-medium")).toBe(false);
+      expect(
+        [...row.classList].filter((token) => token.startsWith("opacity-")),
+      ).toEqual([]);
+
+      return {
+        padding: row.style.paddingLeft,
+        lead: lead.className,
+        titleColumn: [...row.children].indexOf(title.parentElement!),
+      };
+    };
+
+    const readGeometry = geometry();
+    expect(
+      slot.container.querySelector("[data-sidebar-thread-unread]"),
+    ).toBeNull();
+    slot.rerenderThreadRow({ ...rowThread, isUnread: true });
+    expect(geometry()).toEqual(readGeometry);
+    expect(
+      slot.container
+        .querySelector("[data-sidebar-thread-unread]")
+        ?.parentElement?.hasAttribute("data-sidebar-row-lead"),
+    ).toBe(true);
+  },
+);
+
+it("omits leading state, unread, provider and project glyphs under a project scope", () => {
+  renderThreadRow({
+    thread: createThread({
+      isUnread: true,
+      experimental_work: makeSidebarWork("working"),
+    }),
+    scopeProjectId: "proj_app",
+  });
+  expect(document.querySelector("[data-sidebar-row-lead]")).toBeNull();
+  expect(
+    document.querySelector("[data-sidebar-thread-trailing-indicator]"),
+  ).toBeNull();
+  expect(document.querySelector("[data-sidebar-thread-provider]")).toBeNull();
+});
+
+it("keeps a red failed exclamation under a project scope", () => {
+  renderThreadRow({
+    thread: createThread({ experimental_work: makeSidebarWork("failed") }),
+    scopeProjectId: "proj_app",
+  });
+  const mark = document.querySelector("[data-sidebar-scoped-failure]");
+  expect(mark?.textContent).toBe("!");
+  expect(mark?.className).toContain("text-destructive-text");
+});
+
+describe("coarse row swipes", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function coarsePointer() {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 300, 44),
+    );
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+
+    return (target: Element, type: string, x: number, time: number) => {
+      now = time;
+
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: 30,
+        button: 0,
+      });
+
+      Object.defineProperties(event, {
+        pointerType: { value: "touch" },
+        pointerId: { value: 1 },
+        isPrimary: { value: true },
+      });
+      fireEvent(target, event);
+    };
+  }
+
+  async function swipeRow() {
+    return waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        "[data-sidebar-row-swipe]",
+      );
+
+      if (row === null) throw new Error("Missing swipe-capable row");
+
+      return row;
+    });
+  }
+
+  it("a trailing swipe invokes the actual bound Archive action and suppresses navigation", async () => {
+    const pointer = coarsePointer();
+    const ran: RanThreadAction[] = [];
+    const slot = renderThreadRow({ threadActions: hostThreadActions({ ran }) });
+    const row = await swipeRow();
+    const link = screen.getByRole("link", { name: "Open Thread" });
+    pointer(link, "pointerdown", 180, 0);
+    pointer(row, "pointermove", 20, 500);
+    pointer(row, "pointerup", 20, 510);
+    fireEvent.click(link, { detail: 1 });
+    expect(ran).toEqual([
+      { key: "omnyo--core/archive", threadId: createThread().id },
+    ]);
+    expect(slot.navigateCalls).toEqual([]);
+  });
+
+  it.each([null, 1])(
+    "a leading reveal offers the real Pin/Unpin action, pinnedAt=%s",
+    async (pinnedAt) => {
+      const pointer = coarsePointer();
+      const ran: RanThreadAction[] = [];
+      renderThreadRow({
+        thread: createThread({ pinnedAt }),
+        threadActions: hostThreadActions({ ran }),
+      });
+      const row = await swipeRow();
+      pointer(row, "pointerdown", 150, 0);
+      pointer(row, "pointermove", 210, 400);
+      pointer(row, "pointerup", 210, 410);
+
+      const action = row.querySelector<HTMLButtonElement>(
+        "[data-sidebar-swipe-action]",
+      );
+
+      expect(action?.getAttribute("aria-label")).toBe(
+        pinnedAt === null ? "Pin" : "Unpin",
+      );
+      expect(action?.style.width).toBe("72px");
+
+      if (action === null) throw new Error("Missing swipe action");
+      pointer(action, "pointerdown", 20, 600);
+      fireEvent.click(action);
+      expect(ran).toEqual([
+        { key: "omnyo--core/pin", threadId: createThread().id },
+      ]);
+    },
+  );
+
+  it("keeps sticky parent placement on the swipe wrapper and disables swipes while renaming", async () => {
+    coarsePointer();
+    renderThreadRow({
+      options: {
+        kind: "parent",
+        depth: 0,
+        isChild: false,
+        isCompact: false,
+        childCount: 1,
+        childActivity: NO_COLLAPSED_CHILD_ACTIVITY,
+        stickyLevel: 0,
+      },
+    });
+    const row = await swipeRow();
+    expect(row.getAttribute("data-sidebar-sticky-tier")).toBe("parent");
+    expect(row.firstElementChild?.classList.contains("w-full")).toBe(true);
+    expect(
+      row.firstElementChild?.classList.contains("pointer-events-none"),
+    ).toBe(false);
+    fireEvent.doubleClick(screen.getByText("Thread"));
+    await screen.findByRole("textbox", { name: "Thread name" });
+    expect(document.querySelector("[data-sidebar-row-swipe]")).toBeNull();
+  });
+
+  it("does not mark a row while it is being dragged", async () => {
+    coarsePointer();
+    renderThreadRow({
+      options: {
+        ...DEFAULT_OPTIONS,
+        dragBindings: {
+          attributes: {
+            role: "button",
+            tabIndex: 0,
+            "aria-disabled": false,
+            "aria-pressed": undefined,
+            "aria-roledescription": "sortable",
+            "aria-describedby": "thread-sortable",
+          },
+          disabled: false,
+          isDragging: true,
+          listeners: {},
+          setActivatorNodeRef: vi.fn(),
+        },
+      },
+    });
+    expect(document.querySelector("[data-sidebar-row-swipe]")).toBeNull();
   });
 });

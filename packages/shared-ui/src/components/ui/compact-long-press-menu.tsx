@@ -12,13 +12,17 @@ import { Slot } from "@radix-ui/react-slot";
 import { DropdownMenu, DropdownMenuContent } from "./dropdown-menu";
 import { CompactViewportOverrideProvider } from "./hooks/use-compact-viewport";
 import {
+  TOUCH_LONG_PRESS_MS,
   beginLongPress,
   isLongPressIntact,
   trackLongPressScrolls,
   type LongPressOrigin,
 } from "./long-press-guards";
 
-const LONG_PRESS_MS = 700;
+import { useNativePresentation } from "./native-presentation-context";
+
+const LONG_PRESS_LIFT_CLASS =
+  "transition-[scale,box-shadow] duration-(--motion-duration-fast) ease-(--motion-ease-smooth) data-[long-press-lifted]:scale-[1.02] data-[long-press-lifted]:shadow-(--material-shadow-float) motion-reduce:data-[long-press-lifted]:scale-100";
 
 const LONG_PRESS_MOVE_SLOP_PX = 10;
 
@@ -82,6 +86,7 @@ export function CompactLongPressMenu({
   presentation = "responsive",
   shouldStartPress,
 }: CompactLongPressMenuProps) {
+  const { haptic } = useNativePresentation();
   const [uncontrolledOpen, setOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const [hasOpened, setHasOpened] = useState(false);
@@ -179,18 +184,19 @@ export function CompactLongPressMenu({
         }
 
         if (!isLongPressIntact(current.press)) {
-          interactionRef.current = { kind: "idle" };
+          interactionRef.current = { kind: "blocked-touch" };
 
           return;
         }
 
         interactionRef.current = { kind: "triggered" };
+        haptic("impact-medium");
         openMenu();
-      }, LONG_PRESS_MS);
+      }, TOUCH_LONG_PRESS_MS);
 
       interactionRef.current = { kind: "pressing", timerId, press };
     },
-    [disabled, dragging, openMenu, resetInteraction, shouldStartPress],
+    [disabled, dragging, haptic, openMenu, resetInteraction, shouldStartPress],
   );
 
   const handlePointerMove = useCallback(
@@ -260,13 +266,14 @@ export function CompactLongPressMenu({
       if (current.kind === "pressing") {
         window.clearTimeout(current.timerId);
         interactionRef.current = { kind: "triggered" };
-      } else {
+        haptic("impact-medium");
+      } else if (current.kind !== "triggered") {
         resetInteraction();
       }
 
       openMenu();
     },
-    [disabled, dragging, openMenu, resetInteraction, shouldStartPress],
+    [disabled, dragging, haptic, openMenu, resetInteraction, shouldStartPress],
   );
 
   const handleClickCapture = useCallback(
@@ -319,6 +326,8 @@ export function CompactLongPressMenu({
   return (
     <>
       <Slot
+        className={LONG_PRESS_LIFT_CLASS}
+        data-long-press-lifted={open ? "" : undefined}
         style={disabled ? undefined : LONG_PRESS_TARGET_STYLE}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

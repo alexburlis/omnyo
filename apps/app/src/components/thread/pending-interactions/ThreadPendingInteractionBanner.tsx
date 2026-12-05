@@ -376,6 +376,8 @@ function ThreadUserQuestionPendingInteractionBanner({
       label={
         questions.length === 1 ? "Question" : `${questions.length} questions`
       }
+      title={questions[0]?.prompt}
+      questionForm
       expandedByDefault={!collapsedByDefault}
       sourceThread={sourceThread}
       testId="user-question-banner"

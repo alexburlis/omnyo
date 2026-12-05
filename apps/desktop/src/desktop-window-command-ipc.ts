@@ -66,3 +66,9 @@ export const OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL =
 
 export const OMNYO_DESKTOP_SELECT_SERVER_CHANNEL =
   "omnyo-desktop:select-server";
+
+export const OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL =
+  "omnyo-desktop:open-settings";
+
+export const OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL =
+  "omnyo-desktop:open-application-route";

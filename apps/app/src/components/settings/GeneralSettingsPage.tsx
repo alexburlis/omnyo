@@ -141,7 +141,7 @@ function ManagedBranchPrefixSetting({
         disabled={disabled}
         placeholder="No prefix"
         className={cn(
-          "h-8 font-mono text-xs",
+          "h-8 font-mono text-xs pointer-coarse:text-base",
           !valid && "border-destructive focus-visible:ring-destructive",
         )}
         onChange={(event) => setDraft(event.target.value)}

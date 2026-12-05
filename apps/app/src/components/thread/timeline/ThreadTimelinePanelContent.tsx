@@ -21,6 +21,7 @@ import {
 } from "./useThreadTimelineController.js";
 
 interface ThreadTimelinePanelContentProps {
+  displayedPendingInteractions?: ThreadTimelineSurfaceProps["displayedPendingInteractions"];
   isTurnSubmitting?: boolean;
   conversation?: Pick<EmbeddedConversation, "pluginId" | "itemId">;
   leadingContent?: ReactNode;
@@ -41,6 +42,7 @@ interface ThreadTimelinePanelContentProps {
 export function ThreadTimelinePanelContent({
   isTurnSubmitting = false,
   conversation,
+  displayedPendingInteractions,
   leadingContent,
   onMessageAddToChat,
   onSelectionAddToChat,
@@ -201,6 +203,7 @@ export function ThreadTimelinePanelContent({
 
   return (
     <ThreadTimelineSurface
+      displayedPendingInteractions={displayedPendingInteractions}
       readOnly={resolvedTimeline.isReadOnlyDisplay}
       activeThinking={
         conversationActive ? resolvedTimeline.activeThinking : null

@@ -31,7 +31,6 @@ type HookMark =
   | "needs-input"
   | "unread-failed"
   | "unread-success"
-  | "working"
   | "callback"
   | "queued-failed"
   | "queued-waiting";
@@ -95,7 +94,6 @@ function readSettings(
       NEEDS_YOU_DEFAULTS.unreadSuccess,
     ),
     queued: bool(NEEDS_YOU_KEYS.queued, NEEDS_YOU_DEFAULTS.queued),
-    working: bool(NEEDS_YOU_KEYS.working, NEEDS_YOU_DEFAULTS.working),
     callbacks: bool(NEEDS_YOU_KEYS.callbacks, NEEDS_YOU_DEFAULTS.callbacks),
     intensity,
   };
@@ -128,13 +126,10 @@ function visualMarks(
     ["callback-waiting", { mark: "callback", enabled: settings.callbacks }],
   ]);
 
-  for (const kind of ["runtime", "working-draft"] as const)
-    visuals.set(kind, { mark: "working", enabled: settings.working });
-
   for (const thread of threads) {
     const visual = visuals.get(thread.indicator);
 
-    if (visual !== undefined && visual.mark !== "working") {
+    if (visual !== undefined) {
       if (visual.enabled) marks.set(thread.id, visual.mark);
       continue;
     }
@@ -149,10 +144,8 @@ function visualMarks(
       continue;
     }
 
-    if (visual !== undefined) {
-      if (visual.enabled) marks.set(thread.id, visual.mark);
+    if (thread.indicator === "runtime" || thread.indicator === "working-draft")
       continue;
-    }
 
     if (
       settings.unreadSuccess &&

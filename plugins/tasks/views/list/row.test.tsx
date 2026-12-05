@@ -9,7 +9,11 @@ import type {
   Task,
   TaskMutationResult,
 } from "../../shared/contract.js";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import {
+  makeTask,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../../test-fixtures.js";
 
 window.matchMedia = (query: string) => ({
   matches: query === COMPACT_VIEWPORT_QUERY,
@@ -77,14 +81,14 @@ function renderList(tasks: Task[], options: Options = {}) {
   const Component = app.navPanels[0]!.component;
 
   return renderSlot<{ subPath: string }>(
-    {
+    withTasksTooltipProvider({
       component: (props) => (
         <>
           <Component {...props} />
           <Toaster />
         </>
       ),
-    },
+    }),
     { subPath: PROJECT_ID },
     {
       rpc: {
@@ -125,6 +129,45 @@ async function rowFor(slot: ReturnType<typeof renderList>, key: string) {
 }
 
 describe("inline row editing", () => {
+  it.each(["metaKey", "ctrlKey"])(
+    "opens the list task beside with %s and keeps property buttons independent",
+    async (modifier) => {
+      const slot = renderList([task({ id: "01HZT1", number: 1 })]);
+      const row = await rowFor(slot, "TSK-1");
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Open TSK-1: Task 1" }),
+        { [modifier]: true },
+      );
+      expect(slot.navigateCalls.at(-1)).toEqual({
+        method: "experimental_openPaneBeside",
+        options: {
+          panelPath: "tasks",
+          subPath: "task/TSK-1",
+          title: "TSK-1: Task 1",
+        },
+      });
+      fireEvent.click(
+        within(row).getByRole("button", { name: /Set priority, currently/u }),
+        { [modifier]: true },
+      );
+      expect(
+        slot.navigateCalls.filter(
+          (call) => call.method === "experimental_openPaneBeside",
+        ),
+      ).toHaveLength(1);
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.contextMenu(row);
+      fireEvent.click(
+        await slot.findByRole("menuitem", { name: "Open beside" }),
+      );
+      expect(
+        slot.navigateCalls.filter(
+          (call) => call.method === "experimental_openPaneBeside",
+        ),
+      ).toHaveLength(2);
+    },
+  );
+
   it("opens a windowed row using its task key", async () => {
     const slot = renderList([task({ id: "01HZT1", number: 1 })]);
     const row = await rowFor(slot, "TSK-1");
@@ -334,7 +377,9 @@ describe("sub-task nesting", () => {
     await rowFor(slot, parent.key);
     expect(childRow(slot)).toBeNull();
     fireEvent.click(slot.getByRole("button", { name: /^Status/ }));
-    fireEvent.click(await slot.findByRole("menuitemcheckbox", { name: /Done/ }));
+    fireEvent.click(
+      await slot.findByRole("menuitemcheckbox", { name: /Done/ }),
+    );
     fireEvent.keyDown(slot.container.ownerDocument, { key: "Escape" });
     await rowFor(slot, child.key);
     const parentRow = await rowFor(slot, parent.key);

@@ -6,6 +6,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { experimental_useScope } from "@omnyo/plugin-sdk/app";
+import {
+  projectsInAppScope,
+  tasksInAppScope,
+} from "../../shell/project-scope.js";
 import { toast } from "sonner";
 import type { Label, Task, TaskStatus } from "../../shared/contract.js";
 import { useCollapsedSections } from "../../shared/collapsed-sections.js";
@@ -95,6 +100,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   );
 
   const projects = useProjects();
+  const { projectId: appProjectId } = experimental_useScope();
   const preferenceScope = listPreferenceScope(projectId, activeOnly);
 
   const [preference, setPreference] = useState<ListPreference>(() =>
@@ -168,8 +174,10 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     () =>
       projectId !== null
         ? [projectId]
-        : (projects.data ?? []).map((project) => project.id),
-    [projectId, projects.data],
+        : projectsInAppScope(projects.data ?? [], appProjectId).map(
+            (project) => project.id,
+          ),
+    [projectId, projects.data, appProjectId],
   );
 
   const labels = useLabels(labelProjectIds);
@@ -195,10 +203,15 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
 
   const allEditedTasks = useMemo(
     () =>
-      tasksQuery.data === undefined
+      tasksQuery.data === undefined ||
+      (appProjectId !== null && projects.data === undefined)
         ? undefined
-        : editedTasks(tasksQuery.data, edits.entries),
-    [tasksQuery.data, edits.entries],
+        : tasksInAppScope(
+            editedTasks(tasksQuery.data, edits.entries),
+            projects.data ?? [],
+            appProjectId,
+          ),
+    [tasksQuery.data, edits.entries, projects.data, appProjectId],
   );
 
   const topLevelTasks = useMemo(
@@ -394,12 +407,18 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     displayTasks === undefined
   ) {
     body =
-      !routeScopeChanged && tasksQuery.error !== null ? (
+      !routeScopeChanged &&
+      (tasksQuery.error !== null ||
+        (appProjectId !== null && projects.error !== null)) ? (
         <EmptyState
           icon="AlertCircle"
           tone="error"
           title="Couldn't load tasks"
-          description={tasksQuery.error}
+          description={
+            tasksQuery.error ??
+            projects.error ??
+            "Could not load the project scope."
+          }
           action={
             <Button size="sm" variant="outline" onClick={tasksQuery.refresh}>
               <Icon name="RotateCcw" className="size-3.5" />

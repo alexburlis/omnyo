@@ -33,6 +33,7 @@ const triageLabels = {
 } as const;
 
 type ViewProps = {
+  scopeProjectId?: string | null;
   snapshot: ReturnType<InboxClient["getSnapshot"]>;
   client: Pick<
     InboxClient,
@@ -66,6 +67,7 @@ type ViewProps = {
 };
 
 export function SentryView({
+  scopeProjectId = null,
   snapshot,
   client,
   onOpenThread,
@@ -83,7 +85,8 @@ export function SentryView({
   >({ kind: "closed" });
 
   const [selected, setSelected] = useState("");
-  const [selectedProject, setSelectedProject] = useState("");
+  const [localProject, setSelectedProject] = useState("");
+  const selectedProject = scopeProjectId ?? localProject;
   const [search, setSearch] = useState("");
   const [issueUrl, setIssueUrl] = useState("");
   const [routeId, setRouteId] = useState("");
@@ -216,6 +219,7 @@ export function SentryView({
   };
 
   const chooseProject = (id: string) => {
+    if (scopeProjectId !== null) return;
     setSelectedProject(id);
     setSelected("");
     setRouteId("");
@@ -344,6 +348,11 @@ export function SentryView({
 
   return (
     <main className="sentry-panel">
+      {scopeProjectId ? (
+        <span className="sentry-muted" aria-label={`Project scope: ${projectName(scopeProjectId)}`}>
+          {projectName(scopeProjectId)}
+        </span>
+      ) : null}
       <header className="sentry-heading sentry-topbar">
         <h1 className="sentry-sr-only">Sentry issues</h1>
         <span className="sentry-sync-line">
@@ -395,7 +404,9 @@ export function SentryView({
               onClick={() => setTab(name)}
             >
               {name}
-              {name === "Inbox" && <span>{status.badge.count}</span>}
+              {name === "Inbox" && (
+                <span>{scopeProjectId ? issueCount(scopeProjectId) : status.badge.count}</span>
+              )}
               {name === "Investigations" && active > 0 && <span>{active}</span>}
             </button>
           ))}
@@ -457,7 +468,11 @@ export function SentryView({
         {routes.length > 0 && (
           <nav className="sentry-project-nav" aria-label="Projects in Sentry">
             <span className="sentry-eyebrow">Workspace</span>
-            <button aria-pressed={!selectedProject} onClick={() => chooseProject("")}>
+            <button
+              disabled={scopeProjectId !== null}
+              aria-pressed={!selectedProject}
+              onClick={() => chooseProject("")}
+            >
               <span className="sentry-project-icon" aria-hidden="true">
                 ◫
               </span>
@@ -465,9 +480,9 @@ export function SentryView({
               <span className="sentry-count">{status?.badge.count ?? 0}</span>
             </button>
             <span className="sentry-nav-label">
-              Projects <span>{projectIds.length}</span>
+              Projects <span>{scopeProjectId ? 1 : projectIds.length}</span>
             </span>
-            {projectIds.map((id) => (
+            {(scopeProjectId ? [scopeProjectId] : projectIds).map((id) => (
               <button
                 key={id}
                 aria-pressed={selectedProject === id}
@@ -521,11 +536,12 @@ export function SentryView({
                 <span className="sentry-sr-only">Filter Omnyo project</span>
                 <select
                   aria-label="Filter Omnyo project"
+                  disabled={scopeProjectId !== null}
                   value={selectedProject}
                   onChange={(event) => chooseProject(event.target.value)}
                 >
                   <option value="">All projects</option>
-                  {projectIds.map((id) => (
+                  {(scopeProjectId ? [scopeProjectId] : projectIds).map((id) => (
                     <option key={id} value={id}>
                       {projectName(id)}
                     </option>

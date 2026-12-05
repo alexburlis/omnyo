@@ -46,6 +46,8 @@ type DesktopWindowEvents = DesktopWindowNavigationEvents & {
 
 type DesktopWindowIcon = BrowserWindowConstructorOptions["icon"];
 
+export const MACOS_WINDOW_TOOLBAR_HEIGHT = 52;
+
 const MACOS_TRAFFIC_LIGHT_DIAGONAL_INSET = 18;
 
 const MACOS_TRAFFIC_LIGHT_POSITION = {
@@ -99,6 +101,7 @@ export interface DesktopBrowserWindow extends StatefulBrowserWindow {
   restore(): void;
   setFullScreen(isFullScreen: boolean): void;
   setBackgroundColor(color: string): void;
+  setSheetOffset(offsetY: number): void;
   show(): void;
   webContents: DesktopWindowWebContents;
 }
@@ -136,6 +139,7 @@ interface CreateDesktopWindowFactoryArgs {
 }
 
 interface CreateDesktopWindowArgs {
+  role?: "app" | "settings";
   initialUrl: string | null;
   stateKey: WindowStateKey | null;
 }
@@ -163,6 +167,7 @@ export interface DesktopWindowFactory {
 }
 
 interface DesktopWindowEntry {
+  role: "app" | "settings";
   browserWindow: DesktopBrowserWindow;
   navigation: ReturnType<typeof createDesktopWindowNavigation>;
 }
@@ -175,7 +180,7 @@ interface ResolveWindowStateKeyArgs {
 }
 
 interface CreateWindowOptionsArgs {
-  backgroundColor: string;
+  backgroundColor: string | null;
   bounds: WindowBounds;
   icon: DesktopWindowIcon;
   isLinuxTransparent: boolean;
@@ -214,14 +219,17 @@ function createWindowOptions(
   args: CreateWindowOptionsArgs,
 ): BrowserWindowConstructorOptions {
   return {
-    backgroundColor: args.backgroundColor,
+    ...(args.backgroundColor === null
+      ? {}
+      : { backgroundColor: args.backgroundColor }),
     ...(args.isLinuxFrameless ? { frame: false } : {}),
     ...(args.isLinuxTransparent
       ? { backgroundColor: "#00000000", transparent: true }
       : {}),
     ...(args.isMac
       ? {
-          frame: false,
+          vibrancy: "sidebar",
+          visualEffectState: "followWindow",
           titleBarStyle: "hiddenInset" as const,
           trafficLightPosition: MACOS_TRAFFIC_LIGHT_POSITION,
         }
@@ -233,6 +241,9 @@ function createWindowOptions(
     show: false,
     title: "Omnyo",
     webPreferences: {
+      ...(args.isMac
+        ? { additionalArguments: ["--omnyo-window-vibrancy=sidebar"] }
+        : {}),
       contextIsolation: true,
       nodeIntegration: false,
       preload: args.preloadPath,
@@ -304,19 +315,51 @@ export function createDesktopWindowFactory(
         userDataPath: args.userDataPath,
       });
 
-      const browserWindow = args.browserWindowCreator.create(
-        createWindowOptions({
-          backgroundColor: args.shouldUseDarkColors() ? "#0f1116" : "#ffffff",
-          bounds: restoredState.bounds,
-          icon: args.icon,
-          isLinuxTransparent: args.isLinuxTransparent,
-          isMac: args.isMac,
-          isLinuxFrameless: args.isLinuxFrameless,
-          preloadPath: args.preloadPath,
-        }),
-      );
+      const role = createArgs.role ?? "app";
 
-      if (!args.isLinuxTransparent) {
+      const options = createWindowOptions({
+        backgroundColor: args.isMac
+          ? null
+          : args.shouldUseDarkColors()
+            ? "#0f1116"
+            : "#ffffff",
+        bounds: restoredState.bounds,
+        icon: args.icon,
+        isLinuxTransparent: args.isLinuxTransparent,
+        isMac: args.isMac,
+        isLinuxFrameless: args.isLinuxFrameless,
+        preloadPath: args.preloadPath,
+      });
+
+      if (role === "settings") {
+        Object.assign(options, {
+          width: 720,
+          height: 560,
+          minWidth: 640,
+          minHeight: 420,
+          useContentSize: true,
+          title: "Settings",
+          minimizable: false,
+          maximizable: false,
+          fullscreenable: false,
+          frame: true,
+          titleBarStyle: "default",
+          trafficLightPosition: undefined,
+        });
+        options.webPreferences = {
+          ...options.webPreferences,
+          additionalArguments: [
+            ...(options.webPreferences?.additionalArguments ?? []),
+            "--omnyo-window-role=settings",
+          ],
+        };
+      }
+
+      const browserWindow = args.browserWindowCreator.create(options);
+
+      if (args.isMac) browserWindow.setSheetOffset(MACOS_WINDOW_TOOLBAR_HEIGHT);
+
+      if (!args.isLinuxTransparent && !args.isMac) {
         browserWindow.webContents.on(
           "did-change-theme-color",
           (_event, color) => {
@@ -336,7 +379,7 @@ export function createDesktopWindowFactory(
         logWarning: args.logWarning,
       });
 
-      activeWindows.set(stateKey, { browserWindow, navigation });
+      activeWindows.set(stateKey, { browserWindow, navigation, role });
 
       const onWillFrameNavigate = (
         event: DesktopWillFrameNavigateEvent,
@@ -381,11 +424,11 @@ export function createDesktopWindowFactory(
       webContents.on("will-frame-navigate", onWillFrameNavigate);
       webContents.on("will-redirect", onWillRedirect);
 
-      if (restoredState.isMaximized) {
+      if (role !== "settings" && restoredState.isMaximized) {
         browserWindow.maximize();
       }
 
-      if (restoredState.isFullScreen) {
+      if (role !== "settings" && restoredState.isFullScreen) {
         browserWindow.setFullScreen(true);
       }
 
@@ -398,7 +441,7 @@ export function createDesktopWindowFactory(
         navigation.stop();
         activeWindows.delete(stateKey);
 
-        if (!args.isQuitting()) {
+        if (!args.isQuitting() && role !== "settings") {
           void removePersistedWindowState({
             stateKey,
             userDataPath: args.userDataPath,
@@ -494,9 +537,15 @@ export function createDesktopWindowFactory(
 
     const loadPromises: Promise<void>[] = [];
 
-    for (const { browserWindow, navigation } of entriesToLoad) {
+    for (const { browserWindow, navigation, role } of entriesToLoad) {
       browserWindow.webContents.setZoomFactor(1);
-      loadPromises.push(navigation.load(args.url).then(() => undefined));
+
+      const url =
+        role === "settings"
+          ? new URL("/settings?window=settings", args.url).href
+          : args.url;
+
+      loadPromises.push(navigation.load(url).then(() => undefined));
     }
 
     await Promise.all(loadPromises);
@@ -518,7 +567,9 @@ export function createDesktopWindowFactory(
   }
 
   function focusFirstWindow(): boolean {
-    for (const { browserWindow } of activeWindows.values()) {
+    for (const { browserWindow, role } of activeWindows.values()) {
+      if (role === "settings") continue;
+
       if (browserWindow.isMinimized()) {
         browserWindow.restore();
       }
@@ -540,7 +591,8 @@ export function createDesktopWindowFactory(
   async function persistOpenWindows(): Promise<void> {
     const snapshots: PersistBrowserWindowStateSnapshot[] = [];
 
-    for (const [stateKey, { browserWindow }] of activeWindows.entries()) {
+    for (const [stateKey, { browserWindow, role }] of activeWindows.entries()) {
+      if (role === "settings") continue;
       snapshots.push({ browserWindow, stateKey });
     }
 

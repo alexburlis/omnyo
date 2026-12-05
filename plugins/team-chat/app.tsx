@@ -26,6 +26,8 @@ import {
 import { ChannelTimeline } from "./app/ChannelTimeline";
 import { ChatMarkdown } from "./app/ChatMarkdown";
 import { ChatSidebar } from "./app/ChatSidebar";
+import { ChannelProjectField } from "./app/ChannelProjectField";
+import { useTeamNeedsYouItems } from "./app/needs-you";
 import { MessageComposer } from "./app/MessageComposer";
 import { SearchModal } from "./app/SearchModal";
 import { SlackImportView } from "./app/SlackImportView";
@@ -136,6 +138,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   const [nameDraft, setNameDraft] = useState("");
   const [topicDraft, setTopicDraft] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState("");
+  const [projectDraft, setProjectDraft] = useState<string | null>(null);
   const [bookmarkTitleDraft, setBookmarkTitleDraft] = useState("");
   const [bookmarkUrlDraft, setBookmarkUrlDraft] = useState("");
   const [pinsOpen, setPinsOpen] = useState(false);
@@ -147,8 +150,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
 
   const [showLoadSkeleton, setShowLoadSkeleton] = useState(false);
 
-  const highlightMessageId =
-    routeHighlightMessageId ?? localHighlightMessageId;
+  const highlightMessageId = routeHighlightMessageId ?? localHighlightMessageId;
 
   const [channelDetailsError, setChannelDetailsError] = useState<string | null>(
     null,
@@ -270,7 +272,12 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   const handleCopyLink = useCallback(
     (messageId: string, rootMessageId?: string) => {
       if (typeof window === "undefined") return;
-      const sub = buildChannelSubPath(activeChannelIdRef.current, rootMessageId);
+
+      const sub = buildChannelSubPath(
+        activeChannelIdRef.current,
+        rootMessageId,
+      );
+
       const url = `${window.location.origin}/plugins/team-chat/chat/${sub}?msg=${encodeURIComponent(messageId)}`;
       void navigator.clipboard?.writeText(url).catch(() => undefined);
     },
@@ -294,11 +301,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   );
 
   const jumpToMessage = useCallback(
-    (
-      channelId: string,
-      targetMsgId: string,
-      rootMessageId?: string | null,
-    ) => {
+    (channelId: string, targetMsgId: string, rootMessageId?: string | null) => {
       setLocalHighlightMessageId(targetMsgId);
       navigate.toPluginPanel("chat", {
         subPath: buildChannelSubPath(channelId, rootMessageId),
@@ -321,6 +324,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       setNameDraft(activeChannel.name ?? "");
       setTopicDraft(activeChannel.topic ?? "");
       setDescriptionDraft(activeChannel.description ?? "");
+      setProjectDraft(activeChannel.projectId ?? null);
       setBookmarkTitleDraft("");
       setBookmarkUrlDraft("");
       setChannelDetailsError(null);
@@ -492,7 +496,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             {route.kind === "channel" &&
             activeChannel &&
             activeChannel.kind !== "dm" ? (
-              activeChannel.topic ?? activeChannel.description ? (
+              (activeChannel.topic ?? activeChannel.description) ? (
                 <button
                   type="button"
                   title="Edit topic & details"
@@ -589,7 +593,10 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   {bm.emoji ? (
                     <span>{bm.emoji}</span>
                   ) : (
-                    <Icon name="Link" className="size-3 text-muted-foreground" />
+                    <Icon
+                      name="Link"
+                      className="size-3 text-muted-foreground"
+                    />
                   )}
                   <span className="max-w-48 truncate">{bm.title}</span>
                 </a>
@@ -733,7 +740,11 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 currentUserRole={bootstrap?.currentUserRole ?? "owner"}
                 channelName={
                   activeChannel
-                    ? channelDisplayName(activeChannel, profilesById, currentUserId)
+                    ? channelDisplayName(
+                        activeChannel,
+                        profilesById,
+                        currentUserId,
+                      )
                     : undefined
                 }
                 channelTopic={
@@ -743,6 +754,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 customEmojisByName={customEmojisByName}
                 userGroupHandles={userGroupHandles}
                 lastReadSeq={timelineLastReadSeq}
+                individuallyReadMessageIds={
+                  bootstrap?.individuallyReadMessageIds
+                }
                 highlightMessageId={highlightMessageId}
                 hasMore={channelState.hasMore}
                 loadingMore={channelState.loadingMore}
@@ -796,45 +810,43 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           });
                         });
 
-                        void rpc
-                          .call("channels.unarchive", { channelId })
-                          .then(
-                            (res) => {
-                              const updated = res?.channel as
-                                | ChannelSummary
-                                | undefined;
+                        void rpc.call("channels.unarchive", { channelId }).then(
+                          (res) => {
+                            const updated = res?.channel as
+                              | ChannelSummary
+                              | undefined;
 
-                              tx.rollback();
+                            tx.rollback();
 
-                              if (updated) {
-                                store.patchBootstrap((current) =>
-                                  recomputeBootstrapUnreadTotals({
-                                    ...current,
-                                    channels: current.channels.some(
-                                      (c) => c.id === updated.id,
-                                    )
-                                      ? current.channels.map((c) =>
-                                          c.id === updated.id ? updated : c,
-                                        )
-                                      : [...current.channels, updated],
-                                    archivedChannels: (
-                                      current.archivedChannels ?? []
-                                    ).filter((c) => c.id !== updated.id),
-                                  }),
-                                );
-                              } else {
-                                bootstrapState.invalidate();
-                              }
-                            },
-                            (err: unknown) => {
-                              tx.rollback();
-                              setPanelError(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Could not unarchive channel",
+                            if (updated) {
+                              store.patchBootstrap((current) =>
+                                recomputeBootstrapUnreadTotals({
+                                  ...current,
+                                  channels: current.channels.some(
+                                    (c) => c.id === updated.id,
+                                  )
+                                    ? current.channels.map((c) =>
+                                        c.id === updated.id ? updated : c,
+                                      )
+                                    : [...current.channels, updated],
+                                  archivedChannels: (
+                                    current.archivedChannels ?? []
+                                  ).filter((c) => c.id !== updated.id),
+                                }),
                               );
-                            },
-                          );
+                            } else {
+                              bootstrapState.invalidate();
+                            }
+                          },
+                          (err: unknown) => {
+                            tx.rollback();
+                            setPanelError(
+                              err instanceof Error
+                                ? err.message
+                                : "Could not unarchive channel",
+                            );
+                          },
+                        );
                       }}
                     >
                       Unarchive channel
@@ -901,7 +913,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           <DialogContent className="duration-(--motion-duration-fast)">
             <DialogHeader>
               <DialogTitle>
-                #{channelDisplayName(activeChannel, profilesById, currentUserId)}
+                #
+                {channelDisplayName(activeChannel, profilesById, currentUserId)}
               </DialogTitle>
             </DialogHeader>
             <div
@@ -986,6 +999,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                                 ...ch,
                                 topic: nextTopic,
                                 description: nextDescription,
+                                ...(activeChannel.kind !== "dm"
+                                  ? { projectId: projectDraft }
+                                  : {}),
                                 ...(canRename ? { name: nextName } : {}),
                               }
                             : ch,
@@ -998,6 +1014,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           ...(canRename ? { name: nextName } : {}),
                           topic: nextTopic,
                           description: nextDescription,
+                          ...(activeChannel.kind !== "dm"
+                            ? { projectId: projectDraft }
+                            : {}),
                         })
                         .then(
                           (res) => {
@@ -1061,6 +1080,10 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                         placeholder="Optional longer description"
                       />
                     </label>
+                    <ChannelProjectField
+                      value={projectDraft}
+                      onChange={setProjectDraft}
+                    />
                     <div className="flex justify-end">
                       <Button type="submit" size="sm">
                         Save details
@@ -1090,43 +1113,46 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           setChannelDetailsError(null);
                           setChannelDetailsOpen(false);
 
-                          const tx = beginBootstrapOptimistic(rpc, (current) => {
-                            if (willUnarchive) {
-                              const target = (
-                                current.archivedChannels ?? []
-                              ).find((c) => c.id === channelId);
+                          const tx = beginBootstrapOptimistic(
+                            rpc,
+                            (current) => {
+                              if (willUnarchive) {
+                                const target = (
+                                  current.archivedChannels ?? []
+                                ).find((c) => c.id === channelId);
+
+                                if (!target) return current;
+
+                                return recomputeBootstrapUnreadTotals({
+                                  ...current,
+                                  channels: [
+                                    ...current.channels,
+                                    { ...target, archivedAt: null },
+                                  ],
+                                  archivedChannels: (
+                                    current.archivedChannels ?? []
+                                  ).filter((c) => c.id !== channelId),
+                                });
+                              }
+
+                              const target = current.channels.find(
+                                (c) => c.id === channelId,
+                              );
 
                               if (!target) return current;
 
                               return recomputeBootstrapUnreadTotals({
                                 ...current,
-                                channels: [
-                                  ...current.channels,
-                                  { ...target, archivedAt: null },
+                                channels: current.channels.filter(
+                                  (c) => c.id !== channelId,
+                                ),
+                                archivedChannels: [
+                                  ...(current.archivedChannels ?? []),
+                                  { ...target, archivedAt: Date.now() },
                                 ],
-                                archivedChannels: (
-                                  current.archivedChannels ?? []
-                                ).filter((c) => c.id !== channelId),
                               });
-                            }
-
-                            const target = current.channels.find(
-                              (c) => c.id === channelId,
-                            );
-
-                            if (!target) return current;
-
-                            return recomputeBootstrapUnreadTotals({
-                              ...current,
-                              channels: current.channels.filter(
-                                (c) => c.id !== channelId,
-                              ),
-                              archivedChannels: [
-                                ...(current.archivedChannels ?? []),
-                                { ...target, archivedAt: Date.now() },
-                              ],
-                            });
-                          });
+                            },
+                          );
 
                           const req = willUnarchive
                             ? rpc.call("channels.unarchive", { channelId })
@@ -1229,9 +1255,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                                     ch.id === channelId
                                       ? {
                                           ...ch,
-                                          bookmarks: (ch.bookmarks ?? []).filter(
-                                            (b) => b.id !== bookmarkId,
-                                          ),
+                                          bookmarks: (
+                                            ch.bookmarks ?? []
+                                          ).filter((b) => b.id !== bookmarkId),
                                         }
                                       : ch,
                                   ),
@@ -1321,15 +1347,18 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                               tx.rollback();
 
                               if (bookmark) {
-                                store.patchChannelInBootstrap(channelId, (ch) => ({
-                                  ...ch,
-                                  bookmarks: [
-                                    ...(ch.bookmarks ?? []).filter(
-                                      (b) => b.id !== bookmark.id,
-                                    ),
-                                    bookmark,
-                                  ],
-                                }));
+                                store.patchChannelInBootstrap(
+                                  channelId,
+                                  (ch) => ({
+                                    ...ch,
+                                    bookmarks: [
+                                      ...(ch.bookmarks ?? []).filter(
+                                        (b) => b.id !== bookmark.id,
+                                      ),
+                                      bookmark,
+                                    ],
+                                  }),
+                                );
                               } else {
                                 bootstrapState.invalidate();
                               }
@@ -1642,7 +1671,10 @@ function useTeamChatPaletteItems(
         icon: "UserRound",
         run: () => {
           const existing = bootstrap.channels.find(
-            (ch) => ch.kind === "dm" && !ch.isGroupDm && ch.dmPeerUserId === member.userId,
+            (ch) =>
+              ch.kind === "dm" &&
+              !ch.isGroupDm &&
+              ch.dmPeerUserId === member.userId,
           );
 
           if (existing) {
@@ -1795,6 +1827,10 @@ function TeamChatSlackImportSettingsSection() {
 }
 
 export default definePluginApp((app) => {
+  app.slots.experimental_needsYouSource({
+    id: "mentions-and-dms",
+    useItems: useTeamNeedsYouItems,
+  });
   app.slots.navPanel({
     id: "chat",
     title: "Team Chat",

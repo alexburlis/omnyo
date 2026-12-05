@@ -15,8 +15,7 @@ export function PullRequestNextStepLabel({
   return (
     <span
       className={cn(
-        "flex min-w-0 items-center gap-1",
-        PULL_REQUEST_NEXT_STEP_TONE_CLASS[nextStep.tone],
+        "flex min-w-0 items-center gap-1 text-muted-foreground",
         className,
       )}
     >
@@ -25,6 +24,7 @@ export function PullRequestNextStepLabel({
           name={nextStep.icon}
           className={cn(
             "size-3 shrink-0",
+            PULL_REQUEST_NEXT_STEP_TONE_CLASS[nextStep.tone],
             nextStep.running && "animate-shine-icon",
           )}
           aria-hidden

@@ -7,19 +7,32 @@ import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
+  MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
   MENU_ITEM_NEUTRAL_STATE_CLASS,
   MENU_LABEL_BASE_CLASS,
   MENU_RADIO_ITEM_BASE_CLASS,
   MENU_SEPARATOR_BASE_CLASS,
-  MENU_SHORTCUT_BASE_CLASS,
   MENU_SUB_TRIGGER_BASE_CLASS,
   preventSecondaryPointerUp,
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
 import { FLOATING_FADE_MOTION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
+import {
+  ContextMenuShortcut,
+  NativeContextMenuContent,
+  NativeContextMenuItem,
+  NativeContextMenuLabel,
+  NativeContextMenuRadioGroup,
+  NativeContextMenuRoot,
+  NativeContextMenuSeparator,
+  NativeContextMenuSub,
+  NativeContextMenuTrigger,
+  NativeMenuBridgeContext,
+  NativeMenuRootContext,
+} from "./native-context-menu.js";
 
 type ContextMenuSubTriggerElement = React.ComponentRef<
   typeof ContextMenuPrimitive.SubTrigger
@@ -92,23 +105,84 @@ type ContextMenuSeparatorProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Separator
 >;
 
-type ContextMenuShortcutProps = React.HTMLAttributes<HTMLSpanElement>;
-
 const CONTEXT_MENU_LAYER_CLASS = "z-[70]";
 
-const ContextMenu = ContextMenuPrimitive.Root;
+type ContextMenuProps = React.ComponentProps<
+  typeof ContextMenuPrimitive.Root
+> & {
+  nativeMenu?: boolean;
+};
 
-const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
+function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
+  const bridge = React.useContext(NativeMenuBridgeContext);
 
-const ContextMenuGroup = ContextMenuPrimitive.Group;
+  if (nativeMenu && bridge) {
+    return <NativeContextMenuRoot bridge={bridge} {...props} />;
+  }
 
-const ContextMenuPortal = ContextMenuPrimitive.Portal;
+  return (
+    <NativeMenuRootContext.Provider value={null}>
+      <ContextMenuPrimitive.Root {...props} />
+    </NativeMenuRootContext.Provider>
+  );
+}
 
-const ContextMenuSub = ContextMenuPrimitive.Sub;
+const ContextMenuTrigger = React.forwardRef<
+  React.ComponentRef<typeof ContextMenuPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Trigger>
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
 
-const ContextMenuRadioGroup = ContextMenuPrimitive.RadioGroup;
+  return root ? (
+    <NativeContextMenuTrigger root={root} ref={ref} {...props} />
+  ) : (
+    <ContextMenuPrimitive.Trigger ref={ref} {...props} />
+  );
+});
 
-const ContextMenuSubTrigger = React.forwardRef<
+ContextMenuTrigger.displayName = ContextMenuPrimitive.Trigger.displayName;
+
+function ContextMenuGroup(
+  props: React.ComponentProps<typeof ContextMenuPrimitive.Group>,
+) {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? props.children : <ContextMenuPrimitive.Group {...props} />;
+}
+
+function ContextMenuPortal(
+  props: React.ComponentProps<typeof ContextMenuPrimitive.Portal>,
+) {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? props.children : <ContextMenuPrimitive.Portal {...props} />;
+}
+
+function ContextMenuSub(
+  props: React.ComponentProps<typeof ContextMenuPrimitive.Sub>,
+) {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuSub>{props.children}</NativeContextMenuSub>
+  ) : (
+    <ContextMenuPrimitive.Sub {...props} />
+  );
+}
+
+function ContextMenuRadioGroup(
+  props: React.ComponentProps<typeof ContextMenuPrimitive.RadioGroup>,
+) {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuRadioGroup {...props} />
+  ) : (
+    <ContextMenuPrimitive.RadioGroup {...props} />
+  );
+}
+
+const HtmlContextMenuSubTrigger = React.forwardRef<
   ContextMenuSubTriggerElement,
   ContextMenuSubTriggerProps
 >(
@@ -131,7 +205,7 @@ const ContextMenuSubTrigger = React.forwardRef<
     return (
       <ContextMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-8", className)}
+        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
         {...props}
         {...hoverProps}
       >
@@ -142,9 +216,10 @@ const ContextMenuSubTrigger = React.forwardRef<
   },
 );
 
-ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName;
+HtmlContextMenuSubTrigger.displayName =
+  ContextMenuPrimitive.SubTrigger.displayName;
 
-const ContextMenuSubContent = React.forwardRef<
+const HtmlContextMenuSubContent = React.forwardRef<
   ContextMenuSubContentElement,
   ContextMenuSubContentProps
 >(
@@ -173,9 +248,10 @@ const ContextMenuSubContent = React.forwardRef<
   ),
 );
 
-ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
+HtmlContextMenuSubContent.displayName =
+  ContextMenuPrimitive.SubContent.displayName;
 
-const ContextMenuContent = React.forwardRef<
+const HtmlContextMenuContent = React.forwardRef<
   ContextMenuContentElement,
   ContextMenuContentProps
 >(
@@ -204,9 +280,9 @@ const ContextMenuContent = React.forwardRef<
   ),
 );
 
-ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName;
+HtmlContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName;
 
-const ContextMenuItem = React.forwardRef<
+const HtmlContextMenuItem = React.forwardRef<
   ContextMenuItemElement,
   ContextMenuItemProps
 >(
@@ -235,7 +311,7 @@ const ContextMenuItem = React.forwardRef<
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
-          inset && "pl-8",
+          inset && "pl-7",
           className,
         )}
         {...props}
@@ -245,9 +321,9 @@ const ContextMenuItem = React.forwardRef<
   },
 );
 
-ContextMenuItem.displayName = ContextMenuPrimitive.Item.displayName;
+HtmlContextMenuItem.displayName = ContextMenuPrimitive.Item.displayName;
 
-const ContextMenuCheckboxItem = React.forwardRef<
+const HtmlContextMenuCheckboxItem = React.forwardRef<
   ContextMenuCheckboxItemElement,
   ContextMenuCheckboxItemProps
 >(
@@ -275,12 +351,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
         {...props}
         {...hoverProps}
       >
-        <span
-          className={cn(
-            "absolute right-2 flex items-center justify-center",
-            COARSE_POINTER_CHECK_SLOT_CLASS,
-          )}
-        >
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <ContextMenuPrimitive.ItemIndicator>
             <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
           </ContextMenuPrimitive.ItemIndicator>
@@ -291,10 +362,10 @@ const ContextMenuCheckboxItem = React.forwardRef<
   },
 );
 
-ContextMenuCheckboxItem.displayName =
+HtmlContextMenuCheckboxItem.displayName =
   ContextMenuPrimitive.CheckboxItem.displayName;
 
-const ContextMenuRadioItem = React.forwardRef<
+const HtmlContextMenuRadioItem = React.forwardRef<
   ContextMenuRadioItemElement,
   ContextMenuRadioItemProps
 >(
@@ -320,9 +391,9 @@ const ContextMenuRadioItem = React.forwardRef<
         {...props}
         {...hoverProps}
       >
-        <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <ContextMenuPrimitive.ItemIndicator>
-            <Icon name="Circle" className="h-2 w-2 fill-current" />
+            <Icon name="Check" className="size-3.5" />
           </ContextMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -331,22 +402,23 @@ const ContextMenuRadioItem = React.forwardRef<
   },
 );
 
-ContextMenuRadioItem.displayName = ContextMenuPrimitive.RadioItem.displayName;
+HtmlContextMenuRadioItem.displayName =
+  ContextMenuPrimitive.RadioItem.displayName;
 
-const ContextMenuLabel = React.forwardRef<
+const HtmlContextMenuLabel = React.forwardRef<
   ContextMenuLabelElement,
   ContextMenuLabelProps
 >(({ className, inset, ...props }, ref) => (
   <ContextMenuPrimitive.Label
     ref={ref}
-    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-8", className)}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
     {...props}
   />
 ));
 
-ContextMenuLabel.displayName = ContextMenuPrimitive.Label.displayName;
+HtmlContextMenuLabel.displayName = ContextMenuPrimitive.Label.displayName;
 
-const ContextMenuSeparator = React.forwardRef<
+const HtmlContextMenuSeparator = React.forwardRef<
   ContextMenuSeparatorElement,
   ContextMenuSeparatorProps
 >(({ className, ...props }, ref) => (
@@ -357,20 +429,147 @@ const ContextMenuSeparator = React.forwardRef<
   />
 ));
 
-ContextMenuSeparator.displayName = ContextMenuPrimitive.Separator.displayName;
+HtmlContextMenuSeparator.displayName =
+  ContextMenuPrimitive.Separator.displayName;
 
-function ContextMenuShortcut({
-  className,
-  ...props
-}: ContextMenuShortcutProps) {
-  return (
-    <span className={cn(MENU_SHORTCUT_BASE_CLASS, className)} {...props} />
+const ContextMenuSubTrigger = React.forwardRef<
+  ContextMenuSubTriggerElement,
+  ContextMenuSubTriggerProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuItem
+      disabled={props.disabled}
+      textValue={props.textValue}
+      submenu
+    >
+      {props.children}
+    </NativeContextMenuItem>
+  ) : (
+    <HtmlContextMenuSubTrigger ref={ref} {...props} />
   );
-}
+});
 
-ContextMenuShortcut.displayName = "ContextMenuShortcut";
+ContextMenuSubTrigger.displayName = HtmlContextMenuSubTrigger.displayName;
+
+const ContextMenuSubContent = React.forwardRef<
+  ContextMenuSubContentElement,
+  ContextMenuSubContentProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    props.children
+  ) : (
+    <HtmlContextMenuSubContent ref={ref} {...props} />
+  );
+});
+
+ContextMenuSubContent.displayName = HtmlContextMenuSubContent.displayName;
+
+const ContextMenuContent = React.forwardRef<
+  ContextMenuContentElement,
+  ContextMenuContentProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuContent
+      root={root}
+      label={props["aria-label"]}
+      onCloseAutoFocus={props.onCloseAutoFocus}
+    >
+      {props.children}
+    </NativeContextMenuContent>
+  ) : (
+    <HtmlContextMenuContent ref={ref} {...props} />
+  );
+});
+
+ContextMenuContent.displayName = HtmlContextMenuContent.displayName;
+
+const ContextMenuItem = React.forwardRef<
+  ContextMenuItemElement,
+  ContextMenuItemProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuItem {...props} />
+  ) : (
+    <HtmlContextMenuItem ref={ref} {...props} />
+  );
+});
+
+ContextMenuItem.displayName = HtmlContextMenuItem.displayName;
+
+const ContextMenuCheckboxItem = React.forwardRef<
+  ContextMenuCheckboxItemElement,
+  ContextMenuCheckboxItemProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuItem {...props} checkKind="checkbox" />
+  ) : (
+    <HtmlContextMenuCheckboxItem ref={ref} {...props} />
+  );
+});
+
+ContextMenuCheckboxItem.displayName = HtmlContextMenuCheckboxItem.displayName;
+
+const ContextMenuRadioItem = React.forwardRef<
+  ContextMenuRadioItemElement,
+  ContextMenuRadioItemProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuItem
+      {...props}
+      checkKind="radio"
+      radioValue={props.value}
+    />
+  ) : (
+    <HtmlContextMenuRadioItem ref={ref} {...props} />
+  );
+});
+
+ContextMenuRadioItem.displayName = HtmlContextMenuRadioItem.displayName;
+
+const ContextMenuLabel = React.forwardRef<
+  ContextMenuLabelElement,
+  ContextMenuLabelProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuLabel>{props.children}</NativeContextMenuLabel>
+  ) : (
+    <HtmlContextMenuLabel ref={ref} {...props} />
+  );
+});
+
+ContextMenuLabel.displayName = HtmlContextMenuLabel.displayName;
+
+const ContextMenuSeparator = React.forwardRef<
+  ContextMenuSeparatorElement,
+  ContextMenuSeparatorProps
+>((props, ref) => {
+  const root = React.useContext(NativeMenuRootContext);
+
+  return root ? (
+    <NativeContextMenuSeparator />
+  ) : (
+    <HtmlContextMenuSeparator ref={ref} {...props} />
+  );
+});
+
+ContextMenuSeparator.displayName = HtmlContextMenuSeparator.displayName;
 
 export {
+  NativeMenuBridgeContext,
   ContextMenu,
   ContextMenuTrigger,
   ContextMenuContent,

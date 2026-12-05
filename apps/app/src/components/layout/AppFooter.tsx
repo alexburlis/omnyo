@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -29,7 +22,7 @@ import {
   PluginSidebarFooterDisclosure,
   PluginSidebarFooterItems,
 } from "@/components/plugin/PluginSidebarFooterItems";
-import { AppFooterSettingsButton } from "@/components/layout/AppFooterSettingsButton";
+import { AccountCornerButton } from "@/components/layout/AccountCornerButton";
 import { LazySidebarFooterCustomize } from "@/components/sidebar/LazySidebarFooterCustomize";
 import { NAV_RAIL_WIDTH_CLASS } from "@/components/sidebar/navRailWidth";
 import {
@@ -37,10 +30,8 @@ import {
   useSidebarFooterState,
 } from "@/components/sidebar/SidebarFooterState";
 import { SidebarPluginAttentionGlyph } from "@/components/sidebar/SidebarPluginAttentionGlyph";
-import {
-  toggleNotificationCenter,
-  useUnseenNotificationCount,
-} from "@/lib/notifications/notification-store";
+import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
+import { needsYouBellLabel } from "@/lib/needs-you-model";
 import { SidebarUpdatesBadge } from "@/components/sidebar/SidebarUpdatesBadge";
 import {
   SidebarMenu,
@@ -48,113 +39,15 @@ import {
   useSidebar,
   useSidebarWidth,
 } from "@/components/ui/sidebar.js";
-import { useServerConnectionStatus } from "@/hooks/useServerConnectionState";
+import { useConnectionProblem } from "@/hooks/useConnectionProblem";
 import { useTeamMe } from "@/lib/team";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import type { WebSocketConnectionStatus } from "@/lib/ws";
-
-const CONNECTION_PROBLEM_GRACE_MS = 1_000;
-
-const OUTAGE_CLOCK_TICK_MS = 1_000;
-
-interface ConnectionProblem {
-  label: string;
-  title: string;
-  details: readonly string[];
-}
 
 function noop(): void {}
 
-function formatOutageDuration(durationMs: number): string {
-  const seconds = Math.max(1, Math.floor(durationMs / 1_000));
-
-  if (seconds < 60) return `${seconds}s`;
-
-  const minutes = Math.floor(seconds / 60);
-
-  if (minutes < 60) return `${minutes}m`;
-
-  const hours = Math.floor(minutes / 60);
-  const remainingMinutes = minutes % 60;
-
-  return remainingMinutes === 0
-    ? `${hours}h`
-    : `${hours}h ${remainingMinutes}m`;
-}
-
-function describeConnectionProblem(
-  status: WebSocketConnectionStatus,
-  since: number,
-  now: number,
-): ConnectionProblem {
-  const server = status.host ?? "the server";
-  const isFirstConnection = status.state === "connecting";
-  const { failedAttempts } = status;
-
-  const elapsed = `${isFirstConnection ? "Trying" : "Disconnected"} for ${formatOutageDuration(now - since)}`;
-
-  if (failedAttempts > 0) {
-    return {
-      label: "Can't connect to the server",
-      title: `Can't connect to ${server}`,
-      details: [
-        elapsed,
-        `${failedAttempts} failed ${failedAttempts === 1 ? "attempt" : "attempts"} · retrying automatically`,
-      ],
-    };
-  }
-
-  return isFirstConnection
-    ? {
-        label: "Connecting…",
-        title: `Connecting to ${server}`,
-        details: [elapsed, "Waiting for the server to respond"],
-      }
-    : {
-        label: "Reconnecting…",
-        title: `Reconnecting to ${server}`,
-        details: [elapsed, "Retrying automatically"],
-      };
-}
-
-function useOutageClock(since: number | null): number {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (since === null) return;
-
-    let timer = 0;
-
-    const tick = () => {
-      const current = Date.now();
-      setNow(current);
-      const untilGraceEnds = since + CONNECTION_PROBLEM_GRACE_MS - current;
-
-      timer = window.setTimeout(
-        tick,
-        untilGraceEnds > 0 ? untilGraceEnds : OUTAGE_CLOCK_TICK_MS,
-      );
-    };
-
-    tick();
-
-    return () => window.clearTimeout(timer);
-  }, [since]);
-
-  return now;
-}
-
 function AppFooterConnection() {
-  const status = useServerConnectionStatus();
-  const since = status.state === "connected" ? null : status.since;
-  const now = useOutageClock(since);
+  const { problem, status } = useConnectionProblem();
   const detailsId = useId();
-
-  const problem =
-    since !== null &&
-    (status.failedAttempts > 0 || now - since >= CONNECTION_PROBLEM_GRACE_MS)
-      ? describeConnectionProblem(status, since, now)
-      : null;
 
   return (
     <>
@@ -352,7 +245,7 @@ function DesktopAppFooter({
             NAV_RAIL_WIDTH_CLASS,
           )}
         >
-          <AppFooterSettingsButton
+          <AccountCornerButton
             isSettingsActive={isSettingsActive}
             settingsToggleRoutePath={settingsToggleRoutePath}
           />
@@ -470,10 +363,8 @@ function DesktopAppFooter({
 }
 
 function StatusBarNotificationBell() {
-  const unseenCount = useUnseenNotificationCount();
-
-  const label =
-    unseenCount > 0 ? `Notifications, ${unseenCount} new` : "Notifications";
+  const { counts, pageOpen, openPage } = useNeedsYou();
+  const label = needsYouBellLabel(counts.total, counts.failed);
 
   return (
     <Tooltip>
@@ -483,17 +374,21 @@ function StatusBarNotificationBell() {
           data-testid="status-bar-notifications"
           {...appCommandTarget("notifications.open")}
           aria-label={label}
+          aria-pressed={pageOpen}
           className={cn(APP_FOOTER_ACTION_CLASS, "relative")}
-          onClick={() => toggleNotificationCenter()}
+          onClick={openPage}
         >
           <Icon name="Bell" className="size-4" />
-          {unseenCount > 0 ? (
+          {counts.total > 0 ? (
             <span
-              data-testid="status-bar-notifications-count"
-              className="pointer-events-none absolute -top-1 -right-1 h-3.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-2xs leading-3.5 font-bold text-primary-foreground tabular-nums"
-            >
-              {unseenCount > 9 ? "9+" : unseenCount}
-            </span>
+              aria-hidden="true"
+              data-testid="status-bar-notifications-dot"
+              data-tone={counts.failed > 0 ? "failed" : "attention"}
+              className={cn(
+                "pointer-events-none absolute top-0.5 right-0.5 size-[7px] rounded-full",
+                counts.failed > 0 ? "bg-destructive" : "bg-warning",
+              )}
+            />
           ) : null}
         </button>
       </TooltipTrigger>

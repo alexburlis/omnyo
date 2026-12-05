@@ -3,9 +3,10 @@ import { ScrollView } from "react-native";
 import Animated, {
   LayoutAnimationConfig,
   LinearTransition,
+  ReduceMotion,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MOBILE_MOTION_MS } from "@/ui";
+import { MOBILE_SPRING_SMOOTH } from "@/ui";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
@@ -41,7 +42,11 @@ export function GroupedScreen({ children, testID }: GroupedScreenProps) {
       >
         <ConnectionBanner />
         <Animated.View
-          layout={LinearTransition.duration(MOBILE_MOTION_MS.base)}
+          layout={LinearTransition.springify()
+            .mass(MOBILE_SPRING_SMOOTH.mass)
+            .stiffness(MOBILE_SPRING_SMOOTH.stiffness)
+            .damping(MOBILE_SPRING_SMOOTH.damping)
+            .reduceMotion(ReduceMotion.System)}
           style={{ flexGrow: 1, gap: CONTENT_GAP }}
         >
           {children}

@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
 import { readClientUsageConsent } from "@/lib/usage-consent";
@@ -1042,6 +1043,11 @@ function SplitPaneCommandHandlers({
 
     return true;
   });
+  useDesktopMenuTitle(
+    "pane.maximize.toggle",
+    maximizedPaneId === null ? "Maximize Pane" : "Restore Pane",
+    isSplitActive,
+  );
   useAppCommandHandler("pane.maximize.toggle", () => {
     if (!isSplitActive) return false;
     toggleMaximizePane(maximizedPaneId ?? layout.focusedPaneId);
@@ -1615,7 +1621,7 @@ function NonThreadPaneContent({
                 isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
                 beginPaneDrag &&
                   cn(
-                    "cursor-grab touch-none select-none",
+                    "touch-none select-none",
                     usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
                   ),
               )}

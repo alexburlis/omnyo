@@ -31,7 +31,6 @@ import { Icon } from "@/components/ui/icon";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { docsRpcContract } from "./server.js";
@@ -1068,6 +1067,15 @@ function InlineDocument({
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const contentRef = useRef<HTMLDivElement>(null);
   const [truncated, setTruncated] = useState(false);
   useEffect(() => {
@@ -1100,7 +1108,7 @@ function InlineDocument({
 
   const copy = async () => {
     if (await experimental_copyToClipboard({ text: state.draft })) {
-      toast.success("Document copied");
+      setCopied(true);
     } else {
       toast.error("Could not copy the document");
     }
@@ -1141,29 +1149,19 @@ function InlineDocument({
     : "";
 
   return (
-    <TooltipProvider delayDuration={200}>
-      <section
-        aria-label={document.title}
-        className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
-      >
-        <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0 font-semibold">Docs</span>
-            <span className="truncate opacity-70">{document.title}</span>
-          </div>
-          {(state.busy || state.saving || asking) && (
-            <span
-              role="status"
-              className="inline-flex size-5 shrink-0 items-center justify-center"
-            >
-              <Icon name="Loading" className="size-3 animate-spin" />
-              <span className="sr-only">Updating document…</span>
-            </span>
-          )}
-          <div
-            className="flex shrink-0 items-center gap-0.5"
-            role="group"
-            aria-label="Document actions"
+    <section
+      aria-label={document.title}
+      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
+    >
+      <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 font-semibold">Docs</span>
+          <span className="truncate opacity-70">{document.title}</span>
+        </div>
+        {(state.busy || state.saving || asking) && (
+          <span
+            role="status"
+            className="inline-flex size-5 shrink-0 items-center justify-center"
           >
             {pending && (
               <>
@@ -1246,76 +1244,160 @@ function InlineDocument({
           </p>
         )}
         <div
-          className="relative"
-          style={openInTab ? { maxHeight: 400, overflow: "clip" } : undefined}
+          className="flex shrink-0 items-center gap-0.5"
+          role="group"
+          aria-label="Document actions"
         >
-          {!state.loaded ? (
-            <DocumentSkeleton />
-          ) : (
+          {pending && (
             <>
-              <div
-                ref={contentRef}
-                data-editing={editing && !truncated}
-                className="min-w-0 data-[editing=true]:bg-muted/10 data-[editing=true]:ring-1 data-[editing=true]:ring-inset data-[editing=true]:ring-ring/50"
-              >
-                {pending && baseMetadata !== candidateMetadata && (
-                  <div className="px-6 pt-4 text-xs">
-                    <p className="mb-2 font-medium">Document metadata</p>
-                    {baseMetadata && (
-                      <pre className="whitespace-pre-wrap bg-diff-removed/10 text-diff-removed">
-                        <del>{baseMetadata}</del>
-                      </pre>
-                    )}
-                    {candidateMetadata && (
-                      <pre className="whitespace-pre-wrap bg-diff-added/10 text-diff-added">
-                        {candidateMetadata}
-                      </pre>
-                    )}
-                  </div>
-                )}
-                <TiptapEditor
-                  initialValue=""
-                  value={state.draft}
-                  onOpenDocument={(path) =>
-                    navigate.toPluginPanel("docs", {
-                      subPath: `${document.vaultId}/${path}`,
-                    })
-                  }
-                  baseMarkdown={pending?.baseContent ?? null}
-                  inline
-                  disabled={state.busy || truncated}
-                  previewBaseUrl={state.previewBaseUrl}
-                  notePath={document.path}
-                  onFocusChange={setEditing}
-                  onFirstRender={() => undefined}
-                  onMarkdownChange={session.edit}
-                  onUpload={async (file) => {
-                    const result = await rpc.call("uploadAttachment", {
-                      vaultId: document.vaultId,
-                      notePath: document.path,
-                      name: file.name,
-                      content: await fileToBase64(file),
-                    });
-
-                    return { markdownPath: result.markdownPath };
-                  }}
-                />
-              </div>
-              {truncated && openInTab && (
-                <button
-                  type="button"
-                  aria-label={`Open ${document.title} in tab`}
-                  className="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={openInTab}
-                >
-                  <span className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background via-background/95 to-transparent" />
-                </button>
-              )}
+              <DocumentAction
+                label="Accept"
+                icon="Check"
+                disabled={state.busy || state.saving || stale}
+                onClick={() => void session.resolve("accept")}
+              />
+              <DocumentAction
+                label="Reject"
+                icon="X"
+                disabled={state.busy}
+                onClick={() => void session.resolve("reject")}
+              />
+            </>
+          )}
+          {undo && !state.dirty && (
+            <DocumentAction
+              label="Undo"
+              icon="ArrowTurnBackward"
+              disabled={state.busy}
+              onClick={() => void session.resolve("undo")}
+            />
+          )}
+          {redo && !state.dirty && (
+            <DocumentAction
+              label="Redo"
+              icon="ArrowTurnForward"
+              disabled={state.busy}
+              onClick={() => void session.resolve("redo")}
+            />
+          )}
+          <DocumentAction
+            label="Ask for changes"
+            icon="MessageSquare"
+            disabled={!state.loaded || state.busy || asking}
+            onClick={() => void ask()}
+          />
+          <DocumentAction
+            label={copied ? "Copied" : "Copy"}
+            icon={copied ? "Check" : "Copy"}
+            disabled={!state.loaded}
+            onClick={() => void copy()}
+          />
+          {openInTab && (
+            <>
+              <span className="mx-1 h-4 border-l border-border" />
+              <DocumentAction
+                label="Open in tab"
+                icon="ExternalLink"
+                onClick={openInTab}
+              />
             </>
           )}
         </div>
-      </section>
-    </TooltipProvider>
+      </header>
+      {(state.error || askError) && (
+        <div
+          className="flex items-center gap-2 px-4 py-2 text-xs text-destructive-text"
+          role="alert"
+        >
+          <span>{state.error || askError}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void (state.dirty ? session.flush() : session.refresh()).catch(
+                () => undefined,
+              )
+            }
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+      {stale && (
+        <p className="px-4 py-2 text-xs text-muted-foreground">
+          This document changed. Ask for an updated proposal before accepting.
+        </p>
+      )}
+      <div
+        className="relative"
+        style={openInTab ? { maxHeight: 400, overflow: "clip" } : undefined}
+      >
+        {!state.loaded ? (
+          <DocumentSkeleton />
+        ) : (
+          <>
+            <div
+              ref={contentRef}
+              data-editing={editing && !truncated}
+              className="min-w-0 data-[editing=true]:bg-muted/10 data-[editing=true]:ring-1 data-[editing=true]:ring-inset data-[editing=true]:ring-ring/50"
+            >
+              {pending && baseMetadata !== candidateMetadata && (
+                <div className="px-6 pt-4 text-xs">
+                  <p className="mb-2 font-medium">Document metadata</p>
+                  {baseMetadata && (
+                    <pre className="whitespace-pre-wrap bg-diff-removed/10 text-diff-removed">
+                      <del>{baseMetadata}</del>
+                    </pre>
+                  )}
+                  {candidateMetadata && (
+                    <pre className="whitespace-pre-wrap bg-diff-added/10 text-diff-added">
+                      {candidateMetadata}
+                    </pre>
+                  )}
+                </div>
+              )}
+              <TiptapEditor
+                initialValue=""
+                value={state.draft}
+                onOpenDocument={(path) =>
+                  navigate.toPluginPanel("docs", {
+                    subPath: `${document.vaultId}/${path}`,
+                  })
+                }
+                baseMarkdown={pending?.baseContent ?? null}
+                inline
+                disabled={state.busy || truncated}
+                previewBaseUrl={state.previewBaseUrl}
+                notePath={document.path}
+                onFocusChange={setEditing}
+                onFirstRender={() => undefined}
+                onMarkdownChange={session.edit}
+                onUpload={async (file) => {
+                  const result = await rpc.call("uploadAttachment", {
+                    vaultId: document.vaultId,
+                    notePath: document.path,
+                    name: file.name,
+                    content: await fileToBase64(file),
+                  });
+
+                  return { markdownPath: result.markdownPath };
+                }}
+              />
+            </div>
+            {truncated && openInTab && (
+              <button
+                type="button"
+                aria-label={`Open ${document.title} in tab`}
+                className="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={openInTab}
+              >
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background via-background/95 to-transparent" />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -2474,8 +2556,6 @@ function NotesWorkspace({
       if (filePath === path) {
         navigateTo(activeVaultId, true);
       }
-
-      toast.success(`Deleted ${path}`);
     } catch (error) {
       toast.error(`Could not delete ${path}: ${errorMessage(error)}`);
     }
@@ -2508,7 +2588,6 @@ function NotesWorkspace({
       : fileName;
 
     try {
-      let orderPreserved = true;
       await rpc.call("movePath", {
         vaultId: activeVaultId,
         from: sourcePath,
@@ -2523,7 +2602,6 @@ function NotesWorkspace({
             paths: targetOrder,
           });
         } catch (error) {
-          orderPreserved = false;
           toast.error(
             `Moved ${fileName}, but could not preserve its drop position: ${errorMessage(error)}`,
           );
@@ -2534,14 +2612,6 @@ function NotesWorkspace({
       refresh();
 
       if (filePath === sourcePath) open(destinationPath, true);
-
-      if (orderPreserved) {
-        toast.success(
-          targetFolder
-            ? `Moved ${fileName} to ${targetFolder}`
-            : `Moved ${fileName} to the top level`,
-        );
-      }
     } catch (error) {
       toast.error(`Could not move ${fileName}: ${errorMessage(error)}`);
     }

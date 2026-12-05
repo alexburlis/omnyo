@@ -39,8 +39,18 @@ Read the installed SDK declarations for the exact current signatures.
   own checkout branch control with `experimental_useBranches`
 - `experimental_useThreadGit` — the hosting thread's branch, changes, commits
   and pull request, with Omnyo's own commit, merge, file-open and diff actions
+- `experimental_useScope` — the selected project, or null for All projects
+- `experimental_usePaneContentDrag(options)` returns `ExperimentalPaneContentDrag`
+  for a card or row linking to a panel registered by the same plugin. Pass
+  `ExperimentalPaneContentDragOptions` with `panelPath`, optional `subPath`,
+  and the human-readable `title`. Attach `onPointerDown` to the drag handle.
+  When `canOpenBeside` is true, call `openBeside()` on Command-click or from
+  a menu item labelled with `openBesideLabel`.
+- `experimental_useThreadInspector` — the current pane’s inspector open state and active tab
 - `experimental_ThreadMergeBasePicker` — Omnyo's merge base branch picker for the
   hosting thread
+- `experimental_parseMcpElicitation` — validate a value against the MCP elicitation contract
+- `experimental_validateMcpFormContent` — validate answers against the parsed form fields
 - `experimental_SourceCode`
 - `experimental_Diff`
 - `useRpc`
@@ -176,6 +186,14 @@ Read the installed SDK declarations for the exact current signatures.
 - `ExperimentalSidebarFooterDisclosureProps`
 - `PluginThreadListProps`
 - `PluginThreadHeaderActionProps`
+- `ExperimentalThreadInspectorState`
+- `ExperimentalProjectScope`
+- `ExperimentalNeedsYouItem`
+- `ExperimentalNeedsYouKind`
+- `ExperimentalNeedsYouSpace`
+- `ExperimentalNeedsYouSourceRegistration`
+- `ExperimentalShortcutKeyEvent` — the key, code, Alt and Shift fields used to match an app shortcut
+- `ExperimentalThreadInfoSectionRegistration`
 - `ExperimentalThreadGit` — `loading`, or `ready` with branch, working tree,
   comparison, pull request and actions; read with `experimental_useThreadGit`
 - `ExperimentalThreadGitChanges`

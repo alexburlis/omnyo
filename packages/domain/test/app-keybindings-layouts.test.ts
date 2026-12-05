@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   matchesAppShortcut,
+  SPACE_OPEN_APP_COMMAND_IDS,
   normalizeAppShortcutInputKey,
   type AppShortcut,
   type AppShortcutInput,
 } from "../src/app-keybindings.js";
+import { DEFAULT_APP_KEYBINDINGS } from "../src/default-app-keybindings.js";
 
 function shortcut(key: string, modifiers: Partial<AppShortcut> = {}) {
   return {
@@ -219,5 +221,54 @@ describe("app shortcut keys across keyboard layouts", () => {
         true,
       ),
     ).toBe(false);
+  });
+
+  it("gives the four spaces and Tools distinct macOS desktop shortcuts", () => {
+    const commands = [...SPACE_OPEN_APP_COMMAND_IDS, "tools.open"];
+
+    const bindings = DEFAULT_APP_KEYBINDINGS.filter((entry) =>
+      commands.includes(entry.command),
+    );
+
+    expect(bindings.map((entry) => entry.command)).toEqual(commands);
+
+    bindings.forEach((entry, index) => {
+      const isSpace = index < SPACE_OPEN_APP_COMMAND_IDS.length;
+      expect(entry.desktopOnly).toBe(true);
+      expect(entry.when.all).toContain("macPlatform");
+      expect(entry.shortcut).toEqual(
+        shortcut(isSpace ? String(index + 1) : "l", {
+          mod: true,
+          alt: isSpace,
+          shift: !isSpace,
+        }),
+      );
+
+      const sameShortcut = DEFAULT_APP_KEYBINDINGS.filter(
+        (other) =>
+          JSON.stringify(other.shortcut) === JSON.stringify(entry.shortcut),
+      );
+
+      expect(sameShortcut).toEqual([entry]);
+    });
+  });
+
+  it("keeps macOS Cmd+ArrowUp/ArrowDown out of focused editable inputs for caret navigation", () => {
+    const macBindings = DEFAULT_APP_KEYBINDINGS.filter(
+      (entry) =>
+        (entry.command === "thread.previous" ||
+          entry.command === "thread.next") &&
+        (entry.shortcut?.key === "ArrowUp" ||
+          entry.shortcut?.key === "ArrowDown"),
+    );
+
+    expect(macBindings).toHaveLength(2);
+
+    for (const entry of macBindings) {
+      expect(entry.when.all).toContain("mainSurface");
+      expect(entry.when.all).toContain("macPlatform");
+      expect(entry.when.none).toContain("modalOpen");
+      expect(entry.when.none).toContain("editableFocus");
+    }
   });
 });

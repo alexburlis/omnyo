@@ -1,3 +1,6 @@
+import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
+import { readSystemAccent } from "./desktop-system-accent.js";
+import type { OmnyoDesktopWindowState } from "@omnyo/desktop-contract";
 import { ipcMain, type BrowserWindow } from "electron";
 import { escapeHtmlText } from "@omnyo/domain/text-utils";
 import {
@@ -91,6 +94,7 @@ interface RenderExistingServerDialogHtmlArgs {
 
 export function renderExistingServerDialogHtml(
   args: RenderExistingServerDialogHtmlArgs,
+  accent: OmnyoDesktopWindowState["systemAccent"] = null,
 ): string {
   const rows = buildDetailRows({
     details: args.details,
@@ -128,6 +132,7 @@ export function renderExistingServerDialogHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <title>Omnyo is already running</title>
   <style>
+    ${desktopDialogAccentCss(accent)}
 ${DESKTOP_DIALOG_BASE_CSS}
 
     .details {
@@ -166,9 +171,9 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     button[data-choice="connect"] {
-      background: AccentColor;
-      border-color: AccentColor;
-      color: AccentColorText;
+      background: var(--dialog-accent);
+      border-color: var(--dialog-accent);
+      color: var(--dialog-accent-text);
     }
   </style>
 </head>
@@ -201,11 +206,14 @@ export function openExistingServerDialog(
   return runDesktopModalDialog<ExistingServerDialogChoice>({
     dialogWindow,
     closedResult: "quit",
-    html: renderExistingServerDialogHtml({
-      details: args.details,
-      now: new Date(),
-      serverUrl: args.serverUrl,
-    }),
+    html: renderExistingServerDialogHtml(
+      {
+        details: args.details,
+        now: new Date(),
+        serverUrl: args.serverUrl,
+      },
+      readSystemAccent(),
+    ),
     setup(finish) {
       function handleChoose(
         event: { sender: { id: number } },

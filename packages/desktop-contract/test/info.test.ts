@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { omnyoDesktopInfoSchema } from "../src/info.js";
+import {
+  omnyoDesktopWindowStateSchema,
+  omnyoDesktopInfoSchema,
+} from "../src/info.js";
 
 const baseInfo = {
   lastCheckedAt: null,
@@ -51,6 +54,34 @@ describe("omnyoDesktopInfoSchema", () => {
       omnyoDesktopInfoSchema.safeParse({
         ...baseInfo,
         platform: "win32",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("desktop window state", () => {
+  it("accepts focus and normalized accent fields", () => {
+    expect(
+      omnyoDesktopWindowStateSchema.safeParse({
+        isFullScreen: false,
+        isFocused: true,
+        systemAccent: { accent: "#0a84ff", selection: "#123abc" },
+      }).success,
+    ).toBe(true);
+    expect(
+      omnyoDesktopWindowStateSchema.safeParse({
+        isFullScreen: false,
+        isFocused: false,
+        systemAccent: null,
+      }).success,
+    ).toBe(true);
+  });
+  it("rejects non-hex native accents", () => {
+    expect(
+      omnyoDesktopWindowStateSchema.safeParse({
+        isFullScreen: false,
+        isFocused: true,
+        systemAccent: { accent: "blue", selection: "#123abc" },
       }).success,
     ).toBe(false);
   });

@@ -30,7 +30,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -410,21 +409,19 @@ export function TasksSidebar({
                       {preset.name}
                     </span>
                     {preset.environmentKind === "new-worktree" ? (
-                      <TooltipProvider delayDuration={300}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span
-                              aria-label="Starts each agent in a new worktree"
-                              className="flex shrink-0 text-subtle-foreground"
-                            >
-                              <Icon name="GitBranch" className="size-3" />
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent side="left">
-                            Starts each agent in a new worktree
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span
+                            aria-label="Starts each agent in a new worktree"
+                            className="flex shrink-0 text-subtle-foreground"
+                          >
+                            <Icon name="GitBranch" className="size-3" />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="left">
+                          Starts each agent in a new worktree
+                        </TooltipContent>
+                      </Tooltip>
                     ) : null}
                   </SidebarRow>
                 ))}

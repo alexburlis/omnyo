@@ -38,6 +38,8 @@ export function makePluginRegistrationSet(
     sidebarFooterActions: [],
     threadLists: [],
     threadHeaderActions: [],
+    threadInfoSections: [],
+    needsYouSources: [],
     threadViews: [],
     threadActions: [],
     browserToolbarActions: [],

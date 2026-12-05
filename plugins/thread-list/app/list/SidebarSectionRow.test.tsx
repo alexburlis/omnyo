@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import type { ContextType } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
+import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getCollapsedChildActivity,
@@ -72,7 +76,7 @@ describe("SidebarSectionRow", () => {
       label.compareDocumentPosition(disclosure) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
-    expect(row?.style.paddingLeft).toBe("32px");
+    expect(row?.style.paddingLeft).toBe("28px");
     expect(row?.classList.contains(SIDEBAR_GROUP_TEXT_CLASS)).toBe(true);
 
     for (const token of SIDEBAR_CONTROL_STATE_CLASS.split(" ")) {
@@ -198,4 +202,56 @@ describe("SidebarSectionRow", () => {
 
     expect(document.querySelector("[data-thread-status-glyph]")).toBeNull();
   });
+});
+
+it("collects actual section row context actions using the context surface", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const onRename = vi.fn();
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "item", label: "Rename" }),
+        expect.objectContaining({ type: "item", label: "Remove" }),
+      ]),
+    );
+
+    return (
+      items.find((item) => item.type === "item" && item.label === "Rename")
+        ?.id ?? null
+    );
+  });
+
+  renderSlot(
+    {
+      component: () => (
+        <TooltipProvider>
+          <NativeMenuBridgeContext.Provider
+            value={{ show, reportError, navigate: vi.fn() }}
+          >
+            <CompactViewportOverrideProvider isCompactViewport={false}>
+              <SidebarSectionRow
+                name="Native section"
+                label="Native section"
+                depth={0}
+                activity={NO_COLLAPSED_CHILD_ACTIVITY}
+                isCollapsed={false}
+                onToggleCollapsed={() => {}}
+                onRename={onRename}
+                onRemove={() => {}}
+              />
+            </CompactViewportOverrideProvider>
+          </NativeMenuBridgeContext.Provider>
+        </TooltipProvider>
+      ),
+    },
+    {},
+  );
+  fireEvent.contextMenu(screen.getByText("Native section"));
+  await waitFor(() => expect(onRename).toHaveBeenCalledOnce());
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

@@ -11,6 +11,8 @@ import {
   listAutomationsInputSchema,
   projectAutomationInputSchema,
   runAutomationInputSchema,
+  threadAutomationSchedulesInputSchema,
+  threadAutomationSchedulesSchema,
   updateAutomationInputSchema,
 } from "./rpc-types.js";
 import { z } from "zod";
@@ -25,6 +27,10 @@ export const automationRpcContract = defineRpcContract({
   automations_list: {
     input: listAutomationsInputSchema,
     output: automationListResponseSchema,
+  },
+  automations_threadSchedules: {
+    input: threadAutomationSchedulesInputSchema,
+    output: threadAutomationSchedulesSchema,
   },
   automations_get: {
     input: projectAutomationInputSchema,
@@ -67,6 +73,11 @@ export function createRpcHandlers(service: AutomationService) {
     },
     automations_list(input: z.output<typeof listAutomationsInputSchema>) {
       return service.list(input);
+    },
+    automations_threadSchedules(
+      input: z.output<typeof threadAutomationSchedulesInputSchema>,
+    ) {
+      return service.threadSchedules(input);
     },
     automations_get(input: z.output<typeof projectAutomationInputSchema>) {
       return service.get(input);

@@ -10,7 +10,8 @@ import {
 import { createPortal } from "react-dom";
 import type { ExperimentalThreadCompanionPlacement } from "@omnyo/plugin-sdk";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { useWindowTitleBarSlots } from "@/components/layout/window-title-bar-slots";
+import { useAtomValue } from "jotai";
+import { chatWidthPreferenceAtom } from "@/lib/chat-width-preference";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import {
   usePluginSlots,
@@ -44,6 +45,7 @@ function companionKey(slot: ExperimentalThreadCompanionSlot): string {
 }
 
 interface ThreadCompanionPaneSlots {
+  setToolbarSlot: (element: HTMLElement | null) => void;
   setAsideSlot: (element: HTMLElement | null) => void;
   setInlineSlot: (element: HTMLElement | null) => void;
   reportPaneWidth: (width: number) => void;
@@ -65,7 +67,12 @@ export function ThreadCompanionHost({
 }) {
   const { threadCompanions } = usePluginSlots();
   const compact = useIsCompactViewport();
-  const companionToolbar = useWindowTitleBarSlots()?.companionToolbar ?? null;
+  const chatWidth = useAtomValue(chatWidthPreferenceAtom);
+
+  const [companionToolbar, setCompanionToolbar] = useState<HTMLElement | null>(
+    null,
+  );
+
   const [asideSlot, setAsideSlot] = useState<HTMLElement | null>(null);
   const [inlineSlot, setInlineSlot] = useState<HTMLElement | null>(null);
   const [asideFits, setAsideFits] = useState(false);
@@ -74,10 +81,13 @@ export function ThreadCompanionHost({
     () => ({
       setAsideSlot,
       setInlineSlot,
+      setToolbarSlot: setCompanionToolbar,
       reportPaneWidth: (width) =>
-        setAsideFits((previous) => asideFitsBesideChat(width, previous)),
+        setAsideFits((previous) =>
+          asideFitsBesideChat(width, previous, chatWidth),
+        ),
     }),
-    [],
+    [chatWidth],
   );
 
   const targets = useMemo<PlacementTargets>(
@@ -195,6 +205,20 @@ function ThreadCompanionInstance({
       />
     </PluginSlotMount>,
     container,
+  );
+}
+
+export function ThreadCompanionToolbarSlot() {
+  const slots = useContext(ThreadCompanionPaneSlotsContext);
+
+  if (!slots) return null;
+
+  return (
+    <div
+      ref={slots.setToolbarSlot}
+      data-thread-companion-toolbar=""
+      className="flex min-w-0 max-w-80 items-center gap-2 empty:hidden"
+    />
   );
 }
 

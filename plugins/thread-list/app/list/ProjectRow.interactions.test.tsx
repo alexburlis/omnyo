@@ -8,10 +8,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ContextType, ReactNode } from "react";
 import { toast } from "sonner";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarRenameProvider } from "../rows/SidebarInlineRename.js";
 import { Provider, createStore } from "jotai";
@@ -100,25 +101,31 @@ function makeSectionDnd(
   };
 }
 
+type NativeBridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
 interface HarnessProps {
+  nativeBridge?: NativeBridge | null;
   children: ReactNode;
   store: ReturnType<typeof createStore>;
 }
 
-function Harness({ children, store }: HarnessProps) {
+function Harness({ children, store, nativeBridge = null }: HarnessProps) {
   return (
     <TooltipProvider>
-      <SidebarDraftPresenceSync />
-      <Provider store={store}>
-        <ThreadRowNavigationProvider>
-          <SidebarRenameProvider>{children}</SidebarRenameProvider>
-        </ThreadRowNavigationProvider>
-      </Provider>
+      <NativeMenuBridgeContext.Provider value={nativeBridge}>
+        <SidebarDraftPresenceSync />
+        <Provider store={store}>
+          <ThreadRowNavigationProvider>
+            <SidebarRenameProvider>{children}</SidebarRenameProvider>
+          </ThreadRowNavigationProvider>
+        </Provider>
+      </NativeMenuBridgeContext.Provider>
     </TooltipProvider>
   );
 }
 
 interface RenderTreeOptions {
+  nativeBridge?: NativeBridge;
   threads?: readonly SidebarThread[];
   draftThreadIds?: readonly string[];
   sdk?: PluginSdkTestFakes;
@@ -127,11 +134,17 @@ interface RenderTreeOptions {
 
 function renderTree(
   children: ReactNode,
-  { threads = [], draftThreadIds = [], sdk, store }: RenderTreeOptions = {},
+  {
+    threads = [],
+    draftThreadIds = [],
+    sdk,
+    store,
+    nativeBridge,
+  }: RenderTreeOptions = {},
 ): RenderedSlot {
   return renderSlot(
     { component: Harness },
-    { children, store: store ?? createStore() },
+    { children, store: store ?? createStore(), nativeBridge },
     {
       sidebarThreads: {
         threads,
@@ -570,7 +583,7 @@ describe("ProjectRow interactions", () => {
     expect(
       threadLink?.closest<HTMLElement>(".omnyo-sidebar-hover-actions-row")
         ?.style.paddingLeft,
-    ).toBe("8px");
+    ).toBe("4px");
     expect(projectGroup?.getAttribute("data-sidebar-project-id")).toBe(
       "proj_test",
     );
@@ -621,12 +634,12 @@ describe("ProjectRow interactions", () => {
     expect(
       container.querySelector('[data-sidebar-thread-id="thr_parent"]'),
     ).not.toBeNull();
-    expect(header?.style.paddingLeft).toBe("32px");
-    expect(guide?.style.left).toBe("40px");
+    expect(header?.style.paddingLeft).toBe("28px");
+    expect(guide?.style.left).toBe("36px");
     expect(
       child?.closest<HTMLElement>(".omnyo-sidebar-hover-actions-row")?.style
         .paddingLeft,
-    ).toBe("56px");
+    ).toBe("52px");
   });
 
   it("shows server Working for a collapsed environment with workflow activity", () => {
@@ -1368,4 +1381,49 @@ describe("environment creation placement", () => {
       ]);
     },
   );
+});
+
+describe("native environment group actions", () => {
+  afterEach(cleanup);
+
+  it("collects the actual environment header and archives its environment", async () => {
+    const reportError = vi.fn();
+
+    const show = vi.fn<NativeBridge["show"]>(async ({ items }) => {
+      expect(items).toEqual([
+        expect.objectContaining({ type: "item", label: "Rename" }),
+        expect.objectContaining({
+          type: "item",
+          label: "Archive",
+          enabled: true,
+        }),
+      ]);
+
+      return (
+        items.find((item) => item.type === "item" && item.label === "Archive")
+          ?.id ?? null
+      );
+    });
+
+    const { experimental_environmentArchiveCalls } = renderProjectRow(
+      vi.fn(),
+      { status: "ready", threads: ENVIRONMENT_THREADS },
+      false,
+      new Set(),
+      false,
+      { nativeBridge: { show, reportError, navigate: vi.fn() } },
+    );
+
+    fireEvent.contextMenu(
+      screen.getByRole("button", {
+        name: "Collapse Feature workspace threads",
+      }),
+    );
+    await waitFor(() =>
+      expect(experimental_environmentArchiveCalls).toEqual(["env_test"]),
+    );
+    expect(show).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
 });

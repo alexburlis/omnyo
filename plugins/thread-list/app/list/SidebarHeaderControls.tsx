@@ -19,6 +19,11 @@ import {
   SidebarRowControls,
 } from "../rows/SidebarRowControls.js";
 import { SIDEBAR_CONTROL_BUTTON_CLASS } from "@/components/ui/sidebar-row-classes";
+import {
+  ActionMenuItem,
+  ActionMenuSeparator,
+  type ActionMenuSurface,
+} from "@/components/ui/action-menu-items";
 import { ThreadListVisibilityMenuItems } from "./ThreadListVisibility.js";
 import { SidebarHeaderMenuContents } from "./SidebarViewItems.js";
 
@@ -143,8 +148,8 @@ export function SidebarSectionMenuItems({
           <ActionMenuSeparator surface={surface} />
           <ActionMenuItem
             surface={surface}
-            variant="destructive"
             icon="Trash2"
+            variant="destructive"
             onSelect={onRemove}
           >
             Remove

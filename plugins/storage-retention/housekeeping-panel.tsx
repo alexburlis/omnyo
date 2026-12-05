@@ -142,7 +142,10 @@ export function HousekeepingPanel({
       {open && (
         <div className="space-y-3">
           {error !== null && (
-            <div role="alert" className="space-y-2 text-sm text-destructive-text">
+            <div
+              role="alert"
+              className="space-y-2 text-sm text-destructive-text"
+            >
               <p>{error}</p>
               <Button
                 variant="outline"

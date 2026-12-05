@@ -46,6 +46,9 @@
   color: var(--foreground);
   text-align: start;
   cursor: zoom-in;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-overview-group:is(:hover, :focus-visible) {
   border-color: var(--ring);
@@ -232,6 +235,9 @@
 ):hover {
   background: var(--accent);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-quiet-button {
   display: inline-flex;
@@ -252,6 +258,9 @@
 .cnv-project-quiet-button[aria-expanded="true"] {
   background: var(--surface-selected, var(--secondary));
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--muted-foreground-on-fill);
 }
 .cnv-project-primary-button {
   display: inline-flex;
@@ -270,6 +279,9 @@
 }
 .cnv-project-primary-button:hover:not(:disabled) {
   background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-primary-button:disabled {
   opacity: 0.5;
@@ -296,6 +308,9 @@
   transition:
     border-color var(--motion-duration-fast, 150ms) ease,
     box-shadow var(--motion-duration-fast, 150ms) ease;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-section[data-selected="true"] {
   border-color: color-mix(in oklab, var(--ring) 70%, transparent);
@@ -332,6 +347,9 @@
 }
 .cnv-project-section-title:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-section > header > .cnv-project-icon-button {
   opacity: 0.7;
@@ -349,9 +367,12 @@
   padding: 0 8px;
   border-radius: 999px;
   background: var(--muted);
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   font-size: var(--text-xs);
   white-space: nowrap;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-badge .cnv-project-icon {
   width: 12px;
@@ -360,6 +381,9 @@
 .cnv-project-badge[data-tone="attention"] {
   background: var(--surface-attention);
   color: var(--warning-text);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-section[data-atlas="true"] > header {
   visibility: hidden;
@@ -422,9 +446,12 @@
 .cnv-project-toast[data-tone="destructive"] {
   border-color: var(--surface-destructive-border, var(--destructive));
   background: var(--surface-destructive, var(--material-raised, var(--popover, var(--card))));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-toast[data-tone="destructive"] > .cnv-project-icon {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .cnv-project-toast:not(:has(button)) {
   padding-right: 14px;
@@ -444,6 +471,9 @@
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-toast-action .cnv-project-icon {
   width: 13px;
@@ -451,6 +481,9 @@
 }
 .cnv-project-toast-action:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 @keyframes cnv-project-rise {
   from {
@@ -505,7 +538,10 @@
   padding: 0 10px;
   border-radius: 9px;
   background: var(--surface-recessed, var(--muted));
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-search:focus-within {
   outline: 2px solid var(--ring);
@@ -548,10 +584,16 @@
 }
 .cnv-project-row:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-row[data-current="true"],
 [aria-selected="true"] > .cnv-project-row {
   background: var(--surface-selected, var(--secondary));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--muted-foreground-on-fill);
 }
 .cnv-project-row[data-static] {
   cursor: default;
@@ -715,10 +757,13 @@
 .cnv-project-menu-item:focus-visible {
   outline: none;
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-menu-item[data-tone="destructive"],
 .cnv-project-menu-item[data-tone="destructive"] > .cnv-project-icon {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .cnv-project-section-tools {
   top: 12px;
@@ -806,6 +851,9 @@
 }
 .cnv-project-journal-list > li:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-journal-list > li[data-state="undone"] .cnv-project-journal-text > span:first-child {
   color: var(--muted-foreground);
@@ -904,6 +952,9 @@
 }
 .cnv-project-exit:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-project-chat-layer {
@@ -960,6 +1011,9 @@
 }
 .cnv-project-chat-target:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-chat-target > .cnv-project-icon {
   width: 14px;
@@ -1081,11 +1135,14 @@
   border: 0;
   border-radius: 999px;
   background: var(--surface-recessed, var(--muted));
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   cursor: pointer;
   transition:
     background var(--motion-duration-fast, 150ms) ease,
     color var(--motion-duration-fast, 150ms) ease;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-chat-field:hover .cnv-project-chat-expand,
 .cnv-project-chat-expand:focus-visible {
@@ -1116,8 +1173,11 @@
   border: 1px solid var(--surface-destructive-border, var(--destructive));
   border-radius: 10px;
   background: var(--surface-destructive, var(--material-raised, var(--popover, var(--card))));
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
   font-size: var(--text-xs);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-project-chat-card {
@@ -1276,6 +1336,9 @@ button.cnv-project-chat-card {
   padding: 2px;
   border-radius: 10px;
   background: var(--surface-recessed, var(--muted));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cnv-project-segmented > button {
   flex: 1;

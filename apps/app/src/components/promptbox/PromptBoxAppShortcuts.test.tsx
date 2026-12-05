@@ -281,4 +281,31 @@ describe("prompt editor app shortcuts", () => {
     expect(testState.calls).toEqual([]);
     expect(event.defaultPrevented).toBe(false);
   });
+
+  it.each(["ArrowUp", "ArrowDown"])(
+    "does not intercept macOS Cmd+%s when editableFocus is excluded in default mac bindings",
+    async (key) => {
+      const { DEFAULT_APP_KEYBINDINGS } = await import("@omnyo/domain");
+
+      const macBinding = DEFAULT_APP_KEYBINDINGS.find(
+        (b) =>
+          (b.command === "thread.previous" || b.command === "thread.next") &&
+          b.shortcut?.key === key,
+      );
+
+      expect(macBinding).toBeDefined();
+      expect(macBinding?.when.none).toContain("editableFocus");
+
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      const editor = renderComposer(<ThreadNavigationHandlers />);
+
+      const event = pressInEditor(editor, {
+        key,
+        metaKey: true,
+      });
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(testState.calls).toEqual([]);
+    },
+  );
 });

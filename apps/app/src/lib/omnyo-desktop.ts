@@ -17,7 +17,7 @@ export const BROWSER_COLLAPSED_HEADER_RESERVE_CLASS =
   "pl-[32px] max-md:pointer-coarse:pl-[40px]";
 
 export const MACOS_WINDOW_DRAG_CLASS =
-  "select-none [app-region:drag] [-webkit-app-region:drag]";
+  "omnyo-window-drag select-none [app-region:drag] [-webkit-app-region:drag]";
 
 export const MACOS_APP_REGION_NO_DRAG_CLASS =
   "[app-region:no-drag] [-webkit-app-region:no-drag]";
@@ -37,6 +37,8 @@ type OmnyoDesktopInfoResult = OmnyoDesktopApi | null;
 
 export const DEFAULT_DESKTOP_WINDOW_STATE: OmnyoDesktopWindowState = {
   isFullScreen: false,
+  isFocused: true,
+  systemAccent: null,
 };
 
 export function getOmnyoDesktopInfo(): OmnyoDesktopInfoResult {
@@ -58,7 +60,7 @@ export function shouldReserveMacosTrafficLights({
   windowState,
 }: {
   desktopInfo: OmnyoDesktopInfoResult;
-  windowState: OmnyoDesktopWindowState;
+  windowState: Pick<OmnyoDesktopWindowState, "isFullScreen">;
 }): boolean {
   return shouldUseMacosDesktopChrome(desktopInfo) && !windowState.isFullScreen;
 }

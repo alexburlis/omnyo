@@ -4,10 +4,12 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderInDom,
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   installTestPluginRuntime,
   renderSlot,
@@ -20,6 +22,10 @@ import type {
 } from "./rpc-types.js";
 
 installTestPluginRuntime();
+
+function render(ui: ReactNode) {
+  return renderInDom(ui, { wrapper: TooltipProvider });
+}
 
 function focusWithKeyboard(element: HTMLElement): void {
   fireEvent.keyDown(element.ownerDocument.body, { key: "Tab" });

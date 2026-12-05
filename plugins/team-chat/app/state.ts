@@ -1,4 +1,5 @@
 import type { TeamChatRole } from "../contract-shared";
+import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import {
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import {
   experimental_useAppNavigate,
+  experimental_useScope,
   usePluginResource,
   useRealtime,
   useRealtimeConnectionState,
@@ -36,11 +38,7 @@ import {
   type TeamChatRpcClient,
 } from "./store";
 
-export type {
-  ChatRealtimeEvent,
-  DerivedBootstrapIndexes,
-  TeamChatRpcClient,
-};
+export type { ChatRealtimeEvent, DerivedBootstrapIndexes, TeamChatRpcClient };
 
 export {
   applyMessageDeleteOptimistic,
@@ -156,9 +154,7 @@ export function useTeamChatBootstrap() {
       const initialChannelId = getLastVisitedChannelId();
       const data = await rpc.call("bootstrap", { initialChannelId });
 
-      store.syncFromResource(data, false, null, () =>
-        invalidateRef.current(),
-      );
+      store.syncFromResource(data, false, null, () => invalidateRef.current());
 
       if (data.onlineUserIds) {
         setOnlineUserIds(data.onlineUserIds);
@@ -418,21 +414,55 @@ export function TeamChatRealtimeOverlay() {
   return null;
 }
 
+export function teamChatBadge(
+  data: Pick<
+    TeamChatBootstrap,
+    "mentionOrDmUnreadCount" | "totalThreadUnreadCount" | "totalUnreadCount"
+  >,
+): ExperimentalPluginNavPanelBadge {
+  return {
+    count:
+      data.mentionOrDmUnreadCount > 0
+        ? data.mentionOrDmUnreadCount
+        : data.totalUnreadCount,
+    tone: data.mentionOrDmUnreadCount > 0 ? "attention" : "info",
+    label: `${data.mentionOrDmUnreadCount} mentions and direct messages · ${data.totalThreadUnreadCount} unread thread replies · ${data.totalUnreadCount} unread messages`,
+  };
+}
+
 export function useTeamChatBadge() {
   const bootstrapState = useTeamChatBootstrap();
+  const { projectId } = experimental_useScope();
   const data = bootstrapState.data;
 
   if (!data) return null;
 
-  const urgentCount = data.mentionOrDmUnreadCount + data.totalThreadUnreadCount;
+  return projectId === null
+    ? teamChatBadge(data)
+    : scopedTeamChatBadge(data, projectId);
+}
 
-  if (urgentCount > 0) {
-    return { count: urgentCount };
+export function scopedTeamChatBadge(
+  data: Pick<TeamChatBootstrap, "channels">,
+  projectId: string,
+): ExperimentalPluginNavPanelBadge {
+  let mentions = 0;
+  let unread = 0;
+
+  for (const channel of data.channels) {
+    if (
+      channel.muted ||
+      (channel.kind !== "dm" && channel.projectId !== projectId)
+    )
+      continue;
+    unread += channel.unreadCount;
+    mentions +=
+      channel.kind === "dm" ? channel.unreadCount : channel.mentionUnreadCount;
   }
 
-  if (data.totalUnreadCount > 0) {
-    return { dot: true };
-  }
-
-  return null;
+  return {
+    count: mentions > 0 ? mentions : unread,
+    tone: mentions > 0 ? "attention" : "info",
+    label: `${mentions} mentions and direct messages · ${unread} unread messages`,
+  };
 }

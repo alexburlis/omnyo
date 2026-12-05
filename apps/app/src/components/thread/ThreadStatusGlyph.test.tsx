@@ -57,7 +57,7 @@ describe("ThreadStatusGlyph", () => {
   it.each([
     ["running", "inline-flex"],
     ["success", SIDEBAR_SUCCESS_STATUS_COLOR_CLASS],
-    ["error", "text-destructive"],
+    ["error", "text-destructive-text"],
   ] as const)("draws a %s row status with its tone", (tone, className) => {
     render(
       <ThreadStatusGlyph

@@ -124,6 +124,17 @@ export function openNotificationCenter(focusedId: string | null = null): void {
   emit();
 }
 
+export function consumeNotificationCenterRequest(
+  request: NotificationCenterState,
+): boolean {
+  if (!request.open || centerState !== request) return false;
+
+  centerState = CLOSED_STATE;
+  emit();
+
+  return true;
+}
+
 export function closeNotificationCenter(): void {
   if (!centerState.open && centerState.focusedId === null) {
     return;

@@ -7,6 +7,7 @@ import {
   scopePluginPortalComponents,
 } from "./plugin-portal-retention";
 import { preload } from "react-dom";
+import * as nativePresentation from "@omnyo/shared-ui/native-presentation-context";
 import * as questionFormHost from "@omnyo/shared-ui/question-form-host";
 import * as voiceInputTextarea from "@omnyo/shared-ui/voice-input-textarea";
 import * as react from "react";
@@ -243,6 +244,7 @@ interface OmnyoPluginRuntime {
   tailwindMerge: unknown;
   classVarianceAuthority: unknown;
   sharedUiIcon: unknown;
+  nativePresentation: typeof nativePresentation;
   questionFormHost: typeof questionFormHost;
   voiceInputTextarea: typeof voiceInputTextarea;
   zod: unknown;
@@ -290,6 +292,7 @@ export function installPluginRuntime(): void {
     tailwindMerge,
     classVarianceAuthority,
     sharedUiIcon,
+    nativePresentation,
     questionFormHost,
     voiceInputTextarea,
     zod,
@@ -1392,9 +1395,7 @@ export function activatePluginDeferredSurface(
   if (!added || bootPromise === null) return;
 
   void bootPromise
-    .then(() =>
-      reconcileDeferredSurface(surface, state, browserReconcileDeps),
-    )
+    .then(() => reconcileDeferredSurface(surface, state, browserReconcileDeps))
     .catch((error: unknown) => {
       console.warn(
         `plugin deferred surface load failed: ${error instanceof Error ? error.message : String(error)}`,

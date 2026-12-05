@@ -6,16 +6,44 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import {
+  StrictMode,
+  type ComponentProps,
+  type ComponentType,
+  type ContextType,
+  type ReactNode,
+} from "react";
 import { DOMParser as ProseMirrorDOMParser } from "@tiptap/pm/model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadPluginApp,
-  renderSlot,
+  renderSlot as renderSlotInDom,
   type RenderSlotOptions,
 } from "@omnyo/plugin-sdk/testing/app";
 
+import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
 const app = await loadPluginApp(() => import("./app"));
+
+function renderSlot<Props extends object>(
+  registration: { component: ComponentType<Props> },
+  props: Props,
+  options?: RenderSlotOptions,
+) {
+  const Component = registration.component;
+
+  const slot = renderSlotInDom(
+    { component: TooltipProvider },
+    { children: <Component {...props} /> },
+    options,
+  );
+
+  const rerender = (ui: ReactNode) =>
+    slot.rerender(<TooltipProvider>{ui}</TooltipProvider>);
+
+  return { ...slot, rerender, lifecycle: { ...slot.lifecycle, rerender } };
+}
 
 const docsRegistration = app.navPanels[0]!;
 
@@ -2222,4 +2250,64 @@ describe("Docs nav panel", () => {
     expect(slot.queryByPlaceholderText("Search this vault")).toBeNull();
     slot.getByText("Roadmap");
   });
+});
+
+it("collects the actual Docs file list menu and deletes through its existing RPC", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(items).toEqual([
+      expect.objectContaining({ type: "item", label: "Delete", enabled: true }),
+    ]);
+
+    return items[0]?.id ?? null;
+  });
+
+  const Navigation = navigationRegistration.component;
+
+  const slot = renderSlot(
+    {
+      ...navigationRegistration,
+      component: (props: ComponentProps<typeof Navigation>) => (
+        <NativeMenuBridgeContext.Provider
+          value={{ show, reportError, navigate: vi.fn() }}
+        >
+          <Navigation {...props} />
+        </NativeMenuBridgeContext.Provider>
+      ),
+    },
+    { subPath: "personal/old.md" },
+    {
+      rpc: {
+        listNotes: () =>
+          listNotesResult([
+            {
+              path: "old.md",
+              title: "Native old note",
+              preview: "",
+              modifiedAtMs: 1,
+            },
+          ]),
+        readNote: () => ({ content: "# Native old note", sha256: "sha" }),
+        preparePreview: () => preview,
+        renameToTitle: () => ({ path: "old.md" }),
+        deletePath: () => ({ ok: true }),
+      },
+    },
+  );
+
+  fireEvent.contextMenu(
+    await slot.findByRole("button", { name: /Native old note/ }),
+  );
+  await waitFor(() =>
+    expect(slot.rpcCalls).toContainEqual({
+      method: "deletePath",
+      input: { vaultId: "personal", path: "old.md" },
+    }),
+  );
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(slot.queryByRole("menu")).toBeNull();
 });

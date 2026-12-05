@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import {
+  cleanup,
+  fireEvent,
+  render as renderInDom,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PluginCatalogInstallControl } from "./PluginCatalogInstallControl";
 
 afterEach(cleanup);
+
+function render(ui: Parameters<typeof renderInDom>[0]) {
+  return renderInDom(ui, { wrapper: TooltipProvider });
+}
 
 it.each([true, false])(
   "protects included plugins while keeping one Installed control: %s",

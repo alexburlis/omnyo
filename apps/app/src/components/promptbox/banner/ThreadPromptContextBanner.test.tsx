@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   isThreadDisplayStatusBannerActive,
@@ -339,6 +340,7 @@ describe("ThreadPromptContextBanner", () => {
           onToggleSection={noop}
         />
       </MemoryRouter>,
+      { wrapper: TooltipProvider },
     );
 
     const segment = screen.getByTitle("Continued in Fix the importer on Fable");

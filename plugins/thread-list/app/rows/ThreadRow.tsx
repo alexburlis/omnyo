@@ -44,6 +44,7 @@ import {
   experimental_THREAD_ACTION_GROUPS,
   experimental_useThreadActions,
   experimental_useSidebarThreadSplit,
+  experimental_useScope,
   experimental_ProviderIcon as ProviderIcon,
   ThreadTitle,
   useSidebarThreadDraft,
@@ -77,11 +78,15 @@ import {
   SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
 } from "@/components/ui/sidebar-hover-actions";
 import type { ConsumeDragClickSuppression } from "@/components/ui/use-drag-click-suppression";
-import { useSidebarRename } from "./SidebarInlineRename.js";
+import {
+  useSidebarRename,
+  useSidebarRenameState,
+} from "./SidebarInlineRename.js";
 import { SidebarRowControls } from "./SidebarRowControls.js";
 import {
   SIDEBAR_CONTROL_BUTTON_CLASS,
   SIDEBAR_ROW_BASE_CLASS,
+  SIDEBAR_ROW_LEAD_SLOT_CLASS,
   SIDEBAR_ROW_GLYPH_SLOT_CLASS,
   SIDEBAR_ROW_ACCENT_STATE_CLASS,
   SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
@@ -106,6 +111,11 @@ import {
   useOpenThreadInSplit,
   usePrefetchThreadOpen,
 } from "./threadRowNavigation.js";
+import {
+  useRowSwipeActions,
+  ROW_SWIPE_ACTION_WIDTH,
+} from "./useRowSwipeActions.js";
+import { useMediaQuery } from "@/components/ui/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import {
@@ -188,6 +198,9 @@ interface ThreadRowContainerArgs {
   onSplitDragPointerDown?: PointerEventHandler<HTMLElement>;
   stickyLevel?: number;
   style: CSSProperties;
+  swipe?: ReturnType<typeof useRowSwipeActions>;
+  swipeEnabled?: boolean;
+  pinLabel?: string;
 }
 
 const NEST_TARGET_STATE_CLASS: Record<SidebarNestTargetState, string> = {
@@ -234,6 +247,9 @@ function renderThreadRowContainer({
   reorderPlacement,
   stickyLevel,
   style,
+  swipe,
+  swipeEnabled,
+  pinLabel,
 }: ThreadRowContainerArgs) {
   const containerProps = {
     "data-sidebar-rename-row": "",
@@ -253,6 +269,64 @@ function renderThreadRowContainer({
     onPointerLeave,
   };
 
+  let content = children;
+
+  if (swipe) {
+    Object.assign(containerProps, {
+      className: "group/thread-row relative overflow-hidden rounded-[10px]",
+      style: { touchAction: swipeEnabled ? "pan-y pinch-zoom" : undefined },
+      onClick: undefined,
+      onPointerDown: (event: Parameters<typeof swipe.onPointerDown>[0]) => {
+        swipe.onPointerDown(event);
+        onSplitDragPointerDown?.(event);
+      },
+      onClickCapture: (event: Parameters<typeof swipe.onClickCapture>[0]) => {
+        swipe.onClickCapture(event);
+
+        if (!event.defaultPrevented) onClickCapture?.(event);
+      },
+    });
+    content = (
+      <>
+        {swipe.offset !== 0 ? (
+          <button
+            type="button"
+            data-sidebar-swipe-action=""
+            aria-label={swipe.offset < 0 ? "Archive" : pinLabel}
+            className="absolute inset-y-0 flex items-center justify-center bg-foreground text-background text-xs font-medium"
+            style={{
+              width: ROW_SWIPE_ACTION_WIDTH,
+              ...(swipe.offset < 0 ? { right: 0 } : { left: 0 }),
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              swipe.invoke(swipe.offset < 0 ? "archive" : "pin");
+            }}
+          >
+            {swipe.offset < 0 ? "Archive" : pinLabel}
+          </button>
+        ) : null}
+        <div
+          className={cn("bg-(--omnyo-sidebar-shield)", className)}
+          style={{ ...style, ...swipe.style }}
+          onClick={onClick}
+        >
+          {children}
+        </div>
+      </>
+    );
+  }
+
+  const swipeProps = swipe
+    ? {
+        "data-sidebar-row-swipe": swipeEnabled ? "" : undefined,
+        onPointerMove: swipe.onPointerMove,
+        onPointerUp: swipe.onPointerUp,
+        onPointerCancel: swipe.onPointerCancel,
+      }
+    : {};
+
   if (stickyLevel !== undefined) {
     return (
       <SidebarStickyTier
@@ -260,15 +334,16 @@ function renderThreadRowContainer({
         tier="parent"
         level={stickyLevel}
         {...containerProps}
+        {...swipeProps}
       >
-        {children}
+        {content}
       </SidebarStickyTier>
     );
   }
 
   return (
-    <div ref={containerRef} {...containerProps}>
-      {children}
+    <div ref={containerRef} {...containerProps} {...swipeProps}>
+      {content}
     </div>
   );
 }
@@ -396,7 +471,7 @@ function ThreadTrailingIndicator({
       {held ? (
         <Icon
           name="Clock"
-          className="pointer-events-none size-3 shrink-0 text-muted-foreground/75"
+          className="pointer-events-none size-3 shrink-0 text-subtle-foreground"
           aria-label="Waiting for a free slot under the concurrency limit"
         />
       ) : null}
@@ -466,15 +541,17 @@ function ThreadRowComponent({
   const [isDropdownActionsOpen, setIsDropdownActionsOpen] = useState(false);
   const [isContextActionsOpen, setIsContextActionsOpen] = useState(false);
   const sdk = useSdk();
+  const isScoped = experimental_useScope().projectId !== null;
   const openThreadInSplit = useOpenThreadInSplit();
   const prefetchThreadOpen = usePrefetchThreadOpen();
   const prefetchTimerRef = useRef<number | null>(null);
   const showProviderIcons = useAtomValue(sidebarShowProviderIconsAtom);
   const providers = useContext(SidebarProvidersContext);
 
-  const provider = showProviderIcons
-    ? providers.find((candidate) => candidate.id === thread.providerId)
-    : undefined;
+  const provider =
+    !isScoped && showProviderIcons
+      ? providers.find((candidate) => candidate.id === thread.providerId)
+      : undefined;
 
   const shortcut = useSidebarThreadShortcut(thread.id);
   const pluginThreadRowStatus = useSidebarThreadRowStatus(thread.id);
@@ -499,7 +576,7 @@ function ThreadRowComponent({
   const crossProjectName = useSidebarProjectName(crossProjectId);
 
   const crossProjectLabel =
-    crossProjectId === null
+    isScoped || crossProjectId === null
       ? null
       : crossProjectName
         ? `In project ${crossProjectName}`
@@ -642,8 +719,51 @@ function ThreadRowComponent({
     },
   });
 
-  const customizeRowActions = useCustomizeThreadRowActions();
   const isCompactViewport = useIsCompactViewport();
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+
+  const swipeActions = experimental_useThreadActions(actionTarget, {
+    keys: coarsePointer ? ["omnyo--core/archive", "omnyo--core/pin"] : [],
+  });
+
+  const archiveAction = swipeActions.find(
+    (entry) => entry.key === "omnyo--core/archive",
+  )?.action;
+
+  const pinAction = swipeActions.find(
+    (entry) => entry.key === "omnyo--core/pin",
+  )?.action;
+
+  const renameSession = useSidebarRenameState();
+
+  const isRenaming =
+    renameSession?.kind === "thread" && renameSession.id === thread.id;
+
+  const swipeEnabled =
+    coarsePointer &&
+    !isRenaming &&
+    !isSelected &&
+    !isEditing &&
+    !isCustomizingActions &&
+    !options.dragBindings?.isDragging &&
+    !thread.isArchived &&
+    archiveAction !== undefined &&
+    !archiveAction.disabled &&
+    pinAction !== undefined &&
+    !pinAction.disabled;
+
+  const swipe = useRowSwipeActions({
+    enabled: swipeEnabled && !isDropdownActionsOpen && !isContextActionsOpen,
+    preserveDrawerEdge: isCompactViewport,
+    onArchive: () => {
+      void archiveAction?.run();
+    },
+    onPin: () => {
+      void pinAction?.run();
+    },
+  });
+
+  const customizeRowActions = useCustomizeThreadRowActions();
   const pendingMenuCustomize = useRef<(() => void) | null>(null);
 
   const inlineMenuActions: PluginThreadActionsInlineItem[] =
@@ -729,6 +849,7 @@ function ThreadRowComponent({
   const containerRef = useComposedRefs<HTMLDivElement>(
     rowDragBindings?.setActivatorNodeRef,
     options.nestDrop?.setNodeRef,
+    swipe.ref,
   );
 
   const isActionsOpen = isDropdownActionsOpen || isContextActionsOpen;
@@ -736,9 +857,7 @@ function ThreadRowComponent({
   const rowClassName = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
     "group/thread-row cursor-pointer",
-    rowIsWorking && "omnyo-sidebar-working-row",
     SIDEBAR_ROW_BASE_CLASS,
-    options.isChild && "text-xs",
     LIST_HOVER_TRANSITION,
     parentOptions?.stickyLevel === undefined && "relative",
     subtitle && "flex-wrap gap-y-0",
@@ -926,10 +1045,7 @@ function ThreadRowComponent({
               return;
             }
 
-            if (
-              event.detail > 0 &&
-              consumeSidebarTitleDoubleClick(thread.id)
-            ) {
+            if (event.detail > 0 && consumeSidebarTitleDoubleClick(thread.id)) {
               startEditingFromDoubleClick();
               event.preventDefault();
               event.stopPropagation();
@@ -945,7 +1061,33 @@ function ThreadRowComponent({
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           className="absolute inset-0 rounded-md outline-none"
         />
-        {lifecycle === "active" && !shortcut && !miniMap ? (
+        {isScoped ? (
+          trailingIndicatorState.work?.primary.label === "failed" ? (
+            <span
+              data-sidebar-scoped-failure=""
+              className="shrink-0 text-destructive-text font-semibold"
+              role="img"
+              aria-label="Failed"
+            >
+              !
+            </span>
+          ) : null
+        ) : (
+          <span
+            data-sidebar-row-lead=""
+            className={SIDEBAR_ROW_LEAD_SLOT_CLASS}
+          >
+            {thread.isUnread ? (
+              <span
+                data-sidebar-thread-unread=""
+                role="img"
+                aria-label="Unread"
+                className="size-2 rounded-full bg-timeline-accent"
+              />
+            ) : null}
+          </span>
+        )}
+        {!isScoped && lifecycle === "active" && !shortcut && !miniMap ? (
           <ThreadTrailingIndicator
             state={trailingIndicatorState}
             hideIdleDraftLabel={trailingIndicatorKind === "draft"}
@@ -1004,7 +1146,6 @@ function ThreadRowComponent({
               className={cn(
                 "omnyo-thread-title",
                 crossProjectLabel !== null && "min-w-0 truncate",
-                hasChildren && "font-medium",
                 lifecycle !== "shelved" && thread.isUnread && "font-semibold",
               )}
               title={labelTitle}
@@ -1022,14 +1163,7 @@ function ThreadRowComponent({
             </span>
           ) : null}
         </span>
-        {thread.isUnread ? (
-          <span
-            data-sidebar-thread-unread=""
-            role="img"
-            aria-label="Unread"
-            className="pointer-events-none size-2 shrink-0 rounded-full bg-timeline-accent"
-          />
-        ) : null}
+
         {crossProjectLabel !== null ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1244,6 +1378,9 @@ function ThreadRowComponent({
     onSplitDragPointerDown: isEditing ? undefined : handleRowPointerDown,
     stickyLevel: parentOptions?.stickyLevel,
     style: rowStyle,
+    swipe: coarsePointer ? swipe : undefined,
+    swipeEnabled,
+    pinLabel: pinAction?.label ?? "Pin",
   });
 
   return (

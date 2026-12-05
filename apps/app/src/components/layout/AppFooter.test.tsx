@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
+import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
+import type { InboxSnapshot } from "@omnyo/domain";
 import {
   act,
   cleanup,
@@ -43,6 +45,18 @@ import type { WebSocketConnectionStatus } from "@/lib/ws";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { makeProjectResponse } from "@/test/fixtures/projects";
 import { AppShellFrame } from "./AppShellFrame";
+
+const inboxFixture = vi.hoisted(() => ({
+  snapshot: null as InboxSnapshot | null,
+}));
+
+vi.mock("@/hooks/queries/use-inbox-snapshot", () => ({
+  useInboxSnapshot: () => ({
+    snapshot: inboxFixture.snapshot,
+    status: "ready",
+    refresh: () => {},
+  }),
+}));
 
 const CONNECTED: WebSocketConnectionStatus = {
   state: "connected",
@@ -203,8 +217,10 @@ function renderShell({
 
   const shell: ReactNode = (
     <SidebarProvider>
-      <RouteAwareShell />
-      <SidebarTrigger />
+      <NeedsYouHost enabled>
+        <RouteAwareShell />
+        <SidebarTrigger />
+      </NeedsYouHost>
     </SidebarProvider>
   );
 
@@ -271,6 +287,68 @@ afterEach(() => {
 });
 
 describe("desktop app footer", () => {
+  it("announces the global total and failures while rendering a single dot", async () => {
+    const dismiss = async () => () => {};
+
+    const items = [
+      {
+        id: "failed",
+        space: "agents",
+        kind: "failed",
+        title: "Failed task",
+        open: vi.fn(),
+        dismiss,
+      },
+      {
+        id: "action",
+        space: "tools",
+        kind: "action",
+        title: "Waiting action",
+        open: vi.fn(),
+        dismiss,
+      },
+    ] as const;
+
+    setPluginSlotRegistrations(
+      "demo-attention",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "items", useItems: () => items }],
+      }),
+    );
+    renderShell();
+
+    const bell = await within(getAppFooter()).findByRole("button", {
+      name: "Needs you, 2 items, 1 failed",
+    });
+
+    expect(
+      within(bell).getAllByTestId("status-bar-notifications-dot"),
+    ).toHaveLength(1);
+    expect(
+      within(bell)
+        .getByTestId("status-bar-notifications-dot")
+        .getAttribute("data-tone"),
+    ).toBe("failed");
+  });
+
+  it("opens Needs you and keeps the bell pressed on its page", () => {
+    renderShell();
+
+    const bell = within(getAppFooter()).getByRole("button", {
+      name: "Needs you",
+    });
+
+    expect(bell.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(bell);
+    expect(screen.getByLabelText("Current path").textContent).toBe(
+      "/needs-you",
+    );
+    expect(bell.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      within(getAppFooter()).queryByTestId("status-bar-notifications-dot"),
+    ).toBeNull();
+  });
+
   it("spans the window below the sidebar and content, with the settings gear in the rail corner", () => {
     registerFooterPlugins();
     renderShell();
@@ -313,7 +391,7 @@ describe("desktop app footer", () => {
     const footer = getAppFooter();
     const usage = within(footer).getByText("Usage in footer");
     const limits = within(footer).getByRole("button", { name: "Usage limits" });
-    const bell = within(footer).getByRole("button", { name: "Notifications" });
+    const bell = within(footer).getByRole("button", { name: "Needs you" });
     const indicator = getConnectionIndicator();
 
     expect(indicator?.getAttribute("aria-label")).toBe(

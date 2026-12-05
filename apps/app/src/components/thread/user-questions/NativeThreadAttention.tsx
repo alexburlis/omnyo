@@ -222,6 +222,8 @@ function NativeQuestionFlow({
   return (
     <PendingInteractionShell
       label="Needs your answer"
+      title={formQuestions[0]?.prompt}
+      questionForm
       headerBadge={
         <span className="shrink-0 whitespace-nowrap rounded-full border border-border px-1.5 text-xs font-normal text-muted-foreground">
           {badge}

@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
@@ -129,7 +130,7 @@ import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginThreadHeaderActions } from "@/components/plugin/PluginThreadHeaderActions";
-import { ThreadLineageControl } from "@/components/thread/ThreadLineageControl";
+
 import {
   buildThreadHeaderMenuItems,
   THREAD_HEADER_ACTIONS_GROUP,
@@ -205,6 +206,7 @@ import {
   type ThreadGitContextValue,
   type ThreadMergeBaseConfig,
 } from "./ThreadGitContext";
+import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
 import {
@@ -467,7 +469,9 @@ function resolveHostFilePreviewLinkRootPath(
 function ThreadDetailNotFound() {
   return (
     <PageShell contentClassName="min-h-full items-center justify-center">
-      <p className="py-12 text-center text-sm text-destructive-text">Not found</p>
+      <p className="py-12 text-center text-sm text-destructive-text">
+        Not found
+      </p>
     </PageShell>
   );
 }
@@ -775,6 +779,24 @@ function ThreadDetailViewInternal(
 
   const isSecondaryPanelOpen =
     isWorkspacePanelOpen || pluginDetails.activePluginId !== null;
+
+  const inspectorTab =
+    activeFixedSecondaryTab?.kind === "thread-info" ||
+    activeFixedSecondaryTab?.kind === "git-diff"
+      ? activeFixedSecondaryTab.kind
+      : activeFixedSecondaryTabId;
+
+  const inspectorState = useMemo(
+    () => ({
+      open: isSecondaryPanelOpen,
+      activeTab: isSecondaryPanelOpen
+        ? pluginDetails.activePluginId === null
+          ? inspectorTab
+          : `plugin:${pluginDetails.activePluginId}`
+        : null,
+    }),
+    [isSecondaryPanelOpen, pluginDetails.activePluginId, inspectorTab],
+  );
 
   usePublishVisiblePanel({
     tab:
@@ -1792,6 +1814,13 @@ function ThreadDetailViewInternal(
 
     return handleCloseWindowRequest();
   });
+  useDesktopMenuTitle(
+    "diff.toggle",
+    isSecondaryPanelOpen && activeFixedSecondaryTab?.kind === "git-diff"
+      ? "Hide Diff"
+      : "Show Diff",
+    isFocused,
+  );
   useAppCommandHandler("diff.toggle", () => {
     if (!isFocused || !canUseGitUi) {
       return false;
@@ -2663,7 +2692,9 @@ function ThreadDetailViewInternal(
   if (threadNotFound || confirmedThreadNotFound || timelineNotFound) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive-text">Not found</p>
+        <p className="py-12 text-center text-sm text-destructive-text">
+          Not found
+        </p>
       </PageShell>
     );
   }
@@ -2690,7 +2721,10 @@ function ThreadDetailViewInternal(
       <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
-          <p className="py-3 text-center text-sm text-destructive-text" role="alert">
+          <p
+            className="py-3 text-center text-sm text-destructive-text"
+            role="alert"
+          >
             Failed to load thread.
           </p>
         ) : null}
@@ -2912,10 +2946,6 @@ function ThreadDetailViewInternal(
         onToggleSecondaryPanel={toggleSecondaryPanel}
         pluginActions={
           <>
-            <ThreadLineageControl
-              source={parentThreadSection}
-              destinations={continuationDestinations}
-            />
             <PluginThreadHeaderActions
               threadId={thread.id}
               projectId={thread.projectId}
@@ -3292,6 +3322,11 @@ function ThreadDetailViewInternal(
               onPanelFocus: touchFixedPanelTabsState,
             }}
             timeline={{
+              displayedPendingInteractions:
+                threadEnvironmentGoneStatus === null &&
+                thread.archivedAt === null
+                  ? pendingInteractions
+                  : undefined,
               completion,
               activeThinking,
               canSpawnChild: thread.canSpawnChild,
@@ -3367,7 +3402,9 @@ function ThreadDetailViewInternal(
                   projectId={thread.projectId}
                   focused={isFocused}
                 >
-                  {threadDetailContent}
+                  <ThreadInspectorProvider value={inspectorState}>
+                    {threadDetailContent}
+                  </ThreadInspectorProvider>
                 </ThreadCompanionHost>
               </AttachmentOpenerContext.Provider>
             </MarkdownLocalFileOpenTargetsContext.Provider>

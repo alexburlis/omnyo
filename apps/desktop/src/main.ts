@@ -1,3 +1,6 @@
+import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
+import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
+import { createSettingsWindowController } from "./desktop-settings-window.js";
 import {
   parseSkillPackImportLink,
   SkillPackImportQueue,
@@ -42,6 +45,7 @@ import {
   nativeImage,
   Notification,
   nativeTheme,
+  systemPreferences,
   net,
   powerMonitor,
   safeStorage,
@@ -54,6 +58,7 @@ import {
   type WebContents,
 } from "electron";
 import { autoUpdater } from "electron-updater";
+import { readSystemAccent } from "./desktop-system-accent.js";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   PRIVATE_GATEWAY_ORIGIN,
@@ -92,6 +97,7 @@ import {
 } from "@omnyo/connect-client";
 import {
   appCommandIdSchema,
+  DEFAULT_APP_KEYBINDINGS,
   type AppCommandId,
   type AppKeybindings,
 } from "@omnyo/domain";
@@ -99,6 +105,9 @@ import {
   omnyoDesktopBrowserImportCookiesRequestSchema,
   omnyoDesktopInstallUpdateOptionsSchema,
   omnyoDesktopThemeSchema,
+  omnyoDesktopMenuStateSchema,
+  OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+  type OmnyoDesktopMenuState,
   type OmnyoDesktopInfo,
   type OmnyoDesktopInstallUpdateOptions,
   type OmnyoDesktopWindowState,
@@ -161,10 +170,7 @@ import {
   installApplicationMenu,
   type ServerMenuArgs,
 } from "./menu.js";
-import {
-  DEFAULT_APPLICATION_MENU_ACCELERATORS,
-  resolveApplicationMenuAccelerators,
-} from "./desktop-menu-shortcuts.js";
+
 import {
   clearOwnedRuntimePidFile,
   reapStaleOwnedRuntime,
@@ -267,6 +273,8 @@ import {
 } from "./desktop-update-ipc.js";
 import {
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
   OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
@@ -483,9 +491,40 @@ let desktopBrowserBrokerClient: ReturnType<
   typeof createDesktopBrowserBrokerClient
 > | null = null;
 
-let currentAppKeybindings: AppKeybindings = [];
+let currentAppKeybindings: AppKeybindings = DEFAULT_APP_KEYBINDINGS.flatMap(
+  (binding) =>
+    binding.shortcut === null
+      ? []
+      : [{ ...binding, shortcut: binding.shortcut }],
+);
 
-let currentApplicationMenuAccelerators = DEFAULT_APPLICATION_MENU_ACCELERATORS;
+let settingsWindowController: ReturnType<
+  typeof createSettingsWindowController
+> | null = null;
+
+let lastFocusedApplicationWindowId: number | null = null;
+
+const applicationMenuStates = new Map<number, OmnyoDesktopMenuState>();
+
+let menuOpenCount = 0;
+
+let menuRefreshQueued = false;
+
+let menuRefreshPending = false;
+
+function scheduleApplicationMenuRefresh(): void {
+  menuRefreshPending = true;
+
+  if (menuRefreshQueued || menuOpenCount > 0) return;
+  menuRefreshQueued = true;
+  setImmediate(() => {
+    menuRefreshQueued = false;
+
+    if (menuOpenCount > 0 || !menuRefreshPending) return;
+    menuRefreshPending = false;
+    refreshApplicationMenu();
+  });
+}
 
 let desktopAutoUpdateService: DesktopAutoUpdateService | null = null;
 
@@ -965,11 +1004,20 @@ function sendDesktopInfoChanged(): void {
   }
 }
 
+let currentSystemAccent: OmnyoDesktopWindowState["systemAccent"] = null;
+
+const publishedWindowStates = new Map<number, string>();
+
 function getDesktopWindowState(
-  browserWindow: Pick<DesktopBrowserWindow, "isFullScreen"> | null,
+  browserWindow: DesktopBrowserWindow | null,
 ): OmnyoDesktopWindowState {
   return {
     isFullScreen: browserWindow?.isFullScreen() ?? false,
+    isFocused: desktopWindowIsFocused(
+      browserWindow as BrowserWindow | null,
+      process.platform === "darwin",
+    ),
+    systemAccent: currentSystemAccent,
   };
 }
 
@@ -982,10 +1030,15 @@ function getSenderDesktopWindowState(
 function sendDesktopWindowStateChanged(
   browserWindow: DesktopBrowserWindow,
 ): void {
+  const state = getDesktopWindowState(browserWindow);
+  const key = JSON.stringify(state);
+
+  if (publishedWindowStates.get(browserWindow.webContents.id) === key) return;
+  publishedWindowStates.set(browserWindow.webContents.id, key);
   sendToApplicationRenderer(
     browserWindow as BrowserWindow,
     OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
-    getDesktopWindowState(browserWindow),
+    state,
   );
 }
 
@@ -1222,15 +1275,29 @@ function getFocusedApplicationWindow(): BrowserWindow | null {
   if (
     focused !== null &&
     !focused.isDestroyed() &&
-    applicationWindowWebContentsIds.has(focused.webContents.id)
+    applicationWindowWebContentsIds.has(focused.webContents.id) &&
+    !settingsWindowController?.isSettingsWindow(focused.id)
   ) {
     return focused;
   }
 
+  const lastFocused =
+    lastFocusedApplicationWindowId === null
+      ? null
+      : BrowserWindow.fromId(lastFocusedApplicationWindowId);
+
+  if (
+    lastFocused !== null &&
+    !lastFocused.isDestroyed() &&
+    !settingsWindowController?.isSettingsWindow(lastFocused.id)
+  )
+    return lastFocused;
+
   for (const browserWindow of BrowserWindow.getAllWindows()) {
     if (
       !browserWindow.isDestroyed() &&
-      applicationWindowWebContentsIds.has(browserWindow.webContents.id)
+      applicationWindowWebContentsIds.has(browserWindow.webContents.id) &&
+      !settingsWindowController?.isSettingsWindow(browserWindow.id)
     ) {
       return browserWindow;
     }
@@ -1298,7 +1365,9 @@ function dispatchFocusedWindowCommand(
   command: string,
   extraChannel?: string,
 ): void {
-  const browserWindow = getFocusedApplicationWindow();
+  const browserWindow = command.startsWith("edit.")
+    ? BrowserWindow.getFocusedWindow()
+    : getFocusedApplicationWindow();
 
   if (browserWindow === null) return;
 
@@ -1314,6 +1383,12 @@ function dispatchFocusedWindowCommand(
 }
 
 function refreshApplicationMenu(): void {
+  if (menuOpenCount > 0) {
+    menuRefreshPending = true;
+
+    return;
+  }
+
   const choices = listServerChoices();
 
   for (const browserWindow of BrowserWindow.getAllWindows()) {
@@ -1328,7 +1403,31 @@ function refreshApplicationMenu(): void {
 
   installApplicationMenu({
     ...buildServerMenuArgs(),
-    accelerators: currentApplicationMenuAccelerators,
+    keybindings: currentAppKeybindings,
+    settingsWindowFocused:
+      settingsWindowController?.isSettingsWindow(
+        BrowserWindow.getFocusedWindow()?.id ?? -1,
+      ) ?? false,
+    menuState: applicationMenuStates.get(
+      BrowserWindow.getFocusedWindow()?.webContents.id ?? -1,
+    ),
+    showDeveloperMenu:
+      !app.isPackaged || process.env.OMNYO_DESKTOP_OPEN_DEVTOOLS === "1",
+    dispatchCommand: dispatchFocusedWindowCommand,
+    undoText(direction) {
+      const contents = electronWebContents.getFocusedWebContents();
+
+      if (direction === "undo") contents?.undo();
+      else contents?.redo();
+    },
+    onMenuWillShow() {
+      menuOpenCount += 1;
+    },
+    onMenuWillClose() {
+      menuOpenCount = Math.max(0, menuOpenCount - 1);
+
+      if (menuRefreshPending) scheduleApplicationMenuRefresh();
+    },
     isMac: process.platform === "darwin",
     createNewWindow() {
       void createApplicationWindow({
@@ -1353,7 +1452,11 @@ function refreshApplicationMenu(): void {
       dispatchFocusedWindowCommand("panel.reopenClosedTab");
     },
     openSettings() {
-      dispatchFocusedWindowCommand("settings.open");
+      if (process.platform === "darwin" && currentWindowUrl !== null) {
+        void settingsWindowController
+          ?.open(currentWindowUrl)
+          .catch((error) => desktopLogger.warn(String(error)));
+      } else dispatchFocusedWindowCommand("settings.open");
     },
     zoomFocusedPage(command) {
       zoomWebContents(electronWebContents.getFocusedWebContents(), command);
@@ -1381,7 +1484,9 @@ function refreshApplicationMenu(): void {
         return;
       }
 
-      requestRendererWindowClose(browserWindow);
+      if (settingsWindowController?.isSettingsWindow(browserWindow.id))
+        browserWindow.close();
+      else requestRendererWindowClose(browserWindow);
     },
     openServerDaemonLogs() {
       void openServerDaemonLogs();
@@ -1500,9 +1605,7 @@ async function refreshSystemConfig(
     }
 
     currentAppKeybindings = config.keybindings;
-    currentApplicationMenuAccelerators = resolveApplicationMenuAccelerators(
-      currentAppKeybindings,
-    );
+
     refreshApplicationMenu();
   } catch (error) {
     if (token !== systemConfigRefreshToken) {
@@ -1694,6 +1797,8 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
         }
 
         if (isMainFrame && !isInPlace) {
+          applicationMenuStates.delete(webContentsId);
+          scheduleApplicationMenuRefresh();
           splitNavigationEnabledWebContentsIds.delete(webContentsId);
           splitNavigationCommandsByWebContentsId.delete(webContentsId);
           desktopBrowserViewManager?.prepareWindowReload(nativeWindow);
@@ -1715,6 +1820,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     (browserWindow as BrowserWindow).webContents,
   );
   registerDesktopContextMenu({
+    window: nativeWindow ?? undefined,
     webContents: browserWindow.webContents,
     openExternalUrl: openDesktopExternalUrl,
   });
@@ -1728,6 +1834,8 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     desktopFindViewManager?.releaseWindow(webContentsId);
     desktopBrowserBroker?.releaseWindow(webContentsId);
     applicationWindowWebContentsIds.delete(webContentsId);
+    publishedWindowStates.delete(webContentsId);
+    applicationMenuStates.delete(webContentsId);
     applicationWindowNavigationGenerations.delete(webContentsId);
     splitNavigationEnabledWebContentsIds.delete(webContentsId);
     splitNavigationCommandsByWebContentsId.delete(webContentsId);
@@ -2710,7 +2818,7 @@ async function loadLogViewerWindow(
     minHeight: 520,
     minWidth: 840,
     show: false,
-    title: "Omnyo - Server & Daemon Logs",
+    title: "Server & Daemon Logs",
     titleBarStyle: "default",
     webPreferences: {
       contextIsolation: true,
@@ -2720,6 +2828,9 @@ async function loadLogViewerWindow(
     },
     width: 1180,
   });
+
+  if (process.platform === "darwin")
+    browserWindow.setRepresentedFilename(args.logDir);
 
   const tailer = createLogTailer({
     shellPathReady,
@@ -3018,6 +3129,10 @@ function registerDesktopUpdateIpc(): void {
   });
   registerDesktopWindowFocusIpc(applicationIpcSenderOptions);
   registerDesktopClipboardIpc(applicationIpcSenderOptions);
+  registerDesktopNativeMenuIpc({
+    ...applicationIpcSenderOptions,
+    logWarning: (message) => desktopLogger.warn(message),
+  });
   registerDesktopLocalDaemonStatusIpc(applicationIpcSenderOptions);
   registerDesktopNativeFilesIpc({
     applicationWindowWebContentsIds,
@@ -3130,6 +3245,66 @@ function registerDesktopUpdateIpc(): void {
       ...applicationIpcSenderOptions,
       frameErrorMessage: "Private update installation is unavailable",
       originErrorMessage: "Private update installation is unavailable",
+    },
+  );
+  app.on("browser-window-focus", (_event, window) => {
+    if (
+      !settingsWindowController?.isSettingsWindow(window.id) &&
+      applicationWindowWebContentsIds.has(window.webContents.id)
+    )
+      lastFocusedApplicationWindowId = window.id;
+    scheduleApplicationMenuRefresh();
+  });
+  trustedApplicationIpc.on(OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL, () => {
+    if (process.platform === "darwin" && currentWindowUrl !== null)
+      void settingsWindowController
+        ?.open(currentWindowUrl)
+        .catch((error) => desktopLogger.warn(String(error)));
+  });
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
+    (event, path: unknown) => {
+      if (
+        typeof path !== "string" ||
+        !path.startsWith("/") ||
+        path.startsWith("//") ||
+        currentWindowUrl === null
+      )
+        return;
+      const sender = BrowserWindow.fromWebContents(event.sender);
+
+      if (!sender || !settingsWindowController?.isSettingsWindow(sender.id))
+        return;
+      const target = new URL(path, currentWindowUrl);
+
+      if (target.origin !== new URL(currentWindowUrl).origin) return;
+      const window = getFocusedApplicationWindow();
+
+      if (window) {
+        void window.loadURL(target.href);
+        window.show();
+        window.focus();
+      } else
+        void createApplicationWindow({
+          initialUrl: target.href,
+          stateKey: null,
+        });
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopMenuStateSchema.safeParse(payload);
+
+      if (!parsed.success) return;
+
+      if (
+        JSON.stringify(applicationMenuStates.get(event.sender.id)) ===
+        JSON.stringify(parsed.data)
+      )
+        return;
+      applicationMenuStates.set(event.sender.id, parsed.data);
+      scheduleApplicationMenuRefresh();
     },
   );
   trustedApplicationIpc.on(
@@ -3772,6 +3947,39 @@ async function runDesktopApp(): Promise<void> {
   });
 
   await app.whenReady();
+
+  if (process.platform === "darwin") {
+    currentSystemAccent = readSystemAccent();
+
+    const publishWindowStates = () => {
+      setImmediate(() => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (applicationWindowWebContentsIds.has(win.webContents.id))
+            sendDesktopWindowStateChanged(win);
+        }
+      });
+    };
+
+    app.on("browser-window-focus", publishWindowStates);
+    app.on("browser-window-blur", publishWindowStates);
+
+    const refreshAccent = () => {
+      currentSystemAccent = readSystemAccent();
+      publishWindowStates();
+    };
+
+    const accentSubscription = systemPreferences.subscribeNotification(
+      "AppleColorPreferencesChangedNotification",
+      refreshAccent,
+    );
+
+    nativeTheme.on("updated", refreshAccent);
+    app.once("will-quit", () => {
+      systemPreferences.unsubscribeNotification(accentSubscription);
+      nativeTheme.removeListener("updated", refreshAccent);
+    });
+  }
+
   watchDesktopPresence();
 
   const paths = createDesktopPathContext();
@@ -4412,6 +4620,11 @@ async function runDesktopApp(): Promise<void> {
 
   refreshApplicationMenu();
   await loadLoadingView();
+
+  settingsWindowController = createSettingsWindowController(
+    desktopWindowFactory,
+    registerApplicationWindow,
+  );
 
   const restoredWindows = await desktopWindowFactory.restoreSavedWindows({
     initialUrl: currentWindowUrl,

@@ -172,6 +172,10 @@ export const experimental_BranchPicker = runtimeComponent(
   "experimental_BranchPicker",
 );
 
+export const experimental_usePaneContentDrag = runtimeFunction(
+  "experimental_usePaneContentDrag",
+);
+
 export const experimental_useBranches = runtimeFunction(
   "experimental_useBranches",
 );
@@ -182,6 +186,12 @@ export const experimental_useCheckoutState = runtimeFunction(
 
 export const experimental_useThreadGit = runtimeFunction(
   "experimental_useThreadGit",
+);
+
+export const experimental_useScope = runtimeFunction("experimental_useScope");
+
+export const experimental_useThreadInspector = runtimeFunction(
+  "experimental_useThreadInspector",
 );
 
 export const experimental_ThreadMergeBasePicker = runtimeComponent(

@@ -1,17 +1,7 @@
+import { authorInitials } from "@/lib/initials";
 import { Avatar, AvatarFallback, AvatarImage } from "@omnyo/shared-ui/avatar";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { OmnyoLogo } from "@/components/ui/omnyo-logo";
-
-function authorInitials(name: string): string {
-  const initials = name
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => part[0]?.toLocaleUpperCase() ?? "")
-    .join("");
-
-  return initials === "" ? "?" : initials;
-}
 
 export function PluginAuthorAvatar({
   name,

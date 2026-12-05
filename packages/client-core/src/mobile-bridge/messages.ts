@@ -44,7 +44,66 @@ const shareFilePayloadSchema = z
   })
   .strict();
 
+export const bridgeConfirmPayloadSchema = z
+  .object({
+    title: z.string().min(1).max(200),
+    message: z.string().max(2000).optional(),
+    actions: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(32),
+            label: z.string().min(1).max(64),
+            style: z.enum(["default", "destructive", "cancel"]),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(3),
+  })
+  .strict();
+
+export const bridgePromptPayloadSchema = z
+  .object({
+    title: z.string().min(1).max(200),
+    message: z.string().max(2000).optional(),
+    defaultValue: z.string().max(500),
+    actionLabel: z.string().min(1).max(32),
+  })
+  .strict();
+
+export const bridgeConfirmResultSchema = z
+  .object({ actionId: z.string().min(1).max(32) })
+  .strict();
+
+export const bridgePromptResultSchema = z.union([
+  z.object({ value: z.string() }).strict(),
+  z.object({ cancelled: z.literal(true) }).strict(),
+]);
+
+export const bridgeAppearancePayloadSchema = z
+  .object({
+    preference: z.enum(["system", "light", "dark"]),
+    scheme: z.enum(["light", "dark"]),
+    canvas: z.string().regex(/^#[0-9a-f]{6}$/u),
+  })
+  .strict();
+
+export type BridgeConfirmPayload = z.infer<typeof bridgeConfirmPayloadSchema>;
+
+export type BridgePromptPayload = z.infer<typeof bridgePromptPayloadSchema>;
+
+export type BridgeAppearancePayload = z.infer<
+  typeof bridgeAppearancePayloadSchema
+>;
+
 const bridgeRequestSchema = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("confirm"), payload: bridgeConfirmPayloadSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal("prompt"), payload: bridgePromptPayloadSchema })
+    .strict(),
   z.object({ kind: z.literal("share"), payload: sharePayloadSchema }).strict(),
   z
     .object({
@@ -120,6 +179,7 @@ export const pageToShellMessageSchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({ type: z.literal("keep-awake"), active: z.boolean() }).strict(),
   z.object({ type: z.literal("open-settings") }).strict(),
+  bridgeAppearancePayloadSchema.extend({ type: z.literal("appearance") }),
   z
     .object({
       type: z.literal("request"),

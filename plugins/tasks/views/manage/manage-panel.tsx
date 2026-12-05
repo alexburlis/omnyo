@@ -241,7 +241,7 @@ function LabelsSection({ canManage }: { canManage: boolean }) {
                       size="icon"
                       variant="ghost"
                       className={cn(
-                        "size-6 text-muted-foreground opacity-0 group-hover:opacity-100",
+                        "size-6 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
                         HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
                       )}
                       aria-label={`Edit label ${label.name}`}
@@ -253,7 +253,7 @@ function LabelsSection({ canManage }: { canManage: boolean }) {
                       size="icon"
                       variant="ghost"
                       className={cn(
-                        "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100",
+                        "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100 group-focus-within:opacity-100",
                         HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
                       )}
                       aria-label={`Delete label ${label.name}`}

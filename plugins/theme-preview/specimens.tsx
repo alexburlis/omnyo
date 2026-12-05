@@ -44,7 +44,6 @@ import { Switch as OmnyoSwitch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -865,35 +864,35 @@ export function OverlaySpecimens() {
           )}
         </PopoverContent>
       </Popover>
-      <TooltipProvider delayDuration={HOVER_OPEN_DELAY_MS}>
-        <Tooltip open={tooltip.open} onOpenChange={tooltip.setOpen}>
-          <TooltipTrigger asChild>
-            <OmnyoButton
-              variant="outline"
-              size="sm"
-              data-tp-tooltip-trigger=""
-              className={openClass(tooltip.open)}
-              onMouseEnter={tooltip.show}
-              onMouseLeave={tooltip.hideSoon}
-              onFocus={tooltip.show}
-              onBlur={tooltip.hideNow}
-              onClick={(event) => {
-                event.preventDefault();
-                tooltip.show();
-              }}
-            >
-              <OverlayTriggerLabel>Tooltip</OverlayTriggerLabel>
-            </OmnyoButton>
-          </TooltipTrigger>
-          <TooltipContent
-            data-tp-tooltip-content=""
+
+      <Tooltip open={tooltip.open} onOpenChange={tooltip.setOpen}>
+        <TooltipTrigger asChild>
+          <OmnyoButton
+            variant="outline"
+            size="sm"
+            data-tp-tooltip-trigger=""
+            className={openClass(tooltip.open)}
             onMouseEnter={tooltip.show}
             onMouseLeave={tooltip.hideSoon}
+            onFocus={tooltip.show}
+            onBlur={tooltip.hideNow}
+            onClick={(event) => {
+              event.preventDefault();
+              tooltip.show();
+            }}
           >
-            Copy branch name
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+            <OverlayTriggerLabel>Tooltip</OverlayTriggerLabel>
+          </OmnyoButton>
+        </TooltipTrigger>
+        <TooltipContent
+          data-tp-tooltip-content=""
+          onMouseEnter={tooltip.show}
+          onMouseLeave={tooltip.hideSoon}
+        >
+          Copy branch name
+        </TooltipContent>
+      </Tooltip>
+
       <HoverCard
         open={hoverCardOpen}
         onOpenChange={setHoverCardOpen}
@@ -970,7 +969,7 @@ export function OverlaySpecimens() {
         size="sm"
         className={OVERLAY_TRIGGER_CLASS}
         onClick={() =>
-          toast.success("Reference sheet updated", {
+          toast("Reference sheet updated in the background", {
             description: "themes/endless-color.css",
           })
         }

@@ -1,5 +1,7 @@
 import { appCommandIdSchema } from "@omnyo/domain";
 import {
+  OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+  OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
   omnyoDesktopBrowserEvaluateResultSchema,
@@ -115,6 +117,8 @@ import {
   OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL,
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
+  OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
   OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL,
   OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
   OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
@@ -122,6 +126,7 @@ import {
   OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
 } from "./desktop-window-command-ipc.js";
 import {
+  applyDesktopPlatformAttribute,
   getDesktopVersion,
   resolveDesktopPlatform,
 } from "./desktop-platform.js";
@@ -134,6 +139,7 @@ function createInitialDesktopInfo(): OmnyoDesktopInfo {
     latestVersion: null,
     pendingVersion: null,
     platform: resolveDesktopPlatform(process.platform),
+    windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
     updateAvailable: false,
     updateDownloaded: false,
     version: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
@@ -143,6 +149,8 @@ function createInitialDesktopInfo(): OmnyoDesktopInfo {
 function createInitialDesktopWindowState(): OmnyoDesktopWindowState {
   return {
     isFullScreen: false,
+    isFocused: true,
+    systemAccent: null,
   };
 }
 
@@ -531,6 +539,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return currentInfo.pendingVersion;
   },
   platform: resolveDesktopPlatform(process.platform),
+  windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
   get serverDaemonLogsAvailable() {
     return currentInfo.serverDaemonLogsAvailable;
   },
@@ -548,6 +557,13 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return invokeDesktopInfo(OMNYO_DESKTOP_GET_INFO_CHANNEL);
   },
   focusWindow: sendChannel(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL),
+  windowRole: process.argv.includes("--omnyo-window-role=settings")
+    ? "settings"
+    : "app",
+  openSettingsWindow: sendChannel(OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL),
+  openApplicationRoute: sendChannel(
+    OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
+  ),
   getWindowState() {
     return invokeDesktopWindowState();
   },
@@ -601,6 +617,17 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     await ipcRenderer.invoke(OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL);
   },
   reloadWindow: sendChannel(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL),
+  setMenuState: sendChannel(OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL),
+  async showContextMenu(request) {
+    const chosen: unknown = await ipcRenderer.invoke(
+      OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
+      request,
+    );
+
+    if (chosen === null || typeof chosen === "string") return chosen;
+
+    throw new Error("Invalid desktop context-menu response");
+  },
   setSplitNavigationEnabled: sendChannel(
     OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   ),
@@ -727,6 +754,7 @@ onParsed(
 );
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
+  applyDesktopPlatformAttribute(document, omnyoDesktopApi.platform);
   window.addEventListener("resize", notifyZoomChangeIfChanged);
   window.addEventListener("DOMContentLoaded", () => {
     for (const button of document.querySelectorAll<HTMLElement>(

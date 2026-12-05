@@ -1,68 +1,58 @@
 import { describe, expect, it } from "vitest";
 import {
-  parseThemePreference,
-  readThemePreference,
+  LAST_APPEARANCE_STORAGE_KEY,
+  readLastAppearance,
+  resolveNativeScheme,
   resolveThemeMode,
-  THEME_PREFERENCE_STORAGE_KEY,
-  writeThemePreference,
+  writeLastAppearance,
   type ThemePreferenceStorage,
 } from "./theme-preference";
 
 function memoryStorage(
   initial: Record<string, string> = {},
-): ThemePreferenceStorage & {
-  data: Map<string, string>;
-} {
+): ThemePreferenceStorage {
   const data = new Map(Object.entries(initial));
 
   return {
-    data,
     getString: (key) => data.get(key),
     set: (key, value) => void data.set(key, value),
-    remove: (key) => void data.delete(key),
   };
 }
 
-describe("theme preference", () => {
-  it("parses only the three known values and defaults to system", () => {
-    expect(parseThemePreference("light")).toBe("light");
-    expect(parseThemePreference("dark")).toBe("dark");
-    expect(parseThemePreference("system")).toBe("system");
-    expect(parseThemePreference("Dark")).toBe("system");
-    expect(parseThemePreference('"dark"')).toBe("system");
-    expect(parseThemePreference(undefined)).toBe("system");
-    expect(parseThemePreference(null)).toBe("system");
+const dark = { preference: "dark", scheme: "dark", canvas: "#222222" } as const;
+
+const system = { ...dark, preference: "system" } as const;
+
+describe("native appearance", () => {
+  it("follows the system before the page sends an appearance", () => {
+    expect(resolveThemeMode(null, "light")).toBe("light");
+    expect(resolveThemeMode(null, "dark")).toBe("dark");
+    expect(resolveNativeScheme(null)).toBe("unspecified");
   });
 
-  it("resolves an explicit preference regardless of the OS scheme", () => {
-    expect(resolveThemeMode("dark", "light")).toBe("dark");
-    expect(resolveThemeMode("light", "dark")).toBe("light");
-  });
-
-  it("follows the OS for system and treats unknown schemes as light", () => {
-    expect(resolveThemeMode("system", "dark")).toBe("dark");
-    expect(resolveThemeMode("system", "light")).toBe("light");
-    expect(resolveThemeMode("system", "unspecified")).toBe("light");
-    expect(resolveThemeMode("system", null)).toBe("light");
-    expect(resolveThemeMode("system", undefined)).toBe("light");
-  });
-
-  it("round-trips through storage under the web app's key", () => {
+  it("uses the explicit web preference and restores it on launch", () => {
     const storage = memoryStorage();
-    writeThemePreference(storage, "dark");
-    expect(storage.data.get(THEME_PREFERENCE_STORAGE_KEY)).toBe("dark");
-    expect(readThemePreference(storage)).toBe("dark");
+    writeLastAppearance(storage, dark);
+    const restored = readLastAppearance(storage);
+    expect(restored).toEqual(dark);
+    expect(resolveThemeMode(restored, "light")).toBe("dark");
+    expect(resolveNativeScheme(restored)).toBe("dark");
+    expect(storage.getString(LAST_APPEARANCE_STORAGE_KEY)).toBe(
+      JSON.stringify(dark),
+    );
   });
 
-  it("clears the key for the default so a stale value cannot linger", () => {
-    const storage = memoryStorage({ [THEME_PREFERENCE_STORAGE_KEY]: "light" });
-    writeThemePreference(storage, "system");
-    expect(storage.data.has(THEME_PREFERENCE_STORAGE_KEY)).toBe(false);
-    expect(readThemePreference(storage)).toBe("system");
+  it("lets the system change without forcing the WebView's color scheme", () => {
+    expect(resolveNativeScheme(system)).toBe("unspecified");
+    expect(resolveThemeMode(system, "light")).toBe("light");
+    expect(resolveThemeMode(system, "dark")).toBe("dark");
   });
 
-  it("recovers from corrupt stored values", () => {
-    const storage = memoryStorage({ [THEME_PREFERENCE_STORAGE_KEY]: "purple" });
-    expect(readThemePreference(storage)).toBe("system");
-  });
+  it.each(["purple", '{"scheme":"dark","canvas":"transparent"}'])(
+    "ignores an invalid previous payload %s",
+    (value) => {
+      const storage = memoryStorage({ [LAST_APPEARANCE_STORAGE_KEY]: value });
+      expect(readLastAppearance(storage)).toBeNull();
+    },
+  );
 });

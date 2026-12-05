@@ -32,7 +32,6 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { getOmnyoDesktopInfo, getDesktopBrowserApi } from "@/lib/omnyo-desktop";
@@ -387,7 +386,7 @@ function BrowserControlBanner({
           Clicks and typing here could interrupt it.
         </p>
       </div>
-      <TooltipProvider delayDuration={300}>
+      <>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button type="button" variant="ghost" size="xs" onClick={onStop}>
@@ -408,7 +407,7 @@ function BrowserControlBanner({
             Take this tab away from {controllerLabel} and start using it.
           </TooltipContent>
         </Tooltip>
-      </TooltipProvider>
+      </>
     </div>
   );
 }

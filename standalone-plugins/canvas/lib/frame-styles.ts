@@ -119,7 +119,7 @@ export const canvasFrameStyles = `
 :where(.canvas-lessons) { display: grid; gap: var(--canvas-gap); }
 :where(.canvas-lesson > * + *) { margin-block-start: 6px; }
 :where(.canvas-positive) { color: var(--success-foreground); }
-:where(.canvas-warning) { color: var(--warning-text, var(--warning)); }
+:where(.canvas-warning) { color: var(--warning-text); }
 @media (max-width: 420px) {
   :where(.canvas-columns) { grid-template-columns: 1fr; }
   :where(.canvas-metrics) { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }

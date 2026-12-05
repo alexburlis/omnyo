@@ -673,7 +673,7 @@ const SIDEBAR_SECTION_RENDERERS: Record<string, () => ReactNode> = {
           <span className="block space-y-1.5 p-2">
             <span className="flex items-center justify-between text-2xs">
               <span>5-hour limit</span>
-              <span className="text-warning-text">18% left</span>
+              <span className="text-muted-foreground">18% left</span>
             </span>
             <span className="block h-1 overflow-hidden rounded-full bg-muted">
               <span className="block h-full w-4/5 rounded-full bg-warning" />
@@ -1798,12 +1798,12 @@ export function AppShellRightPanel({
                 <span></span>
                 <span>− sharedMock.reset()</span>
               </div>
-              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-success-foreground">
+              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-foreground">
                 <span></span>
                 <span>19</span>
                 <span>+ stripeMock.reset()</span>
               </div>
-              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-success-foreground">
+              <div className="grid grid-cols-[24px_24px_1fr] bg-success/10 px-2 py-1 text-foreground">
                 <span></span>
                 <span>20</span>
                 <span>+ inventoryMock.reset()</span>

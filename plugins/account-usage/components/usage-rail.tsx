@@ -42,8 +42,7 @@ export const TONE_FILL: Record<Tone, string> = {
   none: "bg-subtle-foreground",
 };
 
-const VALUE_LARGE =
-  "text-xs font-semibold text-sidebar-foreground max-md:pointer-coarse:text-2xs";
+const VALUE_LARGE = "text-xs font-semibold text-sidebar-foreground";
 
 const VALUE_SMALL = "text-2xs font-semibold text-sidebar-foreground";
 

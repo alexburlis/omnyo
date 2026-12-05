@@ -211,10 +211,9 @@ companion rows. Phone-width layouts have no top rail, so pair it with
 ### A control in the thread header
 
 `app.slots.experimental_threadHeaderAction` renders a component in the
-thread's header controls. Use it for live plugin state. For a single pane on a
-wide window, those controls sit in the window's top bar, right of center,
-before the open-in-editor button and the right-panel toggle. Split panes and
-phone-width windows keep a header row in each pane.
+thread's in-card header. The control sits between the companion toolbar and
+the open-in-editor button on wide screens. Phone-width layouts reach plugin
+actions through the thread menu and `experimental_threadAction`.
 
 ```tsx
 app.slots.experimental_threadHeaderAction({
@@ -224,7 +223,7 @@ app.slots.experimental_threadHeaderAction({
 });
 ```
 
-Both rows hold 28px controls. Render one inline control.
+The header holds 28px controls. Render one inline control.
 Put taller content in a portalled popover. The host limits the layout box, but
 it does not clip painted overflow. `title`
 names the host's wrapper region — your icon-only button still needs its own

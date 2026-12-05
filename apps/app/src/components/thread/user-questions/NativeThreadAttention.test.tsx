@@ -71,11 +71,15 @@ vi.mock("../pending-interactions/PendingInteractionShell", () => ({
     headerActions,
     headerBadge,
     headerProgressRef,
+    questionForm,
     testId,
   }: ComponentProps<
     typeof import("../pending-interactions/PendingInteractionShell").PendingInteractionShell
   >) => (
-    <div data-testid={testId}>
+    <div
+      data-testid={testId}
+      data-question-form={questionForm ? "" : undefined}
+    >
       {headerBadge}
       <div ref={headerProgressRef} />
       {headerActions}
@@ -195,6 +199,10 @@ it("updates the persisted wait age without sending work and keeps required input
     screen.getByText("The source chat is waiting for your answer."),
   ).toBeTruthy();
   const banner = screen.getByTestId("native-question-banner");
+  expect(banner.hasAttribute("data-question-form")).toBe(true);
+  expect(banner.querySelectorAll("[data-question-form-prompt]")).toHaveLength(
+    1,
+  );
   const status = screen.getByRole("status");
   expect(
     banner.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,

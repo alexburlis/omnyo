@@ -35,21 +35,15 @@ import {
 } from "../lib/layout";
 import { bufferedWorldWindow, rectContains } from "../lib/spatial";
 import { nextSemanticDetail, type SemanticDetail } from "../lib/semantic";
-import {
-  createWheelGestureState,
-  readLegacyWheelDeltas,
-  resolveWheelAction,
-  type WheelGestureState,
-} from "../lib/wheel";
 import { EdgeCanvasRenderer, EdgeLayerContext, type EdgeLayerRegistrar } from "./edges-canvas";
 import { GridCanvasRenderer, supportsCanvas2d } from "./grid-canvas";
 
 const framePanDelta = z.object({ deltaX: z.number().finite(), deltaY: z.number().finite() });
 
-const safariGestureEvent = z.object({
+const safariGesture = z.object({
   scale: z.number().finite().positive(),
-  clientX: z.number().finite(),
-  clientY: z.number().finite(),
+  clientX: z.number().finite().optional().catch(undefined),
+  clientY: z.number().finite().optional().catch(undefined),
 });
 
 export interface BoardCommands {
@@ -263,10 +257,6 @@ export function WorldSurface({
     dirY: 0,
     scrollable: false,
   });
-
-  const wheelGestureRef = useRef<WheelGestureState>(createWheelGestureState());
-
-  const safariGestureRef = useRef<{ origin: Viewport; scale: number } | null>(null);
 
   const gridRendererRef = useRef(new GridCanvasRenderer());
   const edgesRendererRef = useRef(new EdgeCanvasRenderer());
@@ -795,7 +785,6 @@ export function WorldSurface({
     wheelIdleTimerRef.current = window.setTimeout(() => {
       wheelIdleTimerRef.current = undefined;
       wheelActiveRef.current = false;
-      wheelGestureRef.current = createWheelGestureState();
       wheelTargetCacheRef.current = { target: null, dirX: 0, dirY: 0, scrollable: false };
       updateInteractingDom();
       const latest = viewportRef.current;
@@ -1036,6 +1025,8 @@ export function WorldSurface({
     if (target === null) return;
 
     function wheel(event: WheelEvent) {
+      const zooming = (event.ctrlKey || event.metaKey) && event.deltaY !== 0;
+
       if (!event.ctrlKey && !event.metaKey && target !== null) {
         const horizontal = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
         const vertical = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
@@ -1069,6 +1060,7 @@ export function WorldSurface({
       event.preventDefault();
 
       if (target === null) return;
+
       stopInertia();
 
       if (!wheelActiveRef.current) {
@@ -1085,39 +1077,14 @@ export function WorldSurface({
 
       cancelGlide();
 
-      const { wheelDeltaX, wheelDeltaY } = readLegacyWheelDeltas(event);
-
-      const { action, nextState } = resolveWheelAction(
-        {
-          deltaX: event.deltaX,
-          deltaY: event.deltaY,
-          deltaMode: event.deltaMode,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-          wheelDeltaX,
-          wheelDeltaY,
-          timeStamp: event.timeStamp,
-        },
-        wheelGestureRef.current,
-      );
-
-      wheelGestureRef.current = nextState;
-
-      if (action.kind === "zoom") {
+      if (zooming) {
         const activeBounds = surfaceBoundsRef.current ?? bounds;
-        const factor = wheelZoomFactor(action.deltaY, action.deltaMode, action.pinch);
+        const factor = wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey);
         const x = event.clientX - activeBounds.left;
         const y = event.clientY - activeBounds.top;
         pushCameraLive(cameraZoom(viewportRef.current, factor, x, y));
       } else {
-        const delta = wheelPanDelta(
-          action.deltaX,
-          action.deltaY,
-          action.deltaMode,
-          action.horizontal,
-        );
-
+        const delta = wheelPanDelta(event.deltaX, event.deltaY, event.deltaMode, event.shiftKey);
         const current = viewportRef.current;
         pushCameraLive({ ...current, x: current.x + delta.x, y: current.y + delta.y });
       }
@@ -1147,54 +1114,63 @@ export function WorldSurface({
       scheduleSettleCommit();
     }
 
-    function onGestureStart(event: Event) {
-      event.preventDefault();
-      const parsed = safariGestureEvent.safeParse(event);
+    let gestureScale = 1;
 
-      if (!parsed.success || target === null) return;
+    function gestureStart(event: Event) {
+      event.preventDefault();
+
+      if (target === null) return;
+
       stopInertia();
       cancelGlide();
-      surfaceBoundsRef.current = target.getBoundingClientRect();
-      safariGestureRef.current = { origin: viewportRef.current, scale: parsed.data.scale };
-    }
-
-    function onGestureChange(event: Event) {
-      event.preventDefault();
-      const parsed = safariGestureEvent.safeParse(event);
-      const active = safariGestureRef.current;
-
-      if (!parsed.success || active === null || target === null) return;
+      gestureScale = 1;
 
       if (!wheelActiveRef.current) {
         wheelActiveRef.current = true;
         updateInteractingDom();
+        surfaceBoundsRef.current = target.getBoundingClientRect();
       }
+    }
+
+    function gestureChange(event: Event) {
+      event.preventDefault();
+
+      if (target === null) return;
+
+      const input = safariGesture.safeParse(event);
+
+      if (!input.success) return;
+
+      const nextScale = input.data.scale;
+      const factor = nextScale / gestureScale;
+      gestureScale = nextScale;
 
       const bounds = surfaceBoundsRef.current ?? target.getBoundingClientRect();
-      const factor = parsed.data.scale / active.scale;
-      const x = parsed.data.clientX - bounds.left;
-      const y = parsed.data.clientY - bounds.top;
-      pushCameraLive(cameraZoom(active.origin, factor, x, y));
+      const x = (input.data.clientX ?? bounds.left + bounds.width / 2) - bounds.left;
+      const y = (input.data.clientY ?? bounds.top + bounds.height / 2) - bounds.top;
+
+      pushCameraLive(cameraZoom(viewportRef.current, factor, x, y));
       scheduleSettleCommit();
     }
 
-    function onGestureEnd(event: Event) {
+    function gestureEnd(event: Event) {
       event.preventDefault();
-      safariGestureRef.current = null;
+      gestureScale = 1;
+      scheduleSettleCommit();
     }
 
     target.addEventListener("canvas-frame-pan", pan);
     target.addEventListener("wheel", wheel, { passive: false });
-    target.addEventListener("gesturestart", onGestureStart, { passive: false });
-    target.addEventListener("gesturechange", onGestureChange, { passive: false });
-    target.addEventListener("gestureend", onGestureEnd, { passive: false });
+    target.addEventListener("gesturestart", gestureStart, { passive: false });
+    target.addEventListener("gesturechange", gestureChange, { passive: false });
+    target.addEventListener("gestureend", gestureEnd, { passive: false });
 
     return () => {
       target.removeEventListener("canvas-frame-pan", pan);
       target.removeEventListener("wheel", wheel);
-      target.removeEventListener("gesturestart", onGestureStart);
-      target.removeEventListener("gesturechange", onGestureChange);
-      target.removeEventListener("gestureend", onGestureEnd);
+      target.removeEventListener("gesturestart", gestureStart);
+      target.removeEventListener("gesturechange", gestureChange);
+      target.removeEventListener("gestureend", gestureEnd);
     };
   }, [
     cameraZoom,
@@ -1599,7 +1575,7 @@ export function WorldSurface({
       data-canvas-grid={useCanvas2d ? "true" : undefined}
       data-detail={detail}
       role="region"
-      aria-label="Canvas board. Scroll with a mouse wheel or pinch on a trackpad to zoom. Scroll with two fingers on a trackpad, drag the background, hold the middle mouse button, or hold Shift while scrolling to pan."
+      aria-label="Canvas board. Scroll with two fingers or hold Shift while scrolling to pan. Pinch or hold Ctrl or Cmd while scrolling to zoom. Drag the background or hold the middle mouse button to pan."
       onDoubleClick={(event) => {
         if (
           !(event.target instanceof Element) ||

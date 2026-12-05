@@ -410,7 +410,7 @@ function ChildThreadsBody({
             {item.hasPendingInteraction ? (
               <Icon
                 name="CircleQuestion"
-                className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
+                className="size-3.5 shrink-0 text-subtle-foreground no-underline"
                 aria-hidden="true"
               />
             ) : (
@@ -525,7 +525,7 @@ function ActiveChildThreadsCard({
             name={needsApproval ? "CircleQuestion" : "UserRound"}
             className={
               needsApproval
-                ? "size-3.5 shrink-0 text-muted-foreground/75"
+                ? "size-3.5 shrink-0 text-subtle-foreground"
                 : activityIconClass("active", "size-3.5 shrink-0")
             }
             aria-hidden="true"

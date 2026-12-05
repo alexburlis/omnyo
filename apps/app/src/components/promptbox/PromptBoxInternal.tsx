@@ -81,7 +81,6 @@ import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { ComposerActionsSlot } from "@/components/plugin/PluginComposerActions";
@@ -479,19 +478,17 @@ function PromptSubmitButton({
   if (!disabledReason) return button;
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            data-promptbox-submit-disabled-reason=""
-            className="inline-flex shrink-0"
-          >
-            {button}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="top">{disabledReason}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-promptbox-submit-disabled-reason=""
+          className="inline-flex shrink-0"
+        >
+          {button}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">{disabledReason}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -3971,9 +3968,8 @@ export function PromptBoxInternal({
       const isPromptNewlineKey =
         event.key === "Enter" &&
         !event.metaKey &&
-        !event.altKey &&
         !event.ctrlKey &&
-        (event.shiftKey || !canSubmitWithEnterKey);
+        (event.shiftKey || event.altKey || !canSubmitWithEnterKey);
 
       if (
         isPromptNewlineKey &&
@@ -3986,7 +3982,13 @@ export function PromptBoxInternal({
       }
 
       if (!canSubmitWithEnterKey) return false;
-      const isSubmitKey = event.key === "Enter" && !event.shiftKey;
+
+      const isSubmitKey =
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey;
 
       if (!isSubmitKey) return false;
       event.preventDefault();
@@ -4187,7 +4189,7 @@ export function PromptBoxInternal({
           });
         }}
         className={cn(
-          "group/promptbox relative w-full rounded-[20px] md:rounded-[14px]",
+          "group/promptbox relative w-full rounded-[20px]",
           surface === "raised" &&
             "bg-(--material-raised) shadow-(--material-shadow-raised)",
           showCompactLayout && "overflow-hidden",
@@ -4317,7 +4319,9 @@ export function PromptBoxInternal({
                     run={onFocusCommand}
                   />
                 ) : null}
-                {pluginComposerHost !== null ? <PluginComposerCommands /> : null}
+                {pluginComposerHost !== null ? (
+                  <PluginComposerCommands />
+                ) : null}
               </ComposerCommandOwnerProvider>
               <ComposerPopupHost
                 open={composerMenuOpen}

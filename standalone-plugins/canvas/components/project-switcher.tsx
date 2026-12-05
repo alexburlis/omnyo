@@ -1,5 +1,7 @@
 import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewer } from "./access-data";
+import { ProjectBoardRow } from "./project-board-row";
+import { projectPath } from "./project-route";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   experimental_Icon as Icon,
@@ -135,14 +137,16 @@ export function OtherCanvases({
           </button>
         ) : null}
         {list.map((canvas) => (
-          <button
+          <ProjectBoardRow
+            paneTitle={canvas.name}
+            subPath={projectPath(canvas.projectId, { kind: "h" })}
             key={canvas.projectId}
             role="treeitem"
             tabIndex={-1}
             type="button"
             className="cnv-project-row"
             title={`Open the ${canvas.name} canvas`}
-            onClick={() => onOpen(canvas.projectId)}
+            onOpen={() => onOpen(canvas.projectId)}
           >
             <Icon name="GridView" className="cnv-project-icon" aria-hidden />
             <span className="flex-1 min-w-0 truncate">{canvas.name}</span>
@@ -151,7 +155,7 @@ export function OtherCanvases({
                 New
               </span>
             ) : null}
-          </button>
+          </ProjectBoardRow>
         ))}
       </div>
     </details>

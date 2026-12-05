@@ -7,7 +7,7 @@ import { FOCUS_RING_CLASS } from "./focus-ring.js";
 import { CONTROL_PRESS_FEEDBACK, CONTROL_PRESS_TRANSITION } from "./motion.js";
 
 const buttonVariants = cva(
-  `inline-flex cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_PRESS_TRANSITION} ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
+  `inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-normal pointer-coarse:font-medium ${CONTROL_PRESS_TRANSITION} ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
   {
     variants: {
       variant: {
@@ -20,13 +20,14 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs [&_[data-icon-root]]:size-3.5 pointer-coarse:h-9 pointer-coarse:px-3",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-10 rounded-md px-8",
-        icon: "h-9 w-9",
-        "icon-sm": "size-8",
-        "icon-xs": "size-6 [&_[data-icon-root]]:size-3.5 pointer-coarse:size-9",
+        default:
+          "h-7 px-3 text-sm pointer-coarse:h-9 pointer-coarse:px-4 pointer-coarse:py-2",
+        xs: "h-5 gap-1 rounded-md px-1.5 text-caption [&_[data-icon-root]]:size-3.5 pointer-coarse:h-9 pointer-coarse:px-3",
+        sm: "h-6 rounded-md px-2.5 text-sm pointer-coarse:h-8 pointer-coarse:px-3",
+        lg: "h-9 rounded-md px-5 text-sm pointer-coarse:h-10 pointer-coarse:px-8",
+        icon: "size-7 pointer-coarse:size-9",
+        "icon-sm": "size-6 pointer-coarse:size-8",
+        "icon-xs": "size-5 [&_[data-icon-root]]:size-3.5 pointer-coarse:size-9",
       },
     },
     defaultVariants: {
@@ -51,6 +52,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        data-link-cursor={variant === "link" ? "" : undefined}
         {...props}
       />
     );

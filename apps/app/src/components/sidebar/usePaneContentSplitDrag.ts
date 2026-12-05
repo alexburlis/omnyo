@@ -4,7 +4,7 @@ import {
   useMemo,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useStore } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
@@ -36,6 +36,8 @@ import {
 const SIDEBAR_SELECTOR = '[data-sidebar="sidebar"]';
 
 const MAIN_CONTENT_SELECTOR = "main";
+
+const CONTENT_DRAG_ENGAGE_DISTANCE_PX = 12;
 
 function routeForContent(content: PaneContent): string {
   if (content.kind === "thread") return getThreadRoutePath(content);
@@ -79,6 +81,15 @@ interface PaneContentSplitOptions {
   enabled: boolean;
   label: string;
   onNavigate?: () => void;
+  fromContent?: boolean;
+}
+
+export function useOpenBesideLabel(): "Open beside" | "Replace this chat" {
+  const layout = useAtomValue(splitLayoutAtom);
+
+  return layout !== null && countPanes(layout.root) >= MAX_PANES
+    ? "Replace this chat"
+    : "Open beside";
 }
 
 export function usePaneContentSplitActions() {
@@ -103,7 +114,13 @@ export function usePaneContentSplitActions() {
   const onPointerDown = useCallback(
     (
       event: ReactPointerEvent<HTMLElement>,
-      { content, enabled, label, onNavigate }: PaneContentSplitOptions,
+      {
+        content,
+        enabled,
+        label,
+        onNavigate,
+        fromContent,
+      }: PaneContentSplitOptions,
     ) => {
       if (!enabled || isCompact || event.button !== 0) return;
       beginSidebarPaneContentSplitDrag({
@@ -113,6 +130,7 @@ export function usePaneContentSplitActions() {
         content,
         label,
         onNavigate,
+        fromContent,
       });
     },
     [isCompact, navigate, store],
@@ -134,6 +152,7 @@ interface BeginSidebarPaneContentSplitDragArgs {
   content: PaneContent;
   label: string;
   onNavigate?: () => void;
+  fromContent?: boolean;
 }
 
 export function beginSidebarPaneContentSplitDrag({
@@ -143,6 +162,7 @@ export function beginSidebarPaneContentSplitDrag({
   content,
   label,
   onNavigate,
+  fromContent = false,
 }: BeginSidebarPaneContentSplitDragArgs): void {
   const rowEl = event.currentTarget;
   const sidebarEl = rowEl.closest(SIDEBAR_SELECTOR);
@@ -153,7 +173,7 @@ export function beginSidebarPaneContentSplitDrag({
   const fallback = singlePaneFallback(startLayout);
   beginSplitDrag({
     ghostLabel: label,
-    cancelSidebarReorderOnEngage: true,
+    cancelSidebarReorderOnEngage: !fromContent,
     resolveAuxiliaryTarget:
       content.kind === "thread"
         ? (x, y) =>
@@ -167,13 +187,15 @@ export function beginSidebarPaneContentSplitDrag({
     renderGhost: false,
     ...(fallback ? { fallback } : {}),
     shouldEngage: (x, y) =>
-      shouldEngageSidebarSplitDrag({
-        startX,
-        startY,
-        x,
-        y,
-        sidebarRightEdge,
-      }),
+      fromContent
+        ? Math.hypot(x - startX, y - startY) > CONTENT_DRAG_ENGAGE_DISTANCE_PX
+        : shouldEngageSidebarSplitDrag({
+            startX,
+            startY,
+            x,
+            y,
+            sidebarRightEdge,
+          }),
     decide: (_paneId, zone) => {
       const layout = store.get(splitLayoutAtom);
 
@@ -190,13 +212,19 @@ export function beginSidebarPaneContentSplitDrag({
 
       if (layout === null) return;
       const existing = findPaneByContent(layout.root, content);
+      const atLimit = countPanes(layout.root) >= MAX_PANES;
+
+      const paneId =
+        atLimit && content.kind !== "thread"
+          ? layout.focusedPaneId
+          : target.paneId;
 
       const next =
         existing !== null
           ? setFocus(layout, existing.paneId)
-          : target.zone === "center"
-            ? replacePaneContent(layout, target.paneId, content)
-            : splitPane(layout, target.paneId, target.zone, content);
+          : atLimit || target.zone === "center"
+            ? replacePaneContent(layout, paneId, content)
+            : splitPane(layout, paneId, target.zone, content);
 
       if (next !== layout) store.set(splitLayoutAtom, next);
       onNavigate?.();

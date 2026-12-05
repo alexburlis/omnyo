@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "native-presentation-context",
+  "type": "registry:ui",
+  "title": "native-presentation-context",
+  "description": "Omnyo ui \"native-presentation-context\" — the plugin version of the Omnyo app's native-presentation-context, drawing on the host app at runtime (version-matched to this Omnyo release).",
+  "files": [
+    {
+      "path": "registry/components/ui/native-presentation-context.tsx",
+      "content": "export * from \"@omnyo/shared-ui/native-presentation-context\";\n",
+      "type": "registry:ui",
+      "target": "components/ui/native-presentation-context.tsx"
+    }
+  ]
+}

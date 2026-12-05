@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, makeWorkSession, rpcInput } from "../test-fixtures.js";
+import {
+  makeTask,
+  makeWorkSession,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
 
 if (!window.matchMedia) {
@@ -24,7 +29,19 @@ if (!window.matchMedia) {
   });
 }
 
-const app = await loadPluginApp(() => import("../app"));
+const loadedApp = await loadPluginApp(() => import("../app"));
+
+const app = {
+  ...loadedApp,
+  navPanels: loadedApp.navPanels.map((panel) => ({
+    ...panel,
+    ...withTasksTooltipProvider(panel),
+    fixedTabs: panel.fixedTabs?.map((tab) => ({
+      ...tab,
+      ...withTasksTooltipProvider(tab),
+    })),
+  })),
+};
 
 const { DEFAULT_WORK_ROUTE, parseTasksRoute, tasksRouteToSubPath } =
   await import("./routes.js");

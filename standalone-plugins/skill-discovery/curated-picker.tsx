@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { toast } from "sonner";
 import {
   useComposer,
   useRpc,
@@ -174,8 +173,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
     }));
   }, [sources, context, trigger]);
 
-  function finish(message: string) {
-    toast.success(message);
+  function finish() {
     composer.experimental_closePopup();
     composer.focus();
   }
@@ -208,7 +206,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
     );
 
     if (duplicate) {
-      finish(`${source.name} is already in the draft.`);
+      finish();
 
       return;
     }
@@ -228,7 +226,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
         replaceSkillMention(draft, replacing, nativeSkillMention(source, trigger)),
       );
     } else composer.insert(nativeSkillMention(source, trigger));
-    finish(`Added ${source.name}.`);
+    finish();
   }
 
   function unchanged(draft: ComposerDraftSnapshot, key: string) {
@@ -259,13 +257,13 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
           mention.id === reference,
       )
     ) {
-      finish(`${entry.name} is already in the draft.`);
+      finish();
 
       return;
     }
 
     composer.insert({ provider: curatedMentionProviderId, id: reference, label });
-    finish(`Added ${entry.name} for one-time use.`);
+    finish();
   }
 
   const reviewDraft = useRef({ draft: composer.draft, key: selectionKey });

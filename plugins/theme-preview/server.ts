@@ -414,7 +414,7 @@ const BUILTIN_PALETTES: ReadonlyArray<{
       foreground: "oklch(0.3211 0 0)",
     },
     dark: {
-      canvas: "oklch(0.178 0.011 268)",
+      canvas: "oklch(0.21 0.011 268)",
       primary: "oklch(0.82 0 0)",
       accent: "oklch(0.72 0.09 250)",
       foreground: "oklch(0.897 0.01 267)",

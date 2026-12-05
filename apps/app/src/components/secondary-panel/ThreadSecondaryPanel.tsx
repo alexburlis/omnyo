@@ -50,7 +50,6 @@ import {
   resolveConversationCollapseControl,
 } from "./panelToggleControlState";
 import { SecondaryPanelHostLayoutContext } from "./SecondaryPanelHostLayoutContext";
-import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { MobilePanelTabPager } from "./MobilePanelTabPager";
 import { SecondaryPanelTabStrip } from "./SecondaryPanelTabStrip";
 import { ImageTabLightboxProvider } from "./ImageTabLightboxContext";
@@ -91,7 +90,7 @@ import {
   shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import { useDesktopWindowState } from "@/hooks/useDesktopWindowState";
+import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import {
   useOptionalIsSidebarShowing,
   useSidebarKeepsCollapsedRail,
@@ -168,11 +167,12 @@ function getScopedFilePreviewScrollPositions(
 
 export function getSecondaryPanelChromeStackClassName(
   hasGitDiffToolbar: boolean,
+  isInspector = false,
 ): string {
   return cn(
     "shrink-0 select-none",
     hasGitDiffToolbar && "flex flex-col",
-    SECONDARY_PANEL_TOP_CHROME_BACKGROUND_CLASS,
+    isInspector ? "bg-background" : SECONDARY_PANEL_TOP_CHROME_BACKGROUND_CLASS,
   );
 }
 
@@ -359,6 +359,7 @@ export interface SecondaryPanelFixedTab {
 }
 
 export interface ThreadSecondaryPanelProps {
+  appearance?: "sidebar" | "inspector";
   activeTab: SecondaryFixedPanelTab | MarketplacePluginDetailPanelTab | null;
   canUseGitUi: boolean;
   canNavigateTabs?: boolean;
@@ -404,6 +405,7 @@ export function ThreadSecondaryPanel(props: ThreadSecondaryPanelProps) {
 }
 
 function ThreadSecondaryPanelContent({
+  appearance = "sidebar",
   activeTab,
   canUseGitUi,
   canNavigateTabs = true,
@@ -438,6 +440,8 @@ function ThreadSecondaryPanelContent({
   onToggleConversationCollapse,
   renderAsDrawer,
 }: ThreadSecondaryPanelProps) {
+  const isInspector = appearance === "inspector" && !renderAsDrawer;
+
   const resolvedGitDiffTabStatus =
     gitDiffTabStatus ?? (canUseGitUi ? "eligible" : "ineligible");
 
@@ -663,12 +667,9 @@ function ThreadSecondaryPanelContent({
     useGitDiffLineOverflowModePreference();
 
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-  const desktopWindowState = useDesktopWindowState();
+  const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
   const isSidebarShowing = useOptionalIsSidebarShowing();
   const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
-
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
 
   const collapsedPanelTrafficLightReserveClassName =
     resolveCollapsedPanelTrafficLightReserveClassName({
@@ -676,10 +677,12 @@ function ThreadSecondaryPanelContent({
       renderAsDrawer,
       isSidebarShowing,
       sidebarKeepsCollapsedRail,
-      reserveMacosTrafficLights: shouldReserveMacosTrafficLights({
-        desktopInfo,
-        windowState: desktopWindowState,
-      }),
+      reserveMacosTrafficLights:
+        !isInspector &&
+        shouldReserveMacosTrafficLights({
+          desktopInfo,
+          windowState: desktopWindowState,
+        }),
     });
 
   const gitDiffPresentation = useMemo<DiffPresentation>(
@@ -1148,6 +1151,7 @@ function ThreadSecondaryPanelContent({
             onBeginTabDrag={onBeginTabDrag}
             onReorderTab={onSurfaceTabReorder}
             usesDesktopChrome={usesDesktopChrome}
+            tone={isInspector ? "background" : "sidebar"}
             isPanelOpen={isOpen}
           />
         ) : null}
@@ -1240,16 +1244,23 @@ function ThreadSecondaryPanelContent({
         <div
           className={getSecondaryPanelChromeStackClassName(
             showsSurfaceDiffToolbar,
+            isInspector,
           )}
         >
           <div
             data-testid="thread-secondary-panel-top-chrome"
             className={cn(
-              CHROME_ROW_CLASS,
+              isInspector
+                ? "flex h-12 shrink-0 items-center"
+                : CHROME_ROW_CLASS,
               "min-w-0 justify-between gap-2",
               renderAsDrawer ? "px-2" : "px-(--omnyo-panel-chrome-padding)",
-              usesDesktopChrome && usesWindowChrome && MACOS_WINDOW_DRAG_CLASS,
-              usesDesktopChrome &&
+              !isInspector &&
+                usesDesktopChrome &&
+                usesWindowChrome &&
+                MACOS_WINDOW_DRAG_CLASS,
+              !isInspector &&
+                usesDesktopChrome &&
                 usesWindowChrome &&
                 MACOS_CHROME_CONTROL_AXIS_CLASS,
             )}
@@ -1300,9 +1311,7 @@ function ThreadSecondaryPanelContent({
                   : null}
                 {renderRemoveSplitButton(onRemoveSplit)}
                 {showOuterControls &&
-                (renderAsDrawer ||
-                  (inlinePanelToggle === "button" &&
-                    !titleBarHostsRightPanelToggle))
+                (renderAsDrawer || inlinePanelToggle === "button")
                   ? renderHidePanelButton()
                   : null}
               </div>
@@ -1332,7 +1341,12 @@ function ThreadSecondaryPanelContent({
             />
           ) : null}
         </div>
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-sidebar">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-hidden",
+            isInspector ? "bg-background" : "bg-sidebar",
+          )}
+        >
           {browserSurface}
           {isBrowserSurfaceActive ? null : hasActiveSurfaceTab ? (
             <div
@@ -1562,6 +1576,7 @@ function ThreadSecondaryPanelContent({
   const asideMarkup = (
     <aside
       ref={panelRef}
+      data-thread-inspector={isInspector ? "" : undefined}
       tabIndex={-1}
       aria-hidden={!isOpen}
       inert={!isOpen}
@@ -1584,13 +1599,18 @@ function ThreadSecondaryPanelContent({
           : undefined
       }
       className={cn(
-        "flex h-full min-h-0 flex-col overflow-hidden bg-sidebar outline-none",
+        "flex h-full min-h-0 flex-col overflow-hidden outline-none",
+        isInspector
+          ? "bg-background"
+          : "bg-sidebar group-data-[framed]/sidebar-wrapper:bg-background",
         renderAsDrawer && "min-w-0 flex-1",
         !renderAsDrawer && [
           "absolute inset-y-0 right-0",
           hostLayout === null &&
             !isConversationCollapsed &&
-            "border-l border-border-seam",
+            (isInspector
+              ? "border-l border-(--card-edge)"
+              : "border-l border-border-seam group-data-[framed]/sidebar-wrapper:border-(--card-edge)"),
           isSecondaryPanelResizing && "right-0 left-0",
           !isOpen && "pointer-events-none",
           isLayoutOpen ? PANEL_SLIDE_OPEN_CLASS : PANEL_SLIDE_CLOSED_CLASS,
@@ -1614,6 +1634,7 @@ function ThreadSecondaryPanelContent({
       <SecondaryPanelResizeHandle
         isOpen={isOpen}
         isConversationCollapsed={isConversationCollapsed}
+        isInspector={isInspector}
         matchesSplitDividers={hostLayout !== null}
         hitTargetRef={resizeHitTargetRef}
       />
@@ -1722,7 +1743,7 @@ function NewTabButton({
         compact
           ? PANEL_TAB_CONTROL_CLASS
           : SECONDARY_PANEL_CHROME_ICON_BUTTON_CLASS,
-        "text-muted-foreground/70 hover:text-foreground focus:ring-1 focus:ring-ring",
+        "text-subtle-foreground hover:text-foreground focus:ring-1 focus:ring-ring",
         usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
       )}
       onClick={onOpenNewTab}
@@ -1737,6 +1758,7 @@ function NewTabButton({
 }
 
 interface SecondaryPanelResizeHandleProps {
+  isInspector: boolean;
   isOpen: boolean;
   isConversationCollapsed: boolean;
   matchesSplitDividers: boolean;
@@ -1744,6 +1766,7 @@ interface SecondaryPanelResizeHandleProps {
 }
 
 function SecondaryPanelResizeHandle({
+  isInspector,
   isOpen,
   isConversationCollapsed,
   matchesSplitDividers,
@@ -1765,7 +1788,9 @@ function SecondaryPanelResizeHandle({
         isConversationCollapsed ? "cursor-default" : "cursor-col-resize",
         matchesSplitDividers
           ? [
-              "bg-border-seam hover:bg-ring/40",
+              isInspector
+                ? "bg-(--card-edge) hover:bg-ring/40"
+                : "bg-border-seam hover:bg-ring/40",
               isOpen && !isConversationCollapsed
                 ? "w-px opacity-100"
                 : "pointer-events-none w-0 opacity-0",
@@ -1793,7 +1818,9 @@ function SecondaryPanelResizeHandle({
             "pointer-events-none absolute inset-y-0 left-full z-10 w-px transition-colors",
             isResizing
               ? "bg-accent-foreground/50"
-              : "bg-border-seam group-hover:bg-accent-foreground/35",
+              : isInspector
+                ? "bg-(--card-edge) group-hover:bg-accent-foreground/35"
+                : "bg-border-seam group-hover:bg-accent-foreground/35",
           )}
         />
       )}

@@ -1,7 +1,9 @@
+import { experimental_useScope } from "@omnyo/plugin-sdk/app";
+import { tasksInAppScope } from "./project-scope.js";
 import { useCallback, useMemo } from "react";
 import type { Project, Task } from "../shared/contract.js";
 import { groupTasksByStatus } from "../views/list/lib.js";
-import { listAllTasks, useTasksQuery } from "./data.js";
+import { listAllTasks, useTasksQuery, useProjects } from "./data.js";
 import type { ResolvedTasksRoute, TaskViewMode, TasksRoute } from "./routes.js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -13,7 +15,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useTasksRefresh } from "./refresh.js";
@@ -59,6 +60,9 @@ function TaskPager({
   projectId: string | null;
   onNavigate: (route: TasksRoute) => void;
 }) {
+  const { projectId: appProjectId } = experimental_useScope();
+  const projects = useProjects();
+
   const siblings = useTasksQuery(
     async (rpc) =>
       listAllTasks(rpc, {
@@ -70,8 +74,14 @@ function TaskPager({
   );
 
   const position = useMemo(
-    () => (siblings.data ? pagerPosition(siblings.data, taskKey) : null),
-    [siblings.data, taskKey],
+    () =>
+      siblings.data
+        ? pagerPosition(
+            tasksInAppScope(siblings.data, projects.data ?? [], appProjectId),
+            taskKey,
+          )
+        : null,
+    [siblings.data, taskKey, projects.data, appProjectId],
   );
 
   if (!position) return null;
@@ -136,28 +146,26 @@ function RefreshTasksButton() {
   }, [isRefreshing, refresh]);
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip disableHoverableContent>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 shrink-0 text-muted-foreground hover:text-foreground active:bg-state-active active:text-foreground max-md:pointer-coarse:size-9"
-            aria-label={REFRESH_TASKS_LABEL}
-            aria-busy={isRefreshing}
-            disabled={isRefreshing}
-            onClick={handleRefresh}
-          >
-            <Icon
-              name={isRefreshing ? "Loading" : "RotateCcw"}
-              className={cn("size-3.5", isRefreshing && "animate-spin")}
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{REFRESH_TASKS_LABEL}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip disableHoverableContent>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground active:bg-state-active active:text-foreground max-md:pointer-coarse:size-9"
+          aria-label={REFRESH_TASKS_LABEL}
+          aria-busy={isRefreshing}
+          disabled={isRefreshing}
+          onClick={handleRefresh}
+        >
+          <Icon
+            name={isRefreshing ? "Loading" : "RotateCcw"}
+            className={cn("size-3.5", isRefreshing && "animate-spin")}
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{REFRESH_TASKS_LABEL}</TooltipContent>
+    </Tooltip>
   );
 }
 

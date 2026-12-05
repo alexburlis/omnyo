@@ -14,6 +14,7 @@ export function createAppCommandMock({
   shortcut?: unknown;
 }) {
   return {
+    useDesktopMenuTitle: () => undefined,
     useAppCommandContext: () => undefined,
     useAppCommandHandler: (command: string, handler: MockCommandHandler) => {
       handlers.set(command, handler);

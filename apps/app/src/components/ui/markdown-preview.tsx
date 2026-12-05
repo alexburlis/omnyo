@@ -2182,9 +2182,7 @@ function MarkdownFrontmatter({ source }: { source: string }) {
 
           return (
             <div key={index} className="contents">
-              <span className="font-medium text-subtle-foreground">
-                {key}
-              </span>
+              <span className="font-medium text-muted-foreground">{key}</span>
               <span className="min-w-0 break-words">{value}</span>
             </div>
           );

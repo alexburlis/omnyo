@@ -169,6 +169,7 @@ html[data-omnyo-inline-ui="true"]
 }
 .omnyo-inline-callout {
   --inline-tone: var(--primary);
+  --inline-tone-text: var(--primary);
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   column-gap: 10px;
@@ -238,11 +239,12 @@ html[data-omnyo-inline-ui="true"]
   line-height: 1.4;
   padding: 4px 9px;
   border-radius: 99px;
-  color: var(--inline-tone-text);
+  color: var(--foreground);
   background: color-mix(in srgb, var(--inline-tone) 9%, transparent);
   overflow-wrap: anywhere;
 }
 .omnyo-inline-badge > span {
+  color: var(--inline-tone-text);
   flex-shrink: 0;
   width: 5px;
   height: 5px;

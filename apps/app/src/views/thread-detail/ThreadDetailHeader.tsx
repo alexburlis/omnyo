@@ -1,4 +1,4 @@
-import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
@@ -30,34 +30,25 @@ import {
 } from "@/components/layout/AppPageHeader";
 import {
   getOmnyoDesktopInfo,
-  MACOS_WINDOW_DRAG_CLASS,
   MACOS_WINDOW_NO_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
-import {
-  useAppCommandHandler,
-  useAppCommandShortcut,
-} from "@/components/commands/AppCommandProvider";
-import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
-import { appCommandTarget } from "@/lib/app-command-targets";
+import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { useSidebarRename } from "@/components/sidebar/SidebarInlineRename";
 import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
 import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
 import { useDefaultRequestRename } from "@/lib/thread-actions/thread-action-registry";
 import { getThreadLifecycle } from "@/lib/thread-lifecycle";
 import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
-import { RIGHT_PANEL_TOGGLE_ICON_NAME } from "@/components/secondary-panel/panelToggleControlState";
-import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
-import {
-  usePageTitleBarSlots,
-  WindowTitleBarChrome,
-} from "@/components/layout/page-title-bar-chrome";
+import { WindowRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
+import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/ThreadCompanions";
+import { ProjectIcon } from "@/components/sidebar/ProjectFace";
+
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { dimInactiveSplitsAtom } from "@/lib/split-layout/atoms";
 import {
@@ -68,8 +59,6 @@ import { usePaneContext } from "./PaneContext";
 import { PaneMaximizeButton } from "./PaneMaximizeButton";
 
 const NARROW_SPLIT_HEADER_MAX_WIDTH = 560;
-
-const NARROW_TITLE_BAR_QUERY = "(max-width: 1023px)";
 
 export interface ThreadDetailHeaderActionsMenuArgs {
   includeResponsiveActions: boolean;
@@ -142,7 +131,6 @@ export function ThreadDetailHeader({
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const dimsInactiveSplits = useAtomValue(dimInactiveSplitsAtom);
-  const panelShortcut = useAppCommandShortcut("panel.toggle");
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const headerRef = useRef<HTMLElement>(null!);
 
@@ -155,15 +143,6 @@ export function ThreadDetailHeader({
     reservesWindowPanelToggle,
     secondaryPanelHost,
   } = usePaneContext();
-
-  const titleBarSlots = usePageTitleBarSlots();
-
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
-
-  const isNarrowTitleBar = useMediaQuery(NARROW_TITLE_BAR_QUERY);
-
-  const hostsChromeInTitleBar = titleBarSlots !== null;
 
   useAppCommandHandler("thread.rename", () => {
     if (!isFocused) return false;
@@ -180,7 +159,6 @@ export function ThreadDetailHeader({
 
   const usesResponsiveActionOverflow =
     isCompactViewport ||
-    (hostsChromeInTitleBar && isNarrowTitleBar) ||
     (isSplitPaneHeader &&
       measuredPaneWidth > 0 &&
       measuredPaneWidth < NARROW_SPLIT_HEADER_MAX_WIDTH);
@@ -228,24 +206,14 @@ export function ThreadDetailHeader({
     else startEditing();
   };
 
-  const rightPanelLabel = isSecondaryPanelOpen
-    ? "Hide right panel"
-    : "Show right panel";
-
-  const rightPanelIconName = RIGHT_PANEL_TOGGLE_ICON_NAME;
-
-  const showRightPanelToggle =
-    !titleBarHostsRightPanelToggle &&
-    secondaryPanelHost === null &&
-    (!isSecondaryPanelOpen || isCompactViewport);
+  const showRightPanelToggle = secondaryPanelHost === null;
 
   const menu =
     actionsMenu == null ? null : (
       <span
         className={cn(
           "flex items-center",
-          (usesDesktopChrome || hostsChromeInTitleBar) &&
-            MACOS_WINDOW_NO_DRAG_CLASS,
+          usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
         {actionsMenu({
@@ -257,17 +225,17 @@ export function ThreadDetailHeader({
       </span>
     );
 
-  const showsClosePane =
-    onClosePane !== undefined && (!isCompactViewport || isSplitPane);
+  const showsClosePane = onClosePane !== undefined && isSplitPane;
 
   const workflowActions = isCompactViewport ? null : (
     <div
       className={cn(
         "flex items-center gap-1.5",
-        !hostsChromeInTitleBar && "-mx-1 min-w-0 shrink overflow-x-clip px-1",
+        "-mx-1 min-w-0 shrink overflow-x-clip px-1",
       )}
       data-thread-header-workflow-actions=""
     >
+      <ThreadCompanionToolbarSlot />
       {pluginActions}
       {!usesResponsiveActionOverflow && workspaceOpenButton ? (
         <span className="inline-flex" data-thread-header-responsive-action="">
@@ -277,47 +245,9 @@ export function ThreadDetailHeader({
     </div>
   );
 
-  if (hostsChromeInTitleBar) {
-    return (
-      <WindowTitleBarChrome
-        slots={titleBarSlots}
-        title={
-          <>
-            <div className="flex min-w-0 flex-col justify-center">
-              <p
-                data-testid="thread-title-bar-title"
-                className={cn(
-                  "min-w-0 text-sm font-semibold text-sidebar-foreground",
-                  isEditing ? "flex flex-1 overflow-visible" : "truncate",
-                  usesDesktopChrome && !isEditing
-                    ? MACOS_WINDOW_DRAG_CLASS
-                    : MACOS_WINDOW_NO_DRAG_CLASS,
-                )}
-                onDoubleClick={
-                  usesDesktopChrome ? undefined : handleTitleDoubleClick
-                }
-              >
-                {isEditing ? editor : <ThreadTitle title={threadTitle} />}
-              </p>
-              <ThreadHeaderMeta
-                checkout={checkout}
-                environmentLabel={environmentLabel}
-                placement="titleBar"
-                threadId={threadId}
-                usesDesktopChrome={usesDesktopChrome}
-              />
-            </div>
-            <ThreadShelvedBadge threadId={threadId} />
-            {menu}
-          </>
-        }
-        actions={workflowActions}
-      />
-    );
-  }
-
   const center = (
     <>
+      {isCompactViewport ? null : <ThreadProjectGlyph threadId={threadId} />}
       <div
         data-pane-header-focus-tab={
           isSplitPaneHeader && isFocused ? "" : undefined
@@ -330,39 +260,44 @@ export function ThreadDetailHeader({
         )}
       >
         <p
+          data-testid="thread-header-title"
           className={cn(
-            "relative min-w-0 text-sm font-normal transition-colors",
+            "relative min-w-0 transition-colors",
+            isCompactViewport
+              ? "text-sm font-normal"
+              : "text-[13.5px] font-semibold",
             isEditing && "overflow-visible",
             isSplitPaneHeader &&
               !isFocused &&
               dimsInactiveSplits &&
               CONTEXT_INACTIVE_TEXT_CLASS,
             usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-            beginPaneDrag && !isEditing && "cursor-grab touch-none select-none",
+            beginPaneDrag && !isEditing && "touch-none select-none",
           )}
           onDoubleClick={handleTitleDoubleClick}
           onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
         >
           {isEditing ? editor : <ThreadTitle title={threadTitle} />}
         </p>
+        {isSplitPaneHeader && !isCompactViewport ? <PaneScopeChip /> : null}
         {isSplitPaneHeader || isCompactViewport ? null : (
           <ThreadHeaderMeta
             checkout={checkout}
             environmentLabel={environmentLabel}
-            placement="header"
             threadId={threadId}
             usesDesktopChrome={usesDesktopChrome}
           />
         )}
       </div>
       {isCompactViewport ? null : <ThreadShelvedBadge threadId={threadId} />}
-      {menu}
+      {isCompactViewport ? menu : null}
     </>
   );
 
   const actions = (
     <>
       {workflowActions}
+      {isCompactViewport ? null : menu}
       <div
         className="ml-1 flex shrink-0 items-center gap-0.5"
         data-thread-header-pane-actions=""
@@ -384,36 +319,14 @@ export function ThreadDetailHeader({
           </Button>
         ) : null}
         {showRightPanelToggle ? (
-          <span className="inline-flex items-center gap-1.5">
-            <AppCommandShortcutHint shortcut={panelShortcut} />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className={cn(
-                HEADER_ICON_BUTTON_CLASS,
-                CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-              )}
-              {...appCommandTarget("panel.toggle")}
-              aria-label={
-                panelShortcut
-                  ? `${rightPanelLabel} (${panelShortcut.label})`
-                  : rightPanelLabel
-              }
-              aria-keyshortcuts={panelShortcut?.ariaKeyshortcuts}
-              aria-expanded={isSecondaryPanelOpen}
-              onPointerEnter={preloadThreadSecondaryPanel}
-              onFocus={preloadThreadSecondaryPanel}
-              onPointerDown={preloadThreadSecondaryPanel}
-              onClick={onToggleSecondaryPanel}
-            >
-              <Icon name={rightPanelIconName} />
-            </Button>
-          </span>
+          <WindowRightPanelToggle
+            isOpen={isSecondaryPanelOpen}
+            onToggle={onToggleSecondaryPanel}
+          />
         ) : null}
         {reservesWindowPanelToggle &&
         !isWindowPanelOpen &&
-        !titleBarHostsRightPanelToggle ? (
+        !showRightPanelToggle ? (
           <span aria-hidden className={HEADER_ICON_BUTTON_CLASS} />
         ) : null}
       </div>
@@ -429,6 +342,33 @@ export function ThreadDetailHeader({
       ownsWindowTopLeft={ownsWindowTopLeft}
       className={beginPaneDrag ? "z-[21]" : undefined}
     />
+  );
+}
+
+function ThreadProjectGlyph({ threadId }: { threadId: string }) {
+  const { data: thread } = useThread(threadId);
+  const { data: navigation } = useSidebarNavigation();
+
+  if (!thread) return null;
+
+  const project =
+    navigation?.personalProject.id === thread.projectId
+      ? navigation.personalProject
+      : navigation?.projects.find((project) => project.id === thread.projectId);
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          className="inline-flex size-4 shrink-0"
+          aria-label={project?.name}
+        >
+          <ProjectIcon projectId={thread.projectId} className="size-4" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{project?.name}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -471,7 +411,6 @@ export function formatThreadCreatedAt(createdAt: number, now: number): string {
 interface ThreadHeaderMetaProps {
   checkout: WorkspaceCheckoutDisplay | undefined;
   environmentLabel: string | undefined;
-  placement: "header" | "titleBar";
   threadId: string;
   usesDesktopChrome: boolean;
 }
@@ -479,21 +418,15 @@ interface ThreadHeaderMetaProps {
 function ThreadHeaderMeta({
   checkout,
   environmentLabel,
-  placement,
   threadId,
   usesDesktopChrome,
 }: ThreadHeaderMetaProps) {
   const { data: thread } = useThread(threadId);
-  const { data: navigation } = useSidebarNavigation();
   const { data: environment } = useEnvironment(thread?.environmentId);
   const { data: hosts } = useHosts();
   const { data: providers } = useSystemProviders();
 
   if (!thread) return null;
-
-  const projectName = navigation?.projects.find(
-    (project) => project.id === thread.projectId,
-  )?.name;
 
   const providerName = providers?.find(
     (provider) => provider.id === thread.providerId,
@@ -504,8 +437,6 @@ function ThreadHeaderMeta({
     : undefined;
 
   const segments = [
-    { key: "project", content: projectName },
-    { key: "environment", content: environmentLabel ?? hostName },
     {
       key: "checkout",
       content: checkout ? (
@@ -516,6 +447,7 @@ function ThreadHeaderMeta({
       ) : null,
     },
     { key: "provider", content: providerName },
+    { key: "environment", content: environmentLabel ?? hostName },
     {
       key: "created",
       content: `Created ${formatThreadCreatedAt(thread.createdAt, Date.now())}`,
@@ -525,10 +457,7 @@ function ThreadHeaderMeta({
   return (
     <p
       data-testid="thread-header-meta"
-      className={cn(
-        "truncate text-muted-foreground",
-        placement === "header" ? "mt-0.5 text-xs" : "text-2xs leading-tight",
-      )}
+      className="mt-0.5 truncate text-caption text-subtle-foreground"
     >
       {segments.map((segment, index) => (
         <Fragment key={segment.key}>

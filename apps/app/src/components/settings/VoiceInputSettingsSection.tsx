@@ -133,7 +133,7 @@ export function VoiceInputSettingsSectionContent({
       title="Voice Input"
       actionPlacement="inline"
       action={
-        <Tooltip delayDuration={300} disableHoverableContent>
+        <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"

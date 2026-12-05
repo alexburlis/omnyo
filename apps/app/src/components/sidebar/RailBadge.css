@@ -1,0 +1,12 @@
+html[data-window-vibrancy] [data-rail-badge] {
+  --tw-ring-shadow: 0 0 #0000;
+}
+html[data-window-vibrancy] button:has([data-rail-badge]) [data-rail-badge-face],
+html[data-window-vibrancy] a:has([data-rail-badge]) [data-rail-badge-face] {
+  mask-image: radial-gradient(circle at 100% 0, transparent 0 10px, black 10px);
+}
+html[data-window-vibrancy]
+  button:has([data-rail-badge="project"])
+  [data-rail-badge-face] {
+  mask-image: radial-gradient(circle at 100% 0, transparent 0 7px, black 7px);
+}

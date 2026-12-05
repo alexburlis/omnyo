@@ -46,7 +46,6 @@ import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -2426,27 +2425,25 @@ function RowActionButton({
   onClick: () => void;
 }) {
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-my-1.5 size-7 text-muted-foreground hover:text-destructive-text"
-            aria-label={`${label}: ${target}`}
-            disabled={disabled || busy}
-            aria-busy={busy}
-            onClick={onClick}
-          >
-            <Icon
-              name={busy ? "Spinner" : "Trash2"}
-              className={cn("size-4", busy && "animate-spin")}
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="-my-1.5 size-7 text-muted-foreground hover:text-destructive-text"
+          aria-label={`${label}: ${target}`}
+          disabled={disabled || busy}
+          aria-busy={busy}
+          onClick={onClick}
+        >
+          <Icon
+            name={busy ? "Spinner" : "Trash2"}
+            className={cn("size-4", busy && "animate-spin")}
+          />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -2899,7 +2896,9 @@ function DeveloperStorage({
             role={copyStatus.failed ? "alert" : "status"}
             className={cn(
               "text-xs",
-              copyStatus.failed ? "text-destructive-text" : "text-muted-foreground",
+              copyStatus.failed
+                ? "text-destructive-text"
+                : "text-muted-foreground",
             )}
           >
             {copyStatus.text}

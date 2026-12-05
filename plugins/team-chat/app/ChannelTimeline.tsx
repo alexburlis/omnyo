@@ -46,6 +46,7 @@ interface ChannelTimelineProps {
   channelTopic?: string | null;
   isDm?: boolean;
   lastReadSeq: number;
+  individuallyReadMessageIds?: readonly string[];
   highlightMessageId: string | null;
   hasMore: boolean;
   loadingMore: boolean;
@@ -145,16 +146,59 @@ export const MessageRow = memo(function MessageRow({
   const [customEmojiOpen, setCustomEmojiOpen] = useState(false);
   const [customEmoji, setCustomEmoji] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [touchActionsOpen, setTouchActionsOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const messageRowRef = useRef<HTMLDivElement | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const clearTouchHoldTimer = () => {
+    if (touchHoldTimerRef.current !== null) {
+      clearTimeout(touchHoldTimerRef.current);
+      touchHoldTimerRef.current = null;
+    }
+
+    touchStartRef.current = null;
+  };
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
+
+      clearTouchHoldTimer();
     };
   }, []);
+
+  useEffect(() => {
+    if (!touchActionsOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTouchActionsOpen(false);
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        messageRowRef.current &&
+        event.target instanceof Node &&
+        !messageRowRef.current.contains(event.target)
+      ) {
+        setTouchActionsOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [touchActionsOpen]);
 
   useEffect(() => {
     if (!customEmojiOpen) return;
@@ -220,11 +264,36 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
+      ref={messageRowRef}
       id={`team-chat-msg-${message.id}`}
       data-testid={`message-row-${message.id}`}
       tabIndex={-1}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "touch" || isDeleted || editing) return;
+        clearTouchHoldTimer();
+        touchStartRef.current = { x: event.clientX, y: event.clientY };
+        touchHoldTimerRef.current = setTimeout(() => {
+          touchHoldTimerRef.current = null;
+          touchStartRef.current = null;
+          setTouchActionsOpen(true);
+        }, 450);
+      }}
+      onPointerMove={(event) => {
+        if (!touchStartRef.current) return;
+
+        if (
+          Math.hypot(
+            event.clientX - touchStartRef.current.x,
+            event.clientY - touchStartRef.current.y,
+          ) > 8
+        ) {
+          clearTouchHoldTimer();
+        }
+      }}
+      onPointerUp={clearTouchHoldTimer}
+      onPointerCancel={clearTouchHoldTimer}
       style={
-        !customEmojiOpen
+        !customEmojiOpen && !touchActionsOpen
           ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
           : undefined
       }
@@ -255,10 +324,7 @@ export const MessageRow = memo(function MessageRow({
               @{author?.handle ?? message.authorUserId}
             </span>
             {author?.statusEmoji ? (
-              <span
-                title={author.statusText ?? undefined}
-                className="text-xs"
-              >
+              <span title={author.statusText ?? undefined} className="text-xs">
                 {author.statusEmoji}
               </span>
             ) : null}
@@ -461,10 +527,16 @@ export const MessageRow = memo(function MessageRow({
                 >
                   <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded bg-background/60">
                     <img
-                      src={teamChatImageThumbUrl(img.downloadUrl, img.mime, 640)}
+                      src={teamChatImageThumbUrl(
+                        img.downloadUrl,
+                        img.mime,
+                        640,
+                      )}
                       srcSet={teamChatImageSrcSet(img.downloadUrl, img.mime)}
                       alt={img.fileName}
-                      width={img.width && img.width >= 96 ? img.width : undefined}
+                      width={
+                        img.width && img.width >= 96 ? img.width : undefined
+                      }
                       height={
                         img.height && img.height >= 96 ? img.height : undefined
                       }
@@ -483,7 +555,9 @@ export const MessageRow = memo(function MessageRow({
                   </div>
                   <span className="max-w-full truncate text-[11px] text-muted-foreground">
                     {img.fileName}
-                    {img.sizeBytes > 0 ? ` · ${formatBytes(img.sizeBytes)}` : ""}
+                    {img.sizeBytes > 0
+                      ? ` · ${formatBytes(img.sizeBytes)}`
+                      : ""}
                   </span>
                 </button>
               );
@@ -599,13 +673,36 @@ export const MessageRow = memo(function MessageRow({
       </div>
 
       {!isDeleted && !editing ? (
-        <div className="pointer-events-none absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 opacity-0 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+        <button
+          type="button"
+          aria-label="Message actions"
+          aria-expanded={touchActionsOpen}
+          onClick={() => setTouchActionsOpen((open) => !open)}
+          className={`hidden items-center justify-center self-start rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground [@media(hover:none)]:inline-flex pointer-coarse:inline-flex ${
+            touchActionsOpen ? "bg-state-hover text-foreground" : ""
+          }`}
+        >
+          <Icon name="MoreHorizontal" className="size-3.5" />
+        </button>
+      ) : null}
+
+      {!isDeleted && !editing ? (
+        <div
+          className={`absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
+            touchActionsOpen
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0"
+          }`}
+        >
           {QUICK_REACTION_EMOJIS.map((emoji) => (
             <button
               key={emoji}
               type="button"
               aria-label={`React ${emoji}`}
-              onClick={() => onToggleReaction(message.id, emoji)}
+              onClick={() => {
+                onToggleReaction(message.id, emoji);
+                setTouchActionsOpen(false);
+              }}
               className="rounded px-1.5 py-0.5 text-xs hover:bg-state-hover"
             >
               {emoji}
@@ -615,7 +712,10 @@ export const MessageRow = memo(function MessageRow({
             type="button"
             aria-label="Pick emoji"
             title="Pick emoji"
-            onClick={() => setCustomEmojiOpen((open) => !open)}
+            onClick={() => {
+              setTouchActionsOpen(false);
+              setCustomEmojiOpen((open) => !open);
+            }}
             className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
@@ -628,7 +728,10 @@ export const MessageRow = memo(function MessageRow({
               title="Reply in thread"
               onMouseEnter={() => onPrefetchThread?.(message.id)}
               onPointerDown={() => onPrefetchThread?.(message.id)}
-              onClick={() => onReplyThread(message.id)}
+              onClick={() => {
+                setTouchActionsOpen(false);
+                onReplyThread(message.id);
+              }}
               className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               <Icon name="MessageSquare" className="size-3.5" />
@@ -641,6 +744,7 @@ export const MessageRow = memo(function MessageRow({
             onClick={() => {
               onCopyLink(message.id);
               setCopiedLink(true);
+              setTouchActionsOpen(false);
 
               if (copyTimerRef.current !== null) {
                 clearTimeout(copyTimerRef.current);
@@ -663,7 +767,10 @@ export const MessageRow = memo(function MessageRow({
               type="button"
               aria-label={message.pinned ? "Unpin message" : "Pin message"}
               title={message.pinned ? "Unpin" : "Pin"}
-              onClick={() => onTogglePin(message.id, !message.pinned)}
+              onClick={() => {
+                setTouchActionsOpen(false);
+                onTogglePin(message.id, !message.pinned);
+              }}
               className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               <Icon
@@ -678,6 +785,7 @@ export const MessageRow = memo(function MessageRow({
               aria-label="Edit message"
               title="Edit"
               onClick={() => {
+                setTouchActionsOpen(false);
                 setEditDraft(message.body);
                 setEditing(true);
               }}
@@ -691,7 +799,10 @@ export const MessageRow = memo(function MessageRow({
               type="button"
               aria-label="Delete message"
               title="Delete"
-              onClick={() => setConfirmingDelete(true)}
+              onClick={() => {
+                setTouchActionsOpen(false);
+                setConfirmingDelete(true);
+              }}
               className="rounded p-1 text-destructive-text hover:bg-destructive/10"
             >
               <Icon name="Trash2" className="size-3.5" />
@@ -783,6 +894,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
   channelTopic,
   isDm,
   lastReadSeq,
+  individuallyReadMessageIds,
   highlightMessageId,
   hasMore,
   loadingMore,
@@ -904,12 +1016,20 @@ export const ChannelTimeline = memo(function ChannelTimeline({
     }
   }, [currentUserId, highlightMessageId, messages]);
 
+  const individuallyRead = useMemo(
+    () => new Set(individuallyReadMessageIds),
+    [individuallyReadMessageIds],
+  );
+
   const firstUnreadId = useMemo(
     () =>
       messages.find(
-        (m) => m.seq > lastReadSeq && m.authorUserId !== currentUserId,
+        (m) =>
+          m.seq > lastReadSeq &&
+          m.authorUserId !== currentUserId &&
+          !individuallyRead.has(m.id),
       )?.id,
-    [messages, lastReadSeq, currentUserId],
+    [messages, lastReadSeq, currentUserId, individuallyRead],
   );
 
   const shouldVirtualize =
@@ -938,7 +1058,9 @@ export const ChannelTimeline = memo(function ChannelTimeline({
     ? messages.slice(startIdx, endIdx)
     : messages;
 
-  const topSpacerHeight = shouldVirtualize ? startIdx * ESTIMATED_ROW_HEIGHT : 0;
+  const topSpacerHeight = shouldVirtualize
+    ? startIdx * ESTIMATED_ROW_HEIGHT
+    : 0;
 
   const bottomSpacerHeight = shouldVirtualize
     ? (messages.length - endIdx) * ESTIMATED_ROW_HEIGHT
@@ -1002,9 +1124,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
               : "No messages yet"}
           </p>
           {channelTopic ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {channelTopic}
-            </p>
+            <p className="mt-1 text-xs text-muted-foreground">{channelTopic}</p>
           ) : null}
           <p className="mt-1.5 text-xs text-muted-foreground">
             No messages yet. Say hello to start the conversation.

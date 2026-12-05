@@ -5,14 +5,29 @@ import { readStored, removeStored, writeStored } from "./storage.ts";
 export const INBOX_SECTION_KEYS = [
   "need",
   "failed",
+  "run",
   "finished",
   "ready",
-  "run",
   "waiting",
   "shelf",
 ] as const;
 
 export type InboxSectionKey = (typeof INBOX_SECTION_KEYS)[number];
+
+export function defaultInboxSectionFolded(key: InboxSectionKey): boolean {
+  return key !== "need" && key !== "failed" && key !== "run";
+}
+
+export function inboxSectionFoldKey(key: InboxSectionKey): string {
+  return `section:inbox:${key === "shelf" ? "shelved" : key}`;
+}
+
+export function inboxSectionFolded(
+  folds: Readonly<Record<string, boolean>>,
+  key: InboxSectionKey,
+): boolean {
+  return folds[inboxSectionFoldKey(key)] ?? defaultInboxSectionFolded(key);
+}
 
 export type DropPlace = "before" | "after";
 

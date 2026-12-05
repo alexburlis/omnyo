@@ -41,6 +41,7 @@ import {
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
+import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import type { ExecutionPermissionConfig } from "@/components/promptbox/ExecutionControls";
 import { buildExecutionControlsProps } from "@/components/promptbox/composer-execution-controls";
@@ -1107,10 +1108,19 @@ function EmbeddedThreadChatWithComposer({
     surfaceTone === "sidebar" ? "bg-sidebar" : "bg-background";
 
   const pendingInteractionBanner = hasComposerBlockingPendingInteraction ? (
-    <ThreadPendingInteractionBanners
-      interactions={composerBlockingPendingInteractions}
-      threadId={threadId}
-    />
+    <>
+      <ThreadPendingInteractionBanners
+        interactions={composerBlockingPendingInteractions}
+        threadId={threadId}
+      />
+      <ThreadWaitingLine
+        providerName={
+          executionProviders.find((provider) => provider.id === providerId)
+            ?.displayName ?? providerId
+        }
+        interactions={composerBlockingPendingInteractions}
+      />
+    </>
   ) : null;
 
   const footer = (
@@ -1154,6 +1164,7 @@ function EmbeddedThreadChatWithComposer({
 
   const timelineBody = (
     <ThreadTimelinePanelContent
+      displayedPendingInteractions={composerBlockingPendingInteractions}
       isTurnSubmitting={isTurnSubmitting}
       leadingContent={leadingContent}
       consumerMessageActions={consumerMessageActions}

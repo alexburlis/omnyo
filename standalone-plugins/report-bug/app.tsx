@@ -216,7 +216,7 @@ function ThankYouCelebration({
           Thanks for the report
         </DialogTitle>
         <p className="text-xs text-muted-foreground">
-          {attachmentLabel} · <span className="font-mono text-foreground/80">#{shortRef}</span>
+          {attachmentLabel} · <span className="font-mono text-foreground">#{shortRef}</span>
           {delivery === "sending" ? " · Sending" : ""}
         </p>
       </div>
@@ -981,7 +981,7 @@ function ReportBugOverlay() {
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       <Icon name="EyeOff" className="size-3.5 shrink-0 text-emerald-500" />
-                      <span className="truncate font-medium text-foreground/90">
+                      <span className="truncate font-medium text-foreground">
                         {state.context.view} · {state.context.routePattern}
                       </span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">
@@ -1006,7 +1006,7 @@ function ReportBugOverlay() {
                               key={chip.label}
                               className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[11px] text-muted-foreground ring-1 ring-border/60"
                             >
-                              <span className="text-foreground/70">{chip.label}:</span>
+                              <span className="text-muted-foreground">{chip.label}:</span>
                               <span className="font-mono text-[10.5px] text-foreground">
                                 {chip.value}
                               </span>

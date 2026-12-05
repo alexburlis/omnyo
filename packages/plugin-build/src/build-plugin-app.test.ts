@@ -251,7 +251,8 @@ describe("plugin app runtime shim", () => {
           `import { cva } from "class-variance-authority";`,
           `import { Icon } from "@omnyo/shared-ui/icon";`,
           `import { useQuestionFormHost } from "@omnyo/shared-ui/question-form-host";`,
-          `export { clsx, twMerge, cva, Icon, useQuestionFormHost };`,
+          `import { useNativePresentation } from "@omnyo/shared-ui/native-presentation-context";`,
+          `export { clsx, twMerge, cva, Icon, useQuestionFormHost, useNativePresentation };`,
         ].join("\n"),
         loader: "js",
         resolveDir: dir,
@@ -272,6 +273,7 @@ describe("plugin app runtime shim", () => {
       "classVarianceAuthority",
       "sharedUiIcon",
       "questionFormHost",
+      "nativePresentation",
     ]) {
       expect(js).toMatch(new RegExp(`runtime\\d*\\.${slot}\\b`));
     }
@@ -281,12 +283,14 @@ describe("plugin app runtime shim", () => {
     const cvaFn = () => "cva";
     const IconComponent = () => null;
     const useQuestionFormHost = () => null;
+    const useNativePresentation = () => ({ haptic() {} });
     (globalThis as { __omnyoPluginRuntime?: unknown }).__omnyoPluginRuntime = {
       clsx: { default: clsxFn, clsx: clsxFn },
       tailwindMerge: { twMerge: twMergeFn },
       classVarianceAuthority: { cva: cvaFn },
       sharedUiIcon: { Icon: IconComponent, ICON_NAMES: [] },
       questionFormHost: { useQuestionFormHost },
+      nativePresentation: { useNativePresentation },
     };
 
     try {
@@ -303,6 +307,7 @@ describe("plugin app runtime shim", () => {
       expect(loaded.cva).toBe(cvaFn);
       expect(loaded.Icon).toBe(IconComponent);
       expect(loaded.useQuestionFormHost).toBe(useQuestionFormHost);
+      expect(loaded.useNativePresentation).toBe(useNativePresentation);
     } finally {
       delete (globalThis as { __omnyoPluginRuntime?: unknown })
         .__omnyoPluginRuntime;
@@ -430,6 +435,12 @@ describe("plugin app runtime shim", () => {
         "/repo/packages/shared-ui/src/components/ui/question-form.tsx",
       ),
     ).toBe("@omnyo/shared-ui/voice-input-textarea");
+    expect(
+      sharedUiRuntimeModuleFor(
+        "./native-presentation-context",
+        sharedUiComponent,
+      ),
+    ).toBe("@omnyo/shared-ui/native-presentation-context");
     expect(sharedUiRuntimeModuleFor("./button", sharedUiComponent)).toBe(null);
     expect(
       sharedUiRuntimeModuleFor(

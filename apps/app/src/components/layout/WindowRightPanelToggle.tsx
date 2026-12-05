@@ -1,27 +1,12 @@
-import { useEffect } from "react";
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import {
-  useAppCommandRunner,
-  useAppCommandShortcut,
-} from "@/components/commands/AppCommandProvider";
+import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RIGHT_PANEL_TOGGLE_ICON_NAME } from "@/components/secondary-panel/panelToggleControlState";
-import { useIsSidebarFramed } from "@/components/ui/sidebar.js";
-import { TITLE_BAR_SEGMENT_CLASS } from "./title-bar-segment";
-
-interface WindowRightPanelRegistration {
-  token: symbol;
-  isOpen: boolean;
-}
-
-const windowRightPanelRegistrationsAtom = atom<
-  readonly WindowRightPanelRegistration[]
->([]);
 
 function preloadRightPanel(): void {
   void import("@/components/secondary-panel/lazySecondaryPanelComponents")
@@ -30,7 +15,7 @@ function preloadRightPanel(): void {
 }
 
 export function useWindowTitleBarHostsRightPanelToggle(): boolean {
-  return useIsSidebarFramed();
+  return false;
 }
 
 export function useWindowRightPanel({
@@ -40,27 +25,24 @@ export function useWindowRightPanel({
   isOpen: boolean;
   enabled: boolean;
 }): void {
-  const setRegistrations = useSetAtom(windowRightPanelRegistrationsAtom);
-  useEffect(() => {
-    if (!enabled) return;
-    const token = Symbol("window-right-panel");
-    setRegistrations((current) => [...current, { token, isOpen }]);
-
-    return () => {
-      setRegistrations((current) =>
-        current.filter((registration) => registration.token !== token),
-      );
-    };
-  }, [enabled, isOpen, setRegistrations]);
+  useDesktopMenuTitle(
+    "panel.toggle",
+    isOpen ? "Hide Panel" : "Show Panel",
+    enabled,
+  );
 }
 
-export function WindowRightPanelToggle({ className }: { className?: string }) {
-  const panel = useAtomValue(windowRightPanelRegistrationsAtom).at(-1);
+export function WindowRightPanelToggle({
+  className,
+  isOpen,
+  onToggle,
+}: {
+  className?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
   const shortcut = useAppCommandShortcut("panel.toggle");
-  const { dispatch } = useAppCommandRunner();
-
-  if (panel === undefined) return null;
-  const label = panel.isOpen ? "Hide right panel" : "Show right panel";
+  const label = isOpen ? "Hide right panel" : "Show right panel";
 
   return (
     <div className={cn("relative flex items-center", className)}>
@@ -74,17 +56,14 @@ export function WindowRightPanelToggle({ className }: { className?: string }) {
         size="icon"
         data-testid="window-right-panel-toggle"
         {...appCommandTarget("panel.toggle")}
-        className={cn(
-          COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-          TITLE_BAR_SEGMENT_CLASS,
-        )}
+        className={COARSE_POINTER_HEADER_ICON_BUTTON_CLASS}
         aria-label={shortcut ? `${label} (${shortcut.label})` : label}
         aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-        aria-expanded={panel.isOpen}
+        aria-expanded={isOpen}
         onPointerEnter={preloadRightPanel}
         onFocus={preloadRightPanel}
         onPointerDown={preloadRightPanel}
-        onClick={() => dispatch("panel.toggle", null)}
+        onClick={onToggle}
       >
         <Icon name={RIGHT_PANEL_TOGGLE_ICON_NAME} />
       </Button>

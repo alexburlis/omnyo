@@ -267,3 +267,65 @@ it("never mounts callback connecting lines, dots, or link attributes", async () 
     root.remove();
   }
 });
+
+it.each([false, true])(
+  "ignores a retired working setting (%s) without marking running rows",
+  async (working) => {
+    const root = document.createElement("aside");
+    root.dataset.sidebar = "content";
+    root.innerHTML =
+      '<a data-sidebar-thread-id="marker"></a><a data-sidebar-thread-id="working"></a><a data-sidebar-thread-id="draft"></a>';
+    document.body.append(root);
+    const overlay = app.appOverlays[0];
+
+    if (!overlay) throw new Error("missing sidebar overlay");
+
+    const slot = renderSlot(
+      overlay,
+      {
+        pluginId: "ask-user-question",
+        generation: 1,
+        signal: new AbortController().signal,
+      },
+      {
+        settings: { working },
+        sidebarThreads: {
+          threads: [
+            thread("marker", "waiting-for-input"),
+            thread("working", "runtime"),
+            thread("draft", "working-draft"),
+          ],
+        },
+        sdk: {
+          experimental_attention: {
+            snapshot: async () => ({ questions: [], callbacks: [] }),
+          },
+          subscribe: () => () => {},
+        },
+      },
+    );
+
+    try {
+      await waitFor(() =>
+        expect(
+          root
+            .querySelector('[data-sidebar-thread-id="marker"]')
+            ?.getAttribute("data-needs-you"),
+        ).toBe("needs-input"),
+      );
+      expect(
+        root
+          .querySelector('[data-sidebar-thread-id="working"]')
+          ?.hasAttribute("data-needs-you"),
+      ).toBe(false);
+      expect(
+        root
+          .querySelector('[data-sidebar-thread-id="draft"]')
+          ?.hasAttribute("data-needs-you"),
+      ).toBe(false);
+    } finally {
+      slot.unmount();
+      root.remove();
+    }
+  },
+);

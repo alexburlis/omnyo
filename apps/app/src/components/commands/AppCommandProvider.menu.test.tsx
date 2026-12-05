@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_APP_KEYBINDINGS, type AppCommandId } from "@omnyo/domain";
+import { AppCommandProvider, useAppCommandHandler } from "./AppCommandProvider";
+import {
+  ActionHistoryProvider,
+  useActionHistory,
+} from "@/components/layout/ActionHistoryProvider";
+import { ActionHistoryCommandHandlers } from "@/components/layout/ActionHistoryCommandHandlers";
+
+const mocks = vi.hoisted(() => ({
+  publish: vi.fn(),
+  action: vi.fn(),
+  received: [] as Array<(command: AppCommandId) => void>,
+}));
+
+vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemConfig: () => ({
+    data: { generalSettings: { showKeyboardHints: false } },
+  }),
+}));
+
+vi.mock("@/hooks/usePluginCommandBindings", () => ({
+  usePluginCommandBindings: () => ({
+    defaults: DEFAULT_APP_KEYBINDINGS,
+    keybindings: DEFAULT_APP_KEYBINDINGS.flatMap((binding) =>
+      binding.shortcut === null
+        ? []
+        : [{ ...binding, shortcut: binding.shortcut }],
+    ),
+  }),
+}));
+
+vi.mock("@/lib/omnyo-desktop", () => ({
+  getOmnyoDesktopInfo: () => ({
+    setMenuState: mocks.publish,
+    onAppCommand: (callback: (command: AppCommandId) => void) => {
+      mocks.received.push(callback);
+
+      return () => {};
+    },
+  }),
+}));
+
+vi.mock("@/components/ui/app-toast", () => ({
+  appToast: { success: vi.fn(), error: vi.fn() },
+}));
+
+function Harness({ modal }: { modal: boolean }) {
+  const history = useActionHistory();
+  useAppCommandHandler("thread.archive", () => {
+    mocks.action();
+
+    return true;
+  });
+
+  return (
+    <>
+      {modal ? <div aria-modal="true" /> : null}
+      <button
+        onClick={() =>
+          history.record({
+            label: "Archive private title",
+            menuLabel: "Archive Chat",
+            undo: async () => {},
+            redo: async () => {},
+          })
+        }
+      >
+        Archive
+      </button>
+      <input aria-label="Composer" />
+    </>
+  );
+}
+
+function Tree({ modal = false }: { modal?: boolean }) {
+  return (
+    <MemoryRouter>
+      <AppCommandProvider>
+        <ActionHistoryProvider>
+          <ActionHistoryCommandHandlers />
+          <Harness modal={modal} />
+        </ActionHistoryProvider>
+      </AppCommandProvider>
+    </MemoryRouter>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  mocks.received.length = 0;
+});
+
+it("publishes named app history then yields Undo to native text editing", async () => {
+  render(<Tree />);
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  await waitFor(() =>
+    expect(mocks.publish.mock.lastCall?.[0].undo).toEqual({
+      target: "app",
+      title: "Undo Archive Chat",
+      enabled: true,
+    }),
+  );
+  const input = screen.getByRole("textbox", { name: "Composer" });
+  input.focus();
+  fireEvent.input(input, { target: { value: "draft" } });
+  await waitFor(() =>
+    expect(mocks.publish.mock.lastCall?.[0].undo).toEqual({
+      target: "text",
+      title: "Undo",
+      enabled: true,
+    }),
+  );
+});
+
+it("publishes disabled modal commands and rejects stale native menu dispatch", async () => {
+  const { rerender } = render(<Tree />);
+  await waitFor(() =>
+    expect(
+      mocks.publish.mock.lastCall?.[0].commands["thread.archive"].enabled,
+    ).toBe(true),
+  );
+  rerender(<Tree modal />);
+  await waitFor(() =>
+    expect(
+      mocks.publish.mock.lastCall?.[0].commands["thread.archive"].enabled,
+    ).toBe(false),
+  );
+  mocks.received.at(-1)?.("thread.archive");
+  expect(mocks.action).not.toHaveBeenCalled();
+});

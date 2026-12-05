@@ -40,12 +40,26 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     commands: RAIL_JUMP_APP_COMMAND_IDS.map((id, index) =>
       paletteHiddenCommand(
         id,
-        index === 0 ? "Open Inbox" : `Open project ${index}`,
+        index === 0 ? "All projects" : `Open project ${index}`,
         index === 0
-          ? "Show Inbox in the sidebar."
+          ? "Show all projects in the sidebar."
           : `Show project ${index} in displayed rail order.`,
       ),
     ),
+  },
+  {
+    label: "Spaces",
+    commands: [
+      command("space.open.agents", "Go to Agents", "Open agent chats."),
+      command("space.open.team", "Go to Team", "Open team channels."),
+      command("space.open.work", "Go to Work", "Open work items."),
+      command("space.open.canvas", "Go to Canvas", "Open project canvases."),
+      command(
+        "tools.open",
+        "Tools…",
+        "Find installed tools and pin them to the rail.",
+      ),
+    ],
   },
   {
     label: "Threads",
@@ -266,8 +280,8 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       ),
       command(
         "notifications.open",
-        "Show all notifications",
-        "Open the notification center to read and clear past notifications.",
+        "Needs you",
+        "Open the list of items waiting on you and recent notifications.",
       ),
       command(
         "plugins.enterSafeMode",

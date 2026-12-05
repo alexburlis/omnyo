@@ -1,5 +1,5 @@
 export const COARSE_POINTER_TEXT_BASE_CLASS =
-  "text-sm max-md:pointer-coarse:text-base";
+  "text-sm pointer-coarse:text-base";
 
 export const COARSE_POINTER_TEXT_SM_CLASS =
   "text-xs max-md:pointer-coarse:text-sm";
@@ -51,7 +51,7 @@ export const COARSE_POINTER_PROMPT_COMBO_BUTTON_CLASS =
   "h-8 w-8 rounded-l-none border-l border-l-primary-foreground/20 px-0 transition-[color,background-color,border-color,opacity,box-shadow] hover:border-l-primary-foreground/30 max-md:pointer-coarse:h-10 max-md:pointer-coarse:w-10";
 
 export const COARSE_POINTER_INPUT_HEIGHT_CLASS =
-  "h-9 max-md:pointer-coarse:h-10";
+  "h-7 pointer-coarse:h-9 max-md:pointer-coarse:h-10";
 
 export const COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS =
   "h-7 max-md:pointer-coarse:h-9";

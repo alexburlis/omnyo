@@ -41,10 +41,13 @@ import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
 import { usePromptDraftStorage } from "@/hooks/usePromptDraftStorage";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { resourceRouteLabelAtom } from "@/components/layout/resourceRouteLabelAtom";
-import {
-  WindowTitleBarSlotsContext,
-  type WindowTitleBarSlots,
-} from "@/components/layout/window-title-bar-slots";
+
+type WindowTitleBarSlots = {
+  pageTitle: HTMLElement | null;
+  pageActions: HTMLElement | null;
+  companionToolbar: HTMLElement | null;
+};
+
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -801,9 +804,7 @@ function renderSplitArea(options: {
 
   renderWithProviders(
     <RouteNavigationProvider>
-      <WindowTitleBarSlotsContext.Provider
-        value={options.titleBarSlots ?? null}
-      >
+      <>
         {options.pluginPanelLifecycle ? (
           <PluginPanelLifecycleHarness />
         ) : options.leavableWorkspace ? (
@@ -813,7 +814,7 @@ function renderSplitArea(options: {
         ) : (
           <SplitThreadArea routeContent={options.routeContent} />
         )}
-      </WindowTitleBarSlotsContext.Provider>
+      </>
       <LocationProbe />
       {options.chatLinkTo !== undefined ? (
         <SidebarChatLink href={options.chatLinkTo} />
@@ -1206,8 +1207,15 @@ describe("SplitThreadArea", () => {
 
     await screen.findByTestId("pane-thr-a");
 
-    expect(commandHandlers.get("pane.focus.right")?.()).toBe(true);
-    await waitFor(() => expect(store.get(maximizedPaneIdAtom)).toBe("pane-2"));
+    act(() => {
+      expect(commandHandlers.get("pane.focus.right")?.()).toBe(true);
+    });
+    await waitFor(() => {
+      expect(store.get(maximizedPaneIdAtom)).toBe("pane-2");
+      expect(screen.getByTestId("location").textContent).toBe(
+        threadPath("thr-b"),
+      );
+    });
 
     const opened = applyThreadOpenToLayout(
       store.get(splitLayoutAtom),
@@ -1215,10 +1223,12 @@ describe("SplitThreadArea", () => {
       "right",
     );
 
-    store.set(splitLayoutAtom, opened);
+    act(() => store.set(splitLayoutAtom, opened));
     await waitFor(() => expect(store.get(maximizedPaneIdAtom)).toBe("pane-3"));
 
-    store.set(splitLayoutAtom, movePane(opened, "pane-3", "pane-1", "left"));
+    act(() =>
+      store.set(splitLayoutAtom, movePane(opened, "pane-3", "pane-1", "left")),
+    );
     await waitFor(() => expect(store.get(maximizedPaneIdAtom)).toBe("pane-3"));
     expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(3);
   });
@@ -3007,7 +3017,7 @@ describe("SplitThreadArea", () => {
       };
     }
 
-    it("folds a single-pane plugin page header into the title bar without a close button", async () => {
+    it("keeps a single-pane plugin header and its existing close action inside the card", async () => {
       sidebarState.framed = true;
       registerDocsPanelWithHeaderContent(() => (
         <button type="button">Toggle docs sidebar</button>
@@ -3021,23 +3031,23 @@ describe("SplitThreadArea", () => {
       });
 
       expect(await screen.findByText("Docs panel")).toBeTruthy();
-      await waitFor(() =>
-        expect(within(pageTitle).getByText("Docs")).toBeTruthy(),
-      );
+      await waitFor(() => expect(screen.getByText("Docs")).toBeTruthy());
+      expect(pageTitle.childElementCount).toBe(0);
 
-      const toggle = within(pageActions).getByRole("button", {
+      const toggle = screen.getByRole("button", {
         name: "Toggle docs sidebar",
       });
 
-      expect(
-        toggle.closest("[data-page-title-bar-actions]")?.className,
-      ).toContain("[-webkit-app-region:no-drag]");
+      expect(toggle.closest("[data-app-page-header]")).not.toBeNull();
+      expect(pageActions.childElementCount).toBe(0);
       expect(toggle.closest('[data-omnyo-plugin="docs"]')).not.toBeNull();
       expect(
         pageActions.querySelector("[data-plugin-right-panel-toggle-portal]"),
       ).toBeNull();
-      expect(document.querySelector("[data-app-page-header]")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
+      expect(document.querySelector("[data-app-page-header]")).not.toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Close pane" }),
+      ).not.toBeNull();
     });
 
     it("leaves the title bar actions empty for a plugin page without headerContent", async () => {
@@ -3051,9 +3061,8 @@ describe("SplitThreadArea", () => {
         titleBarSlots: slots,
       });
 
-      await waitFor(() =>
-        expect(within(pageTitle).getByText("Docs")).toBeTruthy(),
-      );
+      await waitFor(() => expect(screen.getByText("Docs")).toBeTruthy());
+      expect(pageTitle.childElementCount).toBe(0);
       expect(pageActions.childElementCount).toBe(0);
     });
 
@@ -3108,7 +3117,7 @@ describe("SplitThreadArea", () => {
       ).toBeTruthy();
     });
 
-    it("hides a crashing headerContent while the title stays in the title bar", async () => {
+    it("hides a crashing headerContent while the title stays inside the card", async () => {
       sidebarState.framed = true;
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       vi.spyOn(console, "error").mockImplementation(() => {});
@@ -3124,15 +3133,14 @@ describe("SplitThreadArea", () => {
       });
 
       expect(await screen.findByText("Docs panel")).toBeTruthy();
-      await waitFor(() =>
-        expect(within(pageTitle).getByText("Docs")).toBeTruthy(),
-      );
+      await waitFor(() => expect(screen.getByText("Docs")).toBeTruthy());
+      expect(pageTitle.childElementCount).toBe(0);
       await waitFor(() =>
         expect(warn).toHaveBeenCalledWith(
           expect.stringContaining("headerContent crashed"),
         ),
       );
-      expect(document.querySelector("[data-app-page-header]")).toBeNull();
+      expect(document.querySelector("[data-app-page-header]")).not.toBeNull();
     });
   });
 

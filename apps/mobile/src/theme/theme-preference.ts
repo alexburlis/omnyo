@@ -1,52 +1,56 @@
-export type ThemeMode = "light" | "dark";
+import {
+  bridgeAppearancePayloadSchema,
+  type BridgeAppearancePayload,
+} from "@omnyo/client-core/mobile-bridge";
 
-export type ThemeModePreference = ThemeMode | "system";
+export type ThemeMode = BridgeAppearancePayload["scheme"];
 
-export const THEME_PREFERENCE_STORAGE_KEY = "omnyo.theme";
-
-const DEFAULT_THEME_PREFERENCE: ThemeModePreference = "system";
+export const LAST_APPEARANCE_STORAGE_KEY = "omnyo.appearance.last";
 
 export interface ThemePreferenceStorage {
   getString(key: string): string | undefined;
   set(key: string, value: string): void;
-  remove(key: string): void;
 }
 
-const PREFERENCES: readonly ThemeModePreference[] = ["system", "light", "dark"];
-
-export function parseThemePreference(
-  value: string | null | undefined,
-): ThemeModePreference {
-  return (
-    PREFERENCES.find((candidate) => candidate === value) ??
-    DEFAULT_THEME_PREFERENCE
-  );
-}
-
-export function readThemePreference(
+export function readLastAppearance(
   storage: ThemePreferenceStorage,
-): ThemeModePreference {
-  return parseThemePreference(storage.getString(THEME_PREFERENCE_STORAGE_KEY));
-}
+): BridgeAppearancePayload | null {
+  const stored = storage.getString(LAST_APPEARANCE_STORAGE_KEY);
 
-export function writeThemePreference(
-  storage: ThemePreferenceStorage,
-  preference: ThemeModePreference,
-): void {
-  if (preference === DEFAULT_THEME_PREFERENCE) {
-    storage.remove(THEME_PREFERENCE_STORAGE_KEY);
+  if (stored === undefined) return null;
 
-    return;
+  try {
+    const parsed = bridgeAppearancePayloadSchema.safeParse(JSON.parse(stored));
+
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
   }
+}
 
-  storage.set(THEME_PREFERENCE_STORAGE_KEY, preference);
+export function writeLastAppearance(
+  storage: ThemePreferenceStorage,
+  appearance: BridgeAppearancePayload,
+): void {
+  storage.set(LAST_APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
+}
+
+export function resolveNativeScheme(
+  appearance: BridgeAppearancePayload | null,
+): ThemeMode | "unspecified" {
+  const preference = appearance?.preference;
+
+  return preference === undefined || preference === "system"
+    ? "unspecified"
+    : preference;
 }
 
 export function resolveThemeMode(
-  preference: ThemeModePreference,
+  appearance: BridgeAppearancePayload | null,
   systemScheme: string | null | undefined,
 ): ThemeMode {
-  if (preference !== "system") return preference;
+  if (appearance !== null && appearance.preference !== "system")
+    return appearance.scheme;
 
   return systemScheme === "dark" ? "dark" : "light";
 }

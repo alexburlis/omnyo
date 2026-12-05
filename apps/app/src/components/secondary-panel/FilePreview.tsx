@@ -44,7 +44,6 @@ import { ImageLightbox } from "@/components/ui/image-lightbox.js";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -784,7 +783,7 @@ function FilePreviewHeader({
           </StatusBadge>
         )}
         {!isNarrow ? (
-          <TooltipProvider delayDuration={300}>
+          <>
             {onRefresh ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -878,7 +877,7 @@ function FilePreviewHeader({
                 <AppCommandShortcutHint shortcut={openShortcut} />
               </>
             ) : null}
-          </TooltipProvider>
+          </>
         ) : null}
       </div>
       {showHeaderControls || isNarrow ? (
@@ -1004,31 +1003,29 @@ function FilePreviewLineWrapButton({
   const label = getLineWrapToggleLabel(lineOverflowMode);
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              FILE_PREVIEW_HEADER_ICON_BUTTON_CLASS,
-              "text-muted-foreground",
-            )}
-            aria-label={label}
-            aria-pressed={lineOverflowMode === "wrap"}
-            onClick={() => {
-              onLineOverflowModeChange(
-                lineOverflowMode === "wrap" ? "scroll" : "wrap",
-              );
-            }}
-          >
-            <Icon name="TextWrap" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            FILE_PREVIEW_HEADER_ICON_BUTTON_CLASS,
+            "text-muted-foreground",
+          )}
+          aria-label={label}
+          aria-pressed={lineOverflowMode === "wrap"}
+          onClick={() => {
+            onLineOverflowModeChange(
+              lineOverflowMode === "wrap" ? "scroll" : "wrap",
+            );
+          }}
+        >
+          <Icon name="TextWrap" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 

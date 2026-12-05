@@ -11,6 +11,8 @@ export const safeAreaInsetsSchema = z
 
 export type SafeAreaInsets = z.infer<typeof safeAreaInsetsSchema>;
 
+export const nativeFontScaleSchema = z.number().min(0.5).max(4);
+
 export const NATIVE_CAPABILITIES = [
   "haptic",
   "badge",
@@ -22,6 +24,9 @@ export const NATIVE_CAPABILITIES = [
   "refresh-auth",
   "open-settings",
   "share-file",
+  "font-scale",
+  "confirm-prompt",
+  "appearance",
 ] as const;
 
 export const nativeCapabilitySchema = z.enum(NATIVE_CAPABILITIES);
@@ -37,6 +42,7 @@ export const nativeShellHandshakeSchema = z
     profileMode: z.enum(["direct", "connect"]),
     secureContext: z.boolean(),
     safeArea: safeAreaInsetsSchema,
+    fontScale: nativeFontScaleSchema.optional(),
     capabilities: z.array(nativeCapabilitySchema).readonly(),
   })
   .strict();

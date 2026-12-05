@@ -102,6 +102,15 @@ Slot props contracts (versioned, additive-only):
   routing).
   Registration:
   `{ id, title, icon, path, component, experimental_railPlacement?, experimental_useBadge?, experimental_sidebar?, fixedTabs?, experimental_sidebarAccessory?, headerContent? }`.
+  `experimental_useBadge` returns `{ count?, dot?, tone?, running?, stale?, label? }` or
+  `null`. `tone` is `"info"` (the default), `"attention"` or `"failed"`. The host
+  reads every enabled panel's hook, including tools. Informational counts stay in
+  tooltips and muted launcher rows; only attention and failed counts mark the rail.
+  An attention count includes only items assigned to or requested of the owner,
+  with failures included. Put other totals, running work and freshness in `label`;
+  `stale` never makes a count amber. Supply a full accessible description in
+  `label`. Legacy `dot` is unread information and does not create a rail mark.
+  Keep icons plain and let the host draw marks; never target rail DOM nodes.
   Omnyo automatically wraps every plugin page in the same host-owned App panel
   used by New thread and thread pages. The page component supplies only its
   main body; it must not mount a second panel layout or register Browser and
@@ -272,11 +281,21 @@ tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   live companion for the open thread. `ExperimentalThreadCompanionRegistration`
   takes `{ id, title, icon, component }`. Omnyo owns `placement`: `"aside"` (a
   288px card beside the chat column while the user's aside preference is on
-  and the pane has room), `"toolbar"` (one row in the top bar's center column),
-  or `"inline"` (above the composer on phone-width windows). The top bar shows
+  and the pane has room), `"toolbar"` (inside the chat header),
+  or `"inline"` (above the composer on phone-width windows). The chat header shows
   a toggle per registration with its icon and title. Omnyo keeps the component
   mounted across placement changes and animates the move. Experimental: see
   `docs/api_to_audit.md`.
+- `experimental_needsYouSource` registers `{ id, useItems }`. Each item
+  includes an ID, space, kind, title, Open action and dismiss action that
+  returns its undo operation. Return items across all projects for the bell.
+  Read `experimental_useScope()` separately to scope a plugin page.
+- `experimental_threadInfoSection` → `{ threadId, projectId }`. Register
+  `{ id, order?, component }` to contribute a section after Changes in the
+  thread inspector's Info tab. Sections use ascending order, defaulting to
+  zero. Return null when the section has nothing to show. Use
+  `experimental_useThreadInspector()` to read whether Info is open in the
+  hosting thread's pane.
 - `sidebarFooterAction` → compatibility API for a host-rendered footer action.
   Registration remains `{ id, title, icon, run }`, and `run` still receives
   `{ openSettings }`. New plugins should use
@@ -331,7 +350,7 @@ placeholder with a Reload button plus one toast; nothing else in the sidebar
 is affected.
 
 The [sidebar thread-list props](#sidebar-thread-list-props)
-cover the component contract and project scope.
+cover the component contract and project scope. Use `searchQuery` to filter replacement rows while a sidebar search is active.
 
 **Reading and acting on threads.** One hook reads the list; writes go through
 the plugin SDK and navigation:

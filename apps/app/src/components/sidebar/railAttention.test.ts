@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { projectInboxFamily, type InboxChatFacts } from "@omnyo/domain";
 import {
   resolveThreadListIndicator,
   threadListIndicatorStateForThread,
@@ -581,4 +582,104 @@ describe("railAttentionLabel", () => {
       }),
     ).toBe(false);
   });
+});
+
+it("classifies equivalent inbox and rail states into the same waiting and failed sets", () => {
+  const labels = ["needs-you", "failed", "working", "open"] as const;
+
+  const entries = labels.map((label, index) => {
+    const threadId = `thr_${index}`;
+
+    const chat: InboxChatFacts = {
+      threadId,
+      title: label,
+      isRoot: true,
+      running: label === "working",
+      working: label === "working",
+      runningLabel: null,
+      runningProgress: null,
+      waitingLabel: null,
+      queuedOwnerWork: false,
+      checkingWaitId: null,
+      requiredQuestions:
+        label === "needs-you"
+          ? [
+              {
+                id: "q",
+                revision: 1,
+                label: "Your choice",
+                permission: false,
+                snoozedUntil: null,
+              },
+            ]
+          : [],
+      optionalQuestions: [],
+      failure:
+        label === "failed"
+          ? {
+              id: "failure",
+              state: "actionable",
+              reason: "Provider exited",
+              retryAt: null,
+              decisionDeadline: null,
+              attempt: null,
+              maxAttempts: null,
+              canResume: true,
+              outwardEffectRan: false,
+              queuedCount: 0,
+              scheduledCount: 0,
+              incident: null,
+            }
+          : null,
+      hostEpisode: null,
+      coverageGap: null,
+    };
+
+    return {
+      rail: makeThreadListEntry({
+        id: threadId,
+        work: makeThreadWorkSummary({
+          primary: { label, reason: { code: "test", text: label } },
+        }),
+      }),
+      inbox: projectInboxFamily({
+        rootId: threadId,
+        projectId: "proj_equal",
+        title: label,
+        createdAt: 100,
+        archivedAt: null,
+        shelvedAt: null,
+        automationId: null,
+        chats: [chat],
+        receipts: [],
+        waits: [],
+        waiters: [],
+        assessment: {
+          ask: null,
+          recap: null,
+          fresh: false,
+          availability: "missing",
+          reason: "No assessment",
+          suggestion: false,
+          archiveReady: false,
+          archiveEligible: true,
+        },
+      }),
+    };
+  });
+
+  for (const [railState, inboxState] of [
+    ["needs", "needs-you"],
+    ["failed", "failed"],
+  ] as const) {
+    expect(
+      entries
+        .filter(({ rail }) => railChatState(rail) === railState)
+        .map(({ rail }) => rail.id),
+    ).toEqual(
+      entries
+        .filter(({ inbox }) => inbox.state === inboxState)
+        .map(({ inbox }) => inbox.threadId),
+    );
+  }
 });

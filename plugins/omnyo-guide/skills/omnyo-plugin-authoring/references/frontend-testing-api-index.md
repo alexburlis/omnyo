@@ -31,7 +31,7 @@ Read `testing.md` for examples and fidelity limits.
 - `MountedPluginContentScripts`
 - `mountPluginContentScripts`
 - `PluginRpcTestHandlers`
-- `RenderSlotOptions`
+- `RenderSlotOptions` — set `threadInspector` for inspector state and `projectScope` for the selected project
 - `RenderedSlotBehaviorDrivers`
 - `RenderedSlotInspectionState`
 - `RenderedSlotLifecycleControls`
@@ -44,3 +44,6 @@ Read `testing.md` for examples and fidelity limits.
 - `ExperimentalCreateHostEntryHarnessOptions`
 - `ExperimentalHostEntryHarness`
 - `experimental_createHostEntryHarness`
+
+The app harness records `experimental_openPaneBeside` under `navigateCalls`
+with the same destination options passed to `experimental_usePaneContentDrag`.

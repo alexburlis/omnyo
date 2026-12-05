@@ -120,7 +120,6 @@ try {
       ),
     );
   } else {
-    assert.equal(await page.locator(".sentry-rail-badge").innerText(), "3");
     await page.getByRole("button", { name: "Projects", exact: true }).click();
     await page.setViewportSize({ width: 1280, height: 600 });
     await wheelToEnd(
@@ -380,7 +379,6 @@ try {
             "stationary overview during refresh",
             "watch/pause independently of solving",
             "per-project auto-solve opt-in and configurable cap",
-            "real rail badge attachment",
             "RTL and 200 percent zoom",
             "keyboard chat link",
             "stop/retry",

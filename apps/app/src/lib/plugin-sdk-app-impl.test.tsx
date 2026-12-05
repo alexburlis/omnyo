@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 
 import {
   cleanup,
@@ -36,6 +37,7 @@ import {
 import { pluginSdkAppImplementation } from "./plugin-sdk-app-impl";
 import * as ladlePluginSdkApp from "../../.ladle/plugin-sdk-app";
 import { AppNavigationHostProvider } from "./app-navigation-host";
+import { ThreadInspectorProvider } from "@/views/thread-detail/thread-inspector-context";
 import {
   installNativeShellForTest,
   removeNativeShellForTest,
@@ -44,6 +46,34 @@ import {
 beforeAll(() => LazyMarkdownHtml.preload());
 
 afterEach(cleanup);
+
+it("exposes each thread's own inspector state through the app runtime", () => {
+  function InspectorProbe({ id }: { id: string }) {
+    const state = pluginSdkAppImplementation.experimental_useThreadInspector();
+
+    return (
+      <output data-testid={id}>
+        {state.open ? state.activeTab : "closed"}
+      </output>
+    );
+  }
+
+  render(
+    <>
+      <ThreadInspectorProvider value={{ open: true, activeTab: "thread-info" }}>
+        <InspectorProbe id="first-pane" />
+      </ThreadInspectorProvider>
+      <ThreadInspectorProvider value={{ open: true, activeTab: "git-diff" }}>
+        <InspectorProbe id="second-pane" />
+      </ThreadInspectorProvider>
+      <InspectorProbe id="compose" />
+    </>,
+  );
+
+  expect(screen.getByTestId("first-pane").textContent).toBe("thread-info");
+  expect(screen.getByTestId("second-pane").textContent).toBe("git-diff");
+  expect(screen.getByTestId("compose").textContent).toBe("closed");
+});
 
 describe("plugin SDK Markdown", () => {
   it("uses the surrounding thread detail navigation for file and web links", async () => {
@@ -62,7 +92,9 @@ describe("plugin SDK Markdown", () => {
           threadId="thr_plugin"
           workspaceRootPath="/workspace"
         >
-          <Markdown content="Open [README](README.md), ![chart](images/chart.png), or [the docs](https://example.com/docs)." />
+          <TooltipProvider>
+            <Markdown content="Open [README](README.md), ![chart](images/chart.png), or [the docs](https://example.com/docs)." />
+          </TooltipProvider>
         </ThreadTimelineNavigationProvider>
       </AppNavigationHostProvider>,
     );
@@ -76,7 +108,7 @@ describe("plugin SDK Markdown", () => {
       path: "/workspace/README.md",
     });
     expect(screen.getByRole("img", { name: "chart" }).getAttribute("src")).toBe(
-      "/api/v1/threads/thr_plugin/host-files/workspace/images/chart.png",
+      "/api/v1/threads/thr_plugin/host-files/workspace/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
 
     fireEvent.click(screen.getByRole("link", { name: "the docs" }));

@@ -1,6 +1,10 @@
 import type { RefObject } from "react";
 import { RenameDialog } from "@omnyo/shared-ui/rename-dialog";
-import { RenameDialogContent } from "./RenameDialogContent";
+import { useNativePresentation } from "@omnyo/shared-ui/native-presentation-context";
+import {
+  NativeRenameDialogContent,
+  RenameDialogContent,
+} from "./RenameDialogContent";
 
 export const THREAD_RENAME_DIALOG_SHELL_CLASS = "max-w-[24rem] sm:gap-3 sm:p-5";
 
@@ -26,6 +30,21 @@ export function ThreadRenameDialog({
   onOpenChange,
   onRename,
 }: ThreadRenameDialogProps) {
+  const { prompt } = useNativePresentation();
+
+  if (prompt && target)
+    return (
+      <NativeRenameDialogContent
+        key={target.id}
+        entityLabel="thread"
+        initialName={target.currentTitle}
+        pending={pending}
+        prompt={prompt}
+        onCancel={() => onOpenChange(false)}
+        onRename={(name) => onRename(target.id, { title: name })}
+      />
+    );
+
   return (
     <RenameDialog
       open={target !== null}

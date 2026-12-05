@@ -1,3 +1,5 @@
+import type { BridgeAppearancePayload } from "@omnyo/client-core/mobile-bridge";
+import { setBackgroundColorAsync } from "expo-system-ui";
 import type { BuiltInThemeId } from "@omnyo/domain";
 import { VariableContextProvider } from "nativewind";
 import {
@@ -12,11 +14,11 @@ import {
 import { Appearance, useColorScheme } from "react-native";
 import { getPreferencesStorage } from "@/lib/native/preferences-storage";
 import {
-  readThemePreference,
+  readLastAppearance,
+  resolveNativeScheme,
   resolveThemeMode,
-  writeThemePreference,
+  writeLastAppearance,
   type ThemeMode,
-  type ThemeModePreference,
   type ThemePreferenceStorage,
 } from "./theme-preference";
 import { buildThemeVars } from "./theme-vars";
@@ -30,10 +32,9 @@ import {
 export interface Theme {
   palette: BuiltInThemeId;
   mode: ThemeMode;
-  preference: ThemeModePreference;
   tokens: NativeThemeTokens;
   radii: typeof nativeRadii;
-  setMode: (preference: ThemeModePreference) => void;
+  setAppearance: (appearance: BridgeAppearancePayload) => void;
 }
 
 const ThemeContext = createContext<Theme | null>(null);
@@ -49,23 +50,22 @@ export function ThemeProvider({
 }: ThemeProviderProps) {
   const [store] = useState<ThemePreferenceStorage>(getPreferencesStorage);
 
-  const [preference, setPreference] = useState<ThemeModePreference>(() =>
-    readThemePreference(store),
+  const [appearance, setAppearanceState] = useState(() =>
+    readLastAppearance(store),
   );
 
   const systemScheme = useColorScheme();
-  const mode = resolveThemeMode(preference, systemScheme);
+  const mode = resolveThemeMode(appearance, systemScheme);
+  const nativeScheme = resolveNativeScheme(appearance);
 
   useEffect(() => {
-    Appearance.setColorScheme(
-      preference === "system" ? "unspecified" : preference,
-    );
-  }, [preference]);
+    Appearance.setColorScheme(nativeScheme);
+  }, [nativeScheme]);
 
-  const setMode = useCallback(
-    (next: ThemeModePreference) => {
-      writeThemePreference(store, next);
-      setPreference(next);
+  const setAppearance = useCallback(
+    (next: BridgeAppearancePayload) => {
+      writeLastAppearance(store, next);
+      setAppearanceState(next);
     },
     [store],
   );
@@ -74,18 +74,26 @@ export function ThemeProvider({
     palette
   ][mode];
 
+  const canvas =
+    appearance?.scheme === mode ? appearance.canvas : tokens.canvas;
+
+  useEffect(() => {
+    void setBackgroundColorAsync(canvas).catch((error: unknown) => {
+      console.warn("Could not update the native window background", error);
+    });
+  }, [canvas]);
+
   const vars = useMemo(() => buildThemeVars(tokens), [tokens]);
 
   const theme = useMemo<Theme>(
     () => ({
       palette,
       mode,
-      preference,
       tokens,
       radii: nativeRadii,
-      setMode,
+      setAppearance,
     }),
-    [palette, mode, preference, tokens, setMode],
+    [palette, mode, tokens, setAppearance],
   );
 
   return (

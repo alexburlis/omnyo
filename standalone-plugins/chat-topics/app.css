@@ -31,6 +31,9 @@
   background: color-mix(in oklab, var(--sidebar, var(--background)) 72%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-task-footer {
   flex: none;
@@ -253,6 +256,9 @@
 .ct-empty-new:hover {
   background: var(--accent);
   color: var(--accent-foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-space {
   position: relative;
@@ -286,6 +292,9 @@
 .ct-more:hover,
 .ct-tags-add:hover:not(:disabled) {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-project-button,
 .ct-section {
@@ -428,10 +437,16 @@
 .ct-row:hover,
 .ct-row:focus-within {
   background: color-mix(in oklab, var(--accent) 55%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-row[data-active="true"] {
   opacity: 1;
   background: var(--sidebar-accent, var(--accent));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-row[data-depth]:not([data-depth="0"])::before {
   content: "";
@@ -524,6 +539,9 @@
 .ct-group:hover,
 .ct-group:focus-within {
   background: color-mix(in oklab, var(--accent) 55%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-group-button {
   display: flex;
@@ -672,6 +690,9 @@
   height: 4px;
   border-radius: 1px;
   background: color-mix(in oklab, var(--foreground) 72%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-dot[data-dot="stop"] .ct-dot-ring {
   opacity: 1;
@@ -703,6 +724,9 @@
   width: 10px;
   height: 10px;
   background: color-mix(in oklab, var(--success) 16%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-dot-check {
   width: 7px;
@@ -720,8 +744,11 @@
 .ct-dot[data-dot="ext"]::before {
   width: 9px;
   height: 9px;
-  border: var(--ct-pen) solid color-mix(in oklab, var(--muted-foreground) 70%, transparent);
-  background: radial-gradient(circle, var(--muted-foreground) 0 1.5px, transparent 2px);
+  border: var(--ct-pen) solid color-mix(in oklab, var(--muted-foreground-on-fill) 70%, transparent);
+  background: radial-gradient(circle, var(--muted-foreground-on-fill) 0 1.5px, transparent 2px);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-meta {
   position: relative;
@@ -742,8 +769,11 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   cursor: default;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-meta[data-icon-only] {
   padding: 0;
@@ -751,6 +781,9 @@
 .ct-meta[data-tone="attention"] {
   background: color-mix(in oklab, var(--attention, var(--foreground)) 14%, transparent);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-meta:focus-visible {
   outline: 2px solid var(--ring);
@@ -765,10 +798,16 @@
 .ct-kids[aria-expanded="true"] {
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-kids:hover {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 14%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-kids[data-fresh="true"] {
   color: var(--foreground);
@@ -998,6 +1037,9 @@
   font-size: 12px;
   line-height: 16px;
   color: var(--destructive-text, var(--destructive, var(--foreground)));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-notice-icon {
   width: 14px;
@@ -1026,29 +1068,12 @@
   margin-inline: auto 6px;
 }
 .ctf-heading-count {
-  display: inline-flex;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 9999px;
-  background: var(--state-hover, var(--ctf-fill));
+  margin-inline-start: auto;
   font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-}
-.ctf-section[data-feed-section="inbox"] .ctf-heading-count {
-  background: var(--surface-attention, color-mix(in oklab, var(--attention) 14%, transparent));
-  color: var(--foreground);
-}
-.ctf-section[data-feed-section="failed"] .ctf-heading-count {
-  background: color-mix(in oklab, var(--destructive, var(--foreground)) 12%, transparent);
-  color: var(--destructive-text, var(--destructive, var(--foreground)));
+  color: var(--subtle-foreground);
 }
 .ctf-section-empty {
   margin: 0;
@@ -1056,9 +1081,6 @@
   font-size: 12px;
   line-height: 16px;
   color: var(--ctf-label3);
-}
-.ctf-heading-count[data-running] {
-  padding-inline-start: 4px;
 }
 .ctf-heading-note {
   flex-shrink: 1000;
@@ -1224,6 +1246,9 @@
   height: 3px;
   border-radius: 0.5px;
   background: color-mix(in oklab, var(--foreground) 82%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row-mark[data-dot="run"] {
   display: grid;
@@ -1301,6 +1326,9 @@
 .ctf-shelf-toggle:hover {
   color: var(--foreground);
   background: var(--state-hover, var(--ctf-fill));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-heading[draggable="true"] .ctf-shelf-toggle {
   cursor: pointer;
@@ -1369,9 +1397,15 @@
   box-shadow: inset 0 0 0 0.5px var(--ctf-line);
   color: var(--foreground);
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-button:hover {
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row:has(> .ctf-kids) {
   display: flex;
@@ -1469,10 +1503,10 @@
   width: 28px;
   height: 28px;
   margin-bottom: 4px;
-  color: var(--success-foreground, var(--success));
+  color: var(--success-foreground);
 }
 .ctf-empty-glyph[data-tone="error"] {
-  color: var(--destructive-text, var(--destructive));
+  color: var(--destructive-text);
 }
 .ctf-empty-title {
   margin: 0;
@@ -1497,6 +1531,9 @@
   display: block;
   border-radius: 5px;
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-skeleton-heading {
   width: 72px;
@@ -1550,6 +1587,9 @@
   background: color-mix(in oklab, var(--attention, var(--foreground)) 16%, transparent);
   opacity: 0;
   animation: ctf-changed-flash 1s ease-out;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 @keyframes ctf-changed-flash {
   from {
@@ -1581,6 +1621,9 @@
   border-radius: 10px;
   background: color-mix(in oklab, var(--foreground) 4%, transparent);
   box-shadow: inset 0 0 0 0.5px var(--ctf-line);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-choices .ctf-choices {
   margin: 0;
@@ -1600,9 +1643,15 @@
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
   color: var(--foreground);
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-choice:hover {
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-input {
   flex: 1;
@@ -1616,6 +1665,9 @@
   box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--foreground) 12%, transparent);
   color: var(--foreground);
   color-scheme: light dark;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-input:focus-visible {
   outline: none;
@@ -1653,6 +1705,9 @@
   overflow: hidden;
   border-radius: 2px;
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-progress-fill {
   position: absolute;
@@ -1676,9 +1731,15 @@
   background: color-mix(in oklab, var(--foreground) 8%, transparent);
   color: var(--foreground);
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row-act:hover {
   background: color-mix(in oklab, var(--foreground) 13%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 @media (pointer: coarse) {
   .ctf-row-act {
@@ -1768,10 +1829,13 @@
   height: 6px;
   box-sizing: border-box;
   border-radius: 9999px;
-  background: var(--muted-foreground);
+  background: var(--muted-foreground-on-fill);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row[data-wait-lane="retry"] > .ctf-row-surface::before {
-  background: var(--warning-text, var(--warning));
+  background: var(--warning-text);
 }
 .ctf-row[data-wait-in=""] > .ctf-row-surface::before {
   border: 1.5px solid var(--brand, var(--muted-foreground));
@@ -1826,7 +1890,10 @@
 }
 .ctf-wait-chip[data-warning] {
   background: color-mix(in oklab, var(--warning) 13%, transparent);
-  color: var(--warning-text, var(--warning));
+  color: var(--warning-text);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-wait-chip-icon {
   width: 11px;
@@ -1853,6 +1920,9 @@
 .ctf-button[data-ghost]:hover {
   background: var(--state-hover, var(--ctf-fill));
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctl svg[data-icon="Spinner"],
 .ctl-panel svg[data-icon="Spinner"] {
@@ -1869,6 +1939,9 @@
 .ctf-button:hover,
 .ctf-choice:hover {
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-choice kbd,
 .ctf-button kbd {
@@ -2087,6 +2160,9 @@
   transition:
     opacity 0.15s var(--motion-ease-out, ease-out),
     transform 0.22s var(--motion-ease-spring, cubic-bezier(0.32, 0.72, 0, 1));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 @starting-style {
   .ctl-panel {
@@ -2126,12 +2202,18 @@
   background: color-mix(in oklab, white 5%, transparent);
   color: inherit;
   text-decoration: none;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctl-row + .ctl-row {
   margin-top: 3px;
 }
 .ctl-row:hover {
   background: color-mix(in oklab, white 10%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctl-run {
   display: inline-flex;
@@ -2239,6 +2321,9 @@
 .ct-view-menu-item[data-highlighted] {
   background: var(--state-hover);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-view-menu-item[data-disabled] {
   pointer-events: none;
@@ -2320,11 +2405,17 @@
 .ct-tags-button:hover:not(:disabled) {
   color: var(--foreground);
   background: var(--muted);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-row[data-asking="true"]:not([data-active="true"]),
 .ctf-kid-row[data-state="need"]:not([data-active="true"]),
 .ctf-card[data-kind="question"]:not([data-active="true"]) > .ctf-row-surface {
   background: color-mix(in oklab, var(--attention, var(--foreground)) 9%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-row[data-asking="true"]:not([data-active="true"]):is(:hover, :focus-within),
 .ctf-kid-row[data-state="need"]:not([data-active="true"]):is(:hover, [data-menu-open="true"]),
@@ -2332,11 +2423,17 @@
 .ctf-card[data-kind="question"][data-menu-open="true"]:not([data-active="true"])
   > .ctf-row-surface {
   background: color-mix(in oklab, var(--attention, var(--foreground)) 14%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row-act[data-confirm]:hover,
 .ctf-button[data-approve]:hover,
 .ctf-button[data-primary]:hover {
   background: color-mix(in oklab, var(--ctf-select) 86%, var(--foreground));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-button:disabled,
 .ctf-row-act:disabled,
@@ -2363,4 +2460,20 @@
 .ctf-kid-row:has(> [data-chat-selected="true"]) {
   background: var(--sidebar-accent, var(--accent));
   box-shadow: inset 0 0 0 1px var(--sidebar-ring, var(--ring));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
+}
+
+.ctf-card-summary {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--subtle-foreground);
+}
+.ctf-more-running {
+  margin: 2px 10px 4px 34px;
+  padding-block: 4px;
+  color: var(--subtle-foreground);
 }

@@ -94,7 +94,7 @@ describe("useRailScrollFades", () => {
     });
 
     expect(style?.maskImage).toBe(
-      "linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 40px), transparent 100%)",
+      "linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 44px), transparent 100%)",
     );
     expect(style?.WebkitMaskImage).toBe(style?.maskImage);
   });

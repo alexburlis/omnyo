@@ -713,7 +713,8 @@ export class ChatStore {
     const tempInFlight = this.channelInFlightMutations.get(tempId);
 
     if (tempInFlight !== undefined) {
-      const realInFlight = this.channelInFlightMutations.get(realChannel.id) ?? 0;
+      const realInFlight =
+        this.channelInFlightMutations.get(realChannel.id) ?? 0;
 
       this.channelInFlightMutations.set(
         realChannel.id,
@@ -800,11 +801,7 @@ export class ChatStore {
   ): void {
     this.invalidateBootstrapFn = invalidate;
     this.lastBootstrapError =
-      error instanceof Error
-        ? error
-        : error
-          ? new Error(String(error))
-          : null;
+      error instanceof Error ? error : error ? new Error(String(error)) : null;
 
     const dataChanged = data !== this.lastRawServerBootstrap;
     const refreshFinished = this.lastBootstrapRefreshing && !isRefreshing;
@@ -940,10 +937,7 @@ export class ChatStore {
     this.notifyChannel(channelId);
   }
 
-  async ensureJoined(
-    rpc: TeamChatRpcClient,
-    channelId: string,
-  ): Promise<void> {
+  async ensureJoined(rpc: TeamChatRpcClient, channelId: string): Promise<void> {
     const bootstrap = this.getBootstrapSnapshot();
     const channel = bootstrap?.channels.find((c) => c.id === channelId);
 
@@ -1223,8 +1217,8 @@ export class ChatStore {
     if (!bootstrap) return;
 
     const activeChannel = excludeChannelId
-      ? bootstrap.channels.find((ch) => ch.id === excludeChannelId) ??
-        bootstrap.archivedChannels?.find((ch) => ch.id === excludeChannelId)
+      ? (bootstrap.channels.find((ch) => ch.id === excludeChannelId) ??
+        bootstrap.archivedChannels?.find((ch) => ch.id === excludeChannelId))
       : undefined;
 
     const shouldPrefetchActivePins =
@@ -1257,10 +1251,7 @@ export class ChatStore {
           !this.channels.get(ch.id)?.loaded &&
           !this.inFlightChannelLoads.has(ch.id),
       )
-      .sort(
-        (a, b) =>
-          (b.unreadCount > 0 ? 1 : 0) - (a.unreadCount > 0 ? 1 : 0),
-      )
+      .sort((a, b) => (b.unreadCount > 0 ? 1 : 0) - (a.unreadCount > 0 ? 1 : 0))
       .slice(0, 6);
 
     if (
@@ -1588,7 +1579,8 @@ export class ChatStore {
     let resolvedChannelId = initialChannelId;
 
     try {
-      resolvedChannelId = await this.resolveEffectiveChannelId(initialChannelId);
+      resolvedChannelId =
+        await this.resolveEffectiveChannelId(initialChannelId);
 
       let finalAttachments = args.attachments;
       let finalAttachmentIds = args.attachmentIds;
@@ -1667,7 +1659,10 @@ export class ChatStore {
       }));
       throw err;
     } finally {
-      this.bumpChannelMutation(this.getResolvedChannelId(resolvedChannelId), -1);
+      this.bumpChannelMutation(
+        this.getResolvedChannelId(resolvedChannelId),
+        -1,
+      );
     }
   }
 
@@ -2041,10 +2036,10 @@ export class ChatStore {
       const bootstrap = this.getBootstrapSnapshot();
 
       const ch = seededRoot
-        ? bootstrap?.channels.find((c) => c.id === seededRoot.channelId) ??
+        ? (bootstrap?.channels.find((c) => c.id === seededRoot.channelId) ??
           bootstrap?.archivedChannels?.find(
             (c) => c.id === seededRoot.channelId,
-          )
+          ))
         : undefined;
 
       entry = {
@@ -2159,8 +2154,7 @@ export class ChatStore {
         this.setThreadState(rootMessageId, (prev) => ({
           ...prev,
           loading: false,
-          error:
-            err instanceof Error ? err.message : "Could not load thread",
+          error: err instanceof Error ? err.message : "Could not load thread",
         }));
       } finally {
         this.inFlightThreadLoads.delete(rootMessageId);
@@ -2443,8 +2437,7 @@ export class ChatStore {
         this.myThreadsState = {
           ...this.myThreadsState,
           loading: false,
-          error:
-            err instanceof Error ? err.message : "Could not load threads",
+          error: err instanceof Error ? err.message : "Could not load threads",
         };
         this.notifyMyThreads();
       } finally {
@@ -2486,7 +2479,11 @@ export class ChatStore {
   prefetchSlackImportState(rpc: TeamChatRpcClient): void {
     const isOwner = this.getBootstrapSnapshot()?.currentUserRole === "owner";
 
-    if (!isOwner || this.slackImportState !== null || this.inFlightSlackImportLoad) {
+    if (
+      !isOwner ||
+      this.slackImportState !== null ||
+      this.inFlightSlackImportLoad
+    ) {
       return;
     }
 
@@ -2563,8 +2560,7 @@ export class ChatStore {
         const lowerFiles = msg.attachments.map((a) => a.fileName.toLowerCase());
 
         const allMatch = tokens.every(
-          (t) =>
-            lowerBody.includes(t) || lowerFiles.some((f) => f.includes(t)),
+          (t) => lowerBody.includes(t) || lowerFiles.some((f) => f.includes(t)),
         );
 
         if (!allMatch) continue;
@@ -3087,6 +3083,14 @@ export class ChatStore {
       };
     }
 
+    if (event.type === "attention.updated") {
+      return {
+        needsBootstrapRefresh: true,
+        needsActiveChannelRefresh: false,
+        needsActiveThreadRefresh: true,
+      };
+    }
+
     if (event.type === "channel.updated") {
       return {
         needsBootstrapRefresh: true,
@@ -3187,10 +3191,7 @@ export function useThreadData(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useChannelPins(
-  rpc: object,
-  channelId: string,
-): PinsCacheState {
+export function useChannelPins(rpc: object, channelId: string): PinsCacheState {
   const store = getChatStore(rpc);
 
   const subscribe = useCallback(
@@ -3211,5 +3212,9 @@ export function useMyThreads(rpc: object): MyThreadsCacheState {
 
   const getSnapshot = useCallback(() => store.getMyThreadsState(), [store]);
 
-  return useSyncExternalStore(store.subscribeMyThreads, getSnapshot, getSnapshot);
+  return useSyncExternalStore(
+    store.subscribeMyThreads,
+    getSnapshot,
+    getSnapshot,
+  );
 }

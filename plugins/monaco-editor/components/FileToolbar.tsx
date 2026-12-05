@@ -121,7 +121,6 @@ function CopyablePath({ path }: { path: string }) {
 
       if (timerRef.current !== null) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setCopied(false), 1500);
-      toast.success("File path copied");
     });
   }, [path]);
 

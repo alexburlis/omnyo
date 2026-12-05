@@ -14,9 +14,15 @@
 .cg-view-button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--accent-foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-view-button:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-view-button:disabled {
   opacity: 0.6;
@@ -60,6 +66,9 @@
   border-inline: 1px solid var(--border);
   background: color-mix(in oklab, var(--muted) 35%, transparent);
   pointer-events: none;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-list-item[data-chat-section="working"][data-project-block]::after {
   inset-inline-start: 12px;
@@ -120,9 +129,15 @@
   line-height: 20px;
   font-weight: 700;
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-section-heading:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-section-count {
   margin-inline-start: auto;
@@ -203,9 +218,15 @@
 .cg-row:hover,
 .cg-row:focus-within {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-row[data-active="true"] {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-row-link {
   display: flex;
@@ -231,6 +252,9 @@
 .cg-row-toggle:hover {
   color: var(--foreground);
   background: var(--muted);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-child-count {
   flex-shrink: 0;
@@ -280,6 +304,9 @@
 }
 .cg-archive-suggestion:hover {
   background: var(--muted);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-archive-suggestion:disabled {
   opacity: 0.6;
@@ -306,6 +333,9 @@
 .cg-row-menu:hover {
   color: var(--foreground);
   background: var(--muted);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-menu {
   z-index: 100;
@@ -327,6 +357,9 @@
 .cg-menu-item[data-highlighted] {
   background: var(--accent);
   color: var(--accent-foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-project-pill {
   display: inline-flex;
@@ -338,8 +371,11 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--muted);
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   font-size: 12px;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .cg-project-pill span {
   overflow: hidden;

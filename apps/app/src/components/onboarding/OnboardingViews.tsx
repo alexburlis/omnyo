@@ -197,7 +197,8 @@ function OnboardingProgress({
                 data-filled={done || active}
                 className={cn(
                   "omnyo-onboarding-step-fill absolute inset-0 rounded-full bg-foreground",
-                  done && "opacity-50 group-hover/step:opacity-100",
+                  done &&
+                    "opacity-50 group-hover/step:opacity-100 group-focus-within/step:opacity-100",
                 )}
               />
               {motion === "fill" ? (
@@ -1845,7 +1846,7 @@ export function AnalyticsStep({
         </p>
       ) : null}
       {error !== null ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-text">
           {error}
         </p>
       ) : null}

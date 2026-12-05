@@ -92,7 +92,7 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
         className={cn("size-4 shrink-0", tone, spinning && "motion-safe:animate-spin")}
         aria-hidden
       />
-      <span className={cn("shrink-0 text-xs font-medium", tone)}>{label}</span>
+      <span className="shrink-0 text-xs font-medium text-foreground">{label}</span>
       <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
         {run.title}
       </span>

@@ -165,7 +165,7 @@ const DialogOverlay = React.forwardRef<
     ref={ref}
     {...usePortalScopeProps()}
     className={cn(
-      "fixed inset-0 z-50 bg-black/40",
+      "fixed inset-0 z-50 bg-black/25 dark:bg-black/45",
       MODAL_OVERLAY_MOTION,
       className,
     )}
@@ -227,12 +227,33 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       overlayClassName,
       onAfterCloseAutoFocus,
       onCloseAutoFocus,
+      onKeyDown,
       ...props
     },
     ref,
   ) => {
     const { isCompactViewport, open, onOpenChange, titleId, descriptionId } =
       useResponsiveDialog();
+
+    const onDialogKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (
+      event,
+    ) => {
+      onKeyDown?.(event);
+
+      if (
+        event.defaultPrevented ||
+        event.key !== "." ||
+        !event.metaKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.shiftKey
+      )
+        return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenChange(false);
+    };
 
     useBrowserDimmingModal(open);
     const scopeProps = usePortalScopeProps();
@@ -268,6 +289,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
               "max-w-none",
             )}
             {...domProps}
+            onKeyDown={onDialogKeyDown}
           >
             {content}
           </div>
@@ -292,6 +314,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             className,
           )}
           {...props}
+          onKeyDown={onDialogKeyDown}
         >
           {content}
           {hideCloseButton ? null : (

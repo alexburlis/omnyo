@@ -76,7 +76,7 @@ export function Overview() {
           <DetailRow label="Branch" valueClassName="min-w-0 truncate">
             <button
               type="button"
-              className="inline-flex max-w-full items-center gap-1.5 rounded-md text-left text-foreground transition-colors hover:text-foreground/80"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-md text-left text-foreground transition-colors"
               onClick={noop}
               aria-label="Copy branch name"
               title="Copy branch name"

@@ -10,7 +10,7 @@ const cardVariants = cva("rounded-xl text-card-foreground", {
     variant: {
       default: "border border-border bg-card shadow-card",
       recessed: "bg-surface-recessed",
-      interactive: `cursor-pointer border border-border bg-card shadow-card hover:border-input ${CARD_LIFT_CLASS} ${FOCUS_RING_CLASS}`,
+      interactive: `border border-border bg-card shadow-card hover:border-input ${CARD_LIFT_CLASS} ${FOCUS_RING_CLASS}`,
       flat: "border border-border bg-card",
     },
   },

@@ -68,6 +68,8 @@ const KNOWN_EAGER_SLOT_NAMES: ReadonlySet<string> = new Set([
   "sidebarFooterAction",
   "experimental_threadList",
   "experimental_threadHeaderAction",
+  "experimental_threadInfoSection",
+  "experimental_needsYouSource",
   "experimental_threadCompanion",
   "experimental_threadView",
   "experimental_threadAction",
