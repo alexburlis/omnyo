@@ -1,3 +1,5 @@
+import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -32,16 +34,44 @@ class HeaderContentBoundary extends Component<
 export function PluginPanelHeaderCenter({
   chrome,
 }: {
-  chrome: Pick<PluginNavPanelChrome, "pluginId" | "icon" | "title">;
+  chrome: Pick<PluginNavPanelChrome, "pluginId" | "icon" | "title"> &
+    Partial<Pick<PluginNavPanelChrome, "id">>;
 }) {
+  const pane = useOptionalPaneContext();
+  const split = pane?.isSplitPane === true;
+  const key = `${chrome.pluginId}/${chrome.id ?? ""}`;
+
+  const space = split
+    ? {
+        "team-chat/chat": { label: "Team", icon: "MessageSquare" },
+        "tasks/tasks": { label: "Work", icon: "ListTodo" },
+        "canvas/project-canvas": { label: "Canvas", icon: "GridView" },
+      }[key]
+    : undefined;
+
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
-      <PluginItemIcon
-        pluginId={chrome.pluginId}
-        icon={chrome.icon}
-        className="text-muted-foreground"
-      />
-      <p className="truncate text-sm font-semibold">{chrome.title}</p>
+      {space ? (
+        <Icon
+          name={space.icon}
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      ) : (
+        <PluginItemIcon
+          pluginId={chrome.pluginId}
+          icon={chrome.icon}
+          className="text-muted-foreground"
+        />
+      )}
+      <p className="truncate text-sm font-semibold">
+        {space?.label ?? chrome.title}
+      </p>
+      {split ? (
+        <span className="min-w-0 shrink">
+          <PaneScopeChip />
+        </span>
+      ) : null}
     </div>
   );
 }

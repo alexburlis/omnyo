@@ -130,3 +130,45 @@ it.each(["Status", "Priority", "Due date", "Labels", "Move to project"])(
     expect(screen.queryByRole("menu")).toBeNull();
   },
 );
+
+it("collects the host replacement action alongside the existing task menus", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const onOpenBeside = vi.fn();
+  const onEdit = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(
+      items.filter((item) => item.type === "item").map((item) => item.label),
+    ).toContain("Status");
+
+    return (
+      items.find(
+        (item) => item.type === "item" && item.label === "Replace this chat",
+      )?.id ?? null
+    );
+  });
+
+  render(
+    <NativeMenuBridgeContext.Provider
+      value={{ show, reportError: vi.fn(), navigate: vi.fn() }}
+    >
+      <TaskContextMenu
+        task={makeTask()}
+        onEdit={onEdit}
+        projects={[]}
+        projectLabels={[]}
+        onMoveToProject={vi.fn()}
+        onOpenBeside={onOpenBeside}
+        openBesideLabel="Replace this chat"
+      >
+        <button type="button">Task pane action</button>
+      </TaskContextMenu>
+    </NativeMenuBridgeContext.Provider>,
+  );
+  fireEvent.contextMenu(
+    screen.getByRole("button", { name: "Task pane action" }),
+  );
+  await waitFor(() => expect(onOpenBeside).toHaveBeenCalledTimes(1));
+  expect(onEdit).not.toHaveBeenCalled();
+});

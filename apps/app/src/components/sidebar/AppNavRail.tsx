@@ -1,3 +1,4 @@
+import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import {
   forwardRef,
   useRef,
@@ -198,6 +199,7 @@ function RailItem({
 }: RailItemProps) {
   const { activeItemId, actions } = useSidebarNavigation();
   const split = useSidebarNavigationSplit(item.id);
+  const besideLabel = useOpenBesideLabel();
   const [disablePending, setDisablePending] = useState(false);
   const isPluginItem = item.pluginId !== null;
 
@@ -250,7 +252,7 @@ function RailItem({
                 }
               >
                 <Icon name="Columns2" aria-hidden="true" />
-                Open in split
+                {besideLabel}
               </ContextMenuItem>
             ) : null}
             <ContextMenuItem onSelect={() => actions.openDetails(item.id)}>
@@ -625,6 +627,11 @@ export function AppNavRail({
                       : undefined
                 }
                 onOpenSpace={openSpace}
+                rememberedRoute={sidebarSpaceRoute(
+                  space.id,
+                  spaceRoutes,
+                  sidebarScope,
+                )}
               />
             ))}
           </div>

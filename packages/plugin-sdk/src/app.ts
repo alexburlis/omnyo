@@ -172,6 +172,10 @@ export const experimental_BranchPicker = runtimeComponent(
   "experimental_BranchPicker",
 );
 
+export const experimental_usePaneContentDrag = runtimeFunction(
+  "experimental_usePaneContentDrag",
+);
+
 export const experimental_useBranches = runtimeFunction(
   "experimental_useBranches",
 );

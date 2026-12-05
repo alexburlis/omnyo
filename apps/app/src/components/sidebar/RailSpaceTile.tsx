@@ -1,3 +1,9 @@
+import { useCloseMobileSidebar } from "@/components/ui/sidebar";
+import {
+  usePaneContentSplitDrag,
+  useOpenBesideLabel,
+} from "./usePaneContentSplitDrag";
+import { railSpacePaneContent } from "./railSpacePaneContent";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useTeamMe } from "@/lib/team";
 import { useLocation } from "react-router-dom";
@@ -21,10 +27,7 @@ import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider"
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailBadge } from "./RailBadge";
 import { railBadgeLabel } from "./rail-badge-data";
-import {
-  useSidebarNavigation,
-  useSidebarNavigationSplit,
-} from "./SidebarNavigationModel";
+import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import type { SidebarSpace } from "./sidebarScope";
 import type { RailAttentionCounts } from "./railAttention";
@@ -45,6 +48,7 @@ export function RailSpaceTile({
   agentsCounts,
   badge,
   onOpenSpace,
+  rememberedRoute,
 }: {
   id: SidebarSpace;
   label: string;
@@ -53,6 +57,7 @@ export function RailSpaceTile({
   agentsCounts: Pick<RailAttentionCounts, "needs" | "failed" | "running">;
   badge?: ExperimentalPluginNavPanelBadge;
   onOpenSpace: (space: SidebarSpace) => void;
+  rememberedRoute: string;
 }) {
   const { pathname } = useLocation();
   const { actions } = useSidebarNavigation();
@@ -64,7 +69,16 @@ export function RailSpaceTile({
   } = useSidebar();
 
   const isOwner = useTeamMe().data?.role !== "member";
-  const split = useSidebarNavigationSplit(item?.id ?? "__core__/new-thread");
+  const closeOnMobile = useCloseMobileSidebar();
+
+  const split = usePaneContentSplitDrag({
+    content: railSpacePaneContent(id, rememberedRoute),
+    enabled: item === undefined || (!item.isDisabled && !item.isLoading),
+    label,
+    onNavigate: closeOnMobile,
+  });
+
+  const besideLabel = useOpenBesideLabel();
   const command = SPACE_OPEN_APP_COMMAND_IDS[SPACES.indexOf(id)]!;
   const shortcut = useAppCommandShortcut(command);
   const path = PATHS[id];
@@ -90,7 +104,7 @@ export function RailSpaceTile({
     if (!openInSplit && !isCompactViewport && !isSidebarOpen)
       setSidebarOpen(true);
 
-    if (openInSplit && item) actions.activate(item.id, { openInSplit: true });
+    if (openInSplit) split.openInSplit();
     else onOpenSpace(id);
   };
 
@@ -110,7 +124,9 @@ export function RailSpaceTile({
                 aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
                 disabled={item?.isDisabled || item?.isLoading}
                 aria-busy={item?.isLoading || undefined}
-                {...(item ? split.splitProps : {})}
+                {...(split.onPointerDown
+                  ? { onPointerDown: split.onPointerDown }
+                  : {})}
                 onClick={(event) => open(event.metaKey || event.ctrlKey)}
                 className={cn(
                   "relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-state-hover focus-visible:ring-2 aria-[current=page]:bg-state-active aria-[current=page]:text-foreground",
@@ -146,23 +162,21 @@ export function RailSpaceTile({
           </Tooltip>
         </span>
       </ContextMenuTrigger>
-      {item ? (
-        <ContextMenuContent aria-label={`${label} panel options`}>
-          <ContextMenuItem
-            disabled={!split.isAvailable}
-            onSelect={() => open(true)}
-          >
-            <Icon name="Columns2" />
-            Open in split
+      <ContextMenuContent aria-label={`${label} panel options`}>
+        <ContextMenuItem
+          disabled={isCompactViewport || item?.isDisabled || item?.isLoading}
+          onSelect={() => open(true)}
+        >
+          <Icon name="Columns2" />
+          {besideLabel}
+        </ContextMenuItem>
+        {item && isOwner ? (
+          <ContextMenuItem onSelect={() => actions.openDetails(item.id)}>
+            <Icon name="Info" />
+            View details
           </ContextMenuItem>
-          {isOwner ? (
-            <ContextMenuItem onSelect={() => actions.openDetails(item.id)}>
-              <Icon name="Info" />
-              View details
-            </ContextMenuItem>
-          ) : null}
-        </ContextMenuContent>
-      ) : null}
+        ) : null}
+      </ContextMenuContent>
     </ContextMenu>
   );
 }

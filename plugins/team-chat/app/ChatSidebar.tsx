@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import type { teamChatRpcContract } from "../contract";
 import { ChannelProjectField } from "./ChannelProjectField";
+import { ChannelPaneButton } from "./ChannelPaneButton";
 import { channelsForProject } from "./channel-project";
 import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
 import {
@@ -577,7 +578,13 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
 
             return (
               <div key={channel.id} className="group flex items-center gap-1">
-                <button
+                <ChannelPaneButton
+                  channelId={channel.id}
+                  paneTitle={channelDisplayName(
+                    channel,
+                    profilesById,
+                    currentUserId,
+                  )}
                   type="button"
                   onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
                   onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
@@ -619,7 +626,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                   ) : hasUnread ? (
                     <span className="ml-1 size-1.5 shrink-0 rounded-full bg-foreground" />
                   ) : null}
-                </button>
+                </ChannelPaneButton>
                 {channel.isMember ? (
                   <button
                     type="button"
@@ -762,7 +769,13 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                   const active = activeChannelId === channel.id;
 
                   return (
-                    <button
+                    <ChannelPaneButton
+                      channelId={channel.id}
+                      paneTitle={channelDisplayName(
+                        channel,
+                        profilesById,
+                        currentUserId,
+                      )}
                       key={channel.id}
                       type="button"
                       onPointerDown={() =>
@@ -790,7 +803,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           currentUserId,
                         )}
                       </span>
-                    </button>
+                    </ChannelPaneButton>
                   );
                 })}
               </div>
@@ -836,7 +849,13 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
               const hasUnread = channel.unreadCount > 0 && !channel.muted;
 
               return (
-                <button
+                <ChannelPaneButton
+                  channelId={channel.id}
+                  paneTitle={channelDisplayName(
+                    channel,
+                    profilesById,
+                    currentUserId,
+                  )}
                   key={channel.id}
                   type="button"
                   onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
@@ -876,7 +895,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       {channel.unreadCount}
                     </span>
                   ) : null}
-                </button>
+                </ChannelPaneButton>
               );
             })
           )}

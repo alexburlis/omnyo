@@ -1236,6 +1236,61 @@ describe("plugins/team-chat app", () => {
       ),
     );
   });
+
+  it("wires regular, archived and DM channel destinations while keeping Mute independent", async () => {
+    const bootstrap = makeBootstrap();
+    bootstrap.archivedChannels = [
+      {
+        ...bootstrap.channels[0]!,
+        id: "archived",
+        name: "Archived channel",
+        archivedAt: 1,
+      },
+    ];
+
+    const update = vi.fn(async () => ({
+      channel: { ...bootstrap.channels[0]!, muted: true },
+    }));
+
+    const slot = renderSlot(
+      { component: ChatSidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate: vi.fn() },
+      { rpc: { bootstrap: () => bootstrap, "channels.update": update } },
+    );
+
+    await screen.findByText("general");
+    const details = screen.getByText("Archived (1)").closest("details");
+
+    if (!details) throw new Error("Archived channel section missing");
+    details.open = true;
+
+    for (const [name, channelId] of [
+      ["general", GENERAL_CHANNEL_ID],
+      ["Alice", "dm_alice"],
+      ["Archived channel", "archived"],
+    ]) {
+      const button = screen.getByText(name).closest("button");
+
+      if (!button) throw new Error("Channel route button missing");
+      fireEvent.click(button, { metaKey: true });
+      expect(slot.navigateCalls.at(-1)).toMatchObject({
+        method: "experimental_openPaneBeside",
+        options: { panelPath: "chat", subPath: `c/${channelId}` },
+      });
+    }
+
+    const before = slot.navigateCalls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Mute general" }), {
+      metaKey: true,
+    });
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        channelId: GENERAL_CHANNEL_ID,
+        muted: true,
+      }),
+    );
+    expect(slot.navigateCalls).toHaveLength(before);
+  });
 });
 
 it("marks only mentions and DMs as waiting while keeping thread replies informational", () => {

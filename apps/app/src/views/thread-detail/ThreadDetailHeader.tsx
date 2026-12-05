@@ -1,3 +1,4 @@
+import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
@@ -278,6 +279,7 @@ export function ThreadDetailHeader({
         >
           {isEditing ? editor : <ThreadTitle title={threadTitle} />}
         </p>
+        {isSplitPaneHeader && !isCompactViewport ? <PaneScopeChip /> : null}
         {isSplitPaneHeader || isCompactViewport ? null : (
           <ThreadHeaderMeta
             checkout={checkout}

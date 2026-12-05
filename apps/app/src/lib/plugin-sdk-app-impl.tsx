@@ -82,6 +82,7 @@ import { copyToClipboard } from "./clipboard";
 import { getNativeFileResolver } from "./native-files";
 import { useThreadInspector } from "@/views/thread-detail/thread-inspector-context";
 import { useSidebarScope } from "@/components/sidebar/sidebarScope";
+import { usePluginPaneContentDrag } from "@/components/sidebar/usePluginPaneContentDrag";
 import {
   ThreadMergeBasePicker,
   useThreadGit,
@@ -136,6 +137,7 @@ export const pluginSdkAppImplementation = {
   experimental_PermissionModePicker: PluginPermissionModePicker,
   experimental_BranchPicker: PluginBranchPicker,
   experimental_useBranches: usePluginBranches,
+  experimental_usePaneContentDrag: usePluginPaneContentDrag,
   experimental_useCheckoutState: usePluginCheckoutState,
   experimental_useThreadGit: useThreadGit,
   experimental_useThreadInspector: useThreadInspector,

@@ -318,3 +318,4 @@ icons, which need 3:1.
 
 - Each space remembers its last route. Selecting a project keeps that scope across spaces. The project name leads the window title and appears as a removable chip in the sidebar. The scope ring and sidebar top rule share the project colour. Scoped thread rows reserve a leading indicator for failures.
 - The status-bar bell opens Needs you. Its counts are global and a single dot marks waiting work, red for failures. The page groups agent asks, failed chats, mentions, reviews and tool actions. It has a space filter, archive and undo, and a Recent tab for notification history.
+- Drag a space or tool onto the content, Command-click it, or choose Open beside to open the destination in a neighboring pane. Each pane header names its space and scope.

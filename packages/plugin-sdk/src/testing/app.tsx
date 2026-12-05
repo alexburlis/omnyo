@@ -87,6 +87,7 @@ import {
   type BranchPickerProps,
   type CheckoutState,
   type ExperimentalThreadGit,
+  type ExperimentalPaneContentDragOptions,
   type ExperimentalThreadInspectorState,
   type ExperimentalProjectScope,
   type ExperimentalThreadMergeBasePickerProps,
@@ -168,6 +169,10 @@ export type PluginSdkTestFakes =
   PluginSdkFakeTree<experimental_PluginBrowserSdk>;
 
 export type NavigateCall =
+  | {
+      method: "experimental_openPaneBeside";
+      options: ExperimentalPaneContentDragOptions;
+    }
   | {
       method: "toThread";
       threadId: string;
@@ -1692,6 +1697,17 @@ const testPluginSdkApp = {
     "experimental_useCheckoutState",
     "checkoutState",
   ),
+  experimental_usePaneContentDrag: function usePaneContentDrag(options) {
+    const { navigateCalls } = useSlotEnv("experimental_usePaneContentDrag");
+
+    return {
+      canOpenBeside: true,
+      openBesideLabel: "Open beside",
+      onPointerDown: () => {},
+      openBeside: () =>
+        navigateCalls.push({ method: "experimental_openPaneBeside", options }),
+    };
+  },
   experimental_useThreadGit: slotPropHook(
     "experimental_useThreadGit",
     "threadGit",

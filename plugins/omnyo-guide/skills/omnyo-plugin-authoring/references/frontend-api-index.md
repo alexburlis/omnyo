@@ -40,6 +40,12 @@ Read the installed SDK declarations for the exact current signatures.
 - `experimental_useThreadGit` — the hosting thread's branch, changes, commits
   and pull request, with Omnyo's own commit, merge, file-open and diff actions
 - `experimental_useScope` — the selected project, or null for All projects
+- `experimental_usePaneContentDrag(options)` returns `ExperimentalPaneContentDrag`
+  for a card or row linking to a panel registered by the same plugin. Pass
+  `ExperimentalPaneContentDragOptions` with `panelPath`, optional `subPath`,
+  and the human-readable `title`. Attach `onPointerDown` to the drag handle.
+  When `canOpenBeside` is true, call `openBeside()` on Command-click or from
+  a menu item labelled with `openBesideLabel`.
 - `experimental_useThreadInspector` — the current pane’s inspector open state and active tab
 - `experimental_ThreadMergeBasePicker` — Omnyo's merge base branch picker for the
   hosting thread

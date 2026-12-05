@@ -1,4 +1,11 @@
 // @vitest-environment jsdom
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { listPanes, type PaneNode, type SplitLayout } from "@/lib/split-layout";
+
+type SplitDragStart = Parameters<
+  typeof import("@/lib/split-drag").beginSplitDrag
+>[0];
+
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import type { ContextType } from "react";
 import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
@@ -84,6 +91,7 @@ import { useSidebarScopeFollowsLocation } from "./sidebarScope";
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
+  beginSplitDrag: vi.fn<(options: SplitDragStart) => void>(),
   railJump: (_index: number): boolean => false,
   spaceOpen: (_index: number): boolean => false,
   onNavigate: vi.fn(),
@@ -91,6 +99,11 @@ const mocks = vi.hoisted(() => ({
   navigate: (() => {}) as NavigateFunction,
   openCreateDialog: vi.fn(),
   openCreateDialogForLocalFolder: vi.fn((_path: string) => true),
+}));
+
+vi.mock("@/lib/split-drag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/split-drag")>()),
+  beginSplitDrag: mocks.beginSplitDrag,
 }));
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
@@ -280,7 +293,7 @@ function RailHarness({ useLayout = false }: { useLayout?: boolean }) {
     <SidebarNavigationModelProvider
       onNavigate={mocks.onNavigate}
       onNewChat={mocks.onNewChat}
-      splitEnabled={false}
+      splitEnabled
     >
       {useLayout ? (
         <>
@@ -324,10 +337,13 @@ function renderRail(
     isCompactViewport?: boolean;
     isFramed?: boolean;
     useLayout?: boolean;
+    splitLayout?: SplitLayout;
     nativeBridge?: ContextType<typeof NativeMenuBridgeContext>;
   } = {},
 ) {
   const store = createStore();
+
+  if (options.splitLayout) store.set(splitLayoutAtom, options.splitLayout);
 
   if (!options.visibleKeys && !options.useDefaultPins)
     store.set(
@@ -343,7 +359,7 @@ function renderRail(
     store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
   }
 
-  return render(
+  const view = render(
     <NativeMenuBridgeContext.Provider value={options.nativeBridge ?? null}>
       <QueryClientProvider client={new QueryClient()}>
         <Provider store={store}>
@@ -362,6 +378,8 @@ function renderRail(
       </QueryClientProvider>
     </NativeMenuBridgeContext.Provider>,
   );
+
+  return { ...view, store };
 }
 
 function rail(): HTMLElement {
@@ -1128,7 +1146,7 @@ describe("Spaces rail native context menu", () => {
     const show = vi.fn<Bridge["show"]>(async ({ items }) => {
       expect(
         items.filter((item) => item.type === "item").map((item) => item.label),
-      ).toEqual(["Open in split", "View details"]);
+      ).toEqual(["Open beside", "View details"]);
 
       return (
         items.find(
@@ -1394,4 +1412,150 @@ it("scopes the Agents capsule while project attention stays global", () => {
   } finally {
     project.threads = original;
   }
+});
+
+function splitFixture(count = 1): SplitLayout {
+  const panes: PaneNode[] = Array.from({ length: count }, (_, index) => ({
+    type: "pane",
+    paneId: `pane_${index}`,
+    content: {
+      kind: "thread",
+      projectId: "proj_one",
+      threadId: `thr_${index}`,
+    },
+  }));
+
+  return {
+    root:
+      panes.length === 1
+        ? panes[0]!
+        : {
+            type: "split",
+            dir: "row",
+            sizes: panes.map(() => 1 / count),
+            children: panes,
+          },
+    focusedPaneId: "pane_0",
+  };
+}
+
+describe("space Open beside", () => {
+  it.each([
+    {
+      space: "Team",
+      route: "/plugins/team-chat/chat/c/release",
+      content: {
+        kind: "plugin-panel",
+        pluginId: "team-chat",
+        panelPath: "chat",
+        subPath: "c/release",
+      },
+    },
+    {
+      space: "Work",
+      route: "/plugins/tasks/tasks/project_1%3Fview%3Dboard",
+      content: {
+        kind: "plugin-panel",
+        pluginId: "tasks",
+        panelPath: "tasks",
+        subPath: "project_1?view=board",
+      },
+    },
+    {
+      space: "Canvas",
+      route: "/plugins/canvas/p/proj_one/v/view_release",
+      content: {
+        kind: "plugin-panel",
+        pluginId: "canvas",
+        panelPath: "p",
+        subPath: "proj_one/v/view_release",
+      },
+    },
+  ])(
+    "meta-clicks $space into a pane with its remembered subPath",
+    ({ space, route, content }) => {
+      registerSpacePanels();
+      const { store } = renderRail(route, { splitLayout: splitFixture() });
+      fireEvent.click(railButton(space), { metaKey: true });
+      const layout = store.get(splitLayoutAtom)!;
+      expect(listPanes(layout.root)).toHaveLength(2);
+      expect(
+        listPanes(layout.root).find(
+          (pane) => pane.paneId === layout.focusedPaneId,
+        )?.content,
+      ).toEqual(content);
+    },
+  );
+  it("opens a new-chat pane from Agents and keeps the menu available", () => {
+    const { store } = renderRail(THREAD_PATH, { splitLayout: splitFixture() });
+    fireEvent.contextMenu(railButton("Agents"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+    expect(
+      listPanes(store.get(splitLayoutAtom)!.root).map((pane) => pane.content),
+    ).toContainEqual({ kind: "new-thread" });
+  });
+  it("uses the remembered route as the space drag payload", () => {
+    registerSpacePanels();
+
+    const { store } = renderRail("/plugins/team-chat/chat/c/release", {
+      splitLayout: splitFixture(),
+    });
+
+    fireEvent.pointerDown(railButton("Team"), {
+      button: 0,
+      clientX: 20,
+      clientY: 80,
+    });
+    const drag = mocks.beginSplitDrag.mock.calls[0]?.[0];
+    expect(drag).toBeDefined();
+    expect(drag?.ghostLabel).toBe("Team");
+    act(() => {
+      drag!.onDrop({ paneId: "pane_0", zone: "right" });
+    });
+    expect(
+      listPanes(store.get(splitLayoutAtom)!.root).map((pane) => pane.content),
+    ).toContainEqual({
+      kind: "plugin-panel",
+      pluginId: "team-chat",
+      panelPath: "chat",
+      subPath: "c/release",
+    });
+  });
+  it("labels capacity replacement and replaces the focused pane at eight", () => {
+    registerSpacePanels();
+
+    const { store } = renderRail("/plugins/team-chat/chat/c/release", {
+      splitLayout: splitFixture(8),
+    });
+
+    fireEvent.contextMenu(railButton("Team"));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Replace this chat" }),
+    );
+    const layout = store.get(splitLayoutAtom)!;
+    expect(listPanes(layout.root)).toHaveLength(8);
+    expect(
+      listPanes(layout.root).find(
+        (pane) => pane.paneId === layout.focusedPaneId,
+      )?.content,
+    ).toEqual({
+      kind: "plugin-panel",
+      pluginId: "team-chat",
+      panelPath: "chat",
+      subPath: "c/release",
+    });
+  });
+  it("keeps the compact tile a navigation target without exposing a split action", () => {
+    registerSpacePanels();
+
+    const { store } = renderRail("/plugins/team-chat/chat/c/release", {
+      splitLayout: splitFixture(),
+      isCompactViewport: true,
+    });
+
+    fireEvent.click(railButton("Team"), { metaKey: true });
+    expect(listPanes(store.get(splitLayoutAtom)!.root)).toHaveLength(1);
+    fireEvent.pointerDown(railButton("Team"), { button: 0 });
+    expect(mocks.beginSplitDrag).not.toHaveBeenCalled();
+  });
 });

@@ -1,3 +1,10 @@
+import { experimental_usePaneContentDrag } from "@omnyo/plugin-sdk/app";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   useEffect,
   useRef,
@@ -21,7 +28,11 @@ import {
   useTasksRpc,
   type TasksRpc,
 } from "../../shell/data.js";
-import { useTasksNavigation } from "../../shell/routes.js";
+import {
+  PANEL_PATH,
+  tasksRouteToSubPath,
+  useTasksNavigation,
+} from "../../shell/routes.js";
 import { NewTaskDialog } from "../manage/new-task-dialog.js";
 import {
   applyBoardMove,
@@ -317,6 +328,19 @@ function WorkingAgentsChip({ threads }: { threads: TaskThread[] }) {
   );
 }
 
+function isNestedCardControl(
+  target: EventTarget | null,
+  currentTarget: HTMLElement,
+): boolean {
+  if (!(target instanceof Element)) return false;
+
+  const control = target.closest(
+    "button,a,input,textarea,select,[role='button'],[contenteditable='true']",
+  );
+
+  return control !== null && control !== currentTarget;
+}
+
 interface TaskCardProps {
   task: Task;
   labelsById: Map<string, Label>;
@@ -325,7 +349,7 @@ interface TaskCardProps {
   dragging?: boolean;
   cardRef?: (element: HTMLDivElement | null) => void;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onClick?: () => void;
+  onClick?: (openBeside?: () => void) => void;
 }
 
 function TaskCard({
@@ -338,11 +362,17 @@ function TaskCard({
   onPointerDown,
   onClick,
 }: TaskCardProps) {
+  const pane = experimental_usePaneContentDrag({
+    panelPath: PANEL_PATH,
+    subPath: tasksRouteToSubPath({ kind: "task", taskKey: task.key }),
+    title: `${task.key}: ${task.title}`,
+  });
+
   const labels = task.labelIds
     .map((labelId) => labelsById.get(labelId))
     .filter((label): label is Label => label !== undefined);
 
-  return (
+  const card = (
     <div
       ref={cardRef}
       data-task-key={task.key}
@@ -352,7 +382,14 @@ function TaskCard({
         onClick === undefined ? undefined : `Open ${task.key}: ${task.title}`
       }
       onPointerDown={onPointerDown}
-      onClick={onClick}
+      onClick={(event) => {
+        if (isNestedCardControl(event.target, event.currentTarget)) return;
+        onClick?.(
+          pane.canOpenBeside && (event.metaKey || event.ctrlKey)
+            ? pane.openBeside
+            : undefined,
+        );
+      }}
       onKeyDown={(event) => {
         if (onClick === undefined || event.target !== event.currentTarget) {
           return;
@@ -374,7 +411,22 @@ function TaskCard({
       )}
     >
       <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="tabular-nums">{task.key}</span>
+        <span
+          className="tabular-nums"
+          data-task-pane-drag-handle={
+            pane.canOpenBeside && !ghost ? "" : undefined
+          }
+          onPointerDown={
+            pane.canOpenBeside && !ghost
+              ? (event) => {
+                  event.stopPropagation();
+                  pane.onPointerDown?.(event);
+                }
+              : undefined
+          }
+        >
+          {task.key}
+        </span>
         <WorkingAgentsChip threads={meta.workingThreads} />
       </div>
       <div className="mt-1 line-clamp-2 text-sm leading-snug font-medium">
@@ -424,6 +476,22 @@ function TaskCard({
         ) : null}
       </div>
     </div>
+  );
+
+  if (ghost || !pane.canOpenBeside) return card;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem
+          textValue={pane.openBesideLabel}
+          onSelect={() => onClick?.(pane.openBeside)}
+        >
+          {pane.openBesideLabel}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -617,7 +685,12 @@ export function BoardView({ projectId }: BoardViewProps) {
     event: ReactPointerEvent<HTMLDivElement>,
     task: Task,
   ) => {
-    if (event.button !== 0 || dragCleanupRef.current) return;
+    if (
+      event.button !== 0 ||
+      dragCleanupRef.current ||
+      isNestedCardControl(event.target, event.currentTarget)
+    )
+      return;
     const rect = event.currentTarget.getBoundingClientRect();
     const pointerId = event.pointerId;
     const isTouch = event.pointerType === "touch";
@@ -765,9 +838,11 @@ export function BoardView({ projectId }: BoardViewProps) {
     };
   };
 
-  const openTask = (task: Task) => {
+  const openTask = (task: Task, openBeside?: () => void) => {
     if (suppressClickRef.current) return;
-    navigation.go({ kind: "task", taskKey: task.key });
+
+    if (openBeside) openBeside();
+    else navigation.go({ kind: "task", taskKey: task.key });
   };
 
   if (columns === undefined) {
@@ -837,7 +912,7 @@ export function BoardView({ projectId }: BoardViewProps) {
             else cardRefs.current.delete(task.id);
           }}
           onPointerDown={(event) => handleCardPointerDown(event, task)}
-          onClick={() => openTask(task)}
+          onClick={(openBeside) => openTask(task, openBeside)}
         />,
       );
     }

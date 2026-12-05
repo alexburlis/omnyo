@@ -104,6 +104,13 @@ describe("Tools launcher", () => {
     expect(second.onOpenTool).toHaveBeenCalledWith("sentry", true);
   });
 
+  it("opens a tool beside from the launcher row's context menu", () => {
+    const { onOpenTool } = openTools();
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Sentry/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+    expect(onOpenTool).toHaveBeenCalledWith("sentry", true);
+  });
+
   it("toggles a pin with Option-Return and announces the change", () => {
     const { search, onTogglePin, onOpenTool } = openTools();
     fireEvent.keyDown(search, { key: "Enter", altKey: true });

@@ -1,3 +1,4 @@
+import { ProjectBoardRow } from "./project-board-row";
 import { ProjectContentsTree, ProjectOutline } from "./project-outline";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
@@ -2855,12 +2856,14 @@ function ProjectCanvasBody({
                 aria-selected={routeKind === "v" && routeId === view.id}
                 className="cnv-project-view-row"
               >
-                <button
+                <ProjectBoardRow
+                  paneTitle={view.title}
+                  subPath={projectPath(projectId, { kind: "v", id: view.id })}
                   type="button"
                   tabIndex={-1}
                   className="cnv-project-row"
                   title={index < 9 && search === "" ? `Jump here (${index + 1})` : "Jump here"}
-                  onClick={() => jump("v", view.id)}
+                  onOpen={() => jump("v", view.id)}
                 >
                   <Icon
                     name={project.homeViewId === view.id ? "Star" : "Pin"}
@@ -2878,7 +2881,7 @@ function ProjectCanvasBody({
                       Agent
                     </span>
                   ) : null}
-                </button>
+                </ProjectBoardRow>
                 <details className="cnv-project-row-menu">
                   <summary aria-label={`Options for ${view.title}`} title="View options">
                     <Icon name="MoreHorizontal" className="cnv-project-icon" aria-hidden />
@@ -2999,18 +3002,20 @@ function ProjectCanvasBody({
               >
                 <summary tabIndex={-1}>
                   <Icon name="ChevronRight" className="cnv-project-row-caret" aria-hidden />
-                  <button
+                  <ProjectBoardRow
+                    paneTitle={section.title}
+                    subPath={projectPath(projectId, { kind: "s", id: section.id })}
                     type="button"
                     className="cnv-project-row"
                     tabIndex={-1}
                     data-current={selectedSection === section.id || undefined}
                     aria-current={selectedSection === section.id || undefined}
                     title="Go to this section"
-                    onClick={() => jump("s", section.id)}
+                    onOpen={() => jump("s", section.id)}
                   >
                     <Icon name="Layers" className="cnv-project-icon" aria-hidden />
                     <span className="flex-1 min-w-0 truncate">{section.title}</span>
-                  </button>
+                  </ProjectBoardRow>
                 </summary>
                 <div role="group">
                   {effectiveGeometry.get(section.id)?.layer.layout.islands.map((frame) => (

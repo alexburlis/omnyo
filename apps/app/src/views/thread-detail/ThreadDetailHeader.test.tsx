@@ -1171,3 +1171,46 @@ it.each([false, true])(
     expect(screen.queryByText("Fast")).toBeNull();
   },
 );
+
+it("keeps the project glyph and replaces split metadata with the scope label", () => {
+  localStorage.setItem(
+    "omnyo.sidebar.scope",
+    JSON.stringify({ kind: "project", projectId: "proj_scope" }),
+  );
+  queryHarness.queryClient.setQueryData(
+    threadQueryKey(THREAD_ID),
+    makeThreadResponse({ id: THREAD_ID, projectId: "proj_scope" }),
+  );
+  queryHarness.queryClient.setQueryData(
+    sidebarNavigationQueryKey(),
+    makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: "proj_scope",
+          name: "Scoped project",
+        }),
+      ],
+    }),
+  );
+  render(
+    <PaneContext.Provider
+      value={{ ...PANE_CONTEXT, isSplitPane: true, beginPaneDrag: vi.fn() }}
+    >
+      <ThreadDetailHeader
+        actionsMenu={null}
+        isSecondaryPanelOpen={false}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Split chat"
+      />
+    </PaneContext.Provider>,
+  );
+  expect(screen.getByTestId("thread-header-title").textContent).toBe(
+    "Split chat",
+  );
+  expect(
+    document.querySelector('[data-pane-scope-chip="proj_scope"]')?.textContent,
+  ).toBe("Scoped project");
+  expect(screen.queryByTestId("thread-header-meta")).toBeNull();
+  expect(screen.getByRole("img", { name: "Scoped project" })).toBeDefined();
+});

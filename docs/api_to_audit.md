@@ -6164,3 +6164,10 @@ Counts without a tone are informational. Every enabled panel's hook is read for 
 **Core caller (2026-11-30).** `plugins/team-chat` (`listMembers`), `plugins/push-notifications` (`getThreadOwnerUserId`), wired by `apps/server/src/services/plugins/plugin-api.ts`.
 
 **Audit before stabilizing.** Evented push notifications when `team_members` changes vs polling/RPC sync, and whether `getThreadOwnerUserId` belongs on `api.sdk.threads.get` metadata instead.
+
+### `experimental_usePaneContentDrag`
+
+Use this hook for a row or card that points to a navigation panel the plugin
+owns. The host checks the registration, handles desktop pane drag and offers
+the same destination through `openBeside` with the host's action label. Check
+whether another first-party panel needs this before stabilizing the API.

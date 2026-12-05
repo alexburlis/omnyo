@@ -1,5 +1,8 @@
 import { memo, useState, type CSSProperties } from "react";
-import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_matchesShortcutKey as matchesShortcutKey,
+  experimental_usePaneContentDrag,
+} from "@omnyo/plugin-sdk/app";
 import type {
   Label,
   Project,
@@ -9,6 +12,7 @@ import type {
 import { TaskWorkingDot } from "../../components/working-dot.js";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { PANEL_PATH, tasksRouteToSubPath } from "../../shell/routes.js";
 import type { TaskRowMeta } from "./data.js";
 import {
   activeWorkLabel,
@@ -204,6 +208,12 @@ export const TaskRow = memo(function TaskRow({
 }: TaskRowProps) {
   const [openMenu, setOpenMenu] = useState<"status" | "priority" | null>(null);
 
+  const pane = experimental_usePaneContentDrag({
+    panelPath: PANEL_PATH,
+    subPath: tasksRouteToSubPath({ kind: "task", taskKey: task.key }),
+    title: `${task.key}: ${task.title}`,
+  });
+
   return (
     <TaskContextMenu
       task={task}
@@ -211,6 +221,8 @@ export const TaskRow = memo(function TaskRow({
       projectLabels={projectLabels}
       projects={projects}
       onMoveToProject={onMoveToProject}
+      onOpenBeside={pane.canOpenBeside ? pane.openBeside : undefined}
+      openBesideLabel={pane.openBesideLabel}
     >
       <div
         data-task-key={task.key}
@@ -226,7 +238,12 @@ export const TaskRow = memo(function TaskRow({
         <button
           type="button"
           aria-label={`Open ${task.key}: ${task.title}`}
-          onClick={() => onOpen(task.key)}
+          onPointerDown={pane.onPointerDown}
+          onClick={(event) => {
+            if (pane.canOpenBeside && (event.metaKey || event.ctrlKey))
+              pane.openBeside();
+            else onOpen(task.key);
+          }}
           onKeyDown={(event) => {
             if (!isBareKey(event)) return;
 

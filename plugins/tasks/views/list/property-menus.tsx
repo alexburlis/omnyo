@@ -266,6 +266,8 @@ export function TaskContextMenu({
   projectLabels,
   projects,
   onMoveToProject,
+  onOpenBeside,
+  openBesideLabel = "Open beside",
   children,
 }: {
   task: Task;
@@ -273,6 +275,8 @@ export function TaskContextMenu({
   projectLabels: readonly Label[];
   projects: readonly Project[];
   onMoveToProject: (task: Task, projectId: string) => void;
+  onOpenBeside?: () => void;
+  openBesideLabel?: "Open beside" | "Replace this chat";
   children: ReactNode;
 }) {
   const toggleLabel = (labelId: string) => {
@@ -287,6 +291,17 @@ export function TaskContextMenu({
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-44">
+        {onOpenBeside ? (
+          <>
+            <ContextMenuItem
+              textValue={openBesideLabel}
+              onSelect={onOpenBeside}
+            >
+              {openBesideLabel}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        ) : null}
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <StatusIcon status={task.status} />

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -30,6 +31,7 @@ import { RailBadge, RailBadgeRowIndicator } from "./RailBadge";
 import { railBadgeLabel } from "./rail-badge-data";
 import { SidebarNavigationIcon } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
+import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 
 interface RailToolsLauncherProps {
   tools: readonly SidebarNavigationItem[];
@@ -68,6 +70,8 @@ export function RailToolsLauncher({
   const resultsId = useId();
   const shortcut = useAppCommandShortcut("tools.open");
   const badgeLabel = railBadgeLabel(triggerBadge);
+  const openBesideLabel = useOpenBesideLabel();
+  const isCompact = useIsCompactViewport();
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -117,7 +121,7 @@ export function RailToolsLauncher({
     if (tool.isDisabled || tool.isLoading) return;
 
     changeOpen(false);
-    onOpenTool(tool.id, beside);
+    onOpenTool(tool.id, beside && !isCompact);
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -226,6 +230,15 @@ export function RailToolsLauncher({
                 </div>
               </ContextMenuTrigger>
               <ContextMenuContent aria-label={`${tool.label} options`}>
+                {!isCompact && tool.action.kind === "open-plugin-panel" ? (
+                  <ContextMenuItem
+                    disabled={disabled}
+                    onSelect={() => openTool(tool, true)}
+                  >
+                    <Icon name="Columns2" aria-hidden="true" />
+                    {openBesideLabel}
+                  </ContextMenuItem>
+                ) : null}
                 <ContextMenuItem onSelect={() => togglePin(tool)}>
                   <Icon name={isPinned ? "PinOff" : "Pin"} aria-hidden="true" />
                   {isPinned ? "Unpin from rail" : "Pin to rail"}

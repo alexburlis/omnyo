@@ -14,6 +14,7 @@ import type {
   ComponentPropsWithoutRef,
   ComponentType,
   CSSProperties,
+  PointerEvent as ReactPointerEvent,
   ReactNode,
 } from "react";
 import type {
@@ -1903,6 +1904,23 @@ export interface ExperimentalNeedsYouSourceRegistration {
   id: string;
   /** Return the owner's waiting items across all projects. */
   useItems(): readonly ExperimentalNeedsYouItem[];
+}
+
+/** A plugin panel destination that can open beside the active pane. */
+export interface ExperimentalPaneContentDragOptions {
+  /** Path of one of the calling plugin's registered nav panels. */
+  panelPath: string;
+  subPath?: string;
+  title: string;
+}
+
+export interface ExperimentalPaneContentDrag {
+  onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
+  canOpenBeside: boolean;
+  /** Use the host action label, including when the pane limit is reached. */
+  openBesideLabel: "Open beside" | "Replace this chat";
+  /** Open the same destination in the current workspace's adjacent pane. */
+  openBeside(): void;
 }
 
 /** The inspector state of the thread that hosts the calling component. */
@@ -5005,6 +5023,10 @@ export interface PluginSdkApp {
    * when no merge base applies. Experimental: see docs/api_to_audit.md.
    */
   experimental_ThreadMergeBasePicker: ComponentType<ExperimentalThreadMergeBasePickerProps>;
+  /** Connect a plugin nav panel destination to the host's split-pane controls. */
+  experimental_usePaneContentDrag(
+    options: ExperimentalPaneContentDragOptions,
+  ): ExperimentalPaneContentDrag;
   /**
    * The host-owned source viewer (see {@link SourceCodeProps}). Renders
    * supplied source text with Omnyo's syntax highlighting, gutters, and live code
