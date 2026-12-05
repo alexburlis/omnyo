@@ -4,7 +4,6 @@ import "./launch.css";
 
 import {
   type CSSProperties,
-  type ReactNode,
   startTransition,
   useEffect,
   useRef,
@@ -16,17 +15,10 @@ import { GitHubButton } from "../landing/github";
 import { usePublicMacDownload } from "../landing/mac-download-context";
 import { REPO_URL, type PublicMacDownload } from "../landing/site";
 import { SiteNav } from "../landing/site-chrome";
-import { KineticShell, Mark, Terminal, at } from "./kinetic-shell";
+import { KineticShell, Mark, at } from "./kinetic-shell";
 import { type BeatStepper, startBeatStepper } from "./beat-stepper";
-import {
-  CTA,
-  HERO,
-  STEPS,
-  STORY_LINES,
-  STORY_TITLE,
-  type StepVisual,
-  WINDOWS,
-} from "./content";
+import { CTA, HERO, STEPS } from "./content";
+import { AppMock } from "../components/app-mock/app-mock";
 import { Devices } from "./devices";
 import {
   Bento,
@@ -37,20 +29,17 @@ import {
   Promises,
   Questions,
 } from "./sections";
-import { SHOTS } from "./shots";
 import { Switch } from "./switch";
 import { Yours } from "./yours";
 
 const order = (index: number) => ({ "--i": index }) as CSSProperties;
 
-const step = (index: number) => String(index + 1).padStart(2, "0");
+type LandingPageProps = {
+  macDownload?: PublicMacDownload | null;
+  weeklyCommits?: number | null;
+};
 
-const stateOf = (index: number, active: number) =>
-  index === active ? "is-current" : index < active ? "is-past" : "";
-
-type LandingPageProps = { macDownload?: PublicMacDownload | null };
-
-function Hero({ macDownload }: LandingPageProps) {
+function Hero({ macDownload, weeklyCommits }: LandingPageProps) {
   const resolved = usePublicMacDownload(macDownload);
   const last = HERO.title.length - 1;
 
@@ -84,7 +73,12 @@ function Hero({ macDownload }: LandingPageProps) {
         </div>
         <p className="hero-meta hero-in" style={order(7)}>
           <span className="hero-note">{HERO.note}</span>
-          <span>{HERO.trust}</span>
+          {weeklyCommits != null && (
+            <span>
+              {weeklyCommits} {weeklyCommits === 1 ? "commit" : "commits"} by
+              Alex Burlis in the last 7 days
+            </span>
+          )}
         </p>
       </div>
       <div className="hero-stage" aria-hidden="true">
@@ -101,105 +95,6 @@ function Hero({ macDownload }: LandingPageProps) {
         <span className="hero-scroll-line" />
       </div>
     </section>
-  );
-}
-
-function Word({ index, children }: { index: number; children: ReactNode }) {
-  return (
-    <span className="story-word">
-      <span style={order(index)}>{children}</span>
-    </span>
-  );
-}
-
-function StoryTitle() {
-  const [first, second] = STORY_TITLE;
-  const lastWord = second.length - 1;
-
-  return (
-    <h2 className="story-title">
-      <span className="story-title-line">
-        {first.map((word, index) => (
-          <span key={word}>
-            <Word index={index}>{word}</Word>{" "}
-          </span>
-        ))}
-      </span>
-      <span className="story-title-line">
-        {second.map((word, index) => (
-          <span key={word}>
-            <Word index={first.length + 1 + index}>
-              {word}
-              {index === lastWord ? <span className="story-dot">.</span> : null}
-            </Word>{" "}
-          </span>
-        ))}
-      </span>
-    </h2>
-  );
-}
-
-function Story() {
-  return (
-    <section
-      className="story"
-      data-progress="local"
-      data-scene="story"
-      id="story"
-    >
-      <span
-        className="veil-disc veil-disc--hero"
-        data-disc="hero"
-        aria-hidden="true"
-      />
-      <div className="veil-pin" aria-hidden="true">
-        <span className="veil-disc veil-disc--story" data-disc="story" />
-      </div>
-      <div className="pin story-pin">
-        <p className="act-label story-label story-label--a">Before Omnyo</p>
-        <p className="act-label story-label story-label--b">With Omnyo</p>
-        <div className="win-layer" data-win-layer aria-hidden="true">
-          {WINDOWS.map((entry, index) => (
-            <Terminal entry={entry} index={index} key={entry.title} />
-          ))}
-        </div>
-        <p className="story-lines">
-          {STORY_LINES.map((line) => (
-            <span className="story-line" data-line key={line}>
-              <span>{line}</span>
-            </span>
-          ))}
-        </p>
-        <div className="story-mark" data-anchor="story-mark" aria-hidden="true">
-          <svg className="story-orbit" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="49.6" />
-            <circle cx="50" cy="50" r="38" className="story-orbit-faint" />
-          </svg>
-          <Mark className="static-mark" />
-        </div>
-        <div className="story-gathered">
-          <StoryTitle />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function StepFrame({ visual }: { visual: StepVisual }) {
-  const shot = SHOTS[visual.shot];
-
-  return (
-    <img
-      className="step-shot"
-      src={shot.src}
-      srcSet={shot.srcSet}
-      sizes="(max-width: 1440px) 92vw, 1290px"
-      width={2880}
-      height={1800}
-      alt={visual.alt}
-      loading="lazy"
-      decoding="async"
-    />
   );
 }
 
@@ -234,7 +129,7 @@ function Product() {
   return (
     <section
       ref={sectionRef}
-      className="kinetic-workspace"
+      className="walk-section"
       data-progress="local"
       data-scene="app"
       aria-label="How it works"
@@ -245,69 +140,32 @@ function Product() {
         data-disc="app"
         aria-hidden="true"
       />
-      <div ref={pinRef} className="pin kinetic-workspace-pin">
-        <div className="kinetic-stars" aria-hidden="true" />
-        <div className="kinetic-copy">
-          <div className="kinetic-words">
+      <div ref={pinRef} className="pin walkthrough">
+        <div className="walk-copy">
+          <div
+            className="walk-tabs"
+            aria-label="Walkthrough steps"
+            role="group"
+          >
             {STEPS.map((entry, index) => (
-              <div
-                key={entry.id}
-                className={`kinetic-word ${stateOf(index, active)}`}
-              >
-                <p className="kinetic-problem">
-                  <span className="kinetic-problem-index" aria-hidden="true">
-                    {step(index)}
-                  </span>
-                  <span className="kinetic-problem-text">
-                    <span className="kinetic-sr">Problem: </span>
-                    <span className="kinetic-problem-strike">
-                      {entry.problem}
-                    </span>
-                  </span>
-                </p>
-                <h3>
-                  <span>{entry.title}</span>
-                </h3>
-                <p className="kinetic-word-detail">{entry.detail}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className={`kinetic-product is-${current.id}`}>
-          <div className="kinetic-product-light" aria-hidden="true" />
-          <div className="kinetic-product-frame" data-anchor="product-frame">
-            {STEPS.map((entry, index) => (
-              <div
-                key={entry.id}
-                className={`step-frame ${index === active ? "is-current" : ""}`}
-                aria-hidden={index === active ? undefined : true}
-              >
-                <StepFrame visual={entry.visual} />
-              </div>
-            ))}
-          </div>
-        </div>
-        <ol
-          className="kinetic-rail"
-          aria-label="How it works"
-          style={{ "--beat": active, "--beats": STEPS.length } as CSSProperties}
-        >
-          {STEPS.map((entry, index) => (
-            <li key={entry.id} className={stateOf(index, active)}>
               <button
                 type="button"
-                className="kinetic-rail-button"
-                aria-current={index === active ? "step" : undefined}
-                aria-label={`${step(index)} ${entry.label}`}
+                key={entry.id}
+                aria-current={active === index ? "step" : undefined}
                 onClick={() => stepperRef.current?.goTo(index)}
               >
-                <span className="kinetic-rail-dot" aria-hidden="true" />
-                <span className="kinetic-rail-time">{step(index)}</span>
-                <span className="kinetic-rail-label">{entry.label}</span>
+                {entry.label}
               </button>
-            </li>
-          ))}
-        </ol>
+            ))}
+          </div>
+          <div className="walk-caption" key={current.id}>
+            <h2>{current.title}</h2>
+            <p>{current.detail}</p>
+          </div>
+        </div>
+        <div className="walk-window" data-anchor="product-frame">
+          <AppMock view={current.id} />
+        </div>
       </div>
     </section>
   );
@@ -341,7 +199,7 @@ function Cta({ macDownload }: LandingPageProps) {
   );
 }
 
-export default function Page({ macDownload }: LandingPageProps) {
+export default function Page({ macDownload, weeklyCommits }: LandingPageProps) {
   const resolved = usePublicMacDownload(macDownload);
 
   return (
@@ -352,8 +210,7 @@ export default function Page({ macDownload }: LandingPageProps) {
       productMorph
       themed
     >
-      <Hero macDownload={resolved} />
-      <Story />
+      <Hero macDownload={resolved} weeklyCommits={weeklyCommits} />
       <Product />
       <Promises />
       <Chapters />

@@ -43,9 +43,9 @@ const MAX_DPR = 2;
 
 const MAX_PHONE_DPR = 1.5;
 
-const PHONE_PARTICLES = 6000;
+const PHONE_PARTICLES = 1000;
 
-const DESKTOP_PARTICLES = 12000;
+const DESKTOP_PARTICLES = 2100;
 
 const STREAM_MARGIN = 64;
 
@@ -230,7 +230,6 @@ export function startStory(
   const productPin = productFrame?.closest<HTMLElement>(".pin") ?? null;
   const productSurface = productFrame?.firstElementChild ?? null;
   const frameRect: Vec4 = [0, 0, 0, 0];
-  const frameShape = { width: -1, layoutWidth: -1, radius: 0 };
 
   const veil = root.querySelector<HTMLElement>("[data-veil]");
 
@@ -644,7 +643,7 @@ export function startStory(
     }
 
     const phone = vw <= PHONE_MAX_WIDTH;
-    const morphing = morphReady && !phone;
+    const morphing = morphReady;
     const place = canvasPlace(morphing);
     const hero = measure(scenes.hero, vh);
     const story = measure(scenes.story, vh);
@@ -665,8 +664,6 @@ export function startStory(
       ? productSurface?.getBoundingClientRect()
       : undefined;
 
-    const productPinRect = morphing ? rectOf(productPin) : undefined;
-    const productPinHeight = morphing ? (productPin?.offsetHeight ?? 0) : 0;
     const layerRect = winLayer?.getBoundingClientRect();
 
     windows.forEach((_, index) => {
@@ -686,43 +683,15 @@ export function startStory(
     const s1 =
       ramp(story.e, 0.4, 0.6) * 0.3 + ramp(storyY, 0, STORY_VH.rain) * 0.7;
 
-    const s2 = during(STORY_VH.flow);
-
-    const arrive =
-      morphing && app.rect
-        ? ramp(
-            (-app.rect.top / (productPinHeight || vh)) * 100,
-            0,
-            MORPH_VH.arrive,
-          )
-        : 1;
-
-    const s3 = morphing
-      ? Math.min(during(MORPH_VH.morph), arrive < 1 ? 0.9999 : 1)
-      : ramp(app.e, 0.12, 0.78);
-
+    const arrive = smooth(app.e);
+    const fall = app.rect ? clamp01((vh - app.rect.bottom) / vh) : 0;
     const s4 = ramp(yours.e, 0.25, 0.6);
     const s5 = ramp(cta.e, 0.2, 0.7);
-    const stage = s1 + s2 + s3 + s4 + s5;
+    const stage = fall < 1 ? arrive + fall : 3 + s4 + s5;
 
-    if (surfaceRect && productSurface instanceof HTMLElement) {
-      const layoutWidth = productSurface.offsetWidth;
-
-      if (
-        frameShape.width !== surfaceRect.width ||
-        frameShape.layoutWidth !== layoutWidth
-      ) {
-        frameShape.width = surfaceRect.width;
-        frameShape.layoutWidth = layoutWidth;
-        frameShape.radius =
-          (Number.parseFloat(
-            getComputedStyle(productSurface).borderTopLeftRadius,
-          ) || 0) *
-          (surfaceRect.width / Math.max(1, layoutWidth));
-      }
-
+    if (surfaceRect) {
       frameRect[0] = surfaceRect.left;
-      frameRect[1] = surfaceRect.top - (productPinRect?.top ?? 0);
+      frameRect[1] = surfaceRect.top;
       frameRect[2] = surfaceRect.width;
       frameRect[3] = surfaceRect.height;
     }
@@ -764,8 +733,8 @@ export function startStory(
                 disc: discs.app,
               }
             : {
-                t: morphing ? during(MORPH_VH.wipe) : ramp(app.e, 0.04, 0.5),
-                ...storyCenter,
+                t: ramp(app.e, 0.22, 0.62),
+                ...centerOf(surfaceRect, vw, vh),
                 stage: 1,
               }
           : { t: 0, x: 0, y: 0, stage: 0 },
@@ -1218,7 +1187,6 @@ export function startStory(
 
     return {
       stage,
-      s2,
       s5,
       ctaHold: cta.p,
       arrive,
@@ -1282,11 +1250,9 @@ export function startStory(
 
     const {
       stage,
-      s2,
       s5,
       ctaHold,
       arrive,
-      morphing,
       footerE,
       streamFade,
       toStage,
@@ -1296,7 +1262,6 @@ export function startStory(
       vy,
       vr,
       heroRect,
-      storyRect,
       ctaRect,
       streamRect,
     } = state;
@@ -1336,8 +1301,9 @@ export function startStory(
 
     let alpha = 1;
 
-    if (stage > 2 && stage <= 3) {
-      alpha = morphing ? 1 - arrive : 1 - Math.min(1, (stage - 2) * 1.15);
+    if (stage >= 1 && stage < 3) alpha = 1 - clamp01(stage - 1);
+    else if (stage === 3) {
+      alpha = 0;
     } else if (stage > 3 && stage <= 4)
       alpha = Math.max(0, (stage - 3.1) / 0.9);
     else if (stage > 4 && stage < 5) alpha = Math.max(streamFade, stage - 4);
@@ -1370,14 +1336,12 @@ export function startStory(
       veil: [vx - view.w / 2, view.h / 2 - vy, vr],
       markA: markFrom(
         heroRect,
-        Math.sin(time * 0.35) * 0.2 + pointer.tilt * 0.5,
+        Math.sin(time * 0.35) * 0.2 + pointer.tilt * 0.5 + arrive * Math.PI * 4,
       ),
-      markB: markFrom(storyRect, (1 - s2) * 1.5 + Math.sin(time * 0.3) * 0.1),
       markC: markFrom(
         ctaRect,
         (1 - s5) * -1.4 + ctaHold * 0.55 + Math.sin(time * 0.32) * 0.14,
       ),
-      windows: windowRects,
       stream: streamRect
         ? [
             streamRect.left - view.w / 2,
@@ -1387,8 +1351,6 @@ export function startStory(
           ]
         : [0, 0, 0, 0],
       frame: frameRect,
-      frameRadius: frameShape.radius,
-      morph: morphing ? 1 : 0,
       pointer: [pointer.x, pointer.y],
       pointerOn: pointer.on,
     };
@@ -1464,6 +1426,5 @@ export function startStory(
     document.fonts.removeEventListener("loadingdone", refreshLayout);
     window.removeEventListener("pointermove", handlePointer);
     document.documentElement.removeEventListener("pointerleave", handleLeave);
-    particles?.dispose();
   };
 }

@@ -1,60 +1,5 @@
 import type { ShotName } from "./shots";
 
-export const STORY_LINES = [
-  "Claude Code in one terminal.",
-  "Codex in another.",
-  "A dev server in a third.",
-  "One of them is waiting on you.",
-] as const;
-
-export const WINDOWS: readonly {
-  title: string;
-  lines: readonly string[];
-  wait?: string;
-}[] = [
-  {
-    title: "claude — harbor-ledger",
-    lines: [
-      "› add a CSV export to invoices",
-      "Reading InvoiceTable.tsx",
-      "Editing export.ts…",
-    ],
-  },
-  {
-    title: "codex — review",
-    lines: ["› review feat/csv-export"],
-    wait: "Waiting for you · 18 min",
-  },
-  {
-    title: "codex — harbor-ledger",
-    lines: [
-      "› cover European date formats",
-      "Plan: 9 test cases",
-      "✓ dd.mm.yyyy",
-    ],
-  },
-  {
-    title: "codex — atlas-notes",
-    lines: ["› triage new issues", "Reading 23 issues…"],
-  },
-  {
-    title: "npm run dev — harbor-ledger",
-    lines: ["$ npm run dev", "Port 5174 is in use", "Trying another one…"],
-  },
-  {
-    title: "git — harbor-ledger",
-    lines: ["$ git status", "On branch feat/csv-export", "4 files changed"],
-  },
-  {
-    title: "notes.md",
-    lines: [
-      "- which tab was the review?",
-      "- restart the preview",
-      "- triage before standup",
-    ],
-  },
-];
-
 export const PAGE_TITLE =
   "Omnyo: open-source Claude Code GUI for agents and teams";
 
@@ -78,76 +23,38 @@ export const HERO = {
     "Free and open-source under the MIT licence",
   ],
   note: "Used alone, it needs no account. Apple Silicon, macOS 13 or later.",
-  trust:
-    "Open-source under the MIT licence. 7,100+ commits since February 2026.",
 } as const;
-
-export const STORY_TITLE = [
-  ["Trade", "a", "row", "of", "terminal", "tabs"],
-  ["for", "one", "list", "of", "every", "chat"],
-] as const;
-
-export type StepVisual = { shot: ShotName; alt: string };
 
 export const STEPS = [
   {
     id: "import",
     label: "Import",
-    problem:
-      "A terminal tab for every agent, plus a window for everything else.",
-    title: "Bring in the chats you already have.",
+    title: "Pick up a chat you already started.",
     detail:
-      "Import your recent Claude Code and Codex chats in one click. Each one continues where it was, and your original history is not changed.",
-    visual: {
-      shot: "chat-import",
-      alt: "The import list with recent Claude Code and Codex chats.",
-    },
+      "Bring your recent Claude Code and Codex sessions into Omnyo. Your terminal history stays intact.",
   },
   {
     id: "answer",
     label: "Answer",
-    problem: "An agent sits idle for hours because nobody saw its question.",
-    title: "Answer the one that is waiting.",
+    title: "See who needs an answer.",
     detail:
-      "The inbox lists every chat by what it needs from you: working, waiting or done. A question from an agent sits at the top with its answer options, so you click one and go back to your own work.",
-    visual: {
-      shot: "inbox-who-needs-you",
-      alt: "The inbox with a question from a Codex review and its answer options.",
-    },
+      "When an agent has a question, its chat rises to the top of your inbox. Answer there and the agent carries on.",
   },
   {
     id: "check",
     label: "Check",
-    problem: "Work an agent called done goes out unchecked.",
-    title: "Check what the agent really did.",
+    title: "Read the test run yourself.",
     detail:
-      "Each file edit and each command is in the chat as it ran. Open a test run and you read the command, the exit code and the output yourself.",
-    visual: {
-      shot: "chat-tool-call-expanded",
-      alt: "A test command opened in the chat, with its exit code and output.",
-    },
+      "Open a command in the chat to see what ran, what it printed and how it exited.",
   },
   {
-    id: "team",
-    label: "Team",
-    problem:
-      "The team's conversation about the work happens where the agents cannot take part.",
-    title: "Put the work where your team sees it.",
+    id: "board",
+    label: "Share",
+    title: "Follow the work back to its chat.",
     detail:
-      "A task on the board stays linked to the agent chat that works on it, and the team talks about it in a channel of the same app.",
-    visual: {
-      shot: "task-board",
-      alt: "The task board with columns from Backlog to Done.",
-    },
+      "A task on the board links to the agent session behind it. Your team can discuss the result in the project channel.",
   },
-] as const satisfies readonly {
-  id: string;
-  label: string;
-  problem: string;
-  title: string;
-  detail: string;
-  visual: StepVisual;
-}[];
+] as const;
 
 export const PROMISES = [
   {

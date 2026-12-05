@@ -1,3 +1,4 @@
+import { getWeeklyCommits } from "../home/weekly-commits";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { getPublicMacDownload } from "../landing/mac-download";
@@ -54,7 +55,14 @@ const structuredData = (macDownload?: PublicMacDownload | null) =>
   ]).replace(/</g, "\\u003c");
 
 export const Route = createFileRoute("/")({
-  loader: () => getPublicMacDownload(),
+  loader: async () => {
+    const [macDownload, weeklyCommits] = await Promise.all([
+      getPublicMacDownload(),
+      getWeeklyCommits(),
+    ]);
+
+    return { macDownload, weeklyCommits };
+  },
   head: ({ loaderData }) => ({
     meta: [
       { title: PAGE_TITLE },
@@ -62,12 +70,15 @@ export const Route = createFileRoute("/")({
       ...unfurlMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/", SHARE_IMAGE),
     ],
     scripts: [
-      { type: "application/ld+json", children: structuredData(loaderData) },
+      {
+        type: "application/ld+json",
+        children: structuredData(loaderData?.macDownload),
+      },
     ],
   }),
   component: LandingRoute,
 });
 
 function LandingRoute() {
-  return <LandingPage macDownload={Route.useLoaderData()} />;
+  return <LandingPage {...Route.useLoaderData()} />;
 }
