@@ -1,9 +1,14 @@
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
 import tls from "node:tls";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { spawnPortableOutputProcess } from "@omnyo/process-utils";
+import { createDarwinAgentSandbox } from "./agent-process-containment.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   startMachineAuthProxy,
@@ -142,6 +147,76 @@ afterEach(async () => {
 });
 
 describe("startMachineAuthProxy", () => {
+  it.runIf(process.platform === "darwin")(
+    "accepts only the signed request from a Seatbelt child",
+    async () => {
+      const seen: string[] = [];
+
+      const upstream = http.createServer((request, response) => {
+        seen.push(request.url ?? "");
+        response.writeHead(204).end();
+      });
+
+      const port = await listen(upstream);
+      const target = "/api/v1/threads/fixture";
+
+      const proxy = await startMachineAuthProxy({
+        serverUrl: `http://localhost:${port}`,
+        serverHeaders: {},
+        runScope: {
+          runId: "test-run",
+          principalId: "test-member",
+          threadId: "fixture",
+          expiresAt: Date.now() + 60_000,
+          authorizeRequest: (request) =>
+            request.method === "GET" && request.target === target,
+        },
+      });
+
+      proxies.push(proxy);
+      const root = await mkdtemp(join(tmpdir(), "seatbelt-proxy-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      const workspacePath = join(root, "workspace");
+      await mkdir(workspacePath);
+
+      const run = await createDarwinAgentSandbox({
+        runId: "test-run",
+        runRoot: root,
+        workspacePath,
+        proxyUrl: proxy.serverUrl,
+        env: { OMNYO_RUN_TOKEN: proxy.runToken },
+      });
+
+      try {
+        const child = spawnPortableOutputProcess({
+          command: "/bin/sh",
+          args: [
+            "-c",
+            [
+              `request() { /usr/bin/curl --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code} ' "$@" "$OMNYO_SERVER_URL${target}"; }`,
+              "request || exit 1",
+              `printf 'X-Omnyo-Run-Token: %s\\n' "$OMNYO_RUN_TOKEN" | request -H @-`,
+            ].join("\n"),
+          ],
+          env: run.env,
+          sandbox: run.sandbox,
+        });
+
+        let output = "";
+        child.stdout.on("data", (data: Buffer) => {
+          output += data.toString();
+        });
+        child.stderr.resume();
+        const [code] = await once(child, "close");
+        expect(code).toBe(0);
+        expect(output.trim()).toBe("403 204");
+        expect(seen).toEqual([target]);
+      } finally {
+        await run.dispose();
+      }
+    },
+  );
+
   it("requires a run token and authorizes method, exact target and body before using machine authority", async () => {
     const seen: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
 
