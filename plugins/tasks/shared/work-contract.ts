@@ -66,6 +66,37 @@ export const workSessionSchema = z.object({
   }),
 });
 
+export const workDeploySourceInputSchema = z
+  .object({
+    repo: workRepoSchema,
+    environment: z.string().trim().min(1).max(255),
+  })
+  .strict();
+
+export const workDeploySourceSchema = z.object({
+  projectId: z.string(),
+  provider: z.literal("github-deployments"),
+  repo: z.string(),
+  environment: z.string(),
+  setByUserId: z.string(),
+  setAt: z.string(),
+  lastCheckedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+
+export const deploySourceCheckSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    environments: z.array(z.string()),
+    latest: z.object({ state: z.string(), createdAt: z.string() }).nullable(),
+  }),
+  z.object({
+    ok: z.literal(false),
+    reason: z.enum(["gh_unavailable", "not_found", "no_environment", "error"]),
+    message: z.string(),
+  }),
+]);
+
 export function createWorkRpcMethods<TaskSchema extends z.ZodType>(
   idSchema: z.ZodString,
   taskSchema: TaskSchema,
@@ -104,6 +135,23 @@ export function createWorkRpcMethods<TaskSchema extends z.ZodType>(
       input: z.object({ repo: workRepoSchema }).strict(),
       output: z.object({ repository: repositorySchema }),
     },
+    setDeploySource: {
+      input: z
+        .object({
+          projectId: idSchema,
+          source: workDeploySourceInputSchema.nullable(),
+        })
+        .strict(),
+      output: z.object({ source: workDeploySourceSchema.nullable() }),
+    },
+    checkDeploySource: {
+      input: workDeploySourceInputSchema,
+      output: deploySourceCheckSchema,
+    },
+    listDeployEnvironments: {
+      input: z.object({ repo: workRepoSchema }).strict(),
+      output: z.object({ environments: z.array(z.string()) }),
+    },
   });
 }
 
@@ -112,3 +160,7 @@ export type WorkMember = z.infer<typeof workMemberSchema>;
 export type WorkPullRequest = z.infer<typeof workPullRequestSchema>;
 
 export type WorkSession = z.infer<typeof workSessionSchema>;
+
+export type WorkDeploySource = z.infer<typeof workDeploySourceSchema>;
+
+export type DeploySourceCheck = z.infer<typeof deploySourceCheckSchema>;

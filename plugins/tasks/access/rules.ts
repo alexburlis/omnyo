@@ -46,6 +46,9 @@ export const TASKS_RPC_ACCESS = {
   unlinkPullRequest: "member",
   refreshWorkEvidence: "member",
   approveWorkRepository: "owner",
+  setDeploySource: "owner",
+  checkDeploySource: "owner",
+  listDeployEnvironments: "owner",
 } as const satisfies { [Method in keyof typeof tasksRpcContract]: AccessRule };
 
 export const DELEGATION_RPC_ACCESS = {
@@ -85,6 +88,9 @@ export const OWNER_ACTIONS: Readonly<Record<string, string>> = {
   delegate: "start agent chats from Work",
   taskThreadsAttach: "attach chats",
   approveWorkRepository: "let Work read a repository",
+  setDeploySource: "connect a deploy source",
+  checkDeploySource: "connect a deploy source",
+  listDeployEnvironments: "connect a deploy source",
 };
 
 export const HTTP_ACCESS = {

@@ -10,6 +10,12 @@ import {
 import type { workRpcMethods } from "../shared/contract";
 import type { WorkSession } from "../shared/work-contract";
 import {
+  checkDeploymentSource,
+  checkDeploys,
+  deployFailureMessage,
+  fetchEnvironments,
+} from "./deploys";
+import {
   discoverChatPullRequests,
   reconcileDerivedStatus,
   refreshPullRequests,
@@ -42,6 +48,7 @@ export function createWorkServer(
 ) {
   const loadedAt = deps.now().toISOString();
   let inFlight = false;
+  let deploysInFlight = false;
   let lastRequestAt: number | null = null;
 
   let auth:
@@ -326,6 +333,44 @@ export function createWorkServer(
 
       return { repository };
     },
+    setDeploySource({ projectId, source }, actor) {
+      if (!store.tasks.getProject(projectId))
+        throw new Error("Work project not found.");
+
+      const saved = store.work.setDeploySource(
+        projectId,
+        source,
+        actor.userId,
+        deps.now().toISOString(),
+      );
+
+      publishTasksSignal(api, "work:changed", {
+        taskIds: store.tasks.listTasks({ projectId }).map((task) => task.id),
+      });
+
+      return { source: saved };
+    },
+    checkDeploySource({ repo, environment }, _actor, ctx) {
+      return checkDeploymentSource(
+        deps.gh,
+        repo,
+        environment,
+        ctx?.experimental_signal,
+      );
+    },
+    async listDeployEnvironments({ repo }, _actor, ctx) {
+      const environments = await fetchEnvironments(
+        deps.gh,
+        repo,
+        ctx?.experimental_signal,
+      );
+
+      if (!Array.isArray(environments)) {
+        throw new Error(deployFailureMessage(environments.kind));
+      }
+
+      return { environments };
+    },
   } satisfies GuardedHandlers<typeof workRpcMethods>;
 
   return {
@@ -333,6 +378,16 @@ export function createWorkServer(
     register() {
       api.background.schedule("work-evidence", "*/5 * * * *", async () => {
         if (!inFlight) await runEvidence(null, true);
+      });
+      api.background.schedule("work-deploys", "*/10 * * * *", async () => {
+        if (deploysInFlight) return;
+        deploysInFlight = true;
+
+        try {
+          await checkDeploys(api, store, deps.gh, { now: deps.now });
+        } finally {
+          deploysInFlight = false;
+        }
       });
     },
     requestEvidenceRefresh,

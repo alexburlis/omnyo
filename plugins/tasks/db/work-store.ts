@@ -341,10 +341,21 @@ export function createWorkStore(db: Database) {
   }
 
   function deletePrDeploysForProject(projectId: string) {
-    db.prepare<[string]>(`DELETE FROM work_pr_deploys WHERE pr_id IN (
-      SELECT pr_id FROM task_pull_requests JOIN tasks ON tasks.id = task_id WHERE project_id = ?)`).run(
-      projectId,
-    );
+    db.prepare<[string, string]>(
+      `DELETE FROM work_pr_deploys AS deploy
+       WHERE EXISTS (
+         SELECT 1 FROM tasks
+         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         WHERE tasks.project_id = ?
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM work_deploy_sources source
+         JOIN tasks ON tasks.project_id = source.project_id
+         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         JOIN work_pull_requests pr ON pr.id = deploy.pr_id AND pr.repo = source.repo
+         WHERE source.project_id <> ? AND source.environment = deploy.environment
+       )`,
+    ).run(projectId, projectId);
   }
 
   const setDeploySource = db.transaction(

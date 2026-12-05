@@ -178,6 +178,48 @@ describe("Work evidence storage", () => {
       }),
     ).toHaveLength(1);
   });
+  it("keeps shared deployment evidence until the last matching source is removed", () => {
+    const { work, store, project, pr, link } = setup();
+    link();
+
+    const otherProject = store.createProject({
+      name: "Other",
+      prefix: "OT",
+      color: "blue",
+    });
+
+    const otherTask = store.createTask({
+      projectId: otherProject.id,
+      title: "Shares deployed PR",
+    });
+
+    work.linkPullRequest({
+      taskId: otherTask.id,
+      prId: pr.id,
+      source: "manual",
+      threadId: null,
+      linkedByUserId: "local-owner",
+    });
+    const source = { repo: pr.repo, environment: "production" };
+    work.setDeploySource(project.id, source, "local-owner", at);
+    work.setDeploySource(otherProject.id, source, "local-owner", at);
+    work.upsertPrDeploy({
+      prId: pr.id,
+      environment: source.environment,
+      state: "live",
+      deploymentId: 12,
+      deploySha: "abc",
+      environmentUrl: null,
+      liveAt: at,
+      checkedAt: at,
+      error: null,
+    });
+
+    work.setDeploySource(project.id, null, "local-owner", at);
+    expect(work.listPrDeploys([pr.id])).toHaveLength(1);
+    work.setDeploySource(otherProject.id, null, "local-owner", at);
+    expect(work.listPrDeploys([pr.id])).toEqual([]);
+  });
   it("clears deployment evidence when a source changes or is removed", () => {
     const { work, project, pr, link } = setup();
     link();
