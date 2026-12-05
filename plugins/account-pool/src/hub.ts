@@ -111,30 +111,27 @@ import type {
 import {
   parentAllowsActor,
   parentRequestHeaders,
+  readPoolRequestAttribution,
   type ParentPool,
 } from "./parent-pool.js";
 
 const ROUTE = "/api/v1/plugins/account-pool/http";
 
-const RUN_PRINCIPAL_HEADER = "x-omnyo-run-principal-id";
-
-const RUN_THREAD_HEADER = "x-omnyo-caller-thread-id";
-
 function hasStampedRun(request: Request): boolean {
-  return (
-    request.headers.has(RUN_PRINCIPAL_HEADER) ||
-    request.headers.has(RUN_THREAD_HEADER)
-  );
+  return readPoolRequestAttribution(request.headers).kind !== "none";
 }
 
 function matchesStampedRun(
   request: Request,
   identity: PoolRunIdentity,
 ): boolean {
+  const attribution = readPoolRequestAttribution(request.headers);
+
   return (
-    !hasStampedRun(request) ||
-    (request.headers.get(RUN_PRINCIPAL_HEADER) === identity.actorUserId &&
-      request.headers.get(RUN_THREAD_HEADER) === identity.sessionId)
+    attribution.kind === "none" ||
+    (attribution.kind === "bound" &&
+      attribution.actorUserId === identity.actorUserId &&
+      attribution.sessionId === identity.sessionId)
   );
 }
 
@@ -1386,12 +1383,14 @@ export class AccountPoolHub {
     parent: ParentPool,
     actorUserId: string,
   ): Promise<Response> {
+    const attribution = readPoolRequestAttribution(request.headers);
+
     if (
       !parentAllowsActor(
         parent,
         actorUserId,
         adapter.provider,
-        request.headers.get(RUN_THREAD_HEADER) ?? undefined,
+        attribution.kind === "bound" ? attribution.sessionId : undefined,
       )
     )
       return adapter.errorResponse(

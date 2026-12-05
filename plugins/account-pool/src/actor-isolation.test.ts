@@ -15,7 +15,12 @@ import {
   QuotaStore,
 } from "./store.js";
 import { createHub } from "./hub.js";
-import { HUB_TOKEN_HEADER, type ParentPool } from "./parent-pool.js";
+import {
+  HUB_TOKEN_HEADER,
+  POOL_ACTOR_HEADER,
+  POOL_THREAD_HEADER,
+  type ParentPool,
+} from "./parent-pool.js";
 import { createAccountPoolPlugin } from "./server.js";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -235,8 +240,140 @@ it("cannot bypass stamped binding or reuse another thread's parent capability", 
   await response.text();
   expect(f.upstream).toHaveBeenCalledTimes(1);
   const forwarded = new Headers(f.upstream.mock.calls[0]?.[1]?.headers);
-  expect(forwarded.get("x-omnyo-run-principal-id")).toBe("user-a");
-  expect(forwarded.get("x-omnyo-caller-thread-id")).toBe("thread-a");
+  expect(forwarded.get(POOL_ACTOR_HEADER)).toBe("user-a");
+  expect(forwarded.get(POOL_THREAD_HEADER)).toBe("thread-a");
+  expect(forwarded.get("x-omnyo-run-principal-id")).toBeNull();
+  expect(forwarded.get("x-omnyo-caller-thread-id")).toBeNull();
+});
+
+it("verifies independently signed parent capabilities on every hop without forwarding daemon credentials", async () => {
+  const child = await fixture();
+  const middle = await fixture();
+  const parent = await fixture();
+  await parent.add("user-a");
+
+  const mint = (pool: typeof child) =>
+    pool.tokens.forRun({
+      actorUserId: "user-a",
+      hostId: "host-test",
+      provider: "codex",
+      sessionId: "thread-a",
+    });
+
+  const middleToken = await mint(middle);
+  const parentToken = await mint(parent);
+  child.setParent(middleToken);
+  middle.setParent(parentToken);
+
+  for (const [source, target, expectedToken] of [
+    [child, middle, middleToken],
+    [middle, parent, parentToken],
+  ] as const) {
+    source.upstream.mockImplementation(async (url, init) => {
+      const headers = new Headers(init?.headers);
+
+      if (
+        [...headers.keys()].some(
+          (name) =>
+            name.startsWith("x-omnyo-run-") ||
+            name === "x-omnyo-caller-thread-id",
+        )
+      )
+        return new Response(null, { status: 401 });
+
+      if (source.upstream.mock.calls.length === 1)
+        expect(headers.get(HUB_TOKEN_HEADER)).toBe(expectedToken);
+      expect(headers.get(POOL_ACTOR_HEADER)).toBe("user-a");
+      expect(headers.get(POOL_THREAD_HEADER)).toBe("thread-a");
+
+      for (const name of [
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-client-secret",
+        "x-omnyo-workflow-token",
+      ])
+        expect(headers.has(name)).toBe(false);
+
+      return target.hub.handle(
+        new Request(String(url), init),
+        "codex",
+        "/v1/responses",
+      );
+    });
+  }
+
+  const request = await child.request("user-a");
+  request.headers.set("x-omnyo-run-id", "fixture-run");
+  request.headers.set("x-omnyo-run-principal-id", "user-a");
+  request.headers.set("x-omnyo-caller-thread-id", "thread-a");
+  request.headers.set("x-omnyo-run-token", "fixture-local-run-token");
+  request.headers.set("authorization", "Bearer fixture-daemon-credential");
+  request.headers.set("cookie", "fixture=session");
+  request.headers.set("proxy-authorization", "Basic fixture-proxy");
+  request.headers.set("x-api-key", "fixture-provider-key");
+  request.headers.set("x-client-secret", "fixture-client-secret");
+  const response = await child.hub.handle(request, "codex", "/v1/responses");
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(child.upstream).toHaveBeenCalledTimes(1);
+  expect(middle.upstream).toHaveBeenCalledTimes(1);
+  expect(parent.upstream).toHaveBeenCalledTimes(1);
+
+  child.setParent(`${middleToken}x`);
+
+  const forged = await child.hub.handle(
+    await child.request("user-a"),
+    "codex",
+    "/v1/responses",
+  );
+
+  expect(forged.status).toBe(401);
+  await forged.text();
+  expect(parent.upstream).toHaveBeenCalledTimes(1);
+});
+
+it("rejects partial, conflicting or forged parent attribution before quota and workflow access", async () => {
+  const f = await fixture();
+  const accounts = vi.spyOn(f.accounts, "list");
+
+  for (const stamps of [
+    { [POOL_ACTOR_HEADER]: "user-a" },
+    { [POOL_THREAD_HEADER]: "thread-a" },
+    { [POOL_ACTOR_HEADER]: "user-b", [POOL_THREAD_HEADER]: "thread-a" },
+    { [POOL_ACTOR_HEADER]: "user-a", [POOL_THREAD_HEADER]: "thread-b" },
+    {
+      [POOL_ACTOR_HEADER]: "user-a",
+      [POOL_THREAD_HEADER]: "thread-a",
+      "x-omnyo-run-principal-id": "user-b",
+      "x-omnyo-caller-thread-id": "thread-a",
+    },
+    { "x-omnyo-run-id": "fixture-run" },
+  ]) {
+    for (const workflow of [false, true]) {
+      const request = await f.request("user-a");
+
+      for (const [name, value] of Object.entries(stamps))
+        request.headers.set(name, value);
+
+      if (workflow)
+        request.headers.set("x-omnyo-workflow-token", "fixture-workflow");
+      expect(
+        (await f.hub.handle(request, "codex", "/v1/responses")).status,
+      ).toBe(401);
+    }
+  }
+
+  const workflow = await f.request("user-a");
+  workflow.headers.set(POOL_ACTOR_HEADER, "user-a");
+  workflow.headers.set(POOL_THREAD_HEADER, "thread-a");
+  workflow.headers.set("x-omnyo-workflow-token", "fixture-workflow");
+  expect((await f.hub.handle(workflow, "codex", "/v1/responses")).status).toBe(
+    403,
+  );
+  expect(accounts).not.toHaveBeenCalled();
+  expect(f.upstream).not.toHaveBeenCalled();
 });
 
 it("does not let workflow capabilities bypass a daemon-scoped shared request", async () => {

@@ -19,6 +19,51 @@ export const CLAUDE_API_KEY_PROXY_HEADER = "x-omnyo-claude-api-key-proxy";
 
 export const HUB_TOKEN_HEADER = "x-omnyo-account-pool-token";
 
+export const POOL_ACTOR_HEADER = "x-omnyo-pool-actor-id";
+
+export const POOL_THREAD_HEADER = "x-omnyo-pool-thread-id";
+
+export type PoolRequestAttribution =
+  | { kind: "none" }
+  | { kind: "invalid" }
+  | { kind: "bound"; actorUserId: string; sessionId: string };
+
+export function readPoolRequestAttribution(
+  headers: Headers,
+): PoolRequestAttribution {
+  let attribution: PoolRequestAttribution = { kind: "none" };
+
+  for (const [actorHeader, threadHeader, transportPresent] of [
+    [
+      "x-omnyo-run-principal-id",
+      "x-omnyo-caller-thread-id",
+      headers.has("x-omnyo-run-id"),
+    ],
+    [POOL_ACTOR_HEADER, POOL_THREAD_HEADER, false],
+  ] as const) {
+    if (
+      !transportPresent &&
+      !headers.has(actorHeader) &&
+      !headers.has(threadHeader)
+    )
+      continue;
+    const actorUserId = headers.get(actorHeader);
+    const sessionId = headers.get(threadHeader);
+
+    if (
+      !actorUserId ||
+      !sessionId ||
+      (attribution.kind === "bound" &&
+        (attribution.actorUserId !== actorUserId ||
+          attribution.sessionId !== sessionId))
+    )
+      return { kind: "invalid" };
+    attribution = { kind: "bound", actorUserId, sessionId };
+  }
+
+  return attribution;
+}
+
 export function readHubHeaderV1(
   headers: Headers,
 ): { kind: "absent" } | { kind: "credential"; token: string } {
@@ -94,29 +139,61 @@ export function readParentPool(
 }
 
 export function parentRequestHeaders(inbound: Headers, token: string): Headers {
+  const attribution = readPoolRequestAttribution(inbound);
+  const identity = readPoolRunIdentity(token);
+
+  if (
+    attribution.kind === "invalid" ||
+    (attribution.kind === "bound" &&
+      (identity === null ||
+        identity.actorUserId !== attribution.actorUserId ||
+        identity.sessionId !== attribution.sessionId))
+  )
+    throw new Error("The parent pool cannot preserve request attribution.");
   const headers = new Headers();
 
   for (const [name, value] of inbound) {
-    const lower = name.toLowerCase();
-
-    if (
-      lower === "authorization" ||
-      lower === "x-api-key" ||
-      lower === HUB_TOKEN_HEADER ||
-      lower === "host" ||
-      lower === "content-length" ||
-      lower === "connection"
-    ) {
-      continue;
-    }
-
-    headers.append(name, value);
+    if (PARENT_REQUEST_HEADERS.has(name.toLowerCase()))
+      headers.append(name, value);
   }
 
   headers.set(HUB_TOKEN_HEADER, token);
 
+  if (identity !== null) {
+    headers.set(POOL_ACTOR_HEADER, identity.actorUserId);
+    headers.set(POOL_THREAD_HEADER, identity.sessionId);
+  }
+
   return headers;
 }
+
+const PARENT_REQUEST_HEADERS = new Set([
+  "accept",
+  "accept-encoding",
+  "content-type",
+  "content-encoding",
+  "user-agent",
+  "anthropic-version",
+  "anthropic-beta",
+  "openai-beta",
+  "originator",
+  "session-id",
+  "session_id",
+  "thread-id",
+  "x-app",
+  "x-request-id",
+  "x-codex-parent-thread-id",
+  "x-codex-turn-metadata",
+  "x-openai-internal-codex-responses-lite",
+  "x-stainless-arch",
+  "x-stainless-lang",
+  "x-stainless-os",
+  "x-stainless-package-version",
+  "x-stainless-runtime",
+  "x-stainless-runtime-version",
+  "x-stainless-retry-count",
+  "x-stainless-timeout",
+]);
 
 interface ParentAvailabilityOptions {
   parent: ParentPool;

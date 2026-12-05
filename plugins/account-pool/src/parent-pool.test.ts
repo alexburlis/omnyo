@@ -58,7 +58,7 @@ describe("readParentPool", () => {
 });
 
 describe("parentRequestHeaders", () => {
-  it("replaces inbound credentials with the parent token and keeps the rest", () => {
+  it("replaces credentials with the parent capability and retains only protocol headers", () => {
     const headers = parentRequestHeaders(
       new Headers({
         authorization: "Bearer child-token",
@@ -66,6 +66,10 @@ describe("parentRequestHeaders", () => {
         "x-omnyo-account-pool-token": "child-hub-token",
         "content-type": "application/json",
         "anthropic-version": "2023-06-01",
+        cookie: "fixture=session",
+        "proxy-authorization": "Basic fixture-proxy",
+        "x-omnyo-run-token": "fixture-local-run-token",
+        "x-client-secret": "fixture-client-secret",
       }),
       TOKEN,
     );
@@ -75,6 +79,14 @@ describe("parentRequestHeaders", () => {
     expect(headers.get("x-api-key")).toBeNull();
     expect(headers.get("content-type")).toBe("application/json");
     expect(headers.get("anthropic-version")).toBe("2023-06-01");
+
+    for (const name of [
+      "cookie",
+      "proxy-authorization",
+      "x-omnyo-run-token",
+      "x-client-secret",
+    ])
+      expect(headers.has(name)).toBe(false);
   });
 });
 
@@ -107,9 +119,9 @@ describe("ParentAvailability", () => {
       `${BASE_URL}/availability`,
     );
     const init = vi.mocked(fetchImpl).mock.calls[0]?.[1];
-    expect(
-      (init?.headers as Record<string, string>)["x-omnyo-account-pool-token"],
-    ).toBe(TOKEN);
+    expect(new Headers(init?.headers).get("x-omnyo-account-pool-token")).toBe(
+      TOKEN,
+    );
   });
 
   it("rejects Claude proxy availability from an older parent while keeping Codex", async () => {
