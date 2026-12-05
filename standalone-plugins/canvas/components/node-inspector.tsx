@@ -25,6 +25,7 @@ import { nodeBindingSchema, type SourceState } from "../source-contract";
 import type { RenderVerification } from "../workspace-contract";
 import type { EditorActions } from "./editor-actions";
 import { errorSchema, failureText, FieldValue } from "./editor-value";
+import { ItemShareButton } from "./item-share";
 
 type BusyOp = "applying" | "reviewing" | "verifying" | "acting";
 
@@ -719,6 +720,15 @@ export function NodeInspector({
         >
           Hide
         </button>
+        {!node.conversation && board.threadId ? (
+          <ItemShareButton
+            boardThreadId={board.threadId}
+            nodeId={node.id}
+            nodeTitle={node.title}
+            disabled={disabled}
+            variant="inspector"
+          />
+        ) : null}
       </div>
     </form>
   );

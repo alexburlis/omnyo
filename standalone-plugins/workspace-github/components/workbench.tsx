@@ -31,6 +31,7 @@ import {
   Avatar,
   ChecksGlyph,
   DiffBar,
+  DraftPill,
   itemIsDraft,
   Kbd,
   LabelPill,
@@ -852,6 +853,7 @@ function WorkRow({
           {item.title}
         </span>
         <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">#{item.number}</span>
+        {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
         {pill === null ? null : <LabelPill label={pill} />}
         {showReason ? (
           <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">

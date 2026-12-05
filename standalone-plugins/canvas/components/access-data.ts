@@ -151,7 +151,12 @@ export function useCanvasRpc() {
       call(method, ...args) {
         const rule: AccessRule = rpcAccess[method];
 
-        if (rule.kind === "read" || rule.kind === "filter" || rule.kind === "signedIn")
+        if (
+          rule.kind === "read" ||
+          rule.kind === "filter" ||
+          rule.kind === "signedIn" ||
+          rule.kind === "item"
+        )
           return rpc.call(method, ...args);
 
         const level = access.current?.level ?? null;
@@ -166,7 +171,10 @@ export function useCanvasRpc() {
           return Promise.reject(new Error("Only the workspace owner can change data sources."));
 
         if (
-          (rule.kind === "canvasOwner" || rule.kind === "ownerChat" || rule.kind === "sharing") &&
+          (rule.kind === "canvasOwner" ||
+            rule.kind === "ownerChat" ||
+            rule.kind === "sharing" ||
+            rule.kind === "itemSharing") &&
           level !== "owner"
         )
           return Promise.reject(new Error("Only the canvas owner can do that."));

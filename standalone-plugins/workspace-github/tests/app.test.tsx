@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { z } from "zod";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 
 type FixtureItem = {
@@ -668,5 +669,90 @@ it("scopes the thread Pull Requests tab to the thread project's repositories", a
     expect(slot.getByRole("combobox", { name: "Repository" })).toBeTruthy();
   } finally {
     slot.lifecycle.unmount();
+  }
+}, 30_000);
+
+const pullInputSchema = z.object({ number: z.number().int().positive() });
+
+it("shows Draft / Draft PR indicators only on draft PRs without cluttering non-draft rows", async () => {
+  await withPanel(
+    "pulls/acme/widgets/4",
+    {
+      getPull: (input) => {
+        const { number } = pullInputSchema.parse(input);
+
+        return {
+          pull: {
+            ...pullDetail,
+            number,
+            title: "Prototype refactor",
+            state: number === 4 ? "DRAFT" : "OPEN",
+          },
+        };
+      },
+    },
+    async (slot) => {
+      await slot.findByText("Update tailwind");
+      const list = slot.getByRole("region", { name: "Launchpad · 6 items" });
+
+      const draftRowButton = within(list)
+        .getAllByRole("button")
+        .find((button) => button.dataset.rowKey === "pr:acme/widgets#4");
+
+      const openRowButton = within(list)
+        .getAllByRole("button")
+        .find((button) => button.dataset.rowKey === "pr:acme/widgets#1");
+
+      expect(draftRowButton).toBeTruthy();
+      expect(within(draftRowButton!).getByText("Draft")).toBeTruthy();
+      expect(within(openRowButton!).queryByText("Draft")).toBeNull();
+
+      const inspector = await slot.findByRole("article", { name: "Pull request #4" });
+      expect(within(inspector).getByText("Draft PR")).toBeTruthy();
+    },
+  );
+}, 30_000);
+
+it("shows an actionable Team settings banner when the team GitHub App is disconnected", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url === "/api/v1/team/me") {
+        return Response.json({ hasTeam: true });
+      }
+
+      if (url === "/api/v1/github-app/status") {
+        return Response.json({ connected: false });
+      }
+
+      return new Response(null, { status: 404 });
+    }),
+  );
+
+  try {
+    await withPanel(
+      "",
+      {
+        status: () => ({
+          ...status,
+          ghOk: false,
+          ghState: "needs_configuration",
+          ghError: "Connect the workspace GitHub App",
+        }),
+      },
+      async (slot) => {
+        const banner = await slot.findByRole("region", {
+          name: "Workspace GitHub App status",
+        });
+
+        expect(banner.textContent).toContain("Workspace GitHub App is not connected");
+        const link = within(banner).getByRole("link", { name: "Team settings" });
+        expect(link.getAttribute("href")).toBe("/settings/team");
+      },
+    );
+  } finally {
+    vi.unstubAllGlobals();
   }
 }, 30_000);

@@ -44,6 +44,7 @@ import {
 } from "@/hooks/cache-owners/team-cache-owner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
+import { GitHubAppSettingsSection } from "@/components/settings/GitHubAppSettingsSection";
 import {
   TEAM_CHAT_PLUGIN_ID,
   useCreateTeamInvite,
@@ -197,7 +198,8 @@ function inviteStatus(
 function inviteTitle(invite: TeamInviteSummary): string {
   if (invite.expectedEmail) return invite.expectedEmail;
 
-  if (invite.expectedGithubLogin) return `GitHub @${invite.expectedGithubLogin}`;
+  if (invite.expectedGithubLogin)
+    return `GitHub @${invite.expectedGithubLogin}`;
 
   return "Anyone with the link";
 }
@@ -781,8 +783,7 @@ export function TeamSettingsPage() {
                 {members.map((member) => {
                   const removable =
                     member.role !== "owner" &&
-                    (isOwner ||
-                      (canManageMembers && member.role === "member"));
+                    (isOwner || (canManageMembers && member.role === "member"));
 
                   return (
                     <MemberRow
@@ -925,6 +926,10 @@ export function TeamSettingsPage() {
                 </StatusList>
               )}
             </SettingsSection>
+          ) : null}
+
+          {canManageMembers ? (
+            <GitHubAppSettingsSection teamMe={teamMe} />
           ) : null}
         </>
       )}

@@ -25,6 +25,7 @@ import { SemanticHtmlDetail, SemanticLayers } from "./semantic";
 import { useSemanticDetail } from "./semantic-detail";
 import { showsTitleTile, type SemanticDetail } from "../lib/semantic";
 import { BoundModule } from "./bound-module";
+import { ItemShareButton } from "./item-share";
 import { PublishedValue } from "./published-value";
 import type { SourceState } from "../source-contract";
 
@@ -319,6 +320,14 @@ export const NodeCard = memo(function NodeCard({
           {kindLabels[node.kind]}
         </span>
         <span className="flex-1" />
+        {selected && !measuring && !node.conversation && threadId !== undefined ? (
+          <ItemShareButton
+            boardThreadId={threadId}
+            nodeId={node.id}
+            nodeTitle={node.title}
+            variant="toolbar"
+          />
+        ) : null}
         {node.pinned ? (
           <span className="cnv-muted" role="img" aria-label="Pinned" title="Pinned">
             📌

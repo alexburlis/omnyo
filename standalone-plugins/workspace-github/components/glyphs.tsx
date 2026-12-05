@@ -63,11 +63,7 @@ export function itemIsDraft(item: Item): boolean {
 export function ChecksGlyph({ checks }: { checks: Item["checks"] }) {
   if (checks === "success") {
     return (
-      <Icon
-        name="Check"
-        aria-label="Checks passing"
-        className="size-3.5 text-success-foreground"
-      />
+      <Icon name="Check" aria-label="Checks passing" className="size-3.5 text-success-foreground" />
     );
   }
 
@@ -218,6 +214,14 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
 export function LabelPill({ label }: { label: string }) {
   return (
     <span className="inline-flex h-4 shrink-0 items-center rounded px-1 text-2xs font-medium text-warning-text ring-1 ring-inset ring-warning/45">
+      {label}
+    </span>
+  );
+}
+
+export function DraftPill({ label = "Draft" }: { label?: string }) {
+  return (
+    <span className="inline-flex h-4 shrink-0 items-center rounded px-1 text-2xs font-medium text-muted-foreground ring-1 ring-inset ring-border">
       {label}
     </span>
   );

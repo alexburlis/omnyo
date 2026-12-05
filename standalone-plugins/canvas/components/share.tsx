@@ -107,7 +107,7 @@ function LevelSelect({
   );
 }
 
-function PersonAvatar({ name, url }: { name: string; url: string | null }) {
+export function PersonAvatar({ name, url }: { name: string; url: string | null }) {
   return (
     <Avatar className="size-7">
       {url ? <AvatarImage src={url} alt="" /> : null}

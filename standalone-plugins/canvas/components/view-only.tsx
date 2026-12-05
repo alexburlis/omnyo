@@ -23,3 +23,19 @@ export function CanvasUnavailable({ onBack }: { onBack: () => void }) {
     </section>
   );
 }
+
+export function ItemUnavailable({ onBack }: { onBack?: () => void }) {
+  return (
+    <section className="grid h-full place-content-center gap-3 p-6 text-center">
+      <h2 className="text-base font-semibold">Item not available</h2>
+      <p className="text-sm text-muted-foreground">
+        It doesn't exist, or it isn't shared with you.
+      </p>
+      {onBack ? (
+        <Button variant="outline" className="justify-self-center" onClick={onBack}>
+          Back to shared items
+        </Button>
+      ) : null}
+    </section>
+  );
+}

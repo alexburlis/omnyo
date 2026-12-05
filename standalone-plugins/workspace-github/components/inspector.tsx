@@ -35,6 +35,7 @@ import {
   CountChip,
   DiffBar,
   DiffNumbers,
+  DraftPill,
   laneClass,
   RefPill,
   SectionLabel,
@@ -443,6 +444,12 @@ function InspectorHeader({
         <span className="shrink-0 tabular-nums">#{number}</span>
         <span aria-hidden="true">·</span>
         <span className="shrink-0">updated {relativeTime(updatedAt)}</span>
+        {kind === "pr" && draft ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <DraftPill label="Draft PR" />
+          </>
+        ) : null}
       </p>
       {children}
     </header>

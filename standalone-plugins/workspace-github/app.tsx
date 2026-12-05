@@ -44,6 +44,11 @@ import type { githubRpcContract } from "./server.js";
 import { useGithubNeedsYouItems } from "./needs-you.js";
 import { ReadModels } from "./read-models.js";
 import { EmptyState } from "./components/empty-state.js";
+import {
+  GitHubAppDisconnectedBanner,
+  isGitHubAppConfigurationError,
+  useWorkspaceGitHubAppDisconnected,
+} from "./components/github-app-banner.js";
 import { GithubNavCounts, useGithubNavBadge } from "./components/github-nav-icon.js";
 import { IssueInspector, PullInspector, type InspectorNavigation } from "./components/inspector.js";
 import { RepositorySettings } from "./components/repository-settings.js";
@@ -197,7 +202,9 @@ function PanelHeader() {
           : status.ghState === "unavailable"
             ? "GitHub unavailable"
             : !status.ghOk
-              ? "GitHub sign-in required"
+              ? isGitHubAppConfigurationError(status.ghError)
+                ? "GitHub App disconnected"
+                : "GitHub sign-in required"
               : status.lastSyncedAt === null
                 ? "Waiting for first sync"
                 : `Synced ${relativeTime(status.lastSyncedAt)}`;
@@ -255,8 +262,7 @@ function InspectorSummary({
     {
       groups: ["ready"],
       icon: "GitMerge",
-      tone:
-        sum(["ready"]) > 0 ? "text-success-foreground" : "text-subtle-foreground",
+      tone: sum(["ready"]) > 0 ? "text-success-foreground" : "text-subtle-foreground",
       text: `${sum(["ready"])} pull requests can be merged`,
     },
     {
@@ -752,6 +758,13 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     }
 
     if (!status.ghOk) {
+      if (isGitHubAppConfigurationError(status.ghError)) {
+        return [
+          "Workspace GitHub App is not connected. Connect it in Team settings, then refresh.",
+          ...status.warnings,
+        ];
+      }
+
       return [
         `GitHub CLI is not signed in on the machine running Omnyo${status.ghError === null ? "" : ` (${status.ghError})`}. Run “gh auth login” there, then refresh.`,
         ...status.warnings,
@@ -770,6 +783,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
   const selected = items?.find((item) => itemKey(item) === activeKey) ?? null;
   const inspecting = route.view !== "list";
+  const showGitHubAppBanner = useWorkspaceGitHubAppDisconnected(status);
 
   const relatedPulls =
     route.view === "issue"
@@ -992,6 +1006,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           )}
         >
           <div className="flex shrink-0 flex-col gap-2 border-b border-border-seam px-3 py-2">
+            {showGitHubAppBanner ? <GitHubAppDisconnectedBanner /> : null}
             <SyncNotice
               warnings={warnings}
               notices={status?.notices ?? emptyList}
