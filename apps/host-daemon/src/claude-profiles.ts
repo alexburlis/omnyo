@@ -856,10 +856,31 @@ function inheritedEnvironment(
   return { ...process.env, ...options.runtimeManager.getShellEnv() };
 }
 
-export async function manageClaudeProfiles(
+type DisableProfileRequest = { action: "disable"; profileId: string };
+
+type DisableProfileResult = DisableProfileRequest & { disabledAt: string };
+
+export function manageClaudeProfiles(
   request: ClaudeProfileManagementRequest,
   options: CommandDispatchOptions,
-): Promise<ClaudeProfileManagementResult> {
+): Promise<ClaudeProfileManagementResult>;
+export function manageClaudeProfiles(
+  request: DisableProfileRequest,
+  options: CommandDispatchOptions,
+): Promise<DisableProfileResult>;
+export async function manageClaudeProfiles(
+  request: ClaudeProfileManagementRequest | DisableProfileRequest,
+  options: CommandDispatchOptions,
+): Promise<ClaudeProfileManagementResult | DisableProfileResult> {
+  if (request.action === "disable") {
+    const disabledAt = await disableClaudeProfile({
+      profileId: request.profileId,
+      options,
+    });
+
+    return { action: "disable", profileId: request.profileId, disabledAt };
+  }
+
   const root = profileRoot(options.dataDir);
 
   if (request.action === "remove") {

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   cleanupTempDirs,
@@ -219,10 +220,12 @@ describe.skipIf(process.platform !== "darwin")(
         options,
       );
 
-      const disabledAt = await disableClaudeProfile({
-        profileId: original.id,
+      const { disabledAt } = await manageClaudeProfiles(
+        { action: "disable", profileId: original.id },
         options,
-      });
+      );
+
+      expect(disabledAt).toEqual(expect.any(String));
 
       await expect(
         disableClaudeProfile({ profileId: original.id, options }),
@@ -277,8 +280,8 @@ describe.skipIf(process.platform !== "darwin")(
         });
       }
 
-      const launchGate = Promise.withResolvers<void>();
-      const admitted = Promise.withResolvers<void>();
+      const launchGate = createDeferredPromise<void>();
+      const admitted = createDeferredPromise<void>();
 
       const launch = withClaudeProfileUse({
         options,
@@ -329,10 +332,10 @@ describe.skipIf(process.platform !== "darwin")(
         workspacePath: options.dataDir,
       });
 
-      const launchGate = Promise.withResolvers<void>();
-      const admitted = Promise.withResolvers<void>();
-      const flushing = Promise.withResolvers<void>();
-      const flushGate = Promise.withResolvers<void>();
+      const launchGate = createDeferredPromise<void>();
+      const admitted = createDeferredPromise<void>();
+      const flushing = createDeferredPromise<void>();
+      const flushGate = createDeferredPromise<void>();
       let firstFlush = true;
       options.eventSink = {
         ...options.eventSink,
@@ -377,8 +380,8 @@ describe.skipIf(process.platform !== "darwin")(
       const { add, options } = await fixture();
       const first = await add("First");
       const second = await add("Second");
-      const gate = Promise.withResolvers<void>();
-      const admitted = Promise.withResolvers<void>();
+      const gate = createDeferredPromise<void>();
+      const admitted = createDeferredPromise<void>();
 
       const use = withClaudeProfileUse({
         options,
