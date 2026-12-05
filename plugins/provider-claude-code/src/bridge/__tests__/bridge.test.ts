@@ -625,6 +625,60 @@ describe("bridge", () => {
     expect(autoOptions.sandbox).toEqual(expectedSandbox);
   });
 
+  it.each(["sandboxed", "dedicated-user", "vm"])(
+    "requires the Claude sandbox on a %s shared host even with Full Access",
+    (isolationMode) => {
+      const options = buildSessionOptions(
+        defaultSessionInput({
+          permissionMode: "bypassPermissions",
+          permissionScope: "full",
+          sandboxEnabled: false,
+        }),
+        { OMNYO_AGENT_ISOLATION_MODE: isolationMode },
+      );
+
+      expect(options.allowBypassPermissions).toBe(true);
+      expect(options.sandbox).toMatchObject({
+        enabled: true,
+        failIfUnavailable: true,
+        allowUnsandboxedCommands: false,
+      });
+    },
+  );
+
+  it("keeps personal Full Access unchanged", () => {
+    const options = buildSessionOptions(
+      defaultSessionInput({
+        permissionMode: "bypassPermissions",
+        permissionScope: "full",
+        sandboxEnabled: false,
+      }),
+      {},
+    );
+
+    expect(options.allowBypassPermissions).toBe(true);
+    expect(options.sandbox).toBeUndefined();
+  });
+
+  it("cannot erase the bridge process isolation with a session environment override", () => {
+    vi.stubEnv("OMNYO_AGENT_ISOLATION_MODE", "sandboxed");
+
+    const options = buildSessionOptions(
+      defaultSessionInput({
+        permissionMode: "bypassPermissions",
+        permissionScope: "full",
+        sandboxEnabled: false,
+      }),
+      { OMNYO_AGENT_ISOLATION_MODE: "" },
+    );
+
+    expect(options.sandbox).toMatchObject({
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+    });
+  });
+
   it("lets sandboxed commands reach the Omnyo server named in OMNYO_SERVER_URL", () => {
     const options = buildSessionOptions(
       defaultSessionInput({ permissionMode: "auto" }),
@@ -1742,13 +1796,11 @@ describe("bridge", () => {
         return query;
       });
       let resolveReport!: (report: unknown) => void;
-      contextReads
-        .mockReturnValueOnce(report(200_000))
-        .mockReturnValueOnce(
-          new Promise<unknown>((resolve) => {
-            resolveReport = resolve;
-          }),
-        );
+      contextReads.mockReturnValueOnce(report(200_000)).mockReturnValueOnce(
+        new Promise<unknown>((resolve) => {
+          resolveReport = resolve;
+        }),
+      );
       const threadId = "thread-stale-context-read";
 
       const usageEvents = () =>
@@ -2028,7 +2080,10 @@ describe("bridge", () => {
           expected: undefined,
         },
       ])("$name", async ({ marker, codeModeEnabled, expected }) => {
-        const configDir = mkdtempSync(join(tmpdir(), "omnyo-claude-code-mode-"));
+        const configDir = mkdtempSync(
+          join(tmpdir(), "omnyo-claude-code-mode-"),
+        );
+
         tempDirs.push(configDir);
         const sessionId = randomUUID();
         writeTranscript({

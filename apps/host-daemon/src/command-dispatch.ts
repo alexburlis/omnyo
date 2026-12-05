@@ -1,6 +1,8 @@
 import {
   manageClaudeProfiles,
+  forgetClaudeProfileThread,
   withClaudeProfileEnvironment,
+  withClaudeProfileUse,
 } from "./claude-profiles.js";
 import { prepareWorkspaceIdentityV1 } from "./command-handlers/prepare-workspace-identity-v1.js";
 import { installGlobalSkills } from "./command-handlers/install-global-skills.js";
@@ -375,55 +377,75 @@ const commandHandlers: CommandHandlerMap = {
       discardThreadRewind(command, options),
     ),
   "thread.rewind.prepare": (command, options) =>
-    withRetainedThreadEnvironment(command, options, async () =>
-      prepareThreadRewind(
-        {
-          ...command,
-          contributedEnv: await withClaudeProfileEnvironment({
-            context: command,
-            options,
-            allowRemoved: true,
-          }),
-        },
+    withRetainedThreadEnvironment(command, options, () =>
+      withClaudeProfileUse({
         options,
-      ),
+        threadId: command.threadId,
+        context: command,
+        work: async () =>
+          prepareThreadRewind(
+            {
+              ...command,
+              contributedEnv: await withClaudeProfileEnvironment({
+                context: command,
+                options,
+                allowRemoved: true,
+              }),
+            },
+            options,
+          ),
+      }),
     ),
   "thread.start": (command, options) =>
-    withRetainedThreadEnvironment(command, options, async () =>
-      startThread(
-        {
-          ...command,
-          contributedEnv: await withClaudeProfileEnvironment({
-            context: command,
-            options,
-            allowRemoved: true,
-          }),
-        },
+    withRetainedThreadEnvironment(command, options, () =>
+      withClaudeProfileUse({
         options,
-      ),
+        threadId: command.threadId,
+        context: command,
+        work: async () =>
+          startThread(
+            {
+              ...command,
+              contributedEnv: await withClaudeProfileEnvironment({
+                context: command,
+                options,
+                allowRemoved: true,
+              }),
+            },
+            options,
+          ),
+      }),
     ),
   "turn.submit": (command, options) =>
-    withRetainedThreadEnvironment(command, options, async () => {
-      const resolved = {
-        ...command,
-        resumeContext: {
-          ...command.resumeContext,
-          contributedEnv: await withClaudeProfileEnvironment({
-            context: command.resumeContext,
-            options,
-            allowRemoved: true,
-          }),
+    withRetainedThreadEnvironment(command, options, () =>
+      withClaudeProfileUse({
+        options,
+        threadId: command.threadId,
+        context: command.resumeContext,
+        work: async () => {
+          const resolved = {
+            ...command,
+            resumeContext: {
+              ...command.resumeContext,
+              contributedEnv: await withClaudeProfileEnvironment({
+                context: command.resumeContext,
+                options,
+                allowRemoved: true,
+              }),
+            },
+          };
+
+          const entry = await ensureThreadRuntime(resolved, options);
+
+          return submitTurn(resolved, entry, options);
         },
-      };
-
-      const entry = await ensureThreadRuntime(resolved, options);
-
-      return submitTurn(resolved, entry, options);
-    }),
+      }),
+    ),
   "thread.stop": stopThreadRuntime,
   "thread.storage.delete": async (command, options) => {
     const result = await stopThreadRuntime(command, options);
     await deleteThreadStorage(command, options);
+    forgetClaudeProfileThread({ options, threadId: command.threadId });
 
     return result;
   },
@@ -446,30 +468,36 @@ const commandHandlers: CommandHandlerMap = {
 
     return { ok: true };
   },
-  "thread.goal.clear": async (command, options) => {
-    const entry = await ensureThreadRuntime(
-      {
-        ...command,
-        resumeContext: {
-          ...command.resumeContext,
-          contributedEnv: await withClaudeProfileEnvironment({
-            context: command.resumeContext,
-            options,
-            allowRemoved: true,
-          }),
-        },
-      },
+  "thread.goal.clear": (command, options) =>
+    withClaudeProfileUse({
       options,
-    );
-
-    const result = await entry.runtime.clearThreadGoal({
       threadId: command.threadId,
-    });
+      context: command.resumeContext,
+      work: async () => {
+        const entry = await ensureThreadRuntime(
+          {
+            ...command,
+            resumeContext: {
+              ...command.resumeContext,
+              contributedEnv: await withClaudeProfileEnvironment({
+                context: command.resumeContext,
+                options,
+                allowRemoved: true,
+              }),
+            },
+          },
+          options,
+        );
 
-    await options.eventSink.flush();
+        const result = await entry.runtime.clearThreadGoal({
+          threadId: command.threadId,
+        });
 
-    return result;
-  },
+        await options.eventSink.flush();
+
+        return result;
+      },
+    }),
   "thread.plan.cancel": async (command, options) => {
     const owners = options.runtimeManager.listThreadOwnerEntries(
       command.threadId,

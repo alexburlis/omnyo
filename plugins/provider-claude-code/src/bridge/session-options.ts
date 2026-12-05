@@ -185,7 +185,12 @@ export function buildWorkspaceWriteSandbox(
   params: WorkspaceWriteSandboxArgs,
   env: NodeJS.ProcessEnv,
 ): Options["sandbox"] | undefined {
-  if (!params.sandboxEnabled || !isWorkspaceWriteSession(params)) {
+  const sharedHost = requiresSharedHostSandbox(env);
+
+  if (
+    !sharedHost &&
+    (!params.sandboxEnabled || !isWorkspaceWriteSession(params))
+  ) {
     return undefined;
   }
 
@@ -194,9 +199,9 @@ export function buildWorkspaceWriteSandbox(
 
   return {
     enabled: true,
-    failIfUnavailable: false,
+    failIfUnavailable: sharedHost,
     autoAllowBashIfSandboxed: true,
-    allowUnsandboxedCommands: true,
+    allowUnsandboxedCommands: !sharedHost,
     network: {
       allowLocalBinding: true,
       ...(allowedDomains.length > 0 ? { allowedDomains } : {}),
@@ -205,6 +210,14 @@ export function buildWorkspaceWriteSandbox(
       ? { filesystem: { allowWrite: [...allowWrite] } }
       : {}),
   };
+}
+
+function requiresSharedHostSandbox(env: NodeJS.ProcessEnv): boolean {
+  return [env, process.env].some((source) =>
+    ["sandboxed", "dedicated-user", "vm"].includes(
+      source.OMNYO_AGENT_ISOLATION_MODE ?? "",
+    ),
+  );
 }
 
 const CLAUDE_WINDOWS_EXECUTABLE_NAME = "claude.exe";

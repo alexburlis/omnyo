@@ -3,14 +3,19 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   cleanupTempDirs,
+  createFakeRuntime,
+  createFakeWorkspace,
   makeDispatchOptions,
   makeTempDir,
 } from "../test/command/dispatch-helpers.js";
 import {
   isSupportedClaudeCodeVersion,
+  disableClaudeProfile,
+  forgetClaudeProfileThread,
   manageClaudeProfiles,
   setClaudeCheckTimeoutForTests,
   withClaudeProfileEnvironment,
+  withClaudeProfileUse,
 } from "./claude-profiles.js";
 import { RuntimeManager } from "./runtime-manager.js";
 
@@ -51,13 +56,11 @@ if (require("node:fs").existsSync(slowMarker)) {
     { mode: 0o700 },
   );
 
+  const { runtime, state: runtimeState, threadControls } = createFakeRuntime();
+
   const runtimeManager = new RuntimeManager({
-    createRuntime: () => {
-      throw new Error("Unexpected runtime");
-    },
-    provisionWorkspace: async () => {
-      throw new Error("Unexpected workspace");
-    },
+    createRuntime: () => runtime,
+    provisionWorkspace: async () => createFakeWorkspace(dataDir).workspace,
     shellEnv: {
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, ""])),
       HOME: dataDir,
@@ -96,6 +99,9 @@ if (require("node:fs").existsSync(slowMarker)) {
   return {
     add,
     options,
+    runtime,
+    runtimeState,
+    threadControls,
     slow,
     profileConfig: (profileId: string) =>
       path.join(dataDir, "native-claude-profiles", profileId, "claude"),
@@ -202,6 +208,226 @@ describe.skipIf(process.platform !== "darwin")(
         ]),
       );
       expect(await add("Add again", true)).toMatchObject({ status: "ready" });
+    });
+
+    it("disables a retired profile without letting allowRemoved resume it", async () => {
+      const { add, existingConfig, options, signIn } = await fixture();
+      await signIn(existingConfig, "person@example.com", "example-org");
+      const original = await add("Original", true);
+      await manageClaudeProfiles(
+        { action: "remove", profileId: original.id },
+        options,
+      );
+
+      const disabledAt = await disableClaudeProfile({
+        profileId: original.id,
+        options,
+      });
+
+      await expect(
+        disableClaudeProfile({ profileId: original.id, options }),
+      ).resolves.toBe(disabledAt);
+
+      await expect(
+        withClaudeProfileEnvironment({
+          options,
+          allowRemoved: true,
+          context: {
+            providerId: "claude-code",
+            claudeProfileBinding: { profileId: original.id },
+            contributedEnv: [],
+          },
+        }),
+      ).rejects.toThrow("disabled");
+      await expect(
+        withClaudeProfileUse({
+          options,
+          threadId: "new-chat",
+          context: { claudeProfileBinding: { profileId: original.id } },
+          work: async () => {
+            throw new Error("Disabled profile was admitted");
+          },
+        }),
+      ).rejects.toThrow("disabled");
+    });
+
+    it("stops bound chats immediately and catches a launch already in flight", async () => {
+      const { add, options, runtime, threadControls } = await fixture();
+      const profile = await add("Revoked");
+      const other = await add("Unrelated");
+      await options.runtimeManager.ensureEnvironment({
+        environmentId: "env-claude",
+        workspacePath: options.dataDir,
+      });
+
+      for (const { threadId, profileId } of [
+        { threadId: "active-chat", profileId: profile.id },
+        { threadId: "unrelated-chat", profileId: other.id },
+      ]) {
+        await withClaudeProfileUse({
+          options,
+          threadId,
+          context: { claudeProfileBinding: { profileId } },
+          work: async () => {
+            threadControls.setProviderSession(threadId, {
+              providerId: "claude-code",
+              providerThreadId: `provider-${threadId}`,
+            });
+          },
+        });
+      }
+
+      const launchGate = Promise.withResolvers<void>();
+      const admitted = Promise.withResolvers<void>();
+
+      const launch = withClaudeProfileUse({
+        options,
+        threadId: "late-chat",
+        context: { claudeProfileBinding: { profileId: profile.id } },
+        work: async () => {
+          admitted.resolve();
+          await launchGate.promise;
+          threadControls.setProviderSession("late-chat", {
+            providerId: "claude-code",
+            providerThreadId: "provider-late-chat",
+          });
+        },
+      });
+
+      await admitted.promise;
+      await disableClaudeProfile({ profileId: profile.id, options });
+      expect(runtime.hasThread("active-chat")).toBe(false);
+      expect(runtime.hasThread("unrelated-chat")).toBe(true);
+
+      launchGate.resolve();
+      await expect(launch).rejects.toThrow("disabled");
+      expect(runtime.hasThread("late-chat")).toBe(false);
+      expect(runtime.hasThread("unrelated-chat")).toBe(true);
+
+      for (const context of [
+        {},
+        { claudeProfileBinding: { profileId: other.id } },
+      ]) {
+        await expect(
+          withClaudeProfileUse({
+            options,
+            threadId: "active-chat",
+            context,
+            work: async () => {
+              throw new Error("Changed profile binding was admitted");
+            },
+          }),
+        ).rejects.toThrow("binding");
+      }
+    });
+
+    it("rechecks late launches that settle while the first stop is flushing", async () => {
+      const { add, options, runtime, threadControls } = await fixture();
+      const profile = await add("Revoked");
+      await options.runtimeManager.ensureEnvironment({
+        environmentId: "env-claude",
+        workspacePath: options.dataDir,
+      });
+
+      const launchGate = Promise.withResolvers<void>();
+      const admitted = Promise.withResolvers<void>();
+      const flushing = Promise.withResolvers<void>();
+      const flushGate = Promise.withResolvers<void>();
+      let firstFlush = true;
+      options.eventSink = {
+        ...options.eventSink,
+        flush: async () => {
+          if (!firstFlush) return;
+          firstFlush = false;
+          flushing.resolve();
+          await flushGate.promise;
+        },
+      };
+
+      const launch = withClaudeProfileUse({
+        options,
+        threadId: "late-chat",
+        context: { claudeProfileBinding: { profileId: profile.id } },
+        work: async () => {
+          admitted.resolve();
+          await launchGate.promise;
+          threadControls.setProviderSession("late-chat", {
+            providerId: "claude-code",
+            providerThreadId: "provider-late-chat",
+          });
+        },
+      });
+
+      await admitted.promise;
+
+      const disabling = disableClaudeProfile({
+        profileId: profile.id,
+        options,
+      });
+
+      await flushing.promise;
+      launchGate.resolve();
+      flushGate.resolve();
+      await disabling;
+      await expect(launch).rejects.toThrow("disabled");
+      expect(runtime.hasThread("late-chat")).toBe(false);
+    });
+
+    it("reserves the binding before competing starts and releases failed reservations", async () => {
+      const { add, options } = await fixture();
+      const first = await add("First");
+      const second = await add("Second");
+      const gate = Promise.withResolvers<void>();
+      const admitted = Promise.withResolvers<void>();
+
+      const use = withClaudeProfileUse({
+        options,
+        threadId: "competing-chat",
+        context: { claudeProfileBinding: { profileId: first.id } },
+        work: async () => {
+          admitted.resolve();
+          await gate.promise;
+          throw new Error("Construction failed");
+        },
+      });
+
+      for (const context of [
+        {},
+        { claudeProfileBinding: { profileId: second.id } },
+      ]) {
+        await expect(
+          withClaudeProfileUse({
+            options,
+            threadId: "competing-chat",
+            context,
+            work: async () => {
+              throw new Error("Competing start was admitted");
+            },
+          }),
+        ).rejects.toThrow("binding");
+      }
+
+      await admitted.promise;
+      gate.resolve();
+      await expect(use).rejects.toThrow("Construction failed");
+      await expect(
+        withClaudeProfileUse({
+          options,
+          threadId: "competing-chat",
+          context: { claudeProfileBinding: { profileId: second.id } },
+          work: async () => "new session",
+        }),
+      ).resolves.toBe("new session");
+
+      forgetClaudeProfileThread({ options, threadId: "competing-chat" });
+      await expect(
+        withClaudeProfileUse({
+          options,
+          threadId: "competing-chat",
+          context: {},
+          work: async () => "no retained binding",
+        }),
+      ).resolves.toBe("no retained binding");
     });
 
     it("reports a slow sign-in check as timed out, not unavailable, and checks again", async () => {

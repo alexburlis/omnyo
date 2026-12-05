@@ -18,6 +18,7 @@ import type {
 import { claudeProfileSchema } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
 import { writeAtomicJson } from "./lib/atomic-json.js";
+import { runInSerialLane } from "./serial-lane.js";
 import {
   ExpectedCommandDispatchError,
   type CommandDispatchOptions,
@@ -100,6 +101,7 @@ const profileSchema = claudeProfileSchema
     ]),
     fingerprint: z.string().nullable(),
     removed: z.literal(true).optional(),
+    disabledAt: z.iso.datetime().optional(),
   });
 
 const nativeStatusSchema = z.object({
@@ -141,10 +143,19 @@ interface ProfileCheck {
   profile: ClaudeProfile;
 }
 
+interface ThreadProfileUse {
+  profileId: string | null;
+  inFlight: number;
+  resumable: boolean;
+}
+
 interface RootState {
   jobs: Map<string, LoginJob>;
   checks: Map<string, ProfileCheck>;
   pending: Map<string, Promise<ClaudeProfile>>;
+  threadProfiles: Map<string, ThreadProfileUse>;
+  disabledProfiles: Set<string>;
+  stoppingThreads: Map<string, Promise<void>>;
 }
 
 const stateByRoot = new Map<string, RootState>();
@@ -160,6 +171,9 @@ function state(root: string): RootState {
     jobs: new Map(),
     checks: new Map(),
     pending: new Map(),
+    threadProfiles: new Map(),
+    disabledProfiles: new Set(),
+    stoppingThreads: new Map(),
   };
 
   stateByRoot.set(root, created);
@@ -332,7 +346,7 @@ function fingerprint(status: NativeStatus): string | null {
 }
 
 function profilePath(root: string, id: string): string {
-  return path.join(root, id);
+  return path.join(root, claudeProfileSchema.shape.id.parse(id));
 }
 
 async function loadProfile(root: string, id: string): Promise<StoredProfile> {
@@ -411,6 +425,9 @@ function claimProfileIdentity(
     const profiles = await listStoredProfiles(root);
     const current = profiles.find(({ id }) => id === profile.id) ?? profile;
 
+    if (current.disabledAt !== undefined)
+      unavailable("This Claude account is disabled.");
+
     if (current.removed) return "removed";
 
     if (current.fingerprint !== null)
@@ -451,6 +468,130 @@ async function removeProfile(root: string, profileId: string): Promise<void> {
 
     retained.checks.delete(profileId);
   });
+}
+
+async function stopProfileThread(
+  options: CommandDispatchOptions,
+  threadId: string,
+): Promise<void> {
+  const retained = state(profileRoot(options.dataDir));
+
+  return runInSerialLane(retained.stoppingThreads, threadId, async () => {
+    await Promise.all(
+      options.runtimeManager
+        .listThreadOwnerEntries(threadId)
+        .map((entry) => entry.runtime.stopThread({ threadId })),
+    );
+    await options.eventSink.flush();
+  });
+}
+
+export async function disableClaudeProfile(args: {
+  profileId: string;
+  options: CommandDispatchOptions;
+}): Promise<string> {
+  const root = profileRoot(args.options.dataDir);
+  await privateDirectory(root);
+  const retained = state(root);
+
+  const disabledAt = await withProfileIdentityLock(root, async () => {
+    const profile = await loadProfile(root, args.profileId);
+    const disabledAt = profile.disabledAt ?? new Date().toISOString();
+
+    if (profile.disabledAt === undefined)
+      await saveProfile(profilePath(root, profile.id), {
+        ...profile,
+        disabledAt,
+      });
+
+    retained.disabledProfiles.add(profile.id);
+    retained.checks.delete(profile.id);
+
+    const login = retained.jobs.get(profile.id);
+
+    if (login?.state === "running") {
+      login.state = "idle";
+      login.child.kill("SIGTERM");
+    }
+
+    return disabledAt;
+  });
+
+  await Promise.all(
+    [...retained.threadProfiles].flatMap(([threadId, binding]) =>
+      binding.profileId === args.profileId
+        ? [stopProfileThread(args.options, threadId)]
+        : [],
+    ),
+  );
+
+  return disabledAt;
+}
+
+export function forgetClaudeProfileThread(args: {
+  options: CommandDispatchOptions;
+  threadId: string;
+}): void {
+  state(profileRoot(args.options.dataDir)).threadProfiles.delete(args.threadId);
+}
+
+export async function withClaudeProfileUse<TResult>(args: {
+  options: CommandDispatchOptions;
+  threadId: string;
+  context: { claudeProfileBinding?: { profileId: string } };
+  work: () => Promise<TResult>;
+}): Promise<TResult> {
+  const profileId = args.context.claudeProfileBinding?.profileId ?? null;
+  const root = profileRoot(args.options.dataDir);
+  const retained = state(root);
+  const existing = retained.threadProfiles.get(args.threadId);
+
+  if (existing !== undefined && existing.profileId !== profileId)
+    unavailable(
+      "The Claude account binding for this chat changed or is missing.",
+    );
+
+  const binding = existing ?? { profileId, inFlight: 0, resumable: false };
+  binding.inFlight += 1;
+  retained.threadProfiles.set(args.threadId, binding);
+
+  let result: TResult;
+
+  try {
+    if (profileId !== null)
+      await withProfileIdentityLock(root, async () => {
+        const profile = await loadProfile(root, profileId);
+
+        if (profile.disabledAt !== undefined)
+          unavailable("This Claude account is disabled.");
+      });
+
+    result = await args.work();
+    binding.resumable = profileId !== null;
+  } finally {
+    try {
+      if (profileId !== null && retained.disabledProfiles.has(profileId))
+        await stopProfileThread(args.options, args.threadId);
+    } finally {
+      binding.inFlight -= 1;
+      binding.resumable ||=
+        profileId !== null &&
+        args.options.runtimeManager.listThreadOwnerEntries(args.threadId)
+          .length > 0;
+
+      if (
+        !binding.resumable &&
+        binding.inFlight === 0 &&
+        retained.threadProfiles.get(args.threadId) === binding
+      )
+        retained.threadProfiles.delete(args.threadId);
+    }
+  }
+
+  if (profileId !== null && retained.disabledProfiles.has(profileId))
+    unavailable("This Claude account is disabled.");
+
+  return result;
 }
 
 function existingSelectionMatches(
@@ -630,6 +771,9 @@ async function checkedProfile(args: {
 }): Promise<ClaudeProfile> {
   const { root, stored, config, cwd } = args;
 
+  if (stored.disabledAt !== undefined)
+    return profileInfo(stored, "unavailable");
+
   const configDir =
     config.configDirectory ??
     (stored.location.kind === "existing"
@@ -738,6 +882,9 @@ export async function manageClaudeProfiles(
       (await listStoredProfiles(root))
         .filter((profile) => !profile.removed)
         .map(async (profile) => {
+          if (profile.disabledAt !== undefined)
+            return profileInfo(profile, "unavailable");
+
           try {
             assertDirectEnv(env);
             const config = await launchConfig(root, profile, env, executable);
@@ -825,6 +972,13 @@ export async function manageClaudeProfiles(
 
   const stored = await loadProfile(root, request.profileId);
 
+  if (stored.disabledAt !== undefined) {
+    if (request.action === "status")
+      return { action: "status", profile: profileInfo(stored, "unavailable") };
+
+    unavailable("This Claude account is disabled.");
+  }
+
   if (stored.removed) {
     if (request.action === "status")
       return { action: "status", profile: profileInfo(stored, "removed") };
@@ -850,6 +1004,9 @@ export async function manageClaudeProfiles(
   if (request.action === "loginStart")
     await withProfileIdentityLock(root, async () => {
       const current = await loadProfile(root, stored.id);
+
+      if (current.disabledAt !== undefined)
+        unavailable("This Claude account is disabled.");
 
       if (current.removed) unavailable("This Claude account was removed.");
 
@@ -965,6 +1122,9 @@ export async function withClaudeProfileEnvironment(args: {
     context.claudeProfileBinding.profileId,
   );
 
+  if (stored.disabledAt !== undefined)
+    unavailable("This Claude account is disabled.");
+
   if (stored.removed && (!args.allowRemoved || stored.fingerprint === null))
     unavailable("This Claude account was removed.");
 
@@ -999,6 +1159,9 @@ export async function withClaudeProfileEnvironment(args: {
 
   if (status.status !== "ready")
     unavailable("Sign in again to the Claude account this chat uses.");
+
+  if ((await loadProfile(root, stored.id)).disabledAt !== undefined)
+    unavailable("This Claude account is disabled.");
 
   const binding = {
     [executableVariable]: executable,
