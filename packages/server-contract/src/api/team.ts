@@ -9,6 +9,8 @@ export const teamMemberSummarySchema = z.object({
   userId: z.string().min(1),
   relayUserId: z.string().nullable(),
   role: teamRoleSchema,
+  membershipGeneration: z.number().int().nonnegative().optional(),
+  removalState: z.enum(["active", "removal_pending"]).optional(),
   githubLogin: z.string().nullable(),
   displayName: z.string(),
   handle: z.string(),
@@ -22,6 +24,11 @@ export type TeamMemberSummary = z.infer<typeof teamMemberSummarySchema>;
 export const teamInviteSummarySchema = z.object({
   id: z.string().min(1),
   expectedGithubLogin: z.string().nullable(),
+  expectedEmail: z.string().nullable().optional(),
+  role: z.enum(["admin", "member"]).optional(),
+  deliveryStatus: z
+    .enum(["not-requested", "pending", "sent", "failed"])
+    .optional(),
   note: z.string().nullable(),
   createdAt: z.number().int(),
   expiresAt: z.number().int(),
@@ -81,6 +88,15 @@ export interface TeamMembersResponse {
 export const createTeamInviteRequestSchema = z
   .object({
     expectedGithubLogin: z.string().trim().max(80).nullable().optional(),
+    expectedEmail: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email()
+      .max(254)
+      .nullable()
+      .optional(),
+    role: z.enum(["admin", "member"]).optional(),
     note: z.string().trim().max(160).nullable().optional(),
   })
   .strict();
@@ -107,8 +123,20 @@ export type RevokeTeamInviteRequest = z.infer<
 export const revokeTeamMemberRequestSchema = z
   .object({
     userId: z.string().min(1),
+    expectedMembershipGeneration: z.number().int().nonnegative().optional(),
   })
   .strict();
+
+export const retryTeamMemberRemovalRequestSchema =
+  revokeTeamMemberRequestSchema.extend({
+    expectedMembershipGeneration: z.number().int().nonnegative(),
+  });
+
+export interface TeamMemberRemovalResponse {
+  ok: true;
+  removalState: "removal_pending" | "removed";
+  membershipGeneration: number;
+}
 
 export const updateTeamMemberRoleRequestSchema =
   revokeTeamMemberRequestSchema.extend({

@@ -9,6 +9,7 @@ import {
   createTeamInviteRequestSchema,
   revokeTeamInviteRequestSchema,
   revokeTeamMemberRequestSchema,
+  retryTeamMemberRemovalRequestSchema,
   updateTeamMemberRoleRequestSchema,
   updateTeamMeRequestSchema,
   updateWorkspaceNameRequestSchema,
@@ -16,6 +17,7 @@ import {
   type CreateTeamMobileCodeResponse,
   type TeamMeResponse,
   type TeamMembersResponse,
+  type TeamMemberRemovalResponse,
   type TeamWorkspaceResponse,
 } from "../api/team.js";
 
@@ -46,7 +48,12 @@ export const teamRoutes = {
   revokeMember: postRoute(
     "/team/members/revoke",
     jsonRequest(revokeTeamMemberRequestSchema),
-    jsonResponse<{ ok: true }>(),
+    jsonResponse<TeamMemberRemovalResponse>(),
+  ),
+  retryRemoval: postRoute(
+    "/team/members/revoke",
+    jsonRequest(retryTeamMemberRemovalRequestSchema),
+    jsonResponse<TeamMemberRemovalResponse>(),
   ),
   updateWorkspace: defineRoute({
     path: "/team/workspace",

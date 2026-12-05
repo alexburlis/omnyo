@@ -1,5 +1,10 @@
 import { once } from "node:events";
-import { getTeamMember, listAuditEvents } from "@omnyo/db";
+import {
+  getTeamMember,
+  getTeamMemberRemoval,
+  ensureLocalOwnerTeamMember,
+  listAuditEvents,
+} from "@omnyo/db";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,11 +137,19 @@ describe("team routes & Milestone A default-deny", () => {
       await harness.app.request("/api/v1/team/me", {
         headers: memberHeaders(harness.tunnelProofToken, "usr_member"),
       });
-      expect(
-        (await request("team/members/revoke", "POST", { userId: "usr_member" }))
-          .status,
-      ).toBe(503);
 
+      const pending = await request("team/members/revoke", "POST", {
+        userId: "usr_member",
+      });
+
+      expect(pending.status).toBe(200);
+      expect(await pending.json()).toMatchObject({
+        removalState: "removal_pending",
+      });
+
+      ensureLocalOwnerTeamMember(harness.db, {
+        relayUserId: "usr_relay_owner",
+      });
       const plugins = harness.pluginService;
       vi.spyOn(plugins, "list").mockReturnValue([
         { id: "connect", source: "builtin:connect", enabled: true } as never,
@@ -147,9 +160,19 @@ describe("team routes & Milestone A default-deny", () => {
         value: {},
       } as never);
 
+      const removal = getTeamMemberRemoval(harness.db, "usr_member");
+
+      if (!removal) throw new Error("Expected a pending member removal");
+
       const relay = vi.spyOn(plugins, "invokeRpcHandler").mockResolvedValue({
         ok: true,
-        result: { status: 200, body: { ok: true } },
+        result: {
+          status: 200,
+          body: {
+            ok: true,
+            membershipGeneration: removal.membershipGeneration,
+          },
+        },
       });
 
       expect(
@@ -473,7 +496,17 @@ describe("team routes & Milestone A default-deny", () => {
           }
 
           if (method === "teamRelay") {
-            return { ok: true, result: { status: 200, body: { ok: true } } };
+            return {
+              ok: true,
+              result: {
+                status: 200,
+                body: {
+                  ok: true,
+                  membershipGeneration: getTeamMember(harness.db, "usr_alice")
+                    ?.membershipGeneration,
+                },
+              },
+            };
           }
 
           return { ok: true, result: null };
@@ -495,13 +528,17 @@ describe("team routes & Milestone A default-deny", () => {
         {
           method: "POST",
           path: "/api/connect/team/mobile-code",
-          body: { userId: "usr_alice" },
+          body: { userId: "usr_alice", actorUserId: "usr_alice" },
         },
         { kind: "plugin", pluginId: "__omnyo_core_team__" },
         null,
-        { userId: "usr_alice", role: "member" },
+        { userId: "usr_alice", role: "member", relayUserId: "usr_alice" },
       );
       await harness.app.request("/api/v1/team/me", { headers: aliceHeaders });
+
+      ensureLocalOwnerTeamMember(harness.db, {
+        relayUserId: "usr_relay_owner",
+      });
 
       for (const role of ["admin", "member"] as const) {
         const changed = await harness.app.request("/api/v1/team/members/role", {
@@ -519,7 +556,15 @@ describe("team routes & Milestone A default-deny", () => {
           {
             method: "POST",
             path: "/api/connect/team/members/role",
-            body: { userId: "usr_alice", role },
+            body: {
+              userId: "usr_alice",
+              role,
+              actorUserId: "usr_relay_owner",
+              expectedMembershipGeneration: getTeamMember(
+                harness.db,
+                "usr_alice",
+              )?.membershipGeneration,
+            },
           },
           { kind: "plugin", pluginId: "__omnyo_core_team__" },
           null,
@@ -533,6 +578,10 @@ describe("team routes & Milestone A default-deny", () => {
     const server = await startTestServer();
 
     try {
+      await server.app.request("/api/v1/team/me", {
+        headers: memberHeaders(server.tunnelProofToken, "usr_revoked_bob"),
+      });
+
       const ws = new WebSocket(`${server.baseUrl.replace(/^http/, "ws")}/ws`, {
         headers: memberHeaders(server.tunnelProofToken, "usr_revoked_bob"),
       });

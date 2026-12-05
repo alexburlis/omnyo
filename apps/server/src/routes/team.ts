@@ -1,10 +1,13 @@
 import {
-  deleteTeamMember,
+  beginTeamMemberRemoval,
+  completeTeamMemberRemoval,
   ensureLocalOwnerTeamMember,
   getTeamMember,
+  getTeamMemberRemoval,
   getWorkspaceSettings,
   listHosts,
   listTeamMembers,
+  listPendingTeamMemberRemovals,
   LOCAL_OWNER_USER_ID,
   syncRelayTeamRoster,
   updateTeamMemberSelf,
@@ -23,6 +26,7 @@ import {
   type TeamMemberSummary,
   type TeamMeResponse,
   type TeamMembersResponse,
+  type TeamMemberRemovalResponse,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -31,6 +35,7 @@ import {
   assertNotThreadCaller,
   assertNotMachineGate,
   getRequestPrincipal,
+  getOptionalRequestPrincipal,
   requireOwnerRole,
   requireWorkspaceManager,
   canManageMembers,
@@ -50,6 +55,7 @@ const relayTeamSnapshotSchema = z.object({
     z.object({
       userId: z.string(),
       role: teamRoleSchema,
+      membershipGeneration: z.number().int().nonnegative().optional(),
       githubLogin: z.string().nullable(),
       displayName: z.string(),
       handle: z.string(),
@@ -61,6 +67,11 @@ const relayTeamSnapshotSchema = z.object({
     z.object({
       id: z.string(),
       expectedGithubLogin: z.string().nullable(),
+      expectedEmail: z.string().nullable().optional(),
+      role: z.enum(["admin", "member"]).optional(),
+      deliveryStatus: z
+        .enum(["not-requested", "pending", "sent", "failed"])
+        .optional(),
       note: z.string().nullable(),
       createdAt: z.number(),
       expiresAt: z.number(),
@@ -77,6 +88,11 @@ const relayInviteRecordSchema = z.object({
   inviteUrl: z.string(),
   expiresAt: z.number(),
   expectedGithubLogin: z.string().nullable(),
+  expectedEmail: z.string().nullable().optional(),
+  role: z.enum(["admin", "member"]).optional(),
+  deliveryStatus: z
+    .enum(["not-requested", "pending", "sent", "failed"])
+    .optional(),
   note: z.string().nullable(),
 });
 
@@ -152,6 +168,7 @@ async function invokeConnectRpc(
 }
 
 async function callConnectTeamRelay(
+  deps: ServerAppDeps,
   plugins: PluginService,
   args: {
     method: "GET" | "POST";
@@ -160,7 +177,63 @@ async function callConnectTeamRelay(
   },
   callerUser: RequestPrincipal,
 ): Promise<{ status: number; body: unknown }> {
-  const result = await invokeConnectRpc(plugins, "teamRelay", args, callerUser);
+  let request = args;
+
+  if (args.method === "POST") {
+    let actorUserId =
+      callerUser.relayUserId ??
+      (isWorkspaceOwner(callerUser)
+        ? getTeamMember(deps.db, LOCAL_OWNER_USER_ID)?.relayUserId
+        : callerUser.userId);
+
+    if (!actorUserId || actorUserId === LOCAL_OWNER_USER_ID) {
+      const snapshot = await callConnectTeamRelay(
+        deps,
+        plugins,
+        { method: "GET", path: "/api/connect/team/members" },
+        callerUser,
+      );
+
+      const parsedSnapshot = relayTeamSnapshotSchema.safeParse(snapshot.body);
+
+      const owners = parsedSnapshot.success
+        ? parsedSnapshot.data.members.filter(
+            (member) =>
+              member.role === "owner" && member.userId !== LOCAL_OWNER_USER_ID,
+          )
+        : [];
+
+      if (
+        snapshot.status < 200 ||
+        snapshot.status >= 300 ||
+        owners.length !== 1
+      ) {
+        throw new ApiError(
+          502,
+          "team_identity_unavailable",
+          "Could not verify the workspace owner's relay identity.",
+        );
+      }
+
+      actorUserId = owners[0].userId;
+      ensureLocalOwnerTeamMember(deps.db, { relayUserId: actorUserId });
+    }
+
+    request = {
+      ...args,
+      body: {
+        ...z.record(z.string(), z.unknown()).parse(args.body ?? {}),
+        actorUserId,
+      },
+    };
+  }
+
+  const result = await invokeConnectRpc(
+    plugins,
+    "teamRelay",
+    request,
+    callerUser,
+  );
 
   const parsed = z
     .object({ status: z.number().int(), body: z.unknown() })
@@ -175,6 +248,33 @@ async function callConnectTeamRelay(
   }
 
   return parsed.data;
+}
+
+async function withTeamRelayTimeout<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new ApiError(
+                502,
+                "team_relay_timeout",
+                "Relay team request timed out.",
+              ),
+            ),
+          10_000,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 const TEAM_ME_INITIAL_SYNC_TIMEOUT_MS = 1_500;
@@ -303,6 +403,9 @@ function toMemberSummary(row: TeamMemberRow): TeamMemberSummary {
     userId: row.userId,
     relayUserId: row.relayUserId,
     role: row.role,
+    membershipGeneration: row.membershipGeneration,
+    removalState:
+      row.removalState === "removal_pending" ? "removal_pending" : "active",
     githubLogin: row.githubLogin,
     displayName: row.displayName,
     handle: row.handle,
@@ -312,15 +415,81 @@ function toMemberSummary(row: TeamMemberRow): TeamMemberSummary {
   };
 }
 
-function syncSnapshotFromRelay(
+async function syncSnapshotFromRelay(
   deps: ServerAppDeps,
+  plugins: PluginService,
   snapshot: z.infer<typeof relayTeamSnapshotSchema>,
-): {
+  revision: number,
+): Promise<{
   rows: TeamMemberRow[];
   members: TeamMemberSummary[];
   invites: TeamInviteSummary[];
-} {
-  const rows = syncRelayTeamRoster(deps.db, snapshot.members);
+}> {
+  const assertCurrentSnapshot = () => {
+    if ((teamMembershipRevision.get(deps.db) ?? 0) !== revision) {
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "Team membership changed while syncing. Refresh the team.",
+      );
+    }
+  };
+
+  assertCurrentSnapshot();
+
+  const relayMembers = new Map(
+    snapshot.members.map((member) => [member.userId, member]),
+  );
+
+  const previous = [
+    ...listTeamMembers(deps.db),
+    ...listPendingTeamMemberRemovals(deps.db),
+  ];
+
+  await Promise.all(
+    previous
+      .filter((member) => member.userId !== LOCAL_OWNER_USER_ID)
+      .map(async (member) => {
+        const remote = relayMembers.get(member.relayUserId ?? member.userId);
+
+        const remoteGeneration =
+          remote?.membershipGeneration ?? remote?.joinedAt;
+
+        if (
+          remote === undefined ||
+          (remoteGeneration !== undefined &&
+            remoteGeneration > member.membershipGeneration)
+        ) {
+          const removal = beginTeamMemberRemoval(deps.db, member.userId);
+
+          if (
+            removal &&
+            (await revokeLocalMemberAccess(deps, plugins, removal))
+          ) {
+            completeTeamMemberRemoval(
+              deps.db,
+              removal.userId,
+              removal.membershipGeneration,
+            );
+          }
+        } else if (
+          remoteGeneration === member.membershipGeneration &&
+          remote.role !== member.role
+        ) {
+          deps.hub.disconnectUser(member.userId, 4003, "membership_changed");
+        }
+      }),
+  );
+
+  assertCurrentSnapshot();
+
+  const rows = syncRelayTeamRoster(
+    deps.db,
+    snapshot.members.map((member) => ({
+      ...member,
+      membershipGeneration: member.membershipGeneration ?? member.joinedAt,
+    })),
+  );
 
   const handlesByRelayId = new Map(
     rows
@@ -331,6 +500,9 @@ function syncSnapshotFromRelay(
   const invites: TeamInviteSummary[] = snapshot.invites.map((invite) => ({
     id: invite.id,
     expectedGithubLogin: invite.expectedGithubLogin,
+    expectedEmail: invite.expectedEmail ?? null,
+    role: invite.role ?? "member",
+    deliveryStatus: invite.deliveryStatus ?? "not-requested",
     note: invite.note,
     createdAt: invite.createdAt,
     expiresAt: invite.expiresAt,
@@ -415,109 +587,116 @@ async function reconcileAcceptedInvitesWithTeamChat(
   }
 }
 
+type TeamRosterSyncResult = {
+  members: TeamMemberSummary[];
+  invites: TeamInviteSummary[];
+  synced: boolean;
+};
+
+const inFlightRosterSync = new WeakMap<
+  ServerAppDeps["db"],
+  Promise<TeamRosterSyncResult>
+>();
+
+const teamMembershipRevision = new WeakMap<ServerAppDeps["db"], number>();
+
+function markTeamMembershipMutation(deps: ServerAppDeps): void {
+  teamMembershipRevision.set(
+    deps.db,
+    (teamMembershipRevision.get(deps.db) ?? 0) + 1,
+  );
+}
+
 async function trySyncTeamRoster(
   deps: ServerAppDeps,
   plugins: PluginService,
   principal: RequestPrincipal,
   requireSync = false,
-): Promise<{
-  members: TeamMemberSummary[];
-  invites: TeamInviteSummary[];
-  synced: boolean;
-}> {
+): Promise<TeamRosterSyncResult> {
   ensureLocalOwnerTeamMember(deps.db, {
     ...(isWorkspaceOwner(principal) && principal.relayUserId
       ? { relayUserId: principal.relayUserId }
       : {}),
   });
+  let sync = inFlightRosterSync.get(deps.db);
 
-  if (requireSync) {
-    const paired = await isConnectPaired(plugins);
+  if (!sync) {
+    const task = (async (): Promise<TeamRosterSyncResult> => {
+      if (!(await isConnectPaired(plugins))) {
+        throw new ApiError(
+          502,
+          "connect_not_paired",
+          "Connect must be paired to sync team joins from the relay",
+        );
+      }
 
-    if (!paired) {
-      throw new ApiError(
-        502,
-        "connect_not_paired",
-        "Connect must be paired to sync team joins from the relay",
+      const revision = teamMembershipRevision.get(deps.db) ?? 0;
+
+      const relayResult = await callConnectTeamRelay(
+        deps,
+        plugins,
+        {
+          method: "GET",
+          path: "/api/connect/team/members",
+        },
+        principal,
       );
-    }
 
-    const relayResult = await callConnectTeamRelay(
-      plugins,
-      { method: "GET", path: "/api/connect/team/members" },
-      { userId: principal.userId, role: principal.role },
-    );
+      if (relayResult.status < 200 || relayResult.status >= 300) {
+        throw new ApiError(
+          502,
+          "relay_sync_failed",
+          "Could not sync team joins from the relay",
+        );
+      }
 
-    if (relayResult.status < 200 || relayResult.status >= 300) {
-      throw new ApiError(
-        502,
-        "relay_sync_failed",
-        `Relay team sync failed (${relayResult.status})`,
+      const parsed = relayTeamSnapshotSchema.safeParse(relayResult.body);
+
+      if (!parsed.success) {
+        throw new ApiError(
+          502,
+          "relay_sync_invalid",
+          "Relay returned an invalid team snapshot",
+        );
+      }
+
+      const synced = await syncSnapshotFromRelay(
+        deps,
+        plugins,
+        parsed.data,
+        revision,
       );
-    }
 
-    const parsed = relayTeamSnapshotSchema.safeParse(relayResult.body);
-
-    if (!parsed.success) {
-      throw new ApiError(
-        502,
-        "relay_sync_invalid",
-        "Relay returned an invalid team snapshot",
+      await reconcileAcceptedInvitesWithTeamChat(
+        plugins,
+        synced.rows,
+        synced.invites,
+        true,
       );
-    }
 
-    const synced = syncSnapshotFromRelay(deps, parsed.data);
-    await reconcileAcceptedInvitesWithTeamChat(
-      plugins,
-      synced.rows,
-      synced.invites,
-      true,
-    );
+      return { members: synced.members, invites: synced.invites, synced: true };
+    })();
 
-    return {
-      members: synced.members,
-      invites: canManageMembers(principal) ? synced.invites : [],
-      synced: true,
-    };
+    sync = task.finally(() => inFlightRosterSync.delete(deps.db));
+    inFlightRosterSync.set(deps.db, sync);
   }
 
   try {
-    if (await isConnectPaired(plugins)) {
-      const relayResult = await callConnectTeamRelay(
-        plugins,
-        { method: "GET", path: "/api/connect/team/members" },
-        { userId: principal.userId, role: principal.role },
-      );
+    const result = await sync;
 
-      if (relayResult.status >= 200 && relayResult.status < 300) {
-        const parsed = relayTeamSnapshotSchema.safeParse(relayResult.body);
+    return {
+      ...result,
+      invites: canManageMembers(principal) ? result.invites : [],
+    };
+  } catch (error) {
+    if (requireSync) throw error;
 
-        if (parsed.success) {
-          const synced = syncSnapshotFromRelay(deps, parsed.data);
-          await reconcileAcceptedInvitesWithTeamChat(
-            plugins,
-            synced.rows,
-            synced.invites,
-            false,
-          );
-
-          return {
-            members: synced.members,
-            invites: canManageMembers(principal) ? synced.invites : [],
-            synced: true,
-          };
-        }
-      }
-    }
-  } catch {}
-
-  const localRows = listTeamMembers(deps.db);
-
-  return {
-    members: localRows.map(toMemberSummary),
-    invites: [],
-    synced: false,
-  };
+    return {
+      members: listTeamMembers(deps.db).map(toMemberSummary),
+      invites: [],
+      synced: false,
+    };
+  }
 }
 
 function buildTeamMeResponse(
@@ -537,6 +716,7 @@ function buildTeamMeResponse(
         userId: principal.userId,
         relayUserId: principal.relayUserId ?? principal.userId,
         role: principal.role,
+        membershipGeneration: 0,
         displayName: "Member",
         handle: `member-${principal.userId.slice(0, 6)}`,
       }));
@@ -613,11 +793,120 @@ async function invokeInternalTeamPluginRpc(
   }
 }
 
+const localRemovalCleanup = new WeakMap<
+  ServerAppDeps["db"],
+  Map<string, Promise<boolean>>
+>();
+
+function revokeLocalMemberAccess(
+  deps: ServerAppDeps,
+  plugins: PluginService,
+  member: TeamMemberRow,
+): Promise<boolean> {
+  let pending = localRemovalCleanup.get(deps.db);
+
+  if (!pending) {
+    pending = new Map();
+    localRemovalCleanup.set(deps.db, pending);
+  }
+
+  const key = `${member.userId}:${member.membershipGeneration}`;
+  const existing = pending.get(key);
+
+  if (existing) return existing;
+  const current = getTeamMemberRemoval(deps.db, member.userId);
+
+  if (!current || current.membershipGeneration !== member.membershipGeneration)
+    return Promise.resolve(false);
+
+  deps.hub.disconnectUser(member.userId, 4003, "membership_revoked");
+
+  const memberHosts = listHosts(deps.db).filter(
+    (host) => host.ownerUserId === member.userId,
+  );
+
+  deps.hub.disconnectHostIds(
+    memberHosts.map((host) => host.id),
+    4003,
+    "membership_revoked",
+  );
+
+  const cleanup = Promise.allSettled([
+    ...memberHosts.flatMap((host) => [
+      deps.machineAuth.revokeHostEnrollKeys({ hostId: host.id }),
+      deps.machineAuth.revokeHostAuthKeys({ hostId: host.id }),
+    ]),
+    ...[
+      { pluginId: "team-chat", method: "members.prune" },
+      { pluginId: "canvas", method: "members.prune" },
+      { pluginId: "push-notifications", method: "pushSubscriptions.clearUser" },
+    ]
+      .filter(({ pluginId }) =>
+        plugins
+          .list()
+          .some(
+            (plugin) =>
+              plugin.id === pluginId &&
+              (plugin.enabled ||
+                pluginId === "canvas" ||
+                pluginId === "team-chat"),
+          ),
+      )
+      .map(async ({ pluginId, method }) => {
+        const result = await invokeInternalTeamPluginRpc(
+          plugins,
+          pluginId,
+          method,
+          { userId: member.userId },
+        );
+
+        if (!result.ok)
+          throw new Error(`Could not revoke ${pluginId} membership access`);
+      }),
+  ])
+    .then((results) => results.every((result) => result.status === "fulfilled"))
+    .finally(() => pending.delete(key));
+
+  pending.set(key, cleanup);
+
+  return cleanup;
+}
+
 export function registerTeamRoutes(
   app: Hono,
   deps: ServerAppDeps,
   plugins: PluginService,
 ): void {
+  app.use("/team/*", async (context, next) => {
+    const principal = getOptionalRequestPrincipal(context);
+
+    if (principal && !isWorkspaceOwner(principal)) {
+      const removal = getTeamMemberRemoval(deps.db, principal.userId);
+
+      if (removal?.removalState === "removed") {
+        try {
+          await trySyncTeamRoster(deps, plugins, principal, true);
+        } catch {
+          throw new ApiError(
+            403,
+            "membership_revoked",
+            "This team membership has been removed.",
+          );
+        }
+      }
+
+      if (getTeamMemberRemoval(deps.db, principal.userId)) {
+        throw new ApiError(
+          403,
+          "membership_revoked",
+          "This team membership has been removed.",
+        );
+      }
+    }
+
+    await next();
+  });
+
   const { get, post, put } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (message) =>
       new ApiError(400, "invalid_request", message),
@@ -720,6 +1009,7 @@ export function registerTeamRoutes(
           userId: principal.userId,
           relayUserId: principal.relayUserId ?? principal.userId,
           role: principal.role,
+          membershipGeneration: 0,
           displayName: payload.displayName ?? "Member",
           handle: payload.handle ?? `member-${principal.userId.slice(0, 6)}`,
         });
@@ -735,6 +1025,7 @@ export function registerTeamRoutes(
       (payload.displayName !== undefined || payload.handle !== undefined)
     ) {
       const relayResult = await callConnectTeamRelay(
+        deps,
         plugins,
         {
           method: "POST",
@@ -747,7 +1038,7 @@ export function registerTeamRoutes(
             ...(payload.handle === undefined ? {} : { handle: payload.handle }),
           },
         },
-        { userId: principal.userId, role: principal.role },
+        principal,
       );
 
       if (relayResult.status < 200 || relayResult.status >= 300) {
@@ -791,7 +1082,12 @@ export function registerTeamRoutes(
 
     const response: TeamMembersResponse = {
       workspaceName: getWorkspaceSettings(deps.db)?.name ?? "Team",
-      members,
+      members: canManageMembers(principal)
+        ? [
+            ...members,
+            ...listPendingTeamMemberRemovals(deps.db).map(toMemberSummary),
+          ]
+        : members,
       invites,
     };
 
@@ -802,7 +1098,16 @@ export function registerTeamRoutes(
     assertNotThreadCaller(context, "create team invites");
     const principal = requireWorkspaceManager(context, "create team invites");
 
+    if (payload.role === "admin" && !isWorkspaceOwner(principal)) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Only the workspace owner may invite admins.",
+      );
+    }
+
     const relayResult = await callConnectTeamRelay(
+      deps,
       plugins,
       {
         method: "POST",
@@ -812,9 +1117,13 @@ export function registerTeamRoutes(
             ? {}
             : { expectedGithubLogin: payload.expectedGithubLogin }),
           ...(payload.note === undefined ? {} : { note: payload.note }),
+          ...(payload.expectedEmail === undefined
+            ? {}
+            : { expectedEmail: payload.expectedEmail }),
+          role: payload.role ?? "member",
         },
       },
-      { userId: principal.userId, role: principal.role },
+      principal,
     );
 
     if (relayResult.status < 200 || relayResult.status >= 300) {
@@ -827,6 +1136,19 @@ export function registerTeamRoutes(
 
     const parsedBody = relayCreateInviteResponseSchema.parse(relayResult.body);
     const invite = "invite" in parsedBody ? parsedBody.invite : parsedBody;
+
+    if (
+      (payload.expectedEmail &&
+        (invite.expectedEmail !== payload.expectedEmail ||
+          invite.deliveryStatus === undefined)) ||
+      (payload.role === "admin" && invite.role !== "admin")
+    ) {
+      throw new ApiError(
+        502,
+        "team_invite_invalid",
+        "Relay returned an invite that does not match the requested email or role.",
+      );
+    }
 
     const teamChatPlugin = plugins
       .list()
@@ -849,6 +1171,9 @@ export function registerTeamRoutes(
       invite: {
         id: invite.id,
         expectedGithubLogin: invite.expectedGithubLogin,
+        expectedEmail: invite.expectedEmail ?? null,
+        role: invite.role ?? payload.role ?? "member",
+        deliveryStatus: invite.deliveryStatus ?? "not-requested",
         note: invite.note,
         createdAt: Date.now(),
         expiresAt: invite.expiresAt,
@@ -869,13 +1194,14 @@ export function registerTeamRoutes(
     const principal = requireWorkspaceManager(context, "revoke team invites");
 
     const relayResult = await callConnectTeamRelay(
+      deps,
       plugins,
       {
         method: "POST",
         path: "/api/connect/team/invites/revoke",
         body: { inviteId: payload.inviteId },
       },
-      { userId: principal.userId, role: principal.role },
+      principal,
     );
 
     if (relayResult.status < 200 || relayResult.status >= 300) {
@@ -907,7 +1233,21 @@ export function registerTeamRoutes(
       );
     }
 
+    if (
+      payload.expectedMembershipGeneration !== undefined &&
+      payload.expectedMembershipGeneration !== member.membershipGeneration
+    ) {
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "Team membership changed. Refresh the team before changing its role.",
+      );
+    }
+
+    markTeamMembershipMutation(deps);
+
     const result = await callConnectTeamRelay(
+      deps,
       plugins,
       {
         method: "POST",
@@ -915,26 +1255,39 @@ export function registerTeamRoutes(
         body: {
           userId: member.relayUserId ?? member.userId,
           role: payload.role,
+          expectedMembershipGeneration: member.membershipGeneration,
         },
       },
       principal,
     );
 
-    if (result.status !== 200)
+    if (result.status !== 200) {
       throwForRelayFailure(
         result.status,
         result.body,
         "Could not change member role",
       );
+    }
+
+    const changed = z
+      .object({ membershipGeneration: z.number().int().nonnegative() })
+      .safeParse(result.body);
+
     const current = getTeamMember(deps.db, member.userId);
 
     if (
-      current &&
-      current.membershipGeneration === member.membershipGeneration
+      !changed.success ||
+      changed.data.membershipGeneration !== member.membershipGeneration ||
+      current?.membershipGeneration !== member.membershipGeneration
     ) {
-      upsertTeamMember(deps.db, { ...current, role: payload.role });
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "Team membership changed. Refresh the team before changing its role.",
+      );
     }
 
+    upsertTeamMember(deps.db, { ...current, role: payload.role });
     deps.hub.disconnectUser(member.userId, 4003, "membership_changed");
     deps.hub.notifySystem(["team-changed"], { kind: "all" });
 
@@ -943,81 +1296,218 @@ export function registerTeamRoutes(
 
   post(routes.revokeMember, async (context, payload) => {
     assertNotThreadCaller(context, "revoke team members");
+    assertNotMachineGate(context, "revoke team members");
     const principal = requireWorkspaceManager(context, "revoke team members");
 
-    if (payload.userId === LOCAL_OWNER_USER_ID) {
+    const existing =
+      getTeamMember(deps.db, payload.userId) ??
+      getTeamMemberRemoval(deps.db, payload.userId);
+
+    if (payload.userId === LOCAL_OWNER_USER_ID || existing?.role === "owner") {
       throw new ApiError(
-        400,
-        "invalid_request",
+        403,
+        "forbidden",
         "The workspace owner cannot be removed.",
       );
     }
 
-    const existing = getTeamMember(deps.db, payload.userId);
+    if (!existing)
+      throw new ApiError(404, "not_found", "Team member not found");
 
-    if (
-      !isWorkspaceOwner(principal) &&
-      !canRemoveTeamMember(principal, existing)
-    ) {
+    if (!canRemoveTeamMember(principal, existing)) {
       throw new ApiError(403, "forbidden", "Admins may remove members only.");
     }
 
-    const targetRelayId = existing?.relayUserId ?? payload.userId;
-
-    if (!isWorkspaceOwner(principal) || (await isConnectPaired(plugins))) {
-      const relayResult = await callConnectTeamRelay(
-        plugins,
-        {
-          method: "POST",
-          path: "/api/connect/team/members/revoke",
-          body: {
-            userId: targetRelayId,
-            memberOnly: !isWorkspaceOwner(principal),
-          },
-        },
-        { userId: principal.userId, role: principal.role },
+    if (
+      payload.expectedMembershipGeneration !== undefined &&
+      (existing.membershipGeneration !== payload.expectedMembershipGeneration ||
+        existing.removalState === "active")
+    ) {
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "The removal no longer matches this membership. Refresh the team.",
       );
-
-      if (relayResult.status < 200 || relayResult.status >= 300) {
-        throwForRelayFailure(
-          relayResult.status,
-          relayResult.body,
-          "Could not remove team member",
-        );
-      }
     }
 
-    deleteTeamMember(deps.db, payload.userId);
-    deps.hub.disconnectUser(payload.userId, 4003, "membership_revoked");
+    if (existing.removalState === "removed") {
+      return context.json({
+        ok: true as const,
+        removalState: "removed" as const,
+        membershipGeneration: existing.membershipGeneration,
+      });
+    }
 
-    const memberHosts = listHosts(deps.db).filter(
-      (host) => host.ownerUserId === payload.userId,
-    );
+    markTeamMembershipMutation(deps);
+    const member = existing;
 
+    type RelayRemovalOutcome =
+      | { kind: "confirmed" | "uncertain" }
+      | { kind: "rejected"; status: 403 | 409; body: unknown };
+
+    const relay = await (async (): Promise<RelayRemovalOutcome> => {
+      const owner = getTeamMember(deps.db, LOCAL_OWNER_USER_ID);
+
+      if (
+        member.relayUserId === null &&
+        !owner?.relayUserId &&
+        findConnectPlugin(plugins) === undefined
+      )
+        return { kind: "confirmed" };
+
+      try {
+        const result = await withTeamRelayTimeout(() =>
+          callConnectTeamRelay(
+            deps,
+            plugins,
+            {
+              method: "POST",
+              path: "/api/connect/team/members/revoke",
+              body: {
+                userId: member.relayUserId ?? member.userId,
+                memberOnly: !isWorkspaceOwner(principal),
+                expectedMembershipGeneration: member.membershipGeneration,
+              },
+            },
+            principal,
+          ),
+        );
+
+        if (result.status === 403)
+          return { kind: "rejected", status: 403, body: result.body };
+
+        if (result.status === 409) {
+          const refreshed = await withTeamRelayTimeout(() =>
+            callConnectTeamRelay(
+              deps,
+              plugins,
+              {
+                method: "GET",
+                path: "/api/connect/team/members",
+              },
+              principal,
+            ),
+          );
+
+          const snapshot = relayTeamSnapshotSchema.safeParse(refreshed.body);
+
+          if (
+            refreshed.status < 200 ||
+            refreshed.status >= 300 ||
+            !snapshot.success
+          )
+            return { kind: "uncertain" };
+
+          const current = snapshot.data.members.find(
+            (entry) => entry.userId === (member.relayUserId ?? member.userId),
+          );
+
+          if (
+            current === undefined ||
+            (current.membershipGeneration ?? current.joinedAt) >
+              member.membershipGeneration
+          ) {
+            return { kind: "confirmed" };
+          }
+
+          if (
+            existing.removalState === "active" &&
+            (current.membershipGeneration ?? current.joinedAt) ===
+              member.membershipGeneration
+          ) {
+            return { kind: "rejected", status: 409, body: result.body };
+          }
+
+          return { kind: "uncertain" };
+        }
+
+        const body = z
+          .object({ membershipGeneration: z.number().int().nonnegative() })
+          .safeParse(result.body);
+
+        return {
+          kind:
+            result.status >= 200 &&
+            result.status < 300 &&
+            body.success &&
+            body.data.membershipGeneration === member.membershipGeneration
+              ? "confirmed"
+              : "uncertain",
+        };
+      } catch {
+        return { kind: "uncertain" };
+      }
+    })();
+
+    if (relay.kind === "rejected") {
+      throwForRelayFailure(
+        relay.status,
+        relay.body,
+        "Could not remove team member",
+      );
+    }
+
+    const current =
+      getTeamMember(deps.db, member.userId) ??
+      getTeamMemberRemoval(deps.db, member.userId);
+
+    if (
+      !current ||
+      current.membershipGeneration !== member.membershipGeneration
+    ) {
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "Team membership changed while removal was in progress. Refresh the team.",
+      );
+    }
+
+    markTeamMembershipMutation(deps);
+    beginTeamMemberRemoval(deps.db, member.userId);
+    deps.hub.disconnectUser(member.userId, 4003, "membership_revoked");
     deps.hub.disconnectHostIds(
-      memberHosts.map((host) => host.id),
+      listHosts(deps.db)
+        .filter((host) => host.ownerUserId === member.userId)
+        .map((host) => host.id),
       4003,
       "membership_revoked",
     );
+    deps.hub.notifySystem(["team-changed"], { kind: "all" });
 
-    for (const host of memberHosts) {
-      await deps.machineAuth.revokeHostEnrollKeys({ hostId: host.id });
-      await deps.machineAuth.revokeHostAuthKeys({ hostId: host.id });
+    if (
+      relay.kind === "confirmed" &&
+      (await revokeLocalMemberAccess(deps, plugins, member))
+    ) {
+      completeTeamMemberRemoval(
+        deps.db,
+        member.userId,
+        member.membershipGeneration,
+      );
     }
 
-    await invokeInternalTeamPluginRpc(plugins, "team-chat", "members.prune", {
-      userId: payload.userId,
-    });
-    await invokeInternalTeamPluginRpc(
-      plugins,
-      "push-notifications",
-      "pushSubscriptions.clearUser",
-      { userId: payload.userId },
-    );
+    const removal = getTeamMemberRemoval(deps.db, member.userId);
+
+    if (
+      !removal ||
+      removal.membershipGeneration !== member.membershipGeneration
+    ) {
+      throw new ApiError(
+        409,
+        "membership_changed",
+        "Team membership changed while removal was in progress. Refresh the team.",
+      );
+    }
 
     deps.hub.notifySystem(["team-changed"], { kind: "all" });
 
-    return context.json({ ok: true as const });
+    const response: TeamMemberRemovalResponse = {
+      ok: true,
+      removalState:
+        removal.removalState === "removed" ? "removed" : "removal_pending",
+      membershipGeneration: removal.membershipGeneration,
+    };
+
+    return context.json(response);
   });
 
   put(routes.updateWorkspace, async (context, payload) => {
@@ -1035,13 +1525,14 @@ export function registerTeamRoutes(
 
     if (!isWorkspaceOwner(principal)) {
       const relayResult = await callConnectTeamRelay(
+        deps,
         plugins,
         {
           method: "POST",
           path: "/api/connect/team/mobile-code",
           body: { userId: principal.relayUserId ?? principal.userId },
         },
-        { userId: principal.userId, role: principal.role },
+        principal,
       );
 
       if (relayResult.status < 200 || relayResult.status >= 300) {
