@@ -8,10 +8,12 @@ import {
   type PluginRpcTestHandlers,
 } from "@omnyo/plugin-sdk/testing/app";
 import { createStore, registerTasksApi } from "../api";
-import { asUser, OWNER } from "../test-fixtures";
+import { asUser, OWNER, withTasksTooltipProvider } from "../test-fixtures";
 import { tasksRpcContract, type TasksRpcContract } from "../shared/contract";
 
 const app = await loadPluginApp(() => import("../app"));
+
+const panel = withTasksTooltipProvider(app.navPanels[0]!);
 
 function setup() {
   const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
@@ -53,7 +55,7 @@ it("shows a working task in Active without an explicit status filter", async () 
       liveStatus: "working",
     });
     expect(store.tasks.listTasks({ activeOnly: true })).toHaveLength(1);
-    const slot = renderSlot(app.navPanels[0]!, { subPath: "active" }, { rpc });
+    const slot = renderSlot(panel, { subPath: "active" }, { rpc });
     await slot.findByText("Currently working");
   } finally {
     cleanup();
@@ -81,7 +83,7 @@ it.each(["list", "board"])(
       });
 
       const slot = renderSlot(
-        app.navPanels[0]!,
+        panel,
         { subPath: `${project.id}?view=${view}` },
         { rpc },
       );

@@ -5,7 +5,11 @@ import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { COMPACT_VIEWPORT_QUERY } from "@/components/ui/hooks/use-compact-viewport";
 import type { Task } from "../../shared/contract.js";
 import { LIST_PREFERENCE_STORAGE_KEY } from "./list-preference.js";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import {
+  makeTask,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../../test-fixtures.js";
 
 window.matchMedia = (query: string) => ({
   matches: query === COMPACT_VIEWPORT_QUERY,
@@ -189,7 +193,7 @@ function baseRpc(
 
 function renderProject(projectId: string) {
   return renderSlot(
-    app.navPanels[0]!,
+    withTasksTooltipProvider(app.navPanels[0]!),
     { subPath: projectId },
     { rpc: baseRpc() },
   );
@@ -208,7 +212,7 @@ async function selectSort(
 
 describe("list filter/sort preference persistence", () => {
   it("restores sort and filters after unmount (navigation / remount)", async () => {
-    const registration = app.navPanels[0]!;
+    const registration = withTasksTooltipProvider(app.navPanels[0]!);
 
     const slot = renderSlot(
       registration,
@@ -260,7 +264,7 @@ describe("list filter/sort preference persistence", () => {
   });
 
   it("keeps project A and project B preferences independent", async () => {
-    const registration = app.navPanels[0]!;
+    const registration = withTasksTooltipProvider(app.navPanels[0]!);
 
     const slotA = renderSlot(
       registration,
@@ -311,7 +315,7 @@ describe("list filter/sort preference persistence", () => {
   });
 
   it("remembers an explicit clear across remount", async () => {
-    const registration = app.navPanels[0]!;
+    const registration = withTasksTooltipProvider(app.navPanels[0]!);
     window.localStorage.setItem(
       LIST_PREFERENCE_STORAGE_KEY,
       JSON.stringify({
@@ -374,7 +378,7 @@ describe("list filter/sort preference persistence", () => {
   });
 
   it("isolates All tasks preference from Active", async () => {
-    const registration = app.navPanels[0]!;
+    const registration = withTasksTooltipProvider(app.navPanels[0]!);
 
     const allSlot = renderSlot(
       registration,
@@ -405,7 +409,7 @@ describe("list filter/sort preference persistence", () => {
   });
 
   it("persists priority and label filters and filters the list with them", async () => {
-    const registration = app.navPanels[0]!;
+    const registration = withTasksTooltipProvider(app.navPanels[0]!);
     const rpc = baseRpc();
     const slot = renderSlot(registration, { subPath: PROJECT_A }, { rpc });
     await slot.findByText("ALP-1");
@@ -475,7 +479,7 @@ describe("list filter/sort preference persistence", () => {
     );
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: PROJECT_A },
       { rpc: baseRpc() },
     );

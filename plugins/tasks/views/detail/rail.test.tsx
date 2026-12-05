@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   installTestPluginRuntime,
@@ -41,9 +42,11 @@ const { TasksRefreshProvider } = await import("../../shell/refresh");
 
 function RailHarness(props: ComponentProps<typeof PropertiesRail>) {
   return (
-    <TasksRefreshProvider>
-      <PropertiesRail {...props} />
-    </TasksRefreshProvider>
+    <TooltipProvider>
+      <TasksRefreshProvider>
+        <PropertiesRail {...props} />
+      </TasksRefreshProvider>
+    </TooltipProvider>
   );
 }
 

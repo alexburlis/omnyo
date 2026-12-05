@@ -3,7 +3,7 @@ import { cleanup, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { Label, Task, TaskThread } from "../../shared/contract.js";
-import { makeTask } from "../../test-fixtures.js";
+import { makeTask, withTasksTooltipProvider } from "../../test-fixtures.js";
 
 window.matchMedia ??= (query: string) => ({
   matches: false,
@@ -80,7 +80,7 @@ const workerThread: TaskThread = {
 
 function renderList() {
   return renderSlot(
-    app.navPanels[0]!,
+    withTasksTooltipProvider(app.navPanels[0]!),
     { subPath: PROJECT_ID },
     {
       rpc: {
