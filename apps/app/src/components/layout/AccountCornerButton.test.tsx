@@ -41,6 +41,7 @@ afterEach(() => {
   connection.problem = false;
   connection.avatar = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function mount() {
@@ -58,6 +59,30 @@ function mount() {
 }
 
 describe("account Settings corner", () => {
+  it("opens or focuses the native macOS Settings singleton without changing the app route", () => {
+    const openSettingsWindow = vi.fn();
+    vi.stubGlobal("omnyoDesktop", { platform: "macos", openSettingsWindow });
+    mount();
+    const button = screen.getByRole("button", { name: "Settings" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(openSettingsWindow).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("location").textContent).toBe("/");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+  });
+  it.each(["windows", "linux"])(
+    "keeps the route toggle on %s even when the desktop API exists",
+    (platform) => {
+      const openSettingsWindow = vi.fn();
+      vi.stubGlobal("omnyoDesktop", { platform, openSettingsWindow });
+      mount();
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(openSettingsWindow).not.toHaveBeenCalled();
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/settings/general",
+      );
+    },
+  );
   it("keeps the Settings name and navigation while showing initials", () => {
     mount();
     const button = screen.getByRole("button", { name: "Settings" });

@@ -9,6 +9,7 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 
 export function AccountCornerButton({
@@ -38,7 +39,13 @@ export function AccountCornerButton({
           aria-pressed={isSettingsActive}
           className="size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-muted-foreground ring-sidebar-ring hover:bg-state-hover hover:text-sidebar-foreground focus-visible:ring-2 [&_[data-icon-root]]:size-(--omnyo-sidebar-control-icon-size)"
           {...getSettingsRouteIntent(settingsToggleRoutePath)}
-          onClick={() => void navigate(settingsToggleRoutePath)}
+          onClick={() => {
+            const desktop = getOmnyoDesktopInfo();
+
+            if (desktop?.platform === "macos" && desktop.openSettingsWindow)
+              desktop.openSettingsWindow();
+            else void navigate(settingsToggleRoutePath);
+          }}
         >
           <AccountAvatar />
           <span id={descriptionId} className="sr-only">
