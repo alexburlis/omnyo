@@ -132,7 +132,9 @@ describe("task detail pull request pills", () => {
     fireEvent.click(link);
     expect(slot.navigateCalls).toEqual([]);
 
-    fireEvent.click(slot.getByRole("button", { name: "Open chat" }));
+    const openChat = slot.getByRole("button", { name: "Open chat" });
+    await waitFor(() => expect(openChat).toHaveProperty("disabled", false));
+    fireEvent.click(openChat);
     expect(slot.navigateCalls).toEqual([
       {
         method: "toThread",
